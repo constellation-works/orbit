@@ -74,6 +74,39 @@ fn unfit(receipt: &AdmissionReceipt) -> HashSet<String> {
 }
 
 #[test]
+fn no_diff_pull_overlaps_a_writer_without_reserving_its_context() {
+    if !allocation_admission_isolated(
+        "work_fit::no_diff_pull_overlaps_a_writer_without_reserving_its_context",
+    ) {
+        return;
+    }
+    let owner = Coordinated::fixture();
+    owner.create_task_with_status("writer", &["src/shared.rs"], TaskStatus::InProgress, None);
+    let review = owner.create_task_in("review", &["src/shared.rs"]);
+    owner
+        .backends
+        .task
+        .document
+        .update_task_document(
+            &review.id,
+            TaskDocumentUpdateParams {
+                actor: "codex".into(),
+                tags: Some(vec!["no-diff-expected".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let receipt = owner.pull(&owner_request("review-over-writer"));
+    assert_eq!(claimed(&receipt), Some(review.id));
+    assert!(
+        owner
+            .active_reservations()
+            .iter()
+            .all(|reservation| reservation.files.is_empty())
+    );
+}
+
+#[test]
 fn a_pull_is_granted_only_work_its_host_has_room_for() {
     if !allocation_admission_isolated("work_fit::a_pull_is_granted_only_work_its_host_has_room_for")
     {

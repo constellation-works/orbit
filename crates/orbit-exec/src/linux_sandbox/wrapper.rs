@@ -20,7 +20,7 @@ pub const HOST_BWRAP_PATH: &str = "/usr/bin/bwrap";
 pub const BUNDLED_BWRAP_PATH: &str = "/usr/local/libexec/orbit/bwrap";
 
 /// Upstream Bubblewrap release the bundled binary is built from. Keep in step
-/// with `BWRAP_VERSION` in `scripts/build-bundled-bwrap.sh`.
+/// with `BWRAP_VERSION` in `scripts/build/build-bundled-bwrap.sh`.
 pub const BUNDLED_BWRAP_VERSION: &str = "0.12.0";
 
 /// Which trusted Bubblewrap a probe selected.

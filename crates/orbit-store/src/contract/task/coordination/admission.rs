@@ -167,48 +167,6 @@ pub struct AdmissionShipContract {
     pub review: Option<AdmissionReviewContract>,
 }
 
-/// The review a claimed leaf must run before it hands off, as the owner
-/// resolved it when the claim was admitted [ORB-13895]. Its timing is the
-/// ship contract's `before_pr` or `before_landing`; the rest is what the
-/// leaf's gate and the owner's acceptance hold it to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct AdmissionReviewContract {
-    /// The review evidence contract version the owner reads
-    /// (`REVIEW_CONTRACT_VERSION`). A certificate under another version is
-    /// refused rather than reinterpreted.
-    pub contract_version: u32,
-    /// The owner's `workflow.purpose_crews.review`, when one is set. A handoff's
-    /// reviewer must be this crew.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub crew: Option<String>,
-    /// The owner's `review.minutes` budget for the leaf's review.
-    pub budget: orbit_types::workflow::ReviewBudget,
-    /// Owner-required candidate checks captured at claim admission. `None`
-    /// means this is a legacy ship contract without enough evidence to
-    /// establish review validation; an empty list is an explicit no-check
-    /// contract.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub required_validation_commands: Option<Vec<String>>,
-    /// The owner's `review.baseline_commands` captured at claim admission
-    /// [ORB-14684]. The leaf's settlement reruns only these and the required
-    /// commands on the base, and refuses a failure of either filed as a
-    /// `diagnostic`; the certificate must carry the same list. Absent on
-    /// contracts captured before the snapshot: no trusted baseline commands.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub baseline_commands: Vec<String>,
-    /// The owner's `review.host_evidence` rules: checks the leaf's host owes
-    /// for the paths its candidate changed, which the leaf's review gate
-    /// synthesizes as requirements whatever its reviewer reports.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub host_evidence: Vec<orbit_types::workflow::HostEvidenceRule>,
-    /// [ORB-22808] The selective before-landing policy an earlier owner
-    /// captured. Selective review was removed: never produced and ignored,
-    /// but it participates in the request fingerprint, so it stays until
-    /// 2026-12-08 for older contracts to parse and the fingerprint to hold.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selective_before_landing: Option<orbit_types::workflow::SelectiveBeforeLandingPolicy>,
-}
-
 impl AdmissionShipContract {
     /// The review timing this contract captured for the claimed leaf.
     #[must_use]
@@ -252,6 +210,48 @@ impl AdmissionShipContract {
             }
         }
     }
+}
+
+/// The review a claimed leaf must run before it hands off, as the owner
+/// resolved it when the claim was admitted [ORB-13895]. Its timing is the
+/// ship contract's `before_pr` or `before_landing`; the rest is what the
+/// leaf's gate and the owner's acceptance hold it to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AdmissionReviewContract {
+    /// The review evidence contract version the owner reads
+    /// (`REVIEW_CONTRACT_VERSION`). A certificate under another version is
+    /// refused rather than reinterpreted.
+    pub contract_version: u32,
+    /// The owner's `workflow.purpose_crews.review`, when one is set. A handoff's
+    /// reviewer must be this crew.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew: Option<String>,
+    /// The owner's `review.minutes` budget for the leaf's review.
+    pub budget: orbit_types::workflow::ReviewBudget,
+    /// Owner-required candidate checks captured at claim admission. `None`
+    /// means this is a legacy ship contract without enough evidence to
+    /// establish review validation; an empty list is an explicit no-check
+    /// contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_validation_commands: Option<Vec<String>>,
+    /// The owner's `review.baseline_commands` captured at claim admission
+    /// [ORB-14684]. The leaf's settlement reruns only these and the required
+    /// commands on the base, and refuses a failure of either filed as a
+    /// `diagnostic`; the certificate must carry the same list. Absent on
+    /// contracts captured before the snapshot: no trusted baseline commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub baseline_commands: Vec<String>,
+    /// The owner's `review.host_evidence` rules: checks the leaf's host owes
+    /// for the paths its candidate changed, which the leaf's review gate
+    /// synthesizes as requirements whatever its reviewer reports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_evidence: Vec<orbit_types::workflow::HostEvidenceRule>,
+    /// [ORB-22808] The selective before-landing policy an earlier owner
+    /// captured. Selective review was removed: never produced and ignored,
+    /// but it participates in the request fingerprint, so it stays until
+    /// 2026-12-08 for older contracts to parse and the fingerprint to hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selective_before_landing: Option<orbit_types::workflow::SelectiveBeforeLandingPolicy>,
 }
 
 /// Ordered pre-admission refusal classes, in the order a caller sees them.
@@ -742,6 +742,16 @@ pub struct OwnerWaveAdmission {
     pub perf_lane_held_by: Option<String>,
 }
 
+impl OwnerWaveAdmission {
+    pub fn admitted(task_id: &str) -> Self {
+        Self {
+            task_id: task_id.to_string(),
+            blocked_by: None,
+            perf_lane_held_by: None,
+        }
+    }
+}
+
 /// A stopped landing's repair awaiting its one automatic repair leaf, as the
 /// owner's local drain sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -755,14 +765,30 @@ pub struct PendingRepair {
     pub wait: Option<String>,
 }
 
-impl OwnerWaveAdmission {
-    pub fn admitted(task_id: &str) -> Self {
-        Self {
-            task_id: task_id.to_string(),
-            blocked_by: None,
-            perf_lane_held_by: None,
-        }
-    }
+#[derive(schemars::JsonSchema)]
+#[expect(
+    dead_code,
+    reason = "Only the derived JsonSchema reads this type; it is never constructed"
+)]
+struct DistributedDrainWireContract {
+    request: AdmissionRequest,
+    handoff: orbit_types::workflow::handoff::TaskHandoff,
+    validation_log: orbit_types::workflow::handoff::HandoffValidationLog,
+}
+
+fn generate_draft07_schema<T: schemars::JsonSchema>() -> serde_json::Value {
+    schemars::generate::SchemaSettings::draft07()
+        // Prose edits must not create wire skew. Transform schema nodes,
+        // preserving properties actually named title/description.
+        .with_transform(schemars::transform::RecursiveTransform(
+            |schema: &mut schemars::Schema| {
+                schema.remove("title");
+                schema.remove("description");
+            },
+        ))
+        .into_generator()
+        .into_root_schema_for::<T>()
+        .to_value()
 }
 
 /// The pull wire shape, derived from the same request and nested types that
@@ -770,30 +796,25 @@ impl OwnerWaveAdmission {
 /// from these types. Keep the draft explicit across generator upgrades.
 pub fn admission_request_schema() -> &'static serde_json::Value {
     static SCHEMA: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
-    SCHEMA.get_or_init(|| {
-        schemars::generate::SchemaSettings::draft07()
-            // Prose edits must not create wire skew. Transform schema nodes,
-            // preserving request properties actually named title/description.
-            .with_transform(schemars::transform::RecursiveTransform(
-                |schema: &mut schemars::Schema| {
-                    schema.remove("title");
-                    schema.remove("description");
-                },
-            ))
-            .into_generator()
-            .into_root_schema_for::<AdmissionRequest>()
-            .to_value()
-    })
+    SCHEMA.get_or_init(generate_draft07_schema::<AdmissionRequest>)
 }
 
-/// SHA-256 of the generated pull request schema, including nested contracts.
+/// The distributed-drain wire contract schema: admission requests together
+/// with the strict handoff and validation-log settlement shapes.
+pub fn distributed_drain_protocol_schema() -> &'static serde_json::Value {
+    static SCHEMA: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    SCHEMA.get_or_init(generate_draft07_schema::<DistributedDrainWireContract>)
+}
+
+/// SHA-256 of the generated distributed-drain wire contract schema, including
+/// pull requests, typed handoffs, validation logs, and their nested types.
 /// Both endpoints compute this from their running build, independently of the
 /// release version and the legacy protocol revision.
 pub fn distributed_drain_protocol_fingerprint() -> &'static str {
     static FINGERPRINT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     FINGERPRINT.get_or_init(|| {
         orbit_common::security::release::sha256_hex(
-            admission_request_schema().to_string().as_bytes(),
+            distributed_drain_protocol_schema().to_string().as_bytes(),
         )
     })
 }

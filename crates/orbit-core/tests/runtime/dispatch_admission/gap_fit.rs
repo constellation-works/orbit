@@ -9,7 +9,7 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::host_resource::forecast::{ForecastDecision, HostLoadForecast};
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use orbit_engine::Dispatch;
@@ -37,7 +37,7 @@ struct Fixture {
     workspace: PathBuf,
     proc_root: PathBuf,
     probe: std::sync::Arc<PressureProbe>,
-    runtime: OrbitRuntime,
+    runtime: Run,
     next: std::cell::Cell<u32>,
 }
 
@@ -67,7 +67,7 @@ impl Fixture {
     }
 
     /// The same host and store under another mode.
-    fn with_mode(&self, mode: &str) -> OrbitRuntime {
+    fn with_mode(&self, mode: &str) -> Run {
         build(
             &self.global,
             &self.workspace,
@@ -79,7 +79,7 @@ impl Fixture {
     }
 
     fn workspace_id(&self) -> String {
-        self.runtime.workspace_id().unwrap()
+        self.runtime.base().workspace_id().unwrap()
     }
 
     /// The `hard`, `medium` and `low` profiles.
@@ -123,7 +123,7 @@ impl Fixture {
             crew_model: None,
             steps: Vec::new(),
         };
-        let store = self.runtime.sqlite_store().unwrap();
+        let store = self.runtime.stored().sqlite_store().unwrap();
         let workspace = self.workspace_id();
         store
             .write(|tx| tx.job_run().put(&workspace, &run, None))
@@ -156,7 +156,11 @@ impl Fixture {
     /// A backlog task of `complexity` touching its own file.
     fn task(&self, title: &str, priority: TaskPriority, complexity: TaskComplexity) -> String {
         let file = format!("{title}.txt");
-        std::fs::write(self.runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
+        std::fs::write(
+            self.runtime.base().paths().repo_root.join(&file),
+            "fixture\n",
+        )
+        .unwrap();
         task::add_task(
             &self.runtime,
             TaskAddParams {
@@ -190,7 +194,7 @@ impl Fixture {
     /// `run` ends, starting first if it had not.
     fn ended(&self, run: &str) {
         let jobs = orbit_core::runtime::JobRuns::shared(
-            self.runtime.sqlite_store().unwrap(),
+            self.runtime.stored().sqlite_store().unwrap(),
             self.workspace_id(),
         );
         if jobs.get_job_run(run).unwrap().unwrap().state == JobRunState::Pending {
@@ -207,7 +211,7 @@ impl Fixture {
     fn running_hard_delivery(&self) -> String {
         let task = self.task("running", TaskPriority::Low, TaskComplexity::Hard);
         orbit_core::runtime::JobRuns::shared(
-            self.runtime.sqlite_store().unwrap(),
+            self.runtime.stored().sqlite_store().unwrap(),
             self.workspace_id(),
         )
         .insert_job_run(
@@ -234,8 +238,9 @@ impl Fixture {
     }
 
     /// The reservations on the host now.
-    fn reserved(&self, runtime: &OrbitRuntime) -> Vec<String> {
+    fn reserved(&self, runtime: &Run) -> Vec<String> {
         runtime
+            .host()
             .admit_against_forecast(|forecast: &HostLoadForecast| {
                 Ok(ForecastDecision {
                     outcome: forecast
@@ -257,7 +262,7 @@ fn build(
     probe: &std::sync::Arc<PressureProbe>,
     mode: &str,
     guard: Option<(u32, u32)>,
-) -> OrbitRuntime {
+) -> Run {
     crate::scenarios::require_isolated_mutable_fixture("dispatch_admission::gap_fit::build");
     std::fs::write(
         global.join("config.toml"),
@@ -267,13 +272,20 @@ fn build(
         ),
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(global, workspace)
-        .unwrap()
-        .with_host_resource_probe(probe.clone())
-        .with_host_load_proc_root(proc_root.to_path_buf());
+    let runtime = orbit_core::runtime::with_host_load_proc_root(
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(global, workspace).unwrap(),
+            probe.clone(),
+        ),
+        proc_root.to_path_buf(),
+    );
     match guard {
         Some((max_wait_minutes, stuck_passes)) => {
-            runtime.with_auto_concurrency_head_guard(max_wait_minutes, stuck_passes)
+            orbit_core::runtime::with_auto_concurrency_head_guard(
+                runtime,
+                max_wait_minutes,
+                stuck_passes,
+            )
         }
         None => runtime,
     }
@@ -296,7 +308,7 @@ fn write_proc(proc_root: &Path, used_gib: u64) {
     .unwrap();
 }
 
-fn classify(runtime: &OrbitRuntime, drain: &str, slots: u32) -> Value {
+fn classify(runtime: &Run, drain: &str, slots: u32) -> Value {
     crate::scenarios::with_immutable_host_load(|| {
         orbit_core::test_support::EngineHost::new(runtime)
             .run_deterministic(
@@ -315,11 +327,11 @@ fn classify(runtime: &OrbitRuntime, drain: &str, slots: u32) -> Value {
 }
 
 /// The friction records filed in the fixture's workspace.
-fn frictions(runtime: &OrbitRuntime) -> Vec<FrictionRecord> {
+fn frictions(runtime: &Run) -> Vec<FrictionRecord> {
     FrictionStore::open(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-        runtime.data_root().join("frictions"),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .unwrap()
     .list(&FrictionListFilter::default())
@@ -334,8 +346,8 @@ fn admitted(output: &Value) -> Vec<String> {
 }
 
 /// The pass's recorded block, which must match what the classifier returned.
-fn recorded(runtime: &OrbitRuntime, drain: &str, output: &Value) -> DrainAdmissionForecast {
-    let record = orbit_core::app::run::read_run_state(runtime, drain)
+fn recorded(runtime: &Run, drain: &str, output: &Value) -> DrainAdmissionForecast {
+    let record = orbit_core::app::run::read_run_state(runtime.stored(), drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -352,8 +364,8 @@ fn recorded(runtime: &OrbitRuntime, drain: &str, output: &Value) -> DrainAdmissi
 }
 
 /// The drain's admission pass counters.
-fn counters(runtime: &OrbitRuntime, drain: &str) -> DrainPassCounters {
-    orbit_core::app::run::read_run_state(runtime, drain)
+fn counters(runtime: &Run, drain: &str) -> DrainPassCounters {
+    orbit_core::app::run::read_run_state(runtime.stored(), drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -407,7 +419,7 @@ fn enforce_skips_a_colliding_candidate_and_admits_a_lighter_one_behind_it() {
     assert_eq!(head.task_id, heavy);
     assert!(!head.protected);
 
-    let pass_record = orbit_core::app::run::read_run_state(&fixture.runtime, &drain)
+    let pass_record = orbit_core::app::run::read_run_state(fixture.runtime.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -453,8 +465,8 @@ fn candidates_admitted_in_one_pass_count_each_other() {
 
 /// A candidate gap fit admits and the owner-wave section then refuses, for a
 /// live claim on its file, starts no run: the pass leaves no reservation for
-/// it, however many passes repeat, so its profile never stacks onto the
-/// forecast. A candidate the section admits keeps its one reservation.
+/// it, while a candidate the section admits keeps its reservation. A later
+/// pass sees the claim in its initial snapshot.
 fn a_candidate_the_section_refuses_leaves_no_reservation() {
     let fixture = Fixture::new("enforce", None);
     fixture.finished_delivery("low", &[1.0, 1.0]);
@@ -478,45 +490,49 @@ fn a_candidate_the_section_refuses_leaves_no_reservation() {
         phase: ExecutionClaimPhase::Running,
         repair: None,
     };
-    rusqlite::Connection::open(fixture.global.join("orbit.db"))
-        .unwrap()
-        .execute(
-            "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
-             VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
-            rusqlite::params![
-                fixture.workspace_id(),
-                claim.claim_id,
-                serde_json::to_string(&claim).unwrap(),
-                Utc::now().to_rfc3339()
-            ],
-        )
-        .unwrap();
-    let drain = fixture.drain();
-
-    for pass in 1..=3 {
-        let output = classify(&fixture.runtime, &drain, 5);
-        assert!(
-            admitted(&output).is_empty(),
-            "pass {pass}: the section refuses the claimed file: {output:#}"
-        );
-        assert_eq!(
-            fixture.reserved(&fixture.runtime),
-            Vec::<String>::new(),
-            "pass {pass}: no reservation for the refused {refused}"
-        );
-    }
-
-    // The same pass reserves a candidate the section admits, once.
     let admitted_task = fixture.task("admitted", TaskPriority::Medium, TaskComplexity::Low);
-    for pass in 1..=2 {
-        let output = classify(&fixture.runtime, &drain, 5);
-        assert_eq!(admitted(&output), vec![admitted_task.clone()], "{output:#}");
-        assert_eq!(
-            fixture.reserved(&fixture.runtime),
-            vec![admitted_task.clone()],
-            "pass {pass}: the admitted task holds one reservation"
-        );
-    }
+    let drain = fixture.drain();
+    let db = fixture.global.join("orbit.db");
+    let workspace = fixture.workspace_id();
+    let expected_refused = refused.clone();
+    let expected_admitted = admitted_task.clone();
+    let output = orbit_core::test_support::with_post_forecast_checkpoint(
+        move |reserved| {
+            assert!(reserved.iter().any(|(_, task)| task == &expected_refused));
+            assert!(reserved.iter().any(|(_, task)| task == &expected_admitted));
+            rusqlite::Connection::open(db)
+                .unwrap()
+                .execute(
+                    "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
+                     VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
+                    rusqlite::params![
+                        workspace,
+                        claim.claim_id,
+                        serde_json::to_string(&claim).unwrap(),
+                        Utc::now().to_rfc3339()
+                    ],
+                )
+                .unwrap();
+        },
+        || classify(&fixture.runtime, &drain, 5),
+    );
+    assert_eq!(admitted(&output), vec![admitted_task.clone()], "{output:#}");
+    let deferred = output["deferred_conflicts"].as_array().unwrap();
+    let refusal = deferred
+        .iter()
+        .find(|entry| entry["task_id"] == refused)
+        .unwrap();
+    assert_eq!(refusal["blocking_task_ids"], json!(["ORB-claim-holder"]));
+    assert_eq!(
+        fixture.reserved(&fixture.runtime),
+        vec![admitted_task.clone()]
+    );
+
+    // On the next pass the snapshot sees the claim and filters the refused
+    // candidate before forecast selection, while the survivor stays reserved.
+    let output = classify(&fixture.runtime, &drain, 5);
+    assert_eq!(admitted(&output), vec![admitted_task.clone()], "{output:#}");
+    assert_eq!(fixture.reserved(&fixture.runtime), vec![admitted_task]);
 }
 
 /// Memory fits by a high quantile of the deliveries' summed memory, not the
@@ -581,7 +597,7 @@ fn shadow_admits_as_off_and_records_what_enforce_would_do() {
         "{off:#}"
     );
     assert_eq!(off["admission_forecast"], Value::Null, "{off:#}");
-    let off_pass = orbit_core::app::run::read_run_state(&fixture.runtime, &drain)
+    let off_pass = orbit_core::app::run::read_run_state(fixture.runtime.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -603,7 +619,7 @@ fn shadow_admits_as_off_and_records_what_enforce_would_do() {
         ids(record.admitted.iter().map(|a| a.task_id.clone())),
         vec![light]
     );
-    let shadow_pass = orbit_core::app::run::read_run_state(&shadow_runtime, &drain)
+    let shadow_pass = orbit_core::app::run::read_run_state(shadow_runtime.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -658,10 +674,12 @@ fn per_run_mode_overrides_the_host_and_survives_reopen() {
             assert_eq!(recorded(&reopened, &drain, &pass).mode, mode);
         }
         let drain_mode =
-            orbit_core::unit::workspace_auto::run_auto_concurrency(&reopened, &drain).unwrap();
+            orbit_core::unit::workspace_auto::run_auto_concurrency(reopened.host(), &drain)
+                .unwrap();
         assert_eq!(drain_mode["mode"], mode);
         let other_mode =
-            orbit_core::unit::workspace_auto::run_auto_concurrency(&reopened, &other).unwrap();
+            orbit_core::unit::workspace_auto::run_auto_concurrency(reopened.host(), &other)
+                .unwrap();
         assert_eq!(other_mode["mode"], "shadow");
         assert_eq!(
             std::fs::read(fixture.global.join("config.toml")).unwrap(),
@@ -896,7 +914,7 @@ fn shadow_and_enforce_passes_record_their_forecast_and_off_records_none() {
     let heavy = fixture.task("heavy", TaskPriority::High, TaskComplexity::Medium);
     let light = fixture.task("light", TaskPriority::Medium, TaskComplexity::Low);
     let drain = fixture.drain();
-    let store = fixture.runtime.sqlite_store().unwrap();
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
     let since = Utc::now() - Duration::hours(1);
 
     let off = classify(&fixture.runtime, &drain, 4);
@@ -979,7 +997,8 @@ fn shadow_and_enforce_passes_record_their_forecast_and_off_records_none() {
         assert_eq!(record.fit_skipped, vec![heavy.clone()]);
     }
 
-    let report = orbit_core::unit::workspace_auto::forecast_accuracy(&fixture.runtime).unwrap();
+    let report =
+        orbit_core::unit::workspace_auto::forecast_accuracy(fixture.runtime.stored()).unwrap();
     assert_eq!(report.forecasts, 2);
     let [decisions] = report.drains.as_slice() else {
         panic!("{report:#?}");
@@ -1324,9 +1343,10 @@ fn a_protected_head_whose_miss_never_improves_is_reported_stuck_once() {
             write_proc(&fixture.proc_root, used_gib);
             if pass == 1 {
                 // Make protection deterministic without waiting on host timing.
-                let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &drain)
-                    .unwrap()
-                    .unwrap();
+                let mut state =
+                    orbit_core::app::run::read_run_state(fixture.runtime.stored(), &drain)
+                        .unwrap()
+                        .unwrap();
                 state
                     .pull_drain
                     .drain_last_pass
@@ -1339,7 +1359,8 @@ fn a_protected_head_whose_miss_never_improves_is_reported_stuck_once() {
                     .as_mut()
                     .unwrap()
                     .failing_since -= Duration::minutes(1);
-                orbit_core::app::run::write_run_state(&fixture.runtime, &drain, &state).unwrap();
+                orbit_core::app::run::write_run_state(fixture.runtime.stored(), &drain, &state)
+                    .unwrap();
             }
             let fault = retries.contains(&pass).then(|| {
                 // Fail only after this stall's friction really lands. This hits
@@ -1460,9 +1481,10 @@ fn a_protected_head_whose_miss_never_improves_is_reported_stuck_once() {
                 assert!(stall.friction_id.is_none(), "{case}: {record:#?}");
             }
             if let Some(connection) = fault {
-                let persisted = orbit_core::app::run::read_run_state(&fixture.runtime, &drain)
-                    .unwrap()
-                    .unwrap();
+                let persisted =
+                    orbit_core::app::run::read_run_state(fixture.runtime.stored(), &drain)
+                        .unwrap()
+                        .unwrap();
                 let persisted_head = persisted
                     .pull_drain
                     .drain_last_pass

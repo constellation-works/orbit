@@ -27,7 +27,8 @@ use orbit_types::workflow::{
 use serde_json::{Map, Value, json};
 
 use super::owner::{self, GET, PUT, artifact_put_input, put_content, require_claimed_task};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 pub(super) use orbit_types::workflow::is_reserved_review_artifact as is_review_artifact;
 
@@ -53,7 +54,7 @@ impl<'a> ClaimedReviewScope<'a> {
     /// `binding`, is its reviewer with exactly one admitted attempt whose
     /// reviewer is running in it now.
     fn derive(
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         run: &orbit_engine::PluginBrokerRun,
         binding: &'a WorkerInvocation,
     ) -> Result<Self, OrbitError> {
@@ -73,7 +74,7 @@ impl<'a> ClaimedReviewScope<'a> {
         for ledger in runtime.sqlite_store()?.read().and_then(|snapshot| {
             snapshot
                 .review()
-                .ledgers_held_by(&runtime.workspace_id()?, job_run_id)
+                .ledgers_held_by(&runtime.base().workspace_id()?, job_run_id)
         })? {
             if !ledger.task_ids.contains(&binding.task_id) {
                 continue;
@@ -117,7 +118,7 @@ impl ClaimedReviewScope<'_> {
     /// fence answers only while the claim is active.
     fn read(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         path: &str,
         model: Option<&Value>,
         session: ToolSessionContext,
@@ -132,7 +133,7 @@ impl ClaimedReviewScope<'_> {
     /// The bytes of the owner's artifact at `path`, or `None` when it has none.
     fn owner_bytes(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         path: &str,
         session: &ToolSessionContext,
     ) -> Result<Option<Vec<u8>>, OrbitError> {
@@ -149,7 +150,7 @@ impl ClaimedReviewScope<'_> {
     /// absent or unreadable hold names nothing.
     fn hold_names(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         path: &str,
         session: &ToolSessionContext,
     ) -> Result<bool, OrbitError> {
@@ -244,7 +245,7 @@ pub(super) fn denied(reason: &str) -> OrbitError {
 /// `review-*` namespace is any claimed worker's ordinary artifact read, so it
 /// never reaches this scope.
 pub(super) fn execute_brokered(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &orbit_engine::PluginBrokerRun,
     binding: &WorkerInvocation,
     tool: &str,
@@ -256,7 +257,7 @@ pub(super) fn execute_brokered(
     // boundary safe if another caller ever forwards a raw spelling. Artifact
     // storage trims and collapses these spellings before lookup.
     let path = canonical_review_path(path)?;
-    let scope = ClaimedReviewScope::derive(runtime, run, binding)?;
+    let scope = ClaimedReviewScope::derive(runtime.stored(), run, binding)?;
     if tool == PUT {
         owner::accept_task_fields(object, &["id", "path", "content_base64", "model"])?;
     } else {
@@ -271,7 +272,7 @@ pub(super) fn execute_brokered(
     if tool == GET && !CONTRACT_READS.contains(&path.as_str()) && !evidence_path(&path) {
         return Err(read_refused());
     }
-    runtime.authorize_tool_operation(
+    runtime.host().authorize_tool_operation(
         tool,
         &session,
         crate::runtime::tool_exec::CapabilityEnforcement::McpSessionOnly,

@@ -5,10 +5,11 @@ use orbit_types::workflow::DeliveryRefusal;
 use orbit_types::workflow::handoff::{HandoffCandidate, HandoffDelivery, TaskHandoff};
 
 use super::refusal;
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
+use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// The owner's own reading of the candidate a claim is settling.
 ///
@@ -23,7 +24,7 @@ use crate::application::contracts::EngineHostPort;
 /// synchronized onto, which the owner's live base must still contain; the
 /// executor's branch need not be published.
 pub(crate) fn observe_claim_handoff(
-    rt: &OrbitRuntime,
+    rt: &Run,
     handoff: &TaskHandoff,
     remote: bool,
 ) -> Result<HandoffObservation, OrbitError> {
@@ -34,7 +35,7 @@ pub(crate) fn observe_claim_handoff(
 /// which keeps a typed stale-evidence refusal so the landing run holds in
 /// review instead of failing.
 pub(crate) fn observe_landing_handoff(
-    rt: &OrbitRuntime,
+    rt: &Run,
     handoff: &TaskHandoff,
 ) -> Result<HandoffObservation, OrbitError> {
     observe_handoff_candidate(rt, handoff, false, None)
@@ -43,10 +44,11 @@ pub(crate) fn observe_landing_handoff(
 /// Only a stored acceptance may use provider base-only adoption. Initial
 /// settlement continues through the strict published candidate observer.
 pub(crate) fn observe_accepted_claim_handoff(
-    rt: &OrbitRuntime,
+    rt: &Run,
     accepted: &orbit_types::workflow::handoff::AcceptedHandoff,
 ) -> Result<HandoffObservation, OrbitError> {
-    let current = crate::app::review::accepted_task_handoff(rt, &accepted.handoff.claim_id)?;
+    let current =
+        crate::app::review::accepted_task_handoff(rt.stored(), &accepted.handoff.claim_id)?;
     if current != *accepted {
         return Err(refusal::refused(
             "accepted handoff changed before observation",
@@ -57,16 +59,16 @@ pub(crate) fn observe_accepted_claim_handoff(
 }
 
 fn observe_handoff_candidate(
-    rt: &OrbitRuntime,
+    rt: &Run,
     handoff: &TaskHandoff,
     remote: bool,
     accepted: Option<&orbit_types::workflow::handoff::AcceptedHandoff>,
 ) -> Result<HandoffObservation, OrbitError> {
-    let receipt = super::identity::claim_receipt(rt, &handoff.claim_id)?;
+    let receipt = super::identity::claim_receipt(rt.stored(), &handoff.claim_id)?;
     let candidate = match handoff.candidate.delivery {
         HandoffDelivery::NoDiff { .. } => orbit_engine::observe_no_diff_candidate(
             &rt.engine_host(),
-            &rt.paths().repo_root,
+            &rt.base().paths().repo_root,
             handoff,
             if receipt.request.ship.mode == "pr" {
                 BaseSyncMode::Remote
@@ -82,9 +84,9 @@ fn observe_handoff_candidate(
             ));
         }
         HandoffDelivery::LocalCandidate => orbit_engine::observe_candidate(
-            rt.env(),
+            rt.base().env(),
             orbit_engine::CandidateCheckout {
-                workspace_path: &rt.paths().repo_root,
+                workspace_path: &rt.base().paths().repo_root,
                 source: Some(&handoff.candidate.source_branch),
                 base_branch: &handoff.candidate.base_branch,
                 landing_branch: &handoff.candidate.landing_branch,
@@ -101,13 +103,13 @@ fn observe_handoff_candidate(
         HandoffDelivery::PullRequest { .. } if accepted.is_some() => {
             orbit_engine::observe_accepted_published_handoff(
                 &rt.engine_host(),
-                &rt.paths().repo_root,
+                &rt.base().paths().repo_root,
                 accepted.ok_or_else(|| refusal::refused("accepted handoff required"))?,
             )?
         }
         HandoffDelivery::PullRequest { .. } => orbit_engine::observe_published_candidate(
             &rt.engine_host(),
-            &rt.paths().repo_root,
+            &rt.base().paths().repo_root,
             &handoff.candidate,
         )?,
         HandoffDelivery::AlreadyLanded { .. } => {
@@ -122,14 +124,14 @@ fn observe_handoff_candidate(
         .as_ref()
         .ok_or_else(|| refusal::refused("original claim footprint unavailable"))?;
     let (new_paths, footprint_widening) = orbit_engine::validate_claim_new_paths(
-        rt.env(),
-        &rt.paths().repo_root,
+        rt.base().env(),
+        &rt.base().paths().repo_root,
         &original.footprint,
         &candidate.base.commit,
         &candidate.candidate.commit,
     )?;
     for path in &new_paths {
-        let decision = rt.policy_engine().check(
+        let decision = rt.base().policy_engine().check(
             "implementer",
             orbit_types::policy::FsOperation::Modify,
             path.clone(),
@@ -140,16 +142,16 @@ fn observe_handoff_candidate(
             )));
         }
     }
-    let review = observe_handoff_review(rt, handoff, &candidate)?;
+    let review = observe_handoff_review(rt.base(), handoff, &candidate)?;
     let light_delivery = task::owner_light_delivery(rt, &handoff.task_id, &candidate)?;
     // An empty list is no required check: the handoff is accepted with no
     // validation logs, the way the owner's own delivery runs none.
     Ok(HandoffObservation {
         footprint_widening,
         candidate,
-        required_commands: rt.workflow_required_validation_commands().to_vec(),
+        required_commands: rt.base().workflow_required_validation_commands().to_vec(),
         owner_completion_authority: crate::unit::distributed::contract::owner_completion_authority(
-            rt,
+            rt.base(),
         ),
         review,
         known_red: Vec::new(),
@@ -163,7 +165,7 @@ fn observe_handoff_candidate(
 /// coverage matches certificates against. `None` for a handoff carrying
 /// no before-PR evidence; the claim journal judges the rest.
 fn observe_handoff_review(
-    rt: &OrbitRuntime,
+    rt: &Base,
     handoff: &TaskHandoff,
     candidate: &HandoffCandidate,
 ) -> Result<Option<HandoffReviewObservation>, OrbitError> {
@@ -171,7 +173,7 @@ fn observe_handoff_review(
         return Ok(None);
     };
     let repo_root = &rt.paths().repo_root;
-    let repository = Source::new(repo_root, rt.execution_env_policy().process_env())
+    let repository = Source::new(repo_root, rt.environment().delivery_environment())
         .repository()
         .map_err(orbit_automation::automation_error_to_orbit)?;
     Ok(Some(HandoffReviewObservation {

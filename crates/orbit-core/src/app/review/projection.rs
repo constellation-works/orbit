@@ -11,8 +11,8 @@ use orbit_types::task::{ArtifactManifestFileV2, Task};
 use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// The review gate evidence for one task, if a gate ever settled it.
 ///
@@ -20,7 +20,7 @@ use crate::app::task;
 /// task, so an ungated task costs no further bundle read; only a listed
 /// certificate is fetched.
 pub(crate) fn task_review_projection(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task: &Task,
     artifacts: &[ArtifactManifestFileV2],
 ) -> Result<Option<Value>, OrbitError> {
@@ -49,7 +49,7 @@ pub(crate) fn task_review_projection(
     let ledger = store.read().and_then(|snapshot| {
         snapshot
             .review()
-            .ledger(&runtime.workspace_id()?, &certificate.lineage_key)
+            .ledger(&runtime.base().workspace_id()?, &certificate.lineage_key)
     })?;
     let landings = store
         .read()

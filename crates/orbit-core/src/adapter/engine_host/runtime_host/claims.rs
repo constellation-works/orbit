@@ -4,22 +4,24 @@ use orbit_common::OrbitError;
 use orbit_engine::TaskActivityUpdate;
 use orbit_types::task::{ContextWideningStep, Task, TaskStatus};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 pub(super) fn admit_task_for_workflow(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     workflow: &str,
 ) -> Result<Task, OrbitError> {
-    if let Some(claimed) = runtime.role().claimed_task() {
+    if let Some(claimed) = runtime.base().role().claimed_task() {
         if task_id != claimed {
             return Err(OrbitError::PolicyDenied(format!(
                 "worker task binding mismatch: this leaf is bound to '{claimed}', {workflow} \
                  requested '{task_id}'"
             )));
         }
-        let task: Task = task::get_task(runtime, task_id)?;
+        let task: Task = task::get_task(runtime.stored(), task_id)?;
         if task.status != TaskStatus::InProgress {
             return Err(OrbitError::PolicyDenied(format!(
                 "claimed task '{task_id}' is '{}' on the owner; only an admitted \
@@ -33,14 +35,14 @@ pub(super) fn admit_task_for_workflow(
 }
 
 pub(super) fn update_task_from_activity(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     update: TaskActivityUpdate,
 ) -> Result<Task, OrbitError> {
-    if let Some(owner) = runtime.run().claim_owner() {
+    if let Some(owner) = runtime.claim_owner() {
         if update.status == TaskStatus::Done {
-            let task = task::get_task(runtime, task_id)?;
-            crate::app::task::ensure_post_deploy_criteria_met(runtime, &task)?;
+            let task = task::get_task(runtime.stored(), task_id)?;
+            crate::app::task::ensure_post_deploy_criteria_met(runtime.stored(), &task)?;
             crate::app::task::ensure_completion_run_stopped(
                 runtime,
                 &task,
@@ -57,13 +59,13 @@ pub(super) fn update_task_from_activity(
                 ..Default::default()
             }
         }))?;
-        return task::get_task(runtime, task_id);
+        return task::get_task(runtime.stored(), task_id);
     }
     task::update_task_from_activity(runtime, task_id, update)
 }
 
 pub(super) fn claim_execution_context(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
 ) -> Result<orbit_engine::ClaimExecutionContext, OrbitError> {
     let leaf = crate::app::run::current_claimed_leaf(runtime)?;
     let ship = &leaf.admission.request.ship;
@@ -81,14 +83,17 @@ pub(super) fn claim_execution_context(
         // still re-derives its own requirements when it accepts the
         // handoff, so a list changed since admission produces evidence
         // the owner refuses, which is the fail-closed direction.
-        required_commands: crate::app::run::claim_validation_gates(runtime, Ok(leaf.owner_gates()))
-            .gates
-            .required_validation_commands,
+        required_commands: crate::app::run::claim_validation_gates(
+            runtime.base(),
+            Ok(leaf.owner_gates()),
+        )
+        .gates
+        .required_validation_commands,
     })
 }
 
 pub(super) fn record_claim_handoff(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     handoff: &orbit_types::workflow::handoff::TaskHandoff,
 ) -> Result<(), OrbitError> {
     let leaf = crate::app::run::current_claimed_leaf(runtime)?;
@@ -104,7 +109,7 @@ pub(super) fn record_claim_handoff(
     }
     // Durable before any owner call: a disconnect here leaves exactly one
     // immutable settlement for the drain to retry idempotently.
-    runtime.stores().jobs().mutate_local_pull(
+    runtime.stored().stores().jobs().mutate_local_pull(
         &leaf.admission.destination,
         &leaf.admission.request.request_id,
         &orbit_store::contract::LocalPullMutation::Settle(Box::new(
@@ -115,7 +120,7 @@ pub(super) fn record_claim_handoff(
 }
 
 pub(super) fn kept_claim_candidate(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
 ) -> Result<Option<orbit_store::contract::KeptClaimCandidate>, OrbitError> {
     // Without an identity this host is no machine a candidate lives on,
@@ -127,7 +132,7 @@ pub(super) fn kept_claim_candidate(
 }
 
 pub(super) fn widen_task_context_files(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     run_id: &str,
     step: ContextWideningStep,
@@ -136,31 +141,32 @@ pub(super) fn widen_task_context_files(
 ) -> Result<Vec<String>, OrbitError> {
     // A claimed leaf cannot write the owner's task; the owner widens the
     // declaration when it accepts the handoff.
-    if runtime.stored().task().held_by_owner() {
+    if runtime.task().held_by_owner() {
         return Ok(Vec::new());
     }
     task::widen_context_files_for_paths(runtime, task_id, run_id, step, activity, paths)
 }
 
 pub(super) fn insert_job_run(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     job_id: &str,
     attempt: u32,
     scheduled_at: chrono::DateTime<chrono::Utc>,
     input: Option<serde_json::Value>,
     retry_source_run_id: Option<String>,
 ) -> Result<orbit_types::workflow::JobRun, OrbitError> {
-    runtime.stores().jobs().insert_job_run(
-        job_id,
-        attempt,
-        scheduled_at,
-        input,
-        retry_source_run_id,
-    )
+    let mut trigger = orbit_types::workflow::JobRunTrigger::cli();
+    crate::app::run::stamp_run_starter(&mut trigger, || runtime.local_record_actor());
+    runtime
+        .stored()
+        .stores()
+        .jobs()
+        .with_submission_trigger(trigger)
+        .insert_job_run(job_id, attempt, scheduled_at, input, retry_source_run_id)
 }
 
 pub(super) fn mark_job_run_running(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     started_at: chrono::DateTime<chrono::Utc>,
     pid: u32,
@@ -172,7 +178,7 @@ pub(super) fn mark_job_run_running(
 }
 
 pub(super) fn complete_job_run_step(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     params: &orbit_store::contract::JobRunStepParams,
 ) -> Result<bool, OrbitError> {
@@ -183,7 +189,7 @@ pub(super) fn complete_job_run_step(
 }
 
 pub(super) fn finalize_job_run(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     state: orbit_types::workflow::JobRunState,
     finished_at: chrono::DateTime<chrono::Utc>,
@@ -200,7 +206,7 @@ pub(super) fn finalize_job_run(
 }
 
 pub(super) fn get_job_run(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::JobRun>, OrbitError> {
     match crate::app::run::show_job_run(runtime, run_id) {
@@ -214,14 +220,14 @@ pub(super) fn get_job_run(
 }
 
 pub(super) fn read_run_state(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::PipelineState>, OrbitError> {
     runtime.stores().jobs().read_run_state(run_id)
 }
 
 pub(super) fn write_run_state(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     state: &orbit_types::workflow::PipelineState,
 ) -> Result<(), OrbitError> {
@@ -229,7 +235,7 @@ pub(super) fn write_run_state(
 }
 
 pub(super) fn record_direct_landing(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &orbit_types::workflow::automation::DirectLandingRequest,
 ) -> Result<(), OrbitError> {
     crate::app::codebase::record_direct_landing_diff_stats(runtime, request);

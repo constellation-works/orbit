@@ -3,12 +3,12 @@
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use orbit_core::app::auto_task::{SchedulerOptions, run_auto_task_scheduler_at};
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 
 use super::interval_params;
 
-fn runtime() -> OrbitRuntime {
-    OrbitRuntime::in_memory().expect("build in-memory runtime")
+fn runtime() -> Run {
+    orbit_core::composition::in_memory().expect("build in-memory runtime")
 }
 
 fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Utc> {
@@ -17,7 +17,7 @@ fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Utc> {
         .expect("valid ts")
 }
 
-fn fire(runtime: &OrbitRuntime, now: DateTime<Utc>) -> Vec<(String, Option<String>)> {
+fn fire(runtime: &Run, now: DateTime<Utc>) -> Vec<(String, Option<String>)> {
     let outcome = run_auto_task_scheduler_at(runtime, now, SchedulerOptions::default())
         .expect("scheduler pass");
     outcome
@@ -41,5 +41,5 @@ fn catch_up_collapses_downtime_to_one_task() {
     // Six hours of downtime: a single make-up task, not six.
     let reports = fire(&runtime, t0 + Duration::minutes(370));
     assert_eq!(reports.iter().filter(|(a, _)| a == "fired").count(), 1);
-    assert_eq!(task::list_tasks(&runtime).expect("tasks").len(), 1);
+    assert_eq!(task::list_tasks(runtime.stored()).expect("tasks").len(), 1);
 }

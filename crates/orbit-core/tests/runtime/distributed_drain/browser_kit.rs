@@ -22,20 +22,18 @@ fn ui_claims_go_only_to_a_follower_that_reports_a_verified_kit() {
         pair.tasks[2].clone(),
     );
     for (task, tags) in [(&ui, json!(["UI"])), (&mac_ui, json!(["os:macos", "ui"]))] {
-        pair.wire
-            .owner
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": task, "tags": tags, "model": "codex"}),
-            )
-            .expect("tag owner task");
+        orbit_core::adapter::tool_execution::run_tool(
+            &pair.wire.owner,
+            "orbit.task.update",
+            json!({"id": task, "tags": tags, "model": "codex"}),
+        )
+        .expect("tag owner task");
     }
     let kit_home = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_host_os(Some(HostOs::Linux))
-        .with_browser_kit_home(kit_home.path());
+    pair.follower = orbit_core::runtime::with_browser_kit_home(
+        orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Linux)),
+        kit_home.path(),
+    );
 
     let drain = pair.start_drain();
     let leaf = pair.running_leaf(&drain, 1);
@@ -57,7 +55,7 @@ fn ui_claims_go_only_to_a_follower_that_reports_a_verified_kit() {
         "{pulls:?}"
     );
 
-    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let recorded = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -81,7 +79,7 @@ fn ui_claims_go_only_to_a_follower_that_reports_a_verified_kit() {
     );
     assert_eq!(waiting(&mac_ui).reason.as_deref(), Some("host_os_mismatch"));
 
-    super::super::host_ui_routing::write_kit(kit_home.path(), true);
+    crate::host_ui_routing::write_kit(kit_home.path(), true);
     let kit_drain = pair.start_drain();
     let kit_leaf = pair.running_leaf(&kit_drain, 1);
     assert_eq!(pair.claimed_task(&kit_leaf), ui);

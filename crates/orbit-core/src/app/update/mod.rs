@@ -3,27 +3,16 @@
 //! Tier: leaf. Names: none.
 
 mod admission;
-
 pub mod channel;
-
 pub mod converge;
-
 mod environment;
-
 pub mod flow;
-
 pub mod local_candidate;
-
 pub mod lock;
-
 mod report;
-
 pub mod source;
-
 pub mod stage;
-
 mod trust;
-
 pub mod version;
 
 pub use admission::{

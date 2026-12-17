@@ -1,6 +1,6 @@
 use std::io;
 
-use super::super::pipe::is_closed_stdout_panic;
+use crate::output::common::pipe::is_closed_stdout_panic;
 
 #[test]
 fn an_unwritable_stdout_still_panics() {

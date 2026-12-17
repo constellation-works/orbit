@@ -1,7 +1,6 @@
 ---
 type: design
 summary: "Glossary: Federated MCP"
-last_updated: 2026-11-05
 last_validated: 2026-12-05
 title: Glossary — Federated MCP
 owner: grok
@@ -10,6 +9,7 @@ feature: federated-mcp
 tags: [federated-mcp, glossary]
 related_features: [federated-mcp, host-registry, mcp-bridge]
 related_artifacts: [ORB-11044, ORB-11023, ORB-11010, ORB-11009, ORB-11008]
+created_date: 2026-08-23
 ---
 
 # Glossary: Federated MCP

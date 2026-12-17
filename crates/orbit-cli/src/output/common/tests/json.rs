@@ -10,9 +10,9 @@ use orbit_types::workflow::{RESIDENT_ACTION_EVENT, ResidentActionPhase, Resident
 use serde_json::{Value, json};
 use std::process::Command;
 
-use super::super::json::error_payload;
 use crate::command::tool::{ToolCommand, ToolRunArgs, ToolSubcommand};
 use crate::command::{Cli, Commands};
+use crate::output::common::json::error_payload;
 
 fn run_isolated_test(test_name: &str) -> bool {
     const CHILD: &str = "ORBIT_TEST_ISOLATED_OUTPUT_JSON";
@@ -122,7 +122,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
         "schema": "resident.mandate/v1",
         "goal": "Watch work",
         "exit_criteria": ["Done"],
-        "workspaces": [runtime.workspace_id().expect("workspace id")],
+        "workspaces": [runtime.base().workspace_id().expect("workspace id")],
         "watch": {"tasks": [watched], "tags": []},
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120},
@@ -141,7 +141,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
     )
     .expect("attach mandate");
 
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     jobs.insert_automation_job_run(
         "resident_cycle_pipeline",
         json!({"task_ids": [mandate]}),
@@ -190,7 +190,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
         "{payload}"
     );
 
-    let comments = task::get_task_comments(&runtime, &watched).expect("watched comments");
+    let comments = task::get_task_comments(runtime.stored(), &watched).expect("watched comments");
     assert!(
         comments
             .iter()
@@ -198,7 +198,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
         "expected task.update handler to succeed before ledger close failed: {comments:?}"
     );
 
-    let rows: Vec<ResidentActionRow> = task::get_task_history(&runtime, &mandate)
+    let rows: Vec<ResidentActionRow> = task::get_task_history(runtime.stored(), &mandate)
         .expect("mandate history")
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -217,7 +217,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
     let denied = error_payload(&refusal);
     assert!(denied.get("action_key").is_none(), "{denied}");
     assert_eq!(
-        task::get_task_history(&runtime, &mandate)
+        task::get_task_history(runtime.stored(), &mandate)
             .expect("mandate history after refusal")
             .iter()
             .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)

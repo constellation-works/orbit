@@ -8,15 +8,15 @@ use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::{JobRun, JobRunState};
 use tempfile::tempdir;
 
-use crate::OrbitRuntime;
 use crate::adapter::engine_host::EngineHost;
 use crate::app::task;
 use crate::app::task::TaskRecords;
+use crate::runtime::Run;
 use crate::task_params_test_support::task_create_params;
 
 const PIPELINE_JOB: &str = "task_pr_pipeline";
 
-fn test_runtime() -> (tempfile::TempDir, OrbitRuntime, std::path::PathBuf) {
+fn test_runtime() -> (tempfile::TempDir, Run, std::path::PathBuf) {
     let root = tempdir().expect("create tempdir");
     let global_root = root.path().join("global");
     let repo_root = root.path().join("repo");
@@ -24,26 +24,23 @@ fn test_runtime() -> (tempfile::TempDir, OrbitRuntime, std::path::PathBuf) {
     std::fs::create_dir_all(&global_root).expect("create global root");
     std::fs::create_dir_all(&workspace_root).expect("create workspace root");
     let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+        crate::composition::from_roots(&global_root, &workspace_root).expect("build test runtime");
     (root, runtime, repo_root)
 }
 
-fn create_backlog_task(
-    runtime: &OrbitRuntime,
-    _repo_root: &std::path::Path,
-    id_hint: &str,
-) -> String {
+fn create_backlog_task(runtime: &Run, _repo_root: &std::path::Path, id_hint: &str) -> String {
     create_task(runtime, id_hint, None, Vec::new())
 }
 
 /// A backlog task, with `complexity` when admission needs one assessed.
 fn create_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     id_hint: &str,
     complexity: Option<TaskComplexity>,
     context_files: Vec<String>,
 ) -> String {
     runtime
+        .stored()
         .stores()
         .task_records()
         .create(TaskCreateParams {
@@ -57,7 +54,7 @@ fn create_task(
 
 /// Mirror `worktree_setup`'s coupling-in: stamp the run's `job_run_id` and move
 /// the task to `status`.
-fn couple_task(runtime: &OrbitRuntime, task_id: &str, run_id: &str, status: TaskStatus) {
+fn couple_task(runtime: &Run, task_id: &str, run_id: &str, status: TaskStatus) {
     EngineHost::new(runtime)
         .apply_task_automation_update(
             task_id,
@@ -70,13 +67,15 @@ fn couple_task(runtime: &OrbitRuntime, task_id: &str, run_id: &str, status: Task
         .expect("couple task to run");
 }
 
-fn insert_running_pipeline_run(runtime: &OrbitRuntime) -> JobRun {
+fn insert_running_pipeline_run(runtime: &Run) -> JobRun {
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run(PIPELINE_JOB, 1, Utc::now(), None, None)
         .expect("insert pipeline run");
     runtime
+        .stored()
         .stores()
         .jobs()
         .mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
@@ -84,7 +83,7 @@ fn insert_running_pipeline_run(runtime: &OrbitRuntime) -> JobRun {
     run
 }
 
-fn finalize_failed(runtime: &OrbitRuntime, run_id: &str) -> bool {
+fn finalize_failed(runtime: &Run, run_id: &str) -> bool {
     crate::app::run::finalize_job_run_with_reservation_cleanup(
         runtime,
         run_id,
@@ -101,7 +100,7 @@ fn finalize_failed(runtime: &OrbitRuntime, run_id: &str) -> bool {
 /// the finalizer, which detached resume fixtures must wait for.
 #[test]
 fn terminal_run_publication_precedes_coupled_task_cleanup() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &terminal_run_publication_precedes_coupled_task_cleanup,
     )) {
         return;
@@ -114,6 +113,7 @@ fn terminal_run_publication_precedes_coupled_task_cleanup() {
     let mut finalizer = None;
     let mut at_terminal = None;
     runtime
+        .stored()
         .stores()
         .tasks()
         .with_task_write_lock(&task_id, &mut || {
@@ -135,7 +135,7 @@ fn terminal_run_publication_precedes_coupled_task_cleanup() {
                 );
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
-            at_terminal = Some(task::get_task(&runtime, &task_id)?.status);
+            at_terminal = Some(task::get_task(runtime.stored(), &task_id)?.status);
             Ok(())
         })
         .unwrap();
@@ -147,7 +147,7 @@ fn terminal_run_publication_precedes_coupled_task_cleanup() {
         "terminal publication alone does not establish coupled-task cleanup"
     );
     assert_eq!(
-        task::get_task(&runtime, &task_id).unwrap().status,
+        task::get_task(runtime.stored(), &task_id).unwrap().status,
         TaskStatus::Blocked,
         "waiting for finalizer exit observes completed task cleanup"
     );

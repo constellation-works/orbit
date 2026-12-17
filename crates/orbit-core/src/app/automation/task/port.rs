@@ -8,13 +8,13 @@ use orbit_types::workflow::automation::members::{MemberAttempt, PreparationPolic
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::automation::members;
 use crate::app::automation::preparation;
 use crate::app::automation::source::Source;
+use crate::app::task::PilotFingerprints;
+use crate::app::task::PilotTaskReservation;
 use crate::app::task::{SourceGit, TaskAutomationPort};
-use crate::application::contracts::PilotFingerprints;
-use crate::application::contracts::PilotTaskReservation;
+use crate::runtime::Run;
 
 impl SourceGit for Source<'_> {
     fn git(&self, args: &[&str]) -> Result<String, AutomationError> {
@@ -32,17 +32,17 @@ impl SourceGit for Source<'_> {
 
 /// The state scheduler's implementation of the task-owned
 /// [`TaskAutomationPort`], bound in `app::port`.
-pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct TaskPort<'a>(pub(crate) &'a Run);
 
 impl TaskAutomationPort for TaskPort<'_> {
     fn task_pilot_state(&self) -> TaskPilotState {
-        preparation::FootprintPilots::load(self.0).state()
+        preparation::FootprintPilots::load(self.0.stored()).state()
     }
 
     fn bounded_source(&self) -> Box<dyn SourceGit + '_> {
         Box::new(Source::new(
-            &self.0.paths().repo_root,
-            self.0.execution_env_policy().process_env(),
+            &self.0.base().paths().repo_root,
+            self.0.base().environment().delivery_environment(),
         ))
     }
 
@@ -55,7 +55,7 @@ impl TaskAutomationPort for TaskPort<'_> {
     }
 
     fn state_claim(&self, value: &Value) -> Result<Option<MemberAttempt>, OrbitError> {
-        members::claim(self.0, value)
+        members::claim(self.0.stored(), value)
     }
 
     fn stale_claimed_tasks(
@@ -66,14 +66,14 @@ impl TaskAutomationPort for TaskPort<'_> {
         task_ids: &[String],
         material: &BTreeMap<String, Vec<String>>,
     ) -> Result<BTreeMap<String, String>, OrbitError> {
-        members::stale_tasks(self.0, claim, policy, prepared, task_ids, material)
+        members::stale_tasks(self.0.stored(), claim, policy, prepared, task_ids, material)
     }
 
     fn claim_preparation_policy(
         &self,
         claim: Option<&MemberAttempt>,
     ) -> Result<PreparationPolicy, OrbitError> {
-        preparation::claim_policy(self.0, claim)
+        preparation::claim_policy(self.0.base(), claim)
     }
 
     fn task_material_fingerprint(
@@ -82,7 +82,7 @@ impl TaskAutomationPort for TaskPort<'_> {
         revision: &str,
         policy: &PreparationPolicy,
     ) -> Result<String, AutomationError> {
-        preparation::fingerprint(self.0, task, revision, policy)
+        preparation::fingerprint(self.0.host(), task, revision, policy)
     }
 
     fn task_pilot_fingerprint(
@@ -91,7 +91,7 @@ impl TaskAutomationPort for TaskPort<'_> {
         revision: Option<&str>,
         policy: &PreparationPolicy,
     ) -> Result<String, AutomationError> {
-        preparation::pilot_fingerprint(self.0, task, revision, policy)
+        preparation::pilot_fingerprint(self.0.host(), task, revision, policy)
     }
 
     fn task_pilot_fingerprints(
@@ -100,7 +100,7 @@ impl TaskAutomationPort for TaskPort<'_> {
         revision: &str,
         policy: &PreparationPolicy,
     ) -> Result<PilotFingerprints, AutomationError> {
-        preparation::fingerprints(self.0, task, revision, policy)
+        preparation::fingerprints(self.0.host(), task, revision, policy)
     }
 
     fn task_freshness_digests(
@@ -109,7 +109,7 @@ impl TaskAutomationPort for TaskPort<'_> {
         revision: &str,
         policy: &PreparationPolicy,
     ) -> Result<BTreeMap<String, String>, AutomationError> {
-        preparation::component_digests(self.0, task, revision, policy)
+        preparation::component_digests(self.0.host(), task, revision, policy)
     }
 
     fn pilot_preparation_holders(&self) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {
@@ -128,7 +128,11 @@ impl TaskAutomationPort for TaskPort<'_> {
     }
 
     fn has_open_delivery_batch_attempt(&self, task_id: &str) -> Result<bool, OrbitError> {
-        super::actions::has_open_delivery_batch_attempt(self.0, task_id)
+        super::actions::has_open_delivery_batch_attempt(self.0.stored(), task_id)
+    }
+
+    fn superseded_delivery_attempt(&self, task_id: &str) -> Result<Option<String>, OrbitError> {
+        super::actions::superseded_delivery_attempt(self.0.stored(), task_id)
     }
 
     fn is_task_own_orbit_run(&self, task: &Task, run_id: Option<&str>) -> Result<bool, OrbitError> {

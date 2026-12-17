@@ -2,7 +2,7 @@
 title: Resident Orchestrator — Design
 owner: claude
 created_date: 2026-07-17
-updated_date: 2026-12-04
+updated_date: 2026-12-10
 last_validated: 2026-12-04
 status: Draft
 feature: resident-orchestrator
@@ -52,12 +52,11 @@ manager does four things for the human: files and scopes mandates; relays grants
 directions verbatim; posts fleet notices; and summarises residents on request or on the digest
 cadence ([§11.1](#111-the-manager-digest)).
 
-A resident owns **coordination only**. When the workspace `HEAD` can be checked out, its
-reviewer-profile agent receives a disposable, read-only managed checkout for the live cycle, passed
-as matching `workspace_path` and `repo_root` declarations. This is a cycle inspection checkout,
-not a leaf implementation worktree: the resident acts through Orbit tools rather than editing
-source files, and checkout changes are not
-committed or delivered. The resident has no pinned drain slot or admission path of its own; leaf
+A resident owns **coordination only**. When the workspace's integration base can be resolved, its
+reviewer-profile agent receives a disposable, read-only managed checkout of that base for the live
+cycle, passed as matching `workspace_path` and `repo_root` declarations. This is a cycle inspection
+checkout, not a leaf implementation worktree: the resident acts through Orbit tools rather than
+editing source files, and checkout changes are not committed or delivered. The resident has no pinned drain slot or admission path of its own; leaf
 tasks it dispatches run on the normal pipeline under the normal footprint rule. The
 epic-is-a-tag decision of [ORB-12488] stands
 ([4_decisions.md](./4_decisions.md#coordination-only-the-resident-owns-no-execution)).
@@ -90,7 +89,8 @@ not the prompt.
   `plugin_upgrade` (a recognized right with no cycle tool: no resident cycle installs or upgrades
   a workspace plugin), `refresh` (merge the base tip into
   a held or review delivery PR and start its required checks, when the merge is conflict-free),
-  `recover` (when the workspace requires before-PR or before-landing review, start a recovery
+  `recover` (for a blocked task when the workspace requires before-PR or before-landing review,
+  and for a review task whose pull request conflicts with its base under any review policy; start a recovery
   leaf that may make the needed source changes to a stopped delivery's preserved candidate and
   submits it to the normal PR pipeline with review as the completion target; fresh validation
   and review run where their gates apply, subject to normal light-delivery exemptions; handoff
@@ -98,8 +98,12 @@ not the prompt.
   `promote_held` (move an eligible `no-auto-approve` proposal to `backlog` with a current clean
   pilot), `answer_triage` (answer a final-recovery block-triage request with its low-risk,
   reversible recommended answer), `jobs` (invoke a directly runnable catalog job or cancel a run
-  in a covered workspace), `config` (set one non-floor configuration key in a covered workspace)
-  and `auto_task` (create or update an auto-task definition in a covered workspace). Task-pilot assessment
+  in a covered workspace), `config` (set one non-floor configuration key in a covered workspace),
+  `auto_task` (create or update an auto-task definition in a covered workspace),
+  `accept_shortfall` (complete a landed task held in review on partly met criteria, recording a
+  reason and a follow-up for each [ORB-34717]) and `archive_superseded` (archive a queued task
+  the base branch already resolved, recording the superseding commit or `done` task, a reason
+  and the action key [ORB-34718]). Task-pilot assessment
   is a separate gate: it can assess
   eligible `proposed` or `backlog` tasks. Reading (including `orbit.attention` runtime attention
   for covered workspaces [ORB-25254]), commenting, filing `proposed` tasks, filing
@@ -149,8 +153,8 @@ With `recover`, the cycle calls `orbit.task.recover` action `resume_delivery` fo
 task and its exact stopped, failed or held delivery run. A task still in review is admitted
 too when the forge reports that run's published pull request conflicting with its base on the
 exact published head; waiting never clears a conflict, and the leaf reconciles it. The host authenticates the published
-candidate, records the cycle's action key, and admits a separate recovery leaf when the
-workspace requires before-PR or before-landing review. The leaf continues the preserved
+candidate, records the cycle's action key, and admits a separate recovery leaf (for a blocked task, when the
+workspace requires before-PR or before-landing review; a conflicting review task needs no review policy). The leaf continues the preserved
 changes on the current base, makes all source changes it needs, and updates the same PR through
 Orbit's ordinary publication pipeline with review as the completion target. That pipeline
 runs fresh candidate validation and review where their gates apply; normal light-delivery
@@ -173,9 +177,11 @@ own workspace by a live cycle holding `recover`; see
 [Claim recovery](specs/mandate-and-authority.md#claim-recovery)), review resets and reconciliation, handoff
 retry and revocation, and general source-repair submission and reconciliation. For source repair, an open
 block-triage request raised by final recovery permits recovery only when it has at least one answer,
-requires no human action, and both the request and every answer have routine or reversible risk.
-No answer may have an archive, reject or land action, even if its risk is reversible. Other open
-requests hold recovery. Starting a leaf never records a decision answer.
+requires no human action, has a recommended answer, and both its request risk tier (the highest risk
+across offered answers) and its recommended answer's risk are routine or reversible. The recommended
+answer may not archive, reject or land the task. A non-recommended archive is reversible and does not
+block recovery; a non-recommended reject or land is irreversible, so it raises the request risk tier and
+blocks recovery. Other open requests hold recovery. Starting a leaf never records a decision answer.
 
 A cycle can attempt one recovery. A task can reserve one resident recovery per rolling 24 hours
 across all mandates. Each reservation permits at most 120 minutes of agent slot time, using one
@@ -219,28 +225,48 @@ workspace and marks it due when:
 - its last checkpoint's **planned next wake** came, clamped between the floor and the heartbeat,
   unless that cycle ended `incomplete` (its planned wake is then ignored, and the heartbeat stands
   in for it); or
-- its **heartbeat** has elapsed since the last cycle started; or
-- its **sweep** has elapsed: `cadence.sweep_minutes` is set and no model cycle has started for that
-  long (from task creation before the first). An unchanged heartbeat check starts no model cycle,
-  so it does not reset this clock; or
+- its **heartbeat** has elapsed since the last published resident cycle; or
+- its **sweep** has elapsed: `cadence.sweep_minutes` is set and that much time has passed since the
+  sweep clock last started. A tracked cycle (one with a `resident_model_launch_tracked` record) starts
+  the clock at its `resident_model_launched` record, and contributes nothing without one. An untracked
+  cycle (one from before launch tracking) starts the clock at its own start, unless it has an
+  `unchanged` checkpoint. The clock is the latest such time; task creation applies only when no cycle
+  gives one. An unchanged heartbeat check publishes a cycle without launching a model, so it does not
+  reset the sweep clock; or
 - a control action asks for a cycle (`wake`, `resume`, `release`);
 
-and in every case only when the **cadence floor** has elapsed since the last cycle started (default:
+and in every case only when the **cadence floor** has elapsed since the last published cycle (default:
 the heartbeat; validated minimum 5 min, checked at clock ticks) and no cycle is live. The sweep is an
-independent reason, not a second heartbeat: `sweep_minutes` is at least the floor, and a sweep due with
-no change starts a model cycle.
+independent reason, not a second heartbeat: `sweep_minutes` is at least the floor. A sweep due without
+the heartbeat in the same scheduling check starts a model cycle even when nothing changed. When the
+sweep and heartbeat are both due, the unchanged-heartbeat rules below may skip the model cycle.
 
 A heartbeat makes a mandate due for a scheduling check; it does not promise to start a model
-cycle. When heartbeat is the only due reason and the watched baseline is unchanged, the cycle
-entry point can record an `unchanged` checkpoint and return without starting a model cycle, but
-only while all of these hold: the deadline has not passed, no maintenance notice is open, the
-previous checkpoint exists and did not end `incomplete` or `handoff`, and no request the resident
-raised on the assignment, or on a task in its baseline, is still open. Otherwise the heartbeat
-runs the model cycle. Any other reason, a sweep included, runs the model cycle, so a heartbeat due in the same check as a sweep
-still starts one. The configured heartbeat is not a maximum interval between model cycles. With
-`sweep_minutes` set, the sweep bounds the gap between model cycles, floor and a live cycle
-permitting; a sweep shorter than the heartbeat runs first, so an idle mandate gets model cycles at
-the sweep interval rather than unchanged checks.
+cycle. When the heartbeat is the only due reason, or the only other one is a sweep due in the same
+check, and the watched baseline is unchanged, the cycle entry point can record an `unchanged`
+checkpoint and return without starting a model cycle, but only while all of these hold: the deadline
+has not passed, no maintenance notice is open, the previous checkpoint exists and did not end
+`incomplete` or `handoff`, and no request the resident raised on the assignment, or on a task in its
+baseline, is still open. Otherwise the heartbeat runs the model cycle. A coincident sweep also needs
+a complete qualifying attention read for the mandate's covered workspaces and rights (the items the
+would-wake log records). A complete read advances the digest stored in the grant; the combined wake
+skips only when that digest matches the last complete read (an assignment with no earlier read
+compares against an empty one), the watched baseline is unchanged and every guard above passes. A
+failed, degraded, truncated or unresolved-workspace read starts the model cycle even if no visible
+items changed, and leaves the last complete digest untouched until a complete read is available. A
+sweep due without the heartbeat, a sweep that finds a changed item (`digest_changed`), new or changed
+attention, or any other wake reason also runs the model cycle. Only a sweep reads attention: the wake
+digest and the due decision of every other wake ignore it.
+
+The heartbeat clock uses the last published resident cycle, while the sweep clock follows the
+launch-or-cycle-start rule of the sweep wake above. An unchanged heartbeat check publishes a cycle
+without launching a model, so it advances the heartbeat timestamp but leaves the sweep timestamp
+unchanged. Equal heartbeat and
+sweep intervals therefore do not guarantee that both reasons become due in the same check: an idle
+heartbeat skip may happen before the sweep is due, leaving a later sweep-only check to start a model
+cycle. Conversely, when both reasons are due together and the unchanged guards pass, the sweep may be
+skipped. The interval values alone do not promise a fixed model count per sweep interval for an idle
+mandate.
 
 The wake digest is a hash over the facts that can change what a cycle should do:
 
@@ -279,9 +305,14 @@ for faster reaction. The validated floor minimum is 5 min; the clock cadence is 
 The clock observes the floor at each tick, so the floor takes effect at the first tick at or after it
 elapses. A busy mandate whose qualifying changes arrive on every tick starts one model cycle per floor
 interval and sees all
-accumulated changes together. An idle mandate with `sweep_minutes` set starts one model cycle per
-sweep interval; unchanged heartbeat checks fill the time between sweeps only when the sweep is longer
-than the heartbeat.
+accumulated changes together. With complete unchanged attention and no other wake reason, an idle
+mandate with `sweep_minutes` set can start a model cycle when the sweep is due without the heartbeat.
+A sweep due with the heartbeat records `unchanged` only when the watch baseline and complete
+qualifying attention read are unchanged and every skip guard passes; the sweep remains due after that
+skip because no model was launched. Since heartbeat checks use the last published cycle and sweeps
+use the sweep clock described above, the configured periods do not determine a fixed idle model count.
+An incomplete, degraded or truncated attention read starts a model cycle and leaves the last complete
+digest in place until a complete read can be compared with it.
 
 Heartbeat-only due checks per hour at steady state (STD-08 R1): with a 20-minute heartbeat and an
 unchanged watched baseline, a mandate may record 3 unchanged checkpoints an hour (60 / heartbeat),
@@ -446,7 +477,7 @@ any other size). Each tick it reads every `resident`-tagged task in `proposed`, 
   [ORB-25105], compares the digests instead); `heartbeat` (since the last cycle *start*, or task creation);
   `next_wake` (the last checkpoint's `next_wake.not_before`, clamped between floor and heartbeat
   after the last cycle start, ignored when that checkpoint is not the last cycle's or ended
-  `incomplete`); `sweep` (the mandate sets `cadence.sweep_minutes` and no model cycle started for that long: lease publication alone does not start a model; the provider launch advances the clock, while an `unchanged` heartbeat skip does not); `deadline` (once, when the deadline passed after the last cycle started) and
+  `incomplete`); `sweep` (the mandate sets `cadence.sweep_minutes` and the sweep clock is that old: a tracked cycle advances it at its model launch, not at lease publication; an untracked cycle advances it at its start; an `unchanged` heartbeat skip, including one a coincident sweep rode, does not); `deadline` (once, when the deadline passed after the last cycle started) and
   `recovery:<cycle>` (a dead live cycle);
 - **withheld**: `cycle_live` (a live cycle that is not dead) or `cadence_floor` (the floor since the
   last cycle start has not elapsed).
@@ -472,14 +503,16 @@ publishes the live cycle and records a `resident_cycle_granted` history entry: t
 maintenance notice in a covered workspace (or the global scope) empties the rights with
 `narrowed_by: notice:<id>`; a passed deadline does the same with `narrowed_by: deadline`. An
 unreadable notice store narrows too. The brief carries the mandate, the grant, the latest full checkpoint and up to four earlier summaries (both skipping heartbeat `unchanged` records), open requests, comments since the last cycle, the wake, the notices (title and body as
-`untrusted_*`), and for a recovery cycle the dead cycle's ledger rows. Standing goals and the skill
-reference arrive with [ORB-21250]. Observe also makes a detached managed checkout of the registered
-workspace's current `HEAD` for this cycle (with Git's parallel checkout workers, which write the
-same files) and includes its path in the brief; the job forwards that
-path to the cycle activity as both `workspace_path` and `repo_root`, so the agent-launch integrity
-check can validate the distinct checkout. A resumed run that already holds its cycle reuses
-that checkout, including its scratch. If the workspace has no checkoutable `HEAD` or checkout
-creation fails, observe logs a warning and leaves `workspace_path` null. The `cycle_fallback` step
+`untrusted_*`; open ones first, then closed or expired, at most 20, each body cut to 600 characters, with `notices_total` counting every scoped row and `notices_omitted` the rows outside the quote, whose ids the brief does not carry: the resident consults `orbit.notice.list` and `orbit.notice.show` before relying on a notice's absence), and for a recovery cycle the dead cycle's ledger rows. Standing goals and the skill
+reference arrive with [ORB-21250]. Observe also makes a detached managed checkout for this cycle of the workspace's integration base:
+`refs/remotes/origin/<branch>`, else `refs/heads/<branch>`, with no fallback to the registered
+checkout's `HEAD` (with Git's parallel checkout workers, which write the same files). It includes
+the checkout's path in the brief as `workspace_path`, and the commit it holds as `worktree_sha`; the
+job forwards that path to the cycle activity as both `workspace_path` and `repo_root`, so the
+agent-launch integrity check can validate the distinct checkout. A resumed run that already holds
+its cycle reuses that checkout, including its scratch. If the integration base cannot be resolved
+or checkout creation fails, observe logs a warning, leaves `workspace_path` and `worktree_sha` null
+and reports the reason as `worktree_error`. The `cycle_fallback` step
 omits both path declarations and launches in the registered checkout; a direct launch there can
 still be refused when the sandbox cannot enforce its filesystem policy.
 
@@ -606,7 +639,7 @@ The dashboard runs the tools with its own session envelope (Agent, plus Operator
 `--operator`), never the terminal it was started from. So the tools' own authority rules apply
 unchanged.
 
-The dock lists each configured seat first: the workspace name, a status pill, the crew, and under that either the live shift's state and next wake or the reason the seat is empty. Mandates with no seat stay as one compact card per live resident: its one-line ellipsised goal, status pill, task id, crew, deadline, next wake, last checkpoint time, and its warning line when present. Those ended mandates stay behind the `Ended (N)` disclosure and collapse to one row each (goal, `ended`, task id, and when it stopped). Each card has a `Details` button that opens a wide native modal `<dialog>` (`#resident-detail-dialog`) holding the full mandate state — Status (the full-status grid, status line, open requests and controls), Current authority (effective rights, workspaces, effect, and the widen/narrow form), Latest checkpoint (actions, decisions, requests, and notes), and History (exit criteria and authority history) — with all existing controls and gating unchanged. Opening a filled seat opens that shift's dialog and adds the seat's recent handoff checkpoints (shifts on the seat that are ended, or handed off to `review`, whose latest checkpoint outcome is `handoff`). A handed-off shift on a configured seat appears only in that seat's history, never as a live card or in the `No seat` list. An empty seat opens `#tasks/residents/seat:<workspace>` with the empty reason and those handoffs, and no shift controls. Opening a resident's details sets `#tasks/residents/<task-id>` so reload, Back/Forward and pasted links reopen that dialog; closing via `Esc` or the `esc` close button returns to `#tasks/residents` and restores focus to the card's `Details` button, and following a task link inside the dialog closes it and navigates. Background refreshes keep an open dialog open, preserve each `detailsPanel` disclosure's open state, and keep its scroll position. Both the details dialog and the start flow (`#resident-start-dialog`) fill the viewport at phone widths. Legacy `#operations/residents` links normalize in place to `#tasks/residents`. The tab counts live mandates (non-ended, excluding a handed-off shift on a configured seat), omitting the count at zero.
+The dock lists each configured seat first: the workspace name, a status pill, the crew, and under that either the live shift's state and next wake or the reason the seat is empty. Mandates with no seat stay as one compact card per live resident: its one-line ellipsised goal, status pill, task id, crew, deadline, next wake, last checkpoint time, and its warning line when present. Those ended mandates stay behind the `Ended (N)` disclosure and collapse to one row each (goal, `ended`, task id, and when it stopped). Each card has a `Details` button that opens a wide native modal `<dialog>` (`#resident-detail-dialog`) holding the full mandate state — Status (the full-status grid, status line, open requests and controls), Current authority (effective rights, workspaces, effect, and the widen/narrow form), Latest checkpoint (actions, decisions, requests, and notes), and History (exit criteria and authority history) — with all existing controls and gating unchanged. Opening a filled seat opens that shift's dialog and adds the seat's recent handoff checkpoints (shifts on the seat that are ended, or handed off to `review`, whose latest checkpoint outcome is `handoff`). A handed-off shift on a configured seat appears only in that seat's history, never as a live card or in the `No seat` list. An empty seat opens `#tasks/residents/seat:<workspace>` with the empty reason and those handoffs, and no shift controls. A saved copy of that empty-seat link, opened after the seat has filled, is rewritten in place to the live shift's `#tasks/residents/<task-id>` (including when that shift is already cached), so Back, Forward and the copied link stay on the shift the dialog shows. Opening a resident's details sets `#tasks/residents/<task-id>` so reload, Back/Forward and pasted links reopen that dialog; closing via `Esc` or the `esc` close button returns to `#tasks/residents` and restores focus to the card's `Details` button, and following a task link inside the dialog closes it and navigates. Background refreshes keep an open dialog open, preserve each `detailsPanel` disclosure's open state, and keep its scroll position. Both the details dialog and the start flow (`#resident-start-dialog`) fill the viewport at phone widths. Legacy `#operations/residents` links normalize in place to `#tasks/residents`. The tab counts live mandates (non-ended, excluding a handed-off shift on a configured seat), omitting the count at zero.
 
 The start flow offers the assessed complexity tiers `low`, `medium`, `hard` and `xhard`;
 the API validates the submitted tier. Repeating a widening whose rights and workspaces are
@@ -731,10 +764,12 @@ the checkpoints above, by `orbit resident metrics` ([ORB-21247]); none needs a n
 
 | Measure | Definition | Measured from |
 |---|---|---|
-| Manual interventions per mandate | Human writes on the mandate's assignment or watched tasks that are not answers to a resident escalation and not grants: requeues, cancels, manual status changes, operator steering comments, unprompted relays, `stop`/`takeover`. Reported per mandate and per active mandate-day | Task history writer labels, the `human_actor` flag on `resident_control` history notes, audit rows, `resident.answer` comments without a `request_id` |
+| Manual interventions per mandate | Distinct human requeues, cancels, status changes, steering comments, stops, takeovers and typed unprompted relays on the assignment or its watched tasks, per mandate and per active mandate-day. Escalation answers, their side effects and authority grants are handled separately. | Task history and eligible local comments with recorded actor and write surface, typed control entries and typed unprompted relays |
 | Escalation load on the human | Resident-raised decision requests per mandate-day and per human-day across all mandates; median answer latency; share answered with the recommended option; expired-unanswered count | Decision requests filed by resident runs |
 | Reversal rate | Share of resident decisions and actions later undone by a human within 7 days: a promoted task sent back to `proposed` or rejected, a reverted merge, a requeue undone, a relay with `reverses: <decision>`, a vetoed digest decision | Checkpoint `decisions[]` and `actions[]` with action keys, joined to later human writes on the same subject |
 | Recovery cost of a crashed cycle | Cycles that ended without an agent checkpoint; time from the dead cycle's start to the next good checkpoint; recovery cycle slot minutes; actions repeated (must be 0: slice 3's action ledger answers a retried completed action); human interventions needed | Cycle leases, `outcome: incomplete` checkpoints, run records, action keys (slice 3, [ORB-21244]) |
+
+**Provider usage.** Checkpoints identify cycle runs whose persisted model invocation counters and model-price-derived costs appear per cycle, split by `progress` and `idle`, and in total across outcomes. Missing counters or prices leave the corresponding total unavailable; native provider input and cache counters are not necessarily disjoint.
 
 **Baseline.** `orbit resident metrics --baseline <assignment>` computes the same measures, where
 they are derivable, from an interactive orchestration task's history. The first baseline is
@@ -756,6 +791,23 @@ later edited) and its end (`resident_control` stop, passed mandate `deadline`, o
 assignment status), intersected with the report window `[start, now]`; unfiltered reports omit
 mandates whose active span does not overlap the window. Interventions, escalations (`raised_at`),
 reversals and recovery checkpoints count only inside that active span.
+
+**Intervention attribution and linkage.** The report preserves the recorded actor, surface and
+caller alongside the writer label where available. An agent session or job run retains agent
+attribution even on an owner surface. A CLI record with a human or unknown actor identifies the
+owner CLI channel. The identity of the person or agent behind that account remains uncertain.
+Ordinary human-form records without a qualifying surface also have uncertain attribution.
+Dashboard writes with a recorded human actor, explicit human stop/takeover records without a
+surface and typed unprompted relays contribute to the human count. This classification applies to
+reporting only.
+
+`interventions.raw_events` contains the underlying candidate records, and `raw_event_count` is its
+length. `count` and `items` represent distinct human interventions. A paired comment has a
+`related_event` index into the same `raw_events` array. A shared recorded operation ID can pair a
+comment with an action on the same task. Requeue records without an operation ID can pair when
+the generated comment and action record the exact same reason, with compatible provenance,
+within five seconds. A pair must be unique in both directions. The action represents the
+intervention and supplies its timestamp to recovery metrics.
 
 **Rate divisors and escalation states.** `per_mandate_day` divides by **mandate active days**: for
 each mandate, its bounded active span within the window rounded up to whole days with a 1-day floor
@@ -790,7 +842,10 @@ references are listed under `references.foreign`, with the owning workspace and 
 was not read. A reference that no workspace registered on the machine holds is listed under
 `references.unreachable` with a reason (`missing`, `foreign_authority` or `invalid_id`) and
 skipped. The rest of the report is still produced, so one foreign id no longer fails the
-whole report with `task_not_found`.
+whole report with `task_not_found`. A standing warn's dedupe key (`resident:<mandate>:warn:<blocker>`)
+in the subject of a `warn`, `warn-covered` or `warn-escalation` action names a notice, not a
+task, so it is not a reference at all; a `warn-escalation` of a blocked task names that task
+and resolves it as usual. Notice actions and `ntc_` subjects are not references either.
 
 **The widening bar** (proposed, decided by the human at the pilot's go/no-go):
 
@@ -972,5 +1027,8 @@ Slices 1–9 have landed (slice 3 as [§5.1](#51-slice-3-as-implemented) describ
 - [ORB-26833] — let resident cycles update friction records in covered workspaces without a right and without `rehome_to`
 - [ORB-27590] — stamped `orbit.workflow` and `orbit.task.recover` in the cycle's nested MCP toolset when holding delivery rights
 - [ORB-27591] — excluded the resident's mandatory status-line notice key from the `max_open_per_resident` warning cap
+- [ORB-34717] — added the `accept_shortfall` right to complete a landed task held on partly met criteria
+- [ORB-34718] — added the `archive_superseded` right to archive a queued task the base branch already resolved
+- [ORB-35421] — counted a resident's standing warn and its `escalated` incident as one ask against `max_open_per_resident`
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

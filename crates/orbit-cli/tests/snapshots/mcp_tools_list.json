@@ -1,7 +1,7 @@
 [
   {
     "name": "orbit_attention",
-    "description": "List operator waits and next actions, including `review_delivery_stalled`. See the Orbit skill's `references/attention-reading.md`.",
+    "description": "List waits and next actions. See the Orbit skill's `references/attention-reading.md`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -34,6 +34,7 @@
               "decision_open",
               "review_waiting",
               "review_delivery_stalled",
+              "merge_settlement_refused",
               "run_failed",
               "run_stuck",
               "claim_stale",
@@ -47,7 +48,11 @@
               "drain_paused",
               "drain_breaker_open",
               "held_ready",
-              "provider_limit_wait"
+              "provider_limit_wait",
+              "final_recovery_wait",
+              "parked_lock",
+              "act_open",
+              "act_failed"
             ]
           },
           "description": "Include kinds."
@@ -63,6 +68,7 @@
               "decision_open",
               "review_waiting",
               "review_delivery_stalled",
+              "merge_settlement_refused",
               "run_failed",
               "run_stuck",
               "claim_stale",
@@ -76,7 +82,11 @@
               "drain_paused",
               "drain_breaker_open",
               "held_ready",
-              "provider_limit_wait"
+              "provider_limit_wait",
+              "final_recovery_wait",
+              "parked_lock",
+              "act_open",
+              "act_failed"
             ]
           },
           "description": "Exclude kinds."
@@ -143,10 +153,6 @@
         "wait_grant": {
           "type": "boolean",
           "description": "Mint `orbit attention wait` token."
-        },
-        "candidate_read": {
-          "type": "boolean",
-          "description": "Internal aggregator flag; omit."
         }
       },
       "additionalProperties": true
@@ -300,6 +306,13 @@
           "description": "AND-filter by tag.",
           "minItems": 1
         },
+        "exclude_tag": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Drop hits carrying any listed tag; `ns:*` drops a namespace."
+        },
         "all": {
           "type": "boolean",
           "description": "Include all statuses."
@@ -378,7 +391,7 @@
   },
   {
     "name": "orbit_task_add",
-    "description": "Create a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
+    "description": "Create a task and return its JSON; rules: installed Orbit skill `references/task-fields-*.md`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -473,7 +486,7 @@
             "hard",
             "xhard"
           ],
-          "description": "Complexity."
+          "description": "Required unless request_id: low|medium|hard|xhard."
         },
         "type": {
           "type": "string",
@@ -597,7 +610,7 @@
   },
   {
     "name": "orbit_task_artifact",
-    "description": "Read/attach artifacts; list via `orbit_task_show` (`fields: [\"artifacts\"]`).",
+    "description": "Artifacts: `get` returns bytes inline; save via `orbit task artifact get --out`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -780,7 +793,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Name fields, or fetch one task with `orbit_task_show`; compact rows match `orbit tool run orbit.task.list`."
+          "description": "Name fields, or fetch one task with `orbit_task_show`; rows match `orbit tool run orbit.task.list`."
         },
         "view": {
           "type": "string",
@@ -859,7 +872,7 @@
         },
         "view": {
           "type": "string",
-          "description": "Bounded view; requires `workspace`, rejects `fields`, `field`, `run_id`, `snapshot`. The only accepted value is `bounded`."
+          "description": "Requires `workspace`, rejects `fields`, `field`, `run_id`, `snapshot`. The only accepted value is `bounded`."
         },
         "limit": {
           "type": "integer",
@@ -890,7 +903,7 @@
   },
   {
     "name": "orbit_task_update",
-    "description": "Update a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
+    "description": "Update a task and return its JSON; rules: installed Orbit skill `references/task-fields-*.md`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -931,6 +944,17 @@
           },
           "description": "New relations."
         },
+        "accept_shortfall": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Resident: accept partial criteria."
+        },
+        "archive_superseded": {
+          "type": "string",
+          "description": "Resident: superseding commit or task."
+        },
         "tags": {
           "type": "array",
           "items": {
@@ -962,7 +986,7 @@
         },
         "allow_drop_system_tags": {
           "type": "boolean",
-          "description": "Allow dropping system tags."
+          "description": "Drop system tags."
         },
         "plan": {
           "type": "string",
@@ -985,7 +1009,7 @@
         },
         "note": {
           "type": "string",
-          "description": "Status transition note."
+          "description": "Status note."
         },
         "priority": {
           "type": "string",
@@ -1019,19 +1043,19 @@
         },
         "source_task_id": {
           "type": "string",
-          "description": "Source bug ID (empty clears)."
+          "description": "Source bug ID."
         },
         "planned_by": {
           "type": "string",
-          "description": "Planner (empty clears)."
+          "description": "Planner."
         },
         "implemented_by": {
           "type": "string",
-          "description": "Implementer (empty clears)."
+          "description": "Implementer."
         },
         "execution_summary": {
           "type": "string",
-          "description": "Summary (empty clears)."
+          "description": "Summary."
         },
         "comment": {
           "type": "string",
@@ -1039,11 +1063,11 @@
         },
         "pr_status": {
           "type": "string",
-          "description": "PR status (empty clears)."
+          "description": "PR status."
         },
         "job_run_id": {
           "type": "string",
-          "description": "Job run ID (empty clears)."
+          "description": "Job run ID."
         },
         "crew": {
           "type": "string",
@@ -1051,7 +1075,7 @@
         },
         "orchestrator": {
           "type": "string",
-          "description": "Orchestrator (empty clears)."
+          "description": "Orchestrator."
         },
         "origin": {
           "type": "string",
@@ -1067,7 +1091,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Selectors (replaces list; empty clears)."
+          "description": "Selectors (replaces; empty clears)."
         },
         "allow_missing_context": {
           "type": "boolean",

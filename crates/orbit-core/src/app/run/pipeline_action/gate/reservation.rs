@@ -15,9 +15,10 @@ use orbit_types::task::{
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::app::run::JobAdmissionPort;
 use crate::app::task;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::stored::locks::{
     EmptyTaskSurfacePolicy, ReservationOutcome, TaskLockIndex, emit_expired_reservation_events,
     merge_task_lock_conflicts, parse_task_ids, prepare_reserve_with_index,
@@ -63,15 +64,15 @@ impl BundleDependencyAdmission {
 /// after reconciling stale owned reservations, plus live store reservations.
 /// Expired reservations met on the way are audited.
 pub(crate) fn context_conflict_check(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
     let task_ids = parse_task_ids(input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
-    let index = TaskLockIndex::load(runtime, &task_ids)
+    let index = TaskLockIndex::load(runtime.stored(), &task_ids)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
-    let repo_root = runtime.paths().repo_root.as_path();
+    let repo_root = runtime.base().paths().repo_root.as_path();
     let requested_files = requested_task_files_indexed(&index, &task_ids, repo_root)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let task_conflicts =
@@ -79,16 +80,17 @@ pub(crate) fn context_conflict_check(
     crate::app::run::reconcile_stale_owned_reservations_for_files(runtime, &requested_files, 32)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let reservation_check = runtime
+        .stored()
         .stores()
         .task_reservations()
         .check_task_reservation_conflicts(orbit_store::contract::TaskReservationCheckParams {
-            workspace_orbit_dir: workspace_orbit_dir(runtime),
-            workspace_id: workspace_task_reservation_id(runtime)
+            workspace_orbit_dir: workspace_orbit_dir(runtime.base()),
+            workspace_id: workspace_task_reservation_id(runtime.base())
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))?,
             requested_files,
         })
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
-    emit_expired_reservation_events(runtime, &reservation_check.expired_reservations)
+    emit_expired_reservation_events(runtime.stored(), &reservation_check.expired_reservations)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let conflicts = merge_task_lock_conflicts(task_conflicts, reservation_check.conflicts);
     Ok(serde_json::json!({
@@ -101,12 +103,12 @@ pub(crate) fn context_conflict_check(
 /// and otherwise try to reserve the bundle's footprint. Each outcome records
 /// the run's waiting reasons.
 pub(crate) fn reserve_locks(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     tool_context: &ToolContext,
 ) -> Result<Value, DispatchError> {
-    let admission = dependency_admission_for_input(runtime, input)
+    let admission = dependency_admission_for_input(runtime.stored(), input)
         .map_err(|err| DispatchError::action_failed(action, format!("{err}")))?;
     // Fail before the first poll: an archived/rejected/dangling
     // `blocked_by` target cannot be cleared by waiting, so returning
@@ -114,7 +116,7 @@ pub(crate) fn reserve_locks(
     // budget and then report a file conflict that does not exist.
     if !admission.unsatisfiable.is_empty() {
         update_run_waiting_reasons(
-            runtime,
+            runtime.stored(),
             input,
             non_empty(
                 admission
@@ -133,7 +135,7 @@ pub(crate) fn reserve_locks(
     }
     if !admission.waiting_on.is_empty() {
         update_run_waiting_reasons(
-            runtime,
+            runtime.stored(),
             input,
             Some(admission.waiting_on.clone()),
             None,
@@ -147,10 +149,10 @@ pub(crate) fn reserve_locks(
 
     let task_ids = parse_task_ids(input)
         .map_err(|err| DispatchError::action_failed(action, format!("{err}")))?;
-    let lock_index = TaskLockIndex::load(runtime, &task_ids)
+    let lock_index = TaskLockIndex::load(runtime.stored(), &task_ids)
         .map_err(|err| DispatchError::action_failed(action, format!("{err}")))?;
     let mut output = prepare_reserve_with_index(
-        runtime,
+        runtime.stored(),
         input.clone(),
         tool_context.agent_name.clone(),
         tool_context.model_name.clone(),
@@ -183,7 +185,13 @@ pub(crate) fn reserve_locks(
     output = operator_lock_override(runtime, input, output, tool_context, &task_ids)
         .map_err(|err| DispatchError::action_failed(action, format!("{err}")))?;
     let waiting_on_locks = waiting_locks_from_reserve_output(&output);
-    update_run_waiting_reasons(runtime, input, None, non_empty(waiting_on_locks), action)?;
+    update_run_waiting_reasons(
+        runtime.stored(),
+        input,
+        None,
+        non_empty(waiting_on_locks),
+        action,
+    )?;
     let mut output = output.into_step_output(Vec::new());
     if let Some(publication) = published_delivery {
         output["published_delivery"] = serde_json::json!(publication);
@@ -205,7 +213,7 @@ pub(crate) fn reserve_locks(
 /// adoption authentication and the execution-claim refusals elsewhere are
 /// untouched.
 fn operator_lock_override(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
     denied: ReservationOutcome,
     tool_context: &ToolContext,
@@ -231,7 +239,7 @@ fn operator_lock_override(
         // The published delivery's grant already holds no files; un-defer it.
         granted @ ReservationOutcome::Granted { .. } => granted,
         ReservationOutcome::Denied { .. } => reserve_deferred_footprint(
-            runtime,
+            runtime.stored(),
             input,
             tool_context.agent_name.clone(),
             tool_context.model_name.clone(),
@@ -240,7 +248,7 @@ fn operator_lock_override(
         )?,
     };
     let gate = crate::app::port::JobAdmission(runtime).lock_conflict_gate(&conflicts);
-    let actor = runtime.actor().label.clone();
+    let actor = runtime.base().actor().label.clone();
     for task_id in task_ids {
         crate::app::port::JobAdmission(runtime).record_readiness_override(
             task_id,
@@ -267,7 +275,7 @@ fn operator_lock_override(
 }
 
 pub(super) fn dependency_admission_for_input(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &Value,
 ) -> Result<BundleDependencyAdmission, OrbitError> {
     let Some(raw_task_ids) =
@@ -321,7 +329,7 @@ fn waiting_locks_from_reserve_output(output: &ReservationOutcome) -> Vec<String>
 }
 
 fn update_run_waiting_reasons(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &Value,
     waiting_on_deps: Option<Vec<String>>,
     waiting_on_locks: Option<Vec<String>>,

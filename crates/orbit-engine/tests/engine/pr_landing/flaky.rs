@@ -125,6 +125,7 @@ fn pr_open_keeps_latest_matching_flaky_history() {
                     .entry(TASK_ID.into())
                     .or_default()
                     .extend([&record, &newer].map(|record| TaskHistoryEntry {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         event: FLAKY_VALIDATION_EVENT.into(),

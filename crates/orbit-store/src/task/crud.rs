@@ -144,14 +144,16 @@ impl TaskV2Store {
         validate_os_tags(&tags)?;
         if let Some(hold) = &params.hold {
             hold.validate()?;
-            super::updates::require_hold_tag(&tags)?;
+            super::update::require_hold_tag(&tags)?;
         }
         let requires_labels = orbit_types::task::normalize_host_labels(
             params.requires_labels.clone(),
             orbit_types::task::REQUIRES_LABELS_FIELD,
         )?;
-        self.coordination
-            .guard_ordinary_footprint(params.status, &params.context_files)?;
+        if !orbit_types::task::is_no_diff_expected(&tags) {
+            self.coordination
+                .guard_ordinary_footprint(params.status, &params.context_files)?;
+        }
         let relations = relations_from_create_params(&params)?;
         self.registry
             .validate_new_task_relation_targets(&self.workspace_id, &relations)?;
@@ -182,6 +184,10 @@ impl TaskV2Store {
             .iter()
             .enumerate()
             .map(|(index, comment)| orbit_types::task::TaskCommentRowV2 {
+                actor: params
+                    .write_provenance
+                    .as_ref()
+                    .and_then(|write| write.actor.clone()),
                 schema_version: orbit_types::task::TASK_ARTIFACT_SCHEMA_VERSION,
                 comment_id: format!("C-{number:04}", number = index + 1),
                 at: comment.at,
@@ -191,6 +197,7 @@ impl TaskV2Store {
             })
             .collect();
         let mut events = vec![orbit_types::task::TaskEventRowV2 {
+            actor: None,
             schema_version: orbit_types::task::TASK_ARTIFACT_SCHEMA_VERSION,
             event_id: "EV-0001".to_string(),
             at: now,
@@ -205,7 +212,7 @@ impl TaskV2Store {
             caller: None,
         }];
         if let Some(hold) = &params.hold {
-            events.push(super::updates::event_row(
+            events.push(super::update::event_row(
                 next_event_id(&events),
                 now,
                 &params.actor,
@@ -227,6 +234,7 @@ impl TaskV2Store {
                 grant.generation = Some(event_id.clone());
             }
             events.push(orbit_types::task::TaskEventRowV2 {
+                actor: None,
                 schema_version: orbit_types::task::TASK_ARTIFACT_SCHEMA_VERSION,
                 event_id,
                 at: now,
@@ -250,6 +258,7 @@ impl TaskV2Store {
         if !granted_tools.is_empty() {
             let event_id = next_event_id(&events);
             events.push(orbit_types::task::TaskEventRowV2 {
+                actor: None,
                 schema_version: orbit_types::task::TASK_ARTIFACT_SCHEMA_VERSION,
                 event_id,
                 at: now,

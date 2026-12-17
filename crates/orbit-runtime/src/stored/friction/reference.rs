@@ -21,7 +21,7 @@ use orbit_store::{FrictionRepository, Snapshot};
 use orbit_types::identity::is_valid_friction_id;
 
 use super::{WorkspaceFrictions, files_root, store_for};
-use crate::RuntimeKernel;
+use crate::stored::Stored;
 use crate::workspace::catalog::WorkspaceScope;
 
 /// Which workspace partitions a caller's friction references may reach.
@@ -63,7 +63,7 @@ pub struct FrictionPartition {
     pub frictions: WorkspaceFrictions,
     /// The owning workspace's runtime. `None` for the caller's own partition
     /// and for a partition whose workspace is no longer registered here.
-    pub owner: Option<RuntimeKernel>,
+    pub owner: Option<Stored>,
 }
 
 enum Reference<'a> {
@@ -78,7 +78,7 @@ enum Reference<'a> {
     Bare(&'a str),
 }
 
-impl RuntimeKernel {
+impl Stored {
     /// Resolve `reference` to one stored report within `reach`.
     pub fn resolve_friction_reference(
         &self,
@@ -86,7 +86,7 @@ impl RuntimeKernel {
         reach: FrictionReach,
     ) -> Result<ResolvedFriction, OrbitError> {
         let raw = reference.trim();
-        let own = self.workspace_id()?;
+        let own = self.base().workspace_id()?;
         let missing = || OrbitError::not_found(NotFoundKind::Friction, raw);
         let store = self.sqlite_store()?;
         let snapshot = store.read()?;
@@ -154,10 +154,10 @@ impl RuntimeKernel {
         }
         let owner = self.registered_friction_owner(&resolved.workspace_id)?;
         let files_root = match &owner {
-            Some(owner) => files_root(owner),
+            Some(owner) => files_root(owner.base()),
             // A retired workspace has no taxonomy to load; its reports stay
             // readable, and writes are refused before they need one.
-            None => self.data_root().join("frictions"),
+            None => self.base().data_root().join("frictions"),
         };
         Ok(FrictionPartition {
             frictions: WorkspaceFrictions::open(
@@ -179,6 +179,7 @@ impl RuntimeKernel {
         records: &FrictionRepository<'_, Snapshot<'_>>,
     ) -> Result<Option<String>, OrbitError> {
         let own_logical = self
+            .base()
             .workspace_runtime_binding()
             .map(|binding| binding.logical_workspace_id.as_str());
         if selector == own || Some(selector) == own_logical {
@@ -207,14 +208,11 @@ impl RuntimeKernel {
         if reach == FrictionReach::Workspace {
             return Ok(None);
         }
-        Ok(Some(catalog.open(&target)?.workspace_id()?))
+        Ok(Some(catalog.open(&target)?.base().workspace_id()?))
     }
 
     /// The registered runtime whose workspace stores `workspace_id`.
-    fn registered_friction_owner(
-        &self,
-        workspace_id: &str,
-    ) -> Result<Option<RuntimeKernel>, OrbitError> {
+    fn registered_friction_owner(&self, workspace_id: &str) -> Result<Option<Stored>, OrbitError> {
         let Some(catalog) = self.workspace_catalog() else {
             return Ok(None);
         };
@@ -223,7 +221,7 @@ impl RuntimeKernel {
                 continue;
             }
             let owner = catalog.open(&target)?;
-            if owner.workspace_id()? == workspace_id {
+            if owner.base().workspace_id()? == workspace_id {
                 return Ok(Some(owner));
             }
         }

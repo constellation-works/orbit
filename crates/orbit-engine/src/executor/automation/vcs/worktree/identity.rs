@@ -8,6 +8,7 @@ use std::path::Path;
 use super::paths::{
     reject_unsafe_branch_prefix, resolve_worktree_path_from_prefix, sanitize_worktree_component,
 };
+use crate::context::VcsEnvironment;
 use crate::executor::automation::input::{input_string_field, required_input_string};
 
 /// Every top-level input key worktree identity derivation
@@ -94,7 +95,7 @@ impl WorktreeIdentity {
     /// The worktree directory this identity resolves to.
     pub(in crate::executor::automation) fn path(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         repo_root: &Path,
     ) -> Result<std::path::PathBuf, OrbitError> {
         resolve_worktree_path_from_prefix(process_env, repo_root, &self.branch_prefix, &self.run_id)
@@ -109,7 +110,7 @@ impl WorktreeIdentity {
     /// cannot tell after the fact which branch setup took.
     pub(in crate::executor::automation) fn fallback_path(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         repo_root: &Path,
     ) -> Result<Option<std::path::PathBuf>, OrbitError> {
         let fallback = fallback_run_id_for_tasks(&self.task_ids);

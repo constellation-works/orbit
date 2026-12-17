@@ -17,8 +17,8 @@ use orbit_common::governance::task::{TASK_CLI_OPTIONS_PARAM, TaskVerb};
 use orbit_core::app::task::{self, Command, Input, Outcome};
 use serde_json::{Map, Value, json};
 
-use super::super::operation_args::Invocation;
 use crate::command::operation::DispatchContext;
+use crate::command::operation_args::Invocation;
 use crate::command::{CommandOut, Payload};
 
 /// `orbit task add`'s CLI-only flags, carried to the handler as its CLI
@@ -191,6 +191,7 @@ fn prepare(
                 .into_cli_workspace_binding()?;
                 let owner = binding.workspace_id?;
                 let workspace = RegisteredRuntimeFactory::resolve_cli_owner_workspace_at(
+                    env,
                     &binding.global_root,
                     &binding.repo_root,
                     &owner,

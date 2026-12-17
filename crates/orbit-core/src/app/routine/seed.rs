@@ -67,6 +67,10 @@ pub(crate) const DEFAULT_ROUTINE_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/routines/resident_cycle.yaml"),
     ),
     (
+        "act_council",
+        include_str!("../../../assets/routines/act_council.yaml"),
+    ),
+    (
         "worktree_gc",
         include_str!("../../../assets/routines/worktree_gc.yaml"),
     ),
@@ -186,8 +190,10 @@ pub(crate) const SUPERSEDED_ROUTINE_TEMPLATES: &[(&str, &str)] = &[
 
 // Widened to pub(crate) for test access in sibling tests/routine.rs.
 pub(crate) const ROUTINE_NAME_PLACEHOLDER: &str = "__ORBIT_ROUTINE_NAME__";
+
 /// The registered machine id a seeded state trigger names as its owner.
 pub(crate) const OWNER_MACHINE_PLACEHOLDER: &str = "__ORBIT_OWNER_MACHINE__";
+
 /// The registered base branch a seeded state trigger observes; the same
 /// placeholder the delivery auto-task defaults use.
 pub(crate) const BASE_BRANCH_PLACEHOLDER: &str = crate::app::auto_task::BASE_BRANCH_PLACEHOLDER;

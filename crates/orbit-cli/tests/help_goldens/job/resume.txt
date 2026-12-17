@@ -29,6 +29,4 @@ Examples:
   orbit job resume jrun-20260704-0710
   orbit job resume jrun-20260704-0710 --wait
 
-Submits a new linked run to a detached worker and returns its run ID.
-Completed top-level checkpoints are reused. Use `orbit run show <RUN_ID>`
-to inspect it, or `--wait` to block and exit with its terminal outcome.
+Submits a new linked run to a detached worker and returns its run ID. Completed top-level checkpoints are reused. Use `orbit run show <RUN_ID>` to inspect it, or `--wait` to block and exit with its terminal outcome.

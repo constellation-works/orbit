@@ -2,13 +2,18 @@
 
 #[cfg(feature = "test-support")]
 mod fixture {
-    use std::{cell::RefCell, rc::Rc};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     type Clock = Rc<dyn Fn() -> u64>;
+
     type Probe = Rc<dyn Fn(&str, u64)>;
+
     thread_local! {
         static CLOCK: RefCell<Option<Clock>> = const { RefCell::new(None) };
         static PROBE: RefCell<Option<Probe>> = const { RefCell::new(None) };
     }
+
     /// Control the prerequisite clock and observe completed reads / DAG work.
     /// Real subprocess supervision still uses its real clock and finite timeout.
     pub fn with_prerequisite_clock<T>(
@@ -29,11 +34,13 @@ mod fixture {
         );
         run()
     }
+
     pub(super) fn now() -> Option<u64> {
         CLOCK
             .with(|slot| slot.borrow().clone())
             .map(|clock| clock())
     }
+
     pub(super) fn probe(label: &str, timeout: u64) {
         let probe = PROBE.with(|slot| slot.borrow().clone());
         if let Some(probe) = probe {
@@ -48,6 +55,7 @@ use serde_json::Value;
 use std::path::Path;
 
 use super::operations::{DEFAULT_TIMEOUT_MS, process};
+use crate::context::VcsEnvironment;
 
 #[cfg(feature = "test-support")]
 pub use fixture::with_prerequisite_clock;
@@ -105,7 +113,7 @@ impl Deadline {
     /// read killed at the per-read cap while budget remains keeps its error.
     pub(super) fn execute(
         self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         program: &str,
         args: Vec<String>,
         workspace: &Path,

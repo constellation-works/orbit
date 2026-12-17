@@ -1,12 +1,12 @@
 //! Unknown task selectors point callers to the supported source or fields.
 
 use orbit_common::OrbitError;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::task::TASK_SHOW_PROJECTION_FIELDS_CSV;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-fn test_runtime() -> (TempDir, OrbitRuntime, String) {
+fn test_runtime() -> (TempDir, Run, String) {
     let root =
         TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).expect("create tempdir");
     let global = root.path().join("global");
@@ -14,7 +14,8 @@ fn test_runtime() -> (TempDir, OrbitRuntime, String) {
     let workspace = repo.join(".orbit");
     std::fs::create_dir_all(&global).expect("create global root");
     std::fs::create_dir_all(&workspace).expect("create workspace root");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build test runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global, &workspace).expect("build test runtime");
     (root, runtime, repo.to_string_lossy().into_owned())
 }
 
@@ -33,52 +34,84 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         return;
     }
     let (_root, runtime, workspace) = test_runtime();
-    let added = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "Selector hint fixture",
-                "description": "Exercise task selector validation.",
-                "complexity": "low",
-                "workspace": workspace.clone(),
-                "model": "codex"
-            }),
-        )
-        .expect("seed a task through the task API");
+    let added = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "title": "Selector hint fixture",
+            "description": "Exercise task selector validation.",
+            "complexity": "low",
+            "workspace": workspace.clone(),
+            "model": "codex"
+        }),
+    )
+    .expect("seed a task through the task API");
     let id = added["id"].as_str().expect("task id");
+
+    let blocked_note = "Waiting for the owner decision.";
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({
+            "id": id,
+            "status": "blocked",
+            "note": blocked_note,
+            "model": "codex"
+        }),
+    )
+    .expect("block the fixture task with an explanatory status note");
+    let blocked_history = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.show",
+        json!({"id": id, "fields": ["history"], "model": "codex"}),
+    )
+    .expect("read the blocked task history projection");
+    assert!(
+        blocked_history["history"]
+            .as_array()
+            .expect("history projection is an array")
+            .iter()
+            .any(|entry| entry["note"] == blocked_note),
+        "the blocked task history carries its status-transition reason: {blocked_history}"
+    );
 
     let final_validation_error = format!(
         "unknown field selector `final_validation_commands`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}. Read `final_validation_commands` only from the injected execution envelope as `task.final_validation_commands`; it is absent when empty and is not an `orbit.task.show` field."
     );
-    let shown = invalid_input_message(runtime.run_tool(
+    let shown = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
         "orbit.task.show",
         json!({"id": id, "fields": ["final_validation_commands"], "model": "codex"}),
     ));
     assert_eq!(shown, final_validation_error);
 
-    let listed = invalid_input_message(runtime.run_tool(
+    let listed = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
         "orbit.task.list",
         json!({"fields": ["final_validation_commands"], "model": "codex"}),
     ));
     assert_eq!(listed, shown, "list uses the same shared selector message");
 
-    let added_with_invalid_projection = invalid_input_message(runtime.run_tool(
-        "orbit.task.add",
-        json!({
-            "title": "Invalid projection",
-            "description": "The invalid selector is rejected before a write.",
-            "complexity": "low",
-            "workspace": workspace.clone(),
-            "fields": ["final_validation_commands"],
-            "model": "codex"
-        }),
-    ));
+    let added_with_invalid_projection =
+        invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.task.add",
+            json!({
+                "title": "Invalid projection",
+                "description": "The invalid selector is rejected before a write.",
+                "complexity": "low",
+                "workspace": workspace.clone(),
+                "fields": ["final_validation_commands"],
+                "model": "codex"
+            }),
+        ));
     assert_eq!(
         added_with_invalid_projection, shown,
         "add uses the same shared selector message"
     );
 
-    let blocked_by = invalid_input_message(runtime.run_tool(
+    let blocked_by = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
         "orbit.task.show",
         json!({"id": id, "fields": ["blocked_by"], "model": "codex"}),
     ));
@@ -136,7 +169,19 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         ),
         (
             "blocked_reason",
-            "`blocked_reason` is not a task projection field; omit it or select a supported projection field.",
+            "`blocked_reason` is not a task projection field; select `history` to read the status-transition note that records why the task was blocked.",
+        ),
+        (
+            "pr_url",
+            "`pr_url` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded).",
+        ),
+        (
+            "pr_number",
+            "`pr_number` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded).",
+        ),
+        (
+            "pr",
+            "`pr` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded).",
         ),
         (
             "related_to",
@@ -144,7 +189,8 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         ),
     ];
     for (selector, recovery) in selector_hints {
-        let shown = invalid_input_message(runtime.run_tool(
+        let shown = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
             "orbit.task.show",
             json!({"id": id, "fields": [selector], "model": "codex"}),
         ));
@@ -174,11 +220,24 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         ),
         (
             "pr_url",
-            "`pr_url` is not a projection field; use `pr_status` for the task's pull-request status.",
+            "`pr_url` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded).",
+        ),
+        (
+            "pr_number",
+            "`pr_number` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded).",
+        ),
+        (
+            "pr",
+            "`pr` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded).",
+        ),
+        (
+            "blocked_reason",
+            "`blocked_reason` is not a task projection field; select `history` to read the status-transition note that records why the task was blocked.",
         ),
     ];
     for (selector, recovery) in list_selector_hints {
-        let listed = invalid_input_message(runtime.run_tool(
+        let listed = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
             "orbit.task.list",
             json!({"fields": [selector], "model": "codex"}),
         ));
@@ -197,13 +256,68 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         );
     }
 
-    let tasks_before = runtime
-        .run_tool(
-            "orbit.task.list",
-            json!({"fields": ["id"], "model": "codex"}),
-        )
-        .expect("list tasks before the refused add");
-    let added_with_warnings = invalid_input_message(runtime.run_tool(
+    let external_refs = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.show",
+        json!({"id": id, "fields": ["external_refs"], "model": "codex"}),
+    )
+    .expect("external_refs remains an accepted task projection");
+    assert!(external_refs["external_refs"].is_array());
+
+    // A numeric `github-pr` ref without a recorded URL still reports its
+    // number; a mixed record keeps the latest PR first and keeps any URL.
+    let mixed_id = orbit_core::app::task::add_task(
+        &runtime,
+        orbit_core::app::task::TaskAddParams {
+            title: "Mixed PR refs fixture".to_string(),
+            description: "Exercise number-only and with-URL github-pr projection.".to_string(),
+            acceptance_criteria: vec!["Mixed PR refs project in delivery order.".to_string()],
+            complexity: orbit_types::task::TaskComplexity::Low,
+            external_refs: vec![
+                orbit_types::task::ExternalRef::github_pr_with_url(
+                    "42",
+                    Some("https://github.com/o/r/pull/42"),
+                )
+                .expect("older PR ref with URL"),
+                orbit_types::task::ExternalRef::github_pr("43").expect("latest PR ref without URL"),
+            ],
+            ..Default::default()
+        },
+    )
+    .expect("seed mixed PR refs")
+    .id
+    .to_string();
+    let mixed = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.show",
+        json!({"id": mixed_id, "fields": ["external_refs"], "model": "codex"}),
+    )
+    .expect("read the mixed PR ref projection");
+    assert_eq!(
+        mixed["external_refs"][0]["id"], "43",
+        "the latest recorded `github-pr` stays first: {mixed}"
+    );
+    assert!(
+        mixed["external_refs"][0].get("url").is_none(),
+        "a number-only ref reports its number with no URL: {mixed}"
+    );
+    assert_eq!(
+        mixed["external_refs"][1]["id"], "42",
+        "the earlier PR stays recorded: {mixed}"
+    );
+    assert_eq!(
+        mixed["external_refs"][1]["url"], "https://github.com/o/r/pull/42",
+        "a recorded URL survives the projection: {mixed}"
+    );
+
+    let tasks_before = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.list",
+        json!({"fields": ["id"], "model": "codex"}),
+    )
+    .expect("list tasks before the refused add");
+    let added_with_warnings = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
         "orbit.task.add",
         json!({
             "title": "Warnings projection",
@@ -226,15 +340,16 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
             .any(|field| field == "warnings"),
         "warnings stays out of the projection vocabulary"
     );
-    let tasks_after = runtime
-        .run_tool(
-            "orbit.task.list",
-            json!({"fields": ["id"], "model": "codex"}),
-        )
-        .expect("list tasks after the refused add");
+    let tasks_after = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.list",
+        json!({"fields": ["id"], "model": "codex"}),
+    )
+    .expect("list tasks after the refused add");
     assert_eq!(tasks_before, tasks_after, "the refused add creates no task");
 
-    let unknown = invalid_input_message(runtime.run_tool(
+    let unknown = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
         "orbit.task.show",
         json!({"id": id, "fields": ["not_a_task_field"], "model": "codex"}),
     ));
@@ -254,18 +369,18 @@ fn task_write_and_show_refusals_name_valid_values() {
         return;
     }
     let (_root, runtime, workspace) = test_runtime();
-    let added = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "Value refusal fixture",
-                "description": "Exercise task value validation.",
-                "complexity": "low",
-                "workspace": workspace.clone(),
-                "model": "codex"
-            }),
-        )
-        .expect("seed a task through the task API");
+    let added = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "title": "Value refusal fixture",
+            "description": "Exercise task value validation.",
+            "complexity": "low",
+            "workspace": workspace.clone(),
+            "model": "codex"
+        }),
+    )
+    .expect("seed a task through the task API");
     let id = added["id"].as_str().expect("task id");
 
     for (tool, input, valid_values) in [
@@ -304,14 +419,17 @@ fn task_write_and_show_refusals_name_valid_values() {
             "valid complexities: low, medium, hard, xhard",
         ),
     ] {
-        let message = invalid_input_message(runtime.run_tool(tool, input));
+        let message = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+            &runtime, tool, input,
+        ));
         assert!(
             message.contains(valid_values),
             "{tool} refusal must name {valid_values}: {message}"
         );
     }
 
-    let unsupported_view = invalid_input_message(runtime.run_tool(
+    let unsupported_view = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
         "orbit.task.show",
         json!({"id": id, "view": "summary", "model": "codex"}),
     ));

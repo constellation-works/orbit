@@ -6,6 +6,60 @@ use super::test_support::{read_count, shell_quote, with_named_stub_path, write_e
 
 const ROLLUP_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+#[test]
+fn reviewed_merge_reports_only_the_unsent_handshake_when_requested() {
+    with_named_stub_path(
+        "merge handshake",
+        concat!(
+            module_path!(),
+            "::reviewed_merge_reports_only_the_unsent_handshake_when_requested"
+        ),
+        |fixture| {
+            let failure = fixture.join("failure");
+            write_executable(
+                &fixture.join("bin/gh"),
+                &format!("#!/bin/sh\ncat {} >&2\nexit 1\n", shell_quote(&failure)),
+            );
+            let mut input = json!({
+                "pr": "42", "workspace_path": fixture, "strategy": "rebase",
+                "reviewed_head_sha": ROLLUP_HEAD, "report_merge_not_sent": true,
+            });
+            let diagnostic = concat!(
+                "Put \"https://api.github.com/repos/a/b/pulls/42/merge\": ",
+                "net/http: TLS handshake timeout"
+            );
+            fs::write(&failure, diagnostic).unwrap();
+            let response =
+                run_private_operation(&orbit_common::Env::capture(), "pr.merge", &input).unwrap();
+            assert_eq!(response["merge_not_sent"], diagnostic);
+            input["report_merge_not_sent"] = json!(false);
+            assert!(
+                run_private_operation(&orbit_common::Env::capture(), "pr.merge", &input).is_err()
+            );
+            input["report_merge_not_sent"] = json!(true);
+            for message in [
+                "Put \"https://api.github.com/repos/a/b/pulls/42/merge\": context deadline exceeded",
+                "gh: Internal Server Error (HTTP 500)",
+                concat!(
+                    "Put \"https://api.github.com/repos/a/b/pulls/43/merge\": ",
+                    "net/http: TLS handshake timeout"
+                ),
+                concat!(
+                    "Put \"https://api.github.com/repos/a/b/pulls/42/merge\": ",
+                    "net/http: TLS handshake timeout\nextra"
+                ),
+            ] {
+                fs::write(&failure, message).unwrap();
+                assert!(
+                    run_private_operation(&orbit_common::Env::capture(), "pr.merge", &input)
+                        .is_err(),
+                    "{message}"
+                );
+            }
+        },
+    );
+}
+
 // The root's name carries a space and an apostrophe, both valid in a TMPDIR, so
 // each path the stub interpolates must survive shell word splitting and quoting.
 #[test]
@@ -192,7 +246,7 @@ fn required_checks_retries_unprefixed_graphql_failure_and_keeps_deadline_failure
                     .private_vcs_failure()
                     .expect("permanent provider error remains typed")
                     .class,
-                orbit_common::PrivateVcsFailureClass::Other
+                orbit_common::PrivateVcsFailureClass::Credential
             );
             assert_eq!(read_count(&count_file), 1, "auth failure is not retried");
 
@@ -583,6 +637,123 @@ fn pr_status_reads_the_rollup_apart_from_the_pr_view_document() {
             );
             assert_eq!(count(&calls(&log), "graphql"), 1);
             assert_eq!(count(&calls(&log), "check-runs"), 1);
+        },
+    );
+}
+
+#[test]
+fn required_checks_include_policy_reads_classic_protection_and_encoded_branch_rules() {
+    with_named_stub_path(
+        "required checks policy",
+        concat!(
+            module_path!(),
+            "::required_checks_include_policy_reads_classic_protection_and_encoded_branch_rules"
+        ),
+        |fixture| {
+            let log = fixture.join("calls");
+            let documents = fixture.join("documents");
+            let graphql_out = fixture.join("graphql.json");
+            let rules_out = fixture.join("rules.json");
+            write_executable(
+                &fixture.join("bin").join("gh"),
+                &format!(
+                    "#!/bin/sh\n\
+                     set -eu\n\
+                     [ \"$1\" = --warm-up ] && exit 0\n\
+                     [ \"$*\" = 'api rate_limit' ] && {{ printf '{{}}\\n'; exit 0; }}\n\
+                     printf '%s\\n' \"$*\" >> {log}\n\
+                     if [ \"$1 $2\" = \"api graphql\" ]; then\n\
+                       for arg in \"$@\"; do case \"$arg\" in query=*) printf '%s\\n' \"${{arg#query=}}\" >> {documents} ;; esac; done\n\
+                       cat {graphql_out}\n\
+                     else\n\
+                       cat {rules_out}\n\
+                     fi\n",
+                    log = shell_quote(&log),
+                    documents = shell_quote(&documents),
+                    graphql_out = shell_quote(&graphql_out),
+                    rules_out = shell_quote(&rules_out),
+                ),
+            );
+            fs::write(
+                &graphql_out,
+                serde_json::to_vec(&json!({
+                    "data": {
+                        "repository": {
+                            "pullRequest": {
+                                "headRefOid": ROLLUP_HEAD,
+                                "baseRefName": "release/1.0",
+                                "baseRef": {
+                                    "branchProtectionRule": {
+                                        "requiredStatusChecks": [
+                                            {"context": "Build", "app": {"databaseId": 1}}
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+            fs::write(
+                &rules_out,
+                serde_json::to_vec(&json!([{
+                    "type": "required_status_checks",
+                    "parameters": {
+                        "required_status_checks": [{"context": "Test", "integration_id": 1}]
+                    }
+                }]))
+                .unwrap(),
+            )
+            .unwrap();
+            let got = run_private_operation(
+                &orbit_common::Env::capture(),
+                "pr.required_checks",
+                &json!({
+                    "pr": "123",
+                    "workspace_path": fixture,
+                    "include_policy": true,
+                    "include_base": true,
+                }),
+            )
+            .expect("include_policy reads classic rule and branch rulesets");
+            assert_eq!(got["pull_request"]["baseRefName"], "release/1.0");
+            assert_eq!(got["effective_rules"][0]["type"], "required_status_checks");
+            let doc = fs::read_to_string(&documents).unwrap();
+            assert_eq!(graphql_syntax_fault(doc.trim()), Ok(()), "{doc}");
+            let calls = fs::read_to_string(&log).unwrap();
+            assert!(
+                calls.contains("repos/{owner}/{repo}/rules/branches/release%2F1.0?per_page=100"),
+                "{calls}"
+            );
+
+            // When baseRef is null (deleted base branch), rules/branches is skipped.
+            fs::write(&log, "").unwrap();
+            fs::write(
+                &graphql_out,
+                serde_json::to_vec(&json!({
+                    "data": {
+                        "repository": {
+                            "pullRequest": {
+                                "headRefOid": ROLLUP_HEAD,
+                                "baseRefName": "deleted/branch",
+                                "baseRef": null
+                            }
+                        }
+                    }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+            let deleted = run_private_operation(
+                &orbit_common::Env::capture(),
+                "pr.required_checks",
+                &json!({"pr": "123", "workspace_path": fixture, "include_policy": true}),
+            )
+            .expect("deleted baseRef returns pull_request without calling rules/branches");
+            assert!(deleted.get("effective_rules").is_none());
+            assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
         },
     );
 }

@@ -50,6 +50,11 @@ pub(super) struct AgentScorecardQuery {
     /// (default), `all` or `interactive`.
     #[serde(default)]
     execution: Option<String>,
+    /// Which reviewer work the reviewers scorecard counts: `all` (default),
+    /// `gate` settlements or `sweep` review jobs, each with its own units,
+    /// ranks and fleet average.
+    #[serde(default)]
+    reviews: Option<String>,
     /// Exclusive window end: an RFC 3339 instant or a duration ago such as
     /// `30d`. Omitted, the window ends now.
     #[serde(default)]
@@ -303,6 +308,7 @@ pub(super) async fn agent_ci_failures(
 fn selection(query: &AgentScorecardQuery) -> Result<AgentQuery, OrbitError> {
     AgentQuery::parse(query.window.as_deref(), query.min_support)?
         .with_execution(query.execution.as_deref())?
+        .with_reviews(query.reviews.as_deref())?
         .with_until(query.until.as_deref())
 }
 

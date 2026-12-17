@@ -14,22 +14,26 @@ use super::selection::canonical_path;
 /// Older live sessions cannot prove a workspace binding, so explicit selectors
 /// are refused until their backend restarts.
 pub fn refuse_cli_callback_workspace(
+    env: &orbit_common::Env,
     global_root: &Path,
     tool: &str,
     selector: &str,
 ) -> Result<(), OrbitError> {
-    let Some(identity) =
-        resolve_plugin_callback(&orbit_core::app::host::composition_env(), global_root)?
-    else {
+    let Some(identity) = resolve_plugin_callback(env, global_root)? else {
         return Ok(());
     };
     if identity.unconfined {
         return Ok(());
     }
-    let selected = RegisteredRuntimeFactory::resolve_workspace_selector(global_root, selector)?;
+    let selected =
+        RegisteredRuntimeFactory::resolve_workspace_selector(env, global_root, selector)?;
     let bound = identity.workspace_root.as_ref().and_then(|root| {
-        RegisteredRuntimeFactory::resolve_workspace_selector(global_root, &root.to_string_lossy())
-            .ok()
+        RegisteredRuntimeFactory::resolve_workspace_selector(
+            env,
+            global_root,
+            &root.to_string_lossy(),
+        )
+        .ok()
     });
     if bound.as_ref().is_some_and(|bound| {
         canonical_path(&bound.checkout.orbit_dir) == canonical_path(&selected.checkout.orbit_dir)

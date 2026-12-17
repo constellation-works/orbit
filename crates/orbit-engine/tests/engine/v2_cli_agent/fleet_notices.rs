@@ -96,10 +96,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for NoticeHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for NoticeHost {}
-}
-
 fn brief() -> FleetNoticeBrief {
     FleetNoticeBrief {
         block: json!({

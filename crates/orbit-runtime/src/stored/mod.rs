@@ -9,6 +9,7 @@ pub mod friction;
 mod identity;
 pub mod job_runs;
 pub mod locks;
+mod open;
 mod persistence;
 pub mod recovery_authority;
 mod reservation_history;
@@ -23,6 +24,8 @@ use self::task_access::{OwnerRoute, TaskAccess, TaskRoute};
 use self::workspace::catalog;
 use crate::base::Base;
 use crate::base::role::Role;
+
+pub use open::StateAccess;
 
 /// The layer an operation that reads or writes a record runs against.
 #[derive(Clone)]
@@ -46,8 +49,21 @@ pub struct Stored {
     /// this runtime opened (empty `applied` when the layout was already
     /// current). Surfaced by `orbit migrate`.
     pub(crate) layout_report: Arc<orbit_store::migrate::layout::LayoutUpgradeReport>,
+    /// Test-only seam for approve/start/reject: after the locked `get_task`,
+    /// mutate the named task so compare-and-set can observe a lost race.
+    /// Instance-scoped so concurrent `cargo test` threads cannot collide on
+    /// the deterministic first task ID.
+    #[cfg(any(test, feature = "test-support"))]
+    transition_read_hook: Arc<std::sync::Mutex<Option<(String, orbit_types::task::TaskStatus)>>>,
+    /// Test-only seam for the dashboard archive race: when set to a task id,
+    /// the archive path inserts a non-terminal local run owning that task
+    /// after the outer ownership pre-check, so the under-lock recheck can
+    /// observe the lost race. Instance-scoped like the read hook above.
+    #[cfg(any(test, feature = "test-support"))]
+    transition_run_hook: Arc<std::sync::Mutex<Option<String>>>,
+    friction_reads: friction::TaskReads,
     // Declared last so the stores close before the base's roots are dropped.
-    base: Base,
+    base: Arc<Base>,
 }
 
 impl Stored {
@@ -65,7 +81,12 @@ impl Stored {
             write_free: false,
             workspace_catalog: None,
             layout_report: Arc::new(layout_report),
-            base,
+            #[cfg(any(test, feature = "test-support"))]
+            transition_read_hook: Arc::new(std::sync::Mutex::new(None)),
+            #[cfg(any(test, feature = "test-support"))]
+            transition_run_hook: Arc::new(std::sync::Mutex::new(None)),
+            friction_reads: friction::TaskReads::Fresh,
+            base: Arc::new(base),
         }
     }
 
@@ -74,8 +95,65 @@ impl Stored {
         &self.base
     }
 
-    pub(crate) fn base_mut(&mut self) -> &mut Base {
-        &mut self.base
+    /// Whether this runtime opened Orbit's state without write access, for
+    /// observational routine status or a live generation it cannot record into.
+    /// Reads work; operations that would repair or finalize stored state must
+    /// be skipped rather than attempted. Tool audit appends use a separate
+    /// connection without granting writes to these runtime state handles.
+    pub fn is_write_free(&self) -> bool {
+        self.write_free
+    }
+
+    /// Arm the transition read seam for `id` with the status a competing
+    /// writer commits (`None` disarms it). Production never arms it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_transition_read_hook_status(
+        &self,
+        id: Option<&str>,
+        status: Option<orbit_types::task::TaskStatus>,
+    ) {
+        *self
+            .transition_read_hook
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            id.zip(status).map(|(id, status)| (id.to_string(), status));
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn transition_read_hook_status(&self) -> Option<(String, orbit_types::task::TaskStatus)> {
+        self.transition_read_hook
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Arm the dashboard-archive race seam for `id` (`None` disarms it).
+    /// While armed, the archive path inserts a non-terminal local run owning
+    /// `id` after its outer ownership pre-check, so the under-lock recheck
+    /// observes the lost race. Production never arms it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_transition_run_hook_task(&self, id: Option<&str>) {
+        *self
+            .transition_run_hook
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = id.map(str::to_string);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn transition_run_hook_task(&self) -> Option<String> {
+        self.transition_run_hook
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The snapshot a long-lived server keeps between friction-rate reads,
+    /// or `None` when this process keeps none.
+    pub fn friction_task_cache(&self) -> Option<&friction::TaskSnapshotCache> {
+        match &self.friction_reads {
+            friction::TaskReads::Fresh => None,
+            friction::TaskReads::Cached(cache) => Some(cache),
+        }
     }
 
     /// The opened stores.
@@ -93,12 +171,22 @@ impl Stored {
         self.task_route.owner()
     }
 
-    /// Replace the role a kernel builder re-resolved, and choose the task
+    pub(crate) fn keep_friction_task_cache(&mut self) {
+        if matches!(self.friction_reads, friction::TaskReads::Fresh) {
+            self.friction_reads = friction::TaskReads::Cached(Default::default());
+        }
+    }
+
+    pub(crate) fn base_mut(&mut self) -> &mut Base {
+        Arc::make_mut(&mut self.base)
+    }
+
+    /// Replace the role a builder re-resolved, and choose the task
     /// route again for it. A worker keeps the coordinator it already has.
     pub(crate) fn set_role(&mut self, role: Role) {
         let coordinator = self.owner_route().and_then(OwnerRoute::coordinator);
         self.task_route = TaskRoute::for_role(&role, coordinator);
-        self.base.set_role(role);
+        self.base_mut().set_role(role);
     }
 
     /// Attach the coordinator a worker's owner route calls. A process that is
@@ -122,9 +210,16 @@ impl Stored {
             .with_execution_location(location.clone());
         self.automation_execution_location = location.map(Arc::new);
     }
+
+    pub fn map_base(mut self, update: impl FnOnce(Base) -> Base) -> Self {
+        let coordinator = self.owner_route().and_then(OwnerRoute::coordinator);
+        self.base = Arc::new(update(Arc::unwrap_or_clone(self.base)));
+        self.task_route = TaskRoute::for_role(self.base.role(), coordinator);
+        self
+    }
 }
 
-impl crate::RuntimeKernel {
+impl Stored {
     /// Attach or clear the declared remote owner for a replica checkout.
     /// Supplied by the registry-owning composition layer or fixtures; never
     /// inferred by Core.
@@ -133,18 +228,7 @@ impl crate::RuntimeKernel {
             self.base().workspace_binding.as_deref(),
             owner_machine_id,
         );
-        self.stored_mut().set_role(role);
+        self.set_role(role);
         self
-    }
-}
-
-impl crate::RuntimeKernel {
-    /// Whether this runtime opened Orbit's state without write access, for
-    /// observational routine status or a live generation it cannot record into.
-    /// Reads work; operations that would repair or finalize stored state must
-    /// be skipped rather than attempted. Tool audit appends use a separate
-    /// connection without granting writes to these runtime state handles.
-    pub fn is_write_free(&self) -> bool {
-        self.stored().write_free
     }
 }

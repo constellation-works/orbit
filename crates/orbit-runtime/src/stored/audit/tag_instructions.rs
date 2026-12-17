@@ -11,7 +11,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use crate::RuntimeKernel;
+use crate::stored::Stored;
 
 /// Most activity dispatches one read lists. A run dispatches a handful of
 /// agents; past this the projection says it was cut.
@@ -187,7 +187,7 @@ impl RunTagInstructions {
     }
 }
 
-impl RuntimeKernel {
+impl Stored {
     /// The tag instructions, pilot notes and experiment overlays `run_id`'s
     /// activities received, from its audit trail, reading at most
     /// [`MAX_TAG_INSTRUCTION_DISPATCHES`] + 1 rows.
@@ -195,7 +195,7 @@ impl RuntimeKernel {
         &self,
         run_id: &str,
     ) -> Result<RunTagInstructions, OrbitError> {
-        let workspace_id = self.workspace_id()?;
+        let workspace_id = self.base().workspace_id()?;
         let snapshot = self.stores().host_store().read()?;
         let v2 = snapshot.v2_audit();
         let present = v2

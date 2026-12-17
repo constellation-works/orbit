@@ -17,15 +17,15 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde_json::json;
 use std::ops::ControlFlow;
 
-use super::poll_context::PollContext;
-use super::poll_state::RefreshState;
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use super::poll::context::PollContext;
+use super::poll::state::RefreshState;
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::pr::auto_fix::{
     AutoFix, CiRerunRecovery, InheritedRefresh, hold_auto_fix_stop, record_base_path,
     recover_ci_rerun, refresh_inherited_failure, stopped,
 };
-use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 
 /// How long one head may hold on the CI rerun planner before its failed
 /// checks go to the repair path.
@@ -42,45 +42,6 @@ pub(super) const CI_RERUN_HOLD_EXPIRED_EVENT: &str = "pr_auto_fix_ci_rerun_hold_
 #[derive(Default)]
 pub(super) struct CiRerunHold {
     current: Option<(String, u64, bool)>,
-}
-
-/// Planner and read outcome driving one hold transition. The throttled-read
-/// outcome is kept distinct so it never clears the hold clock [ORB-20781].
-pub(super) enum CiRerunRecoveryOutcome<'a> {
-    /// Infrastructure backoff is paced by its durable reservation.
-    BackingOff(&'a str),
-    /// The planner asked to wait; the hold may still hold or expire.
-    Waiting(&'a str),
-    /// The planner retried CI.
-    Retried,
-    /// The planner did not hold on this poll.
-    NotEligible,
-    /// The planner stopped completion with this reason.
-    Stopped(&'a str),
-    /// The no-edit repair's rerun failed again; hold with a typed refusal.
-    Held {
-        refusal: orbit_types::workflow::DeliveryRefusal,
-        reason: &'a str,
-    },
-    /// A throttled log read deferred this poll; preserve the hold clock.
-    ThrottledReadDeferred,
-    /// A non-throttled planner read failed; clear and use evidence gates.
-    ReadFailed,
-}
-
-/// What one hold transition tells the poll loop to do next.
-pub(super) enum CiRerunHoldStep {
-    /// Continue with this infrastructure-wait value.
-    Hold(bool),
-    /// Stop completion with this reason.
-    Stop(String),
-    /// Hold completion with this typed delivery refusal and reason.
-    HoldRefused {
-        refusal: orbit_types::workflow::DeliveryRefusal,
-        reason: String,
-    },
-    /// Preserve the hold; the caller defers the throttled read and repolls.
-    PreserveHold,
 }
 
 impl CiRerunHold {
@@ -187,7 +148,7 @@ impl CiRerunHold {
         conflict_rerun_failure: Option<String>,
     ) -> Result<ControlFlow<(), bool>, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+        H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
     {
         let (scope, budget) = (context.scope, context.budget);
         let retry = match conflict_rerun_failure {
@@ -291,7 +252,7 @@ impl CiRerunHold {
         rerun_failure: &str,
     ) -> Result<ControlFlow<(), String>, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+        H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
     {
         let scope = context.scope;
         match refresh_inherited_failure(
@@ -318,4 +279,43 @@ impl CiRerunHold {
             InheritedRefresh::Hold(reason) => Ok(ControlFlow::Continue(reason)),
         }
     }
+}
+
+/// Planner and read outcome driving one hold transition. The throttled-read
+/// outcome is kept distinct so it never clears the hold clock [ORB-20781].
+pub(super) enum CiRerunRecoveryOutcome<'a> {
+    /// Infrastructure backoff is paced by its durable reservation.
+    BackingOff(&'a str),
+    /// The planner asked to wait; the hold may still hold or expire.
+    Waiting(&'a str),
+    /// The planner retried CI.
+    Retried,
+    /// The planner did not hold on this poll.
+    NotEligible,
+    /// The planner stopped completion with this reason.
+    Stopped(&'a str),
+    /// The no-edit repair's rerun failed again; hold with a typed refusal.
+    Held {
+        refusal: orbit_types::workflow::DeliveryRefusal,
+        reason: &'a str,
+    },
+    /// A throttled log read deferred this poll; preserve the hold clock.
+    ThrottledReadDeferred,
+    /// A non-throttled planner read failed; clear and use evidence gates.
+    ReadFailed,
+}
+
+/// What one hold transition tells the poll loop to do next.
+pub(super) enum CiRerunHoldStep {
+    /// Continue with this infrastructure-wait value.
+    Hold(bool),
+    /// Stop completion with this reason.
+    Stop(String),
+    /// Hold completion with this typed delivery refusal and reason.
+    HoldRefused {
+        refusal: orbit_types::workflow::DeliveryRefusal,
+        reason: String,
+    },
+    /// Preserve the hold; the caller defers the throttled read and repolls.
+    PreserveHold,
 }

@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use super::classic_required_contexts;
 use super::rollup::{check_name, contexts, head_rollup};
+use super::{classic_required_contexts, ruleset_required_contexts};
 
 const FRESH_FOR: Duration = Duration::from_secs(20);
 
@@ -89,17 +89,35 @@ impl ReviewDeliveryCache {
         number: u64,
         deadline: Instant,
     ) -> Result<Option<ReviewDelivery>, OrbitError> {
-        let key = (repo.to_path_buf(), number);
-        {
-            let cache = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
-            if let Some(cached) = cache.get(&key)
-                && cached.stored_at.elapsed() < FRESH_FOR
-            {
-                return Ok(Some(cached.delivery.clone()));
-            }
+        if let Some(fresh) = self.fresh(repo, number) {
+            return Ok(Some(fresh));
         }
         let read_started = Instant::now();
         let delivery = read_delivery(env, repo, number, deadline)?;
+        Ok(Some(self.store(repo, number, read_started, delivery)))
+    }
+
+    /// The stored observation for `(repo, number)` while it is younger than
+    /// [`FRESH_FOR`].
+    pub(super) fn fresh(&self, repo: &Path, number: u64) -> Option<ReviewDelivery> {
+        let key = (repo.to_path_buf(), number);
+        let cache = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        cache
+            .get(&key)
+            .filter(|cached| cached.stored_at.elapsed() < FRESH_FOR)
+            .map(|cached| cached.delivery.clone())
+    }
+
+    /// Store `delivery`, read from a provider read that began at
+    /// `read_started`, and return the observation the cache now holds.
+    pub(super) fn store(
+        &self,
+        repo: &Path,
+        number: u64,
+        read_started: Instant,
+        delivery: ReviewDelivery,
+    ) -> ReviewDelivery {
+        let key = (repo.to_path_buf(), number);
         let mut cache = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
         // Runtimes in one process share this cache, so reads of one pull
         // request can finish out of order. A read that began before the stored
@@ -109,7 +127,7 @@ impl ReviewDeliveryCache {
             .get(&key)
             .filter(|cached| cached.read_started > read_started)
         {
-            return Ok(Some(newer.delivery.clone()));
+            return newer.delivery.clone();
         }
         if !cache.contains_key(&key)
             && cache.len() >= MAX_CACHED_DELIVERIES
@@ -128,7 +146,7 @@ impl ReviewDeliveryCache {
                 delivery: delivery.clone(),
             },
         );
-        Ok(Some(delivery))
+        delivery
     }
 }
 
@@ -142,14 +160,47 @@ fn read_delivery(
         env,
         repo,
         deadline,
-        github_cli::review_delivery_request(number),
+        github_cli::review_delivery_request(number, "{owner}", "{repo}"),
     )?;
+    let pull = &answer["data"]["repository"]["pullRequest"];
+    let head_push = if pull["state"] == "OPEN" && head_rollup(pull).is_some() {
+        pull["headRepository"]["nameWithOwner"]
+            .as_str()
+            .zip(pull["headRefName"].as_str())
+            .and_then(|(repository, branch)| {
+                let request =
+                    github_cli::review_delivery_head_activity_request(repository, branch).ok()?;
+                query(env, repo, deadline, request).ok()
+            })
+            .map(|activity| activity[0].clone())
+    } else {
+        None
+    };
+    delivery_from_evidence(number, pull, head_push.as_ref())
+}
+
+/// Judge a `github.pr.delivery` answer: the pull request GitHub reported and
+/// its head branch's latest push.
+pub(super) fn delivery_from_answer(
+    number: u64,
+    answer: &Value,
+) -> Result<ReviewDelivery, OrbitError> {
+    let head_push = Some(&answer["head_push"]).filter(|push| !push.is_null());
+    delivery_from_evidence(number, &answer["pull_request"], head_push)
+}
+
+/// The observation `pull` (GitHub's `pullRequest` node) and `head_push` (the
+/// head branch's newest activity entry, when read) report.
+fn delivery_from_evidence(
+    number: u64,
+    pull: &Value,
+    head_push: Option<&Value>,
+) -> Result<ReviewDelivery, OrbitError> {
     let unreadable = || {
         OrbitError::Execution(format!(
             "GitHub did not report the current head and complete check rollup for PR #{number}"
         ))
     };
-    let pull = &answer["data"]["repository"]["pullRequest"];
     match pull["state"].as_str() {
         Some("CLOSED" | "MERGED") => return Ok(ReviewDelivery::Closed),
         Some("OPEN") => {}
@@ -174,14 +225,10 @@ fn read_delivery(
     failed_required_checks.sort_unstable();
     failed_required_checks.dedup();
     let conflicting = pull["mergeable"] == "CONFLICTING";
-    let pushed_at = pull["headRepository"]["nameWithOwner"]
+    let pushed_at = pull["headRefName"]
         .as_str()
-        .zip(pull["headRefName"].as_str())
-        .and_then(|(repository, branch)| {
-            let request =
-                github_cli::review_delivery_head_activity_request(repository, branch).ok()?;
-            head_push_time(env, repo, request, branch, head, deadline)
-        });
+        .zip(head_push)
+        .and_then(|(branch, newest)| head_push_time(newest, branch, head));
     let activity_at = if conflicting || !failed_required_checks.is_empty() {
         let settled = checks
             .iter()
@@ -222,10 +269,14 @@ fn read_delivery(
     }))
 }
 
-fn base_green(pull: &Value, mut required: BTreeSet<String>) -> bool {
+fn base_green(pull: &Value, required: BTreeSet<String>) -> bool {
     let Some(checks) = contexts(&pull["baseRef"]["target"]) else {
         return false;
     };
+    checks_green(checks, &base_required(checks, required))
+}
+
+fn base_required(checks: &[Value], mut required: BTreeSet<String>) -> BTreeSet<String> {
     for check in checks {
         if check["isRequired"] == true
             && let Some(name) = check_name(check)
@@ -233,6 +284,10 @@ fn base_green(pull: &Value, mut required: BTreeSet<String>) -> bool {
             required.insert(name.to_owned());
         }
     }
+    required
+}
+
+fn checks_green(checks: &[Value], required: &BTreeSet<String>) -> bool {
     if required.is_empty() {
         return !checks.is_empty()
             && checks
@@ -250,16 +305,64 @@ fn base_green(pull: &Value, mut required: BTreeSet<String>) -> bool {
     })
 }
 
-fn head_push_time(
+pub(super) fn read_base_branch_checks(
     env: &Env,
     repo: &Path,
-    request: ExecRequest,
     branch: &str,
-    head: &str,
     deadline: Instant,
-) -> Option<DateTime<Utc>> {
-    let activity = query(env, repo, deadline, request).ok()?;
-    let newest = &activity[0];
+) -> Result<Option<super::BaseBranchChecks>, OrbitError> {
+    let answer = query(
+        env,
+        repo,
+        deadline,
+        github_cli::base_check_rollup_request(branch),
+    )?;
+    let base = &answer["data"]["repository"]["ref"];
+    let Some(tip_sha) = base["target"]["oid"]
+        .as_str()
+        .filter(|oid| orbit_types::plugin::is_full_commit_id(oid))
+        .map(str::to_owned)
+    else {
+        return Ok(None);
+    };
+    let Some(checks) = contexts(&base["target"]) else {
+        return Ok(None);
+    };
+    let mut required = BTreeSet::new();
+    match base.get("branchProtectionRule") {
+        Some(Value::Null) => {}
+        Some(rule) => {
+            let Some(classic) = rule.get("requiredStatusChecks").and_then(Value::as_array) else {
+                return Ok(None);
+            };
+            for check in classic {
+                let Some(name) = check.get("context").and_then(Value::as_str) else {
+                    return Ok(None);
+                };
+                required.insert(name.to_owned());
+            }
+        }
+        None => return Ok(None),
+    }
+    let rules = query(
+        env,
+        repo,
+        deadline,
+        github_cli::branch_protection_rules_request(branch),
+    )?;
+    let Some(configured) = ruleset_required_contexts(&rules) else {
+        return Ok(None);
+    };
+    required.extend(configured);
+    Ok(Some(super::BaseBranchChecks {
+        tip_sha,
+        green: required.is_empty() || checks_green(checks, &required),
+    }))
+}
+
+/// When the head branch's newest push published `head`, or `None` when that
+/// push is another commit or another ref.
+fn head_push_time(newest: &Value, branch: &str, head: &str) -> Option<DateTime<Utc>> {
     // A push racing the rollup read invalidates its age, including a push
     // back to an older commit whose previous checks are already completed.
     if newest["after"].as_str() != Some(head) || newest["ref"] != format!("refs/heads/{branch}") {

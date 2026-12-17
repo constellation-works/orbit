@@ -10,6 +10,18 @@
 /// runtime defaults.
 pub const DEFAULT_ACTIVITY_FILES: &[(&str, &str)] = &[
     (
+        "act_council_member",
+        include_str!("../../../../orbit-core/assets/activities/act_council_member.yaml"),
+    ),
+    (
+        "act_council_seat",
+        include_str!("../../../../orbit-core/assets/activities/act_council_seat.yaml"),
+    ),
+    (
+        "act_council_settle",
+        include_str!("../../../../orbit-core/assets/activities/act_council_settle.yaml"),
+    ),
+    (
         "agent_implement",
         include_str!("../../../../orbit-core/assets/activities/agent_implement.yaml"),
     ),
@@ -313,6 +325,10 @@ pub const DEFAULT_ACTIVITY_FILES: &[(&str, &str)] = &[
 /// only.
 pub const DEFAULT_JOB_FILES: &[(&str, &str)] = &[
     (
+        "act_council_pipeline",
+        include_str!("../../../../orbit-core/assets/jobs/act_council_pipeline.yaml"),
+    ),
+    (
         "image_input_probe_pipeline",
         include_str!("../../../../orbit-core/assets/jobs/image_input_probe_pipeline.yaml"),
     ),
@@ -327,6 +343,10 @@ pub const DEFAULT_JOB_FILES: &[(&str, &str)] = &[
     (
         "ci_failure_sweep_pipeline",
         include_str!("../../../../orbit-core/assets/jobs/ci_failure_sweep_pipeline.yaml"),
+    ),
+    (
+        "decision_act_pipeline",
+        include_str!("../../../../orbit-core/assets/jobs/decision_act_pipeline.yaml"),
     ),
     (
         "dependabot_alert_sweep_pipeline",

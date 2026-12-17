@@ -168,7 +168,7 @@ pub(in crate::app::task::pilot) struct OwnerMachineCheck<'a> {
 /// satisfy (see `guide_gate`). Any other citation is rejected so the repair
 /// pilot leaves `required_os` empty instead of holding a portable task on a
 /// native host.
-pub(in super::super) fn required_os(
+pub(in crate::app::task::pilot) fn required_os(
     action: &str,
     task_id: &str,
     assessment: &Value,
@@ -215,19 +215,21 @@ pub(in super::super) fn required_os(
             .ok_or_else(|| invalid("evidence must be a non-empty string"))?;
         // `criterion` is a checked 1-based index of `criteria`.
         if !criterion_names_native_facility(&criteria[criterion - 1]) {
-            match super::super::cfg_gate::admit_cfg_gate(&super::super::cfg_gate::CfgGateCheck {
-                action,
-                task_id,
-                criterion_index: criterion,
-                criterion: &criteria[criterion - 1],
-                evidence,
-                os,
-                workspace_root,
-                source,
-            })? {
-                super::super::cfg_gate::CfgGateDecision::NotCited => {
-                    match super::super::guide_gate::admit_guide_gate(
-                        &super::super::guide_gate::GuideGateCheck {
+            match crate::app::task::pilot::cfg_gate::admit_cfg_gate(
+                &crate::app::task::pilot::cfg_gate::CfgGateCheck {
+                    action,
+                    task_id,
+                    criterion_index: criterion,
+                    criterion: &criteria[criterion - 1],
+                    evidence,
+                    os,
+                    workspace_root,
+                    source,
+                },
+            )? {
+                crate::app::task::pilot::cfg_gate::CfgGateDecision::NotCited => {
+                    match crate::app::task::pilot::guide_gate::admit_guide_gate(
+                        &crate::app::task::pilot::guide_gate::GuideGateCheck {
                             action,
                             task_id,
                             criterion_index: criterion,
@@ -238,8 +240,8 @@ pub(in super::super) fn required_os(
                             source,
                         },
                     )? {
-                        super::super::guide_gate::GuideGateDecision::Admit => {}
-                        super::super::guide_gate::GuideGateDecision::NotCited => {
+                        crate::app::task::pilot::guide_gate::GuideGateDecision::Admit => {}
+                        crate::app::task::pilot::guide_gate::GuideGateDecision::NotCited => {
                             return Err(invalid(&format!(
                                 "criterion {criterion} names no OS or native facility ({}); leave required_os \
                                  empty for portable criteria",
@@ -248,7 +250,7 @@ pub(in super::super) fn required_os(
                         }
                     }
                 }
-                super::super::cfg_gate::CfgGateDecision::Admit => {}
+                crate::app::task::pilot::cfg_gate::CfgGateDecision::Admit => {}
             }
         }
         let requirement = NativeOsRequirement { criterion, os };
@@ -290,7 +292,9 @@ fn is_facility_token_byte(byte: u8) -> bool {
 /// The one OS a validated `required_os` finding routes the task to: every
 /// requirement names it. Requirements on several OSes name no single host, so
 /// they route nothing and stay a hold for an operator to split.
-pub(in super::super) fn routing_os(requirements: &[NativeOsRequirement]) -> Option<HostOs> {
+pub(in crate::app::task::pilot) fn routing_os(
+    requirements: &[NativeOsRequirement],
+) -> Option<HostOs> {
     let os = requirements.first()?.os;
     requirements
         .iter()
@@ -302,7 +306,7 @@ pub(in super::super) fn routing_os(requirements: &[NativeOsRequirement]) -> Opti
 /// criteria or context files are UI a user sees. Absent or null is false, so
 /// an older pilot result still applies. A true finding adds the `ui` tag;
 /// nothing removes it.
-pub(in super::super) fn user_facing_ui(
+pub(in crate::app::task::pilot) fn user_facing_ui(
     action: &str,
     task_id: &str,
     assessment: &Value,
@@ -322,7 +326,7 @@ pub(in super::super) fn user_facing_ui(
 /// workspace's task store, can produce, and that evidence. Absent or empty is
 /// no finding. The entry must name the owner by machine id or name: a pilot
 /// cannot route work to a machine this owner does not know.
-pub(in super::super) fn required_machine(
+pub(in crate::app::task::pilot) fn required_machine(
     action: &str,
     task_id: &str,
     assessment: &Value,

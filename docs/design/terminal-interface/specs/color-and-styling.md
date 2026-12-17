@@ -1,8 +1,8 @@
 ---
 type: design
 summary: "Spec: Color and Styling"
-last_updated: 2026-11-02
 last_validated: 2026-11-27
+created_date: 2026-08-01
 ---
 
 # Spec: Color and Styling
@@ -45,7 +45,7 @@ default.
 
 There are no command-line color override flags; the sink owns this environment-based policy.
 
-**Invariant:** exactly one place in the crate reads these — `output/common/sink.rs`, enforced by `scripts/check-terminal-state-guard.sh`. A call site that consults them itself is a defect. Because the two styling crates each ship their own probe, "one place" also means the sink must *override* them rather than agree with them: `OutputSink::apply_color_policy` sets `colored`'s global override, and `output::common::table` passes `enforce_styling`/`force_no_tty` per render. Neither backend is left to ask.
+**Invariant:** exactly one place in the crate reads these — `output/common/sink.rs`, enforced by `scripts/architecture/check-terminal-state-guard.sh`. A call site that consults them itself is a defect. Because the two styling crates each ship their own probe, "one place" also means the sink must *override* them rather than agree with them: `OutputSink::apply_color_policy` sets `colored`'s global override, and `output::common::table` passes `enforce_styling`/`force_no_tty` per render. Neither backend is left to ask.
 
 ## 3. Rules
 

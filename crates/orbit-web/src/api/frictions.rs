@@ -32,7 +32,7 @@ const HUMAN_ACTOR_LABEL: &str = "human";
 ///
 /// Every field name is checked against the verb's registry spec as it is set,
 /// so a dashboard/registry drift (a renamed or removed parameter) surfaces as a
-/// 4xx naming the field instead of as a silently ignored filter.
+/// HTTP 500 naming the field instead of as a silently ignored filter.
 struct FrictionCall {
     verb: FrictionVerb,
     input: Map<String, Value>,
@@ -282,7 +282,11 @@ pub(super) async fn list_frictions(
             friction::exec(&list_core, Command::DashboardList(list_input))?.into_dashboard_listed()
         }),
         async {
-            if query.has_explicit_scope() {
+            if query.has_explicit_scope()
+                || query.month.is_some()
+                || query.from.is_some()
+                || query.to.is_some()
+            {
                 filtered_stats(&ws, &query).await
             } else {
                 stats(&state, &ws)

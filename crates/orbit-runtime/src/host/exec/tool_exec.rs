@@ -1,5 +1,5 @@
 //! Registered tool authorization, capability enforcement, filesystem policy
-//! context, and redaction helpers on [`RuntimeKernel`].
+//! context, and redaction helpers on [`Host`].
 
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{git_common_dir, run_git};
@@ -12,7 +12,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use crate::RuntimeKernel;
+use crate::base::Base;
+use crate::host::Host;
+use crate::stored::Stored;
 
 static ACTIVE_CHECKOUT_ROOT_CACHE: OnceLock<Mutex<ActiveCheckoutRootCache>> = OnceLock::new();
 
@@ -28,7 +30,36 @@ pub enum CapabilityEnforcement {
     McpSessionOnly,
 }
 
-impl RuntimeKernel {
+impl Stored {
+    /// A registered-but-inactive entry is refused before it runs.
+    ///
+    /// The plugin host keeps a refused plugin's tool *names* on the registry
+    /// so a caller that names one is told why rather than told the tool does
+    /// not exist (design `docs/design/plugins/2_design.md` §4.1, §4.8). That
+    /// only holds if inactive also means uncallable, which is here: the
+    /// registry is the one place every workspace caller passes through.
+    /// Enforce a persisted tool disable before built-in application dispatch.
+    /// A family operation is disabled with its family, the tool an operator
+    /// names.
+    pub fn check_tool_enabled(&self, name: &str) -> Result<(), OrbitError> {
+        let tool = orbit_types::tool::tool_family_of_operation(name)
+            .map_or(name, |(family, _)| family.name);
+        if let Some(stored) = self
+            .stores()
+            .host_store()
+            .read()
+            .and_then(|snapshot| snapshot.tool().get(tool))?
+            && !stored.enabled
+        {
+            return Err(OrbitError::Execution(format!(
+                "tool '{tool}' is disabled; enable it with: orbit tool enable {tool}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Host {
     /// The first half of the admission dispatch and dry-run share: the tool
     /// is enabled and active. This never invokes a tool implementation.
     ///
@@ -43,7 +74,7 @@ impl RuntimeKernel {
         input: &Value,
         tool_context: &ToolContext,
     ) -> Result<Option<String>, OrbitError> {
-        self.check_tool_enabled(name)?;
+        self.stored().check_tool_enabled(name)?;
         check_tool_active(self.tool_registry(), name)?;
         Ok(
             if crate::base::policy::is_resident_drain_observation_call(name, input) {
@@ -89,10 +120,12 @@ impl RuntimeKernel {
         if name == "orbit.pipeline.invoke"
             && !orbit_tools::has_pipeline_child_admission(tool_context)
         {
-            self.authorize_tool_operation(
+            self.authorize_tool_operation_recording(
                 "orbit.workflow.ship",
                 &tool_context.session_context,
                 capability_enforcement,
+                true,
+                Some(name),
             )?;
         }
         self.authorize_input_floors(
@@ -118,16 +151,19 @@ impl RuntimeKernel {
             .iter()
             .filter(|floor| floor.applies(name, input))
         {
-            let authorize = if floor.handler_records {
-                Self::refuse_tool_operation
-            } else {
-                Self::authorize_tool_operation
+            let act_target = match (name, floor.operation) {
+                (
+                    "orbit.auto_task.update" | "orbit.auto_task.mint" | "orbit.pipeline.invoke",
+                    "orbit.routine.control",
+                ) => Some(name),
+                _ => None,
             };
-            authorize(
-                self,
+            self.authorize_tool_operation_recording(
                 floor.operation,
                 session_context,
                 capability_enforcement,
+                !floor.handler_records,
+                act_target,
             )
             .map_err(|error| match (error, floor.remedy) {
                 (OrbitError::CapabilityDenied(message), Some(remedy)) => {
@@ -135,33 +171,6 @@ impl RuntimeKernel {
                 }
                 (other, _) => other,
             })?;
-        }
-        Ok(())
-    }
-
-    /// A registered-but-inactive entry is refused before it runs.
-    ///
-    /// The plugin host keeps a refused plugin's tool *names* on the registry
-    /// so a caller that names one is told why rather than told the tool does
-    /// not exist (design `docs/design/plugins/2_design.md` §4.1, §4.8). That
-    /// only holds if inactive also means uncallable, which is here: the
-    /// registry is the one place every workspace caller passes through.
-    /// Enforce a persisted tool disable before built-in application dispatch.
-    /// A family operation is disabled with its family, the tool an operator
-    /// names.
-    pub fn check_tool_enabled(&self, name: &str) -> Result<(), OrbitError> {
-        let tool = orbit_types::tool::tool_family_of_operation(name)
-            .map_or(name, |(family, _)| family.name);
-        if let Some(stored) = self
-            .stores()
-            .host_store()
-            .read()
-            .and_then(|snapshot| snapshot.tool().get(tool))?
-            && !stored.enabled
-        {
-            return Err(OrbitError::Execution(format!(
-                "tool '{tool}' is disabled; enable it with: orbit tool enable {tool}"
-            )));
         }
         Ok(())
     }
@@ -301,7 +310,7 @@ pub fn check_tool_active(
 /// tools, making the operation idempotent while preserving fail-closed profile
 /// handling when the managed envelope omitted `ORBIT_ACTIVITY_FS_PROFILE`.
 pub fn populate_filesystem_policy_context(
-    runtime: &RuntimeKernel,
+    runtime: &Base,
     tool_context: &mut ToolContext,
 ) -> Result<(), OrbitError> {
     tool_context.env = runtime.env().clone();
@@ -322,7 +331,7 @@ pub fn populate_filesystem_policy_context(
 /// Cwd-inside-repo is not a task selector: scanning the table and returning
 /// the first row was both arbitrary and unused by root resolution.
 pub fn resolve_task_id_from_context(
-    runtime: &RuntimeKernel,
+    runtime: &Base,
     tool_context: &ToolContext,
 ) -> Result<Option<String>, OrbitError> {
     if let Some(binding) = tool_context.activity_binding.as_ref() {
@@ -336,7 +345,7 @@ pub fn resolve_task_id_from_context(
 }
 
 fn resolve_workspace_root_from_context(
-    runtime: &RuntimeKernel,
+    runtime: &Base,
     tool_context: &ToolContext,
 ) -> Result<Option<PathBuf>, OrbitError> {
     let canonical_repo_root = canonical_repo_root(runtime);
@@ -346,13 +355,12 @@ fn resolve_workspace_root_from_context(
     Ok(Some(canonical_repo_root))
 }
 
-fn canonical_repo_root(runtime: &RuntimeKernel) -> PathBuf {
+fn canonical_repo_root(runtime: &Base) -> PathBuf {
     runtime
-        .base()
         .paths()
         .repo_root
         .canonicalize()
-        .unwrap_or_else(|_| runtime.base().paths().repo_root.clone())
+        .unwrap_or_else(|_| runtime.paths().repo_root.clone())
 }
 
 fn active_checkout_root_cache() -> MutexGuard<'static, ActiveCheckoutRootCache> {

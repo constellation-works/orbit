@@ -1,9 +1,11 @@
 use orbit_common::OrbitError;
+use orbit_common::text::unicode_lower;
 use orbit_store::contract::FrictionListFilter;
 
-use super::filter::SearchStatusFilters;
-use super::{GlobalSearchHit, GlobalSearchParams};
-use crate::OrbitRuntime;
+use super::GlobalSearchHit;
+use super::candidate::BranchContext;
+use super::filter::ExcludeTags;
+use crate::runtime::Stored;
 
 /// Friction hits the filters admit, and whether more matched than
 /// `limit`. A listing spans every status unless a `friction:` status
@@ -12,14 +14,28 @@ use crate::OrbitRuntime;
 /// Read bounded store pages and stop after one extra matching record;
 /// tag filtering may need more pages, but never retains the whole corpus.
 pub(super) fn friction_branch(
-    rt: &OrbitRuntime,
-    params: &GlobalSearchParams,
-    status_filters: &SearchStatusFilters,
-    query: Option<&str>,
-    tag_filter: &[String],
-    limit: usize,
+    rt: &Stored,
+    ctx: BranchContext<'_>,
     scope: Option<(&crate::unit::friction::ReadScope, usize)>,
 ) -> Result<(Vec<GlobalSearchHit>, bool), OrbitError> {
+    let BranchContext {
+        params,
+        status_filters,
+        query,
+        exclusion,
+        limit,
+        ..
+    } = ctx;
+    // Friction tags keep the case they were stored with, so a `tag` needle is
+    // taken as typed and folded per character, as the store folds stored tags.
+    let tags: Vec<String> = params
+        .tags
+        .iter()
+        .map(|tag| tag.trim())
+        .filter(|tag| !tag.is_empty())
+        .map(str::to_string)
+        .collect();
+    let folded: Vec<String> = tags.iter().map(|tag| unicode_lower(tag)).collect();
     let listing = params.is_friction_listing();
     let status = status_filters
         .friction
@@ -32,7 +48,7 @@ pub(super) fn friction_branch(
     };
     if let Some((scope, offset)) = scope {
         filter.offset = offset;
-        return shared_hits(rt, scope, filter, tag_filter, listing, limit);
+        return shared_hits(rt, scope, filter, &tags, exclusion, listing, limit);
     }
     let store = crate::runtime::stored::friction::store_for(rt)?;
     let mut hits = Vec::new();
@@ -46,13 +62,14 @@ pub(super) fn friction_branch(
             .collect::<Vec<_>>();
         let mut canonical = store.canonical_ids(&ids)?;
         for stored in records {
-            if !tag_filter.iter().all(|needle| {
+            if !folded.iter().all(|needle| {
                 stored
                     .record
                     .tags
                     .iter()
-                    .any(|candidate| candidate.eq_ignore_ascii_case(needle))
-            }) {
+                    .any(|candidate| unicode_lower(candidate) == *needle)
+            }) || exclusion.excludes(&stored.record.tags)
+            {
                 continue;
             }
             if hits.len() == limit {
@@ -106,10 +123,11 @@ pub(super) fn friction_branch(
 }
 
 fn shared_hits(
-    rt: &crate::runtime::RuntimeKernel,
+    rt: &crate::runtime::Stored,
     scope: &crate::unit::friction::ReadScope,
     page: FrictionListFilter,
     tags: &[String],
+    exclusion: &ExcludeTags,
     listing: bool,
     limit: usize,
 ) -> Result<(Vec<GlobalSearchHit>, bool), OrbitError> {
@@ -121,6 +139,8 @@ fn shared_hits(
             page,
             applicable_workspace_id: scope.applies_to.clone(),
             tags: tags.to_vec(),
+            exclude_tags: exclusion.exact().to_vec(),
+            exclude_tag_namespaces: exclusion.namespaces().to_vec(),
         },
     )?;
     let truncated = rows.len() > limit;
@@ -141,10 +161,10 @@ fn shared_hits(
                 workspace_id: row.workspace_id.clone(),
                 name: origin
                     .map(|target| target.name.clone())
-                    .unwrap_or_else(|| rt.workspace_label()),
+                    .unwrap_or_else(|| rt.base().workspace_label()),
                 repo_root: origin
                     .map(|target| target.repo_root.as_path())
-                    .unwrap_or(&rt.paths().repo_root)
+                    .unwrap_or(&rt.base().paths().repo_root)
                     .to_string_lossy()
                     .into_owned(),
             };

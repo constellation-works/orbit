@@ -9,20 +9,27 @@ use super::{
     AgentDecisionRaise, DecisionListProfile, DecisionListQuery, DecisionSubmitCaller,
     DecisionSubmitParams,
 };
-use super::{TaskPluginApplyPort, TaskResidentPort};
+use super::{TaskPluginApplyPort, TaskResidentPort, ToolCall};
 use super::{decision_request_json, raise_plugin_decision};
-use crate::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::authorization::resolved_caller_capabilities;
 
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
+    call: ToolCall<'_>,
     verb: DecisionVerb,
     input: Value,
-    session_context: &ToolSessionContext,
-    agent: Option<&str>,
-    model: Option<&str>,
-    resident_action_key: Option<&str>,
 ) -> Result<Value, OrbitError> {
+    let session_context = call.caller.session_context;
+    let agent = call.caller.agent.as_deref();
+    let model = call.caller.model.as_deref();
+    let resident_action_key = call.resident_action_key;
+    // Only a brokered cycle's call has a key; its ticket names the mandate
+    // when that mandate lives in this workspace.
+    let resident_mandate = resident_action_key
+        .and(call.resident_ticket)
+        .and_then(|ticket| ticket.home_mandate());
     let input = verb.spec().parse_input(input)?;
     match verb {
         DecisionVerb::List => {
@@ -54,14 +61,11 @@ pub(super) fn dispatch(
                         "`options` must be an array of {{label, consequence, recommended}} objects: {error}"
                     ))
                 })?;
-            let filer = runtime.actor().resolve_write_label(agent, model)?;
-            let params = AgentDecisionRaise {
-                task_id: input.required_string("task_id")?,
-                question: input.required_string("question")?,
-                options,
-                topic: input.optional_string("topic")?,
-                filer,
-            };
+            let filer = super::effective_actor_label(runtime.base().actor_label(), agent, model)?;
+            let task_id = input.optional_string("task_id")?;
+            let host = input.optional_string("host")?;
+            let question = input.required_string("question")?;
+            let topic = input.optional_string("topic")?;
             let tags = input.optional_string_list("tags")?;
             let gates = input.optional_string_list("gate")?;
             let gate = match gates.as_deref() {
@@ -75,17 +79,55 @@ pub(super) fn dispatch(
             };
             let raised = match gate {
                 "consensus_decision" => {
+                    if options.iter().any(|option| !option.acts.is_empty()) {
+                        return Err(OrbitError::InvalidInput(
+                            "a consensus_decision option cannot carry `acts`: an act is approved \
+                             by the operator, so raise it without `gate`"
+                                .into(),
+                        ));
+                    }
+                    if host.is_some() {
+                        return Err(OrbitError::InvalidInput(
+                            "a consensus_decision runs on its seated resident cycle's workspace \
+                             and does not take `host`"
+                                .into(),
+                        ));
+                    }
+                    let task_id = task_id
+                        .map(|id| id.trim().to_string())
+                        .filter(|id| !id.is_empty())
+                        .ok_or_else(|| {
+                            OrbitError::InvalidInput(
+                                "`task_id` is required when raising a consensus_decision".into(),
+                            )
+                        })?;
                     let key = resident_action_key.ok_or_else(|| {
                         OrbitError::PolicyDenied(
                             "a consensus_decision requires a seated resident cycle".into(),
                         )
                     })?;
+                    let params = AgentDecisionRaise {
+                        task_id,
+                        question,
+                        options,
+                        topic,
+                        filer,
+                    };
                     crate::app::port::TaskResident(runtime)
                         .raise_consensus_as_resident(key, params, tags.unwrap_or_default())?
                 }
-                "agent_request" if tags.is_none() => {
-                    super::raise_agent_decision_request(runtime, params)?
+                "agent_request" if tags.is_none() => super::DecisionRaiseInput {
+                    runtime,
+                    task_id,
+                    host,
+                    question,
+                    options,
+                    topic,
+                    filer,
+                    mcp_session: session_context.origin_session_id.clone(),
+                    raiser: super::ActRaiser { resident_mandate },
                 }
+                .raise()?,
                 "agent_request" => return Err(OrbitError::InvalidInput(format!(
                     "decision tags require gate={}", DecisionGate::ConsensusDecision.as_str()
                 ))),
@@ -101,7 +143,7 @@ pub(super) fn dispatch(
             crate::app::port::TaskPluginApply(runtime).plugin_enabled_in_workspace(plugin)
         }),
         DecisionVerb::Digest => {
-            let caller = submit_caller(runtime, session_context, agent, model)?;
+            let caller = submit_caller(runtime.base(), session_context, agent, model)?;
             let digest =
                 super::decision_digest(runtime, &input.required_string("channel")?, caller)?;
             let mut value = json!({
@@ -119,7 +161,7 @@ pub(super) fn dispatch(
             Ok(value)
         }
         DecisionVerb::Submit => {
-            let caller = submit_caller(runtime, session_context, agent, model)?;
+            let caller = submit_caller(runtime.base(), session_context, agent, model)?;
             let request = super::submit_decision_via_channel(runtime, DecisionSubmitParams {
                 channel: input.required_string("channel")?,
                 request_id: input.required_string("id")?,
@@ -171,6 +213,9 @@ pub(super) fn dispatch(
         DecisionVerb::RuleAuto => Err(OrbitError::PolicyDenied(
             "setting auto on a decision rule is the operator's: use `orbit decision rule-auto`".into(),
         )),
+        DecisionVerb::CouncilReport => Err(OrbitError::PolicyDenied(
+            "the act council report is the operator's: use `orbit decision council-report`".into(),
+        )),
         DecisionVerb::ChannelRegister
         | DecisionVerb::ChannelList
         | DecisionVerb::ChannelRevoke
@@ -196,7 +241,7 @@ pub(super) fn dispatch(
 /// the governed row already refused plain agent sessions, and this
 /// derivation is the handler's own statement of the same rule.
 fn submit_caller(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     session_context: &ToolSessionContext,
     agent: Option<&str>,
     model: Option<&str>,

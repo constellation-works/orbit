@@ -34,7 +34,7 @@ use orbit_tools::ToolRegistry;
 use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use tempfile::{TempDir, tempdir_in};
@@ -782,6 +782,48 @@ fn authorization_matrix_matches_live_registry() {
                  buys nothing and hides the entries that do refuse",
                 operation.id
             );
+            let is_callback = matches!(
+                operation.id,
+                "orbit.decision.submit" | "orbit.decision.digest" | "orbit.decision.plugin_raise"
+            );
+            let is_read = registry.execution_kind(operation.id)
+                == Some(orbit_tools::ToolExecutionKind::ReadOnly);
+            let agent_caller = CallerCapabilities::resolve(&CallerEnvelope {
+                agent_declared: true,
+                local_cli: true,
+                ..CallerEnvelope::default()
+            });
+            let message = authorize(operation, &agent_caller)
+                .expect_err("advertised operator-only governed tool must refuse agent")
+                .to_string();
+            assert!(
+                !message.contains('\n'),
+                "refusal for '{}' must stay one line: {message}",
+                operation.id
+            );
+            if !is_read && !is_callback {
+                let expected_tool = match orbit_types::tool::tool_family_of_operation(operation.id)
+                {
+                    Some((family, action)) => {
+                        format!("`{}` (`action: \"{}\"`)", family.name, action.action)
+                    }
+                    None => format!("`{}`", operation.id),
+                };
+                assert!(
+                    message.contains(&expected_tool)
+                        && message.contains("orbit.decision")
+                        && message.contains("`orbit` act"),
+                    "refusal for active operator-only write '{}' must name {expected_tool} as an \
+                     `orbit` act raise: {message}",
+                    operation.id
+                );
+            } else {
+                assert!(
+                    !message.contains("`orbit` act"),
+                    "read-only or callback operation '{}' must not advise an `orbit` act raise: {message}",
+                    operation.id
+                );
+            }
         }
     }
     let mut operations = std::collections::BTreeMap::new();
@@ -1191,12 +1233,21 @@ fn config_reference_lists_every_registry_key() {
         &fixture.run(&["config", "keys", "--json"], &[]),
         "config keys",
     );
-    let registry: std::collections::BTreeSet<String> = listed["keys"]
+    let registry_tiers: BTreeMap<String, bool> = listed["keys"]
         .as_array()
         .expect("keys array")
         .iter()
-        .map(|entry| entry["key"].as_str().expect("key name").to_string())
+        .map(|entry| {
+            let key = entry["key"].as_str().expect("key name").to_string();
+            let tier = entry["tier"].as_str().expect("key tier");
+            assert!(
+                matches!(tier, "standard" | "advanced"),
+                "key {key} has tier {tier}"
+            );
+            (key, tier == "advanced")
+        })
         .collect();
+    let registry: BTreeSet<String> = registry_tiers.keys().cloned().collect();
 
     let page = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../website/src/content/docs/reference/config.md");
@@ -1209,11 +1260,17 @@ fn config_reference_lists_every_registry_key() {
         .split("\n## ")
         .next()
         .expect("section body");
-    let row_key = Regex::new(r"(?m)^\| `([^`]+)` \|").expect("row regex");
-    let documented: std::collections::BTreeSet<String> = row_key
+    let row = Regex::new(r"(?m)^\| `([^`]+)` \|([^\n]*)$").expect("row regex");
+    let documented_tiers: BTreeMap<String, bool> = row
         .captures_iter(table)
-        .map(|captures| captures[1].to_string())
+        .map(|captures| {
+            (
+                captures[1].to_string(),
+                captures[2].contains("**Advanced.**"),
+            )
+        })
         .collect();
+    let documented: BTreeSet<String> = documented_tiers.keys().cloned().collect();
 
     let missing: Vec<_> = registry.difference(&documented).collect();
     let stale: Vec<_> = documented.difference(&registry).collect();
@@ -1221,6 +1278,16 @@ fn config_reference_lists_every_registry_key() {
         missing.is_empty() && stale.is_empty(),
         "reference/config.md `Settable keys` table diverges from `orbit config keys`: \
          keys missing from the page {missing:?}; page rows with no registry key {stale:?}"
+    );
+
+    let tier_mismatches: Vec<_> = registry_tiers
+        .iter()
+        .filter_map(|(key, advanced)| (documented_tiers.get(key) != Some(advanced)).then_some(key))
+        .collect();
+    assert!(
+        tier_mismatches.is_empty(),
+        "reference/config.md `Settable keys` rows disagree with `orbit config keys` on \
+         the Advanced marker for {tier_mismatches:?}"
     );
 }
 
@@ -1230,10 +1297,11 @@ fn config_reference_documents_default_rights_pin_authority_gate() {
         .join("../../website/src/content/docs/reference/config.md");
     let page = std::fs::read_to_string(&page)
         .unwrap_or_else(|error| panic!("read {}: {error}", page.display()));
-    let row = page
-        .lines()
-        .find(|line| line.starts_with("| `resident.default_rights` |"))
-        .expect("config reference has a `resident.default_rights` row");
+    let (_, section) = page
+        .split_once("\n#### Resident default rights\n")
+        .expect("config reference has a `Resident default rights` heading");
+    let section = section.split("\n#").next().unwrap_or_default();
+    let section = section.split_whitespace().collect::<Vec<_>>().join(" ");
 
     for required_text in [
         "writing one into a config file that does not already hold it",
@@ -1242,10 +1310,39 @@ fn config_reference_documents_default_rights_pin_authority_gate() {
         "any other caller raises a `resident_authority` decision request and leaves the key unchanged until the human answers",
     ] {
         assert!(
-            row.contains(required_text),
-            "resident.default_rights row is missing {required_text:?}: {row}"
+            section.contains(required_text),
+            "Resident default rights section is missing {required_text:?}: {section}"
         );
     }
+}
+
+/// `workflow.ci_infrastructure_retry.handoff_steps` stays in the public config
+/// catalog with a qualification `detail`. The rules that detail describes
+/// (one workflow run, a single matching step, log-based fallback) are the
+/// behaviour of `handoff_step_set`, which the engine boundary test
+/// `orbit-engine/tests/engine/pr_landing/ci_rerun/handoff_step.rs` exercises
+/// for the match and mixed-set fallback shapes. This test does not match the
+/// prose of the registry detail or the website page.
+#[test]
+fn config_reference_qualifies_handoff_steps_log_free_shortcut() {
+    let fixture = Fixture::new();
+    let listed = parse_json_stdout(
+        &fixture.run(&["config", "keys", "--json"], &[]),
+        "config keys",
+    );
+    let entry = listed["keys"]
+        .as_array()
+        .expect("keys array")
+        .iter()
+        .find(|entry| {
+            entry["key"].as_str() == Some("workflow.ci_infrastructure_retry.handoff_steps")
+        })
+        .expect("handoff_steps key is registered");
+    let detail = entry["detail"].as_str().expect("handoff_steps detail");
+    assert!(
+        !detail.trim().is_empty(),
+        "handoff_steps catalog entry has an empty detail"
+    );
 }
 
 /// Inventory of record-output conversions in this change, and the remaining
@@ -1707,7 +1804,7 @@ fn retry_handoff_cli_selects_its_explicit_owner_and_refuses_missing_operator() {
 
 /// Retired explorer settings must not invalidate a workspace or restore a pool.
 #[test]
-fn legacy_explorer_configuration_is_ignored_with_a_warning() {
+fn retired_explorer_configuration_loads_as_unknown_keys() {
     let fixture = Fixture::new();
     std::fs::write(
         fixture.work.join(".orbit/config.toml"),
@@ -1723,10 +1820,7 @@ explorer = ["deleted-crew"]
 "#,
     )
     .expect("write legacy configuration");
-    let output = fixture.run_output(
-        &["config", "show", "--all", "--json"],
-        &[("RUST_LOG", "warn")],
-    );
+    let output = fixture.run_output(&["config", "show", "--all", "--json"], &[]);
     assert!(
         output.status.success(),
         "legacy configuration still loads: {output:?}"
@@ -1739,23 +1833,5 @@ explorer = ["deleted-crew"]
             .any(|key| key.starts_with("workflow.explore.")
                 || key == "workflow.purpose_crews.explorer"),
         "retired settings must have no effective values"
-    );
-    let warnings = String::from_utf8_lossy(&output.stderr);
-    for key in [
-        "workflow.explore.enabled",
-        "workflow.explore.max_calls_per_run",
-        "workflow.explore.max_concurrent_per_run",
-        "workflow.explore.timeout_seconds",
-        "workflow.explore.max_answer_bytes",
-        "workflow.purpose_crews.explorer",
-    ] {
-        assert!(
-            warnings.contains(key),
-            "legacy key needs a deprecation warning: {key}: {warnings}"
-        );
-    }
-    assert!(
-        warnings.contains("deprecated") && warnings.contains("ignored"),
-        "{warnings}"
     );
 }

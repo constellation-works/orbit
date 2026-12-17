@@ -16,7 +16,7 @@ use super::{CODEQL, Stub, held, seed_persisted_hold};
 
 #[test]
 fn combined_findings_remain_readable_with_near_limit_results_and_json_escaping() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "review_evidence_fulfilment::bounded_findings::combined_findings_remain_readable_with_near_limit_results_and_json_escaping",
     ) {
         return;
@@ -82,22 +82,21 @@ fn combined_findings_remain_readable_with_near_limit_results_and_json_escaping()
         assert_eq!(output["reason"], "findings_reported", "{case}: {output}");
         assert_eq!(output["requeued"], true, "{case}: {output}");
         assert_eq!(
-            task::get_task(&fixture.runtime, &fixture.task_id)
+            task::get_task(fixture.runtime.stored(), &fixture.task_id)
                 .unwrap()
                 .status,
             TaskStatus::Backlog,
         );
 
         let read = |path: &str| {
-            fixture
-                .runtime
-                .execute_tool_command(
-                    "orbit.task.artifact",
-                    json!({"action": "get", "id": fixture.task_id, "path": path}),
-                    None,
-                    Some("codex".into()),
-                )
-                .unwrap_or_else(|error| panic!("{case}: {path} must remain retrievable: {error}"))
+            orbit_core::adapter::command::execute_tool_command(
+                &fixture.runtime,
+                "orbit.task.artifact",
+                json!({"action": "get", "id": fixture.task_id, "path": path}),
+                None,
+                Some("codex".into()),
+            )
+            .unwrap_or_else(|error| panic!("{case}: {path} must remain retrievable: {error}"))
         };
         let artifact = read(REVIEW_EVIDENCE_FINDINGS_ARTIFACT);
         let content = artifact["content"].as_str().unwrap();

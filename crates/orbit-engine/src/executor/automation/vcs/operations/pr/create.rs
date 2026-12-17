@@ -2,14 +2,15 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::SLOW_TIMEOUT_MS;
-use super::super::input::required_string;
-use super::super::process::execute;
+use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::operations::SLOW_TIMEOUT_MS;
+use crate::executor::automation::vcs::operations::input::required_string;
+use crate::executor::automation::vcs::operations::process::execute;
 
 /// One create attempt. `pr_open` owns retries so it can reconcile an ambiguous
 /// response with a head lookup before sending another mutation.
 pub(in crate::executor::automation::vcs::operations) fn pr_create(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let title = required_string(input, "title")?;

@@ -27,6 +27,14 @@ impl std::fmt::Display for JobKind {
     }
 }
 
+/// A bound job may explicitly opt out of every repository checkout.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum JobCheckout {
+    /// Start the provider in a new empty directory.
+    None,
+}
+
 /// v2 Job definition. Phase 3 adds first-class DAG constructs on each step.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct JobV2 {
@@ -45,6 +53,9 @@ pub struct JobV2 {
     /// successful delivery. The collector still checks task and Git safety.
     #[serde(default, skip_serializing_if = "is_false")]
     pub owns_task_worktree: bool,
+    /// Present only for jobs opting out of checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<JobCheckout>,
     /// This job carries the tasks in its `input.task_ids` through delivery.
     /// A live run holds those tasks' delivery slot, so `orbit run ship`
     /// refuses to dispatch them again; `modes` says which ship modes a task
@@ -94,37 +105,6 @@ pub struct JobV2 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expire_when: Option<String>,
     pub steps: Vec<JobV2Step>,
-}
-
-/// A job's `spec.steering_gate` declaration
-/// (`docs/design/mid-run-steering/2_design.md` §3).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct SteeringGateSpec {
-    /// The top-level step the gate runs before, while the candidate is still
-    /// uncommitted in its worktree.
-    pub before: String,
-    /// The earlier top-level step a steering round runs again, even when its
-    /// `when:` is false, so the agent step there is dispatched once more
-    /// with the steering block.
-    pub round: String,
-    /// The earlier top-level step whose output names a carried candidate's
-    /// provenance. When it reports `implement: false`, the run carries the
-    /// candidate of its `source_run_id` past its implementer, so that run's
-    /// steering watermark is the gate's baseline.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub candidate: Option<String>,
-}
-
-/// A job's `spec.task_delivery` declaration.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct JobTaskDelivery {
-    /// Ship modes a task may select this job for with a `delivery:<job>` tag.
-    /// Empty for a job that holds the slot without being selectable: the ship
-    /// coordinators, and the claimed leaves a claim binding selects.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub modes: Vec<ShipMode>,
 }
 
 impl JobV2 {
@@ -241,6 +221,37 @@ impl JobV2 {
     }
 }
 
+/// A job's `spec.steering_gate` declaration
+/// (`docs/design/mid-run-steering/2_design.md` §3).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SteeringGateSpec {
+    /// The top-level step the gate runs before, while the candidate is still
+    /// uncommitted in its worktree.
+    pub before: String,
+    /// The earlier top-level step a steering round runs again, even when its
+    /// `when:` is false, so the agent step there is dispatched once more
+    /// with the steering block.
+    pub round: String,
+    /// The earlier top-level step whose output names a carried candidate's
+    /// provenance. When it reports `implement: false`, the run carries the
+    /// candidate of its `source_run_id` past its implementer, so that run's
+    /// steering watermark is the gate's baseline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate: Option<String>,
+}
+
+/// A job's `spec.task_delivery` declaration.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct JobTaskDelivery {
+    /// Ship modes a task may select this job for with a `delivery:<job>` tag.
+    /// Empty for a job that holds the slot without being selectable: the ship
+    /// coordinators, and the claimed leaves a claim binding selects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<ShipMode>,
+}
+
 /// A display stage a job step belongs to, declared with `stage:` in job
 /// YAML. The short form is a bare id (`stage: implement`); the long form
 /// adds a display label (`stage: { id: landing_review, label: Landing
@@ -252,31 +263,6 @@ pub struct JobStage {
 }
 
 impl JobStage {
-    /// The text a stage indicator shows: the declared label, or the id.
-    pub fn display_label(&self) -> &str {
-        self.label.as_deref().unwrap_or(&self.id)
-    }
-
-    fn validate(id: &str, label: Option<&str>) -> Result<(), String> {
-        let id_ok = !id.is_empty()
-            && id.len() <= 64
-            && id.as_bytes()[0].is_ascii_lowercase()
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
-        if !id_ok {
-            return Err(format!(
-                "invalid stage id `{id}` (want a lowercase letter then lowercase letters, digits, `_` or `-`, at most 64 bytes)"
-            ));
-        }
-        if let Some(label) = label
-            && (label.trim().is_empty() || label.len() > 80)
-        {
-            return Err("stage label must be non-empty and at most 80 bytes".to_string());
-        }
-        Ok(())
-    }
-
     fn from_value(value: &Value) -> Result<Self, String> {
         let stage = match value {
             Value::String(id) => JobStage {
@@ -310,6 +296,31 @@ impl JobStage {
         };
         JobStage::validate(&stage.id, stage.label.as_deref())?;
         Ok(stage)
+    }
+
+    fn validate(id: &str, label: Option<&str>) -> Result<(), String> {
+        let id_ok = !id.is_empty()
+            && id.len() <= 64
+            && id.as_bytes()[0].is_ascii_lowercase()
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+        if !id_ok {
+            return Err(format!(
+                "invalid stage id `{id}` (want a lowercase letter then lowercase letters, digits, `_` or `-`, at most 64 bytes)"
+            ));
+        }
+        if let Some(label) = label
+            && (label.trim().is_empty() || label.len() > 80)
+        {
+            return Err("stage label must be non-empty and at most 80 bytes".to_string());
+        }
+        Ok(())
+    }
+
+    /// The text a stage indicator shows: the declared label, or the id.
+    pub fn display_label(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.id)
     }
 }
 
@@ -391,39 +402,6 @@ impl JobV2Step {
             _ => None,
         }
     }
-}
-
-/// One-of body for a v2 step. Picked by exactly one of the `target`, `spec`,
-/// `parallel`, `fan_out`, or `loop` body keys.
-///
-/// `TargetRef` and `Target` are distinct variants so the executor only ever
-/// sees `Target` after `resolve_job_target_refs` runs at
-/// load time. An `activity:` `TargetRef` that survives into dispatch is a
-/// caller bug — the job executor should never have to look up an activity
-/// by name. A `script:` ref is the one deliberate exception: resolution
-/// validates it against the workspace's script catalog and retains the
-/// ref, and dispatch hands it to the host, which checks the grant and runs
-/// the script under the script profile.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-// The resolved Target carries the activity snapshot inline in persisted job
-// steps. Boxing it would churn every executor reader for a size heuristic;
-// the additive optional program policy makes this enum cross that threshold.
-#[allow(clippy::large_enum_variant)]
-#[serde(untagged)]
-pub enum JobV2StepBody {
-    Parallel {
-        parallel: ParallelBlock,
-    },
-    FanOut {
-        fan_out: FanOutBlock,
-        fan_in: FanInSpec,
-    },
-    Loop {
-        #[serde(rename = "loop")]
-        loop_: LoopBlock,
-    },
-    TargetRef(TargetRef),
-    Target(TargetStep),
 }
 
 impl<'de> Deserialize<'de> for JobV2Step {
@@ -569,6 +547,39 @@ impl<'de> Deserialize<'de> for JobV2Step {
             body,
         })
     }
+}
+
+/// One-of body for a v2 step. Picked by exactly one of the `target`, `spec`,
+/// `parallel`, `fan_out`, or `loop` body keys.
+///
+/// `TargetRef` and `Target` are distinct variants so the executor only ever
+/// sees `Target` after `resolve_job_target_refs` runs at
+/// load time. An `activity:` `TargetRef` that survives into dispatch is a
+/// caller bug — the job executor should never have to look up an activity
+/// by name. A `script:` ref is the one deliberate exception: resolution
+/// validates it against the workspace's script catalog and retains the
+/// ref, and dispatch hands it to the host, which checks the grant and runs
+/// the script under the script profile.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+// The resolved Target carries the activity snapshot inline in persisted job
+// steps. Boxing it would churn every executor reader for a size heuristic;
+// the additive optional program policy makes this enum cross that threshold.
+#[allow(clippy::large_enum_variant)]
+#[serde(untagged)]
+pub enum JobV2StepBody {
+    Parallel {
+        parallel: ParallelBlock,
+    },
+    FanOut {
+        fan_out: FanOutBlock,
+        fan_in: FanInSpec,
+    },
+    Loop {
+        #[serde(rename = "loop")]
+        loop_: LoopBlock,
+    },
+    TargetRef(TargetRef),
+    Target(TargetStep),
 }
 
 /// Flat target step: inlines an `ActivityV2Spec` directly on the step. This

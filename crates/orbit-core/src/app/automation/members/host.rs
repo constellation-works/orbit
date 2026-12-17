@@ -1,28 +1,25 @@
 //! The state consumer's entry point and its per-evaluation caches.
 
 use chrono::{DateTime, Utc};
-use orbit_automation::{
-    AutomationError, automation_error_to_orbit,
-    delivery::definition_epoch,
-    members::{self, MemberEvaluation},
-};
+use orbit_automation::delivery::definition_epoch;
+use orbit_automation::members::{self, MemberEvaluation};
+use orbit_automation::{AutomationError, automation_error_to_orbit};
 use orbit_common::OrbitError;
-use orbit_types::workflow::{
-    RoutineDefinition,
-    automation::{members::*, *},
-};
+use orbit_types::workflow::RoutineDefinition;
+use orbit_types::workflow::automation::members::*;
+use orbit_types::workflow::automation::*;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use super::Host;
-use crate::OrbitRuntime;
 use crate::app::automation::preparation::InstructionSnapshot;
 use crate::app::automation::source::Source;
 use crate::app::automation::{PinOwner, consumer_key, preparation};
+use crate::runtime::Run;
 
 impl<'a> Host<'a> {
     pub(crate) fn new(
-        runtime: &'a OrbitRuntime,
+        runtime: &'a Run,
         routine: &'a str,
         trigger: &'a StateTrigger,
         dry_run: bool,
@@ -32,7 +29,7 @@ impl<'a> Host<'a> {
             routine,
             trigger,
             dry_run,
-            policy: preparation::resolve_policy(runtime, Some(trigger)),
+            policy: preparation::resolve_policy(runtime.base(), Some(trigger)),
             incidents: RefCell::new(crate::app::automation::incidents::IncidentSession::new()),
             instructions: RefCell::new(BTreeMap::new()),
             owner: RefCell::new(None),
@@ -48,18 +45,24 @@ impl<'a> Host<'a> {
     }
 
     pub(super) fn source(&self) -> Source<'_> {
-        let root = &self.runtime.paths().repo_root;
+        let root = &self.runtime.base().paths().repo_root;
         if self.dry_run {
             match self.inspection_cache {
                 Some(cache) => Source::read_only_with_cache(
                     root,
                     cache,
-                    self.runtime.execution_env_policy().process_env(),
+                    self.runtime.base().environment().delivery_environment(),
                 ),
-                None => Source::read_only(root, self.runtime.execution_env_policy().process_env()),
+                None => Source::read_only(
+                    root,
+                    self.runtime.base().environment().delivery_environment(),
+                ),
             }
         } else {
-            Source::new(root, self.runtime.execution_env_policy().process_env())
+            Source::new(
+                root,
+                self.runtime.base().environment().delivery_environment(),
+            )
         }
     }
 
@@ -67,7 +70,7 @@ impl<'a> Host<'a> {
         if let Some(owner) = self.owner.borrow().as_ref() {
             return Ok(owner.clone());
         }
-        let owner = PinOwner::of(self.runtime, &self.source())?;
+        let owner = PinOwner::of(self.runtime.stored(), &self.source())?;
         *self.owner.borrow_mut() = Some(owner.clone());
         Ok(owner)
     }
@@ -81,7 +84,7 @@ impl<'a> Host<'a> {
         if let Some(snapshot) = self.instructions.borrow().get(revision) {
             return Ok(snapshot.clone());
         }
-        let snapshot = preparation::instructions(self.runtime, revision)?;
+        let snapshot = preparation::instructions(self.runtime.base(), revision)?;
         self.instructions
             .borrow_mut()
             .insert(revision.to_string(), snapshot.clone());
@@ -94,7 +97,7 @@ impl<'a> Host<'a> {
         revision: &str,
     ) -> Result<String, AutomationError> {
         preparation::fingerprint_with_instructions(
-            self.runtime,
+            self.runtime.host(),
             task,
             revision,
             &|revision| self.instructions(revision),
@@ -104,7 +107,7 @@ impl<'a> Host<'a> {
 }
 
 pub(crate) fn evaluate(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -113,7 +116,7 @@ pub(crate) fn evaluate(
 }
 
 pub(crate) fn evaluate_with_cache(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -125,7 +128,7 @@ pub(crate) fn evaluate_with_cache(
         .as_ref()
         .ok_or_else(|| OrbitError::InvalidInput("not a state routine".into()))?;
 
-    let consumer = consumer_key(runtime, "routine", &definition.name)?;
+    let consumer = consumer_key(runtime.stored(), "routine", &definition.name)?;
 
     // Timing edits apply to pending work; the active attempt retains its budget.
     let epoch = definition_epoch(&(
@@ -136,7 +139,8 @@ pub(crate) fn evaluate_with_cache(
     ))
     .map_err(automation_error_to_orbit)?;
 
-    let owned = Some(trigger.owner_machine.as_str()) == runtime.automation_machine_identity();
+    let owned =
+        Some(trigger.owner_machine.as_str()) == runtime.stored().automation_machine_identity();
 
     let mut effective = trigger.clone();
     effective.retries = effective.retries.min(definition.policy.retries.max);
@@ -146,7 +150,7 @@ pub(crate) fn evaluate_with_cache(
     host.inspection_cache = cache;
     host.guard = definition.trigger.when.clone();
     members::evaluate(
-        &runtime.sqlite_store()?,
+        &runtime.stored().sqlite_store()?,
         &host,
         MemberEvaluation {
             consumer: &consumer,

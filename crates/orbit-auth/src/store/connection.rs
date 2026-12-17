@@ -8,8 +8,8 @@ use super::{LEASE_TOKEN_STORE_FILE, LeaseTokenStore, private_access, schema};
 use crate::environment::LISTENER_USER;
 
 impl LeaseTokenStore {
-    /// Open the store in `orbit_home` without the execution-environment
-    /// check; the home and store ownership and mode checks still apply.
+    /// Open the store in `orbit_home`; the home and store ownership and mode
+    /// checks apply.
     pub fn open_in_orbit_home(orbit_home: &Path) -> Result<Self, OrbitError> {
         let path = orbit_home.join(LEASE_TOKEN_STORE_FILE);
         match std::fs::symlink_metadata(&path) {

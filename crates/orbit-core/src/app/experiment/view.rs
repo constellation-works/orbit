@@ -36,30 +36,6 @@ pub struct ExperimentView {
     pub events: Vec<ExperimentEventView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct ExperimentArmView {
-    pub name: String,
-    pub control: bool,
-    pub weight: u32,
-    pub overlay: Value,
-    pub overlay_digest: String,
-    /// The segment the arm was retired at, when retired.
-    pub retired_segment: Option<u32>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ExperimentEventView {
-    pub seq: u32,
-    pub kind: String,
-    pub from_status: Option<String>,
-    pub to_status: Option<String>,
-    pub segment: u32,
-    pub actor: String,
-    pub at: String,
-    pub reason: Option<String>,
-    pub detail: Value,
-}
-
 impl ExperimentView {
     pub(crate) fn from_record(record: ExperimentRecord) -> Result<Self, OrbitError> {
         let ExperimentRecord {
@@ -105,6 +81,30 @@ impl ExperimentView {
             events,
         })
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ExperimentArmView {
+    pub name: String,
+    pub control: bool,
+    pub weight: u32,
+    pub overlay: Value,
+    pub overlay_digest: String,
+    /// The segment the arm was retired at, when retired.
+    pub retired_segment: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ExperimentEventView {
+    pub seq: u32,
+    pub kind: String,
+    pub from_status: Option<String>,
+    pub to_status: Option<String>,
+    pub segment: u32,
+    pub actor: String,
+    pub at: String,
+    pub reason: Option<String>,
+    pub detail: Value,
 }
 
 fn arm_view(arm: ExperimentArmRow) -> Result<ExperimentArmView, OrbitError> {

@@ -29,7 +29,9 @@ pub enum ResidentRight {
     /// Approve an eligible `no-auto-approve` proposal with a current clean pilot.
     PromoteHeld,
     /// Answer a final-recovery block-triage request with its recommended
-    /// answer, when every answer is low risk and reversible.
+    /// answer, when the request and its recommended answer are low risk and
+    /// reversible and the recommended answer does not archive, reject or
+    /// land the task.
     AnswerTriage,
     /// Invoke a catalog job or cancel a run in a covered workspace.
     Jobs,
@@ -37,11 +39,17 @@ pub enum ResidentRight {
     AutoTask,
     /// Set one configuration key in a covered workspace, never a key on the floor.
     Config,
+    /// Complete a landed task held in review on partly met acceptance
+    /// criteria, recording the resident's acceptance of each shortfall.
+    AcceptShortfall,
+    /// Archive a queued task the workspace's base branch already resolved,
+    /// recording the superseding commit or `done` task and a reason.
+    ArchiveSuperseded,
 }
 
 impl ResidentRight {
     /// Every right, in contract order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::Dispatch,
         Self::Promote,
         Self::Merge,
@@ -53,9 +61,12 @@ impl ResidentRight {
         Self::Jobs,
         Self::Config,
         Self::AutoTask,
+        Self::AcceptShortfall,
+        Self::ArchiveSuperseded,
     ];
+
     /// Every right name, in contract order.
-    pub const ALL_NAMES: [&'static str; 11] = [
+    pub const ALL_NAMES: [&'static str; 13] = [
         "dispatch",
         "promote",
         "merge",
@@ -67,10 +78,21 @@ impl ResidentRight {
         "jobs",
         "config",
         "auto_task",
+        "accept_shortfall",
+        "archive_superseded",
     ];
+
     /// The right names, for refusal messages.
     pub const NAMES: &'static str = "dispatch, promote, merge, plugin_upgrade, refresh, recover, \
-                                     promote_held, answer_triage, jobs, config or auto_task";
+                                     promote_held, answer_triage, jobs, config, auto_task, \
+                                     accept_shortfall or archive_superseded";
+
+    /// The right a stable name denotes, if it denotes one.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|right| right.as_str() == name.trim())
+    }
 
     /// Stable right name.
     pub fn as_str(self) -> &'static str {
@@ -86,14 +108,9 @@ impl ResidentRight {
             Self::Jobs => "jobs",
             Self::Config => "config",
             Self::AutoTask => "auto_task",
+            Self::AcceptShortfall => "accept_shortfall",
+            Self::ArchiveSuperseded => "archive_superseded",
         }
-    }
-
-    /// The right a stable name denotes, if it denotes one.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|right| right.as_str() == name.trim())
     }
 }
 
@@ -124,6 +141,16 @@ pub struct ResidentCadence {
     pub sweep_minutes: Option<u32>,
 }
 
+impl From<ResidentCadenceInput> for ResidentCadence {
+    fn from(input: ResidentCadenceInput) -> Self {
+        Self {
+            floor_minutes: input.floor_minutes.unwrap_or(input.heartbeat_minutes),
+            heartbeat_minutes: input.heartbeat_minutes,
+            sweep_minutes: input.sweep_minutes,
+        }
+    }
+}
+
 /// The cadence as a mandate document may write it: `floor_minutes` is
 /// optional and defaults to `heartbeat_minutes`.
 #[derive(Deserialize)]
@@ -134,16 +161,6 @@ struct ResidentCadenceInput {
     heartbeat_minutes: u32,
     #[serde(default)]
     sweep_minutes: Option<u32>,
-}
-
-impl From<ResidentCadenceInput> for ResidentCadence {
-    fn from(input: ResidentCadenceInput) -> Self {
-        Self {
-            floor_minutes: input.floor_minutes.unwrap_or(input.heartbeat_minutes),
-            heartbeat_minutes: input.heartbeat_minutes,
-            sweep_minutes: input.sweep_minutes,
-        }
-    }
 }
 
 /// Whether a resident resumes a provider conversation between cycles.

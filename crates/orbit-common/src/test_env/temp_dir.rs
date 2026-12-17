@@ -1,5 +1,35 @@
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Safe bound on a Unix-domain socket path under a created `tempfile::tempdir_in` directory.
+///
+/// Linux `sun_path` is 108 bytes and macOS is 104 bytes including the trailing NUL; `fits` adds 12
+/// bytes for `/.tmpXXXXXX/` plus the trailing NUL before the relative socket suffix.
+#[cfg(unix)]
+const MAX_SOCKET_PATH_BYTES: usize = 96;
+
+#[cfg(unix)]
+fn is_writable_dir(dir: &Path) -> bool {
+    static PROBES: AtomicUsize = AtomicUsize::new(0);
+    let probe = dir.join(format!(
+        ".orbit-temp-dir-probe-{}-{}",
+        std::process::id(),
+        PROBES.fetch_add(1, Ordering::Relaxed)
+    ));
+    let created = crate::fs::io::create_private_dir(&probe).is_ok();
+    created && std::fs::remove_dir(&probe).is_ok()
+}
+
+#[cfg(unix)]
+fn is_enclosed_checkout(dir: &Path) -> bool {
+    let resolved = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    resolved
+        .ancestors()
+        .any(|ancestor| ancestor.join(".git").exists() || ancestor.join(".orbit").exists())
+}
 
 /// The system temporary directory with every symlink resolved.
 ///
@@ -46,24 +76,72 @@ pub fn bulk_write_temp_dir() -> std::path::PathBuf {
             unsafe { stat.assume_init() }.f_type == libc::TMPFS_MAGIC
         };
         // A sandbox may mount a directory it does not let this process write.
-        let writable = |dir: &std::path::Path| {
-            static PROBES: AtomicUsize = AtomicUsize::new(0);
-            let probe = dir.join(format!(
-                ".orbit-bulk-write-probe-{}-{}",
-                std::process::id(),
-                PROBES.fetch_add(1, Ordering::Relaxed)
-            ));
-            let created = crate::fs::io::create_private_dir(&probe).is_ok();
-            created && std::fs::remove_dir(&probe).is_ok()
-        };
         if !tmpfs(&default) {
             let candidates = ["/dev/shm", "/tmp"].map(std::path::PathBuf::from);
             if let Some(dir) = candidates
                 .into_iter()
-                .find(|dir| tmpfs(dir) && writable(dir))
+                .find(|dir| tmpfs(dir) && is_writable_dir(dir))
             {
                 return dir;
             }
+        }
+    }
+    default
+}
+
+/// A temporary parent directory short enough for a `tempfile::tempdir_in` child to bind a Unix
+/// socket at `relative_path` without overflowing `SUN_LEN`.
+///
+/// Returns `std::env::temp_dir()` when it already fits; otherwise falls back to a writable
+/// system scratch directory such as `/tmp`.
+#[must_use]
+pub fn short_socket_temp_dir(relative_path: &str) -> PathBuf {
+    let default = std::env::temp_dir();
+    #[cfg(unix)]
+    {
+        // Account for `/<TempDir 10 chars>/<relative_path>` plus trailing NUL.
+        let fits = |dir: &Path| {
+            dir.as_os_str()
+                .len()
+                .saturating_add(12)
+                .saturating_add(relative_path.len())
+                <= MAX_SOCKET_PATH_BYTES
+        };
+        if fits(&default) {
+            return default;
+        }
+        let candidates = ["/tmp", "/var/tmp"].map(PathBuf::from);
+        if let Some(dir) = candidates
+            .into_iter()
+            .find(|dir| fits(dir) && is_writable_dir(dir))
+        {
+            return dir;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = relative_path;
+    default
+}
+
+/// A temporary parent directory outside any enclosing `.git` or `.orbit` checkout.
+///
+/// When `TMPDIR` points inside a checkout (for example under `.orbit/tmp/`), directory-walk tests
+/// that expect an unbound working directory would otherwise climb into that enclosing checkout.
+/// Returns `std::env::temp_dir()` unless an ancestor contains `.git` or `.orbit`.
+#[must_use]
+pub fn unenclosed_temp_dir() -> PathBuf {
+    let default = std::env::temp_dir();
+    #[cfg(unix)]
+    {
+        if !is_enclosed_checkout(&default) {
+            return default;
+        }
+        let candidates = ["/tmp", "/var/tmp"].map(PathBuf::from);
+        if let Some(dir) = candidates
+            .into_iter()
+            .find(|dir| !is_enclosed_checkout(dir) && is_writable_dir(dir))
+        {
+            return dir;
         }
     }
     default

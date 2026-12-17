@@ -10,6 +10,41 @@
     "mcp_toolset": "local"
   },
   {
+    "name": "github.pr.delivery",
+    "description": "Read one pull request's delivery evidence: its state, head SHA and mergeability, the check rollups on its head and on its base branch with each check's required flag, and the head branch's latest push.",
+    "enabled": true,
+    "active": true,
+    "status": "active",
+    "builtin": true,
+    "parameters": [
+      {
+        "name": "number",
+        "description": "Pull-request number",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "hostname",
+        "description": "Host for the read (only github.com)",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "deadline_ms",
+        "description": "Read deadline as Unix milliseconds",
+        "param_type": "integer",
+        "required": false
+      },
+      {
+        "name": "repo",
+        "description": "Repository in owner/name format (uses current directory if omitted)",
+        "param_type": "string",
+        "required": false
+      }
+    ],
+    "mcp_toolset": "local"
+  },
+  {
     "name": "github.pr.list",
     "description": "List pull requests with their current head SHAs. Defaults to open pull requests.",
     "enabled": true,
@@ -34,6 +69,52 @@
         "description": "Maximum pull requests to return (default 30, capped at 100)",
         "param_type": "integer",
         "required": false
+      },
+      {
+        "name": "repo",
+        "description": "Repository in owner/name format (uses current directory if omitted)",
+        "param_type": "string",
+        "required": false
+      }
+    ],
+    "mcp_toolset": "local"
+  },
+  {
+    "name": "github.pr.state",
+    "description": "Read one pull request: its state (open, closed or merged), draft flag, head SHA, base branch, merge state and review decision.",
+    "enabled": true,
+    "active": true,
+    "status": "active",
+    "builtin": true,
+    "parameters": [
+      {
+        "name": "number",
+        "description": "Pull-request number",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "repo",
+        "description": "Repository in owner/name format (uses current directory if omitted)",
+        "param_type": "string",
+        "required": false
+      }
+    ],
+    "mcp_toolset": "local"
+  },
+  {
+    "name": "github.ref.checks",
+    "description": "Read the required-check outcome on a branch's head commit: which checks branch protection and rulesets require, each one's result, and an overall passed, failed or pending verdict.",
+    "enabled": true,
+    "active": true,
+    "status": "active",
+    "builtin": true,
+    "parameters": [
+      {
+        "name": "branch",
+        "description": "Branch whose head commit is checked (for example main)",
+        "param_type": "string",
+        "required": true
       },
       {
         "name": "repo",
@@ -101,7 +182,7 @@
     "parameters": [
       {
         "name": "run",
-        "description": "Numeric workflow-run ID",
+        "description": "Numeric workflow-run ID; pass the `run_id` returned by `github.run.list` or `github.run.view` as `run`",
         "param_type": "string",
         "required": true
       },
@@ -172,9 +253,38 @@
     "parameters": [
       {
         "name": "run",
-        "description": "Numeric workflow-run ID",
+        "description": "Numeric workflow-run ID; pass the `run_id` returned by `github.run.list` or `github.run.view` as `run`",
         "param_type": "string",
         "required": true
+      },
+      {
+        "name": "repo",
+        "description": "Repository in owner/name format (uses current directory if omitted)",
+        "param_type": "string",
+        "required": false
+      }
+    ],
+    "mcp_toolset": "local"
+  },
+  {
+    "name": "github.tag.list",
+    "description": "List a repository's tags with the commit each points at, or check whether one named tag exists.",
+    "enabled": true,
+    "active": true,
+    "status": "active",
+    "builtin": true,
+    "parameters": [
+      {
+        "name": "name",
+        "description": "Exact tag name to look up (for example v0.4.0); omit to list tags",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "limit",
+        "description": "Maximum tags to list when no name is given (default 30, capped at 100)",
+        "param_type": "integer",
+        "required": false
       },
       {
         "name": "repo",
@@ -213,7 +323,7 @@
       },
       {
         "name": "class",
-        "description": "Only failures whose current class is this: code (the head's own change), flaky (the same head passed on a rerun), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) or unknown (no cause established).",
+        "description": "Filter by current failure class (definitions: Orbit skill `references/tool-surface-scorecards.md`). Classes: code (the head's own change), flaky (the same head passed on a rerun), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) or unknown (no cause established).",
         "param_type": "string",
         "required": false,
         "enum": [
@@ -384,7 +494,7 @@
   },
   {
     "name": "orbit.attention",
-    "description": "List operator waits and next actions, including `review_delivery_stalled`. Check degraded before trusting an empty result. See the Orbit skill's `references/attention-reading.md`.",
+    "description": "List waits and next actions. Check degraded before trusting an empty result. See the Orbit skill's `references/attention-reading.md`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -420,6 +530,7 @@
           "decision_open",
           "review_waiting",
           "review_delivery_stalled",
+          "merge_settlement_refused",
           "run_failed",
           "run_stuck",
           "claim_stale",
@@ -433,7 +544,11 @@
           "drain_paused",
           "drain_breaker_open",
           "held_ready",
-          "provider_limit_wait"
+          "provider_limit_wait",
+          "final_recovery_wait",
+          "parked_lock",
+          "act_open",
+          "act_failed"
         ]
       },
       {
@@ -448,6 +563,7 @@
           "decision_open",
           "review_waiting",
           "review_delivery_stalled",
+          "merge_settlement_refused",
           "run_failed",
           "run_stuck",
           "claim_stale",
@@ -461,7 +577,11 @@
           "drain_paused",
           "drain_breaker_open",
           "held_ready",
-          "provider_limit_wait"
+          "provider_limit_wait",
+          "final_recovery_wait",
+          "parked_lock",
+          "act_open",
+          "act_failed"
         ]
       },
       {
@@ -527,12 +647,6 @@
       {
         "name": "wait_grant",
         "description": "Mint `orbit attention wait` token.",
-        "param_type": "boolean",
-        "required": false
-      },
-      {
-        "name": "candidate_read",
-        "description": "Internal aggregator flag; omit.",
         "param_type": "boolean",
         "required": false
       }
@@ -603,7 +717,7 @@
       },
       {
         "name": "schedule",
-        "description": "add: One of {cron}, {every_minutes}, {deliveries_landed: {branch, threshold, max_wait_minutes, coverage, owner_machine?, max_items?, retries?}}, or {condition}; optional `when` guards cron, every_minutes and deliveries_landed, and a condition takes no guard; `guard_miss` (`wait`|`skip`) requires `when` and applies to cron and every_minutes only; update: Replacement schedule (same shape as `add`).",
+        "description": "add: One of {cron}, {every_minutes}, {deliveries_landed: {branch, threshold, max_wait_minutes, coverage, owner_machine?, max_items?, retries?, security_policy?}}, or {condition}; coverage is landed_code_review_v1 or scoped_security_review_v1, and security_policy is accepted with either; optional `when` guards cron, every_minutes and deliveries_landed, and a condition takes no guard; `guard_miss` (`wait`|`skip`) requires `when` and applies to cron and every_minutes only; update: Replacement schedule (same shape as `add`).",
         "param_type": "object",
         "required": false
       },
@@ -881,7 +995,7 @@
     "parameters": [
       {
         "name": "action",
-        "description": "Action (required fields): list; show (id); raise (task_id, question, options).",
+        "description": "Action (required fields): list; show (id); raise (question, options).",
         "param_type": "string",
         "required": true,
         "enum": [
@@ -892,7 +1006,7 @@
       },
       {
         "name": "state",
-        "description": "list: Open by default; include_closed selects all.",
+        "description": "list: Open by default; all with include_closed.",
         "param_type": "string_list",
         "required": false,
         "enum": [
@@ -904,10 +1018,11 @@
       },
       {
         "name": "gate",
-        "description": "list: Filter by gate; raise: Choose one gate.",
+        "description": "list: Filter by gate; raise: Gate (consensus_decision for a seated cycle).",
         "param_type": "string_list",
         "required": false,
         "enum": [
+          "act_request",
           "agent_request",
           "block_triage",
           "consensus_call",
@@ -923,13 +1038,13 @@
       },
       {
         "name": "task_id",
-        "description": "list: Filter by task; raise: Human-crew task or calling mandate ID.",
+        "description": "list: Filter by task; raise: Task ID (optional when raising acts).",
         "param_type": "string",
         "required": false
       },
       {
         "name": "topic",
-        "description": "list: Exact topic; raise: Structured topic/rule ID (1-64 chars `[A-Za-z0-9._:/-]`).",
+        "description": "list: Exact topic; raise: Topic/rule ID (1-64 `[A-Za-z0-9._:/-]`).",
         "param_type": "string",
         "required": false
       },
@@ -941,13 +1056,13 @@
       },
       {
         "name": "q",
-        "description": "list: Match every term, case-insensitively.",
+        "description": "list: Case-insensitive terms to match.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "projection",
-        "description": "list: Full (default), or one answer row.",
+        "description": "list: full (default) or summary.",
         "param_type": "string",
         "required": false,
         "enum": [
@@ -957,13 +1072,13 @@
       },
       {
         "name": "limit",
-        "description": "list: 1-200; closed defaults to 50, open to all.",
+        "description": "list: 1-200 (default: 50 closed, all open).",
         "param_type": "integer",
         "required": false
       },
       {
         "name": "offset",
-        "description": "list: Matching rows to skip.",
+        "description": "list: Rows to skip.",
         "param_type": "integer",
         "required": false
       },
@@ -975,19 +1090,25 @@
       },
       {
         "name": "tags",
-        "description": "raise: Decision tags.",
+        "description": "raise: Decision tags ([] = leader).",
         "param_type": "string_list",
         "required": false
       },
       {
+        "name": "host",
+        "description": "raise: Host name or machine_id.",
+        "param_type": "string",
+        "required": false
+      },
+      {
         "name": "question",
-        "description": "raise: Decision needed in 1-2 plain sentences.",
+        "description": "raise: 1-2 plain sentences.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "options",
-        "description": "raise: 2-4 {label, consequence, recommended, risk_tier?} objects (risk_tier: routine|reversible|irreversible|authority|spend).",
+        "description": "raise: JSON options (2-4, or 1 with acts).",
         "param_type": "object_array",
         "required": false
       }
@@ -1254,12 +1375,30 @@
   },
   {
     "name": "orbit.drain.claims",
-    "description": "List this workspace's execution claims read-only for inspection and recovery diagnostics. Fields and recovery rules: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
+    "description": "List this workspace's execution claims read-only for inspection and recovery diagnostics; `task_id` and `state` select. Fields and recovery rules: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
     "enabled": true,
     "active": true,
     "status": "active",
     "builtin": true,
-    "parameters": [],
+    "parameters": [
+      {
+        "name": "task_id",
+        "description": "Optional. Only this task's claims.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "state",
+        "description": "Optional. `active` for unsettled claims, `settled` for settled ones, `all` (the default) for both. Recovery reads should pass `active` or a `task_id`.",
+        "param_type": "string",
+        "required": false,
+        "enum": [
+          "active",
+          "settled",
+          "all"
+        ]
+      }
+    ],
     "mcp_toolset": "local"
   },
   {
@@ -1470,9 +1609,25 @@
       },
       {
         "name": "primary_metric",
-        "description": "The whole-task metric the verdict is read on: total_tokens, cost_usd, lead_time, first_pass_acceptance, review_repairs, step_recoveries, final_recoveries, failed_checks, merge_conflicts, delivery_done_rate, escaped_regressions, lines_changed, cost_per_line or lead_time_per_line. cost_per_line and lead_time_per_line divide arm totals by reviewable lines and require a lines_changed guardrail. Step-local metrics are exploratory and may be used as guardrails.",
+        "description": "Whole-task verdict metric (rules: Orbit skill `references/tool-surface-registry.md`). `cost_per_line` and `lead_time_per_line` divide arm totals by reviewable lines and require a `lines_changed` guardrail. Step-local metrics are exploratory and may be used as guardrails.",
         "param_type": "string",
-        "required": false
+        "required": false,
+        "enum": [
+          "total_tokens",
+          "cost_usd",
+          "lead_time",
+          "first_pass_acceptance",
+          "review_repairs",
+          "step_recoveries",
+          "final_recoveries",
+          "failed_checks",
+          "merge_conflicts",
+          "delivery_done_rate",
+          "escaped_regressions",
+          "lines_changed",
+          "cost_per_line",
+          "lead_time_per_line"
+        ]
       },
       {
         "name": "guardrails",
@@ -1719,9 +1874,25 @@
       },
       {
         "name": "primary_metric",
-        "description": "The whole-task metric the verdict is read on: total_tokens, cost_usd, lead_time, first_pass_acceptance, review_repairs, step_recoveries, final_recoveries, failed_checks, merge_conflicts, delivery_done_rate, escaped_regressions, lines_changed, cost_per_line or lead_time_per_line. cost_per_line and lead_time_per_line divide arm totals by reviewable lines and require a lines_changed guardrail. Step-local metrics are exploratory and may be used as guardrails.",
+        "description": "Whole-task verdict metric (rules: Orbit skill `references/tool-surface-registry.md`). `cost_per_line` and `lead_time_per_line` divide arm totals by reviewable lines and require a `lines_changed` guardrail. Step-local metrics are exploratory and may be used as guardrails.",
         "param_type": "string",
-        "required": false
+        "required": false,
+        "enum": [
+          "total_tokens",
+          "cost_usd",
+          "lead_time",
+          "first_pass_acceptance",
+          "review_repairs",
+          "step_recoveries",
+          "final_recoveries",
+          "failed_checks",
+          "merge_conflicts",
+          "delivery_done_rate",
+          "escaped_regressions",
+          "lines_changed",
+          "cost_per_line",
+          "lead_time_per_line"
+        ]
       },
       {
         "name": "guardrails",
@@ -1868,7 +2039,7 @@
   },
   {
     "name": "orbit.notice.close",
-    "description": "Close a fleet notice by id or dedupe_key with a reason. Permissions and inactive-notice behavior: the orbit skill's tool-surface-notices.md reference, section `Fleet notices`.",
+    "description": "Close a fleet notice by id or dedupe_key with a reason. Permissions and inactive-notice behavior: the orbit skill's tool-surface-notices.md reference.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -1995,7 +2166,7 @@
   },
   {
     "name": "orbit.notice.post",
-    "description": "Post a fleet notice: a short, scoped note every agent and operator in its scope should see until it stops being true. A repeated dedupe_key updates or corroborates the open one. Poster classes, expiry caps and refusals: the orbit skill's tool-surface-notices.md reference, section `Fleet notices`.",
+    "description": "Post a fleet notice: a short, scoped note every agent and operator in its scope should see until it stops being true. A repeated dedupe_key updates or corroborates the open one. Poster classes, expiry caps and refusals: the orbit skill's tool-surface-notices.md reference.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2015,7 +2186,7 @@
       },
       {
         "name": "title",
-        "description": "One-line title (1-120 chars, no control chars).",
+        "description": "One-line title (1-120 chars; not a placeholder).",
         "param_type": "string",
         "required": true
       },
@@ -2195,7 +2366,7 @@
     "parameters": [
       {
         "name": "run_ids",
-        "description": "One or more run IDs to wait for as a string or array of strings.",
+        "description": "One or more run IDs to wait for, as a string or array of strings: the run_id that orbit.pipeline.invoke returns, or a run ID from orbit.run.",
         "param_type": "string_list",
         "required": true
       },
@@ -2245,7 +2416,7 @@
   },
   {
     "name": "orbit.resident.control",
-    "description": "Control a mandate: pause, resume, stop, wake, takeover or release. Pause and resume also accept configured seat names. Empty-seat pause or resume saves its reason on the seat and returns seat with task_id null.",
+    "description": "Control a mandate: pause, resume, stop, wake, takeover or release. Pause and resume also accept configured seat names. Empty-seat pause or resume saves its reason on the seat and returns seat with task_id null. State rules: installed Orbit skill `references/manager-oversight.md`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2259,7 +2430,7 @@
       },
       {
         "name": "action",
-        "description": "pause (active mandate to paused, or pause a configured seat so no next shift opens), resume (paused mandate to active, or resume a paused or stopped seat), stop (ends the mandate: no new cycle, then the assignment moves to review; that seat stays empty until resume names the seat), wake (active: due on the next tick despite the heartbeat, never the cadence floor), takeover (active or paused to taken_over: no cycle fires) or release (taken_over to active). Stop, wake, takeover and release take a mandate task, not a seat name.",
+        "description": "Mandate or seat control action (state rules: Orbit skill `references/manager-oversight.md`).",
         "param_type": "string",
         "required": true,
         "enum": [
@@ -2351,7 +2522,9 @@
           "answer_triage",
           "jobs",
           "config",
-          "auto_task"
+          "auto_task",
+          "accept_shortfall",
+          "archive_superseded"
         ]
       },
       {
@@ -2376,7 +2549,9 @@
           "answer_triage",
           "jobs",
           "config",
-          "auto_task"
+          "auto_task",
+          "accept_shortfall",
+          "archive_superseded"
         ]
       },
       {
@@ -2431,7 +2606,7 @@
   },
   {
     "name": "orbit.resident.metrics",
-    "description": "Report resident widening measures over a window (interventions, escalation load, reversals, crash-recovery cost). Read-only. Measure definitions: the orbit skill's tool-surface-registry.md reference, section `Resident tools`.",
+    "description": "Report resident widening measures over a window (interventions, escalation load, reversals, crash-recovery cost, and cycle token usage and priced cost). Read-only. Measure definitions: the orbit skill's tool-surface-registry.md reference, section `Resident tools`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2745,6 +2920,12 @@
         "required": false
       },
       {
+        "name": "exclude_tag",
+        "description": "Drop hits carrying any listed tag; `ns:*` drops a namespace.",
+        "param_type": "string_list",
+        "required": false
+      },
+      {
         "name": "all",
         "description": "Include all statuses.",
         "param_type": "boolean",
@@ -2797,7 +2978,7 @@
   },
   {
     "name": "orbit.task.add",
-    "description": "Create a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
+    "description": "Create a task and return its JSON; rules: installed Orbit skill `references/task-fields-*.md`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2895,7 +3076,7 @@
       },
       {
         "name": "complexity",
-        "description": "Complexity.",
+        "description": "Required unless request_id: low|medium|hard|xhard.",
         "param_type": "string",
         "required": false,
         "enum": [
@@ -2981,7 +3162,7 @@
   },
   {
     "name": "orbit.task.artifact",
-    "description": "Read/attach artifacts; list via `orbit.task.show` (`fields: [\"artifacts\"]`).",
+    "description": "Artifacts: `get` returns bytes inline; save via `orbit task artifact get --out`. List via `orbit.task.show` (`fields: [\"artifacts\"]`).",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -3269,7 +3450,7 @@
       },
       {
         "name": "fields",
-        "description": "Name fields, or fetch one task with `orbit.task.show`; compact rows match `orbit tool run orbit.task.list`.",
+        "description": "Name fields, or fetch one task with `orbit.task.show`; rows match `orbit tool run orbit.task.list`.",
         "param_type": "string_list",
         "required": false
       },
@@ -3409,7 +3590,7 @@
   },
   {
     "name": "orbit.task.recover",
-    "description": "Recovery for stuck claims, blocked deliveries, handoffs and reviews.",
+    "description": "Recovery for stuck claims, blocked deliveries, handoffs and reviews. Action fields: installed Orbit skill `references/tool-surface-registry-drain.md`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -3478,7 +3659,7 @@
       },
       {
         "name": "reason",
-        "description": "recover_claim, requeue, retry_handoff, revoke_handoff, review_reset: Audited operator reason; reconcile_review: accept_baseline: Why baseline failure is accepted.",
+        "description": "recover_claim, retry_handoff, revoke_handoff, review_reset: Audited operator reason; requeue: Audited reason for the requeue (operator or resident cycle); reconcile_review: accept_baseline: Why baseline failure is accepted.",
         "param_type": "string",
         "required": false
       },
@@ -3637,7 +3818,7 @@
       },
       {
         "name": "view",
-        "description": "Bounded view; requires `workspace`, rejects `fields`, `field`, `run_id`, `snapshot`. The only accepted value is `bounded`.",
+        "description": "Requires `workspace`, rejects `fields`, `field`, `run_id`, `snapshot`. The only accepted value is `bounded`.",
         "param_type": "string",
         "required": false
       },
@@ -3670,7 +3851,7 @@
   },
   {
     "name": "orbit.task.update",
-    "description": "Update a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
+    "description": "Update a task and return its JSON; rules: installed Orbit skill `references/task-fields-*.md`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -3719,6 +3900,18 @@
         "required": false
       },
       {
+        "name": "accept_shortfall",
+        "description": "Resident: accept partial criteria.",
+        "param_type": "object_array",
+        "required": false
+      },
+      {
+        "name": "archive_superseded",
+        "description": "Resident: superseding commit or task.",
+        "param_type": "string",
+        "required": false
+      },
+      {
         "name": "tags",
         "description": "New tags.",
         "param_type": "string_list",
@@ -3750,7 +3943,7 @@
       },
       {
         "name": "allow_drop_system_tags",
-        "description": "Allow dropping system tags.",
+        "description": "Drop system tags.",
         "param_type": "boolean",
         "required": false
       },
@@ -3779,7 +3972,7 @@
       },
       {
         "name": "note",
-        "description": "Status transition note.",
+        "description": "Status note.",
         "param_type": "string",
         "required": false
       },
@@ -3821,25 +4014,25 @@
       },
       {
         "name": "source_task_id",
-        "description": "Source bug ID (empty clears).",
+        "description": "Source bug ID.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "planned_by",
-        "description": "Planner (empty clears).",
+        "description": "Planner.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "implemented_by",
-        "description": "Implementer (empty clears).",
+        "description": "Implementer.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "execution_summary",
-        "description": "Summary (empty clears).",
+        "description": "Summary.",
         "param_type": "string",
         "required": false
       },
@@ -3851,13 +4044,13 @@
       },
       {
         "name": "pr_status",
-        "description": "PR status (empty clears).",
+        "description": "PR status.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "job_run_id",
-        "description": "Job run ID (empty clears).",
+        "description": "Job run ID.",
         "param_type": "string",
         "required": false
       },
@@ -3869,7 +4062,7 @@
       },
       {
         "name": "orchestrator",
-        "description": "Orchestrator (empty clears).",
+        "description": "Orchestrator.",
         "param_type": "string",
         "required": false
       },
@@ -3886,7 +4079,7 @@
       },
       {
         "name": "context_files",
-        "description": "Selectors (replaces list; empty clears).",
+        "description": "Selectors (replaces; empty clears).",
         "param_type": "string_list",
         "required": false
       },

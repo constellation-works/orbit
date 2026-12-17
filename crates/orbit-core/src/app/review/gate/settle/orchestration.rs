@@ -10,14 +10,13 @@ use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
     REVIEW_ABANDONED_MARKER, REVIEW_CONTRACT_VERSION, ReviewAttemptState, ReviewCertificate,
     ReviewGateAdmissionOutput, ReviewGateAdmitted, ReviewGateDecision, ReviewGateRefusal,
-    ReviewerIdentity,
+    ReviewVerdict, ReviewerIdentity,
 };
 use serde_json::{Value, json};
 use std::time::Duration;
 
 use super::model::Settled;
 use super::{candidate, output, publication};
-use crate::OrbitRuntime;
 use crate::app::review::REVIEW_AUDIT;
 use crate::app::review::gate::admit::reviewer_identity;
 use crate::app::review::gate::baseline;
@@ -30,6 +29,8 @@ use crate::app::review::gate::owed::{
     BubblewrapReach, defers_linux_codeql, owed_evidence, owed_hold_received, split_owner_owed,
 };
 use crate::app::review::gate::release::release_review_attempt;
+use crate::app::review::gate::required_check::required_check_deferrals;
+use crate::runtime::Run;
 
 /// Close the admitted attempt with an honest verdict.
 ///
@@ -46,7 +47,7 @@ use crate::app::review::gate::release::release_review_attempt;
 /// never goes back to the implementer — so the pipeline's failure handoff
 /// preserves the candidate and blocks the task with the escalation.
 pub(crate) fn review_gate_settle(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -96,7 +97,7 @@ pub(crate) fn review_gate_settle(
         ));
     }
     let attempt_id = admitted.attempt_id.clone();
-    let reviewer = reviewer_identity(runtime, &context, &admitted.reviewer)
+    let reviewer = reviewer_identity(runtime.stored(), &context, &admitted.reviewer)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
 
     let outcome = settle(runtime, &mut context, &attempt_id, reviewer, &admitted);
@@ -132,7 +133,7 @@ pub(crate) fn review_gate_settle(
         ),
     };
     crate::app::run::record_pipeline_audit(
-        runtime,
+        runtime.stored(),
         REVIEW_AUDIT,
         Some(&context.run_id),
         Some("system"),
@@ -163,7 +164,7 @@ pub(crate) fn review_gate_settle(
                     .as_deref()
                     .unwrap_or("no escalation reason recorded"),
                 certificate.findings.len(),
-                output::candidate_standing(runtime, &context, &admitted)
+                output::candidate_standing(runtime.host(), &context, &admitted)
             ),
         }),
         // Typed `[baseline_red]`, so the failure handoff keeps the candidate
@@ -182,7 +183,7 @@ pub(crate) fn review_gate_settle(
                  validation record, never updated); attempt {attempt_id} was released without a \
                  verdict, so the candidate's review is not spent and a reviewer is admitted again \
                  within its remaining minutes; {}",
-                output::candidate_standing(runtime, &context, &admitted)
+                output::candidate_standing(runtime.host(), &context, &admitted)
             ),
         }),
         Err(error) => Err(DispatchError::action_failed(action, error.to_string())),
@@ -190,13 +191,13 @@ pub(crate) fn review_gate_settle(
 }
 
 fn settle(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &mut GateContext,
     attempt_id: &str,
     reviewer: ReviewerIdentity,
     admitted: &ReviewGateAdmitted,
 ) -> Result<Settled, OrbitError> {
-    let store = runtime.sqlite_store()?;
+    let store = runtime.stored().sqlite_store()?;
     // The admission names the lineage it reserved in; a resumed run reuses
     // that admission, so settlement never re-derives a different key.
     let lineage_key = Some(admitted.lineage_key.as_str())
@@ -259,13 +260,14 @@ fn settle(
         return candidate::reconcile_settled(runtime, context, certificate);
     }
 
-    let head = orbit_engine::review_gate::revision(runtime.env(), &context.workspace_path, "HEAD")?;
+    let head =
+        orbit_engine::review_gate::revision(runtime.base().env(), &context.workspace_path, "HEAD")?;
     let committed_repair = if head.commit == attempt.candidate.commit {
         None
     } else {
         // Only this attempt's own repair commit may sit on the candidate.
         let repair = orbit_engine::review_gate::review_repair_at_head(
-            runtime.env(),
+            runtime.base().env(),
             &context.workspace_path,
             &attempt.candidate.commit,
             attempt_id,
@@ -282,7 +284,7 @@ fn settle(
     };
     let resumed = committed_repair.is_some() || recorded.is_some();
     if resumed {
-        let dirty = uncommitted_paths(runtime.env(), &context.workspace_path)?;
+        let dirty = uncommitted_paths(runtime.base().env(), &context.workspace_path)?;
         if !dirty.is_empty() {
             return Err(OrbitError::Execution(format!(
                 "review_gate_stale: candidate_changed: attempt {attempt_id} already committed \
@@ -292,7 +294,7 @@ fn settle(
         }
     }
     let reviewed = candidate_identity_at(
-        runtime.env(),
+        runtime.base().env(),
         &context.workspace_path,
         &context.base_sha()?,
         &attempt.candidate.commit,
@@ -302,7 +304,7 @@ fn settle(
     // on exactly the clean candidate its admission pinned.
     let held = if admitted.decision == ReviewGateDecision::EvidenceReceived {
         if head.commit != attempt.candidate.commit
-            || !uncommitted_paths(runtime.env(), &context.workspace_path)?.is_empty()
+            || !uncommitted_paths(runtime.base().env(), &context.workspace_path)?.is_empty()
         {
             return Err(OrbitError::Execution(format!(
                 "review_gate_stale: candidate_changed: attempt {attempt_id} settles a held \
@@ -313,7 +315,7 @@ fn settle(
         }
         let held_attempt = admitted.held_attempt_id.as_deref();
         Some(
-            owed_hold_received(runtime, context, &reviewed)?
+            owed_hold_received(runtime.stored(), context, &reviewed)?
                 .filter(|(hold, _)| Some(hold.attempt_id.as_str()) == held_attempt)
                 .ok_or_else(|| {
                     OrbitError::Execution(format!(
@@ -327,7 +329,7 @@ fn settle(
     };
     let mut judgement = match &held {
         Some((hold, certificate)) => Judgement::from_held_certificate(context, hold, certificate),
-        None => Judgement::from_report(runtime, context, &attempt)?,
+        None => Judgement::from_report(runtime.stored(), context, &attempt)?,
     };
     let admitted_selectors = &admitted.task_selectors;
     judgement.check_task_meaning(context, &attempt, admitted_selectors)?;
@@ -342,10 +344,10 @@ fn settle(
         && recorded.is_none()
         && committed_repair.is_none()
         && judgement.abandoned_placeholder()
-        && uncommitted_paths(runtime.env(), &context.workspace_path)?.is_empty()
+        && uncommitted_paths(runtime.base().env(), &context.workspace_path)?.is_empty()
     {
         release_review_attempt(
-            runtime,
+            runtime.stored(),
             &ReviewReleaseRequest {
                 run_id: context.run_id.clone(),
                 lineage_key: lineage_key.clone(),
@@ -356,13 +358,17 @@ fn settle(
     }
     let repair = match committed_repair {
         Some(commit) => {
-            let paths = committed_paths(runtime.env(), &context.workspace_path, &commit.commit)?;
-            judgement.adopt_repairs(runtime, context, &paths, admitted_selectors)?;
+            let paths = committed_paths(
+                runtime.base().env(),
+                &context.workspace_path,
+                &commit.commit,
+            )?;
+            judgement.adopt_repairs(runtime.stored(), context, &paths, admitted_selectors)?;
             Some(commit)
         }
         // A settled ledger never charged a repair that was not committed.
         None if recorded.is_some() => None,
-        None => judgement.commit_repairs(runtime, context, &reviewer, &attempt)?,
+        None => judgement.commit_repairs(runtime.stored(), context, &reviewer, &attempt)?,
     };
 
     let validation_scope =
@@ -376,7 +382,7 @@ fn settle(
     };
     let carry = match context.task_ids.as_slice() {
         [task_id] => crate::app::review::evidence::evidence_carry(
-            runtime,
+            runtime.stored(),
             task_id,
             &context.workspace_path,
             &reviewed.base,
@@ -389,14 +395,18 @@ fn settle(
     // [ORB-15630] Linux CodeQL a macOS host cannot run is the owner's and
     // the pull request's hosted CI's on a before-landing review, when its
     // rule names the hosted check that runs it [ORB-15677].
-    let defers = defers_linux_codeql(runtime, context);
+    let defers = defers_linux_codeql(runtime.base(), context);
     let (owed, owner_owed) = match &held {
         Some((_, certificate)) => (
             certificate.owed_evidence.clone(),
             certificate.owner_owed_evidence.clone(),
         ),
         None => {
-            let mut owed = owed_evidence(runtime, context, reviewed.commits.iter().chain(&repair))?;
+            let mut owed = owed_evidence(
+                runtime.base(),
+                context,
+                reviewed.commits.iter().chain(&repair),
+            )?;
             // [ORB-24656] A Bubblewrap deferral in a required pass is owed
             // host evidence even when the reviewer named none, [ORB-25096]
             // unless the candidate cannot reach the deferred test.
@@ -457,7 +467,24 @@ fn settle(
         repair: repair.as_ref(),
         scope: &validation_scope,
     };
-    judgement.reconcile_external_evidence(runtime, inputs, carry.carried(), host)?;
+    judgement.reconcile_external_evidence(runtime.stored(), inputs, carry.carried(), host)?;
+    // [ORB-34688] An owner before-landing review whose only gaps are hosted
+    // CI jobs still queued or running on the published head leaves them to
+    // the pull request's required checks there, which landing waits for, so
+    // a slow runner queue never stops the review or restarts it on a rebase.
+    if held.is_none()
+        && repair.is_none()
+        && judgement.verdict == ReviewVerdict::Incomplete
+        && judgement.only_hosted_ci_gaps()
+        && let Some(deferred) = required_check_deferrals(
+            runtime.host(),
+            context,
+            &judgement.external_evidence,
+            &final_candidate.commit,
+        )
+    {
+        judgement.defer_to_required_checks(&deferred, &final_candidate.commit, &validation_scope);
+    }
     // [ORB-14434] Check the reviewer's red-base claims on the final
     // candidate before the verdict is reconciled: a refused claim settles
     // the review incomplete. [ORB-15122] A check the host passes on the
@@ -634,7 +661,7 @@ fn settle(
     })?;
     publication::publish_certificate(runtime, context, &certificate)?;
     if certificate.verdict.passed() {
-        baseline::record_known_red(runtime, &context.task_ids, &certificate.known_red)?;
+        baseline::record_known_red(runtime.stored(), &context.task_ids, &certificate.known_red)?;
     }
     output::settled_outcome(runtime, context, certificate)
 }

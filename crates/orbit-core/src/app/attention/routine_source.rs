@@ -13,10 +13,10 @@ use orbit_types::tool::{
 use serde_json::json;
 
 use super::source::attention_reason;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 pub(super) fn routine_tripped_items(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     workspace: &AttentionWorkspace,
     host: &AttentionHost,
     now: DateTime<Utc>,

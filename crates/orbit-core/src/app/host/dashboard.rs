@@ -3,11 +3,11 @@
 
 use orbit_common::governance::authorization::DASHBOARD_HOST_EDIT;
 use orbit_common::{Env, OrbitError};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::Path;
 
 use super::{HostChange, Ports, add_host, remove_host, rename_host};
-use crate::app::exec::{DashboardOrigin, GlobalDashboardAudit, Session};
+use crate::app::exec::{self, DashboardOrigin, DashboardRow, Operation, Session};
 
 /// One host-file edit a dashboard session sends.
 #[derive(Debug, Clone, Copy)]
@@ -36,7 +36,7 @@ pub enum DashboardHostEdit<'a> {
 }
 
 impl DashboardHostEdit<'_> {
-    fn audit(self, session: Session, origin: DashboardOrigin) -> GlobalDashboardAudit {
+    fn operation(self, origin: DashboardOrigin) -> Operation {
         let (target, arguments) = match self {
             Self::Add { ssh, name } => (
                 name.unwrap_or(ssh),
@@ -45,19 +45,41 @@ impl DashboardHostEdit<'_> {
             Self::Rename { host, name } => (host, json!({"operation": "rename", "name": name})),
             Self::Remove { host, force } => (host, json!({"operation": "remove", "force": force})),
         };
-        GlobalDashboardAudit::start(
-            session,
-            &DASHBOARD_HOST_EDIT,
-            target.to_string(),
-            arguments,
-            origin,
-        )
+        Operation::dashboard_read("host", "edit")
+            .requires(&DASHBOARD_HOST_EDIT)
+            .dashboard_row(&DASHBOARD_HOST_EDIT, target, arguments, origin)
     }
 }
 
-/// Run one host-file edit the caller was already admitted for, and record it:
-/// a success (an add names the host it registered), or a failure with the refusal's text, which
-/// leads with the registry's code (such as `host_in_use`).
+/// Authorize `session` against `&DASHBOARD_HOST_EDIT` before reading a
+/// request body, recording one denied `dashboard.operations` row on refusal.
+///
+/// An authorized session records nothing here; [`dashboard_edit`] records the
+/// write outcome once the edit runs. A `global_root` of `None` is a root the
+/// caller rejected: the denial still returns, but no row is written, so an
+/// unvalidated root cannot choose where audit storage lives.
+pub fn admit_dashboard_edit(
+    global_root: Option<&Path>,
+    env: &Env,
+    session: Session,
+    origin: DashboardOrigin,
+    arguments: Value,
+    target: &str,
+) -> Result<(), OrbitError> {
+    exec::admit_global_request(
+        global_root,
+        env,
+        session,
+        Operation::dashboard_read("host", "edit")
+            .requires(&DASHBOARD_HOST_EDIT)
+            .dashboard_row(&DASHBOARD_HOST_EDIT, target, arguments, origin),
+    )
+}
+
+/// Authorize `session` against `&DASHBOARD_HOST_EDIT` and run one host-file
+/// edit, recording it: a success (an add names the host it registered), a
+/// failure with the refusal's text, which leads with the registry's code (such
+/// as `host_in_use`), or a denied row when authorization fails.
 ///
 /// The host file is machine-global and opens no workspace, so the row goes to
 /// the global store.
@@ -69,19 +91,27 @@ pub fn dashboard_edit(
     origin: DashboardOrigin,
     edit: DashboardHostEdit<'_>,
 ) -> Result<HostChange, OrbitError> {
-    let audit = edit.audit(session, origin);
-    let result = match edit {
-        DashboardHostEdit::Add { ssh, name } => add_host(ports, global_root, ssh, name),
-        DashboardHostEdit::Rename { host, name } => rename_host(global_root, host, name),
-        DashboardHostEdit::Remove { host, force } => remove_host(ports, global_root, host, force),
-    };
-    let (target, failure) = match &result {
-        Ok(change) => (
-            matches!(edit, DashboardHostEdit::Add { .. }).then(|| change.entry.name.clone()),
-            None,
-        ),
-        Err(error) => (None, Some(error.to_string())),
-    };
-    audit.finish(global_root, env, target, failure);
-    result
+    exec::run_global(
+        global_root,
+        env,
+        session,
+        edit.operation(origin),
+        |arguments| {
+            let result = match edit {
+                DashboardHostEdit::Add { ssh, name } => add_host(ports, global_root, ssh, name),
+                DashboardHostEdit::Rename { host, name } => rename_host(global_root, host, name),
+                DashboardHostEdit::Remove { host, force } => {
+                    remove_host(ports, global_root, host, force)
+                }
+            };
+            let row = DashboardRow {
+                failure: result.as_ref().err().map(ToString::to_string),
+                target: result.as_ref().ok().and_then(|change| {
+                    matches!(edit, DashboardHostEdit::Add { .. }).then(|| change.entry.name.clone())
+                }),
+                arguments,
+            };
+            (result, row)
+        },
+    )
 }

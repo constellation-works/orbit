@@ -187,6 +187,72 @@ fn task_add_retired_fields_keep_their_replacement_hints_at_dispatch() {
 }
 
 #[test]
+fn artifact_get_refuses_write_target_fields_and_names_the_inline_and_file_routes() {
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    let with_field = |field: &str, value: serde_json::Value| {
+        let mut input = serde_json::json!({"id": "X", "path": "a.txt"});
+        input[field] = value;
+        input
+    };
+
+    for field in [
+        "out",
+        "output",
+        "output_path",
+        "dest_path",
+        "dest",
+        "destination",
+        "save_path",
+        "target_path",
+    ] {
+        let error = registry
+            .execute(
+                "orbit.task.artifact.get",
+                &ToolContext::default(),
+                with_field(field, serde_json::json!("a.bin")),
+            )
+            .expect_err("a write-target field is refused");
+        let message = error.to_string();
+        assert!(
+            message.contains(&format!("unknown field '{field}'")),
+            "{field} must be refused as an unknown field, got {message}"
+        );
+        assert!(
+            message.contains("returns the artifact inline")
+                && message.contains("orbit task artifact get <id> <path> --out <file>"),
+            "{field} must name the inline return and the CLI file route, got {message}"
+        );
+    }
+
+    let error = registry
+        .execute(
+            "orbit.task.artifact",
+            &ToolContext::default(),
+            serde_json::json!({"action": "get", "id": "X", "path": "a.txt", "dest_path": "a.bin"}),
+        )
+        .expect_err("a write-target field is refused on the family route too");
+    assert!(
+        error.to_string().contains("--out <file>"),
+        "the family route must carry the file route, got {error}"
+    );
+
+    let error = registry
+        .execute(
+            "orbit.task.artifact.get",
+            &ToolContext::default(),
+            with_field("foo", serde_json::json!(true)),
+        )
+        .expect_err("an unrelated unknown field is refused");
+    let message = error.to_string();
+    assert!(
+        message.contains("unknown field 'foo'. Valid values: id, path, workspace"),
+        "{message}"
+    );
+    assert!(!message.contains("--out"), "{message}");
+}
+
+#[test]
 fn unused_tools_are_not_registered_in_public_surface() {
     let names = registered_tool_names();
 
@@ -294,17 +360,25 @@ fn retired_agent_tools_are_absent_from_every_registry_surface_and_dispatch() {
 /// `github.pr.list` was retired with the write-side PR tools; it is back
 /// deliberately, as a read-only listing, because a body that cannot enumerate
 /// open pull-request heads cannot tell a current failure from a stale one.
-/// Nothing that mutates GitHub joined it.
+/// `github.pr.state`, `github.tag.list` and `github.ref.checks` joined it so a
+/// resident cycle can see a pull request, a tag or a branch's required checks
+/// through the host's credential, and `github.pr.delivery` so a sandboxed
+/// attention read sees a stalled review delivery the same way. Nothing that
+/// mutates GitHub joined it.
 #[test]
 fn read_only_github_ci_discovery_is_registered_and_write_operations_are_not() {
     let names = registered_tool_names();
 
     for retained in [
         "github.auth.status",
+        "github.pr.delivery",
         "github.pr.list",
+        "github.pr.state",
+        "github.ref.checks",
         "github.run.list",
         "github.run.logs",
         "github.run.view",
+        "github.tag.list",
     ] {
         assert!(
             names.contains(retained),

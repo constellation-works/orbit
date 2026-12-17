@@ -3,7 +3,7 @@ use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::TaskVerb;
-use orbit_common::protocol::tool_input::required_string;
+use orbit_common::protocol::tool_input::{required_string, required_untrimmed_string};
 use orbit_tools::{OrbitBuiltinAction, OrbitTaskScope};
 use orbit_types::task::{TaskWriteProvenance, TaskWriteSurface};
 use orbit_types::telemetry::AuditEventStatus;
@@ -104,7 +104,7 @@ fn run_audited_task_mutation<T>(
     settle: impl FnOnce(&T) -> MutationOutcome,
     run: impl FnOnce() -> Result<T, OrbitError>,
 ) -> Result<T, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let surface = session_write_surface(session_context);
     let provenance = session_write_provenance(session_context, surface);
     let caller = provenance.caller.clone();
@@ -131,9 +131,9 @@ fn run_audited_task_mutation<T>(
                 audit.requested_target,
             ),
         };
-        let role = task::resolve_task_mutation_audit_role(runtime, agent, model);
+        let role = task::resolve_task_mutation_audit_role(runtime.base(), agent, model);
         task::record_task_mutation_audit(
-            runtime,
+            runtime.stored(),
             TaskMutationAudit {
                 verb: audit.verb,
                 target_id: target_id.as_deref(),
@@ -189,11 +189,14 @@ pub(super) fn execute(
     action: OrbitBuiltinAction,
     input: Value,
 ) -> Result<Value, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
+    let requested_field = matches!(action, OrbitBuiltinAction::Task(TaskVerb::Show))
+        .then(|| task::singular_field(&input))
+        .flatten();
     let (mut input, mut redaction_report) =
         super::artifact_redaction::sanitize_tool_input(action, input)?;
     let resident_response = super::artifact_redaction::ResidentResponse::for_call(
-        resident::BlindSeats(runtime),
+        resident::BlindSeats(runtime.host()),
         task_scope.run_id.as_deref(),
         brokered_resident,
         action,
@@ -213,20 +216,60 @@ pub(super) fn execute(
         ResidentCallAdmission::Ledgered(ticket) => Some(ticket),
         ResidentCallAdmission::AlreadyDone(answer) => return Ok(answer),
     };
-    let mut result = execute_admitted(
-        core,
-        task_scope,
-        caller,
-        action,
-        input,
-        ticket.as_ref().map(|ticket| (ticket, brokered_resident)),
-        &mut redaction_report,
+    let mut provenance = session_write_provenance(
+        caller.session_context,
+        session_write_surface(caller.session_context),
     );
+    let actor = runtime.host().session_record_actor(
+        caller.session_context,
+        task_scope.run_id.as_deref(),
+        caller
+            .activity
+            .and_then(|activity| activity.task_id.as_deref())
+            .or(task_scope.task_id.as_deref()),
+        caller.agent.as_deref(),
+        caller.model.as_deref(),
+    );
+    provenance.actor = Some(
+        task::current_task_write_provenance()
+            .and_then(|write| write.actor)
+            .filter(|outer| {
+                (outer.job_run_id.is_some() && actor.job_run_id.is_none())
+                    // A council's approved call is written by the council,
+                    // whichever member run's broker carried the ballot that
+                    // reached the threshold.
+                    || outer.label == orbit_types::task::ACT_COUNCIL_ACTOR
+            })
+            .unwrap_or_else(|| Box::new(actor)),
+    );
+    let mut result = with_task_write_provenance(provenance, || {
+        execute_admitted(
+            core,
+            task_scope,
+            caller,
+            action,
+            input,
+            ticket.as_ref().map(|ticket| (ticket, brokered_resident)),
+            &mut redaction_report,
+        )
+    });
     if let Some(ticket) = ticket {
         resident::close_resident_action(runtime, ticket, &mut result)?;
     }
     if let (Some(projection), Ok(response)) = (resident_response, &mut result) {
         projection.project(action, response)?;
+    }
+    // A council member reads blind: no ballot of its council, and no crew,
+    // model or provider on any record. The run is the host's binding, or
+    // the invocation a member's nested process was dispatched under.
+    if let Ok(response) = &mut result
+        && (task_scope
+            .run_id
+            .as_deref()
+            .is_some_and(|run_id| runtime.stored().is_act_council_run(run_id))
+            || runtime.stored().env_names_act_council(runtime.base().env()))
+    {
+        task::council_member_read(response, requested_field.as_deref());
     }
     result
 }
@@ -240,7 +283,7 @@ fn execute_admitted(
     resident_call: Option<(&ResidentActionTicket, bool)>,
     redaction_report: &mut super::artifact_redaction::ArtifactRedactionReport,
 ) -> Result<Value, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     // Only the authenticated broker can substitute the resident ledger
     // for checks on operator-only operations.
     let resident_action_key = resident_call
@@ -258,13 +301,13 @@ fn execute_admitted(
         && task_verb_mutation_name(verb, &input).is_some()
         && let Some(run_id) = task_scope.run_id.as_deref()
     {
-        run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+        run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
     }
     if let Some(mut result) =
         super::worker_tools::execute(runtime, session_context, action, &input)?
     {
         super::artifact_redaction::finish_tool_response(
-            runtime,
+            runtime.stored(),
             action,
             &mut result,
             redaction_report,
@@ -282,7 +325,7 @@ fn execute_admitted(
     // task without starting work on it.
     let operator = agent.is_none()
         && model.is_none()
-        && resolved_caller_capabilities(runtime.env(), session_context)
+        && resolved_caller_capabilities(runtime.base().env(), session_context)
             .contains(&McpCapability::Operator);
     let agent_for_audit = agent.clone();
     let model_for_audit = model.clone();
@@ -292,7 +335,8 @@ fn execute_admitted(
             if input.get("acknowledge_unconditional").is_some() =>
         {
             let name = required_string(&input, &["name"], "name")?;
-            let workspace = required_string(&input, &["workspace"], "workspace")?;
+            // The guarded receipt echoes the selector exactly as the caller sent it (ORB-33741).
+            let workspace = required_untrimmed_string(&input, &["workspace"], "workspace")?;
             let acknowledge_unconditional = input["acknowledge_unconditional"]
                 .as_bool()
                 .ok_or_else(|| {
@@ -369,9 +413,11 @@ fn execute_admitted(
         )
         .and_then(|outcome| match outcome {
             attention::Outcome::Envelope(value) => Ok(value),
-            attention::Outcome::Waited(_) => Err(OrbitError::Execution(
-                "the attention read answered with a wait".to_string(),
-            )),
+            attention::Outcome::Waited(_) | attention::Outcome::NextPress(_) => {
+                Err(OrbitError::Execution(
+                    "the attention read answered with another outcome".to_string(),
+                ))
+            }
         }),
         OrbitBuiltinAction::Codebase(verb) => codebase::exec(
             core,
@@ -395,7 +441,7 @@ fn execute_admitted(
                 DecisionVerb::Submit | DecisionVerb::Raise | DecisionVerb::PluginRaise
             ) && let Some(run_id) = task_scope.run_id.as_deref()
             {
-                run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+                run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
             }
             run_audited_task_mutation(
                 core,
@@ -536,7 +582,7 @@ fn execute_admitted(
             if mutation_verb.is_some()
                 && let Some(run_id) = task_scope.run_id.as_deref()
             {
-                run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+                run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
             }
             let input_task_id = input
                 .get("id")
@@ -603,13 +649,13 @@ fn execute_admitted(
                 let parsed = serde_json::from_str::<Value>(comment).ok();
                 match &result {
                     Ok(_) => resident::clear_resident_checkpoint_refusal_on_accept(
-                        runtime,
+                        runtime.stored(),
                         target_id,
                         task_scope.run_id.as_deref(),
                         parsed.as_ref(),
                     ),
                     Err(error) => resident::record_resident_checkpoint_refusal_if_live(
-                        runtime,
+                        runtime.stored(),
                         target_id,
                         task_scope.run_id.as_deref(),
                         parsed.as_ref(),
@@ -686,7 +732,7 @@ fn execute_admitted(
         }),
     }?;
     super::artifact_redaction::finish_tool_response(
-        runtime,
+        runtime.stored(),
         action,
         &mut response,
         redaction_report,

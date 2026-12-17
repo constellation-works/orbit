@@ -17,7 +17,7 @@ use orbit_types::workflow::{JobRunState, RunCancellationProvenance, TaskCancella
 
 use super::action::{CancellationRequest, cancellation_note, cancellation_result};
 use super::types::{JobRunCancelOutcome, JobRunCancelResult};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// Cancel `run_id` only if it is still queued (`pending`).
 ///
@@ -28,7 +28,7 @@ use crate::OrbitRuntime;
 /// general cancel's job. `block_task` selects the coupled tasks'
 /// disposition, as it does there.
 pub fn cancel_queued_job_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     actor: &str,
     source: &str,
@@ -44,6 +44,7 @@ pub fn cancel_queued_job_run(
     };
     let finished_at = Utc::now();
     match rt
+        .stored()
         .stores()
         .jobs()
         .cancel_pending_job_run(run_id, finished_at)?
@@ -79,19 +80,19 @@ pub fn cancel_queued_job_run(
 /// signalled; the task policy is persisted before the coupled tasks are
 /// cleaned up, which reads it.
 fn complete_queued_cancel(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     request: CancellationRequest<'_>,
     finished_at: chrono::DateTime<Utc>,
 ) -> Result<JobRunCancelResult, OrbitError> {
-    let cancelled = super::query::get_job_run_backend(rt, run_id)?
+    let cancelled = super::query::get_job_run_backend(rt.stored(), run_id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
     let mut queued = cancelled.clone();
     queued.state = JobRunState::Pending;
     queued.finished_at = None;
     let request_id = audit_execution_id("cancel");
     super::action::record_cancellation_request(
-        rt,
+        rt.stored(),
         &queued,
         &request_id,
         request.actor,
@@ -102,7 +103,7 @@ fn complete_queued_cancel(
     let provenance = RunCancellationProvenance::new(request.actor, request.source, request.reason);
     let diagnostic = cancellation_note(request.actor, request.reason);
     super::action::persist_task_cancellation_policy(
-        rt,
+        rt.stored(),
         &cancelled,
         TaskCancellationPolicy {
             block: request.block_task,
@@ -119,7 +120,7 @@ fn complete_queued_cancel(
         Some(("RUN_CANCELLED", &diagnostic)),
     );
     super::action::record_run_cancelled_audit(
-        rt,
+        rt.stored(),
         &cancelled,
         &request_id,
         request.actor,
@@ -127,20 +128,23 @@ fn complete_queued_cancel(
         request.reason,
         JobRunState::Pending,
     )?;
-    super::action::mark_cancelled_pipeline_state(rt, &cancelled)?;
+    super::action::mark_cancelled_pipeline_state(rt.stored(), &cancelled)?;
     super::action::settle_child_dispatches_on_cancel(rt, &cancelled, request, 0)?;
-    rt.record_event(OrbitEvent::JobRunCancelled {
-        job_id: cancelled.job_id.clone(),
-        run_id: run_id.to_string(),
-        previous_state: Some(JobRunState::Pending.to_string()),
-        final_state: Some(JobRunState::Cancelled.to_string()),
-        actor: Some(request.actor.to_string()),
-        source: Some(request.source.to_string()),
-        signal_attempted: Some(false),
-        signal_outcome: None,
-    })?;
+    crate::runtime::record_event(
+        rt.base(),
+        OrbitEvent::JobRunCancelled {
+            job_id: cancelled.job_id.clone(),
+            run_id: run_id.to_string(),
+            previous_state: Some(JobRunState::Pending.to_string()),
+            final_state: Some(JobRunState::Cancelled.to_string()),
+            actor: Some(request.actor.to_string()),
+            source: Some(request.source.to_string()),
+            signal_attempted: Some(false),
+            signal_outcome: None,
+        },
+    )?;
     super::action::record_cancellation_completion(
-        rt,
+        rt.stored(),
         &cancelled,
         &request_id,
         "cancelled",
@@ -156,6 +160,8 @@ fn complete_queued_cancel(
         request.actor,
         request.source,
     );
-    result.pull_settlements = super::action::pull_settlements_after_cancel(rt, run_id);
+    if request.source != super::action::TASK_CLOSE_CANCEL_SOURCE {
+        result.pull_settlements = super::action::pull_settlements_after_cancel(rt, run_id);
+    }
     Ok(result)
 }

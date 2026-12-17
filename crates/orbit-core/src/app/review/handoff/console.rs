@@ -14,11 +14,14 @@ use super::console_json::{
     claim_json, handoff_json, mutation_json, phase_from_label, settled_claim_summary_json,
 };
 use super::inspection::{ClaimFacts, ClaimInspectionProfile, OwnerClaimRead, inspect_owner_claims};
-use crate::OrbitRuntime;
+use crate::app::review::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
+use crate::app::review::operator_input;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
-use crate::application::contracts::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
-use crate::application::operator_input;
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 // ---------------------------------------------------------------------------
 // Owner operator console [ORB-12516]
@@ -134,10 +137,7 @@ impl HandoffConsoleRefusal {
 /// its text: a capability refusal here is the replica-checkout refusal
 /// exactly when this runtime is a replica, and an owner claim refusal maps
 /// by its kind.
-pub fn handoff_console_refusal(
-    rt: &OrbitRuntime,
-    error: &OrbitError,
-) -> Option<HandoffConsoleRefusal> {
+pub fn handoff_console_refusal(rt: &Base, error: &OrbitError) -> Option<HandoffConsoleRefusal> {
     if matches!(error, OrbitError::CapabilityRefused(_)) && rt.replica_owner_machine().is_some() {
         return Some(HandoffConsoleRefusal::ReplicaCheckout);
     }
@@ -156,7 +156,7 @@ pub fn handoff_console_refusal(
 /// Every diagnostic here is a diagnostic: an expired reservation, an absent
 /// owner-local run and a claim's age are *not* evidence that the attempt
 /// died, and the projection never labels them as revocation.
-pub fn distributed_claim_console(rt: &OrbitRuntime) -> Result<serde_json::Value, OrbitError> {
+pub fn distributed_claim_console(rt: &Run) -> Result<serde_json::Value, OrbitError> {
     distributed_claim_console_filtered_at(
         rt,
         None,
@@ -169,7 +169,7 @@ pub fn distributed_claim_console(rt: &OrbitRuntime) -> Result<serde_json::Value,
 /// Read the owner claim console with bounded task and lifecycle selection.
 /// Settled claims are compact summaries unless `detail` is true.
 pub fn distributed_claim_console_filtered(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: Option<&str>,
     state: DistributedClaimState,
     detail: bool,
@@ -178,7 +178,7 @@ pub fn distributed_claim_console_filtered(
 }
 
 fn distributed_claim_console_filtered_at(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: Option<&str>,
     state: DistributedClaimState,
     detail: bool,
@@ -189,7 +189,7 @@ fn distributed_claim_console_filtered_at(
         state,
         detail,
     };
-    let claims = match inspect_owner_claims(rt, profile)? {
+    let claims = match inspect_owner_claims(rt.stored(), profile)? {
         OwnerClaimRead::Owner(claims) => claims,
         OwnerClaimRead::Replica(error) => {
             return Ok(serde_json::json!({
@@ -203,7 +203,10 @@ fn distributed_claim_console_filtered_at(
             }));
         }
     };
-    let local_machine = rt.automation_machine_identity().map(str::to_string);
+    let local_machine = rt
+        .stored()
+        .automation_machine_identity()
+        .map(str::to_string);
 
     // Read accepted handoffs once and join in memory. The old projection did
     // one indexed store read per claim and linearly searched landing records
@@ -212,7 +215,7 @@ fn distributed_claim_console_filtered_at(
         .iter()
         .any(|claim| claim.claim.phase.is_unsettled() || detail);
     let accepted = if needs_detail {
-        rt.stores().tasks().accepted_handoffs()?
+        rt.stored().stores().tasks().accepted_handoffs()?
     } else {
         Vec::new()
     };
@@ -225,7 +228,7 @@ fn distributed_claim_console_filtered_at(
             && accepted_by_claim.contains_key(claim.claim.claim_id.as_str())
     });
     let requests = if has_selected_handoffs {
-        rt.stores().tasks().landing_start_requests()?
+        rt.stored().stores().tasks().landing_start_requests()?
     } else {
         Vec::new()
     };
@@ -234,7 +237,7 @@ fn distributed_claim_console_filtered_at(
         .map(|request| (request.handoff_id.as_str(), request))
         .collect::<HashMap<_, _>>();
     let attempts = if has_selected_handoffs {
-        rt.stores().tasks().landing_attempts()?
+        rt.stored().stores().tasks().landing_attempts()?
     } else {
         Vec::new()
     };
@@ -267,7 +270,7 @@ fn distributed_claim_console_filtered_at(
                 )
             });
         let mut row = claim_json(claim, &facts, handoff, local_machine.as_deref());
-        let current = claim_is_current_on_task(rt, claim);
+        let current = claim_is_current_on_task(rt.stored(), claim);
         row["current"] = serde_json::json!(current);
         row["recover_targets"] = claim_recover_targets_json(rt, claim, current)?;
         rows.push(row);
@@ -293,13 +296,13 @@ fn distributed_claim_console_filtered_at(
 /// store rechecks the authorization, the candidate and the digest-pinned
 /// validation evidence inside the same transaction.
 pub fn approve_handoff_as_operator(
-    rt: &OrbitRuntime,
+    rt: &Run,
     handoff_id: &str,
     expected: &ExpectedCandidate,
     approver: &str,
     request_id: &str,
 ) -> Result<serde_json::Value, OrbitError> {
-    let (claim, accepted) = console_handoff(rt, handoff_id)?;
+    let (claim, accepted) = console_handoff(rt.stored(), handoff_id)?;
     expected.check(&accepted.handoff.candidate)?;
     let observation = HandoffObservation {
         footprint_widening: accepted.handoff.footprint_widening.clone(),
@@ -337,7 +340,7 @@ pub fn approve_handoff_as_operator(
 /// `review`: revocation cancels the pending landing request, it does not
 /// decide what happens to the work.
 pub fn revoke_handoff_as_operator(
-    rt: &OrbitRuntime,
+    rt: &Host,
     handoff_id: &str,
     expected: &ExpectedCandidate,
     actor: &str,
@@ -352,7 +355,7 @@ pub fn revoke_handoff_as_operator(
         candidate_commit: expected.candidate_commit.trim().to_string(),
         base_commit: expected.base_commit.trim().to_string(),
     };
-    let (claim, accepted) = console_handoff(rt, handoff_id)?;
+    let (claim, accepted) = console_handoff(rt.stored(), handoff_id)?;
     expected.check(&accepted.handoff.candidate)?;
     let context = ClaimInvocation::trusted_operator(
         claim.claim.task_id.clone(),
@@ -392,7 +395,7 @@ pub fn revoke_handoff_as_operator(
 /// recovery transaction keeps the claim. An identical replay of a recorded
 /// recovery is unaffected.
 pub fn recover_claim_as_operator<'a>(
-    rt: &OrbitRuntime,
+    rt: &Run,
     claim_id: &str,
     expected_phase: impl Into<ObservedClaim<'a>>,
     status: TaskStatus,
@@ -409,8 +412,8 @@ pub fn recover_claim_as_operator<'a>(
     let request_key = operator_input::replay_key(request_key)?;
     let request_id = operator_input::scoped_replay_key(replay_scope, claim_id, &request_key);
     let expected_phase = expected_phase.trim();
-    rt.ensure_coordination_task_write_permitted()?;
-    let claim = task::resolve_execution_claims(rt)?
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let claim = task::resolve_execution_claims(rt.stored())?
         .into_iter()
         .find(|claim| claim.claim.claim_id == claim_id)
         .ok_or_else(|| OrbitError::ClaimRefused {
@@ -426,7 +429,7 @@ pub fn recover_claim_as_operator<'a>(
     if claim.claim.phase != ExecutionClaimPhase::Revoked {
         crate::app::task::ensure_claim_recovery_target(
             rt,
-            &task::get_task(rt, &claim.claim.task_id)?,
+            &task::get_task(rt.stored(), &claim.claim.task_id)?,
             status,
         )?;
     }
@@ -446,7 +449,7 @@ pub fn recover_claim_as_operator<'a>(
         actor.to_string(),
     );
     let result = task::mutate_execution_claim(
-        rt,
+        rt.host(),
         Some(&context),
         &request_id,
         &ClaimMutation::Recover {
@@ -466,7 +469,7 @@ pub fn recover_claim_as_operator<'a>(
 /// Use the same latest `pulled_by` identity as the store's claim authority,
 /// rather than a claim's phase or creation time. A failed claim can remain
 /// in history after a newer pull; unreadable provenance proves no currency.
-fn claim_is_current_on_task(rt: &OrbitRuntime, claim: &ClaimInspection) -> bool {
+fn claim_is_current_on_task(rt: &Stored, claim: &ClaimInspection) -> bool {
     let Ok(history) = task::get_task_history(rt, &claim.claim.task_id) else {
         return false;
     };
@@ -482,7 +485,7 @@ fn claim_is_current_on_task(rt: &OrbitRuntime, claim: &ClaimInspection) -> bool 
 /// picker; empty when the claim cannot be recovered. Advisory: the
 /// guarded recovery rechecks every target.
 fn claim_recover_targets_json(
-    rt: &OrbitRuntime,
+    rt: &Run,
     claim: &ClaimInspection,
     current: bool,
 ) -> Result<serde_json::Value, OrbitError> {
@@ -493,7 +496,7 @@ fn claim_recover_targets_json(
     }
     // A task this owner cannot read offers no target rather than failing
     // the whole console; the recovery itself reports why.
-    let Ok(task) = task::get_task(rt, &claim.claim.task_id) else {
+    let Ok(task) = task::get_task(rt.stored(), &claim.claim.task_id) else {
         return Ok(serde_json::json!([]));
     };
     let targets = crate::app::task::claim_recovery_targets(rt, &task);
@@ -510,7 +513,7 @@ fn claim_recover_targets_json(
 /// an interrupted coordination commit is settled before an operator decides
 /// anything from what it shows.
 fn console_handoff(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     handoff_id: &str,
 ) -> Result<(ClaimInspection, AcceptedHandoff), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;

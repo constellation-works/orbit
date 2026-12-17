@@ -3,16 +3,24 @@ use orbit_types::workflow::MergeMessage;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::input::{optional_string, required_string, valid_expected_remote_sha};
-use super::super::process::{execute, run_vcs_process, succeeded};
-use super::super::{
-    BASE_MODIFIED_REFUSAL, MERGE_CONFLICT_REFUSAL, MERGE_IN_PROGRESS_REFUSAL, SLOW_TIMEOUT_MS,
+use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::operations::input::{
+    optional_string, required_string, valid_expected_remote_sha,
+};
+use crate::executor::automation::vcs::operations::process::{execute, run_vcs_process, succeeded};
+use crate::executor::automation::vcs::operations::{
+    BASE_MODIFIED_REFUSAL, MERGE_CONFLICT_REFUSAL, MERGE_IN_PROGRESS_REFUSAL,
+    MERGE_THROTTLED_REFUSAL, SLOW_TIMEOUT_MS,
 };
 
 /// GitHub's reason for refusing a merge because another merge moved the base
 /// between its mergeability check and the mutation (F2026-10-071). The `sha`
 /// condition was not what failed.
 const BASE_MODIFIED_REASON: &str = "Base branch was modified. Review and try the merge again.";
+
+/// GitHub's repository-wide concurrent-merge throttle.
+const MERGE_THROTTLED_REASON: &str =
+    "Too many merges are in progress for this repository. Please try again shortly.";
 
 /// GitHub's reason for refusing a merge whose head no longer merges cleanly
 /// into a base that advanced after its mergeability check (F2026-11-440).
@@ -27,10 +35,12 @@ struct ReviewedMergeReports {
     base_modified: bool,
     ambiguous: bool,
     conflict: bool,
+    throttled: bool,
+    not_sent: bool,
 }
 
 pub(in crate::executor::automation::vcs::operations) fn pr_merge(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let selector = required_string(input, "pr")?;
@@ -71,6 +81,8 @@ pub(in crate::executor::automation::vcs::operations) fn pr_merge(
                 base_modified: flag("report_base_modified"),
                 ambiguous: flag("report_ambiguous"),
                 conflict: flag("report_conflict"),
+                throttled: flag("report_merge_throttled"),
+                not_sent: flag("report_merge_not_sent"),
             },
         );
     }
@@ -124,7 +136,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_merge(
 /// decodes. That outcome permits the completion caller one read, never a
 /// second mutation.
 fn pr_merge_reviewed(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     selector: &str,
     workspace_path: &str,
     strategy: &str,
@@ -170,6 +182,9 @@ fn pr_merge_reviewed(
         Some(Path::new(workspace_path)),
         SLOW_TIMEOUT_MS,
     )?;
+    if reports.not_sent && is_unsent_tls_handshake(&result, selector) {
+        return Ok(json!({"merge_not_sent": result.stderr.trim()}));
+    }
     if reports.base_modified && is_base_modified_refusal(&result) {
         return Ok(json!({
             "merged": false,
@@ -182,6 +197,17 @@ fn pr_merge_reviewed(
         return Ok(json!({
             "merged": false,
             "refusal": MERGE_IN_PROGRESS_REFUSAL,
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+        }));
+    }
+    if reports.throttled
+        && result.exit_code.is_some()
+        && is_merge_refusal_with_status(&result, MERGE_THROTTLED_REASON, 429)
+    {
+        return Ok(json!({
+            "merged": false,
+            "refusal": MERGE_THROTTLED_REFUSAL,
             "stdout": result.stdout,
             "stderr": result.stderr,
         }));
@@ -225,6 +251,30 @@ fn pr_merge_reviewed(
     }))
 }
 
+/// Accept only the complete Go HTTP diagnostic for this PUT, with no response
+/// body or additional output. A subprocess timeout or any later timeout is
+/// uncertain and must leave the intent open.
+fn is_unsent_tls_handshake(result: &orbit_exec::ExecutionResult, selector: &str) -> bool {
+    if result.success
+        || result.timed_out
+        || result.exit_code.is_none()
+        || !result.stdout.trim().is_empty()
+    {
+        return false;
+    }
+    let Some(url) = result
+        .stderr
+        .trim()
+        .strip_prefix("Put \"")
+        .and_then(|s| s.strip_suffix("\": net/http: TLS handshake timeout"))
+    else {
+        return false;
+    };
+    url.starts_with("https://")
+        && !url.contains(['\n', '\r', '"', '?', '#'])
+        && url.ends_with(&format!("/pulls/{selector}/merge"))
+}
+
 /// The Orbit-composed `commit_title` and `commit_message` a squash or merge
 /// request must carry; `None` for a rebase, which writes no new message.
 fn merge_message(input: &Value, strategy: &str) -> Result<Option<MergeMessage>, OrbitError> {
@@ -258,9 +308,17 @@ fn is_base_modified_refusal(result: &orbit_exec::ExecutionResult) -> bool {
 
 /// Match only one whole HTTP 405 diagnostic and a consistent optional body.
 fn is_exact_merge_refusal(result: &orbit_exec::ExecutionResult, reason: &str) -> bool {
+    is_merge_refusal_with_status(result, reason, 405)
+}
+
+fn is_merge_refusal_with_status(
+    result: &orbit_exec::ExecutionResult,
+    reason: &str,
+    status: u64,
+) -> bool {
     if result.success
         || result.timed_out
-        || result.stderr.trim() != format!("gh: {reason} (HTTP 405)")
+        || result.stderr.trim() != format!("gh: {reason} (HTTP {status})")
     {
         return false;
     }
@@ -271,10 +329,15 @@ fn is_exact_merge_refusal(result: &orbit_exec::ExecutionResult, reason: &str) ->
     let Ok(Value::Object(body)) = serde_json::from_str::<Value>(body) else {
         return false;
     };
+    if status == 429 && !body.contains_key("status") {
+        return false;
+    }
+    let status_number = status;
+    let status_code = status.to_string();
     body.get("message").and_then(Value::as_str) == Some(reason)
-        && body
-            .get("status")
-            .is_none_or(|status| status.as_str() == Some("405") || status.as_u64() == Some(405))
+        && body.get("status").is_none_or(|status| {
+            status.as_str() == Some(&status_code) || status.as_u64() == Some(status_number)
+        })
 }
 
 /// A completed `gh` run whose whole diagnostic is the JSON decoder's `unexpected

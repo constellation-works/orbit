@@ -22,26 +22,22 @@ fn readiness_shows_stale_readings_and_clears_a_host_auth_failure_after_success()
         || {
             let fixture = claude_fixture();
             let now = Utc::now();
-            fixture
-                .runtime
-                .record_provider_limit(&reading(
+            orbit_core::runtime::record_provider_limit(
+                fixture.runtime.stored(),
+                &reading(
                     "codex",
                     "seven_day",
                     92.0,
                     now - Duration::days(3),
                     now + Duration::days(4),
-                ))
-                .unwrap();
-            fixture
-                .runtime
-                .record_provider_limit(&reading(
-                    "claude",
-                    "five_hour",
-                    40.0,
-                    now,
-                    now + Duration::hours(5),
-                ))
-                .unwrap();
+                ),
+            )
+            .unwrap();
+            orbit_core::runtime::record_provider_limit(
+                fixture.runtime.stored(),
+                &reading("claude", "five_hour", 40.0, now, now + Duration::hours(5)),
+            )
+            .unwrap();
 
             let auth_early = now - Duration::minutes(10);
             let auth_late = now - Duration::minutes(9);
@@ -155,26 +151,22 @@ fn host_resources_carry_the_hosts_provider_readings_for_the_top_bar() {
             );
 
             let now = Utc::now();
-            fixture
-                .runtime
-                .record_provider_limit(&reading(
+            orbit_core::runtime::record_provider_limit(
+                fixture.runtime.stored(),
+                &reading(
                     "codex",
                     "seven_day",
                     92.0,
                     now - Duration::days(3),
                     now + Duration::days(4),
-                ))
-                .unwrap();
-            fixture
-                .runtime
-                .record_provider_limit(&reading(
-                    "claude",
-                    "five_hour",
-                    40.0,
-                    now,
-                    now + Duration::hours(5),
-                ))
-                .unwrap();
+                ),
+            )
+            .unwrap();
+            orbit_core::runtime::record_provider_limit(
+                fixture.runtime.stored(),
+                &reading("claude", "five_hour", 40.0, now, now + Duration::hours(5)),
+            )
+            .unwrap();
             // The workspace query is ignored: the bar names the host, not a workspace.
             let sample = json_ok(server.get("/api/host/resources?workspace=missing"));
             assert!(
@@ -333,11 +325,12 @@ fn readiness_counts_recorded_draws_instead_of_the_task_crew() {
                     }
                     fixture
                         .runtime
+                        .stored()
                         .sqlite_store()
                         .unwrap()
                         .write(|tx| {
                             tx.job_run().put(
-                                &fixture.runtime.workspace_id().unwrap(),
+                                &fixture.runtime.base().workspace_id().unwrap(),
                                 &run,
                                 Some(&state),
                             )
@@ -468,11 +461,15 @@ fn save_failed(
     };
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
-            tx.job_run()
-                .put_step(&fixture.runtime.workspace_id().unwrap(), run_id, &step)
+            tx.job_run().put_step(
+                &fixture.runtime.base().workspace_id().unwrap(),
+                run_id,
+                &step,
+            )
         })
         .unwrap();
 }

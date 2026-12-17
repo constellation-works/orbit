@@ -3,7 +3,7 @@
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::ReviewGate;
 use orbit_engine::ReviewLandingRequest;
@@ -25,17 +25,10 @@ use tempfile::TempDir;
 /// report-revision regressions.
 pub(super) struct Fixture {
     pub(super) _root: TempDir,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) repo: PathBuf,
     pub(super) task_id: String,
     pub(super) input: Value,
-}
-
-#[derive(Default)]
-struct FixtureSettings<'a> {
-    workflow: &'a str,
-    review_setting: Option<&'a str>,
-    omit_reviewer: bool,
 }
 
 impl Fixture {
@@ -209,7 +202,7 @@ impl Fixture {
         git(&["add", "."]);
         git(&["commit", "-m", "candidate"]);
 
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -227,7 +220,7 @@ impl Fixture {
             },
         )
         .unwrap();
-        let policy = runtime.operation_policy();
+        let policy = runtime.base().operation_policy();
         let admission = ReviewAdmission {
             contract_version: REVIEW_CONTRACT_VERSION,
             policy_version: policy.version,
@@ -268,9 +261,13 @@ impl Fixture {
                 minutes: review_minutes,
             },
             required_validation_commands: Some(
-                runtime.workflow_required_validation_commands().to_vec(),
+                runtime
+                    .base()
+                    .workflow_required_validation_commands()
+                    .to_vec(),
             ),
-            baseline_commands: runtime.review_baseline_commands().to_vec(),
+            baseline_commands: orbit_core::runtime::review_baseline_commands(runtime.base())
+                .to_vec(),
             selective_before_landing: None,
             captured_at: Utc::now(),
             host_evidence: Vec::new(),
@@ -349,9 +346,14 @@ impl Fixture {
         let path = self.repo.join(".orbit/tmp").join(REVIEW_REPORT_ARTIFACT);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, report.to_string()).unwrap();
-        self.runtime.run_tool("orbit.task.artifact.put", json!({
-            "id": self.task_id, "model": "codex", "path": REVIEW_REPORT_ARTIFACT, "source_path": path,
-        }))
+        orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.artifact.put",
+            json!({
+                "id": self.task_id, "model": "codex", "path": REVIEW_REPORT_ARTIFACT,
+                "source_path": path,
+            }),
+        )
     }
 
     /// Run the deterministic settlement for the admitted attempt.
@@ -366,7 +368,7 @@ impl Fixture {
 
     fn rows(&self) -> Vec<AuditEvent> {
         orbit_core::app::audit::list_audit_events(
-            &self.runtime,
+            self.runtime.stored(),
             None,
             Some("review.gate".into()),
             None,
@@ -386,6 +388,13 @@ impl Fixture {
             })
             .unwrap()
     }
+}
+
+#[derive(Default)]
+struct FixtureSettings<'a> {
+    workflow: &'a str,
+    review_setting: Option<&'a str>,
+    omit_reviewer: bool,
 }
 
 /// [ORB-15195] A run that captured a review pool admits one member as its
@@ -525,8 +534,8 @@ fn settled_negative_verdicts_are_successful_calls_with_decision_detail() {
                 .as_str()
                 .is_some_and(|reason| !reason.is_empty())
         );
-        let history = task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap();
-        let comments = task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap();
+        let history = task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap();
+        let comments = task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap();
         let typed = orbit_types::task::recorded_review_settlements(&history, &comments);
         let legacy = orbit_types::task::recorded_review_settlements(&[], &comments);
         assert_eq!(typed.len(), 1);
@@ -566,11 +575,11 @@ fn settled_negative_verdicts_are_successful_calls_with_decision_detail() {
         .expect_err("ordinary callers cannot publish gate metadata");
         assert!(refused.to_string().contains("system verdict comment"));
         assert_eq!(
-            task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap(),
+            task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap(),
             history
         );
         assert_eq!(
-            task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap(),
+            task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap(),
             comments
         );
         let mut display = comments.clone();
@@ -592,7 +601,7 @@ fn settled_negative_verdicts_are_successful_calls_with_decision_detail() {
             "before-PR review settled attempt `legacy`: verdict **unknown**".into();
         assert!(orbit_types::task::recorded_review_settlements(&[], &malformed).is_empty());
         let stats = orbit_core::app::audit::audit_event_stats(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             None,
             Some("review.gate".into()),
         )
@@ -666,17 +675,25 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
         )
         .unwrap();
     let certificate: ReviewCertificate = serde_json::from_slice(
-        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
-            .unwrap()
-            .unwrap()
-            .content,
+        &task::get_task_artifact(
+            fixture.runtime.stored(),
+            &fixture.task_id,
+            REVIEW_GATE_ARTIFACT,
+        )
+        .unwrap()
+        .unwrap()
+        .content,
     )
     .unwrap();
     // Replay each persisted partial-publication shape through the real gate.
     let registry =
-        TaskRegistryStore::open(&task_registry_path(&fixture.runtime.global_root())).unwrap();
+        TaskRegistryStore::open(&task_registry_path(&fixture.runtime.base().global_root()))
+            .unwrap();
     let bundle = registry
-        .canonical_task_bundle_path(&fixture.runtime.workspace_id().unwrap(), &fixture.task_id)
+        .canonical_task_bundle_path(
+            &fixture.runtime.base().workspace_id().unwrap(),
+            &fixture.task_id,
+        )
         .unwrap();
     let events_path = bundle.join(orbit_types::task::TASK_EVENTS_FILE_NAME);
     let comments_path = bundle.join(orbit_types::task::TASK_COMMENTS_FILE_NAME);
@@ -698,8 +715,8 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
     fixture
         .settle()
         .expect("artifact-only publication acquires comment and decision");
-    let comments = task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap();
-    let history = task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap();
+    let comments = task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap();
+    let history = task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap();
     assert_eq!(comments.len(), 1);
     assert_eq!(
         orbit_types::task::recorded_review_settlements(&history, &comments).len(),
@@ -720,16 +737,20 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
         .settle()
         .expect("comment-only publication reacquires the certificate artifact");
     assert!(
-        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
-            .unwrap()
-            .is_some()
+        task::get_task_artifact(
+            fixture.runtime.stored(),
+            &fixture.task_id,
+            REVIEW_GATE_ARTIFACT
+        )
+        .unwrap()
+        .is_some()
     );
     assert_eq!(
-        task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap(),
+        task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap(),
         comments
     );
     assert_eq!(
-        task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap(),
+        task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap(),
         history
     );
 
@@ -741,8 +762,8 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
     )
     .unwrap();
     let typed_hands = orbit_core::app::agent::task_handled_by(
-        &fixture.runtime,
-        &task::get_task_row(&fixture.runtime, &fixture.task_id).unwrap(),
+        fixture.runtime.host(),
+        &task::get_task_row(fixture.runtime.stored(), &fixture.task_id).unwrap(),
     );
     assert_eq!(
         typed_hands
@@ -754,16 +775,17 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
 
     // A pre-metadata publication remains comment-only, with no eager rewrite.
     std::fs::write(&events_path, without_settlement()).unwrap();
-    let legacy_history = task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap();
+    let legacy_history =
+        task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap();
     fixture
         .settle()
         .expect("an older peer's comment-only settlement replays");
     assert_eq!(
-        task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap(),
+        task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap(),
         legacy_history
     );
     assert_eq!(
-        task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap(),
+        task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap(),
         comments
     );
     let legacy_scorecard = orbit_core::app::agent::agent_role_scorecard(
@@ -778,8 +800,8 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
     );
     assert_eq!(
         orbit_core::app::agent::task_handled_by(
-            &fixture.runtime,
-            &task::get_task_row(&fixture.runtime, &fixture.task_id).unwrap(),
+            fixture.runtime.host(),
+            &task::get_task_row(fixture.runtime.stored(), &fixture.task_id).unwrap(),
         ),
         typed_hands
     );
@@ -811,6 +833,7 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
     assert_eq!(
         fixture
             .runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()

@@ -2,7 +2,7 @@
 //! (envelope plus history), the reservation history and the lock-conflict
 //! denials, reduced to the per-task facts the rankings slice by window.
 //!
-//! Lock waits are read from the same records: a task's recorded denials say
+//! Lock waits are read from the same records: a task's denials in backlog say
 //! when it started waiting, and its next reservation grant (or its leaving
 //! the backlog) says when the wait ended.
 //!

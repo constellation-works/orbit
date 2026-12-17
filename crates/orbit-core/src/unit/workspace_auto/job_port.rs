@@ -5,12 +5,12 @@ use orbit_common::OrbitError;
 use serde_json::Value;
 
 use super::mode;
-use crate::OrbitRuntime;
 use crate::app::run::JobAutoConcurrencyPort;
+use crate::runtime::Host;
 
 /// Adapter binding [`JobAutoConcurrencyPort`] to workspace auto's concurrency
 /// mode operations.
-pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct JobPort<'a>(pub(crate) &'a Host);
 
 impl JobAutoConcurrencyPort for JobPort<'_> {
     fn install_auto_concurrency(

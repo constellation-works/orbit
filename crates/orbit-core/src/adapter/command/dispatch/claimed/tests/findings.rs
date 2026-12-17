@@ -28,8 +28,11 @@ use super::recovery::{Leaf, refused_with};
 use super::review::{GET, PUT, TASK};
 
 const FINDINGS: &str = REVIEW_EVIDENCE_FINDINGS_ARTIFACT;
+
 const IMPLEMENT: &str = "agent_implement";
+
 const HELD_RUN: &str = "jrun-held-1";
+
 const HELD_COMMIT: &str = "1111111111111111111111111111111111111111";
 
 /// The held candidate an earlier claim's evidence hold kept, as the owner
@@ -153,7 +156,7 @@ fn a_claimed_implementer_reads_every_finding_on_the_candidate_it_resumes() {
         assert_eq!(session.worker_invocation.as_ref(), Some(&fixture.binding));
     }
     let rows = crate::app::audit::list_audit_events(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         Some(GET.to_string()),
         None,

@@ -5,8 +5,9 @@ use orbit_types::workflow::{AgentResponseEnvelope, AgentRunError};
 use serde_json::{Deserializer, Value};
 
 use super::protocol_schema::{RESPONSE_ENVELOPE_SCHEMA_VERSION, RESPONSE_ENVELOPE_STATUSES};
+use super::trace::extract_invocation_trace;
 use super::wrapper::wrapper_signals;
-use super::{AgentResponseStatus, ResponseParseResult, trace::extract_invocation_trace};
+use super::{AgentResponseStatus, ResponseParseResult};
 
 /// The one `error.code` an implementer declares to say its authorized work
 /// is unfinished and could continue in a fresh invocation [ORB-21837].

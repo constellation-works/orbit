@@ -5,16 +5,14 @@
 pub mod attention;
 #[path = "../../src/output/common/color.rs"]
 pub mod color;
-#[path = "../../src/output/config.rs"]
+#[path = "../../src/output/config/mod.rs"]
 pub mod config;
 #[path = "../../src/output/doctor.rs"]
 pub mod doctor;
 #[path = "../../src/output/common/json.rs"]
 pub mod json;
-
 #[path = "../../src/output/notice.rs"]
 pub mod notice;
-
 #[path = "../../src/output/common/payload.rs"]
 pub mod payload;
 #[path = "../../src/output/common/pipe.rs"]

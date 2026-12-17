@@ -11,11 +11,11 @@
 //!
 //! Two projections exist, one per entry point:
 //!
-//! - **Enriched** ([`RuntimeKernel::run_events_trail`], `orbit run events`):
+//! - **Enriched** ([`Stored::run_events_trail`], `orbit run events`):
 //!   the complete chronological trail as [`RunAuditEvent`]s. Payloads that are malformed or carry no
 //!   `event_id` are dropped, and [`RunAuditEvent::json_with_step_id`] adds
 //!   the inherited `step_id`.
-//! - **Stored** ([`RuntimeKernel::run_events_page`], the dashboard API): each
+//! - **Stored** ([`Stored::run_events_page`], the dashboard API): each
 //!   stored envelope exactly as written, a forward or tail page at a time. Only rows whose payload is not JSON
 //!   are dropped; a payload without an `event_id` is still returned.
 
@@ -30,7 +30,7 @@ use serde_json::Value;
 
 use super::body::RunTrailRow;
 use super::trail::RunAuditEvent;
-use crate::RuntimeKernel;
+use crate::stored::Stored;
 
 /// Hard cap on rows a kind-filtered forward page scans from one run.
 pub const RUN_EVENTS_MAX_SCAN_ROWS: usize = 50_000;
@@ -68,7 +68,7 @@ pub enum RunEventsPage<'a> {
     Tail { offset: usize, limit: usize },
 }
 
-/// The outcome of [`RuntimeKernel::run_events_page`].
+/// The outcome of [`Stored::run_events_page`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum RunEventsPageResult {
     Forward(Vec<Value>),
@@ -83,7 +83,7 @@ pub enum RunEventsPageResult {
     ScanBudgetExceeded,
 }
 
-impl RuntimeKernel {
+impl Stored {
     /// `run`'s complete trail, oldest first, in the enriched projection,
     /// narrowed to `selection`'s exact step and event type. `run` is the
     /// record the caller already read under its own read policy; this read
@@ -114,7 +114,7 @@ impl RuntimeKernel {
         run: &JobRun,
         page: RunEventsPage<'_>,
     ) -> Result<RunEventsPageResult, OrbitError> {
-        self.run_events_page_in_workspace(&self.workspace_id()?, &run.run_id, page)
+        self.run_events_page_in_workspace(&self.base().workspace_id()?, &run.run_id, page)
     }
 
     /// [`Self::run_events_page`] for a run this host's store records under

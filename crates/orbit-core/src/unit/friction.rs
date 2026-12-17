@@ -9,7 +9,9 @@ use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-use crate::runtime::RuntimeKernel;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
 #[derive(Clone, Default)]
@@ -34,7 +36,7 @@ impl ReadOptions {
 
     pub(crate) fn resolve(
         &self,
-        runtime: &RuntimeKernel,
+        runtime: &Stored,
         hub_granted: bool,
     ) -> Result<ReadScope, OrbitError> {
         let shared = match self.scope.as_deref() {
@@ -46,28 +48,31 @@ impl ReadOptions {
                 ));
             }
         };
-        let own = runtime.workspace_id()?;
-        let current = runtime.workspace_runtime_binding().and_then(|binding| {
-            runtime
-                .workspace_catalog()?
-                .resolve_scope(&WorkspaceScope::Selectors(vec![
-                    binding.logical_workspace_id.clone(),
-                ]))
-                .ok()?
-                .into_iter()
-                .next()
-        });
+        let own = runtime.base().workspace_id()?;
+        let current = runtime
+            .base()
+            .workspace_runtime_binding()
+            .and_then(|binding| {
+                runtime
+                    .workspace_catalog()?
+                    .resolve_scope(&WorkspaceScope::Selectors(vec![
+                        binding.logical_workspace_id.clone(),
+                    ]))
+                    .ok()?
+                    .into_iter()
+                    .next()
+            });
         let mut origins = BTreeMap::from([(own.clone(), current)]);
         let mut roots = BTreeMap::from([(
             own.clone(),
-            crate::runtime::stored::friction::files_root(runtime),
+            crate::runtime::stored::friction::files_root(runtime.base()),
         )]);
         if shared
             && hub_granted
             && let Some(catalog) = runtime.workspace_catalog()
         {
             for target in catalog.resolve_scope(&WorkspaceScope::AllRegistered)? {
-                if is_current(runtime, &own, &target.workspace_id) {
+                if is_current(runtime.base(), &own, &target.workspace_id) {
                     origins.insert(own.clone(), Some(target));
                     continue;
                 }
@@ -79,11 +84,11 @@ impl ReadOptions {
                     continue;
                 }
                 let owner = catalog.open_observational(&target)?;
-                if !owner.role().is_replica() && !owner.role().is_worker() {
-                    let id = owner.workspace_id()?;
-                    roots
-                        .entry(id.clone())
-                        .or_insert_with(|| crate::runtime::stored::friction::files_root(&owner));
+                if !owner.base().role().is_replica() && !owner.base().role().is_worker() {
+                    let id = owner.base().workspace_id()?;
+                    roots.entry(id.clone()).or_insert_with(|| {
+                        crate::runtime::stored::friction::files_root(owner.base())
+                    });
                     origins.entry(id).or_insert(Some(target));
                 }
             }
@@ -94,8 +99,8 @@ impl ReadOptions {
             origins.retain(|id, target| {
                 id == selector
                     || (id == &own
-                        && (is_current(runtime, &own, selector)
-                            || runtime.workspace_label() == *selector))
+                        && (is_current(runtime.base(), &own, selector)
+                            || runtime.base().workspace_label() == *selector))
                     || target
                         .as_ref()
                         .is_some_and(|target| target_matches_origin(target, selector))
@@ -119,11 +124,10 @@ impl ReadOptions {
                 None => false,
             };
             if !ready {
-                pending.push(
-                    target
-                        .as_ref()
-                        .map_or_else(|| runtime.workspace_label(), |target| target.name.clone()),
-                );
+                pending.push(target.as_ref().map_or_else(
+                    || runtime.base().workspace_label(),
+                    |target| target.name.clone(),
+                ));
             }
         }
         Ok(ReadScope {
@@ -159,7 +163,7 @@ impl ReadScope {
     }
 }
 
-fn is_current(runtime: &RuntimeKernel, own: &str, selector: &str) -> bool {
+fn is_current(runtime: &Base, own: &str, selector: &str) -> bool {
     selector == own
         || runtime
             .workspace_runtime_binding()
@@ -173,13 +177,14 @@ fn target_matches_origin(target: &FederatedWorkspaceTarget, selector: &str) -> b
 /// Resolve an applicability tag to a logical registry ID. Persisting a tag
 /// says where a report applies, and carries no grants over that workspace.
 pub(crate) fn workspace_tag_id(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     selector: &str,
     allow_retired_id: bool,
 ) -> Result<String, OrbitError> {
-    let own = runtime.workspace_id()?;
-    if let Some(binding) = runtime.workspace_runtime_binding()
-        && (is_current(runtime, &own, selector) || runtime.workspace_label() == selector)
+    let own = runtime.base().workspace_id()?;
+    if let Some(binding) = runtime.base().workspace_runtime_binding()
+        && (is_current(runtime.base(), &own, selector)
+            || runtime.base().workspace_label() == selector)
     {
         return Ok(binding.logical_workspace_id.clone());
     }
@@ -199,29 +204,32 @@ pub(crate) fn workspace_tag_id(
     )))
 }
 
-pub(crate) fn tool_hub_granted(runtime: &RuntimeKernel, session: &ToolSessionContext) -> bool {
+pub(crate) fn tool_hub_granted(runtime: &Run, session: &ToolSessionContext) -> bool {
     let operator = match session.transport {
         Some(McpTransport::Local) | None if session.effective_capabilities.is_empty() => {
-            crate::runtime::authorization::resolved_caller_capabilities(runtime.env(), session)
-                .contains(&McpCapability::Operator)
+            crate::runtime::authorization::resolved_caller_capabilities(
+                runtime.base().env(),
+                session,
+            )
+            .contains(&McpCapability::Operator)
         }
         _ => session
             .effective_capabilities
             .contains(&McpCapability::Operator),
     };
-    operator && session.worker_invocation.is_none() && can_widen(runtime)
+    operator && session.worker_invocation.is_none() && can_widen(runtime.stored())
 }
 
-pub(crate) fn can_widen(runtime: &RuntimeKernel) -> bool {
-    !runtime.role().is_replica()
-        && !runtime.role().is_worker()
-        && runtime.run().claim_owner().is_none()
-        && !crate::runtime::run_input::managed_run_context_from_env(runtime.env())
+pub(crate) fn can_widen(runtime: &crate::runtime::Stored) -> bool {
+    !runtime.base().role().is_replica()
+        && !runtime.base().role().is_worker()
+        && !runtime.task().held_by_owner()
+        && !crate::runtime::run_input::managed_run_context_from_env(runtime.base().env())
 }
 
 /// Current registry names for display. An unregistered ID stays visible
 /// as the stored ID, so the record remains editable after a removal.
-pub(crate) fn workspace_names(runtime: &crate::runtime::RuntimeKernel) -> BTreeMap<String, String> {
+pub(crate) fn workspace_names(runtime: &crate::runtime::Stored) -> BTreeMap<String, String> {
     runtime
         .workspace_catalog()
         .and_then(|catalog| catalog.resolve_scope(&WorkspaceScope::AllRegistered).ok())

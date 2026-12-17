@@ -6,7 +6,7 @@ use isolated_cli_fixture::Fixture;
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -92,9 +92,10 @@ fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_js
             .iter()
             .copied(),
     );
-    let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-        .unwrap()
-        .with_actor(ActorIdentity::human("history-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("history-fixture"),
+    );
     let note = json!({
         "summary": "Choose the delivery route",
         "operation_id": "secret-operation-id",
@@ -103,6 +104,7 @@ fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_js
     })
     .to_string();
     let entry = |event: &str, note: &str| TaskHistoryEntry {
+        actor: None,
         at: Utc::now(),
         by: "system".into(),
         event: event.into(),
@@ -116,6 +118,7 @@ fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_js
     };
     // A fixed past year pins the cross-year short form and the full UTC machine value.
     let dated = TaskHistoryEntry {
+        actor: None,
         at: "2020-03-04T05:06:07Z".parse::<DateTime<Utc>>().unwrap(),
         ..entry("fixture_dated_event", "dated note")
     };
@@ -280,9 +283,10 @@ fn task_show_summarizes_active_run_and_limits_artifacts() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("task-show-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("task-show-fixture"),
+        );
         let run = JobRun {
             build: None,
             run_id: run_id.into(),
@@ -308,11 +312,12 @@ fn task_show_summarizes_active_run_and_limits_artifacts() {
             }),
         };
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&runtime.workspace_id().unwrap(), &run, None)
+                    .put(&runtime.base().workspace_id().unwrap(), &run, None)
             })
             .unwrap();
         let task = task::add_task(
@@ -535,7 +540,7 @@ fn task_show_and_list_json_match_the_tool_host_projection() {
 }
 
 /// A run-blocked task with an escalation recorded without another status change.
-fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_id: &str) {
+fn block_with_final_recovery(runtime: &Run, repo: &Path, id: &str, run_id: &str) {
     orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(
             id,
@@ -550,8 +555,8 @@ fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_
             },
         )
         .unwrap();
-    let task = task::get_task(runtime, id).unwrap();
-    let observed = task::final_recovery_revision(runtime, &task).unwrap();
+    let task = task::get_task(runtime.stored(), id).unwrap();
+    let observed = task::final_recovery_revision(runtime.stored(), &task).unwrap();
     let outcome = task::apply_final_recovery(
         runtime,
         &FinalRecoveryRequest {
@@ -626,9 +631,10 @@ fn task_show_prints_blocked_guidance_on_cli_and_tool() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("show-guidance-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("show-guidance-fixture"),
+        );
         block_with_final_recovery(&runtime, &fixture.repo, &blocked, run_id);
     }
 
@@ -653,6 +659,10 @@ fn task_show_prints_blocked_guidance_on_cli_and_tool() {
             "run_id": run_id,
             "resume_command": null,
             "requeue_command": format!("orbit task update {blocked} --status backlog"),
+            "requeue": {
+                "tool": "orbit.task.update",
+                "input": {"id": blocked, "status": "backlog"},
+            },
         })
     );
     assert_eq!(cli["final_recovery"]["run_id"], run_id);
@@ -916,9 +926,10 @@ fn task_show_text_names_retry_exhaustion_classification_and_attempts() {
             .iter()
             .copied(),
     );
-    let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-        .unwrap()
-        .with_actor(ActorIdentity::human("retry-readout-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("retry-readout-fixture"),
+    );
     let note = json!({
         "head": "0123456789abcdef0123456789abcdef01234567",
         "pr_number": 7,
@@ -932,6 +943,7 @@ fn task_show_text_names_retry_exhaustion_classification_and_attempts() {
             &id,
             TaskAutomationUpdate {
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: "ci_infrastructure_retry_exhausted".into(),
@@ -987,9 +999,10 @@ fn task_show_explains_latest_block() {
             .iter()
             .copied(),
     );
-    let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-        .unwrap()
-        .with_actor(ActorIdentity::human("block-readout-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("block-readout-fixture"),
+    );
     orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &id,
@@ -1096,9 +1109,10 @@ fn task_show_offers_resume_for_resumable_escalated_run() {
             .iter()
             .copied(),
     );
-    let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-        .unwrap()
-        .with_actor(ActorIdentity::human("escalation-resume-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("escalation-resume-fixture"),
+    );
     let run_id = "jrun-escalated-failed";
     let now = Utc::now();
     let run = JobRun {
@@ -1123,11 +1137,12 @@ fn task_show_offers_resume_for_resumable_escalated_run() {
         executed_on: None,
     };
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &run, None)
+                .put(&runtime.base().workspace_id().unwrap(), &run, None)
         })
         .unwrap();
     block_with_final_recovery(&runtime, &fixture.repo, &id, run_id);
@@ -1199,11 +1214,12 @@ fn task_show_offers_resume_for_resumable_escalated_run() {
         }),
     };
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &nonlocal_run, None)
+                .put(&runtime.base().workspace_id().unwrap(), &nonlocal_run, None)
         })
         .unwrap();
     block_with_final_recovery(&runtime, &fixture.repo, &nonlocal_id, nonlocal_run_id);
@@ -1271,11 +1287,15 @@ fn task_show_offers_resume_for_resumable_escalated_run() {
         executed_on: None,
     };
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
-            tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &nonresumable_run, None)
+            tx.job_run().put(
+                &runtime.base().workspace_id().unwrap(),
+                &nonresumable_run,
+                None,
+            )
         })
         .unwrap();
     block_with_final_recovery(
@@ -1324,9 +1344,10 @@ fn requeued_task_with_fresh_pr(fixture: &Fixture) -> String {
             .iter()
             .copied(),
     );
-    let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-        .unwrap()
-        .with_actor(ActorIdentity::human("requeue-pr-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("requeue-pr-fixture"),
+    );
     // The earlier run's pull request, still recorded after the requeue.
     let task = task::add_task(
         &runtime,

@@ -13,7 +13,7 @@ use orbit_types::workflow::ChildDispatchPhase;
 use super::*;
 
 fn leaf_dispatch(workspace: &Workspace, drain: &str, leaf: &str) -> ChildDispatch {
-    orbit_core::app::run::read_run_state(&workspace.runtime, drain)
+    orbit_core::app::run::read_run_state(workspace.runtime.stored(), drain)
         .unwrap()
         .unwrap()
         .child_dispatches
@@ -23,7 +23,7 @@ fn leaf_dispatch(workspace: &Workspace, drain: &str, leaf: &str) -> ChildDispatc
 }
 
 fn pass_recorded_at(workspace: &Workspace, drain: &str) -> Option<DateTime<Utc>> {
-    orbit_core::app::run::read_run_state(&workspace.runtime, drain)
+    orbit_core::app::run::read_run_state(workspace.runtime.stored(), drain)
         .unwrap()
         .and_then(|state| {
             state
@@ -136,7 +136,7 @@ fn a_finished_leaf_is_recorded_terminal_on_the_drain() {
     executor.join().unwrap().unwrap();
     let mut expected_workers = vec![drain.clone()];
     expected_workers.extend(
-        orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
+        orbit_core::app::run::read_run_state(workspace.runtime.stored(), &drain)
             .unwrap()
             .unwrap()
             .child_dispatches

@@ -6,15 +6,15 @@ use orbit_types::workflow::{
 };
 use std::collections::BTreeMap;
 
-use super::super::attribution::orchestration_trailer;
-use super::super::forge_text;
-use super::super::freshness::BranchFreshness;
 use super::screenshots::Screenshots;
 use crate::context::PrConfig;
+use crate::executor::automation::vcs::attribution::orchestration_trailer;
 use crate::executor::automation::vcs::conventions::{
     TaskValues, meaningful_execution_summary, render_acceptance_criteria, render_freshness_list,
     task_url,
 };
+use crate::executor::automation::vcs::forge_text;
+use crate::executor::automation::vcs::freshness::BranchFreshness;
 
 pub(super) const GITHUB_PR_BODY_BYTE_LIMIT: usize = 65_536;
 
@@ -612,7 +612,21 @@ pub(super) fn render_flaky_section(
     let entries = records.iter().map(|record| {
         let tests = record.failures.iter().map(|test| format!("`{}`", test.strip_prefix("test ").unwrap_or(test)))
             .collect::<Vec<_>>().join(", ");
-        format!("- `{}` initially failed (exit {}) on `{}`: {tests}. Base `{}` passed; one serial isolated replay passed ({} executed tests).\n\n<details><summary>Captured rerun evidence</summary>\n\n```text\n{}\n```\n\n</details>", record.command, record.original_exit_code, record.tested_head, record.base_sha, record.rerun_tests_run, super::super::required::command::bounded_validation_text(&record.rerun_output, 4096).replace("```", "` ` `"))
+        let rerun_output =
+            crate::executor::automation::vcs::required::command::bounded_validation_text(
+                &record.rerun_output,
+                4096,
+            )
+            .replace("```", "` ` `");
+        format!(
+            "- `{}` initially failed (exit {}) on `{}`: {tests}. Base `{}` passed; one serial isolated replay passed ({} executed tests).\n\n<details><summary>Captured rerun evidence</summary>\n\n```text\n{}\n```\n\n</details>",
+            record.command,
+            record.original_exit_code,
+            record.tested_head,
+            record.base_sha,
+            record.rerun_tests_run,
+            rerun_output,
+        )
     }).collect::<Vec<_>>().join("\n\n");
     Some(format!("## Flaky-test validation\n\n{entries}"))
 }

@@ -37,7 +37,7 @@ use serde_json::Value;
 
 use super::context::GateContext;
 use super::judgement::{Judgement, extend_note};
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// The admission input naming the run's pre-review validation step.
 pub(super) const HOST_VALIDATION_STEP_INPUT: &str = "host_validation_step";
@@ -205,7 +205,7 @@ impl Judgement {
 /// as the run's `step` recorded them. Empty when the run is not a claimed
 /// leaf, the step recorded nothing, or it validated another commit.
 pub(super) fn recorded_host_gates(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     context: &GateContext,
     step: &str,
     head: &str,

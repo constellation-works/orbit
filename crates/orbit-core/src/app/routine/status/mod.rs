@@ -26,19 +26,17 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use super::RoutineMachineIdentity;
+use super::RoutineStore;
 use super::loader::{
     DiscoveredWorkspaces, LoadedRoutine, OwnerOnlyRoutine, RetiredRoutine, RoutineLoadError,
     RoutineWorkspaceProvider, apply_peer_name_collisions, collect_host_routines,
 };
-use crate::OrbitRuntime;
-use crate::application::contracts::ScheduleDisplayState;
-use crate::application::store_opener::StoreOpener;
+use crate::app::auto_task::ScheduleDisplayState;
 use display::RoutineFailureStreak;
 use report::routine_statuses_from_store;
 
 pub(crate) use checkout::{
-    SelectedCheckout, checkout_edit_report, checkout_routine_statuses, first_disabled_cycle_name,
-    toggle_checkout_routine,
+    SelectedCheckout, checkout_edit_report, checkout_routine_statuses, toggle_checkout_routine,
 };
 pub use display::{FireField, RoutineField, RoutineStatus, project_fire};
 pub use fires::{merge_recent_fires, recent_fires};

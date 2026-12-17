@@ -53,10 +53,15 @@ task out of every automatic approval, the CI sweep's included; `no-drain` also
 opts it out of this drain's.
 
 `orbit run auto --auto-fix` separately (default-off) lets the drain repair
-failed required checks and merge conflicts on PRs its runs opened, using
+failed required checks and merge conflicts on its PRs and hand back eligible
+earlier Orbit deliveries to their owner leaves, using
 `workflow.purpose_crews.auto_fix`, else `workflow.low_complexity_crews` when the
 purpose pool is unset, empty, wholly disabled or incompatible with the execution
 host.
+
+An enabled standing-drain keeper can also submit drains using the separate
+default-off `workflow.standing_drain.complete`, `approve_proposed` and `auto_fix`
+settings. Configuration does not authorize an operator action; follow the user's instructions.
 
 If it has usable candidates, `--allow-crew` narrows that pool; excluding every
 candidate refuses the draw instead of triggering the fallback. The drain allows

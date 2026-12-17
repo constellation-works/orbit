@@ -98,6 +98,7 @@
           <div class="rail-group">
             <div class="rail-group-label">Work</div>
           <button class="tab" data-tab="tasks" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h9"/></svg><span class="rail-label">Tasks</span><span class="rail-count" id="rail-count-tasks"></span></button>
+          <button class="tab" data-tab="attention" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8.5a5 5 0 0 1 10 0c0 3.5 1.4 5 2 5.5H3c.6-.5 2-2 2-5.5"/><path d="M8.5 16.5a1.5 1.5 0 0 0 3 0"/></svg><span class="rail-label">Attention</span><span class="rail-count" id="rail-count-attention"></span></button>
           <!-- Drain is a place in the Tasks dock, not a destination of its own. Above
                1315px the dock sits beside the list, so this item is hidden there
                (shell.css). At 1315px and below this link routes to the dock, which stands in
@@ -234,9 +235,9 @@
             <div class="dock-head">
               <div class="dock-seg-group" id="dock-mode-toggle" role="tablist" aria-label="Dock views">
                 <button type="button" role="tab" class="dock-seg on" id="dock-tab-drain" data-mode="drain" aria-selected="true" aria-controls="dock-pane-drain" tabindex="0"><span class="dock-seg-label">Drain</span> <span id="dock-drain-state" class="dock-drain-state"></span></button>
-                <button type="button" role="tab" class="dock-seg" id="dock-tab-notices" data-mode="notices" aria-selected="false" aria-controls="dock-pane-notices" tabindex="-1">Notices <span id="dock-notices-state" class="dock-seg-count"></span></button>
-                <button type="button" role="tab" class="dock-seg" id="dock-tab-residents" data-mode="residents" aria-selected="false" aria-controls="dock-pane-residents" tabindex="-1">Residents <span id="dock-residents-state" class="dock-seg-count"></span></button>
-                <button type="button" role="tab" class="dock-seg" id="dock-tab-log" data-mode="log" aria-selected="false" aria-controls="dock-pane-log" tabindex="-1">Log <span id="dock-log-state" class="dock-seg-count dock-log-state"></span></button>
+                <button type="button" role="tab" class="dock-seg" id="dock-tab-notices" data-mode="notices" aria-selected="false" aria-controls="dock-pane-notices" tabindex="-1"><span class="dock-seg-label">Notices</span> <span id="dock-notices-state" class="dock-seg-count"></span></button>
+                <button type="button" role="tab" class="dock-seg" id="dock-tab-residents" data-mode="residents" aria-selected="false" aria-controls="dock-pane-residents" tabindex="-1"><span class="dock-seg-label">Residents</span> <span id="dock-residents-state" class="dock-seg-count"></span></button>
+                <button type="button" role="tab" class="dock-seg" id="dock-tab-log" data-mode="log" aria-selected="false" aria-controls="dock-pane-log" tabindex="-1"><span class="dock-seg-label">Log</span> <span id="dock-log-state" class="dock-seg-count dock-log-state"></span></button>
               </div>
               <button type="button" class="dock-toggle" id="dock-collapse" aria-controls="side-dock" aria-expanded="true" aria-label="Hide dock"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2"/><path d="M12.4 3.8v12.4"/></svg></button>
             </div>
@@ -355,6 +356,25 @@
         </div>
       </form>
     </dialog>
+    </section>
+    <section class="tab-pane" data-tab="attention" tabindex="0" role="region" aria-labelledby="topbar-crumb">
+      <!-- Operator acts stage 6: `orbit attention` for the selected host and
+           workspace scope, including other registered hosts. Reads on open and
+           on Refresh; never polls a 25 s read on a short timer. -->
+      <main id="attention-main" style="grid-template-columns: minmax(0, 1fr);">
+        <section class="panel" id="attention-panel">
+          <header>
+            <span>Attention</span>
+            <span class="count" id="attention-count">-</span>
+          </header>
+          <div class="scoreboard-controls" id="attention-controls">
+            <span class="scoreboard-controls-meta attention-meta" id="attention-meta">Not read yet</span>
+            <span class="scoreboard-controls-spacer"></span>
+            <button class="action preview" id="attention-refresh" type="button" aria-description="Read orbit attention again for this scope">Refresh</button>
+          </div>
+          <div class="body attention-body" id="attention-body" tabindex="0" role="region" aria-label="Attention items" aria-live="polite"></div>
+        </section>
+      </main>
     </section>
     <section class="tab-pane" data-tab="run-detail" tabindex="0" role="region" aria-labelledby="topbar-crumb">
       <main style="grid-template-columns: 1fr;">
@@ -745,6 +765,14 @@
                 <button type="button" role="tab" class="scoreboard-window-seg on" data-execution="managed" aria-selected="true" tabindex="0" aria-description="Tasks a job worked: the default, and the only ones with cost and run time">Managed</button>
                 <button type="button" role="tab" class="scoreboard-window-seg" data-execution="all" aria-selected="false" tabindex="-1" aria-description="Managed and interactive tasks together; cost and run time still count managed tasks only">All</button>
                 <button type="button" role="tab" class="scoreboard-window-seg" data-execution="interactive" aria-selected="false" tabindex="-1" aria-description="Tasks worked in an interactive session, without a job, as their own series">Interactive</button>
+              </div>
+            </div>
+            <div class="scoreboard-control-group" id="agents-reviews-control" hidden>
+              <span class="scoreboard-control-label">reviews</span>
+              <div class="scoreboard-window-selector" id="agents-reviews-selector" role="tablist" aria-label="Reviewer work counted">
+                <button type="button" role="tab" class="scoreboard-window-seg on" data-reviews="gate" aria-selected="true" tabindex="0" aria-description="PR review gate settlements only: gate reviewers ranked against gate reviewers">Gate</button>
+                <button type="button" role="tab" class="scoreboard-window-seg" data-reviews="sweep" aria-selected="false" tabindex="-1" aria-description="Review jobs that filed findings only, ranked against each other">Sweep</button>
+                <button type="button" role="tab" class="scoreboard-window-seg" data-reviews="all" aria-selected="false" tabindex="-1" aria-description="Gate settlements and review jobs together; the two populations are not comparable">All</button>
               </div>
             </div>
             <div class="scoreboard-control-group" id="agents-tier-control" hidden>

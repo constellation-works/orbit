@@ -15,6 +15,11 @@ use crate::context::hosts::{SteeringGateReading, SteeringRoundAdmission};
 /// Action and agent dispatch: deterministic actions, executors, script
 /// steps, sandboxes, agent input context, and mid-run steering.
 pub trait Dispatch: Send + Sync {
+    /// Whether owner admission requires an empty checkout for this run.
+    fn checkout_none(&self, _run_id: &str) -> Result<bool, DispatchError> {
+        Ok(false)
+    }
+
     /// Dispatch a deterministic action by name. The host looks up `action`
     /// in its registry and returns the action's structured output.
     fn run_deterministic(
@@ -59,6 +64,38 @@ pub trait Dispatch: Send + Sync {
         &self,
         request: &crate::context::ScriptStepRequest,
     ) -> crate::context::ScriptStepRun;
+
+    /// Run one attempt of an approved `free_form` line the host handed
+    /// back from [`Self::load_script_act`], with the `host` capability: no
+    /// profile, a cleared environment and no stdin. Every refusal (a run
+    /// the approval did not start, a directory no longer registered, a
+    /// checkout not at `at_head`) spawns nothing. A host without the
+    /// capability refuses every line.
+    fn run_script_line(
+        &self,
+        run_id: &str,
+        step_id: &str,
+        line: &crate::context::ScriptStepLine,
+    ) -> crate::context::ScriptStepRun;
+
+    /// Load the approved `script` or `free_form` act of decision request
+    /// `request_id` that run `run_id` was started for, for a
+    /// `decision-act:script` step. The act comes from the request an
+    /// approval recorded, never from the run's input: a run no approval
+    /// started for a pending act, an act whose digest no longer matches, or
+    /// a script whose bytes changed since the raise (`grant_stale`) is
+    /// refused, and nothing runs. A host without decision requests refuses
+    /// every step.
+    fn load_script_act(
+        &self,
+        run_id: &str,
+        request_id: &str,
+    ) -> Result<crate::context::ScriptActLoaded, crate::context::ScriptActRefusal>;
+
+    /// Record on request `request_id` how the act run `run_id` was started
+    /// for ended. Best effort: a row that cannot be written reads `unknown`
+    /// once the run is over.
+    fn record_script_act(&self, run_id: &str, request_id: &str, end: &crate::context::ScriptActEnd);
 
     /// Check a script output set a resumed run's checkpoint names against
     /// the producer record the host stored beside the files, and re-hash
@@ -234,8 +271,22 @@ pub trait Dispatch: Send + Sync {
 
     /// Record that a resident cycle's provider conversation reference
     /// expired or could not be resumed, so this cycle fell back to
-    /// rebuilding from the brief alone (`continuity: rebuilt`).
-    fn record_resident_continuity_rebuilt(&self, _run_id: &str) -> Result<(), OrbitError>;
+    /// rebuilding from the brief alone (`continuity: rebuilt`). `reason` is
+    /// a short token: `provider_cannot_resume` or `resume_failed`.
+    fn record_resident_continuity_rebuilt(
+        &self,
+        _run_id: &str,
+        _reason: &str,
+    ) -> Result<(), OrbitError>;
+
+    /// Record the provider conversation a resident cycle's run ended with, so
+    /// the mandate's next cycle can resume it. A run that is no resident
+    /// cycle records nothing.
+    fn record_resident_conversation_ref(
+        &self,
+        _run_id: &str,
+        _reference: &str,
+    ) -> Result<(), OrbitError>;
 
     /// Read mid-run steering's promotion gate for `task_id` of `run_id`,
     /// before the step the job's `steering_gate` guards

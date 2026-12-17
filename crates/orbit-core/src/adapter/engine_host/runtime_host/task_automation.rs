@@ -7,7 +7,6 @@ use orbit_types::task::{
 use orbit_types::workflow::ReviewGateHistoryEvent;
 use orbit_types::workflow::handoff::FindingInvalidReport;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use crate::app::task::TaskRecords;
@@ -15,6 +14,8 @@ use crate::app::task::{
     AnalyzedFinding, FindingEvidence, InvalidFinding, SYSTEM_ACTOR_LABEL, TaskAttributionInput,
     TaskUpdateParams, VerdictConfidence, VerdictSource, VerdictWrite, assemble_task_attribution,
 };
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Apply an automation update while holding the task write lock across the
 /// whole read-modify-write.
@@ -27,7 +28,7 @@ use crate::app::task::{
 /// is re-entrant per thread, so the store's own per-write locking still
 /// holds underneath.
 pub(super) fn apply_locked_task_automation_update(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     update: TaskAutomationUpdate,
     bound_run_id: Option<&str>,
@@ -49,6 +50,7 @@ pub(super) fn apply_locked_task_automation_update(
     let mut update = Some(update);
     let mut updated: Option<(Task, TaskStatus)> = None;
     runtime
+        .stored()
         .stores()
         .tasks()
         .with_task_write_lock(task_id, &mut || {
@@ -58,7 +60,7 @@ pub(super) fn apply_locked_task_automation_update(
                 )
             })?;
             updated = Some(apply_task_automation_update_under_lock(
-                runtime,
+                runtime.stored(),
                 task_id,
                 update,
                 bound_run_id,
@@ -74,13 +76,18 @@ pub(super) fn apply_locked_task_automation_update(
         )
     })?;
     task::record_resolves_side_effects(runtime, previous_status, &task);
-    task::close_task_prs_after_transition(runtime, previous_status, &task, landing_note.as_deref());
+    task::close_task_prs_after_transition(
+        runtime.host(),
+        previous_status,
+        &task,
+        landing_note.as_deref(),
+    );
     Ok(())
 }
 
 /// Returns the written task and the status it replaced.
 fn apply_task_automation_update_under_lock(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     update: TaskAutomationUpdate,
     bound_run_id: Option<&str>,
@@ -109,7 +116,7 @@ fn apply_task_automation_update_under_lock(
         update.agent.as_deref(),
         update.model.as_deref(),
     );
-    let runtime_model_identity = super::host::actor_model_identity(runtime);
+    let runtime_model_identity = super::host::actor_model_identity(runtime.base());
     let attribution = assemble_task_attribution(
         &existing_task,
         TaskAttributionInput {
@@ -124,7 +131,7 @@ fn apply_task_automation_update_under_lock(
             explicit_implemented_by: update.implemented_by.clone().map(Some).as_ref(),
         },
     )?;
-    runtime.with_mutation(|| {
+    runtime.base().with_mutation(|| {
         let external_refs = if update.external_refs.is_empty() {
             None
         } else {
@@ -185,15 +192,15 @@ fn apply_task_automation_update_under_lock(
 }
 
 pub(super) fn apply_task_automation_update(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     update: TaskAutomationUpdate,
     bound_run_id: Option<&str>,
 ) -> Result<(), OrbitError> {
     if let Some(run_id) = bound_run_id {
-        crate::app::run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+        crate::app::run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
     }
-    if let Some(owner) = runtime.run().claim_owner() {
+    if let Some(owner) = runtime.claim_owner() {
         if update
             .job_run_id
             .as_ref()
@@ -258,11 +265,11 @@ pub(super) fn apply_task_automation_update(
 /// attributed to the run and its resolved crew. A claimed leaf cannot write
 /// the owner's task, and a verdict that did not record refuses the commit.
 pub(super) fn reject_invalid_finding(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     report: &FindingInvalidReport,
     base_branch: &str,
 ) -> Result<(), OrbitError> {
-    if runtime.role().is_worker() {
+    if runtime.base().role().is_worker() {
         return Err(OrbitError::PolicyDenied(
             "a claimed run cannot reject the owner's review finding".to_string(),
         ));
@@ -292,7 +299,7 @@ pub(super) fn reject_invalid_finding(
         crew: crew.as_deref(),
         run_id: Some(&report.run_id),
     };
-    match task::reject_invalid_finding(runtime, &report.task_id, &finding)? {
+    match task::reject_invalid_finding(runtime.stored(), &report.task_id, &finding)? {
         VerdictWrite::Recorded(_) => Ok(()),
         VerdictWrite::Superseded { reason, detail } => Err(OrbitError::Execution(format!(
             "finding_invalid_unrecorded: {reason}: {detail}"

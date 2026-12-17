@@ -25,7 +25,7 @@ pub struct PluginUpgradeArgs {
     /// unsandboxed, agent_tools. Without it, widened requests disable the plugin and clear
     /// its grants.
     /// Scope fs to particular roots with `fs=<root>[,<root>]`, as
-    /// `orbit plugin enable --grant` documents.
+    /// documented in the installed Orbit skill reference `cli-flag-details.md`.
     #[arg(long = "grant", value_delimiter = ',')]
     pub grants: Vec<String>,
     /// Consent to build this source on this host

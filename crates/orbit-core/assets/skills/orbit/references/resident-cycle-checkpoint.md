@@ -3,6 +3,7 @@
 ## Contents
 
 - [6. Status line and warns](#6-status-line-and-warns)
+  - [Re-check each open warn](#re-check-each-open-warn)
 - [7. Checkpoint](#7-checkpoint)
 
 Steps 6 and 7 of the resident cycle. Escalating and recording are in [resident-cycle-escalate.md](resident-cycle-escalate.md).
@@ -29,7 +30,8 @@ stops, resumes or releases the mandate, Orbit writes that line itself.
 
 **A warn for each thing that needs the operator.** A blocker or issue only
 the operator can clear gets one `warn` notice, never an `incident` (that kind
-means something is broken) and never a line in the status notice. A `warn` is
+means something is broken; the one exception is the escalation of a warn that
+stood three checkpoints) and never a line in the status notice. A `warn` is
 for an act that needs a right this cycle lacks:
 
 - The title names the exact ask: "Decide: retry or drop the stuck delivery",
@@ -39,6 +41,12 @@ for an act that needs a right this cycle lacks:
   `resident:<mandate id, lowercase>:warn:<blocker>` (for
   example `…:warn:pr-412`). Posting the same key again updates that warn, so a
   repeat cycle never opens a duplicate.
+- A warn about a pull request names it so core can see an open landing-stop
+  request covers it: end the key in `pr-<number>`, or cite
+  `{"type": "pull_request", "value": "#412"}` in `evidence` (or `owner/repo#412`
+  or a `…/pull/412` URL). Evidence wins over the key; one naming another
+  repository than the workspace's own is never covered. Only an open `warn` of
+  the mandate's own workspace counts.
 - When the ask is a choice between options, raise it with `orbit.decision`
   action `raise` as in step 4 and cite it in the warn's `evidence` as
   `{"type": "decision", "value": "<decision request id>"}` only when that
@@ -47,7 +55,39 @@ for an act that needs a right this cycle lacks:
   cap refusal or any other raise that returned no id. A warn never carries a
   choice alone.
 - A warn lasts 72 hours from its last post. Re-post one that still stands when
-  its ask changes and at least once a day; one you stop re-posting lapses.
+  its ask or evidence changes, or as a daily reminder once 24 hours have
+  elapsed since `updated_at`. Skip all other unchanged posts.
+- Record each warn that still stands in every checkpoint you write, re-posted
+  this cycle or not, as an `actions[]` entry of kind `warn` (`subject` its
+  dedupe key, `ref` its title), and each blocked reason you carry as kind
+  `blocked` (`subject` the task id, `ref` the reason). Carry the unchanged ask
+  every cycle: skipping the entry between daily re-posts hides the repeat.
+- When holding `accept_shortfall`, every unaccepted landed partial hold in
+  `brief.shortfall_holds` needs a `shortfall-deferral` entry in `actions[]`
+  (`subject` task id, `ref` non-empty reason). Mandates without
+  `accept_shortfall` are unaffected.
+- After `resident.shortfall_deferral_warn_cycles` consecutive deferrals (default
+  3) with no settlement, Core posts one warn on the task
+  (`resident:<mandate, lowercase>:warn:shortfall-<task, lowercase>`) once;
+  `open_warns` and standing-warn escalation then cover it.
+- Core counts the consecutive observed checkpoints that repeat the entry with
+  the same wording and lists it in `standing_warns`; three with no change
+  escalate it once, per [A warn that
+  keeps standing](resident-cycle-escalate.md#a-warn-that-keeps-standing).
+  - Only an ordinary observed gap restarts the count: a checkpoint you wrote
+    with neither the `warn`/`blocked` entry nor a `warn-escalation` entry for
+    the same subject.
+  - A synthesized `incomplete` checkpoint says nothing about any ask, so Core
+    skips it: it neither counts nor ends the streak. A checkpoint that records
+    only `warn-escalation` for the same subject (the escalation cycle)
+    likewise neither counts nor ends the streak. Its result decides the ask's
+    state: `ok` or `already_done` marks it escalated; `failed` or `refused`
+    leaves it `escalate`.
+  - Because `standing_warns` lists warns restated by the newest observed
+    checkpoint, an escalation-only checkpoint leaves the immediate next brief
+    without that entry. After a failed or refused attempt, restate the warn
+    with the same wording in that cycle's checkpoint; the following brief
+    lists it again as `escalate`.
 - Close it yourself with `orbit.notice.close` (`dedupe_key` or `id`, and a
   `reason`) in the cycle that sees the blocker cleared. You can close only
   notices this mandate's cycles posted. A warn whose `linked_task` reaches
@@ -64,12 +104,49 @@ registered decision channel does not send one. Once a transport exists, a
 channel sends a `warn` to the human after it has stood `notice_after`;
 `notice_after = "off"` selects none, so none is sent and the digest lists none.
 
-The brief lists the notices in scope, your own included: check it for warns
-you opened before posting or closing. The cap is 10 open non-status notices
-per mandate; its mandatory status line is exempt from that count but still
+The brief lists the notices in scope, your own included, open ones first,
+at most 20, each body cut to 600 characters. While `notices_omitted` is above
+0, a missing warn may only be outside the quote: check the quote for warns you
+opened before posting or closing, then confirm with `orbit.notice.list`
+(`linked_task` or `author_class`, and `status` `all` to include ended rows)
+and read a cut body with `orbit.notice.show`.
+
+The cap is 10 open non-status asks
+per mandate, a warn and the incident it escalated into counting as one; its mandatory status line is exempt from that count but still
 counts toward the workspace-wide limit of 20 open notices. The rate remains
 30 posts an hour per mandate. A refusal is a cost to record, not a reason to
 drop the checkpoint.
+
+### Re-check each open warn
+
+A warn states a condition: a tag not yet cut, a pull request still a draft,
+checks still red, a task or decision still open. Every cycle, before you
+restate a warn, read that condition again; the brief's `open_warns` lists each
+open warn this mandate posted, so none is missed.
+
+1. Read the condition now, with the tool that sees it: the tag with
+   `github.tag.list`, a pull request with `github.pr.state`, a branch's
+   required checks with `github.ref.checks`, a task with `orbit.task.show`
+   (a `task` evidence's `task_status` in the brief is already current), a
+   decision with `orbit.decision`.
+2. The condition no longer holds (the tag exists, the pull request merged or
+   left draft, the checks pass, the task is done): close the warn with
+   `orbit.notice.close` and a `reason` naming what you read, then act on what
+   it unblocked. Record no `warn` action for it.
+3. The condition changed but still needs the operator: re-post the same key
+   with the new ask. The new wording restarts the restatement count.
+4. If it still stands, carry the same checkpoint entry. Skip the notice write
+   until the daily reminder. An answer alone does not prove an action ran.
+   Check `resolution.act_apply.rows` or `resolution.apply` for success. Keep
+   failed or uncertain actions visible with a next step, verify the target
+   and never retry them automatically.
+5. The read failed or was refused: the condition is unknown. Keep the warn,
+   say in its body that you could not confirm it, and never restate an
+   unconfirmed ask as if you had checked it.
+
+Give a warn the evidence that names its condition (`pull_request`, `task`,
+`decision`, `commit` or a `url` such as the release or tag page), so the next
+cycle knows what to read.
 
 ## 7. Checkpoint
 
@@ -103,6 +180,23 @@ record. Submit the complete checkpoint record:
     criterion that names this move is met by the `handoff` checkpoint. Closing a
     mandate is the human's call.
   - `ended` — the mandate was stopped or taken over for good.
+
+Core, not you, writes an `unchanged` checkpoint when the wake is the
+heartbeat alone, or the heartbeat with a sweep due in the same check, and every
+skip guard holds: the wake baseline is unchanged, no deadline passed, no
+maintenance notice is open, no request is open (including an open decision the
+baseline still carries), and the previous checkpoint allows a skip (not
+`incomplete` or `handoff`).
+
+For a coincident sweep the sweep's attention read must also be complete —
+neither degraded, truncated, nor missing a covered workspace — and its
+qualifying-item digest must match the last complete digest. A failed or
+incomplete sweep read starts a model cycle even when the visible items are
+identical, and leaves the last complete digest in place for the next complete
+read to compare against.
+
+No model cycle starts on a skip, so you never write that outcome. A sweep due
+alone still starts a cycle.
 
 The cycle's instruction says how to carry standing state, `open-request-cap`
 entries and operator asks. Notes are the cycle's delta, not a recurring status

@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::super::test_mark_absent_row_with_lookup;
+use crate::app::codebase::test_mark_absent_row_with_lookup;
 
 #[test]
 fn permission_denied_lookup_does_not_claim_absence() {

@@ -2,16 +2,84 @@
 //! preservation record, published resume and owner source identity.
 
 use orbit_types::workflow;
+use orbit_types::workflow::is_claimed_run;
 
 use super::read_owner_publication_binding_with;
 use super::source_checks::{
-    OWN_PUBLICATION_KEYS, adoptable_published_source, footprint_held, held_on_forge_observation,
-    parse_preserved, preserved_entry, require_stopped_failed_requeue_source,
+    OWN_PUBLICATION_KEYS, adoptable_published_source, footprint_held, held_for_review_decision,
+    held_on_forge_observation, parse_preserved, preserved_entry,
+    require_stopped_failed_requeue_source,
 };
 use super::{PRESERVED, PreservedPublication, PublishedResume};
 use crate::app::run::resume::source_repair::*;
 use crate::app::task;
-use crate::application::contracts::OwnerSourceIdentityRefusal;
+use crate::app::task::{OwnerSourceIdentityRefusal, PipelineWaitPublication};
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
+
+impl crate::app::run::TaskPort<'_> {
+    /// The task's newest `task_pr_pipeline` run when it is a conclusively stopped
+    /// `Held` review-decision completion-retry successor (`review_decision_pending`)
+    /// of `bound_id`, together with its authenticated lineage `[bound_id, ..., run]`.
+    pub(in crate::app::run::resume::source_repair) fn held_review_decision_completion_retry(
+        &self,
+        task: &Task,
+        bound_id: &str,
+    ) -> Result<Option<(String, JobRun, Vec<String>)>, OrbitError> {
+        let Some(held) = self
+            .newest_held_delivery_run(task)?
+            .filter(|run| run.run_id != bound_id)
+        else {
+            return Ok(None);
+        };
+        if !held_for_review_decision(&held) {
+            return Ok(None);
+        }
+        let Some(lineage) =
+            held_completion_retry_lineage(self.0.stored(), &held, task, Some(bound_id))?
+        else {
+            return Ok(None);
+        };
+        Ok(Some((held.run_id.clone(), held, lineage)))
+    }
+
+    /// How `task`'s bound local run published through its own pipeline, for
+    /// wait review. `None` when the bound run did not publish through its
+    /// pipeline; `AuthenticatedPr` only when it is an exact owner-local
+    /// `task_pr_pipeline` run with an authenticated `pr_open` checkpoint.
+    pub(crate) fn pipeline_wait_publication_impl(
+        &self,
+        task: &Task,
+    ) -> Result<Option<PipelineWaitPublication>, OrbitError> {
+        let rt = self.0;
+        if !rt.stored().task_run_is_local(task) {
+            return Ok(None);
+        }
+        let Some(bound_id) = task.job_run_id.as_deref() else {
+            return Ok(None);
+        };
+        let Some(state) = crate::app::run::read_run_state(rt.stored(), bound_id)? else {
+            return Ok(None);
+        };
+        if !state.published_through_pipeline() {
+            return Ok(None);
+        }
+        let Some((source, pr_open)) = published_owner_requeue_source(rt.host(), task, bound_id)?
+        else {
+            return Ok(Some(PipelineWaitPublication::Unresumable(None)));
+        };
+        if let Some(reason) = owner_source_identity_refusal(rt.stored(), &source, task)? {
+            return Ok(Some(PipelineWaitPublication::Unresumable(Some(reason))));
+        }
+        if !pr_open {
+            return Ok(Some(PipelineWaitPublication::Unresumable(Some(
+                OwnerSourceIdentityRefusal::PrCheckpointMissing,
+            ))));
+        }
+        Ok(Some(PipelineWaitPublication::AuthenticatedPr))
+    }
+}
 
 /// The preserved publication `run` adopted, when `run` is a resumed
 /// published delivery that ended held on its busy deferred footprint
@@ -25,21 +93,21 @@ use crate::application::contracts::OwnerSourceIdentityRefusal;
 /// authenticated as recorded ([`super::read_owner_publication_binding`]);
 /// anything unproven answers `None` and keeps the ordinary refusal.
 pub(in crate::app::run::resume::source_repair) fn footprint_held_adopted_source(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
 ) -> Result<Option<String>, OrbitError> {
     footprint_held_adopted_source_with(rt, run, false)
 }
 
 pub(in crate::app::run::resume::source_repair) fn footprint_held_adopted_source_with(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     observational: bool,
 ) -> Result<Option<String>, OrbitError> {
     if !footprint_held(run) {
         return Ok(None);
     }
-    let Some(state) = crate::app::run::read_run_state(rt, &run.run_id)? else {
+    let Some(state) = crate::app::run::read_run_state(rt.stored(), &run.run_id)? else {
         return Ok(None);
     };
     if OWN_PUBLICATION_KEYS
@@ -59,10 +127,10 @@ pub(in crate::app::run::resume::source_repair) fn footprint_held_adopted_source_
 /// `run_id`, or the publication it adopted when it is a footprint-held
 /// resumed delivery ([`footprint_held_adopted_source`]).
 pub(super) fn published_source_through_footprint_hold(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run_id: &str,
 ) -> Result<String, OrbitError> {
-    let adopted = match crate::app::run::get_job_run_backend(rt, run_id)? {
+    let adopted = match crate::app::run::get_job_run_backend(rt.stored(), run_id)? {
         Some(run) => footprint_held_adopted_source(rt, &run)?,
         None => None,
     };
@@ -77,7 +145,7 @@ pub(super) fn published_source_through_footprint_hold(
 /// published head and readmits the task. Reads local records
 /// only. `None` when any prerequisite is unproven.
 pub(crate) fn held_forge_observation_source(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<Option<String>, OrbitError> {
     if !rt.task_run_is_local(task) {
@@ -115,26 +183,38 @@ pub(crate) fn held_forge_observation_source(
 /// run published, but is not the exact owner-local single-task execution
 /// the next run's candidate resume authenticates, or pushed without an
 /// authenticated `pr_open` checkpoint, so a successor would only fail
-/// there. `None` when nothing is published or the source passes both.
+/// there. The source must also be the latest delivery bound to the task.
+/// `None` when nothing is published or the source passes all checks.
 pub(crate) fn published_owner_requeue_refusal(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
     run_id: &str,
 ) -> Result<Option<OwnerSourceIdentityRefusal>, OrbitError> {
     let Some((source, pr_open)) = published_owner_requeue_source(rt, task, run_id)? else {
         return Ok(None);
     };
-    if let Some(reason) = owner_source_identity_refusal(rt, &source, task)? {
+    if let Some(reason) = owner_source_identity_refusal(rt.stored(), &source, task)? {
         return Ok(Some(reason));
     }
-    Ok((!pr_open).then_some(OwnerSourceIdentityRefusal::PrCheckpointMissing))
+    if !pr_open {
+        return Ok(Some(OwnerSourceIdentityRefusal::PrCheckpointMissing));
+    }
+    // Completion retries inherit pr_open without rebinding the task. Setup
+    // passes the bound id to adoption, which also requires the immediate
+    // predecessor. A record under any other id would strand the successor.
+    if task.job_run_id.as_deref() != Some(run_id)
+        || newest_delivery(rt.stored(), task)?.is_none_or(|run| run.run_id != run_id)
+    {
+        return Ok(Some(OwnerSourceIdentityRefusal::PublicationBinding));
+    }
+    Ok(None)
 }
 
 /// Called under the final-recovery task lock; stored atomically with its
 /// decision. Refuses a publication candidate resume would refuse
 /// ([`published_owner_requeue_refusal`]) rather than preserve it.
 pub(crate) fn published_owner_requeue_record(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
     run_id: &str,
 ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
@@ -142,7 +222,7 @@ pub(crate) fn published_owner_requeue_record(
 }
 
 pub(crate) fn published_owner_requeue_record_with(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
     run_id: &str,
     observational: bool,
@@ -150,7 +230,7 @@ pub(crate) fn published_owner_requeue_record_with(
     let Some((source, pr_open)) = published_owner_requeue_source(rt, task, run_id)? else {
         return Ok(None);
     };
-    owner_source_identity_with(rt, &source, task, observational)?;
+    owner_source_identity_with(rt.stored(), &source, task, observational)?;
     if !pr_open {
         return Err(refuse_operator_decision(format!(
             "published candidate cannot be resumed: {}",
@@ -179,31 +259,49 @@ pub(crate) fn published_owner_requeue_record_with(
 /// authentication — branch, remote and pull-request heads — still runs
 /// when the next run adopts, and refuses what this cannot see.
 pub(crate) fn published_resume(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
 ) -> Result<Option<PublishedResume>, OrbitError> {
     let Some(bound_id) = task.job_run_id.as_deref() else {
         return Ok(None);
     };
-    if task.status != TaskStatus::Backlog || !rt.task_run_is_local(task) {
+    if task.status != TaskStatus::Backlog || !rt.stored().task_run_is_local(task) {
         return Ok(None);
     }
     // A footprint hold requeues the task still bound to the held run,
-    // which only adopted this publication [ORB-24993].
-    let source_id = published_source_through_footprint_hold(rt, bound_id)?;
-    let source_id = source_id.as_str();
-    let Some(source) = crate::app::run::get_job_run_backend(rt, source_id)? else {
-        return Ok(None);
+    // which only adopted this publication [ORB-24993]. A held review-decision
+    // completion retry leaves `task.job_run_id` on the bound publisher while
+    // preserving the publication under the held retry's id.
+    let base_source_id = published_source_through_footprint_hold(rt.host(), bound_id)?;
+    let (source_id, source, discard_since) = match crate::app::run::TaskPort(rt)
+        .held_review_decision_completion_retry(task, &base_source_id)?
+    {
+        Some((retry_id, retry, _)) => {
+            let owner_created = crate::app::run::get_job_run_backend(rt.stored(), &base_source_id)?
+                .map_or(retry.created_at, |owner| {
+                    owner.created_at.min(retry.created_at)
+                });
+            (retry_id, retry, owner_created)
+        }
+        None => {
+            let Some(source) = crate::app::run::get_job_run_backend(rt.stored(), &base_source_id)?
+            else {
+                return Ok(None);
+            };
+            let created = source.created_at;
+            (base_source_id, source, created)
+        }
     };
+    let source_id = source_id.as_str();
     if source.job_id != workflow::TASK_PR_PIPELINE_JOB
         || source.input.as_ref().is_none_or(|i| {
-            i["claimed"] == true || carried_task_ids(i) != BTreeSet::from([task.id.clone()])
+            is_claimed_run(i) || carried_task_ids(i) != BTreeSet::from([task.id.clone()])
         })
         || !adoptable_published_source(&source)
     {
         return Ok(None);
     }
-    let entries = task::get_task_history(rt, &task.id)?;
+    let entries = task::get_task_history(rt.stored(), &task.id)?;
     let mut records = entries
         .iter()
         .filter(|e| e.event == PRESERVED)
@@ -218,25 +316,32 @@ pub(crate) fn published_resume(
         return Ok(None);
     };
     // The record digests the task as stored; a caller's copy may carry
-    // admission's resolved crew. Admission's later system crew redraws
-    // leave the preserved identity intact [ORB-18560].
+    // admission's resolved crew. The shared published-PR reconciliation walk
+    // used for durable `published_resume` eligibility and candidate adoption
+    // checks each entry against the crew/source state it claims to produce.
+    // It accepts source-preserving usage-pressure `crew_redrawn` entries and
+    // typed system `crew_assigned` write-backs from pool, provider hold,
+    // provider limit, allowlist, usage pressure and experiment when the
+    // assignment has no cause, both before fields are known, and its after
+    // crew/source match the current state. Explicit source repair uses its
+    // separate authorization window [ORB-36057].
     if record.schema_version != 1
         || record.failure_handoff
         || !crate::app::run::resume::source_repair::adoption::task_matches_before_crew_redraws(
-            &task::get_task(rt, &task.id)?,
+            &task::get_task(rt.stored(), &task.id)?,
             &entries,
             preserved_at,
             &record.task_digest,
         )?
         || entries.iter().any(|e| {
-            e.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT && e.at >= source.created_at
+            e.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT && e.at >= discard_since
         })
-        || task::recorded_final_recovery(rt, &task.id, source_id)?
+        || task::recorded_final_recovery(rt.stored(), &task.id, source_id)?
             != Some(crate::app::task::FinalRecoveryOutcome::Requeued)
     {
         return Ok(None);
     }
-    let pull_request = crate::app::run::read_run_state(rt, source_id)?.and_then(|state| {
+    let pull_request = crate::app::run::read_run_state(rt.stored(), source_id)?.and_then(|state| {
         state.pipeline.get("pr_open")?["pr_number"]
             .as_str()
             .map(str::to_string)
@@ -256,14 +361,14 @@ pub(crate) fn published_resume(
 /// Check local handoff-requeue preconditions without contacting remotes
 /// or the forge.
 pub(crate) fn failure_handoff_local_gate(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<(String, JobRun, orbit_types::workflow::PipelineState), OrbitError> {
     failure_handoff_local_gate_with(rt, task, None, false)
 }
 
 pub(crate) fn failure_handoff_local_gate_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     history: Option<&[TaskHistoryEntry]>,
     observational: bool,
@@ -299,22 +404,25 @@ pub(crate) fn failure_handoff_local_gate_with(
 /// takes the task write lock, since authenticating asks the remote and
 /// the forge; nothing is written here.
 pub(crate) fn failure_handoff_requeue_record_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: Option<&[TaskHistoryEntry]>,
     observational: bool,
 ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError> {
     let (source_id, source, state) =
-        failure_handoff_local_gate_with(rt, task, history, observational)?;
-    let definition = source_repair_definition(rt, &source)?;
+        failure_handoff_local_gate_with(rt.stored(), task, history, observational)?;
+    let definition = source_repair_definition(rt.host(), &source)?;
     let (_, _, binding) = observe_handoff_publication_with(
         rt,
         source,
         task.clone(),
         state,
         definition,
-        history,
-        observational,
+        HandoffReads {
+            history,
+            observational,
+            allow_adoption_conflict: false,
+        },
     )?;
     let record = PreservedPublication {
         schema_version: 1,
@@ -333,8 +441,28 @@ pub(crate) fn failure_handoff_requeue_record_with(
 /// refused here before anything is written. Read the whole preservation
 /// history: an identical first record cannot hide a duplicate, malformed
 /// or untrusted record that the next admission would refuse.
+/// Whether `entries` hold exactly one system record preserving failed run
+/// `source_id`'s own pipeline publication, the record a final-recovery
+/// requeue writes, not a failure-handoff one. Such a run ends without the
+/// failure-handoff receipt a failed publication otherwise carries, because
+/// its failure activity never runs after a settled recovery.
+pub(in crate::app::run::resume::source_repair) fn final_recovery_preserved_publication(
+    source_id: &str,
+    entries: &[TaskHistoryEntry],
+) -> bool {
+    let mut records = entries
+        .iter()
+        .filter(|e| e.event == PRESERVED && e.by == "system")
+        .filter_map(|e| parse_preserved(e).ok())
+        .filter(|record| record.source_run_id == source_id);
+    matches!(
+        (records.next(), records.next()),
+        (Some(record), None) if record.schema_version == 1 && !record.failure_handoff
+    )
+}
+
 pub(crate) fn preservation_to_append_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     entry: TaskHistoryEntry,
     history: Option<&[TaskHistoryEntry]>,
@@ -381,7 +509,7 @@ pub(crate) fn preservation_to_append_with(
 /// candidate contract, as that admission does: a claim's kept candidate
 /// republishes through its own pull request.
 pub(crate) fn unbound_publication_on_record_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     history: Option<&[TaskHistoryEntry]>,
 ) -> Result<bool, OrbitError> {
@@ -394,15 +522,12 @@ pub(crate) fn unbound_publication_on_record_with(
                 && run
                     .input
                     .as_ref()
-                    .is_none_or(|input| input["claimed"] != true)
+                    .is_none_or(|input| !is_claimed_run(input))
         });
         // A run missing here is a follower's claimed leaf.
         if !owner_pr {
             return Ok(false);
         }
-    }
-    if task.github_pr_number().is_some() {
-        return Ok(true);
     }
     let loaded_entries;
     let entries = match history {
@@ -412,12 +537,53 @@ pub(crate) fn unbound_publication_on_record_with(
             &loaded_entries
         }
     };
-    Ok(entries.iter().any(|entry| entry.event == PRESERVED))
+    let discarded_at = entries
+        .iter()
+        .rev()
+        .find(|entry| entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT)
+        .map(|entry| entry.at);
+    if entries
+        .iter()
+        .any(|entry| entry.event == PRESERVED && discarded_at.is_none_or(|at| entry.at > at))
+    {
+        return Ok(true);
+    }
+    let Some(pr) = task.github_pr_number() else {
+        return Ok(false);
+    };
+    let Some(discarded_at) = discarded_at else {
+        return Ok(true);
+    };
+    // A retained reference is retired only when a pre-discard run's own
+    // `pr_open` or `[BLOCKED]` failure-handoff checkpoint identifies that
+    // exact PR. Unknown links remain conservative.
+    let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
+        job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
+        task_id: Some(task.id.clone()),
+        include_steps: false,
+        ..Default::default()
+    })?;
+    for run in runs
+        .into_iter()
+        .filter(|run| run.created_at <= discarded_at)
+    {
+        if crate::app::run::read_run_state(rt, &run.run_id)?.is_some_and(|state| {
+            state
+                .pipeline
+                .get("pr_open")
+                .and_then(|opened| opened["pr_number"].as_str())
+                == Some(pr)
+                || state.failure_handoff_published_pr(&task.id, pr)
+        }) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Resolve `task`'s bound run, using the caller's nonlocal/missing messages.
 pub(in crate::app::run::resume::source_repair) fn stopped_failed_requeue_source_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     nonlocal: &'static str,
     missing_binding: &'static str,
@@ -436,10 +602,21 @@ pub(in crate::app::run::resume::source_repair) fn stopped_failed_requeue_source_
     Ok((source_id.to_string(), source))
 }
 
+fn newest_delivery(rt: &Stored, task: &Task) -> Result<Option<JobRun>, OrbitError> {
+    let newest = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
+        job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
+        task_id: Some(task.id.clone()),
+        limit: Some(1),
+        include_steps: false,
+        ..Default::default()
+    })?;
+    Ok(newest.into_iter().next())
+}
+
 /// Refuse on a discard at/after `source` creation or a newer run.
 /// `entries` is already-read history, preserving each path's read timing.
 pub(in crate::app::run::resume::source_repair) fn require_current_requeue_source(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     source: &JobRun,
     source_id: &str,
@@ -450,35 +627,59 @@ pub(in crate::app::run::resume::source_repair) fn require_current_requeue_source
     }) {
         return Err(refuse("an operator discarded this run's candidate"));
     }
-    let newest = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
-        task_id: Some(task.id.clone()),
-        limit: Some(1),
-        include_steps: false,
-        ..Default::default()
-    })?;
-    if newest.first().is_none_or(|run| run.run_id != source_id) {
-        if let Some(run) = newest.first().filter(|run| {
-            run.state == JobRunState::Held && run.retry_source_run_id.as_deref() == Some(source_id)
-        }) {
-            let held = crate::app::run::get_job_run_backend(rt, &run.run_id)?;
-            let code = held
-                .as_ref()
-                .and_then(|run| run.steps.last())
-                .and_then(|step| step.error_code.as_deref());
-            if code == Some(workflow::DeliveryRefusal::CheckEvidenceInconclusive.error_code()) {
-                return Err(refuse(format!(
-                    "newer execution makes publication association ambiguous; completion run '{}' is held on inconclusive check evidence; resume it with `orbit job resume {}`",
-                    run.run_id, run.run_id
-                )));
-            }
-            if code == Some(workflow::DeliveryRefusal::RepairDispatched.error_code()) {
-                // The held hand-back is the run source repair accepts; the
-                // task stays bound to this owner.
-                return Err(refuse(format!(
-                    "newer execution makes publication association ambiguous; auto-fix run '{}' is held after a dispatched repair; run `source_repair` on that run instead",
-                    run.run_id
-                )));
+    let newest = newest_delivery(rt, task)?;
+    if newest.as_ref().is_none_or(|run| run.run_id != source_id) {
+        if let Some(run) = newest.as_ref().filter(|run| run.state == JobRunState::Held)
+            && let Some(held) = crate::app::run::get_job_run_backend(rt, &run.run_id)?
+        {
+            let in_held_lineage = held_completion_retry_lineage(rt, &held, task, Some(source_id))
+                .ok()
+                .flatten()
+                .is_some();
+            let direct_retry = held.retry_source_run_id.as_deref() == Some(source_id);
+            if in_held_lineage || direct_retry {
+                let code = held
+                    .steps
+                    .last()
+                    .and_then(|step| step.error_code.as_deref());
+                if code == Some(workflow::DeliveryRefusal::CheckEvidenceInconclusive.error_code()) {
+                    return Err(refuse(format!(
+                        "newer execution makes publication association ambiguous; completion run '{}' is held on inconclusive check evidence; resume it with `orbit job resume {}`",
+                        run.run_id, run.run_id
+                    )));
+                }
+                if code == Some(workflow::DeliveryRefusal::ForgeObservationUnavailable.error_code())
+                {
+                    return Err(refuse(format!(
+                        "newer execution makes publication association ambiguous; completion run '{}' is held on an unreadable forge observation; resume it with `orbit job resume {}`",
+                        run.run_id, run.run_id
+                    )));
+                }
+                if code == Some(workflow::DeliveryRefusal::RepairDispatched.error_code()) {
+                    // The held hand-back is the run source repair accepts; the
+                    // task stays bound to this owner.
+                    return Err(refuse(format!(
+                        "newer execution makes publication association ambiguous; auto-fix run '{}' is held after a dispatched repair; run `source_repair` on that run instead",
+                        run.run_id
+                    )));
+                }
+                if in_held_lineage {
+                    use crate::app::run::resume::source_repair::publication;
+                    let local_repair = crate::app::run::read_run_state(rt, &held.run_id)?
+                        .and_then(|state| publication::recorded_unpublished_completion_head(&state))
+                        .map(|head| format!(" (holding unpublished local repair `{head}`)"))
+                        .unwrap_or_default();
+                    if held_for_review_decision(&held) {
+                        return Err(refuse(format!(
+                            "newer execution makes publication association ambiguous; auto-fix run '{}' is held for a review decision{local_repair}; run `source_repair` on '{}' (`orbit.run` action `resume` with `source_repair`) instead",
+                            run.run_id, run.run_id
+                        )));
+                    }
+                    return Err(refuse(format!(
+                        "newer execution makes publication association ambiguous; held successor run '{}' holds this publication{local_repair}; run `source_repair` on '{}' (`orbit.run` action `resume` with `source_repair`) instead",
+                        run.run_id, run.run_id
+                    )));
+                }
             }
         }
         return Err(refuse(
@@ -492,7 +693,7 @@ pub(in crate::app::run::resume::source_repair) fn require_current_requeue_source
 /// of `task`, naming the predicate that failed
 /// ([`owner_source_identity_refusal`]).
 pub(in crate::app::run::resume::source_repair) fn owner_source_identity(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     source: &JobRun,
     task: &Task,
 ) -> Result<(), OrbitError> {
@@ -500,7 +701,7 @@ pub(in crate::app::run::resume::source_repair) fn owner_source_identity(
 }
 
 pub(in crate::app::run::resume::source_repair) fn owner_source_identity_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     source: &JobRun,
     task: &Task,
     observational: bool,
@@ -521,7 +722,7 @@ pub(in crate::app::run::resume::source_repair) fn owner_source_identity_with(
 /// predicates run in a fixed order and the store reads only after the
 /// record checks pass, so each failing source reports one reason.
 pub(crate) fn owner_source_identity_refusal(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     source: &JobRun,
     task: &Task,
 ) -> Result<Option<OwnerSourceIdentityRefusal>, OrbitError> {
@@ -529,7 +730,7 @@ pub(crate) fn owner_source_identity_refusal(
 }
 
 pub(crate) fn owner_source_identity_refusal_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     source: &JobRun,
     task: &Task,
     observational: bool,
@@ -551,7 +752,7 @@ pub(crate) fn owner_source_identity_refusal_with(
         .is_none_or(|o| o.machine_id != local)
     {
         OwnerSourceIdentityRefusal::TaskMachine
-    } else if source.input.as_ref().is_some_and(|i| i["claimed"] == true) {
+    } else if source.input.as_ref().is_some_and(is_claimed_run) {
         OwnerSourceIdentityRefusal::ClaimedInput
     } else if source
         .input
@@ -567,7 +768,7 @@ pub(crate) fn owner_source_identity_refusal_with(
     {
         OwnerSourceIdentityRefusal::LocalPull
     } else {
-        let claims = if observational && !rt.stored().task().held_by_owner() {
+        let claims = if observational && !rt.task().held_by_owner() {
             rt.stores()
                 .tasks()
                 .observe_task_execution_claims(&task.id)?
@@ -589,21 +790,21 @@ pub(crate) fn owner_source_identity_refusal_with(
 /// (source-repair proof): a push whose PR open failed or never ran has
 /// none, so a successor could not adopt it.
 fn published_owner_requeue_source(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
     run_id: &str,
 ) -> Result<Option<(JobRun, bool)>, OrbitError> {
-    if !rt.task_run_is_local(task) {
+    if !rt.stored().task_run_is_local(task) {
         return Ok(None);
     }
-    let Some(source) = crate::app::run::get_job_run_backend(rt, run_id)? else {
+    let Some(source) = crate::app::run::get_job_run_backend(rt.stored(), run_id)? else {
         return Ok(None);
     };
-    let Some(state) = crate::app::run::read_run_state(rt, run_id)? else {
+    let Some(state) = crate::app::run::read_run_state(rt.stored(), run_id)? else {
         return Ok(None);
     };
     if source.job_id != workflow::TASK_PR_PIPELINE_JOB
-        || source.input.as_ref().is_some_and(|i| i["claimed"] == true)
+        || source.input.as_ref().is_some_and(is_claimed_run)
         || !state.published_through_pipeline()
     {
         return Ok(None);

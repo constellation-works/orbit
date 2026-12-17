@@ -27,12 +27,6 @@ struct Budget {
     freed: Condvar,
 }
 
-#[derive(Default)]
-struct BudgetState {
-    queued: usize,
-    closed: bool,
-}
-
 impl Budget {
     fn lock(&self) -> MutexGuard<'_, BudgetState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -60,18 +54,17 @@ impl Budget {
     }
 }
 
+#[derive(Default)]
+struct BudgetState {
+    queued: usize,
+    closed: bool,
+}
+
 /// The producing half, owned by the reader thread.
 pub(super) struct LineSender {
     lines: SyncSender<String>,
     budget: Arc<Budget>,
     limit: usize,
-}
-
-/// The consuming half, owned by the session. Dropping it releases a reader
-/// blocked on the byte budget.
-pub(super) struct LineReceiver {
-    lines: Receiver<String>,
-    budget: Arc<Budget>,
 }
 
 impl LineSender {
@@ -96,6 +89,13 @@ impl LineSender {
             self.budget.release(len);
         })
     }
+}
+
+/// The consuming half, owned by the session. Dropping it releases a reader
+/// blocked on the byte budget.
+pub(super) struct LineReceiver {
+    lines: Receiver<String>,
+    budget: Arc<Budget>,
 }
 
 impl LineReceiver {

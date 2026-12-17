@@ -16,13 +16,22 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::EngineHost;
-use crate::OrbitRuntime;
 use crate::adapter::engine_host::actions::{cli_executor, dispatch, sandbox, task_context};
 use crate::adapter::engine_host::runtime_host::{agent, invocation, recovery};
 use crate::app::resident;
 use crate::app::task;
 
 impl Dispatch for EngineHost<'_> {
+    fn checkout_none(&self, run_id: &str) -> Result<bool, DispatchError> {
+        self.runtime
+            .stored()
+            .stores()
+            .jobs()
+            .get_run_binding(run_id)
+            .map(|binding| binding.is_some_and(|binding| binding.checkout_none))
+            .map_err(|error| DispatchError::JobExecution(error.to_string()))
+    }
+
     fn run_script_step(
         &self,
         request: &orbit_engine::ScriptStepRequest,
@@ -30,12 +39,34 @@ impl Dispatch for EngineHost<'_> {
         crate::app::run::run_script_step(self.runtime, request)
     }
 
+    fn run_script_line(
+        &self,
+        run_id: &str,
+        step_id: &str,
+        line: &orbit_engine::ScriptStepLine,
+    ) -> orbit_engine::ScriptStepRun {
+        crate::app::run::run_script_line(self.runtime.stored(), run_id, step_id, line)
+    }
+
+    fn load_script_act(
+        &self,
+        run_id: &str,
+        request_id: &str,
+    ) -> Result<orbit_engine::ScriptActLoaded, orbit_engine::ScriptActRefusal> {
+        let found = crate::app::task::find_decision_request(self.runtime, request_id, None, false);
+        crate::app::run::load_script_act(self.runtime.stored(), run_id, request_id, found)
+    }
+
+    fn record_script_act(&self, run_id: &str, request_id: &str, end: &orbit_engine::ScriptActEnd) {
+        crate::app::run::record_script_act(self.runtime, run_id, request_id, end);
+    }
+
     fn verify_script_output_set(
         &self,
         consumer_run_id: &str,
         set: &orbit_types::workflow::activity_job::ScriptOutputSet,
     ) -> Result<(), String> {
-        crate::app::run::verify_script_output_set(self.runtime, consumer_run_id, set)
+        crate::app::run::verify_script_output_set(self.runtime.stored(), consumer_run_id, set)
     }
 
     fn run_deterministic(
@@ -46,7 +77,13 @@ impl Dispatch for EngineHost<'_> {
         tool_context: ToolContext,
     ) -> Result<Value, DispatchError> {
         if let Some(run_id) = self.bound_run_id() {
-            match self.runtime.stores().jobs().get_job_run_state(run_id) {
+            match self
+                .runtime
+                .stored()
+                .stores()
+                .jobs()
+                .get_job_run_state(run_id)
+            {
                 Ok(Some(state)) if state.is_terminal() => {
                     return Err(DispatchError::RunTerminal {
                         run_id: run_id.to_string(),
@@ -72,18 +109,18 @@ impl Dispatch for EngineHost<'_> {
     }
 
     fn resolve_cli_executor(&self, provider: &str) -> Result<ResolvedCliExecutor, DispatchError> {
-        cli_executor::resolve_cli_executor(self.runtime, provider)
+        cli_executor::resolve_cli_executor(self.runtime.stored(), provider)
     }
 
     fn resolve_local_shell_executor(
         &self,
         executor: &str,
     ) -> Result<ResolvedShellExecutor, DispatchError> {
-        cli_executor::resolve_local_shell_executor(self.runtime, executor)
+        cli_executor::resolve_local_shell_executor(self.runtime.stored(), executor)
     }
 
     fn provider_cli_config(&self, provider: &str) -> HashMap<String, String> {
-        invocation::provider_cli_config(self.runtime, provider)
+        invocation::provider_cli_config(self.runtime.base(), provider)
     }
 
     fn resolve_executor_sandbox(
@@ -95,8 +132,8 @@ impl Dispatch for EngineHost<'_> {
         #[cfg(not(target_os = "macos"))] _subprocess_cwd: Option<&Path>,
     ) -> Result<Option<ResolvedSandbox>, DispatchError> {
         sandbox::resolve_executor_sandbox(
-            self.runtime,
-            self.runtime.env(),
+            self.runtime.stored(),
+            self.runtime.base().env(),
             provider,
             #[cfg(target_os = "macos")]
             fs_profile,
@@ -133,7 +170,11 @@ impl Dispatch for EngineHost<'_> {
         activity_name: &str,
         input: &Value,
     ) -> Option<PilotNotesResolution> {
-        OrbitRuntime::pilot_notes_for_activity(self.runtime, activity_name, input)
+        crate::unit::tag_instruction::pilot_notes_for_activity(
+            self.runtime.base(),
+            activity_name,
+            input,
+        )
     }
 
     fn notices_for_agent_input(
@@ -163,14 +204,34 @@ impl Dispatch for EngineHost<'_> {
     }
 
     fn mid_run_steering_enabled(&self) -> bool {
-        self.runtime.mid_run_steering().enabled
+        self.runtime.host().mid_run_steering().enabled
     }
 
-    fn record_resident_continuity_rebuilt(&self, run_id: &str) -> Result<(), OrbitError> {
+    fn record_resident_continuity_rebuilt(
+        &self,
+        run_id: &str,
+        reason: &str,
+    ) -> Result<(), OrbitError> {
         resident::record_resident_cycle_event_for_run(
             self.runtime,
             run_id,
-            resident::ResidentCycleEvent::ContinuityRebuilt,
+            resident::ResidentCycleEvent::ContinuityRebuilt {
+                reason: reason.to_string(),
+            },
+        )
+    }
+
+    fn record_resident_conversation_ref(
+        &self,
+        run_id: &str,
+        reference: &str,
+    ) -> Result<(), OrbitError> {
+        resident::record_resident_cycle_event_for_run(
+            self.runtime,
+            run_id,
+            resident::ResidentCycleEvent::ConversationCaptured {
+                reference: reference.to_string(),
+            },
         )
     }
 
@@ -180,7 +241,7 @@ impl Dispatch for EngineHost<'_> {
         task_id: &str,
         candidate_source: Option<&str>,
     ) -> Result<SteeringGateReading, OrbitError> {
-        task::steering_gate_reading(self.runtime, run_id, task_id, candidate_source)
+        task::steering_gate_reading(self.runtime.host(), run_id, task_id, candidate_source)
     }
 
     fn admit_steering_round(
@@ -190,7 +251,13 @@ impl Dispatch for EngineHost<'_> {
         outstanding: &[CommentLogMark],
         candidate_source: Option<&str>,
     ) -> Result<SteeringRoundAdmission, OrbitError> {
-        task::admit_steering_round(self.runtime, run_id, task_id, outstanding, candidate_source)
+        task::admit_steering_round(
+            self.runtime.host(),
+            run_id,
+            task_id,
+            outstanding,
+            candidate_source,
+        )
     }
 
     fn run_deferral_probe(

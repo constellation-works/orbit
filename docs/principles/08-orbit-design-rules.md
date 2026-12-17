@@ -4,6 +4,7 @@ summary: "Cross-feature rules for Orbit's core, upgrades, and activity outcomes"
 last_validated: 2026-12-07
 tags: [principle, orbit, compatibility, activities]
 related_features: [plugins, activity-job, state-compatibility, task-pilot]
+created_date: 2026-12-07
 ---
 
 # Orbit Design Rules
@@ -33,6 +34,21 @@ its structured response. The
 [activity/job design §7.6a](../design/activity-job/2_design.md#76a-step-completion-protocol-vs-response-content)
 defines the flag. An envelope-consuming step needs a recorded reason why no artifact exists.
 
+## Records agents read and write
+
+A record written on every cycle or run (a checkpoint, status, progress note) carries only what
+changed since the previous one and what comes next. Standing state lives in structured fields
+carried forward, never retold in prose, and free-text fields in such a record have a small cap.
+
+Machine bookkeeping (schema ids, digests, hashes, ledger keys, authority snapshots, cost rows)
+stays out of a record's readable body. It lives in structured fields a renderer hides, and a
+record meant for people renders as a summary with its raw form one action away.
+
+An ask for a person goes through the channel built for it (a decision request, a notice, a
+request field) once, and is closed there when it is answered or moot. It is not repeated in prose
+on every record. Orbit residents restated the same warnings for hours (ORB-34435, ORB-34436), and
+those sessions never read the formation house file, so the rule lives here.
+
 ## Why
 
 Hard-coded special cases spread tool-specific assumptions into every caller and make shared
@@ -41,12 +57,14 @@ leave an already-running client unable to carry out its audited work; unsafe com
 shortcuts would weaken schema or authority checks. An activity that treats a final response as
 its record has no durable evidence for recovery or review when that response is missing.
 
+The records rules come from STD-08 §R6–R8, relocated on its dissolution.
+
 ## In practice
 
 - Toolchain extensions use workspace configuration or the
   [plugin design](../design/plugins/2_design.md).
 - The [state compatibility design](../design/state-compatibility/1_overview.md) and
-  [safe upgrade procedure](../runbooks/RB-20-upgrades.md#upgrade-admission-compatibility-generations)
+  [safe upgrade procedure](../runbooks/RB-45-upgrade-refusal-and-recovery.md#upgrade-admission-compatibility-generations)
   describe checks and refusal points for live clients.
 - The [activity/job design](../design/activity-job/2_design.md) documents activity outputs and
   durable job records; [task-pilot](../design/task-pilot/1_overview.md) is one structured-data

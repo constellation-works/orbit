@@ -14,7 +14,9 @@ const OPERATOR_RECORD_REFUSAL_MS = 20000;
 const HOST_OPERATIONAL_REASON = "host_operational_handoff";
 
 function scheduleOperatorRecordRefusalExpiry(key, message, context) {
+  const visit = captureWorkspaceVisit();
   setTimeout(() => {
+    if (!visit.isCurrent()) return;
     if (taskShared.taskState.operatorRecordRefusals.get(key) !== message) return;
     taskShared.taskState.operatorRecordRefusals.delete(key);
     taskShared.rerender(context);
@@ -127,11 +129,35 @@ function deliveryAttentionTitle(task, attention) {
   return parts.length ? `${task.status} · ${state}: ${parts.join(", ")}` : `${task.status} · ${state}`;
 }
 
+// `delivery_attention_error` marks a task whose stored delivery history could
+// not be read. That is unknown, not healthy, so the row and the detail name the
+// reason. Null when the API reports no such error.
+function deliveryAttentionUnavailable(task) {
+  const error = task.delivery_attention_error;
+  if (!error || typeof error !== "object") return null;
+  return String(error.error || "").trim() || "no reason reported";
+}
+
+function buildDeliveryAttentionUnavailableBadge(task, reason) {
+  const title = `Delivery attention unavailable: ${reason}`;
+  return [el("span", {
+    class: "pill delivery-attention-unavailable",
+    "data-tone": "unknown",
+    role: "img",
+    "aria-label": title,
+    title,
+    text: `${task.status} · attention unavailable`,
+  })];
+}
+
 // A live run repairing the pull request reads `repairing` with its auto-fix
 // attempt where the blocker was; the tooltip and aria-label still name the blocker.
 export function buildDeliveryAttentionBadge(task) {
   const attention = task.delivery_attention;
-  if (!attention) return [];
+  if (!attention) {
+    const reason = deliveryAttentionUnavailable(task);
+    return reason === null ? [] : buildDeliveryAttentionUnavailableBadge(task, reason);
+  }
   const repairing = Boolean(attention.repairing);
   const attempt = attention.attempt != null && attention.budget != null ? ` ${attention.attempt}/${attention.budget}` : "";
   const text = repairing ? `${task.status} · repairing${attempt}` : `${task.status} · ${deliveryAttentionLabel(attention)}`;
@@ -147,9 +173,22 @@ export function buildDeliveryAttentionBadge(task) {
   })];
 }
 
+function buildDeliveryAttentionUnavailableBanner(reason) {
+  return el("section", { class: "task-attention warning delivery-attention delivery-attention-unavailable", "aria-label": "Delivery attention unavailable" }, [
+    el("span", { class: "task-attention-icon", "aria-hidden": "true" }),
+    el("div", { class: "task-attention-content" }, [
+      el("h3", { class: "task-attention-title", text: "Delivery attention unavailable" }),
+      el("p", { class: "task-attention-body", text: `Stored delivery history could not be read: ${reason}` }),
+    ]),
+  ]);
+}
+
 export function buildDeliveryAttentionBanner(task) {
   const attention = task.delivery_attention;
-  if (!attention) return null;
+  if (!attention) {
+    const reason = deliveryAttentionUnavailable(task);
+    return reason === null ? null : buildDeliveryAttentionUnavailableBanner(reason);
+  }
   const lines = [];
   if (attention.failed_step_id) lines.push(`Failed step: ${attention.failed_step_id}`);
   if (attention.blocker) lines.push(`Blocker: ${attention.blocker}`);
@@ -781,6 +820,18 @@ function buildDrainReadiness(drain, workspace, task, context) {
     el("span", { class: "label", text: label }),
     el("span", { class: "readiness-drain-value" }, children),
   ]);
+  if (entry.latest_delivery_hold_error) {
+    wrap.appendChild(el("div", { class: "readiness-message", text: `Latest delivery hold unavailable: ${entry.latest_delivery_hold_error.error}` }));
+  }
+  const hold = entry.latest_delivery_hold;
+  if (hold && typeof hold === "object") {
+    const run = el("a", { class: "mono", text: hold.run_id || "held run" });
+    run.href = runHref(hold.run_id, workspace ? { workspace } : {});
+    wrap.appendChild(el("div", { class: "readiness-message" }, ["Held: ", run, ` · ${hold.code || "held"}`]));
+    for (const text of [hold.message, hold.next].filter(Boolean)) {
+      wrap.appendChild(el("div", { class: "readiness-message", text }));
+    }
+  }
   if (!badge) {
     wrap.appendChild(el("div", { class: "readiness-fix", text: view.title }));
     return wrap;

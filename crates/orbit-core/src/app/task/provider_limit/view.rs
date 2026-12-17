@@ -32,7 +32,7 @@ use super::gate::{gate_lifetime, reading_at_limit, reading_covers, reading_lifet
 use super::ledger::PARTIAL_NOTE;
 use super::ledger::provider_limit_observations;
 use super::pressure::{CrewUsagePressure, UsagePressure};
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 /// One live reading of a provider usage window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -57,6 +57,9 @@ pub struct ProviderLimitReading {
     pub resets_at: Option<DateTime<Utc>>,
     pub source: ProviderLimitSource,
     pub observed_at: DateTime<Utc>,
+    /// A later direct sweep did not replace this account's weekly Grok reading.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub refresh_missed: bool,
     /// Seconds from `observed_at` until the view was built. Never negative:
     /// a reading observed in the future reports `0`.
     #[serde(default)]
@@ -270,13 +273,14 @@ pub struct ProviderLimitsView {
 impl ProviderLimitsView {
     /// The view of `observations` under `runtime`'s configuration at `now`.
     fn build(
-        runtime: &OrbitRuntime,
+        runtime: &Host,
         observations: &[ProviderLimitObservation],
         now: DateTime<Utc>,
     ) -> Self {
-        let settings = runtime.settings();
+        let settings = runtime.base().settings();
         let policy = runtime.provider_limit_policy();
         let crews = settings.crews().values().collect::<Vec<_>>();
+        let mut attempts = None;
         let mut readings = observations
             .iter()
             .filter_map(|observation| {
@@ -306,6 +310,22 @@ impl ProviderLimitsView {
                     resets_at: observation.resets_at,
                     source: observation.source,
                     observed_at: observation.observed_at,
+                    refresh_missed: observation.provider == "grok"
+                        && observation.window.as_deref() == Some("weekly")
+                        && observation.source == ProviderLimitSource::Event
+                        && attempts
+                            .get_or_insert_with(|| {
+                                super::attempt::load_last_reads(&runtime.base().global_root())
+                            })
+                            .get(&provider_account_label(
+                                "grok",
+                                observation.account.as_deref(),
+                            ))
+                            .is_some_and(|&at| {
+                                // Compare at SQLite precision.
+                                observation.observed_at.timestamp_micros() < at.timestamp_micros()
+                                    && at <= now
+                            }),
                     age_seconds: (now - observation.observed_at).num_seconds().max(0),
                     stale: observation.observed_at.date_naive() < now.date_naive()
                         || gate_until <= now,
@@ -422,7 +442,7 @@ impl ProviderLimitsView {
         // A review pool skips its limited members, so it is held only when
         // every member is [ORB-15195]. The pre-landing pool is a lane of its
         // own only while it is set; unset, the review pool is that lane too.
-        let policy = runtime.operation_policy();
+        let policy = runtime.base().operation_policy();
         let mut review_pools = vec![(
             orbit_config::REVIEW_CREW_KEY,
             policy.review_crew.value.as_slice(),
@@ -486,7 +506,7 @@ impl ProviderLimitsView {
 /// in `ProviderLimitsView::error` rather than failing the caller, as
 /// admission treats it.
 #[must_use]
-pub fn provider_limits_view(rt: &OrbitRuntime, now: DateTime<Utc>) -> ProviderLimitsView {
+pub fn provider_limits_view(rt: &Host, now: DateTime<Utc>) -> ProviderLimitsView {
     match provider_limit_observations(rt, now) {
         Ok(observations) => ProviderLimitsView::build(rt, &observations, now),
         Err(error) => ProviderLimitsView {

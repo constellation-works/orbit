@@ -10,7 +10,7 @@ use std::fs::{File, OpenOptions};
 #[cfg(target_os = "macos")]
 use std::io::{self, Read, Write};
 #[cfg(target_os = "macos")]
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 #[cfg(target_os = "macos")]
 use std::path::Path;
 #[cfg(target_os = "macos")]
@@ -139,7 +139,7 @@ fn copy_input_tree(
     if kind.is_dir() {
         // No eager collection/sort: even enumerating a large input must check
         // the deadline between entries, before allocating more scratch space.
-        std::fs::DirBuilder::new().mode(0o700).create(destination)?;
+        orbit_common::fs::io::create_private_dir(destination)?;
         for entry in std::fs::read_dir(source)? {
             budget.check_deadline()?;
             let entry = entry?;
@@ -166,10 +166,7 @@ fn copy_input_file(
 ) -> io::Result<()> {
     // A source replaced by a FIFO must not block open, and a symlink swap
     // must not turn a copied file into an unadmitted read of its target.
-    let mut input = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(source)?;
+    let mut input = orbit_common::fs::io::open_read_only_no_follow(source)?;
     let metadata = input.metadata()?;
     if !metadata.is_file() {
         return Err(io::Error::new(

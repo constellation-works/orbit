@@ -61,7 +61,7 @@ impl Drop for Bystander {
 /// command-line pattern, so it cannot signal another run's worker. Dropping the
 /// guard (including on unwind) terminates and reaps that worker.
 struct AutoTaskWorkerGuard<'a> {
-    runtime: &'a orbit_core::runtime::OrbitRuntime,
+    runtime: &'a orbit_core::runtime::Run,
     run_id: String,
     pid_file: PathBuf,
 }
@@ -92,7 +92,7 @@ impl AutoTaskWorkerGuard<'_> {
         let Some(pid) = self.worker_pid(Duration::from_secs(10)) else {
             return false;
         };
-        let workspace = &self.runtime.paths().repo_root;
+        let workspace = &self.runtime.base().paths().repo_root;
         let reaped = || {
             orbit_core::test_support::pipeline_worker_observer_completed(
                 workspace,
@@ -1147,17 +1147,21 @@ fn assert_contract_present(fixture: &Fixture, task: &Value) {
     );
 }
 
-fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::OrbitRuntime {
+fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::Run {
     use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
 
-    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&fixture.repo, Some(&fixture.root))
-        .unwrap_or_else(|error| panic!("resolve roots: {error}"));
-    orbit_cmd::test_support::open_resolved_roots(roots)
-        .map(orbit_core::composition::Opening::into_runtime)
-        .unwrap_or_else(|error| panic!("runtime: {error}"))
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "fixture",
-        ))
+    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(
+        &orbit_common::Env::capture(),
+        &fixture.repo,
+        Some(&fixture.root),
+    )
+    .unwrap_or_else(|error| panic!("resolve roots: {error}"));
+    orbit_core::runtime::with_actor(
+        orbit_cmd::test_support::open_resolved_roots(roots)
+            .and_then(orbit_core::composition::Opening::into_run)
+            .unwrap_or_else(|error| panic!("runtime: {error}")),
+        orbit_core::runtime::context::ActorIdentity::human("fixture"),
+    )
 }
 
 fn runtime_roots(fixture: &Fixture) -> (PathBuf, PathBuf) {
@@ -1179,14 +1183,10 @@ fn stalled_worker_pid(guard: &AutoTaskWorkerGuard<'_>) -> u32 {
         .unwrap_or_else(|| panic!("no worker pid for {}", guard.run_id))
 }
 
-fn assert_worker_terminated_and_reaped(
-    runtime: &orbit_core::runtime::OrbitRuntime,
-    run_id: &str,
-    pid: u32,
-) {
+fn assert_worker_terminated_and_reaped(runtime: &orbit_core::runtime::Run, run_id: &str, pid: u32) {
     assert!(
         orbit_core::test_support::pipeline_worker_observer_completed(
-            &runtime.paths().repo_root,
+            &runtime.base().paths().repo_root,
             run_id,
             pid
         ),
@@ -1221,7 +1221,7 @@ fn stalled_auto_task_worker_is_terminated_and_reaped_on_timeout_and_unwind() {
             "600".to_string(),
         ],
     );
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &workspace)
+    let runtime = orbit_core::composition::from_roots(&global, &workspace)
         .unwrap_or_else(|error| panic!("runtime: {error}"));
     let bystander = Bystander(
         std::process::Command::new("/bin/sleep")
@@ -1326,9 +1326,8 @@ fn execute_submitted_auto_task_job() {
     let workspace =
         std::env::var_os("ORBIT_TEST_AUTO_TASK_WORKSPACE").expect("worker workspace root");
     let run = std::env::var("ORBIT_TEST_AUTO_TASK_RUN").expect("worker run id");
-    let runtime =
-        orbit_core::runtime::OrbitRuntime::from_roots(Path::new(&global), Path::new(&workspace))
-            .unwrap_or_else(|error| panic!("worker runtime: {error}"));
+    let runtime = orbit_core::composition::from_roots(Path::new(&global), Path::new(&workspace))
+        .unwrap_or_else(|error| panic!("worker runtime: {error}"));
     orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run)
         .unwrap_or_else(|error| panic!("worker {run}: {error}"));
 }
@@ -1349,7 +1348,7 @@ fn run_auto_task_step(fixture: &Fixture, job: &str, auto_task: &str) -> String {
     let path = write_auto_task_job(fixture, job, auto_task);
     let (global, workspace) = runtime_roots(fixture);
     install_auto_task_job_worker(&global, &workspace);
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &workspace)
+    let runtime = orbit_core::composition::from_roots(&global, &workspace)
         .unwrap_or_else(|error| panic!("{job} runtime: {error}"));
     let guard = submit_auto_task_job(&runtime, &global, &path, job, auto_task);
     await_auto_task_park(&runtime, job, &guard, AUTO_TASK_PARK_TIMEOUT)
@@ -1358,7 +1357,7 @@ fn run_auto_task_step(fixture: &Fixture, job: &str, auto_task: &str) -> String {
 /// Submit the job and own its worker from the moment the run exists, so an
 /// unwind anywhere after submission still terminates and reaps it.
 fn submit_auto_task_job<'a>(
-    runtime: &'a orbit_core::runtime::OrbitRuntime,
+    runtime: &'a orbit_core::runtime::Run,
     global: &Path,
     path: &Path,
     job: &str,
@@ -1380,7 +1379,7 @@ fn submit_auto_task_job<'a>(
 }
 
 fn await_auto_task_park(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     job: &str,
     guard: &AutoTaskWorkerGuard<'_>,
     timeout: Duration,
@@ -1414,7 +1413,7 @@ fn await_auto_task_park(
 /// The park text, once this process has reaped the substitute worker.
 /// A worker that exits without parking fails the test.
 fn parked_after_worker_exit(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     job: &str,
     run_id: &str,
 ) -> Option<String> {
@@ -1422,13 +1421,13 @@ fn parked_after_worker_exit(
         .unwrap_or_else(|error| panic!("{job} show {run_id}: {error}"));
     let pid = run.pid?;
     if !orbit_core::test_support::pipeline_worker_observer_completed(
-        &runtime.paths().repo_root,
+        &runtime.base().paths().repo_root,
         run_id,
         pid,
     ) {
         return None;
     }
-    let parked = orbit_core::app::run::read_run_state(runtime, run_id)
+    let parked = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
         .unwrap_or_else(|error| panic!("{job} state {run_id}: {error}"))
         .and_then(|state| state.parked_wait().map(|park| park.reason.clone()));
     Some(parked.unwrap_or_else(|| {
@@ -1440,8 +1439,8 @@ fn parked_after_worker_exit(
     }))
 }
 
-fn worker_log(runtime: &orbit_core::runtime::OrbitRuntime, run_id: &str) -> String {
-    match orbit_core::app::run::read_pipeline_worker_log(runtime, run_id) {
+fn worker_log(runtime: &orbit_core::runtime::Run, run_id: &str) -> String {
+    match orbit_core::app::run::read_pipeline_worker_log(runtime.base(), run_id) {
         Ok(Some(snapshot)) => snapshot
             .content
             .unwrap_or_else(|| "(empty worker log)".to_string()),
@@ -1451,10 +1450,10 @@ fn worker_log(runtime: &orbit_core::runtime::OrbitRuntime, run_id: &str) -> Stri
 }
 
 fn evaluate_named(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     name: &str,
 ) -> orbit_types::workflow::automation::AutomationDiagnostic {
-    let definition = orbit_core::app::auto_task::auto_task_show(runtime, name)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), name)
         .unwrap()
         .expect(name);
     evaluate_auto_task(runtime, &definition, false, Utc::now())
@@ -1474,13 +1473,13 @@ fn commit_file(fixture: &Fixture, name: &str, content: &str) -> SourceRevision {
 
 fn land_delivery(
     fixture: &Fixture,
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     name: &str,
     branch: &str,
     file: &str,
 ) {
-    let consumer = consumer_key(runtime, "auto-task", name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", name).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let state = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -1598,4 +1597,182 @@ fn host_health_previous_managed_body_converges_and_an_operator_edit_stays() {
     assert_eq!(fs::read_to_string(&path).unwrap(), operator_edit);
     let shown = fixture.json(&["auto-task", "show", "host-health", "--json"]);
     assert_eq!(shown["layering"]["body"], "forked");
+}
+
+/// The security-review body superseded by the boundary-evidence template
+/// (`0109548a72`) is recorded in body history: an unedited managed copy and a
+/// settings-only copy both upgrade to the new bundled template while preserving
+/// local settings overrides, whereas a local body fork (comment, custom body
+/// text, or custom completion block) stays preserved byte for byte.
+#[test]
+fn security_review_previous_body_upgrades_and_local_overrides_stay_preserved() {
+    let sources: Value = serde_json::from_str(include_str!(
+        "../fixtures/auto-task-body-history/sources.json"
+    ))
+    .unwrap();
+    let previous = sources["security-review"]["0109548a72e4f9e4d1f27138e492d3a541326392"]
+        .as_str()
+        .expect("previous security-review body in sources.json");
+    let fixture = Fixture::new();
+    let path = definition_path(&fixture, "security-review");
+    let dir = path.parent().unwrap().to_path_buf();
+    let bundled = fs::read_to_string(&path).unwrap();
+    assert_ne!(
+        previous, bundled,
+        "the upgraded security-review body must differ from the superseded revision"
+    );
+    assert!(
+        bundled.contains("role-and-room-authorization")
+            && bundled.contains("secret-handling-in-shipped-procedures")
+            && bundled.contains("update-provenance")
+            && bundled.contains("command-rendering")
+            && bundled.contains("generated-context-trust"),
+        "seeded security-review must carry the five calibrated trust boundaries"
+    );
+
+    // 1. Managed previous copy + settings-table overrides refreshes and keeps
+    //    every operator setting on the upgraded body and next minted task.
+    fixture.json(&["auto-task", "toggle", "security-review", "on", "--json"]);
+    fixture.json(&[
+        "auto-task",
+        "update",
+        "security-review",
+        "--crew",
+        "opus",
+        "--priority",
+        "high",
+        "--json",
+    ]);
+    fs::write(&path, previous).unwrap();
+    set_manifest_digest(
+        &dir,
+        "security-review",
+        Some(sha256_hex(previous.as_bytes())),
+    );
+    let doctor = auto_task_doctor_row(&fixture);
+    assert!(
+        doctor["message"]
+            .as_str()
+            .unwrap()
+            .contains("`security-review` is a stale shipped default"),
+        "{doctor}"
+    );
+    let preview = fixture
+        .command(&["workspace", "sync", "--check", "--json"])
+        .assert()
+        .code(3)
+        .get_output()
+        .stdout
+        .clone();
+    let preview: Value = serde_json::from_slice(&preview).unwrap();
+    assert_eq!(sync_outcome(&preview, "security-review"), "refreshed");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        previous,
+        "--check must not modify files on disk"
+    );
+    let sync = fixture.json(&["workspace", "sync", "--json"]);
+    assert_eq!(sync_outcome(&sync, "security-review"), "refreshed");
+    assert_eq!(fs::read_to_string(&path).unwrap(), bundled);
+    let shown = fixture.json(&["auto-task", "show", "security-review", "--json"]);
+    assert_eq!(shown["layering"]["body"], "managed");
+    assert_eq!(shown["enabled"], true);
+    assert_eq!(shown["template"]["crew"], "opus");
+    assert_eq!(shown["template"]["priority"], "high");
+    let minted = fixture.json(&["auto-task", "mint", "security-review", "--json"]);
+    assert_eq!(minted["crew"], "opus");
+    assert_eq!(minted["priority"], "high");
+    assert!(
+        minted["description"]
+            .as_str()
+            .unwrap()
+            .contains("security-review-evidence.json"),
+        "minted task must carry the upgraded evidence contract"
+    );
+
+    // 2. Settings-only in-file copy of the superseded revision (untracked)
+    //    migrates settings to the settings table and upgrades the body.
+    let settings_only = previous
+        .replacen("enabled: false", "enabled: true", 1)
+        .replacen("  priority: medium", "  priority: high", 1)
+        .replacen(
+            "  - no-diff-expected\n",
+            "  - no-diff-expected\n  - team:security\n",
+            1,
+        );
+    assert_ne!(settings_only, previous);
+    fs::remove_file(dir.join(SETTINGS_FILE)).unwrap();
+    fs::write(&path, &settings_only).unwrap();
+    set_manifest_digest(&dir, "security-review", None);
+    let doctor = auto_task_doctor_row(&fixture);
+    assert!(
+        doctor["message"]
+            .as_str()
+            .unwrap()
+            .contains("`security-review` has a stale shipped body (will upgrade on sync)"),
+        "{doctor}"
+    );
+    let sync = fixture.json(&["workspace", "sync", "--json"]);
+    assert_eq!(sync_outcome(&sync, "security-review"), "migrated");
+    assert_eq!(fs::read_to_string(&path).unwrap(), bundled);
+    let shown = fixture.json(&["auto-task", "show", "security-review", "--json"]);
+    assert_eq!(shown["layering"]["body"], "managed");
+    assert_eq!(shown["enabled"], true);
+    assert_eq!(shown["template"]["priority"], "high");
+    assert!(
+        shown["layering"]["settings"]["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tag| tag == "team:security"),
+        "added local tags must survive migration: {shown}"
+    );
+
+    // 3. Local body overrides (operator note or customized checklist/title)
+    //    stay forked and are preserved byte for byte across workspace sync.
+    for (label, local_override) in [
+        (
+            "comment override",
+            format!("# Local workspace override: custom checklist\n{previous}"),
+        ),
+        (
+            "description override",
+            previous.replacen(
+                "Perform a weekly security review of this workspace.",
+                "Perform a local customized security review of this workspace.",
+                1,
+            ),
+        ),
+    ] {
+        assert_ne!(local_override, previous, "{label}");
+        fs::write(&path, &local_override).unwrap();
+        set_manifest_digest(
+            &dir,
+            "security-review",
+            Some(sha256_hex(previous.as_bytes())),
+        );
+        let doctor = auto_task_doctor_row(&fixture);
+        let message = doctor["message"].as_str().unwrap();
+        assert!(
+            message.contains("`security-review` is a body fork"),
+            "{label}: {message}"
+        );
+        assert!(
+            !message.contains("stale shipped body"),
+            "{label}: {message}"
+        );
+        let sync = fixture.json(&["workspace", "sync", "--json"]);
+        assert_eq!(
+            sync_outcome(&sync, "security-review"),
+            "preserved",
+            "{label}: {sync}"
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            local_override,
+            "{label}: sync must preserve local override bytes"
+        );
+        let shown = fixture.json(&["auto-task", "show", "security-review", "--json"]);
+        assert_eq!(shown["layering"]["body"], "forked", "{label}: {shown}");
+    }
 }

@@ -24,8 +24,10 @@ source delivery and lifecycle.
 
 `orbit run ship --complete` and `orbit run auto --complete` are the operator's
 explicit authorization for one submitted run to finish delivery and take the
-tasks it ships from `review` to `done`. Default-off, and never enabled by
-workspace configuration, an environment variable, or a routine.
+tasks it ships from `review` to `done`. The manual flag is default-off. Separately,
+an enabled standing-drain keeper submits drains with `workflow.standing_drain.complete`
+(default false). Enabling the keeper does not authorize an operator action; follow
+the user's instructions.
 
 - Local mode completes only after the bundle merged *and* pushed; a failed
   publication leaves the task in `review`. The push merges commits other hosts

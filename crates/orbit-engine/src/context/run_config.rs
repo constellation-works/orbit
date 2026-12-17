@@ -12,7 +12,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::context::{AGENT_STALL_MINUTES, GeneratedPath, PrConfig, UnlockedPathValidation};
+use crate::context::{
+    AGENT_STALL_MINUTES, ExecutionSettings, GeneratedPath, PrConfig, UnlockedPathValidation,
+};
 
 /// Resolved host and workspace configuration for an engine run.
 ///
@@ -21,6 +23,8 @@ use crate::context::{AGENT_STALL_MINUTES, GeneratedPath, PrConfig, UnlockedPathV
 /// rather than invoking individual configuration getters on the host trait.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunSettings {
+    /// Process inputs resolved from the composing host's startup snapshot.
+    pub execution: ExecutionSettings,
     /// `completion.hold`: admitted rules, in configured order, that keep a
     /// completion-authorized run's task in `review`. Empty holds nothing.
     pub completion_hold_rules: Vec<CompletionHoldRule>,
@@ -31,6 +35,9 @@ pub struct RunSettings {
     /// `workflow.unlocked_path_validation_commands`: narrowed validation for
     /// repairs confined to unlocked paths.
     pub unlocked_path_validation: UnlockedPathValidation,
+    /// `workflow.post_sync_check_commands`: build checks that run ahead of the
+    /// required list when base synchronization changed the candidate's tree.
+    pub post_sync_check_commands: Vec<String>,
     /// `workflow.generated_paths`: conflicting paths regenerated with a
     /// command instead of merged during conflict recovery.
     pub generated_paths: Vec<GeneratedPath>,
@@ -80,6 +87,29 @@ impl RunSettings {
             .copied()
     }
 
+    /// `commands` with `workflow.post_sync_check_commands` ahead of them when
+    /// base synchronization `rewritten` the candidate [ORB-34199]; otherwise
+    /// `commands` unchanged. A check the list also names runs once, at its
+    /// post-sync position. Validation and the completion retry's receipt
+    /// check both derive the executed list here, so they cannot disagree.
+    pub fn validation_commands(&self, rewritten: bool, commands: Vec<String>) -> Vec<String> {
+        if !rewritten {
+            return commands;
+        }
+        let mut checks = Vec::new();
+        for check in &self.post_sync_check_commands {
+            if !checks.contains(check) {
+                checks.push(check.clone());
+            }
+        }
+        let required: Vec<String> = commands
+            .into_iter()
+            .filter(|command| !checks.contains(command))
+            .collect();
+        checks.extend(required);
+        checks
+    }
+
     /// The resolved repository root path, or the standard unavailable error
     /// when this host supplies none.
     pub fn repo_root(&self) -> Result<&str, OrbitError> {
@@ -92,9 +122,11 @@ impl RunSettings {
 impl Default for RunSettings {
     fn default() -> Self {
         Self {
+            execution: ExecutionSettings::default(),
             completion_hold_rules: Vec::new(),
             workspace_base_branch: "main".to_string(),
             unlocked_path_validation: UnlockedPathValidation::default(),
+            post_sync_check_commands: Vec::new(),
             generated_paths: Vec::new(),
             host_os: EvidenceHostOs::current(),
             agent_stall_window: Some(Duration::from_secs(AGENT_STALL_MINUTES * 60)),

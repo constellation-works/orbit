@@ -21,12 +21,10 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::host_evidence::run_host_sandbox_test;
 use super::input::refused;
 use super::validation::ClaimedResult;
-use crate::context::{
-    ClaimExecutionContext, HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment,
-};
+use crate::context::{ClaimExecutionContext, HostEnvironment, ReviewGate};
+use crate::executor::automation::vcs::host_evidence::run_host_sandbox_test;
 
 /// The most output a failure message quotes, from the end of the run.
 const MAX_QUOTED_OUTPUT_BYTES: usize = 4 * 1024;
@@ -56,7 +54,7 @@ pub(super) fn declared(input: &Value) -> Result<Option<DeclaredAlreadyResolved>,
 
 /// Run each admitted selector on `candidate`'s base, in order, and return
 /// their passing results; the first that is not passing evidence fails.
-pub(super) fn replay<H: ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub(super) fn replay<H: ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     workspace: &Path,

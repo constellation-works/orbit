@@ -43,9 +43,10 @@ fn task_pilot_branch_admission_preserves_source_identity() {
         },
     )
     .unwrap();
-    let before_task = serde_json::to_value(task::get_task(&runtime, &task.id).unwrap()).unwrap();
+    let before_task =
+        serde_json::to_value(task::get_task(runtime.stored(), &task.id).unwrap()).unwrap();
     let before_history =
-        serde_json::to_value(task::get_task_history(&runtime, &task.id).unwrap()).unwrap();
+        serde_json::to_value(task::get_task_history(runtime.stored(), &task.id).unwrap()).unwrap();
     let before_runs = fixture.snapshot();
     // Limit successful controls to the real prepare boundary, without providers
     // or apply writes. Preparation still resolves the requested source.
@@ -106,11 +107,12 @@ fn task_pilot_branch_admission_preserves_source_identity() {
             "a mistaken revision must create no pilot run"
         );
         assert_eq!(
-            serde_json::to_value(task::get_task(&runtime, &task.id).unwrap()).unwrap(),
+            serde_json::to_value(task::get_task(runtime.stored(), &task.id).unwrap()).unwrap(),
             before_task
         );
         assert_eq!(
-            serde_json::to_value(task::get_task_history(&runtime, &task.id).unwrap()).unwrap(),
+            serde_json::to_value(task::get_task_history(runtime.stored(), &task.id).unwrap())
+                .unwrap(),
             before_history
         );
     }
@@ -148,10 +150,12 @@ fn task_pilot_branch_admission_preserves_source_identity() {
         ]);
         assert!(output.status.success(), "{output:?}");
         let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let state =
-            orbit_core::app::run::read_run_state(&runtime, result["run_id"].as_str().unwrap())
-                .unwrap()
-                .unwrap();
+        let state = orbit_core::app::run::read_run_state(
+            runtime.stored(),
+            result["run_id"].as_str().unwrap(),
+        )
+        .unwrap()
+        .unwrap();
         let source = &state.pipeline["prepare"]["source"];
         let normalized = branch.strip_prefix("origin/").unwrap_or(&branch);
         assert_eq!(source["source_ref"], format!("origin/{normalized}"));
@@ -178,9 +182,10 @@ fn task_pilot_branch_admission_preserves_source_identity() {
     ]);
     assert!(output.status.success(), "{output:?}");
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let state = orbit_core::app::run::read_run_state(&runtime, result["run_id"].as_str().unwrap())
-        .unwrap()
-        .unwrap();
+    let state =
+        orbit_core::app::run::read_run_state(runtime.stored(), result["run_id"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
     assert_eq!(state.pipeline["prepare"]["source"]["base_branch"], "main");
     assert_eq!(state.pipeline["prepare"]["source"]["source_ref"], pinned);
     assert_eq!(
@@ -374,7 +379,7 @@ fn generic_job_run_rejects_string_task_ids_for_task_pilot_before_submission() {
         explicit_run.input.as_ref().unwrap()["task_ids"],
         json!([task.id])
     );
-    let explicit_state = orbit_core::app::run::read_run_state(&runtime, explicit_run_id)
+    let explicit_state = orbit_core::app::run::read_run_state(runtime.stored(), explicit_run_id)
         .unwrap()
         .expect("explicit pilot run state");
     assert_eq!(
@@ -788,7 +793,7 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
             run.input.as_ref().unwrap()["task_ids"],
             json!("plain-string-value")
         );
-        let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+        let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
             .unwrap()
             .unwrap();
         assert_eq!(state.pipeline["prepare"]["mode"], json!("automatic"));
@@ -830,7 +835,7 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
             json!(task.id),
             "stored outer input must remain a string"
         );
-        let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+        let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
             .unwrap()
             .unwrap();
         assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
@@ -863,7 +868,7 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
             json!(quoted_task_id),
             "stored outer input must preserve the caller quotes"
         );
-        let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+        let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
             .unwrap()
             .unwrap();
         assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
@@ -1012,7 +1017,7 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
                 run.input.as_ref().unwrap()["task_ids"],
                 json!("plain-string-value")
             );
-            let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+            let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
                 .unwrap()
                 .unwrap();
             assert!(
@@ -1251,7 +1256,7 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
         );
         let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
         let run_id = doc["run_id"].as_str().unwrap();
-        let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+        let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
             .unwrap()
             .unwrap();
         assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
@@ -1276,7 +1281,7 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
         );
         let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
         let run_id = doc["run_id"].as_str().unwrap();
-        let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+        let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
             .unwrap()
             .unwrap();
         assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
@@ -1324,7 +1329,7 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
             run.input.as_ref().unwrap()["task_ids"],
             json!("plain-string")
         );
-        let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+        let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
             .unwrap()
             .unwrap();
         assert!(
@@ -1536,7 +1541,7 @@ fn runtime_when_guard_lets_string_task_ids_reach_an_unguarded_probe() {
                 run.input.as_ref().unwrap()["task_ids"],
                 json!("plain-string-value")
             );
-            let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+            let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
                 .unwrap()
                 .unwrap();
             assert!(

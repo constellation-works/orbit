@@ -1,45 +1,49 @@
 //! The drain step that adopts interrupted delivery leaves' open pull
-//! requests before it admits new work, and, in an `--auto-fix` drain, hands
-//! a conflicting or red Orbit pull request whose task has no live run back to
+//! requests before it admits new work, resumes a merge the local GitHub quota
+//! held once its reset passed, and, in an `--auto-fix` drain, hands a
+//! conflicting or red Orbit pull request whose task has no live run back to
 //! its delivery for a repair. What qualifies is
-//! `app::run::orphan_adoption`'s and
-//! `app::run::repair_out_of_run_pull_requests`'s decision; this step only supplies
-//! the drain's authority and its free leaf slots. Only a malformed step input
+//! `app::run::orphan_adoption`'s, `app::run::recover_merge_quota_holds`'s and
+//! `app::run::repair_out_of_run_pull_requests`'s decision; this step only
+//! supplies the drain's authority and its free leaf slots. Only a malformed step input
 //! or a non-contention checkpoint failure fails it; candidate store or forge
 //! errors are reported in the completed pass instead. A busy checkpoint is
 //! retried on the next iteration, without replaying an adoption's effects.
 
 use chrono::Utc;
 use orbit_engine::DispatchError;
+use orbit_types::workflow::{RunCompletion, run_completion};
 use serde_json::{Value, json};
 
 use super::classify::templated_u64;
 use super::drains::{
     DEFAULT_MAX_ACTIVE_LEAF_RUNS, drain_run_id, live_admissions_stop, live_worker_limit,
 };
-use crate::OrbitRuntime;
 use crate::app::run::AdoptionAuthority;
+use crate::runtime::Run;
 
 pub(crate) fn adopt_orphaned_deliveries(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
     let mut output = adoption_pass(runtime, action, input)?;
     if let Some(run_id) = drain_run_id(input)
-        && !runtime.is_write_free()
+        && !runtime.stored().is_write_free()
     {
         output["observed_at"] = json!(Utc::now());
         // This is a loop-body step: the enclosing loop may not checkpoint
         // until the drain ends. Save this pass now for run show and readiness,
         // using the transactional update that preserves operator controls.
-        if let Err(error) = runtime
-            .stores()
-            .jobs()
-            .update_run_state(run_id, &mut |_, state| {
-                state.record_pipeline_output("adopt_orphans", output.clone());
-                Ok(())
-            })
+        if let Err(error) =
+            runtime
+                .stored()
+                .stores()
+                .jobs()
+                .update_run_state(run_id, &mut |_, state| {
+                    state.record_pipeline_output("adopt_orphans", output.clone());
+                    Ok(())
+                })
         {
             if !error.is_lock_busy() {
                 return Err(DispatchError::JobExecution(format!(
@@ -55,18 +59,14 @@ pub(crate) fn adopt_orphaned_deliveries(
     Ok(output)
 }
 
-fn adoption_pass(
-    runtime: &OrbitRuntime,
-    action: &str,
-    input: &Value,
-) -> Result<Value, DispatchError> {
+fn adoption_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, DispatchError> {
     let Some(drain_run_id) = drain_run_id(input) else {
         return Ok(json!({ "adopted": [], "skipped": [] }));
     };
     // A stopped drain or a host about to shut down starts nothing, as for
     // admission.
-    if live_admissions_stop(runtime, input).is_some()
-        || runtime.host_shutdown_admission_hold().is_some()
+    if live_admissions_stop(runtime.stored(), input).is_some()
+        || runtime.host().host_shutdown_admission_hold().is_some()
     {
         return Ok(json!({ "adopted": [], "skipped": [] }));
     }
@@ -76,11 +76,12 @@ fn adoption_pass(
         "max_active_leaf_runs",
         DEFAULT_MAX_ACTIVE_LEAF_RUNS,
     )?;
-    let ceiling = live_worker_limit(runtime, input)
+    let ceiling = live_worker_limit(runtime.stored(), input)
         .map_or(submitted, |limit| u64::from(limit.max_active_leaf_runs));
     // Adoption is a side step of the pass: an unreadable store skips it for
     // this pass rather than ending the drain.
     let occupied = match runtime
+        .stored()
         .stores()
         .jobs()
         .drain_leaf_occupancy_for_run(drain_run_id)
@@ -101,25 +102,39 @@ fn adoption_pass(
     };
     let authority = AdoptionAuthority {
         drain_run_id,
-        completion_done: input.get("completion").and_then(Value::as_str) == Some("done"),
+        completion_done: run_completion(input) == Some(RunCompletion::Done),
         auto_fix: templated_bool(input.get("auto_fix")),
         budget: usize::try_from(ceiling)
             .unwrap_or(usize::MAX)
             .saturating_sub(occupied),
     };
     let mut output = crate::app::run::adopt_orphaned_deliveries(runtime, &authority, Utc::now());
-    // Adoption came first: its leaves hold slots the repairs may not. Without
-    // `auto_fix` the repair reports why it started nothing.
-    let adopted = output
-        .get("adopted")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
+    // Adoption came first: its leaves hold slots the recoveries and repairs
+    // may not. Without `auto_fix` the repair reports why it started nothing.
+    let started =
+        |pass: &Value, key: &str| pass.get(key).and_then(Value::as_array).map_or(0, Vec::len);
+    let adopted = started(&output, "adopted");
+    let quota = crate::app::run::recover_merge_quota_holds(
+        runtime.host(),
+        &authority,
+        authority.budget.saturating_sub(adopted),
+        &mut |run_id, recovery| {
+            crate::app::run::submit_drain_resume(
+                runtime,
+                run_id,
+                crate::app::run::DrainResume::MergeQuota(recovery),
+                Some(drain_run_id),
+            )
+        },
+    );
+    let recovered = started(&quota, "started");
     let repairs = crate::app::run::repair_out_of_run_pull_requests(
         runtime,
         &authority,
-        authority.budget.saturating_sub(adopted),
+        authority.budget.saturating_sub(adopted + recovered),
     );
     if let Some(object) = output.as_object_mut() {
+        object.insert("merge_quota".into(), quota);
         object.insert("auto_fix".into(), repairs);
     }
     Ok(output)

@@ -9,6 +9,7 @@ use super::scope::{
     NewPathPolicy, exact_delivery_paths, irregular_candidate_paths, task_candidate_paths,
     validate_claim_new_paths,
 };
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
     git_output, git_output_with_env, working_tree_snapshot,
 };
@@ -21,7 +22,7 @@ use crate::executor::automation::vcs::git::{
 /// files and branch are untouched; the commit is reachable only through the
 /// ref the caller points at it. `None` when nothing differs from `HEAD`.
 pub(in crate::executor::automation::vcs) fn commit_worktree_detached(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     reviewer_model: Option<&str>,
     message: &str,
@@ -36,7 +37,7 @@ pub(in crate::executor::automation::vcs) fn commit_worktree_detached(
 /// index or files. Refuse the entire snapshot before writing objects when a
 /// protected or irregular candidate path is present; scratch is never staged.
 pub(in crate::executor::automation::vcs) fn commit_claimed_partial(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     message: &str,
 ) -> Result<Option<String>, OrbitError> {
@@ -88,7 +89,7 @@ pub(in crate::executor::automation::vcs) fn commit_claimed_partial(
 }
 
 fn commit_detached(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     author: &GitAuthor,
     message: &str,
@@ -110,7 +111,7 @@ fn commit_detached(
 /// [`working_tree_snapshot`](super::super::git::working_tree_snapshot)), so
 /// the worktree is not staged a second time.
 pub(in crate::executor::automation::vcs) fn commit_snapshot_detached(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     reviewer_model: Option<&str>,
     message: &str,
@@ -125,7 +126,7 @@ pub(in crate::executor::automation::vcs) fn commit_snapshot_detached(
 /// Commit `tree` over `HEAD` as a detached commit; `None` when it is
 /// `HEAD`'s own tree. `claimed` re-checks the immutable snapshot's new paths.
 fn commit_tree_detached(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     author: &GitAuthor,
     message: &str,

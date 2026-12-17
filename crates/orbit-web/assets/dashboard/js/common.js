@@ -1,3 +1,129 @@
+// Press binding: an operator dashboard takes a write only from a browser the
+// operator enrolled. A ticket arrives once in the URL fragment and is traded
+// for a token. The token lives in localStorage, which is separated by port
+// (a loopback cookie is not), and goes out in a header with each write.
+const PRESS_TOKEN_KEY = "orbit.dashboard.pressToken";
+// The signature identifies a refused token without retaining the full credential.
+const PRESS_REFUSED_PREFIX = "orbit.dashboard.pressRefused.";
+const refusedPressTokens = new Set();
+const PRESS_TICKET_PREFIX = "#press-ticket=";
+
+// Runs before anything reads the hash, so the ticket is out of the address
+// bar and the history entry before the router or a link can copy it.
+function takePressTicket() {
+  const hash = window.location.hash;
+  if (!hash.startsWith(PRESS_TICKET_PREFIX)) return "";
+  window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  return hash.slice(PRESS_TICKET_PREFIX.length);
+}
+
+async function enrolPress(ticket) {
+  if (!ticket) return;
+  try {
+    const res = await fetch("/api/session", {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify({ ticket }),
+    });
+    if (!res.ok) return;
+    const { token } = await res.json();
+    if (typeof token === "string" && token) window.localStorage.setItem(PRESS_TOKEN_KEY, token);
+  } catch {
+    /* A refused or failed trade leaves this browser as it was. */
+  }
+}
+
+const pressEnrolment = enrolPress(takePressTicket());
+
+// A token is `<16 hex digits of issue time in seconds><32 hex digits>.<64 hex
+// digits>` and the server admits it for eight hours from that issue time
+// (`TOKEN_LIFETIME_SECS` in `press_binding.rs`). Reading the age here keeps an
+// expired or pre-upgrade token from passing as an enrolment; the server still
+// decides every write.
+const PRESS_TOKEN_SHAPE = /^([0-9a-f]{16})[0-9a-f]{32}\.[0-9a-f]{64}$/;
+const PRESS_TOKEN_LIFETIME_MS = 8 * 60 * 60 * 1000;
+
+// The issue time is the serving host's clock, so the age is measured on that
+// clock: this browser's own may be minutes off, and a remote browser's often
+// is. `hostClockOffsetMs` is the host clock minus this one, read from the
+// `Date` header of the host's `/healthz`; null until read.
+let hostClockOffsetMs = null;
+let hostClockRead = null;
+
+function readHostClock() {
+  hostClockRead ??= fetch("/healthz", { cache: "no-store" })
+    .then((res) => {
+      const host = Date.parse(res.headers.get("date") ?? "");
+      if (Number.isFinite(host)) hostClockOffsetMs = host - Date.now();
+    })
+    .catch(() => {
+      /* The clock stays unread; the server judges the token. */
+    })
+    .finally(() => {
+      if (hostClockOffsetMs === null) hostClockRead = null;
+    });
+  return hostClockRead;
+}
+
+function pressTokenLive(token) {
+  const issued = Number.parseInt(PRESS_TOKEN_SHAPE.exec(token || "")?.[1] ?? "", 16);
+  if (!Number.isSafeInteger(issued)) return false;
+  // Without the host's clock the age is unknown, and a wrong guess would
+  // withhold a token the host still admits: let the server judge. A token
+  // dated after the host's clock is the same case.
+  if (hostClockOffsetMs === null) return true;
+  return Date.now() + hostClockOffsetMs - issued * 1000 < PRESS_TOKEN_LIFETIME_MS;
+}
+
+function storedPressToken() {
+  try {
+    return window.localStorage.getItem(PRESS_TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function livePressToken() {
+  const token = storedPressToken();
+  if (!pressTokenLive(token) || refusedPressTokens.has(token)) return "";
+  try {
+    return window.localStorage.getItem(PRESS_REFUSED_PREFIX + token.slice(-64)) ? "" : token;
+  } catch {
+    return "";
+  }
+}
+
+/// Whether this browser holds a press token the server can still admit. Wait
+/// on `pressHeaders()` first to count a trade still in flight and to read the
+/// host's clock.
+export function pressEnrolled() {
+  return Boolean(livePressToken());
+}
+
+/// The header carrying this browser's press token, for a write. Waits for a
+/// trade in flight; empty when the browser is not enrolled or the token has
+/// expired.
+export async function pressHeaders() {
+  await pressEnrolment;
+  if (hostClockOffsetMs === null && storedPressToken()) await readHostClock();
+  const token = livePressToken();
+  return token ? { "x-orbit-press-token": token } : {};
+}
+
+/// Mark only the sent token as refused on a `press_token_required` response.
+/// Leave the shared current token in place so a new enrolment in another tab
+/// survives. A `press_verification_unavailable` response leaves enrolment intact.
+export function pressRefused(sent) {
+  const token = sent?.["x-orbit-press-token"];
+  if (!token) return;
+  refusedPressTokens.add(token);
+  try {
+    window.localStorage.setItem(PRESS_REFUSED_PREFIX + token.slice(-64), "1");
+  } catch {
+    /* Keep the refusal in this tab if storage cannot record it. */
+  }
+}
+
 const params = new URLSearchParams(window.location.search);
 
 // ORB-00030: the dashboard can serve multiple workspaces. `currentWorkspace`
@@ -1545,11 +1671,35 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
     error.code = "authorization_denied";
     return Promise.reject(error);
   }
-  return fetch(target, opts).then(async (res) => {
+  let press = {};
+  const sent = method === "GET"
+    ? fetch(target, opts)
+    : pressHeaders().then((sentPress) => {
+      press = sentPress;
+      return fetch(target, { ...opts, headers: { ...headers, ...press } });
+    });
+  return sent.then(async (res) => {
     // Some writes need only the status: once accepted, a broken response body
     // must not turn a committed mutation into an apparent failure.
     if (res.ok && ignoreSuccessBody) return {};
-    const text = await res.text();
+    let text;
+    try {
+      text = await res.text();
+    } catch (bodyError) {
+      // The status arrived but the body stream failed. A 2xx means the server
+      // already committed the mutation (a notice post commits before it
+      // constructs HTTP 200), so the write stands even though the reply is
+      // unreadable. Mark the rejection so a caller that can proceed
+      // conservatively (a host-wide fence) tells it apart from a failure
+      // before the status, which must still report and keep the draft.
+      if (!res.ok) throw bodyError;
+      const error = new Error(`${path}: HTTP ${res.status} (response body unreadable; the write was accepted)`);
+      error.status = res.status;
+      error.code = "success_body_unreadable";
+      error.accepted = true;
+      error.cause = bodyError;
+      throw error;
+    }
     let body = {};
     if (text) {
       try {
@@ -1565,6 +1715,7 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
       // caller guessing from prose.
       error.status = res.status;
       if (body.code) error.code = body.code;
+      if (res.status === 403 && body.code === "press_token_required") pressRefused(press);
       if (body.remedy) error.remedy = body.remedy;
       // A typed refusal can name the resource it conflicts with (a 409's
       // `run_id`); callers read those fields instead of parsing the prose.
@@ -2162,6 +2313,7 @@ async function dashboardJsonResponse(res, path) {
     const text = await res.text();
     let message = `${path}: HTTP ${res.status}`;
     let code = null;
+    let remedy = null;
     // Orbit's own 404s name what is missing. A route this host's Orbit does not
     // serve answers with no error text (an empty body, or `{"error":""}` from
     // json_client_error), so it is read as a host without the view.
@@ -2173,10 +2325,15 @@ async function dashboardJsonResponse(res, path) {
         routeMissing = false;
       }
       if (body && typeof body.code === "string") code = body.code;
+      // A read the server could not serve can name what to do next (wait out
+      // a server that ran out of open files); the panel note shows it in
+      // place of its default retry advice.
+      if (body && typeof body.remedy === "string" && body.remedy) remedy = body.remedy;
     } catch (_) {}
     const error = new Error(message);
     error.status = res.status;
     if (code) error.code = code;
+    if (remedy) error.remedy = remedy;
     if (routeMissing) error.routeMissing = true;
     throw error;
   }

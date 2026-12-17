@@ -7,17 +7,17 @@ use orbit_types::task::{
     ArtifactManifestFileV2, ArtifactWriter, Task, TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::workflow::{
-    AUTO_TASK_EVIDENCE_SCHEMA_VERSION, AutoTaskCompletionContract, AutoTaskEvidenceBinding,
-    AutoTaskEvidenceCandidate, AutoTaskEvidenceRef, AutoTaskStepRecord,
+    AUTO_TASK_EVIDENCE_SCHEMA_VERSION, AutoTaskAcceptedHistory, AutoTaskCompletionContract,
+    AutoTaskEvidenceBinding, AutoTaskEvidenceCandidate, AutoTaskEvidenceRef, AutoTaskStepRecord,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
-use super::super::step_observation::{StepContext, step_input_digest};
 use super::binding;
-use crate::OrbitRuntime;
+use crate::app::auto_task::step_observation::{StepContext, step_input_digest};
 use crate::app::automation::source::Source;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 
 /// What the owner's records say this completion is.
@@ -38,7 +38,7 @@ pub(super) type AdmittedEvidence = (
 );
 
 pub(super) fn trusted_identity(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     step: &StepContext,
     checked: &CheckedAutoTaskStep,
     record: &AutoTaskStepRecord,
@@ -62,12 +62,13 @@ pub(super) fn trusted_identity(
     // The creation receipt, not the agent-writable tag, ties the task to this
     // definition and source. Only the minting step owns that reservation key;
     // a compatible consumer binds the same task with its own independent key.
-    let invocation = super::super::job_step::creation_receipt(&history).ok_or_else(|| {
-        format!(
-            "task {} has no creation receipt for this execution",
-            task.id
-        )
-    })?;
+    let invocation =
+        crate::app::auto_task::job_step::creation_receipt(&history).ok_or_else(|| {
+            format!(
+                "task {} has no creation receipt for this execution",
+                task.id
+            )
+        })?;
     let expected_digest = step_input_digest(
         &checked.auto_task,
         Some(&frozen.digest),
@@ -88,6 +89,7 @@ pub(super) fn trusted_identity(
         .ok_or_else(|| format!("task {} has no recorded completion", task.id))?;
     let (run_id, execution_machine) = trusted_run(runtime, task)?;
     let workspace_id = runtime
+        .base()
         .workspace_id()
         .map_err(|error| format!("the workspace identity is unreadable: {error}"))?;
     Ok(TrustedIdentity {
@@ -117,7 +119,7 @@ pub(super) fn trusted_completion_time(history: &[TaskHistoryEntry]) -> Option<Da
 /// The run that executed the task. The stored id alone proves nothing, as a
 /// task update can set it, so a local run must carry this task in its own
 /// input. Another host's run has no record here; its claim names the machine.
-fn trusted_run(runtime: &OrbitRuntime, task: &Task) -> Result<(String, Option<String>), String> {
+fn trusted_run(runtime: &Stored, task: &Task) -> Result<(String, Option<String>), String> {
     let run_id = task
         .job_run_id
         .clone()
@@ -158,7 +160,7 @@ fn artifact_writer_name(writer: ArtifactWriter) -> &'static str {
 /// (an operator surface or Orbit itself), that class and the digest it covers:
 /// an agent-attached artifact has no entry, whatever its content claims.
 pub(super) fn admitted_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     contract: &AutoTaskCompletionContract,
     trusted: &TrustedIdentity,
 ) -> Result<AdmittedEvidence, String> {
@@ -271,7 +273,7 @@ fn task_fact(task: &Task) -> Value {
 /// carrying a declared tag, listed by the owner so evidence cannot omit one,
 /// and those the evidence cites, read back so it cannot misstate one.
 pub(super) fn trusted_task_facts(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     contract: &AutoTaskCompletionContract,
     candidate: &AutoTaskEvidenceCandidate,
     task: &Task,
@@ -315,20 +317,18 @@ pub(super) fn trusted_task_facts(
     }))
 }
 
-/// Independently verified pinned release survey for a `release-prep`
-/// adapter: the latest reachable tag and no-merge range come from Git at the
-/// pinned revision, and the breaking classification from owner task records
-/// (a surveyed commit whose subject names a task the owner records with the
-/// `breaking-change` tag). Candidate evidence is never consulted, so a
-/// handoff and a canonical task that merely agree with each other cannot
-/// invent a tag, a range or a version. A Git failure holds the step.
-pub(super) fn trusted_release_survey(
-    runtime: &OrbitRuntime,
-    pinned: &str,
-) -> Result<Value, String> {
+/// Independently verified pinned release survey for `release-prep` and
+/// `security-review` adapters: the latest reachable tag, its peeled commit
+/// SHA, and the no-merge range come from Git at the pinned revision, and the
+/// breaking classification from owner task records (a surveyed commit whose
+/// subject names a task the owner records with the `breaking-change` tag).
+/// Candidate evidence is never consulted, so a handoff and a canonical task
+/// that merely agree with each other cannot invent a tag, a range or a
+/// version. A Git failure holds the step.
+pub(super) fn trusted_release_survey(runtime: &Stored, pinned: &str) -> Result<Value, String> {
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().environment().delivery_environment(),
     );
     let survey = source
         .release_survey(pinned)
@@ -348,10 +348,58 @@ pub(super) fn trusted_release_survey(
     });
     Ok(json!({
         "latest_tag": survey.latest_tag,
+        "latest_tag_revision": survey.latest_tag_revision,
         "head": pinned,
         "commits": survey.commits.iter().map(|commit| &commit.sha).collect::<Vec<_>>(),
         "breaking": breaking,
     }))
+}
+
+/// Independently verified prior security-review baseline for a
+/// `security-review` adapter: reads the owner's accepted-result history for
+/// the definition and checks Git ancestry and commits through `pinned`.
+/// Unreadable history fails closed; missing history returns `None`; an
+/// unrelated (diverged or rebased) baseline reports `related: false` so the
+/// adapter requires a full review.
+pub(super) fn trusted_security_baseline(
+    runtime: &Stored,
+    definition: &str,
+    pinned: &str,
+) -> Result<Option<Value>, String> {
+    let receipt = match super::history::accepted_history(runtime.base(), definition) {
+        AutoTaskAcceptedHistory::Latest(receipt) => receipt,
+        AutoTaskAcceptedHistory::Missing => return Ok(None),
+        AutoTaskAcceptedHistory::Unreadable(error) => {
+            return Err(format!(
+                "the accepted security baseline is unreadable: {error}"
+            ));
+        }
+    };
+    let source = Source::new(
+        &runtime.base().paths().repo_root,
+        runtime.base().environment().delivery_environment(),
+    );
+    let related = source
+        .is_ancestor(&receipt.revision, pinned)
+        .map_err(|error| format!("the prior security baseline ancestry is unavailable: {error}"))?;
+    let commits = if related {
+        source
+            .no_merge_commits_between(&receipt.revision, pinned)
+            .map_err(|error| {
+                format!(
+                    "the commit range since the prior security baseline is unavailable: {error}"
+                )
+            })?
+    } else {
+        Vec::new()
+    };
+    Ok(Some(json!({
+        "kind": "accepted_review",
+        "revision": receipt.revision,
+        "task_id": receipt.task_id,
+        "related": related,
+        "commits": commits,
+    })))
 }
 
 /// Task IDs a commit subject names, in `[ORB-123]` bracket form.

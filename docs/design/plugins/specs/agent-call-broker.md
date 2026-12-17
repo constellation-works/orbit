@@ -7,11 +7,11 @@ status: Draft
 feature: plugins
 doc_role: spec
 tags: [plugins, security, sandbox, secrets, ipc]
-paths: ["crates/orbit-core/src/adapter/engine_host/actions/sandbox/**", "crates/orbit-exec/src/linux_sandbox/**", "crates/orbit-exec/src/macos_sandbox/**", "crates/orbit-runtime/src/plugin/**", "crates/orbit-engine/src/activity_job/cli_runner/plugin_broker.rs", "crates/orbit-tools/src/plugin/backend/**"]
+paths: ["crates/orbit-core/src/adapter/engine_host/actions/sandbox/**", "crates/orbit-exec/src/linux_sandbox/**", "crates/orbit-exec/src/macos_sandbox/**", "crates/orbit-runtime/src/host/plugin/**", "crates/orbit-engine/src/activity_job/cli_runner/plugin_broker.rs", "crates/orbit-tools/src/plugin/backend/**"]
 related_features: [policy-sandbox, plugins]
 related_artifacts: [ORB-13038, ORB-13008, ORB-13009, ORB-14017, ORB-14194, F2026-09-230]
 created_date: 2026-09-26
-updated_date: 2026-11-23
+updated_date: 2026-12-12
 last_validated: 2026-11-15
 ---
 
@@ -79,8 +79,9 @@ worker showed that this breaks every plugin call an agent makes [F2026-09-230]. 
 agent starts inherits the agent's restrictions, and neither platform lets a descendant widen
 them again:
 
-- **Linux.** The agent runs in a Bubblewrap mount namespace (`--unshare-all --share-net
-  --ro-bind / /`, `crates/orbit-exec/src/linux_sandbox/argv.rs`). A deny for a directory has to
+- **Linux.** Bubblewrap keeps a private root and mounts the host's top-level entries
+  read-only beneath it (`crates/orbit-exec/src/linux_sandbox/root.rs`). The agent shares
+  the host network via `--share-net`. A deny for a directory has to
   be a mount over it, and every descendant sees the same mount table. A nested `orbit` spawns
   the plugin backend under its own Landlock ruleset (`spawn_under_linux_landlock_boundary`), but
   Landlock can only take access away. It cannot unmask a path hidden by the surrounding mount.
@@ -150,10 +151,25 @@ plugin's secrets or spawns its backend. Built-in tools run in the nested `orbit`
 operation has a host route described below.
 
 **Host-credentialed reads.** One exception among built-ins is a closed list of read-only
-GitHub tools: `github.auth.status`, `github.pr.list`, `github.run.list`, `github.run.view` and
-`github.run.logs`. Each runs `gh`, which needs the host account's `~/.config/gh`, and every
-agent sandbox masks that directory (policy-sandbox [2_design.md](../../policy-sandbox/2_design.md)
-§7.1). With `ORBIT_PLUGIN_BROKER` set, the nested `orbit` forwards these five like a plugin
+GitHub tools: `github.auth.status`, `github.pr.delivery`, `github.pr.list`, `github.pr.state`,
+`github.ref.checks`, `github.run.list`, `github.run.view`, `github.run.logs` and
+`github.tag.list`. Each runs `gh`,
+which needs the host account's `~/.config/gh`, and every agent sandbox masks that directory
+(policy-sandbox [2_design.md](../../policy-sandbox/2_design.md) §7.1). A resident cycle reads
+tags, a pull request's draft flag and a branch's required checks this way [ORB-34696]. A
+sandboxed caller's `orbit.attention` reads each review delivery's evidence through
+`github.pr.delivery` under the caller's own session, so the stall it reports comes from the
+host's credentials; a refused or failed read degrades `review_delivery_stalled` to
+`source_unavailable`. A caller without a broker reads through its own forge, and resident due
+checks read only the cached observation [ORB-35584]. Brokered review reads carry the shared
+source deadline through the socket and both provider requests. They identify the selected
+workspace's public GitHub repository, pin the host to github.com and verify the returned
+repository before caching; an unrecognized origin or mismatched response degrades the source.
+The optional `deadline_ms`
+input is a Unix-millisecond deadline that bounds connection establishment and the whole socket
+exchange. A full listener queue or a response still arriving at the deadline is refused as a
+degraded source, however steadily the response progresses. With
+`ORBIT_PLUGIN_BROKER` set, the nested `orbit` forwards these like a plugin
 tool, and the broker runs them on the host with its own `gh` credentials, in the run's
 worktree. Their output is the tool's own bounded, redacted projection; no token, config or
 credential enters the sandbox. Forwarding a `GH_TOKEN` into the sandbox was rejected: the
@@ -385,7 +401,7 @@ behind `orbit-core`, not `orbit-engine`, so the listener reaches dispatch throug
 existing host seam (`RuntimeHost`) and not through a new crate dependency.
 
 **Which calls it serves.** Every call a sandboxed nested `orbit` makes to a tool whose
-registration is a plugin backend, plus the five host-credentialed reads, the claimed
+registration is a plugin backend, plus the host-credentialed reads above, the claimed
 worker's owner calls above and the guarded
 resident actions (`orbit.workflow` action `ship`, `orbit.decision` action `raise`, `orbit.workflow` actions `land` and `refresh`, `orbit.task.recover` actions `repilot`, `requeue` and `resume_delivery`, and
 the move to `done` via `orbit.task.update`) below. That covers `orbit tool run <ns>.<verb>`, its
@@ -431,8 +447,8 @@ processes too, so a bearer token would authenticate nothing.
   recycled PID cannot be substituted). It accepts the connection only if the UID is its own and
   `/proc/<pid>/ns/pid` is the run's recorded namespace, with the leader's start time and boot
   ID matching as `namespace_key` already checks. A process in another run's sandbox is in a
-  different PID namespace and cannot join this one. Being able to see the socket path, which
-  the read-only bind of `/` allows, is therefore not enough to use it.
+  different PID namespace and cannot join this one. A socket path visible through a read-only host
+  mount still requires a peer in the recorded namespace.
 - **macOS.** There are no PID namespaces. The broker reads the peer's audit token
   (`LOCAL_PEERTOKEN`, falling back to `LOCAL_PEERPID`) and walks its parent chain with
   `proc_pidinfo(PROC_PIDTBSDINFO)`, checking each PID's start time, until it reaches the
@@ -445,7 +461,7 @@ processes too, so a bearer token would authenticate nothing.
 A refused connection is closed with no reply, and the refusal is logged with the peer PID and
 the reason. Nothing reveals whether the socket belongs to a live run.
 
-**As implemented** (`crates/orbit-runtime/src/plugin/broker/`, started from
+**As implemented** (`crates/orbit-runtime/src/host/plugin/broker/`, started from
 `crates/orbit-engine/src/activity_job/cli_runner/plugin_broker.rs`):
 
 - `run_cli_backend` asks the host for a broker through `RuntimeHost::start_plugin_broker`
@@ -522,7 +538,7 @@ deadline plus a fixed grace. If the client disconnects, the broker kills the bac
 group. A rotation the backend already reported is still applied, because it happened on the
 service side regardless.
 
-**As implemented** (`crates/orbit-runtime/src/plugin/broker/` for the server,
+**As implemented** (`crates/orbit-runtime/src/host/plugin/broker/` for the server,
 `crates/orbit-core/src/adapter/command/dispatch/brokered.rs` for execution):
 
 - The step runner hands `RuntimeHost::start_plugin_broker` a `PluginBrokerRun` built from its
@@ -537,12 +553,12 @@ service side regardless.
 - The request is refused with `plugin_broker_refused` when its `cwd` does not resolve inside
   the run's worktree, it names a workspace other than the run's (the run's own workspace is accepted under any of its spellings: logical id, registered name or task-partition id; a run with no recorded workspace accepts none), it asks for a dry run (the
   nested `orbit` answers those itself), or it names a tool outside the plugin tools, the
-  five read-only `github.*` tools, `CLAIMED_OWNER_TOOLS` and a resident cycle's guarded ship, decision raise, landing, refresh, re-pilot, requeue, delivery recovery, job invocation, run cancellation, configuration write, auto-task definition add/update and move to `done`
+  read-only `github.*` tools, `CLAIMED_OWNER_TOOLS` and a resident cycle's guarded ship, decision raise, landing, refresh, re-pilot, requeue, delivery recovery, job invocation, run cancellation, configuration write, auto-task definition add/update and move to `done`
   (§3). Claimed-owner calls also pass
   the claim-specific scope checks described above.
 - `orbit.task.resume_delivery`, `orbit.pipeline.invoke`, `orbit.pipeline.cancel`, `orbit.config.set`, `orbit.auto_task.add` and `orbit.auto_task.update` use the
   call's input `workspace` as their target, resolved by `resident_write_workspace`
-  (`crates/orbit-core/src/app/resident/guard.rs`). A call that names no workspace stays in
+  (`crates/orbit-core/src/app/resident/guard/scope.rs`). A call that names no workspace stays in
   the run's own workspace. The broker still verifies that `cwd` lies inside the run's worktree.
   Recovery requires `recover`, invocation and cancellation require `jobs`, a configuration write requires `config`, and auto-task definition add/update requires `auto_task`. Both auto-task operations default to `leader_approval`. Approval only records the authorization: the resident must then repeat the same call with the same input while that approval is valid (six hours, or less if the requesting shift ends), and that repeat writes the definition. Neither operation mints a task. These tools reach this routing step only when the cycle activity's tool policy admits them. A named workspace
   must resolve to one local owner workspace the grant covers on this host. One it
@@ -774,8 +790,8 @@ anything:
 - With `ORBIT_PLUGIN_BROKER` set, plugin tool calls go to the broker.
 - Without it (the agent unset it, or a wrapper removed it), plugin tool calls are refused with
   `plugin_broker_unavailable`. The nested `orbit` never falls back to in-process execution:
-  the mask hides the backend's state, and the secret store reads as empty. The five
-  `github.*` reads are refused the same way, as `capability_denied` naming the masked
+  the mask hides the backend's state, and the secret store reads as empty. The
+  `github.*` reads (§3) are refused the same way, as `capability_denied` naming the masked
   `~/.config/gh` and the missing broker, instead of running `gh` into its login prompt. A
   claimed worker's owner call with a remote owner fails as `owner_route_unavailable` naming
   the missing broker, and any other owner coordination call is refused as
@@ -899,5 +915,8 @@ with `orbit.agent.invoke` in [ORB-20383]. It is no longer a broker consumer.
   agent's read exclusions (§6.2).
 - [ORB-20566] — moved managed explorer submissions outside the caller's sandbox.
 - [ORB-20383] — removed `orbit.agent.invoke` and the explorer route.
+- [ORB-25284] — carried the assigned action key on a failed or refused ledgered resident write.
+- [ORB-34696] — gave a resident cycle brokered reads of tags, draft flags and required checks.
+- [ORB-35584] — brokered live review-attention reads and kept resident due checks on the cached observation.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

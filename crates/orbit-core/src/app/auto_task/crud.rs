@@ -33,15 +33,16 @@ use orbit_types::workflow::{
     AUTO_TASK_SCHEMA_VERSION, AutoTaskDefinition, AutoTaskSchedule, AutoTaskTemplate, DedupePolicy,
     is_valid_auto_task_name,
 };
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use super::loader::{AutoTaskCollection, auto_tasks_dir, collect_auto_tasks, definition_path};
 use super::schedule::validate_schedule;
 use super::schedule_edit::{admit_schedule, stage_schedule};
 use super::scheduler::mint_task;
 use super::state::cursor_state_path;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// Parameters for creating a definition.
 #[derive(Debug, Clone)]
@@ -155,7 +156,7 @@ impl From<AutoTaskTemplate> for AutoTaskTemplatePatch {
 /// lock serializes the existence check, stale settings removal and write
 /// with the other definition writers. Settings failures publish no file.
 pub fn auto_task_add(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: AutoTaskAddParams,
 ) -> Result<AutoTaskDefinition, OrbitError> {
     auto_task_add_with_operator_grant(rt, params, Vec::new())
@@ -166,7 +167,7 @@ pub fn auto_task_add(
 /// grant only under operator authority; nothing else may call this with
 /// one.
 pub fn auto_task_add_with_operator_grant(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: AutoTaskAddParams,
     granted_tools: Vec<String>,
 ) -> Result<AutoTaskDefinition, OrbitError> {
@@ -174,18 +175,18 @@ pub fn auto_task_add_with_operator_grant(
 }
 
 pub(crate) fn write_new_auto_task(
-    rt: &OrbitRuntime,
+    rt: &Run,
     mut params: AutoTaskAddParams,
     granted_tools: Vec<String>,
     enabled: Option<bool>,
 ) -> Result<AutoTaskDefinition, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
-    let state_path = cursor_state_path(&rt.paths().state_dir);
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let state_path = cursor_state_path(&rt.base().paths().state_dir);
     with_exclusive_file_lock(&state_path, "auto-task cursor", || {
         admit_schedule(&params.schedule)?;
         params.template.required_tools = normalize_required_tools(params.template.required_tools);
         let now = chrono::Utc::now().to_rfc3339();
-        let actor = write_actor(rt)?;
+        let actor = write_actor(rt.base())?;
         let definition = AutoTaskDefinition {
             schema_version: AUTO_TASK_SCHEMA_VERSION,
             name: params.name,
@@ -213,11 +214,15 @@ pub(crate) fn write_new_auto_task(
             updated_at: now,
         };
         validate_auto_task(rt, &definition)?;
-        task::refuse_run_bound_tool_names(rt, GRANTED_TOOLS_FIELD, &definition.granted_tools)?;
+        task::refuse_run_bound_tool_names(
+            rt.host(),
+            GRANTED_TOOLS_FIELD,
+            &definition.granted_tools,
+        )?;
         task::validate_granted_tools(rt, &definition.granted_tools)?;
 
-        let collection = validated_auto_tasks(rt, &definition.name)?;
-        let path = definition_path(&rt.paths().local_dir, &definition.name);
+        let collection = validated_auto_tasks(rt.base(), &definition.name)?;
+        let path = definition_path(&rt.base().paths().local_dir, &definition.name);
         if path.exists()
             || collection
                 .definitions
@@ -230,8 +235,8 @@ pub(crate) fn write_new_auto_task(
             )));
         }
         refuse_condition_enable_storm(rt, None, &definition)?;
-        super::setting::drop_auto_task_settings(rt, &definition.name)?;
-        write_auto_task(rt, &definition)?;
+        super::setting::drop_auto_task_settings(rt.base(), &definition.name)?;
+        write_auto_task(rt.base(), &definition)?;
         Ok(definition)
     })
 }
@@ -243,7 +248,7 @@ pub(crate) fn write_new_auto_task(
 /// work. Anything skipped is still reported: it is logged here and stands
 /// as a `faulty` row on the `orbit doctor` artifacts surface, so a
 /// definition that silently stopped firing is discoverable [ORB-10800].
-pub fn auto_task_list(rt: &OrbitRuntime) -> Result<Vec<AutoTaskDefinition>, OrbitError> {
+pub fn auto_task_list(rt: &Base) -> Result<Vec<AutoTaskDefinition>, OrbitError> {
     let collection = super::read::collect_readable_auto_tasks(rt);
     require_loaded(&collection)?;
     Ok(collection
@@ -261,10 +266,7 @@ pub fn auto_task_list(rt: &OrbitRuntime) -> Result<Vec<AutoTaskDefinition>, Orbi
 /// not a single definition stem are rejected before the filesystem is
 /// consulted. A symlinked `auto_tasks` directory or a non-regular
 /// definition entry is refused before its bytes are read.
-pub fn auto_task_show(
-    rt: &OrbitRuntime,
-    name: &str,
-) -> Result<Option<AutoTaskDefinition>, OrbitError> {
+pub fn auto_task_show(rt: &Base, name: &str) -> Result<Option<AutoTaskDefinition>, OrbitError> {
     let Some((root, path)) = super::read::auto_task_read_source(rt, name)? else {
         return Ok(None);
     };
@@ -272,7 +274,7 @@ pub fn auto_task_show(
 }
 
 pub(super) fn auto_task_show_at(
-    rt: &OrbitRuntime,
+    rt: &Base,
     root: &Path,
     name: &str,
 ) -> Result<Option<AutoTaskDefinition>, OrbitError> {
@@ -283,7 +285,7 @@ pub(super) fn auto_task_show_at(
 }
 
 fn auto_task_show_path(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     root: &Path,
     path: &Path,
     name: &str,
@@ -321,13 +323,13 @@ fn auto_task_show_path(
 
 /// Apply a present-field patch to a definition.
 pub fn auto_task_update(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     params: AutoTaskUpdateParams,
 ) -> Result<AutoTaskDefinition, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     if let Some(request) = &params.waive_batch {
-        let definition = require_validated_auto_task(rt, name)?;
+        let definition = require_validated_auto_task(rt.base(), name)?;
         if params.description.is_some()
             || params.schedule.is_some()
             || params.dedupe.is_some()
@@ -340,10 +342,10 @@ pub fn auto_task_update(
                 "waive_batch cannot be combined with a definition edit".into(),
             ));
         }
-        let consumer = crate::app::automation::consumer_key(rt, "auto-task", name)?;
-        let actor = write_actor(rt)?;
+        let consumer = crate::app::automation::consumer_key(rt.stored(), "auto-task", name)?;
+        let actor = write_actor(rt.base())?;
         orbit_automation::delivery::waive(
-            &rt.sqlite_store()?,
+            &rt.stored().sqlite_store()?,
             &consumer,
             request,
             &actor,
@@ -366,13 +368,14 @@ pub fn auto_task_update(
                 "adopt_bundled_contract cannot be combined with a definition edit".into(),
             ));
         }
-        let bundled = super::setting::bundled_run_failure_definition(rt.workspace_base_branch())
-            .ok_or_else(|| {
-                OrbitError::InvalidInput(format!(
-                    "auto-task '{name}' has no bundled contract to adopt"
-                ))
-            })?;
-        let current = require_validated_auto_task(rt, name)?;
+        let bundled =
+            super::setting::bundled_run_failure_definition(rt.base().workspace_base_branch())
+                .ok_or_else(|| {
+                    OrbitError::InvalidInput(format!(
+                        "auto-task '{name}' has no bundled contract to adopt"
+                    ))
+                })?;
+        let current = require_validated_auto_task(rt.base(), name)?;
         if current.name != super::setting::RUN_FAILURE_PATTERNS_NAME {
             return Err(OrbitError::InvalidInput(format!(
                 "auto-task '{name}' has no bundled contract to adopt"
@@ -402,7 +405,7 @@ pub fn auto_task_update(
     // that later became unavailable must not block the kill-switch. Mint
     // checks the stored grant again.
     if let Some(granted_tools) = &params.granted_tools {
-        task::refuse_run_bound_tool_names(rt, GRANTED_TOOLS_FIELD, granted_tools)?;
+        task::refuse_run_bound_tool_names(rt.host(), GRANTED_TOOLS_FIELD, granted_tools)?;
         task::validate_granted_tools(rt, granted_tools)?;
     }
 
@@ -435,7 +438,7 @@ pub fn auto_task_update(
 /// tool problem is reported as a warning: the waiver stands and the command
 /// must not fail on it.
 pub fn auto_task_update_tool_warnings(
-    rt: &OrbitRuntime,
+    rt: &Run,
     definition: &AutoTaskDefinition,
     waived: bool,
 ) -> Result<Vec<String>, OrbitError> {
@@ -445,7 +448,7 @@ pub fn auto_task_update_tool_warnings(
         Err(error) if waived => vec![error.to_string()],
         Err(error) => return Err(error),
     };
-    if let Some(stale) = super::setting::stale_auto_task_contract(rt, definition) {
+    if let Some(stale) = super::setting::stale_auto_task_contract(rt.base(), definition) {
         warnings.push(format!(
             "stale contract: '{}' omits {} (missing: {}); {}",
             definition.name,
@@ -480,21 +483,21 @@ pub fn auto_task_update_tool_warnings(
 /// Escaped lookups fail the same way, before a task is created: mint loads
 /// the definition only through the confined checkout-local lookup. Shared
 /// definitions exposed by read fallback do not become mint authority.
-pub fn auto_task_mint(rt: &OrbitRuntime, name: &str) -> Result<Task, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+pub fn auto_task_mint(rt: &Run, name: &str) -> Result<Task, OrbitError> {
+    rt.stored().ensure_coordination_task_write_permitted()?;
     // A definition that still names pre-family tools is rewritten before
     // it mints [ORB-23552].
-    rt.heal_local_auto_task_tool_names_best_effort();
+    crate::migrate::tool_name::heal_local_auto_task_tool_names_best_effort(rt.base());
     // Fail closed before admission. This copy is not mint authority: a
     // concurrent delete can remove the file before the lock is held.
-    let preloaded = require_local_auto_task(rt, name)?;
+    let preloaded = require_local_auto_task(rt.base(), name)?;
     task::validate_required_tools(rt, &preloaded.template.required_tools)?;
     // Same cursor sidecar lock as the scheduler and `auto_task_delete`.
     // Do not load or save the cursor: bytes stay unchanged, and a
     // malformed cursor must not block an explicit mint.
-    let state_path = cursor_state_path(&rt.paths().state_dir);
+    let state_path = cursor_state_path(&rt.base().paths().state_dir);
     with_exclusive_file_lock(&state_path, "auto-task cursor", || {
-        let definition = require_local_auto_task(rt, name)?;
+        let definition = require_local_auto_task(rt.base(), name)?;
         task::validate_required_tools(rt, &definition.template.required_tools)?;
         let task = mint_task(rt, &definition)?;
         Ok(task)
@@ -560,7 +563,7 @@ pub(super) fn confined_definition_path(
 }
 
 pub(crate) fn require_local_auto_task(
-    rt: &OrbitRuntime,
+    rt: &Base,
     name: &str,
 ) -> Result<AutoTaskDefinition, OrbitError> {
     auto_task_show_at(rt, &rt.paths().local_dir, name)?
@@ -568,7 +571,7 @@ pub(crate) fn require_local_auto_task(
 }
 
 pub(super) fn require_validated_auto_task(
-    rt: &OrbitRuntime,
+    rt: &Base,
     name: &str,
 ) -> Result<AutoTaskDefinition, OrbitError> {
     find_validated_auto_task(rt, name)?
@@ -579,7 +582,7 @@ pub(super) fn require_validated_auto_task(
 /// that name exists. A definition stored at a non-canonical path is an
 /// error, as in [`require_validated_auto_task`].
 pub(super) fn find_validated_auto_task(
-    rt: &OrbitRuntime,
+    rt: &Base,
     name: &str,
 ) -> Result<Option<AutoTaskDefinition>, OrbitError> {
     let Some(loaded) = validated_auto_tasks(rt, name)?
@@ -605,7 +608,7 @@ pub(super) fn find_validated_auto_task(
 /// symlinked home). The definition's directory is resolved the same way and
 /// its file name is appended unresolved, so a differently named file, or a
 /// definition file that is itself a link, still does not match.
-fn is_canonical_definition_path(rt: &OrbitRuntime, loaded: &Path, name: &str) -> bool {
+fn is_canonical_definition_path(rt: &Base, loaded: &Path, name: &str) -> bool {
     let expected = definition_path(&rt.paths().local_dir, name);
     let (Some(parent), Some(file_name)) = (expected.parent(), expected.file_name()) else {
         return false;
@@ -615,7 +618,7 @@ fn is_canonical_definition_path(rt: &OrbitRuntime, loaded: &Path, name: &str) ->
 }
 
 pub(super) fn validated_auto_tasks(
-    rt: &OrbitRuntime,
+    rt: &Base,
     name: &str,
 ) -> Result<AutoTaskCollection, OrbitError> {
     let collection = collect_auto_tasks(&rt.paths().local_dir);
@@ -646,32 +649,32 @@ pub(super) fn validated_auto_tasks(
 /// change. Like manual mint, this never loads or saves the cursor, so a
 /// malformed cursor cannot block the kill-switch.
 pub(super) fn try_edit_auto_task(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     edit: impl FnOnce(&mut AutoTaskDefinition) -> Result<(), OrbitError>,
 ) -> Result<AutoTaskDefinition, OrbitError> {
-    let state_path = cursor_state_path(&rt.paths().state_dir);
+    let state_path = cursor_state_path(&rt.base().paths().state_dir);
     with_exclusive_file_lock(&state_path, "auto-task cursor", || {
-        let mut definition = require_validated_auto_task(rt, name)?;
+        let mut definition = require_validated_auto_task(rt.base(), name)?;
         let before = definition.clone();
         edit(&mut definition)?;
-        definition.updated_by = Some(write_actor(rt)?);
+        definition.updated_by = Some(write_actor(rt.base())?);
         definition.updated_at = chrono::Utc::now().to_rfc3339();
         validate_auto_task(rt, &definition)?;
         refuse_condition_enable_storm(rt, Some(&before), &definition)?;
-        super::setting::persist_auto_task_edit(rt, &definition)?;
+        super::setting::persist_auto_task_edit(rt.base(), &definition)?;
         if before.enabled
             && !definition.enabled
             && matches!(definition.schedule, AutoTaskSchedule::Condition { .. })
         {
             crate::app::automation::condition::record_condition_disabled(
-                rt,
+                rt.stored(),
                 orbit_automation::condition::ConditionCarrier::AutoTask,
                 name,
             );
         }
         // Settings re-apply over the body on load; return what loads.
-        require_validated_auto_task(rt, name)
+        require_validated_auto_task(rt.base(), name)
     })
 }
 
@@ -679,7 +682,7 @@ pub(super) fn try_edit_auto_task(
 /// enabling under `fire_existing` runs the enable dry run first, and more
 /// current matches than `max_matches` refuses the write (§8, §9).
 fn refuse_condition_enable_storm(
-    rt: &OrbitRuntime,
+    rt: &Run,
     before: Option<&AutoTaskDefinition>,
     after: &AutoTaskDefinition,
 ) -> Result<(), OrbitError> {
@@ -708,10 +711,7 @@ fn refuse_condition_enable_storm(
     }
 }
 
-fn validate_auto_task(
-    rt: &OrbitRuntime,
-    definition: &AutoTaskDefinition,
-) -> Result<(), OrbitError> {
+fn validate_auto_task(rt: &Run, definition: &AutoTaskDefinition) -> Result<(), OrbitError> {
     definition.validate()?;
     task::validate_required_tools(rt, &definition.template.required_tools)?;
     // Load-time cron validation happens in the scheduler, but validating
@@ -722,14 +722,17 @@ fn validate_auto_task(
         .map_err(OrbitError::InvalidInput)?;
     // A definition still naming the retired `system` crew stays editable;
     // its mints route through the complexity pools [ORB-15663].
-    if let Some(crew) = rt.crew_unless_retired(definition.template.crew.as_deref()) {
-        rt.validate_crew_name(Some(crew))?;
+    if let Some(crew) = rt
+        .host()
+        .crew_unless_retired(definition.template.crew.as_deref())
+    {
+        rt.host().validate_crew_name(Some(crew))?;
     }
     Ok(())
 }
 
 pub(super) fn write_auto_task(
-    rt: &OrbitRuntime,
+    rt: &Base,
     definition: &AutoTaskDefinition,
 ) -> Result<(), OrbitError> {
     // The runtime has already selected the definition root. A managed
@@ -747,25 +750,14 @@ pub(super) fn write_auto_task(
     })
 }
 
-fn write_actor(runtime: &OrbitRuntime) -> Result<String, OrbitError> {
+fn write_actor(runtime: &Base) -> Result<String, OrbitError> {
     runtime.actor().resolve_write_label(None, None)
 }
 
 /// A lookup may name only one definition stem. Absolute paths, `..`, and
 /// extra components are rejected before they can be joined onto `auto_tasks`.
 fn in_scope_lookup_name(name: &str) -> bool {
-    if !is_valid_auto_task_name(name) {
-        return false;
-    }
-    let path = Path::new(name);
-    if path.is_absolute() {
-        return false;
-    }
-    let mut components = path.components();
-    match (components.next(), components.next()) {
-        (Some(Component::Normal(stem)), None) => stem.to_str() == Some(name),
-        _ => false,
-    }
+    is_valid_auto_task_name(name) && orbit_common::fs::path::is_single_path_component(name)
 }
 
 /// The fail-closed rule for one discovery pass: an error only when nothing

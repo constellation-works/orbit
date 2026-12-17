@@ -45,6 +45,7 @@ fn read_record_at(path: &Path) -> Result<StoredFrictionRecord, OrbitError> {
     })?;
     Ok(StoredFrictionRecord {
         record: FrictionRecord {
+            actor: None,
             id: frontmatter.id,
             title: frontmatter.title,
             model: frontmatter.model,

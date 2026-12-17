@@ -16,6 +16,7 @@ use orbit_types::workflow::{
 
 use super::observation::authenticated_checkpoint;
 use super::*;
+use crate::runtime::Host;
 
 /// Same bound the generic resume planner applies to `retry_source_run_id`.
 const MAX_OWNER_HOPS: usize = 64;
@@ -42,14 +43,14 @@ impl ResumedRecovery {
 /// once the shape applies, any disagreement refuses rather than falling
 /// back to another provenance path.
 pub(super) fn resumed_recovery(
-    rt: &OrbitRuntime,
+    rt: &Host,
     source: &JobRun,
     task_id: &str,
 ) -> Result<Option<ResumedRecovery>, OrbitError> {
     if source.state != JobRunState::Failed {
         return Ok(None);
     }
-    let Some(state) = crate::app::run::read_run_state(rt, &source.run_id)? else {
+    let Some(state) = crate::app::run::read_run_state(rt.stored(), &source.run_id)? else {
         return Ok(None);
     };
     let Some(owner_id) = state
@@ -96,7 +97,7 @@ pub(super) fn resumed_recovery(
             .retry_source_run_id
             .clone()
             .ok_or_else(|| refuse("source does not resume its checkpoint owner"))?;
-        let parent = crate::app::run::get_job_run_backend(rt, &parent_id)?
+        let parent = crate::app::run::get_job_run_backend(rt.stored(), &parent_id)?
             .ok_or_else(|| refuse("resume lineage run is missing"))?;
         if parent.job_id != source.job_id || chain.contains(&parent.run_id) {
             return Err(refuse("resume lineage crosses jobs or repeats a run"));
@@ -123,7 +124,7 @@ pub(super) fn resumed_recovery(
             "final-recovery receipt was not recorded on this resume lineage",
         ));
     }
-    let owner_state = crate::app::run::read_run_state(rt, &owner.run_id)?
+    let owner_state = crate::app::run::read_run_state(rt.stored(), &owner.run_id)?
         .ok_or_else(|| refuse("checkpoint owner state is missing"))?;
     if owner_state.run_id != owner.run_id || owner_state.job_id != owner.job_id {
         return Err(refuse("checkpoint owner state identity disagrees"));
@@ -139,7 +140,7 @@ pub(super) fn resumed_recovery(
 
 /// The bound owner, when there is one, is still exactly what inspection saw.
 pub(super) fn source_owner_unchanged(
-    rt: &OrbitRuntime,
+    rt: &Host,
     source: &JobRun,
     binding: &SourceRepairBinding,
 ) -> Result<bool, OrbitError> {

@@ -10,9 +10,6 @@ use orbit_types::workflow::automation::members::PreparationPolicy;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::apply::admission::{
-    Admission, AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,
-};
 use super::atomic::{
     applied_material, apply_atomic_with_retries, resulting_fingerprint, with_task_locks,
 };
@@ -24,24 +21,33 @@ use super::history::{
 #[cfg(test)]
 use super::lock_hook;
 use super::reports::{source_superseded, superseded_task, superseded_with_current};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::pilot::apply::admission::{
+    Admission, AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,
+};
+use crate::app::task::pilot::feasibility::{FEASIBILITY_RULES, sandboxed_git_metadata_warning};
+use crate::app::task::pilot::recheck;
 use crate::app::task::{TaskAutomationPort, TaskCrewPoolPort, finding_fingerprint};
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Lock rounds before an assessment whose dependency graph keeps growing
 /// between discovery and its locks is refused as stale.
 const GRAPH_LOCK_ATTEMPTS: usize = 4;
+
 const DEPENDENCY_GRAPH_CHANGED: &str = "dependency_graph_changed";
+
 const DEPENDENCY_GRAPH_CHANGED_DETAIL: &str =
     "the dependency graph kept changing while task-pilot locked it";
 
 /// Stale reason when the task's durable context creation grant is no longer
 /// the one preparation recorded.
 pub(super) const CONTEXT_CREATION_CHANGED: &str = "context_creation_changed";
+
 pub(super) const CONTEXT_CREATION_CHANGED_DETAIL: &str =
     "task context creation authorization changed after preparation";
 
-pub(in super::super) enum ApplyTaskOutcome {
+pub(in crate::app::task::pilot) enum ApplyTaskOutcome {
     Applied(Option<String>),
     AlreadyApplied(Option<String>),
     Stale(&'static str, String),
@@ -54,8 +60,8 @@ pub(in super::super) enum ApplyTaskOutcome {
 
 /// Share the durable receipt check between replay admission and the locked
 /// persistence check.
-pub(in super::super) fn operation_was_applied(
-    runtime: &OrbitRuntime,
+pub(in crate::app::task::pilot) fn operation_was_applied(
+    runtime: &Stored,
     task_id: &str,
     operation_id: &str,
 ) -> Result<bool, OrbitError> {
@@ -71,8 +77,8 @@ fn task_deleted() -> ApplyTaskOutcome {
     )
 }
 
-pub(in super::super) fn apply_task(
-    runtime: &OrbitRuntime,
+pub(in crate::app::task::pilot) fn apply_task(
+    runtime: &Run,
     snapshot: &PreparedTaskSnapshot,
     task: &mut ValidatedTask,
     prepared: &Value,
@@ -81,7 +87,7 @@ pub(in super::super) fn apply_task(
     mut admit: impl FnMut(
         &Task,
         &ValidatedTask,
-        &super::super::blockers::PilotDependencyGraph,
+        &crate::app::task::pilot::blockers::PilotDependencyGraph,
     ) -> Result<Option<Admission>, Value>,
 ) -> Result<ApplyTaskOutcome, OrbitError> {
     if !matches!(snapshot.status, TaskStatus::Proposed | TaskStatus::Backlog) {
@@ -95,8 +101,8 @@ pub(in super::super) fn apply_task(
     // Local named targets are locked before their status is read at
     // publication. Missing and other-workspace IDs remain warning text.
     let mut local_findings = BTreeSet::new();
-    for id in super::super::promotion::promotion_task_ids(&task.assessment) {
-        if runtime.stores().tasks().get_task(&id)?.is_some() {
+    for id in crate::app::task::pilot::promotion::promotion_task_ids(&task.assessment) {
+        if runtime.stored().stores().tasks().get_task(&id)?.is_some() {
             local_findings.insert(id);
         }
     }
@@ -114,13 +120,13 @@ pub(in super::super) fn apply_task(
         #[cfg(test)]
         lock_hook::fire(lock_hook::Point::BeforeDiscovery);
         // A task deleted since assess is stale here too, as it is under the locks.
-        let discovered = match task::get_task(runtime, &task.task_id) {
+        let discovered = match task::get_task(runtime.stored(), &task.task_id) {
             Ok(discovered) => discovered,
             Err(OrbitError::NotFound { .. }) => return Ok(task_deleted()),
             Err(error) => return Err(error),
         };
         let graph = crate::app::task::pilot::discover_pilot_dependency_graph(
-            runtime,
+            runtime.stored(),
             &discovered,
             &local_findings,
         )?;
@@ -159,7 +165,7 @@ pub(in super::super) fn apply_task(
                 )));
                 return Ok(());
             }
-            let mut current = match task::get_task(runtime, &task.task_id) {
+            let mut current = match task::get_task(runtime.stored(), &task.task_id) {
                 Ok(current) => current,
                 Err(OrbitError::NotFound { .. }) => {
                     outcome = Some(task_deleted());
@@ -170,7 +176,7 @@ pub(in super::super) fn apply_task(
             // One history read covers the receipt, superseded and creation
             // checks below. The task locks are held, so no concurrent
             // mutation to these tasks can intervene before the atomic write.
-            let history = task::get_task_history(runtime, &task.task_id)?;
+            let history = task::get_task_history(runtime.stored(), &task.task_id)?;
             let already_applied = history.iter().any(|event| {
                 event.event == "task_pilot_applied"
                     && event.receipt() == Some(task.operation_id.as_str())
@@ -179,7 +185,7 @@ pub(in super::super) fn apply_task(
             // may approve only dependencies actually stored, never edges the
             // original write skipped or edges it would add on a new apply.
             let Some(graph) = crate::app::task::pilot::reread_pilot_dependency_graph(
-                runtime,
+                runtime.stored(),
                 &current,
                 &local_findings,
                 &graph,
@@ -197,7 +203,7 @@ pub(in super::super) fn apply_task(
                     }
                 }
                 task.applied_material =
-                    applied_material(runtime, &task.task_id, &task.operation_id)?;
+                    applied_material(runtime.stored(), &task.task_id, &task.operation_id)?;
                 outcome = Some(ApplyTaskOutcome::AlreadyApplied(resulting_fingerprint(
                     runtime,
                     &task.task_id,
@@ -289,14 +295,19 @@ pub(in super::super) fn apply_task(
             // A finding that names one OS routes the task by its tag, but only
             // when the task has no `os:` tag yet: an operator's choice of
             // hosts stands, and the hold below still names a conflict.
-            let mut add_tags = super::super::routing_os(&task.required_os)
+            let mut add_tags = crate::app::task::pilot::routing_os(&task.required_os)
                 .filter(|_| TaskOsRequirement::from_tags(&current.tags).is_unrestricted())
                 .map(|os| vec![os.tag()])
                 .unwrap_or_default();
             // A UI finding only ever adds `ui`; a task without the finding
             // keeps whatever `ui` tag it has.
-            if task.user_facing_ui && !current.tags.iter().any(|tag| tag == super::super::UI_TAG) {
-                add_tags.push(super::super::UI_TAG.to_string());
+            if task.user_facing_ui
+                && !current
+                    .tags
+                    .iter()
+                    .any(|tag| tag == crate::app::task::pilot::UI_TAG)
+            {
+                add_tags.push(crate::app::task::pilot::UI_TAG.to_string());
             }
             // A mapped pilot-block-patterns pass may edit the corpus, so the
             // verdict does not add `no-diff-expected`. The atomic write only
@@ -318,7 +329,7 @@ pub(in super::super) fn apply_task(
             let tags_after =
                 normalize_task_tags(current.tags.iter().chain(&add_tags).cloned().collect());
             let mut history_summary = assessment_history_summary(&task.assessment);
-            for warning in task.assessment[super::super::PILOT_NORMALIZATIONS]
+            for warning in task.assessment[crate::app::task::pilot::PILOT_NORMALIZATIONS]
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -360,11 +371,12 @@ pub(in super::super) fn apply_task(
             };
             // Only mentions the pilot did not classify as the change's
             // subject hold: a missing or malformed classification holds.
-            let mut requirements = super::super::admission::invoked_operator_requirements(
-                &task.assessment,
-                super::super::validation_tools::ImplementationLane::resolve(runtime)
-                    .operator_requirements(&current),
-            );
+            let mut requirements =
+                crate::app::task::pilot::admission::invoked_operator_requirements(
+                    &task.assessment,
+                    crate::app::task::pilot::validation_tool::ImplementationLane::resolve(runtime)
+                        .operator_requirements(&current),
+                );
             // A typed post-deploy measurement is the operator's work after
             // landing, not a tool requirement for candidate admission.
             requirements.retain(|requirement| {
@@ -386,7 +398,7 @@ pub(in super::super) fn apply_task(
             // leaves every stored field and approval untouched.
             if let Some(crew) = assessed.crew.as_deref()
                 && let Err(error) =
-                    task::refuse_unsatisfiable_os_crew(runtime, &assessed.tags, crew)
+                    task::refuse_unsatisfiable_os_crew(runtime.host(), &assessed.tags, crew)
             {
                 let detail = match error {
                     OrbitError::InvalidInput(detail) => detail,
@@ -426,16 +438,14 @@ pub(in super::super) fn apply_task(
             let operator_hold = (!requirements.is_empty()).then(|| {
                 crate::app::task::pilot::OperatorValidationHold::new(&assessed, requirements)
             });
-            let host_operational_hold = (task.assessment["disposition"] == "host_operational")
-                .then(|| {
-                    crate::app::task::pilot::HostOperationalHold::new(
-                        &assessed,
-                        task.assessment["evidence"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_string(),
-                    )
+            let host_operational_evidence = sandboxed_git_metadata_warning(&task.assessment)
+                .or_else(|| {
+                    (task.assessment["disposition"] == "host_operational")
+                        .then(|| task.assessment["evidence"].as_str().unwrap_or_default())
                 });
+            let host_operational_hold = host_operational_evidence.map(|evidence| {
+                crate::app::task::pilot::HostOperationalHold::new(&assessed, evidence.to_string())
+            });
             // Recorded whatever the task's tags are now: admission compares it
             // with the tags each time, so the matching `os:` tag satisfies an
             // OS requirement and removing that tag restores it.
@@ -448,7 +458,7 @@ pub(in super::super) fn apply_task(
                     )
                 });
             let post_deploy = (!task.post_deploy.is_empty()).then(|| {
-                super::super::post_deploy::PostDeployFinding::new(
+                crate::app::task::pilot::post_deploy::PostDeployFinding::new(
                     &assessed,
                     task.post_deploy.clone(),
                 )
@@ -457,6 +467,7 @@ pub(in super::super) fn apply_task(
                 no_target_assessment,
                 audit: json!({
                 "assessment": task.assessment,
+                FEASIBILITY_RULES: prepared[FEASIBILITY_RULES],
                 "assessed_requirements":
                     crate::app::task::pilot::reuse::pilot_requirements_material(&assessed),
                 "operator_validation_hold": operator_hold,
@@ -469,7 +480,7 @@ pub(in super::super) fn apply_task(
                 "applied_material": written,
                 "pilot_run_id": task.pilot_run_id,
                 // What a later re-check diffs the task against.
-                super::super::recheck::RECHECK_BASIS: super::super::recheck::recheck_basis(
+                recheck::RECHECK_BASIS: recheck::recheck_basis(
                     &assessed,
                     &assessed.context_files,
                     &assessed.tags,
@@ -492,14 +503,14 @@ pub(in super::super) fn apply_task(
                 history_summary,
             );
             let audit_note = crate::app::task::pilot::persist_pilot_audit(
-                runtime,
+                runtime.host(),
                 &task.task_id,
                 &task.operation_id,
                 &summary,
                 audit,
             )?;
             let mutation_params = AtomicTaskMutationParams {
-                actor: super::super::PILOT_ACTOR.to_string(),
+                actor: crate::app::task::pilot::PILOT_ACTOR.to_string(),
                 operation_id: task.operation_id.clone(),
                 expected_context_files: snapshot.context_files.clone(),
                 expected_status: snapshot.status,
@@ -531,7 +542,8 @@ pub(in super::super) fn apply_task(
                     .collect(),
                 audit_note,
             };
-            let mutation = apply_atomic_with_retries(runtime, &task.task_id, &mutation_params)?;
+            let mutation =
+                apply_atomic_with_retries(runtime.stored(), &task.task_id, &mutation_params)?;
             match mutation {
                 AtomicTaskMutationOutcome::Applied => {
                     // The atomic write applied exactly the assessed material
@@ -548,7 +560,7 @@ pub(in super::super) fn apply_task(
                 }
                 AtomicTaskMutationOutcome::AlreadyApplied => {
                     task.applied_material =
-                        applied_material(runtime, &task.task_id, &task.operation_id)?;
+                        applied_material(runtime.stored(), &task.task_id, &task.operation_id)?;
                     outcome = Some(ApplyTaskOutcome::AlreadyApplied(resulting_fingerprint(
                         runtime,
                         &task.task_id,
@@ -565,7 +577,13 @@ pub(in super::super) fn apply_task(
             }
             Ok(())
         };
-        if let Err(error) = with_task_locks(runtime, &write_task_id, &lock_ids, 0, &mut operation) {
+        if let Err(error) = with_task_locks(
+            runtime.stored(),
+            &write_task_id,
+            &lock_ids,
+            0,
+            &mut operation,
+        ) {
             if !entered && matches!(error, OrbitError::NotFound { .. }) {
                 // A discovered prerequisite disappeared before its read lock.
                 // No mutation ran: rediscover without that bundle so its

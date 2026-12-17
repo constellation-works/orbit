@@ -8,7 +8,7 @@
 // The same harness checks which credential each crew's `env` hands the
 // provider process.
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::{
     DispatchError, DispatchOutcome, V2AuditWriter, V2DispatchInput, dispatch_v2_activity,
 };
@@ -153,13 +153,13 @@ fn try_dispatch(program: &Path) -> Result<DispatchOutcome, DispatchError> {
 
 /// A runtime whose global `config.toml` is `config` and whose Claude
 /// executor runs `program` unsandboxed.
-fn fixture_runtime(root: &Path, config: &str, program: &Path) -> OrbitRuntime {
+fn fixture_runtime(root: &Path, config: &str, program: &Path) -> Run {
     let global = root.join("global");
     let workspace = root.join("repo").join(".orbit");
     std::fs::create_dir_all(&global).expect("global root");
     std::fs::create_dir_all(&workspace).expect("workspace root");
     std::fs::write(global.join("config.toml"), config).expect("fixture config");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
 
     let resource = claude_resource();
     assert_eq!(resource.schema_version, EXECUTOR_RESOURCE_SCHEMA_VERSION);
@@ -170,13 +170,14 @@ fn fixture_runtime(root: &Path, config: &str, program: &Path) -> OrbitRuntime {
     def.command = Some(program.to_string_lossy().into_owned());
     def.sandbox = None;
     runtime
+        .stored()
         .upsert_executor_def(&def)
         .expect("seed Claude executor");
     runtime
 }
 
 fn try_dispatch_spec(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     spec: &AgentLoopSpec,
 ) -> Result<DispatchOutcome, DispatchError> {
     let audit_dir = tempfile::tempdir().expect("audit tempdir");
@@ -260,7 +261,7 @@ fn exit_zero_prose_only_wakeup_result_fails_the_completion_guard() {
     );
 }
 
-/// macOS `OrbitRuntime` still refuses provider `claude` when neither worker
+/// macOS `Run` still refuses provider `claude` when neither worker
 /// credential reached the child. The guard keys on the provider, so this is
 /// the same refusal a real `claude` binary hits, and the binary must not start.
 #[cfg(target_os = "macos")]
@@ -295,7 +296,7 @@ fn orbit_runtime_refuses_claude_without_a_worker_credential_before_launch() {
 /// resolves an activity's crew, and return the environment the provider
 /// process recorded.
 fn crew_child_env(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     crew: &str,
     env_file: &Path,
 ) -> Result<std::collections::BTreeMap<String, String>, DispatchError> {

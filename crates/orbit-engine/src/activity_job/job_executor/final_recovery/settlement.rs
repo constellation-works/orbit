@@ -1,8 +1,13 @@
-use orbit_types::workflow::{FaultAttribution, FinalRecoveryDecision, FinalRecoveryRepairCommit};
+use orbit_types::workflow::{
+    FaultAttribution, FinalRecoveryDecision, FinalRecoveryRepairCommit, RunCompletion,
+    run_completion,
+};
 
-use super::super::*;
 use super::types;
-use crate::context::{FinalRecoveryApplication, FinalRecoveryApplied, TaskAutomationUpdate};
+use crate::activity_job::job_executor::*;
+use crate::context::{
+    FinalRecoveryApplication, FinalRecoveryApplied, TaskAutomationUpdate, VcsEnvironment,
+};
 use crate::executor::automation::vcs::absorbed::AbsorbedCandidate;
 use crate::executor::automation::vcs::git::{git_output, is_ancestor};
 
@@ -40,7 +45,7 @@ pub(super) fn settle_absorbed(
         repair_commit: None,
         resume_context: None,
         workspace_path: worktree.workspace_path.into(),
-        completion_done: ctx.input.get("completion").and_then(Value::as_str) == Some("done"),
+        completion_done: run_completion(&ctx.input) == Some(RunCompletion::Done),
         infrastructure: None,
         completion_observation: false,
     };
@@ -48,7 +53,7 @@ pub(super) fn settle_absorbed(
 }
 
 pub(super) fn observe_repair_commit(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &str,
     head_before: Option<&str>,
 ) -> Option<FinalRecoveryRepairCommit> {
@@ -128,6 +133,7 @@ pub(super) fn conclude(
                     &application.task_id,
                     TaskAutomationUpdate {
                         append_comments: vec![orbit_types::task::TaskComment {
+                            actor: None,
                             at: chrono::Utc::now(),
                             by: "system".to_string(),
                             message: format!("Final recovery for run `{}`: {detail}.", ctx.run_id),

@@ -2,7 +2,7 @@
 title: "Remote Access — Decisions"
 owner: codex
 created_date: 2026-07-02
-updated_date: 2026-11-25
+updated_date: 2026-12-10
 last_validated: 2026-10-13
 status: Accepted
 feature: remote-access
@@ -45,6 +45,17 @@ These choices describe the current implementation.
 
 **Authority rule.** A dashboard's operator authority comes only from `orbit web serve --operator`, never from the server's terminal or `ORBIT_OPERATOR`; `orbit web connect` passes the flag by default and `--no-operator` leaves governed controls refused even though the remote `serve` runs on the `ssh -tt` pty. Host and Origin checks do not authenticate a request: any local process reaching an `--operator` dashboard's loopback port can drive its governed writes, which are audited with provenance `session`, not `interactive-terminal` ([ORB-23047], [The dashboard takes operator authority from its session only](../operations-as-data/4_decisions.md#the-dashboard-takes-operator-authority-from-its-session-only)).
 
+**Press binding.** The [press binding spec](../operator-act/specs/press-binding.md), approved on 2026-12-10 ([ORB-34922]), replaces the last sentence of the authority rule and adds the one Orbit Web credential this entry declined. A write to an `--operator` dashboard is accepted only with a press token, which a browser gets by trading a single-use ticket at `POST /api/session`. The bind stays loopback and SSH stays the way in from another machine.
+
+Built in stages 1 ([ORB-34960]), 2 ([ORB-34962]) and 3 ([ORB-34964]):
+
+- **Press key.** 32 random bytes for each host in `~/.orbit/run/press.key`, mode 0600 in a 0700 directory that every worker sandbox hides. A server started with `--operator` writes it once. `orbit web open --reset` replaces it, which ends every token on the host.
+- **Enrolling.** The server opens its browser on a ticket URL, through a private launch file so the ticket is in no process's arguments. `orbit web connect` fetches a ticket from the remote host over SSH. `orbit web open` mints one for any other browser, and `--host <name>` writes its URL for a trusted host. An enrolled dashboard's **Add a browser** mints one at `POST /api/session/ticket`, inside the gate, for the trusted host name or through the forward for another host, and shows it as text and a code to scan. The desktop app runs `orbit web open --no-open` for its own server and loads the URL it reads from the child's stdout.
+- **Gate.** One check beside the origin guard, on every route with an unsafe method except the exchange. A write arriving on the owner-only forward socket passes with no token; any other unsafe request without a valid token gets `403 press_token_required`.
+- **Forward socket.** The private forward socket lives under `~/.orbit/run` (with outbound Unix-socket connections denied in the macOS worker sandbox alongside the Linux tmpfs mask). No press token crosses hosts, and a forwarded write never falls back to the TCP tunnel: when the remote has no `~/.orbit/run` forward socket, the serving dashboard refuses the write before sending (`403 forward_socket_unavailable`) while reads keep working.
+
+The gate started refusing in stage 3, after the phone and desktop paths could enrol, so a local process reaching the loopback port no longer drives an `--operator` dashboard's writes without the press key. Cost: a press key to guard on each host, one command for each browser the server did not open, forwarded writes require a current remote started with `--operator`, and a browser that reads no file under a hidden home directory, such as a snap or flatpak build, cannot follow the launch file and is enrolled with `orbit web open --no-open` instead.
+
 ## Admit trusted Tailscale Serve hosts
 
 **Context.** An operator wants the dashboard from a phone on the tailnet, which has no SSH client for `web connect`. Tailscale Serve can front the loopback port, but the Host gate refuses its `<node>.<tailnet>.ts.net` Host.
@@ -53,7 +64,7 @@ These choices describe the current implementation.
 
 **Deviation.** `STD-05@1 §R16` and `§R17` approve only loopback Hosts and loopback `http` Origins. A trusted host is neither. The bind stays loopback (`§R19` holds), so the network reaches the server only through Serve, which strips client copies of the identity header and sets it for tailnet users. That header is the authentication `STD-05@1` asks of a network-reachable service, and R16/R17's intent, a validated Host and a matching Origin on every browser route, applies with the HTTPS origin.
 
-**Consequences.** A listed tailnet login gets whatever the served dashboard grants, including operator capability when it runs with `--operator`. A local process can forge the header, the same trust the loopback path already extends. Funnel and tagged-device requests carry no identity and are refused.
+**Consequences.** A listed tailnet login gets whatever the served dashboard grants, including operator capability when it runs with `--operator`. A local process can forge the header, the same trust the loopback path already extends. Funnel and tagged-device requests carry no identity and are refused. With the press gate refusing ([Press binding](#web-remains-loopback-only)), a forged header alone no longer writes: the request also needs a press token, and a trusted-host browser enrols with **Add a browser** or the URL from `orbit web open --host <name>`.
 
 ## Connect attaches before spawning
 
@@ -101,5 +112,9 @@ These choices describe the current implementation.
 ## Task References
 
 - [ORB-23047] — recorded that dashboard operator authority comes from the serve session, not the server terminal or `ORBIT_OPERATOR`.
+- [ORB-34922] — the press binding spec.
+- [ORB-34960] — built stage 1 of the press binding: key, ticket, token, `orbit web open` and a gate that refuses nothing yet.
+- [ORB-34962] — built stage 2 of the press binding: forward socket in `~/.orbit/run`, gate pass on `AuthenticatedForward`, and refusal before send instead of TCP write fallback.
+- [ORB-34964] — built stage 3 of the press binding: Add a browser, the desktop app's ticket, and the gate refusing.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

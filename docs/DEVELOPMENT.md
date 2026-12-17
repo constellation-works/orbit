@@ -1,161 +1,47 @@
 ---
 type: context
-summary: "Orbit development reference: validation, tests, docs index, MSRV, supply chain, vendored JS"
-last_validated: 2026-11-26
+summary: "Guide to developing Orbit: branching, pre-handoff checks, hosted PR scopes, and a link to the development reference."
+last_validated: 2026-12-10
+created_date: 2026-03-15
 ---
 
-# Development Reference
+# Developing Orbit
 
-The development reference now lives in [development/](development/README.md). The old headings below link to their new locations.
+This guide gives Orbit contributors the branching rule, pre-handoff checks and hosted pull-request scopes, and links to the [development reference](development/README.md).
 
-## Run build provenance
+## Branching and pre-handoff checks
 
-See [Run build provenance](development/README.md#run-build-provenance).
+Task pull requests target `agent-main` (Orbit's integration branch). `main` takes releases and hotfixes only.
 
-## Validation and CI
+Before handing off a diff, run:
 
-See [Validation and CI](development/validation-and-ci.md#validation-and-ci).
+- `make ci-guards` (static repository guards, with no build or network).
+- `cargo fmt --all -- --check`, plus `rustfmt --check --edition <crate edition>` on each changed test `.rs` file.
+- `make ci-lint-affected`, when a workspace crate changed.
+- The tests of the behaviour you changed, plus any conditional target the change needs (`make goldens`, `make docs-index`, or `make check-ci-macos`).
 
-On macOS agent lanes, record a warnings-denied rustdoc `EPERM` for an output
-matching `**/*.env.*` (for example, orbit-common's `Env` page) as `not_run`;
-hosted Linux CI documentation is the evidence. See the [validation route](development/validation-and-ci.md#validation-and-ci).
+A `no-diff-expected` task (a task whose brief expects no repository diff) runs no workspace gates or validation commands. It runs only the commands its brief requires.
 
-### Affected-test selection
+There is no local full-suite run. [Validation and CI](development/validation-and-ci.md#validation-and-ci) gives the full rules.
 
-See [Affected-test selection](development/validation-and-ci.md#affected-test-selection).
+## Hosted pull-request scope
 
-### Required validation commands
+Hosted CI selects a scope from the paths a pull request changes.
 
-See [Required validation commands](development/validation-and-ci.md#required-validation-commands).
+| Scope | Matching paths | What runs |
+|---|---|---|
+| `docs` | Ordinary Markdown only: outside `crates/` and `plugin/`, not read by Cargo tests via `FILE_READERS`, and not a CI self-test input such as `RELEASING.md` | `Docs guards` only; test jobs skip, which GitHub counts as passing |
+| `affected` | Paths that select workspace crates, either under `crates/` or through a declared test input such as `docs/design/auto-tasks/1_overview.md` (which selects the same crates as `orbit-core`) | Tests of those crates, their reverse dependents and the always-run crates |
+| `full` | Shared build or test inputs such as `Cargo.toml` or `scripts/`, or any other combination | The whole test suite |
 
-### Validation failure diagnostics
+The required pull-request checks (`Check / Clippy / Test` and `Test shard 1/3`, `2/3` and `3/3`) gate formatting, lint, rustdoc, goldens and tests for the scope that applies. Repair any red check in the PR. [Hosted CI](development/hosted-ci.md#narrow-a-run-with-change-scope) gives the scope rules.
 
-See [Validation failure diagnostics](development/validation-and-ci.md#validation-failure-diagnostics).
+## Reference pages
 
-### Validation summary and base reruns
+See [Development reference](development/README.md) for the full list of development reference pages by subject, including the validation guides, and for how job runs record build provenance.
 
-See [Validation summary and base reruns](development/validation-and-ci.md#validation-summary-and-base-reruns).
+## Moved sections
 
-### Hosted CI
-
-See [Hosted CI](development/hosted-ci.md#hosted-ci).
-
-#### Getting a completed result for a chosen agent-main SHA
-
-See [Getting a completed result for a chosen agent-main SHA](development/hosted-ci.md#getting-a-completed-result-for-a-chosen-agent-main-sha).
-
-#### PR test selection
-
-See [PR test selection](development/hosted-ci.md#pr-test-selection).
-
-### Hosted CI budget handoff
-
-See [Hosted CI budget handoff](development/hosted-ci.md#hosted-ci-budget-handoff).
-
-## Filesystem writes
-
-See [Filesystem writes](development/processes.md#filesystem-writes).
-
-## Child processes
-
-See [Child processes](development/processes.md#child-processes).
-
-### Recorded owner and provider cancellation
-
-See [Recorded owner and provider cancellation](development/processes.md#recorded-owner-and-provider-cancellation).
-
-## Safe Mutable CLI Fixtures
-
-See [Safe Mutable CLI Fixtures](development/qa.md#safe-mutable-cli-fixtures).
-
-### Manual QA from a managed lane
-
-See [Manual QA from a managed lane](development/qa.md#manual-qa-from-a-managed-lane).
-
-#### Scripted dashboard QA: spawn, capture and teardown
-
-See [Scripted dashboard QA: spawn, capture and teardown](development/qa.md#scripted-dashboard-qa-spawn-capture-and-teardown).
-
-## Testing & Coverage
-
-See [Testing & Coverage](development/testing.md#testing--coverage).
-
-### Test process environment
-
-See [Test process environment](development/testing.md#test-process-environment).
-
-### Fixtures on a loaded host
-
-See [Fixtures on a loaded host](development/testing.md#fixtures-on-a-loaded-host).
-
-### Tests that submit pipeline runs
-
-See [Tests that submit pipeline runs](development/testing.md#tests-that-submit-pipeline-runs).
-
-### Tests that depend on host process visibility
-
-See [Tests that depend on host process visibility](development/testing.md#tests-that-depend-on-host-process-visibility).
-
-### Process fixture cleanup and readiness
-
-See [Process fixture cleanup and readiness](development/testing.md#process-fixture-cleanup-and-readiness).
-
-### Tests and macOS temp paths
-
-See [Tests and macOS temp paths](development/testing.md#tests-and-macos-temp-paths).
-
-### Authorization coverage
-
-See [Authorization coverage](development/testing.md#authorization-coverage).
-
-### Coverage
-
-See [Coverage](development/testing.md#coverage).
-
-### Reclaim workspace scratch
-
-See [Reclaim workspace scratch](development/testing.md#reclaim-workspace-scratch).
-
-## Dashboard HTTP integration fixtures
-
-See [Dashboard HTTP integration fixtures](development/testing.md#dashboard-http-integration-fixtures).
-
-## Browser checks on a prepared host
-
-See [Browser checks on a prepared host](development/browser-checks.md#browser-checks-on-a-prepared-host).
-
-### Website changelog validation
-
-See [Website changelog validation](development/browser-checks.md#website-changelog-validation).
-
-## MCP Apps compatibility prototype
-
-See [MCP Apps compatibility prototype](development/browser-checks.md#mcp-apps-compatibility-prototype).
-
-## Desktop app
-
-See [Desktop app](development/browser-checks.md#desktop-app).
-
-## Workspace-local Rust toolchains
-
-See [Workspace-local Rust toolchains](development/toolchain.md#workspace-local-rust-toolchains).
-
-## Toolchain (MSRV)
-
-See [Toolchain (MSRV)](development/toolchain.md#toolchain-msrv).
-
-## Windows
-
-See [Windows](development/toolchain.md#windows).
-
-## Supply-chain (cargo-deny)
-
-See [Supply-chain (cargo-deny)](development/toolchain.md#supply-chain-cargo-deny).
-
-## Vendored dashboard JavaScript
-
-See [Vendored dashboard JavaScript](development/toolchain.md#vendored-dashboard-javascript).
-
-### Leaf step diagnostics
-
-See [Leaf step diagnostics](development/toolchain.md#leaf-step-diagnostics).
+- <a id="safe-mutable-cli-fixtures"></a>Safe Mutable CLI Fixtures is now in [QA](development/qa.md#safe-mutable-cli-fixtures). The anchor stays because the vendored STD-03 exemplars cite it.
+- <a id="tests-that-submit-pipeline-runs"></a>Tests that submit pipeline runs is now in [Testing](development/testing.md#tests-that-submit-pipeline-runs). The anchor stays because the vendored STD-03 exemplars cite it.
+- <a id="tests-that-depend-on-host-process-visibility"></a>Tests that depend on host process visibility is now in [Testing](development/testing.md#tests-that-depend-on-host-process-visibility). The anchor stays because the vendored STD-04 exemplars cite it.

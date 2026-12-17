@@ -59,49 +59,28 @@
 //! Tier: composing. Names: task, run, automation, plugin.
 
 mod automation_port;
-
 mod body_history;
-
 mod change_probe;
-
 mod completion;
-
 mod crud;
-
 mod dashboard;
-
 mod delete;
-
 mod demoted;
-
 mod distributed_port;
-
 mod job_port;
-
 mod job_step;
-
 mod listing;
-
 mod mint;
-
 mod operation;
-
 mod projection;
-
 mod read;
-
 mod retired;
-
+mod schedule_display;
 mod schedule_edit;
-
 mod scheduler;
-
 mod setting;
-
 mod state;
-
 mod step_observation;
-
 mod toggle;
 
 use orbit_common::OrbitError;
@@ -124,6 +103,7 @@ pub(crate) use job_step::{
     admit_step, checkpoint_branch, checkpoint_step_record, observe_step, park_run,
 };
 pub(crate) use retired::{RETIRED_AUTO_TASK_FILES, RetiredAutoTask, retire_replaced_auto_tasks};
+pub use schedule_display::ScheduleDisplayState;
 pub(crate) use scheduler::run_auto_task_scheduler_with_cache;
 pub(crate) use setting::{
     AUTO_TASK_ASSET_KIND, bundled_run_failure_definition, classify_bundled_file,
@@ -327,7 +307,9 @@ struct AutoTaskApp;
 
 impl App for AutoTaskApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
@@ -376,7 +358,7 @@ impl App for AutoTaskApp {
             Command::Listing {
                 include_inactive_plugins,
             } => Outcome::Listing(Box::new(dashboard::listing(
-                core.runtime(),
+                core.run()?,
                 include_inactive_plugins,
             )?)),
             Command::Dashboard(_, write) => {

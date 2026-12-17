@@ -5,7 +5,8 @@
 //! differ the most of any task verb:
 //!
 //! - MCP-only parameters: guarded writes (`request_id`, `expected_revision`,
-//!   `verdict`, `complete`), typed `relations` and response projections. The
+//!   `verdict`, `complete`), typed `relations`, a resident cycle's
+//!   `accept_shortfall` and `archive_superseded`, and response projections. The
 //!   JSON Schema conditionals guarded writes need live in `orbit-tools`'
 //!   schema-extension table.
 //! - CLI-only flags with no tool field: `add`'s `--parent`,
@@ -79,7 +80,7 @@ const ADD_MODEL_PARAM: ParamSpec = cli_only(
     "model",
     ParamType::String,
     CliArgKind::flag("model"),
-    "Creator's agent family or full model id (e.g. claude-opus-5-5); created_by records the family and a full model id is also kept as created_by_model",
+    "Creator's agent family or full model id (e.g. claude-opus-5-5)\n\ncreated_by records the family and a full model id is also kept as created_by_model",
 );
 
 /// The response projection a write takes.
@@ -136,7 +137,10 @@ pub(super) const ADD: TaskOperation = TaskOperation {
     verb: TaskVerb::Add,
     cli_path: &["add"],
     tool_name: "orbit.task.add",
-    tool_description: "Create a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
+    tool_description: concat!(
+        "Create a task and return its JSON; rules: installed Orbit skill ",
+        "`references/task-fields-*.md`.",
+    ),
     cli_about: "Create a new task",
     cli_help: CliHelp {
         long_about: None,
@@ -223,7 +227,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 ParamType::StringList,
                 "Tags.",
                 flag_with_delimiter("tag", &[], None),
-                "Task tags. Repeat or comma-separate for multiple tags. `os:linux`, `os:macos` or `os:windows` limits which host OS may run the task; any other `os:` value is rejected",
+                "Task tags; repeat or comma-separate for multiple tags\n\n`os:linux`, `os:macos` or `os:windows` limits which host OS may run the task; any other `os:` value is rejected",
             ),
             mcp_only("hold", ParamType::Object, "Set a hold and add no-drain."),
             HOLD_REASON_FLAG,
@@ -247,7 +251,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 ParamType::StringList,
                 "Required host capability labels.",
                 flag_with_delimiter("requires-labels", &["requires-label"], Some("LABEL")),
-                "Capability labels a host must carry, all of them, to run the task (its `machine.labels` plus its OS). Repeat or comma-separate for multiple labels",
+                "Capability labels a host must carry to run the task; repeat or comma-separate\n\nA host needs all of them, drawn from its `machine.labels` plus its OS",
             ),
             both(
                 "not_before",
@@ -283,7 +287,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
             cli_required(both(
                 "complexity",
                 ParamType::Enum(TASK_COMPLEXITY_VALUES),
-                "Complexity.",
+                "Required unless request_id: low|medium|hard|xhard.",
                 flag_named("complexity", "low|medium|hard|xhard"),
                 "Task complexity (low, medium, hard, or xhard). Required",
             )),
@@ -319,14 +323,14 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 ParamType::String,
                 "Orchestrator model override.",
                 CliArgKind::flag("orchestrator-model"),
-                "Orchestrator's model when it differs from the orchestrator crew's configured model (default: that crew's model, recorded at creation)",
+                "Orchestrator's model when it differs from the orchestrator crew's configured model\n\nDefault: that crew's model, recorded at creation",
             ),
             both(
                 "origin",
                 ParamType::Enum(TASK_ORIGIN_VALUES),
                 "Origin.",
                 CliArgKind::flag("origin"),
-                "Provenance category, not free text: operator_request (a human asked), orchestrator_initiative (the orchestrator decided) or automation. Omitted, it stays unset",
+                "Provenance category, not free text; omitted, it stays unset\n\noperator_request (a human asked), orchestrator_initiative (the orchestrator decided) or automation",
             ),
         ],
         WRITE_PROJECTION_PARAMS,
@@ -376,6 +380,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: ADD_RETIRED_FIELDS,
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -402,7 +407,10 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
     verb: TaskVerb::Update,
     cli_path: &["update"],
     tool_name: "orbit.task.update",
-    tool_description: "Update a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
+    tool_description: concat!(
+        "Update a task and return its JSON; rules: installed Orbit skill ",
+        "`references/task-fields-*.md`.",
+    ),
     cli_about: "Update task fields, or take the next approval step with `--approve` (proposed -> backlog, review -> done)",
     cli_help: CliHelp {
         long_about: None,
@@ -497,6 +505,16 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Replacement dependency task IDs; repeat or comma-separate (empty string clears)",
             )),
             mcp_only("relations", ParamType::Array, "New relations."),
+            mcp_only(
+                "accept_shortfall",
+                ParamType::Array,
+                "Resident: accept partial criteria.",
+            ),
+            mcp_only(
+                "archive_superseded",
+                ParamType::String,
+                "Resident: superseding commit or task.",
+            ),
             both(
                 "tags",
                 ParamType::StringList,
@@ -537,7 +555,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             both(
                 "allow_drop_system_tags",
                 ParamType::Switch,
-                "Allow dropping system tags.",
+                "Drop system tags.",
                 CliArgKind::Flag {
                     long: "allow-drop-system-tags",
                     delimiter: None,
@@ -572,7 +590,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             free_text(both(
                 "note",
                 ParamType::String,
-                "Status transition note.",
+                "Status note.",
                 CliArgKind::flag("note"),
                 "Note recorded on the status history entry (with `--status` or `--approve`)",
             )),
@@ -597,29 +615,25 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 flag_named("type", "TASK_TYPE"),
                 "New task type",
             ),
-            mcp_only(
-                "source_task_id",
-                ParamType::String,
-                "Source bug ID (empty clears).",
-            ),
+            mcp_only("source_task_id", ParamType::String, "Source bug ID."),
             preserve_empty(both(
                 "planned_by",
                 ParamType::String,
-                "Planner (empty clears).",
+                "Planner.",
                 CliArgKind::flag("planned-by"),
                 "Explicit planning attribution label (empty string clears)",
             )),
             preserve_empty(both(
                 "implemented_by",
                 ParamType::String,
-                "Implementer (empty clears).",
+                "Implementer.",
                 CliArgKind::flag("implemented-by"),
                 "Explicit implementation attribution label (empty string clears)",
             )),
             free_text(preserve_empty(both(
                 "execution_summary",
                 ParamType::String,
-                "Summary (empty clears).",
+                "Summary.",
                 CliArgKind::flag("execution-summary"),
                 "New execution summary (empty string clears)",
             ))),
@@ -633,14 +647,14 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             preserve_empty(both(
                 "pr_status",
                 ParamType::String,
-                "PR status (empty clears).",
+                "PR status.",
                 CliArgKind::flag("pr-status"),
                 "PR review status: `approve` or `request-changes` (empty string clears)",
             )),
             preserve_empty(both(
                 "job_run_id",
                 ParamType::String,
-                "Job run ID (empty clears).",
+                "Job run ID.",
                 CliArgKind::flag("job-run-id"),
                 "Job run ID to associate with the task (empty string clears)",
             )),
@@ -654,7 +668,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             preserve_empty(both(
                 "orchestrator",
                 ParamType::String,
-                "Orchestrator (empty clears).",
+                "Orchestrator.",
                 CliArgKind::flag("orchestrator"),
                 "Named crew responsible for orchestration attribution (empty string clears)",
             )),
@@ -668,7 +682,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             path(preserve_empty(both(
                 "context_files",
                 ParamType::StringList,
-                "Selectors (replaces list; empty clears).",
+                "Selectors (replaces; empty clears).",
                 flag_with_delimiter("context", &["context-files"], None),
                 "Replace the whole context selector list; to extend, resend existing ones too (empty string clears)",
             ))),
@@ -734,6 +748,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: UPDATE_RETIRED_FIELDS,
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Task,
 };

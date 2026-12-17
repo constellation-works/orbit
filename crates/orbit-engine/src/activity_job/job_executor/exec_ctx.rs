@@ -98,7 +98,7 @@ impl<H: ?Sized> ExecCtx<'_, H> {
     /// Resolved task id for the activity input, if any. Threaded onto every
     /// job-lifecycle tracing emission so subprocess and step events correlate.
     pub(super) fn task_id(&self) -> Option<&str> {
-        super::super::cli_runner::task_id_from_input(&self.input)
+        crate::activity_job::cli_runner::task_id_from_input(&self.input)
     }
 
     /// Current step-output map as a shared snapshot. Cheap: bumps one

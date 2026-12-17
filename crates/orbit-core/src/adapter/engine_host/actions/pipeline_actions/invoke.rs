@@ -7,12 +7,13 @@ use orbit_types::task::PipelineChildAdmissionMeta;
 use orbit_types::workflow::{CHILD_TIMEOUT_ERROR_CODE, ChildDispatchPhase};
 use serde_json::Value;
 
-use super::super::child_dispatch;
-use crate::OrbitRuntime;
+use crate::adapter::engine_host::actions::child_dispatch;
 use crate::app::run::JobRunCancelOutcome;
 use crate::app::run::{PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus};
 use crate::app::run::{gate_admission_stop, wait_success_status};
 use crate::app::run::{kept_candidate, kept_clause};
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// A child the wait's expiry cancelled, with the candidate it kept.
 struct CancelledChild {
@@ -37,8 +38,8 @@ struct CancelledChild {
 /// [ORB-15643] A caller passing `on_timeout: cancel_child` never outlives its
 /// child: a wait that expires on an unfinished child cancels it, keeping its
 /// candidate, and reports `timeout` with a `child_timeout` error.
-pub(in super::super) fn invoke_and_wait(
-    runtime: &OrbitRuntime,
+pub(in crate::adapter::engine_host::actions) fn invoke_and_wait(
+    runtime: &Run,
     action: &str,
     input: &Value,
     tool_context: ToolContext,
@@ -57,8 +58,22 @@ pub(in super::super) fn invoke_and_wait(
         runtime,
         action,
         input,
-        |args| runtime.run_tool_with_context("orbit.pipeline.invoke", args, invoke_context),
-        |args| runtime.run_tool_with_context("orbit.pipeline.wait", args, wait_context),
+        |args| {
+            crate::adapter::tool_execution::run_tool_with_context(
+                runtime,
+                "orbit.pipeline.invoke",
+                args,
+                invoke_context,
+            )
+        },
+        |args| {
+            crate::adapter::tool_execution::run_tool_with_context(
+                runtime,
+                "orbit.pipeline.wait",
+                args,
+                wait_context,
+            )
+        },
     )
 }
 
@@ -66,7 +81,7 @@ pub(in super::super) fn invoke_and_wait(
 /// ordering — checkpoint before wait, prompt failure without one — without
 /// spawning real detached workers.
 pub(super) fn invoke_and_wait_with<Invoke, Wait>(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     invoke: Invoke,
@@ -93,7 +108,7 @@ where
     let invoke_output = invoke(invoke_args(&job_name, input)).map_err(|error| {
         let message = format!("pipeline.invoke failed: {error}");
         child_dispatch::record_dispatch_failure(
-            runtime,
+            runtime.stored(),
             action,
             parent_run_id.as_deref(),
             parent_step_id.as_deref(),
@@ -121,7 +136,7 @@ where
     )
     .inspect_err(|error| {
         child_dispatch::record_dispatch_failure(
-            runtime,
+            runtime.stored(),
             action,
             parent_run_id.as_deref(),
             parent_step_id.as_deref(),
@@ -130,7 +145,7 @@ where
         );
     })?;
     child_dispatch::checkpoint_submitted_child(
-        runtime,
+        runtime.stored(),
         action,
         parent_run_id.as_deref(),
         &dispatch,
@@ -140,7 +155,7 @@ where
     // as this blocks.
     let child_run_id = dispatch.child_run_id.clone();
     child_dispatch::advance_child_phase(
-        runtime,
+        runtime.stored(),
         parent_run_id.as_deref(),
         &child_run_id,
         ChildDispatchPhase::Waiting,
@@ -169,7 +184,7 @@ where
 /// than as a child status the parent never saw, so a reader is never told the
 /// child failed on this evidence.
 fn close_child_wait(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     parent_run_id: Option<&str>,
@@ -185,7 +200,7 @@ fn close_child_wait(
         Err(error) => {
             let message = format!("pipeline.wait failed: {error}");
             child_dispatch::advance_child_phase(
-                runtime,
+                runtime.stored(),
                 parent_run_id,
                 child_run_id,
                 ChildDispatchPhase::Terminal,
@@ -193,7 +208,7 @@ fn close_child_wait(
                 Some(message.clone()),
             );
             child_dispatch::record_child_wait_outcome(
-                runtime,
+                runtime.stored(),
                 action,
                 parent_run_id,
                 child_run_id,
@@ -215,6 +230,8 @@ fn close_child_wait(
             duration_ms: None,
             pipeline: None,
             error: None,
+            delivery_holds: Vec::new(),
+            delivery_hold_scan_errors: Vec::new(),
         });
     let (entry, cancelled) = if is_unfinished(&entry.status) && cancels_child_on_timeout(input) {
         stop_unfinished_child(runtime, input, parent_run_id, child_run_id, entry)
@@ -225,7 +242,7 @@ fn close_child_wait(
     let error_message = entry.error.clone().filter(|value| !value.trim().is_empty());
 
     child_dispatch::advance_child_phase(
-        runtime,
+        runtime.stored(),
         parent_run_id,
         child_run_id,
         ChildDispatchPhase::Terminal,
@@ -233,7 +250,7 @@ fn close_child_wait(
         error_message.clone(),
     );
     child_dispatch::record_child_wait_outcome(
-        runtime,
+        runtime.stored(),
         action,
         parent_run_id,
         child_run_id,
@@ -244,7 +261,7 @@ fn close_child_wait(
     let mut summary = child_result_summary(action, entry)?;
     // A child left running, or one whose cancel failed, is named live so the
     // caller does not take it for settled.
-    if is_unfinished(&status) && child_is_live(runtime, child_run_id) {
+    if is_unfinished(&status) && child_is_live(runtime.stored(), child_run_id) {
         summary["child_live"] = Value::Bool(true);
     }
     if let Some(cancelled) = cancelled {
@@ -274,7 +291,7 @@ fn cancels_child_on_timeout(input: &Value) -> bool {
 
 /// Whether `child_run_id` is still pending or running. An unreadable child
 /// counts as live: a caller is never told an unobserved child settled.
-fn child_is_live(runtime: &OrbitRuntime, child_run_id: &str) -> bool {
+fn child_is_live(runtime: &Stored, child_run_id: &str) -> bool {
     match crate::app::run::get_job_run_backend(runtime, child_run_id) {
         Ok(Some(run)) => !run.state.is_terminal(),
         Ok(None) => false,
@@ -294,13 +311,13 @@ fn child_is_live(runtime: &OrbitRuntime, child_run_id: &str) -> bool {
 /// names what was kept. A child that finished after the wait's last look, or
 /// while it was being cancelled, reports its real outcome instead.
 fn stop_unfinished_child(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
     parent_run_id: Option<&str>,
     child_run_id: &str,
     entry: PipelineWaitEntry,
 ) -> (PipelineWaitEntry, Option<CancelledChild>) {
-    if !child_is_live(runtime, child_run_id) {
+    if !child_is_live(runtime.stored(), child_run_id) {
         // The entry's `timeout` may be the wait's projection onto a child
         // that settled after its last look; report what it settled as.
         let settled = observe_settled_child(runtime, child_run_id).unwrap_or(entry);
@@ -319,7 +336,7 @@ fn stop_unfinished_child(
     let mut stopped = entry;
     match crate::app::run::cancel_timed_out_child(runtime, child_run_id, &reason) {
         Ok(result) if result.outcome == JobRunCancelOutcome::Cancelled => {
-            let handoff = crate::app::run::read_run_state(runtime, child_run_id)
+            let handoff = crate::app::run::read_run_state(runtime.stored(), child_run_id)
                 .ok()
                 .flatten()
                 .and_then(|state| state.failure_activity_checkpoint)
@@ -346,7 +363,7 @@ fn stop_unfinished_child(
 }
 
 /// The settled child's own wait entry, read without waiting.
-fn observe_settled_child(runtime: &OrbitRuntime, child_run_id: &str) -> Option<PipelineWaitEntry> {
+fn observe_settled_child(runtime: &Run, child_run_id: &str) -> Option<PipelineWaitEntry> {
     crate::app::run::wait_pipeline_runs(runtime, &[child_run_id.to_string()], 0, 1, None)
         .ok()
         .and_then(|result| result.results.into_iter().next())
@@ -417,8 +434,8 @@ fn wait_args(child_run_id: &str, input: &Value) -> Value {
 /// in the output: this action never looks at one, and reporting a freshly
 /// submitted run as `pending` would invite a `pipeline_success_guard` that
 /// cannot mean anything here.
-pub(in super::super) fn invoke_detached(
-    runtime: &OrbitRuntime,
+pub(in crate::adapter::engine_host::actions) fn invoke_detached(
+    runtime: &Run,
     action: &str,
     input: &Value,
     tool_context: ToolContext,
@@ -432,7 +449,7 @@ pub(in super::super) fn invoke_detached(
     // state inside the SQLite transaction that creates and links the child.
     if parent_run_id
         .as_deref()
-        .is_some_and(|run_id| crate::app::run::drain_admissions_stopped(runtime, run_id))
+        .is_some_and(|run_id| crate::app::run::drain_admissions_stopped(runtime.stored(), run_id))
     {
         return Ok(serde_json::json!({
             "skipped": true,
@@ -448,24 +465,24 @@ pub(in super::super) fn invoke_detached(
         parent_step_id.clone(),
         false,
     )?;
-    let invoke_output = runtime
-        .run_tool_with_context(
-            "orbit.pipeline.invoke",
-            invoke_args(&job_name, input),
-            invoke_context,
-        )
-        .map_err(|err| {
-            let message = format!("pipeline.invoke failed: {err}");
-            child_dispatch::record_dispatch_failure(
-                runtime,
-                action,
-                parent_run_id.as_deref(),
-                parent_step_id.as_deref(),
-                &job_name,
-                &message,
-            );
-            DispatchError::action_failed(action, message)
-        })?;
+    let invoke_output = crate::adapter::tool_execution::run_tool_with_context(
+        runtime,
+        "orbit.pipeline.invoke",
+        invoke_args(&job_name, input),
+        invoke_context,
+    )
+    .map_err(|err| {
+        let message = format!("pipeline.invoke failed: {err}");
+        child_dispatch::record_dispatch_failure(
+            runtime.stored(),
+            action,
+            parent_run_id.as_deref(),
+            parent_step_id.as_deref(),
+            &job_name,
+            &message,
+        );
+        DispatchError::action_failed(action, message)
+    })?;
     if invoke_output_skipped(&invoke_output) {
         return Ok(invoke_output);
     }
@@ -482,7 +499,7 @@ pub(in super::super) fn invoke_detached(
         &invoke_output,
     )?;
     child_dispatch::checkpoint_submitted_child(
-        runtime,
+        runtime.stored(),
         action,
         parent_run_id.as_deref(),
         &dispatch,

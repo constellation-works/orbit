@@ -12,7 +12,8 @@ use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
-    DASHBOARD_PLUGIN_PAGE_ACTION, DASHBOARD_RESIDENT_WRITE, DASHBOARD_SCRIPT_GRANT,
+    DASHBOARD_ACT_APPROVE, DASHBOARD_PLUGIN_PAGE_ACTION, DASHBOARD_RESIDENT_WRITE,
+    DASHBOARD_SCRIPT_GRANT,
 };
 use orbit_core::app::run::Command as RunCommand;
 use orbit_core::app::task::{DashboardAction, DecisionListQuery, Outcome};
@@ -191,7 +192,10 @@ fn decision_task_hint(raw: Option<&str>) -> Result<Option<String>, String> {
 /// `resident_authority` answer widens a resident, so each takes the same
 /// operator session as the Scripts or Residents view's own action. A
 /// `plugin_request` answer runs the plugin's apply tool at operator ceiling,
-/// so it takes the operator session a plugin page action does.
+/// so it takes the operator session a plugin page action does. An
+/// `act_request` answer makes the calls its option carries as the operator,
+/// so it takes the operator session too; core checks the same session again
+/// before it records the approval.
 pub(super) async fn answer_decision(
     State(state): State<DashboardState>,
     caller: super::write_caller::WebWriteCaller,
@@ -219,7 +223,8 @@ pub(super) async fn answer_decision(
     // An answer that writes authority takes the operator session of the
     // view that grants it: a script grant, or a resident's widening. A
     // plugin request's answer runs a plugin tool with the operator's
-    // authority, like a plugin page action.
+    // authority, like a plugin page action. An act request's approval makes
+    // its option's calls as the operator.
     let governed = match gate {
         Some(DecisionGate::ScriptGrant) => Some(&DASHBOARD_SCRIPT_GRANT),
         Some(
@@ -228,6 +233,7 @@ pub(super) async fn answer_decision(
             | DecisionGate::ConsensusDecision,
         ) => Some(&DASHBOARD_RESIDENT_WRITE),
         Some(DecisionGate::PluginRequest) => Some(&DASHBOARD_PLUGIN_PAGE_ACTION),
+        Some(DecisionGate::ActRequest) => Some(&DASHBOARD_ACT_APPROVE),
         _ => None,
     };
     if let Some(governed) = governed

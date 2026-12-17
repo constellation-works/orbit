@@ -4,7 +4,9 @@ Usage: orbit run task-pilot [<TASK_ID>...] [OPTIONS]
 
 Arguments:
   [TASK_ID]...
-          Optional task IDs to audit. Omit for automatic discovery of proposed/backlog tasks with empty context_files or unassessed complexity
+          Optional task IDs to audit (default: automatic discovery)
+          
+          Discovery finds proposed/backlog tasks with empty context_files or unassessed complexity.
 
 Options:
       --base-branch <BRANCH>
@@ -39,7 +41,4 @@ Examples:
   orbit run task-pilot <TASK_ID> <TASK_ID>
   orbit run task-pilot --wait --json
 
-Pilots never promote or dispatch tasks. An omitted task list runs automatic
-discovery; explicit ids audit those tasks. Explicit tasks with different stored
-crews are submitted in separate runs. Inspect submitted runs with
-`orbit run history -j task_pilot_pipeline` and `orbit run show <RUN_ID>`.
+Pilots never promote or dispatch tasks. An omitted task list runs automatic discovery; explicit ids audit those tasks. Explicit tasks with different stored crews are submitted in separate runs. Inspect submitted runs with `orbit run history -j task_pilot_pipeline` and `orbit run show <RUN_ID>`.

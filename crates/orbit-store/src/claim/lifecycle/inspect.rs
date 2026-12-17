@@ -1,7 +1,6 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 
-use super::super::admission::decode_claim;
 use super::codec::{
     CLAIM, HANDOFF_SETTLEMENT, LATE_LEAF_CREW, LATE_LEAF_EFFORT, LATE_LEAF_MODEL,
     LEAF_RUN_EVIDENCE, STATE,
@@ -9,6 +8,7 @@ use super::codec::{
 use super::late_effort::{attach_late_leaf_crew, attach_late_leaf_effort, attach_late_leaf_model};
 use super::{decode, decode_state, invalid};
 use crate::claim::TaskCoordination;
+use crate::claim::admission::decode_claim;
 use crate::contract::*;
 
 impl TaskCoordination {
@@ -71,20 +71,6 @@ impl TaskCoordination {
             .enter_ordinary(|| self.task_claim_states_locked(task_id))
     }
 
-    fn inspect_locked<T>(
-        &self,
-        op: impl FnOnce() -> Result<T, OrbitError>,
-    ) -> Result<T, OrbitError> {
-        self.boundary.with_inspection("inspection", || {
-            if self.boundary.interrupted_commit()? {
-                return Err(invalid(
-                    "claim inspection unavailable until pending commit is recovered",
-                ));
-            }
-            op()
-        })
-    }
-
     /// [ORB-15962] One claim's state, read inside the boundary like
     /// [`Self::resolve_execution_claims`]. Claim and lifecycle rows outlive
     /// the mutation receipts that settlement prunes.
@@ -103,7 +89,7 @@ impl TaskCoordination {
     /// Caller holds the boundary and has already settled or excluded a
     /// pending commit. Reads only footprint-protecting claims via the v90
     /// partial index and hydrates each claim's sidecar rows by `claim_id`.
-    pub(in super::super) fn live_claim_states_locked(
+    pub(in crate::claim) fn live_claim_states_locked(
         &self,
     ) -> Result<Vec<ClaimInspection>, OrbitError> {
         let mut states = Vec::new();
@@ -119,7 +105,7 @@ impl TaskCoordination {
     /// Caller holds the boundary and has already settled or excluded a
     /// pending commit. Reads only one task's claims via the v90 expression
     /// index and hydrates each claim's sidecar rows by `claim_id`.
-    pub(in super::super) fn task_claim_states_locked(
+    pub(in crate::claim) fn task_claim_states_locked(
         &self,
         task_id: &str,
     ) -> Result<Vec<ClaimInspection>, OrbitError> {
@@ -133,44 +119,9 @@ impl TaskCoordination {
         Ok(states)
     }
 
-    fn hydrated_claim_state(&self, claim: ExecutionClaim) -> Result<ClaimInspection, OrbitError> {
-        let claim_id = claim.claim_id.clone();
-        let mut state = self.claim_state(claim)?;
-        if let Some(attribution) = self
-            .boundary
-            .task_coordination_row(HANDOFF_SETTLEMENT, &claim_id)?
-        {
-            attach_handoff_settlement(&mut state, &attribution.payload_json)?;
-        }
-        if let Some(report) = self
-            .boundary
-            .task_coordination_row(LATE_LEAF_EFFORT, &claim_id)?
-        {
-            attach_late_leaf_effort(&mut state, &report.payload_json)?;
-        }
-        if let Some(report) = self
-            .boundary
-            .task_coordination_row(LATE_LEAF_CREW, &claim_id)?
-        {
-            attach_late_leaf_crew(&mut state, &report.payload_json)?;
-        }
-        if let Some(report) = self
-            .boundary
-            .task_coordination_row(LATE_LEAF_MODEL, &claim_id)?
-        {
-            attach_late_leaf_model(&mut state, &report.payload_json)?;
-        }
-        state.leaf_run_evidence = self
-            .boundary
-            .task_coordination_row(LEAF_RUN_EVIDENCE, &claim_id)?
-            .map(|row| decode(&row.payload_json))
-            .transpose()?;
-        Ok(state)
-    }
-
     /// Caller holds the boundary and has already settled or excluded a
     /// pending commit.
-    pub(in super::super) fn claim_states_locked(&self) -> Result<Vec<ClaimInspection>, OrbitError> {
+    pub(in crate::claim) fn claim_states_locked(&self) -> Result<Vec<ClaimInspection>, OrbitError> {
         // Read the immutable sidecars once, rather than one query per claim.
         let attribution: std::collections::BTreeMap<_, _> = self
             .boundary
@@ -237,6 +188,55 @@ impl TaskCoordination {
             existing.as_ref().map(|row| row.payload_json.as_str()),
         )
     }
+
+    fn inspect_locked<T>(
+        &self,
+        op: impl FnOnce() -> Result<T, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        self.boundary.with_inspection("inspection", || {
+            if self.boundary.interrupted_commit()? {
+                return Err(invalid(
+                    "claim inspection unavailable until pending commit is recovered",
+                ));
+            }
+            op()
+        })
+    }
+
+    fn hydrated_claim_state(&self, claim: ExecutionClaim) -> Result<ClaimInspection, OrbitError> {
+        let claim_id = claim.claim_id.clone();
+        let mut state = self.claim_state(claim)?;
+        if let Some(attribution) = self
+            .boundary
+            .task_coordination_row(HANDOFF_SETTLEMENT, &claim_id)?
+        {
+            attach_handoff_settlement(&mut state, &attribution.payload_json)?;
+        }
+        if let Some(report) = self
+            .boundary
+            .task_coordination_row(LATE_LEAF_EFFORT, &claim_id)?
+        {
+            attach_late_leaf_effort(&mut state, &report.payload_json)?;
+        }
+        if let Some(report) = self
+            .boundary
+            .task_coordination_row(LATE_LEAF_CREW, &claim_id)?
+        {
+            attach_late_leaf_crew(&mut state, &report.payload_json)?;
+        }
+        if let Some(report) = self
+            .boundary
+            .task_coordination_row(LATE_LEAF_MODEL, &claim_id)?
+        {
+            attach_late_leaf_model(&mut state, &report.payload_json)?;
+        }
+        state.leaf_run_evidence = self
+            .boundary
+            .task_coordination_row(LEAF_RUN_EVIDENCE, &claim_id)?
+            .map(|row| decode(&row.payload_json))
+            .transpose()?;
+        Ok(state)
+    }
 }
 
 /// Projection only: mutations keep reading/writing the compatible lifecycle
@@ -267,7 +267,7 @@ fn claim_state_from_payload(
             let created = chrono::DateTime::parse_from_rfc3339(&claim.reservation_expires_at)
                 .map_err(|e| OrbitError::Store(e.to_string()))?
                 - chrono::Duration::seconds(
-                    super::super::admission::ADMISSION_RESERVATION_TTL_SECONDS.into(),
+                    crate::claim::admission::ADMISSION_RESERVATION_TTL_SECONDS.into(),
                 );
             ClaimInspection {
                 claim: claim.clone(),

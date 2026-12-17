@@ -230,8 +230,10 @@ impl_test_host! {
     impl RuntimeHostRunSettings for LifecycleHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 workspace_base_branch: BASE.to_string(),
                 unlocked_path_validation: self.unlocked_validation.lock().unwrap().clone(),
+                post_sync_check_commands: self.post_sync_checks.lock().unwrap().clone(),
                 generated_paths: self.generated_paths.lock().unwrap().clone(),
                 validation_build_output_env: vec!["BUILD_OUTPUT_DIR".into()],
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),
@@ -309,6 +311,7 @@ impl_test_host! {
         drop(tasks);
         if let Some(event) = update.status_event {
             let entry = TaskHistoryEntry {
+                actor: None,
                 note: update.status_note,
                 ..history_entry(Utc::now(), "system", &event)
             };
@@ -360,8 +363,11 @@ impl_test_host! {
         Ok(stored_record(&self.run_states, run_id))
     }
 
-    fn worker_invocation(&self) -> Option<orbit_types::tool::WorkerInvocation> {
-        self.worker.clone()
+    fn worker_claim(&self) -> Option<orbit_engine::WorkerClaim> {
+        self.worker.as_ref().map(|worker| orbit_engine::WorkerClaim {
+                run_id: worker.bound_run_id.clone(),
+                task_id: worker.task_id.clone(),
+            })
     }
 
     fn register_worker_process(&self, _pid: u32) -> Result<(), OrbitError> {
@@ -723,10 +729,6 @@ impl_test_host! {
             }
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for LifecycleHost {}
 }
 
 /// The bindings the recovery authority derives from a payload: it names the

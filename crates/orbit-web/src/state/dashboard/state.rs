@@ -7,20 +7,20 @@ use orbit_core::app::run;
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::workspace::WorkspaceRuntimeBinding;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use super::cache::{BuildSlots, CachedRuntime};
+use crate::doctor_report::DoctorReports;
+use crate::runtime_memo::RuntimeMemo;
 #[cfg(test)]
-use super::super::PrePublishHook;
-use super::super::{
+use crate::state::PrePublishHook;
+use crate::state::{
     CheckoutFingerprint, HostFileState, INITIAL_GENERATION, Pinned, PinnedHosts,
     RegistryFingerprint, RegistrySource, SINGLE_WORKSPACE_ID, Snapshot, SnapshotData, WsEntry,
     WsRejection, checkout_fingerprints,
 };
-use super::cache::CachedRuntime;
-use crate::doctor_report::DoctorReports;
-use crate::runtime_memo::RuntimeMemo;
 use crate::state::{HostTunnels, TunnelConfig, run_read};
 
 /// Test override for native clock status reads.
@@ -33,7 +33,7 @@ pub(crate) type ClockMutationHook = Arc<dyn Fn() -> Result<(), OrbitError> + Sen
 
 pub(in crate::state) struct StateInner {
     /// Captured process environment handed in at server startup.
-    env: Env,
+    pub(super) env: Env,
     /// The served Orbit root: an explicit `--root`, else `~/.orbit`. Passed as
     /// `global_root` when building per-workspace runtimes and observing host resources.
     pub(super) global_root: PathBuf,
@@ -47,6 +47,9 @@ pub(in crate::state) struct StateInner {
     host_tunnels: Arc<HostTunnels>,
     /// Lazily-built, cached runtimes keyed by workspace id.
     pub(super) runtimes: Mutex<HashMap<String, CachedRuntime>>,
+    /// One build lock per workspace id and snapshot generation while any
+    /// request holds it.
+    pub(super) builds: Mutex<BuildSlots>,
     /// Registry to reload from on refresh; `None` disables refresh (single /
     /// direct-entry global modes).
     pub(super) source: Option<RegistrySource>,
@@ -118,6 +121,10 @@ pub(in crate::state) struct StateInner {
     session_id: String,
     #[cfg(unix)]
     write_socket: std::sync::OnceLock<String>,
+    /// The directory holding this host's press key, set at boot once an
+    /// operator server has loaded or written the key. Unset on a server
+    /// without `--operator`, and when the key could not be prepared.
+    press_dir: std::sync::OnceLock<PathBuf>,
     /// Test seam: paused just before a freshly-built runtime is published.
     #[cfg(test)]
     pub(super) on_pre_publish: Mutex<Option<PrePublishHook>>,
@@ -264,13 +271,14 @@ impl DashboardState {
                 hosts,
                 host_tunnels,
                 runtimes: Mutex::new(runtimes),
+                builds: Mutex::default(),
                 source,
                 refresh_lock: Mutex::new(()),
                 last_fingerprint: Mutex::new(last_fingerprint),
                 last_checkout_fingerprints: Mutex::new(checkout_fingerprints),
                 // Next successful refresh allocates INITIAL_GENERATION + 1.
                 generation_counter: AtomicU64::new(INITIAL_GENERATION + 1),
-                audit_summary: RuntimeMemo::new("audit summary aggregation"),
+                audit_summary: RuntimeMemo::bounded("audit summary aggregation", 128),
                 cost: RuntimeMemo::new("managed-execution cost"),
                 routines: RuntimeMemo::new("routine health"),
                 plugin_panels: RuntimeMemo::new("plugin panel execution"),
@@ -290,6 +298,7 @@ impl DashboardState {
                 ),
                 #[cfg(unix)]
                 write_socket: std::sync::OnceLock::new(),
+                press_dir: std::sync::OnceLock::new(),
                 #[cfg(test)]
                 on_pre_publish: Mutex::new(None),
                 #[cfg(test)]
@@ -340,6 +349,7 @@ impl DashboardState {
                 .unwrap_or_else(PoisonError::into_inner);
             if guard.is_none() {
                 *guard = Some(Arc::new(orbit_core::app::host::host_resource_monitor(
+                    self.env(),
                     &self.inner.global_root,
                 )?));
             }
@@ -508,6 +518,16 @@ impl DashboardState {
     #[cfg(unix)]
     pub(crate) fn write_socket(&self) -> Option<&str> {
         self.inner.write_socket.get().map(String::as_str)
+    }
+
+    /// Record where this host's press key lives. Set once at boot.
+    pub(crate) fn set_press_dir(&self, dir: PathBuf) {
+        let _ = self.inner.press_dir.set(dir);
+    }
+
+    /// Where this host's press key lives, when this server checks tokens.
+    pub(crate) fn press_dir(&self) -> Option<&Path> {
+        self.inner.press_dir.get().map(PathBuf::as_path)
     }
 
     /// Observe the native host clock.

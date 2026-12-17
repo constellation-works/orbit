@@ -396,7 +396,7 @@ impl CiQueries for FakeQueries {
                     .map(|(text, source_complete)| (text.as_str(), *source_complete))
             });
         let (text, source_complete) = scripted.unwrap_or(("", true));
-        let mut log = super::super::query::bounded_run_log(text, max_bytes);
+        let mut log = crate::executor::automation::ci::query::bounded_run_log(text, max_bytes);
         log.source_complete = source_complete;
         Ok(log)
     }

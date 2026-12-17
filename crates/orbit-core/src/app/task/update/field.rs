@@ -10,13 +10,14 @@ use orbit_types::task::{
 
 use super::artifacts::validate_pr_status;
 use super::entry::{TaskFieldWriter, ValidatedTaskFieldEdits};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::CreationCrewAssignment;
 use crate::app::task::{
     TaskCrewPoolPort, TaskResidentPort, TaskUpdateParams, canonicalize_context_files_for_read,
     context_workspace_root, normalize_context_files_for_write,
 };
-use crate::application::contracts::CreationCrewAssignment;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Re-check, under the task lock, the creation intent an operator
 /// surface's screening derived before the write: every newly authorized
@@ -25,7 +26,7 @@ use crate::application::contracts::CreationCrewAssignment;
 /// or replaced it makes this write fail instead of storing a missing
 /// target with no authorization behind it.
 pub(super) fn ensure_context_creation_current(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     creation: &crate::app::task::ContextCreationAuthorization,
     context_files: &[String],
@@ -57,7 +58,7 @@ pub(super) fn ensure_context_creation_current(
 /// `writer` is this caller's trusted class. Light-delivery tag additions
 /// consult it, not the process environment alone [ORB-16872].
 pub(crate) fn validate_and_normalize_task_field_edits(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     task: &Task,
     mut params: TaskUpdateParams,
@@ -89,10 +90,10 @@ pub(crate) fn validate_and_normalize_task_field_edits(
     if let Some(Some(value)) = &params.pr_status {
         params.pr_status = Some(validate_pr_status(value)?);
     }
-    let context_root = context_workspace_root(&rt.paths().repo_root, None);
+    let context_root = context_workspace_root(&rt.base().paths().repo_root, None);
     if let Some(candidates) = params.context_files.take() {
         let candidates = normalize_context_files_for_write(candidates, &context_root)?;
-        ensure_context_creation_current(rt, task, &params.context_creation, &candidates)?;
+        ensure_context_creation_current(rt.stored(), task, &params.context_creation, &candidates)?;
         params.context_files = Some(candidates);
     } else {
         // Creation intent describes a replacement scope; without one there
@@ -117,6 +118,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
                 return Ok::<_, OrbitError>(None);
             }
             Ok(rt
+                .stored()
                 .stores()
                 .tasks()
                 .get_task(dep_id)?
@@ -153,6 +155,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         // process has no agent envelope — the normal shape of a
         // user-launched MCP server. Removing a tag stays allowed.
         let mapped_review_skip = rt
+            .base()
             .review_skip_settings()
             .tags()
             .map(str::to_string)
@@ -195,8 +198,9 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         let granted = normalize_required_tools(granted);
         task::validate_granted_tools(rt, &granted)?;
         if granted != task.granted_tools {
-            task::refuse_run_bound_tool_names(rt, GRANTED_TOOLS_FIELD, &granted)?;
-            let state = super::grant_window::admit_granted_tools_change(rt, task, params.status)?;
+            task::refuse_run_bound_tool_names(rt.host(), GRANTED_TOOLS_FIELD, &granted)?;
+            let state =
+                super::grant_window::admit_granted_tools_change(rt.stored(), task, params.status)?;
             granted_tools_change = Some((task.granted_tools.clone(), state));
             params.granted_tools = Some(granted);
         }
@@ -213,7 +217,8 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         .as_deref()
         .is_some_and(|tags| tags != task.tags.as_slice());
     if tags_changed || params.requires_labels.is_some() {
-        rt.refuse_unservable_labels(
+        crate::unit::host_label::refuse_unservable_labels(
+            rt.stored(),
             params.tags.as_deref().unwrap_or(&task.tags),
             params
                 .requires_labels
@@ -229,7 +234,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
     let mut crew_assignment = None;
     let mut crew_redraw_history = None;
     if let Some(crew) = &mut params.crew {
-        *crew = rt.canonical_task_crew_name(crew.as_deref())?;
+        *crew = rt.host().canonical_task_crew_name(crew.as_deref())?;
         if crew.is_none() {
             crew_assignment = crate::app::port::TaskJob(rt).creation_crew(
                 params.complexity.or(task.complexity),
@@ -251,8 +256,8 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         } else {
             // An explicit update must not pin a disabled crew onto a task.
             // A human crew is no agent: it is assigned, never dispatched.
-            if !rt.is_human_crew(crew.as_deref()) {
-                rt.resolve_crew_for_task(None, crew.as_deref())?;
+            if !rt.host().is_human_crew(crew.as_deref()) {
+                rt.host().resolve_crew_for_task(None, crew.as_deref())?;
             }
             crew_assignment = crew.as_ref().map(|crew| CreationCrewAssignment {
                 crew: crew.clone(),
@@ -295,7 +300,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         }
     }
     if let Some(orchestrator) = &mut params.orchestrator {
-        *orchestrator = rt.canonical_crew_name(orchestrator.as_deref())?;
+        *orchestrator = rt.host().canonical_crew_name(orchestrator.as_deref())?;
         if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
             return Err(OrbitError::InvalidInput(format!(
                 "task {id} is {}; orchestrator can only be changed while proposed or backlog",
@@ -310,9 +315,9 @@ pub(crate) fn validate_and_normalize_task_field_edits(
             None => task.crew.clone(),
         };
         if let Some(crew) = crew.as_deref()
-            && !rt.is_human_crew(Some(crew))
+            && !rt.host().is_human_crew(Some(crew))
         {
-            task::refuse_unsatisfiable_os_crew(rt, tags, crew)?;
+            task::refuse_unsatisfiable_os_crew(rt.host(), tags, crew)?;
         }
     }
     if params.status == Some(TaskStatus::Done) && task.status != TaskStatus::Done {
@@ -320,7 +325,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         if let Some(relations) = &params.relations {
             preview.relations = relations.clone();
         }
-        task::ensure_resolves_are_workspace_local(rt, &preview)?;
+        task::ensure_resolves_are_workspace_local(rt.stored(), &preview)?;
     }
 
     Ok(ValidatedTaskFieldEdits {

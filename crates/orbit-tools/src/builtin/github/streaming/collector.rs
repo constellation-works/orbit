@@ -1,6 +1,5 @@
 use orbit_common::security::redaction::redact_all;
 
-use super::super::diagnostic;
 use super::checkout::{CheckoutEvidenceCollector, runner_log_payload, split_log_line};
 use super::model::{
     LogSelection, MAX_CHECKOUT_LOG_SCAN_BYTES, STREAM_BATCH_BYTES, StreamedLog,
@@ -10,6 +9,7 @@ use super::selection::{
     WindowBoundaryTokens, cut_continues_token, excerpt_without_orphaned_tail_token,
     excerpt_without_partial_prefix, excerpt_without_partial_suffix,
 };
+use crate::builtin::github::diagnostic;
 
 /// Incrementally retain the head/tail excerpt and checkout evidence from a
 /// potentially large log. `scan_limit` makes incomplete identity explicit
@@ -41,7 +41,7 @@ pub struct StreamedLogCollector {
     tail_dropped: Vec<u8>,
     evidence: CheckoutEvidenceCollector,
     diagnostic: diagnostic::DiagnosticCollector,
-    nextest: super::super::nextest_regions::NextestRegions,
+    nextest: crate::builtin::github::nextest_regions::NextestRegions,
     selection: Option<LogSelection>,
     window_tokens: WindowBoundaryTokens,
     line_tokens: WindowBoundaryTokens,
@@ -113,7 +113,7 @@ impl StreamedLogCollector {
                 MAX_CHECKOUT_LOG_SCAN_BYTES,
             ),
             diagnostic: diagnostic::DiagnosticCollector::default(),
-            nextest: super::super::nextest_regions::NextestRegions::default(),
+            nextest: crate::builtin::github::nextest_regions::NextestRegions::default(),
             selection: None,
             window_tokens: WindowBoundaryTokens::default(),
             line_tokens: WindowBoundaryTokens::default(),

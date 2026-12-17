@@ -3,7 +3,7 @@
 use chrono::Utc;
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::workspace::HubCoordinationExecutor;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_engine::HostEnvironment;
 use orbit_store::contract::{V2AuditEventFilter, V2AuditEventInsertParams};
@@ -28,15 +28,11 @@ fn binding(repo: &Path, logical: &str, partition: &str) -> WorkspaceRuntimeBindi
     }
 }
 
-fn tool(runtime: &OrbitRuntime, name: &str, input: Value) -> Value {
+fn tool(runtime: &Run, name: &str, input: Value) -> Value {
     call(runtime, name, input).unwrap_or_else(|error| panic!("{name}: {error}"))
 }
 
-fn call(
-    runtime: &OrbitRuntime,
-    name: &str,
-    input: Value,
-) -> Result<Value, orbit_common::OrbitError> {
+fn call(runtime: &Run, name: &str, input: Value) -> Result<Value, orbit_common::OrbitError> {
     orbit_core::test_support::EngineHost::new(runtime).run_tool_with_context(
         name,
         input,
@@ -51,7 +47,7 @@ fn call(
     )
 }
 
-fn reserve(runtime: &OrbitRuntime, ttl: u32) -> Value {
+fn reserve(runtime: &Run, ttl: u32) -> Value {
     tool(
         runtime,
         "orbit.task.locks.reserve",
@@ -59,7 +55,7 @@ fn reserve(runtime: &OrbitRuntime, ttl: u32) -> Value {
     )
 }
 
-fn claim(runtime: &OrbitRuntime, ttl: u32) -> Value {
+fn claim(runtime: &Run, ttl: u32) -> Value {
     tool(
         runtime,
         "orbit.workspace.claim.acquire",
@@ -67,10 +63,11 @@ fn claim(runtime: &OrbitRuntime, ttl: u32) -> Value {
     )
 }
 
-fn seed_recovery(runtime: &OrbitRuntime, event_id: &str, run_id: &str) {
+fn seed_recovery(runtime: &Run, event_id: &str, run_id: &str) {
     runtime
+        .stored()
         .insert_v2_audit_event(&V2AuditEventInsertParams {
-            workspace_id: runtime.workspace_id().unwrap(),
+            workspace_id: runtime.base().workspace_id().unwrap(),
             event_id: event_id.into(),
             source: "v2_envelope".into(),
             schema_version: 1,
@@ -110,17 +107,22 @@ fn selected_shared_root_isolates_records_reservations_and_claims() {
         std::fs::write(repo.join("shared.txt"), name).unwrap();
         let logical = format!("ws_{name}");
         HubCoordinationExecutor::register_workspace(&root, &logical, name).unwrap();
-        OrbitRuntime::from_roots_with_binding(&root, &root, binding(&repo, &logical, "ws_alpha"))
-            .unwrap()
+        orbit_core::composition::from_roots_with_binding(
+            &root,
+            &root,
+            binding(&repo, &logical, "ws_alpha"),
+        )
+        .unwrap()
     };
     let alpha = open("alpha");
     let beta = open("beta");
-    assert_eq!(alpha.workspace_id().unwrap(), "ws_alpha");
-    assert_eq!(beta.workspace_id().unwrap(), "ws_beta");
+    assert_eq!(alpha.base().workspace_id().unwrap(), "ws_alpha");
+    assert_eq!(beta.base().workspace_id().unwrap(), "ws_beta");
     // Opening the same root without a selected binding retains compatibility.
     assert_eq!(
-        OrbitRuntime::from_roots(&root, &root)
+        orbit_core::composition::from_roots(&root, &root)
             .unwrap()
+            .base()
             .workspace_id()
             .unwrap(),
         "ws_alpha"
@@ -181,12 +183,15 @@ fn selected_shared_root_isolates_records_reservations_and_claims() {
         (&alpha, "alpha-run", "beta-run", "alpha-event"),
         (&beta, "beta-run", "alpha-run", "beta-event"),
     ] {
-        let events = runtime
-            .list_v2_audit_events(V2AuditEventFilter::default())
-            .unwrap();
+        let events = orbit_core::runtime::list_v2_audit_events(
+            runtime.stored(),
+            V2AuditEventFilter::default(),
+        )
+        .unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_id, event_id);
         let recovery = runtime
+            .stored()
             .collect_run_recovery_attempts_for_runs(&[own.into(), foreign.into()])
             .unwrap();
         assert_eq!(recovery.by_run_id[own].state, "recorded");
@@ -270,8 +275,8 @@ fn ordinary_checkout_keeps_its_partition_after_logical_registration() {
     let root = repo.join(".orbit");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(repo.join("shared.txt"), "fixture").unwrap();
-    let unregistered = OrbitRuntime::from_roots(&global, &root).unwrap();
-    let partition = unregistered.workspace_id().unwrap();
+    let unregistered = orbit_core::composition::from_roots(&global, &root).unwrap();
+    let partition = unregistered.base().workspace_id().unwrap();
     let friction = tool(
         &unregistered,
         "orbit.friction.add",
@@ -281,30 +286,33 @@ fn ordinary_checkout_keeps_its_partition_after_logical_registration() {
     assert_eq!(reserve(&unregistered, 60)["reserved"], true);
     assert_eq!(claim(&unregistered, 60)["acquired"], true);
 
-    let registered = OrbitRuntime::from_roots_with_binding(
+    let registered = orbit_core::composition::from_roots_with_binding(
         &global,
         &root,
         binding(&repo, "ws_registered", &partition),
     )
     .unwrap();
     assert_ne!(partition, "ws_registered");
-    assert_eq!(registered.workspace_id().unwrap(), partition);
+    assert_eq!(registered.base().workspace_id().unwrap(), partition);
     assert_eq!(
         tool(&registered, "orbit.friction.list", json!({}))[0]["id"],
         friction["id"]
     );
     assert_eq!(
-        registered
-            .list_v2_audit_events(V2AuditEventFilter {
+        orbit_core::runtime::list_v2_audit_events(
+            registered.stored(),
+            V2AuditEventFilter {
                 source: Some("v2_envelope".into()),
                 ..Default::default()
-            })
-            .unwrap()[0]
+            }
+        )
+        .unwrap()[0]
             .event_id,
         "checkout-event"
     );
     assert_eq!(
         registered
+            .stored()
             .collect_run_recovery_attempts("checkout-run")
             .unwrap()
             .state,

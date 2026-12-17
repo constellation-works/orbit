@@ -8,8 +8,9 @@ use super::{
     enable_plugin_from_dashboard, enable_plugin_in_workspace, list_plugins,
     plugin_panel_refresh_ms, read_plugin_panel,
 };
+use crate::Core;
 use crate::app::exec::{DashboardOrigin, DashboardRow, Operation};
-use crate::{Core, OrbitRuntime};
+use crate::runtime::Run;
 
 /// The enablement record a dashboard write changes.
 pub enum DashboardScope {
@@ -51,7 +52,7 @@ impl DashboardToggle {
 /// A panel read bound to the loaded plugin and its cache window. The dashboard
 /// executes this read on a cache miss, so a cache hit never invokes the tool.
 pub struct PanelRead {
-    runtime: OrbitRuntime,
+    runtime: Run,
     namespace: String,
     panel: String,
     ttl: Duration,
@@ -59,8 +60,8 @@ pub struct PanelRead {
 
 impl PanelRead {
     pub(super) fn new(core: &Core, namespace: String, panel: String) -> Result<Self, OrbitError> {
-        let runtime = core.runtime();
-        let refresh_ms = plugin_panel_refresh_ms(runtime, &namespace, &panel)?;
+        let runtime = core.run()?;
+        let refresh_ms = plugin_panel_refresh_ms(runtime.host(), &namespace, &panel)?;
         Ok(Self {
             runtime: runtime.clone(),
             namespace,
@@ -85,7 +86,7 @@ pub(super) fn toggle(
     core: &Core,
     toggle: DashboardToggle,
 ) -> Result<Option<PluginSummary>, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.host()?;
     let DashboardToggle {
         namespace,
         scope,
@@ -105,7 +106,9 @@ pub(super) fn toggle(
             enable_plugin_in_workspace(runtime, &namespace, false)?.summary
         }
         (false, DashboardScope::Host) => disable_plugin(runtime, &namespace)?,
-        (false, DashboardScope::Workspace) => disable_plugin_in_workspace(runtime, &namespace)?,
+        (false, DashboardScope::Workspace) => {
+            disable_plugin_in_workspace(runtime.stored(), &namespace)?
+        }
     };
     Ok(Some(summary))
 }

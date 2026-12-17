@@ -4,7 +4,7 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskLintFinding, TaskLintSeverity};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 
 /// Token classes a description names legitimately but that never sit in the
 /// checkout.
@@ -15,7 +15,7 @@ const NON_REPOSITORY_TOKENS: &[(&str, &str)] = &[
     ("absolute host path", "/tmp/u.json"),
 ];
 
-fn lint_description(runtime: &OrbitRuntime, description: &str) -> Vec<TaskLintFinding> {
+fn lint_description(runtime: &Run, description: &str) -> Vec<TaskLintFinding> {
     let task = task::add_task(
         runtime,
         TaskAddParams {
@@ -25,7 +25,9 @@ fn lint_description(runtime: &OrbitRuntime, description: &str) -> Vec<TaskLintFi
         },
     )
     .unwrap();
-    task::lint_task(runtime, &task.id).unwrap().findings
+    task::lint_task(runtime.stored(), &task.id)
+        .unwrap()
+        .findings
 }
 
 fn path_findings(findings: &[TaskLintFinding]) -> Vec<&TaskLintFinding> {
@@ -54,7 +56,7 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
     std::fs::create_dir_all(&workspace).unwrap();
     std::fs::create_dir_all(lint_source.parent().unwrap()).unwrap();
     std::fs::write(&lint_source, "// lint\n").unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
 
     for (class, token) in NON_REPOSITORY_TOKENS {
         let findings = lint_description(&runtime, &format!("Reads {token} for the task."));
@@ -156,7 +158,7 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
         },
     )
     .unwrap();
-    let declared_findings = task::lint_task(&runtime, &declared_task.id)
+    let declared_findings = task::lint_task(runtime.stored(), &declared_task.id)
         .unwrap()
         .findings;
     assert!(
@@ -183,7 +185,9 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
         },
     )
     .unwrap();
-    let suffix_findings = task::lint_task(&runtime, &suffix_task.id).unwrap().findings;
+    let suffix_findings = task::lint_task(runtime.stored(), &suffix_task.id)
+        .unwrap()
+        .findings;
     assert!(
         suffix_findings.iter().any(|finding| {
             finding.check == "context_completeness"
@@ -210,7 +214,9 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
         },
     )
     .unwrap();
-    let docs_findings = task::lint_task(&runtime, &docs_task.id).unwrap().findings;
+    let docs_findings = task::lint_task(runtime.stored(), &docs_task.id)
+        .unwrap()
+        .findings;
     assert!(
         docs_findings.iter().any(|finding| {
             finding.check == "context_completeness"
@@ -243,7 +249,7 @@ fn lint_expands_brace_members_before_checking_paths() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "// fixture\n").unwrap();
     }
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
 
     for description in [
         "Edits `crates/x/{a,b}.rs`.",
@@ -293,7 +299,7 @@ fn lint_distinguishes_created_and_example_paths_from_existing_references() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
 
     for description in [
         "Move `crates/x/source.rs` to `api/runs/{failure,lineage,tasks}.rs`.",

@@ -19,15 +19,8 @@ pub fn task_selectors_contain_path(selectors: &[String], query_path: &str) -> bo
 }
 
 fn selector_matches_path(selector: &str, query: &str) -> bool {
-    let scope = if let Some(after) = selector.strip_prefix("file:") {
-        after
-    } else if let Some(after) = selector.strip_prefix("dir:") {
-        after
-    } else if let Some(after) = selector.strip_prefix("symbol:") {
-        // symbol:<file>#<name>:<kind> — keep only the file portion.
-        after.split('#').next().unwrap_or(after)
-    } else {
-        selector
+    let Some((scope, _)) = orbit_common::fs::selector::selector_path(selector) else {
+        return false;
     };
     let scope = normalize_path_for_match(scope);
     paths_overlap(&scope, query)

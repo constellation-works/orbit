@@ -10,7 +10,9 @@ Options:
           Show only disabled definitions
 
       --include-inactive-plugins
-          Also list definitions seeded by a plugin that is switched off in this workspace or on the host, marked inactive with the reason
+          Also list definitions seeded by a plugin that is switched off
+          
+          Covers a plugin switched off in this workspace or on the host; each is marked inactive with the reason
           
           [aliases: --all]
 

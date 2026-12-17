@@ -30,7 +30,7 @@ The sidebar follows the reader from setup to lookup. Labels are short and name t
 | **Get started** | Quickstart, Install, Connect your agent, Ship a first task, Delivery workflows | From nothing to a shipped task. |
 | **Concepts** | Overview, Tasks, Agents and crews, Activities and jobs, Routines and auto-tasks | The model to hold in your head. |
 | **Guides** | Overview, then six sub-groups: Deliver, Interfaces, Improve, Multiple machines, Maintain, Extend | One job per page. |
-| **Reference** | CLI, Configuration, the YAML formats, Policies, Where state lives, Resident mandates | Lookup. |
+| **Reference** | CLI, Configuration, the YAML formats, Policies, Where state lives, Resident mandates, Resident authority | Lookup. |
 | **Project** | Changelog, Security, Contributing, Privacy | About the project. |
 
 Rules:
@@ -62,7 +62,7 @@ Keep the page and the heading text, or add a redirect (anchors cannot be redirec
 
 ## 3. Visual system
 
-Dark is the default theme and light is available; neither is an afterthought. One accent
+Light is the default theme. Visitors can switch to dark. One accent
 colour, one type family per role, no decoration. All values are tokens in
 `src/styles/tokens.css`; no other stylesheet declares a colour, a type size or a spacing
 step of its own.
@@ -83,11 +83,9 @@ step of its own.
 A colour means one thing: the accent marks what you can follow or what is current, and
 amber appears only on the changelog's breaking-changes panel.
 
-`:root` carries the dark tokens, so a page renders dark without JavaScript;
-`:root[data-theme='light']` overrides them. The inline script in `ThemeProvider.astro`
-sets `data-theme` before first paint: light only when the visitor's stored choice
-(`orbit-theme-choice`) is `light`, dark otherwise, whatever the OS prefers. A plain page
-load saves nothing; the toggle saves an explicit choice.
+The site opens in light mode regardless of the OS preference. The inline script in
+`ThemeProvider.astro` applies a saved `orbit-theme-choice` of `dark` before first paint.
+Missing, invalid or inaccessible storage falls back to light. Only the toggle saves a choice.
 
 ### 3.2 Type
 
@@ -98,14 +96,15 @@ site loads no fonts from other domains. One scale:
 |---|---|---|
 | `--orbit-text-xs` | 12px | Eyebrows (sidebar group labels, "On this page"), badges, state pills. |
 | `--orbit-text-sm` | 13px | Captions and metadata. |
-| `--orbit-text-ui` | 14px | Navigation, code, tables, secondary copy. |
+| `--orbit-text-ui` | 14px | Navigation, code, code-block frame titles, tables, secondary copy. |
 | `--orbit-text-body` | 16px | Prose (line-height 1.65). |
 | `--orbit-text-lede` | 18px | `h3` and the homepage lede. |
 | `--orbit-text-h2` | 22px | `h2`. |
 | `--orbit-text-h1` | 32px | Page titles. |
 | `--orbit-text-display` | 44px | The homepage headline, and nothing else. |
 
-Elements of the same kind share a size and weight wherever they appear.
+Use Geist at 600 for page titles, 550 for section headings and 400 for body text.
+Use Geist Mono at 400 or 500 for code and compact labels.
 
 ### 3.3 Space and shape
 
@@ -127,6 +126,9 @@ Documentation pages use Starlight's three columns: sidebar, a content column of 
   (`documentation-tables`) and `plugins/inline-code.mjs`.
 - No page scrolls sideways at 375px or 1440px. A wide table or code block scrolls inside
   its own box.
+- On screens 50rem and wider a screenshot is at most 80% of the viewport tall. A tall
+  capture gives up width, so its text stays near body size; narrower screens keep the full
+  content width.
 - Below 50rem the homepage shows a Menu disclosure (`HomeMenu.astro`) for the section links
   and theme; documentation pages keep Starlight's sidebar menu.
 - The footer is one line: the licence and telemetry statement, and links to GitHub,
@@ -203,7 +205,7 @@ Mechanics:
 - Frontmatter needs `title` and `description`; the description is one plain sentence.
 - Content headings start at `h2`. A heading's text is its anchor, so renaming a heading
   breaks links to it: check §2's list and search the site before you rename.
-- Links are site-relative with a trailing slash (`/how-to/dashboard/#tasks`).
+- Links are site-relative with a trailing slash (`/how-to/dashboard/tasks/#tasks`).
 - Code fences always name a language. Asides (`:::note`, `:::tip`, `:::caution`) are for
   something the reader would be hurt by missing: at most one or two a page.
 - Pages are Markdown, written by hand. Three route groups under `src/pages/` are the

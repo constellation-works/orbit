@@ -5,14 +5,11 @@ use orbit_common::OrbitError;
 use serde_json::Value;
 
 use super::Consumer;
-use crate::OrbitRuntime;
 use crate::app::automation::consumer_key;
 use crate::app::tool_fields::serialize_error;
+use crate::runtime::Stored;
 
-pub(super) fn state(
-    runtime: &OrbitRuntime,
-    consumer: &Consumer,
-) -> Result<Option<Value>, OrbitError> {
+pub(super) fn state(runtime: &Stored, consumer: &Consumer) -> Result<Option<Value>, OrbitError> {
     let key = consumer_key(runtime, &consumer.kind, &consumer.name)?;
     runtime
         .sqlite_store()?
@@ -23,7 +20,7 @@ pub(super) fn state(
 }
 
 pub(super) fn evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     consumer: &Consumer,
     batch: &str,
 ) -> Result<Option<Vec<u8>>, OrbitError> {

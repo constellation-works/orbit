@@ -6,5 +6,6 @@ pub(super) fn tool_schema(name: &str) -> ToolSchema {
         description: String::new(),
         parameters: Vec::new(),
         builtin: true,
+        additional_properties: None,
     }
 }

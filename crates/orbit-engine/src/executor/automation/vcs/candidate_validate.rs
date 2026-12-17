@@ -44,6 +44,18 @@
 //! `workflow.unlocked_path_validation_commands` instead, when that is set
 //! (see [`super::validation_scope`]); every output and log names the scope.
 //!
+//! [ORB-34199] When the input's `base_synchronized` is true (the `sync_base`
+//! rebase brought in base commits), `workflow.post_sync_check_commands` run
+//! ahead of the selected validation commands (whether the full required list
+//! or narrowed `workflow.unlocked_path_validation_commands`), so a rebase that
+//! merges cleanly but no longer builds fails here and never reaches the push.
+//!
+//! [ORB-34289] A candidate that is still the `ownership_base_sha` head and was
+//! not rewritten onto new base commits has nothing new to validate: the step
+//! records `skipped_unchanged_candidate` and runs no command. A completion
+//! re-review round that passes without a repair over an unrewritten head
+//! therefore adds no build, while a rewritten one runs the post-sync checks.
+//!
 //! [ORB-16855] A candidate whose delivered tasks all carry `skip-validation`
 //! and whose every changed path since `base_sha` matches
 //! `workflow.light_delivery_paths` runs no command: the decision is
@@ -71,11 +83,15 @@ use super::handoff::completed_task_ids_from_input;
 use super::light_delivery::{light_delivery_decision, record_light_delivery};
 use super::required::judgment::{Evaluation, Lane, validation_decision};
 use super::validation_scope::validation_scope;
+use crate::context::RuntimeHostRunSettings;
 use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment, TaskAutomationUpdate, ValidatedTree,
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle, TaskAutomationUpdate, ValidatedTree,
+    VcsEnvironment,
 };
 use crate::executor::automation::input::{input_string_field, required_job_run_id};
+
+/// The decision of a candidate with nothing new to validate [ORB-34289].
+const SKIPPED_UNCHANGED_CANDIDATE: &str = "skipped_unchanged_candidate";
 
 /// Run the workspace's required commands on the owner's committed candidate
 /// and attach one captured log per command to every task the run delivers.
@@ -86,7 +102,8 @@ use crate::executor::automation::input::{input_string_field, required_job_run_id
 /// selectors with review provenance over any path none of them covers,
 /// whatever the requirement list holds.
 ///
-/// An empty requirement list runs no command. Otherwise the candidate must be
+/// An empty requirement list runs no command; its output still names the
+/// candidate's head, branch and base. Otherwise the candidate must be
 /// a clean checkout of a named branch that contains the `base_sha` this run
 /// synchronized onto, and must stay exactly that while the suite runs. A
 /// failing command fails the step after its log — those of the commands that
@@ -100,17 +117,22 @@ pub(in crate::executor::automation) fn candidate_validate<H>(
     input: &Value,
 ) -> Result<Value, OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let owned_paths = match input_string_field(input, "ownership_base_sha") {
         Some(ownership_base) => Some(attribute_reviewed_paths(host, input, &ownership_base)?),
         None => None,
     };
+    let env = host.run_settings().execution.delivery.clone();
+    if let Some(output) = unchanged_candidate(&env, input, owned_paths.as_deref())? {
+        return Ok(output);
+    }
     let replays = match completed_task_ids_from_input(input) {
         Some(task_ids) => deferred_replays(host, &task_ids)?,
         None => Vec::new(),
     };
-    let commands = with_replays(host.required_validation_commands(), &replays);
+    let required_commands = with_replays(host.required_validation_commands(), &replays);
+    let commands = with_post_sync_checks(host, input, required_commands.clone());
     if commands.is_empty() {
         // [ORB-17140] Optional reuse evidence: with nothing to run, the
         // effective policy is all an unchanged completion retry can bind.
@@ -133,6 +155,7 @@ where
         if let Some(owned_paths) = owned_paths {
             output["owned_paths"] = json!(owned_paths);
         }
+        observe_unvalidated_candidate(&env, input, &mut output)?;
         return Ok(output);
     }
     let run_id = required_job_run_id(input, "candidate_validate")?.to_string();
@@ -147,7 +170,7 @@ where
         .ok_or_else(|| OrbitError::InvalidInput("workspace_path is required".to_string()))?;
 
     let branch = git_output(
-        &host.process_env(),
+        &env,
         &workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?;
@@ -158,11 +181,15 @@ where
                 .to_string(),
         ));
     }
-    let candidate = git_output(&host.process_env(), &workspace_path, &["rev-parse", "HEAD"])?;
+    let candidate = git_output(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &["rev-parse", "HEAD"],
+    )?;
     let base_sha = input_string_field(input, "base_sha");
     if let Some(base_sha) = base_sha.as_deref()
         && !crate::executor::automation::vcs::git::is_ancestor(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &workspace_path,
             base_sha,
             &candidate,
@@ -173,7 +200,7 @@ where
         )));
     }
     require_clean_checkout(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &branch,
         &candidate,
@@ -208,12 +235,19 @@ where
         }
     }
     let tree = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &["rev-parse", "--verify", &format!("{candidate}^{{tree}}")],
     )?;
-    let scope = validation_scope(host, &workspace_path, &run_id, &task_ids, commands, &tree);
-    let commands = &scope.commands;
+    let scope = validation_scope(
+        host,
+        &workspace_path,
+        &run_id,
+        &task_ids,
+        required_commands.clone(),
+        &tree,
+    );
+    let commands = with_post_sync_checks(host, input, scope.commands.clone());
 
     // Capturing optional reuse evidence must not change ordinary validation.
     let completion_policy = host
@@ -292,7 +326,7 @@ where
         }
         if let Some(recovered) = judged.flaky() {
             require_clean_checkout(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 &workspace_path,
                 &branch,
                 &candidate,
@@ -309,7 +343,7 @@ where
         if let Some(known) = known {
             record_known_red(host, &task_ids, &known)?;
             require_clean_checkout(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 &workspace_path,
                 &branch,
                 &candidate,
@@ -319,7 +353,7 @@ where
             continue;
         }
         require_clean_checkout(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &workspace_path,
             &branch,
             &candidate,
@@ -337,7 +371,7 @@ where
             == Some(before)
     });
     let references = attach_logs(host, &task_ids, &run_id, &logs)?;
-    if scope.full {
+    if scope.full && !required_commands.is_empty() {
         // Optional evidence: a host that cannot keep it validates later
         // candidates of this run in full.
         if let Err(error) = host.record_validated_tree(&ValidatedTree {
@@ -347,7 +381,7 @@ where
             head: candidate.clone(),
             tree: tree.clone(),
             base_sha: base_sha.clone(),
-            commands: commands.clone(),
+            commands: required_commands,
         }) {
             tracing::warn!(
                 target: "orbit.engine.validation",
@@ -379,12 +413,92 @@ where
     Ok(output)
 }
 
+/// [ORB-35393] Record the head, named branch and base a run of no command
+/// skipped, so a later reader can bind the skip to the candidate it
+/// published. The decision still says no command ran: `tested_head` names the
+/// observed candidate, never a check. A detached HEAD records no branch, so a
+/// reader that needs one refuses.
+fn observe_unvalidated_candidate(
+    env: &dyn VcsEnvironment,
+    input: &Value,
+    output: &mut Value,
+) -> Result<(), OrbitError> {
+    let Some(workspace_path) = input_string_field(input, "workspace_path") else {
+        return Ok(());
+    };
+    let workspace_path = std::path::Path::new(&workspace_path);
+    let head = git_output(env, workspace_path, &["rev-parse", "HEAD"])?;
+    let branch = git_output(env, workspace_path, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    output["tested_head"] = json!(head);
+    if !branch.trim().is_empty() && branch != "HEAD" {
+        output["branch"] = json!(branch);
+    }
+    if let Some(base_sha) = input_string_field(input, "base_sha") {
+        output["base_sha"] = json!(base_sha);
+    }
+    Ok(())
+}
+
+/// The no-op output for a candidate that is the `ownership_base_sha` head and
+/// was not rewritten onto new base commits, `None` for any other candidate.
+fn unchanged_candidate(
+    env: &dyn VcsEnvironment,
+    input: &Value,
+    owned_paths: Option<&[String]>,
+) -> Result<Option<Value>, OrbitError> {
+    if input.get("base_synchronized").and_then(Value::as_bool) == Some(true) {
+        return Ok(None);
+    }
+    let (Some(ownership_base), Some(workspace_path)) = (
+        input_string_field(input, "ownership_base_sha"),
+        input_string_field(input, "workspace_path"),
+    ) else {
+        return Ok(None);
+    };
+    let head = git_output(
+        env,
+        std::path::Path::new(&workspace_path),
+        &["rev-parse", "HEAD"],
+    )?;
+    if head != ownership_base.trim() {
+        return Ok(None);
+    }
+    Ok(Some(json!({
+        "phase": "validate",
+        "decision": SKIPPED_UNCHANGED_CANDIDATE,
+        "note": "the candidate is unchanged since its last validated head and was not \
+                 rewritten onto new base commits; nothing new to validate",
+        "commands": [],
+        "validation": [],
+        "tested_head": head,
+        "owned_paths": owned_paths.unwrap_or_default(),
+    })))
+}
+
+/// Put `workflow.post_sync_check_commands` ahead of `commands` when the input
+/// says base synchronization changed the candidate [ORB-34199]. A rebase onto
+/// new base commits can break the build without a conflict, and the selected
+/// list (full required commands or narrowed unlocked-path commands) may not
+/// compile, so the checks run first and a failure stops delivery through the
+/// same repair path as any required command. A candidate that synchronization
+/// left untouched, or an unset setting, adds nothing, and a check the
+/// selected list also names runs once, at its post-sync position ahead of the
+/// remaining commands.
+fn with_post_sync_checks<H: HostEnvironment + ?Sized>(
+    host: &H,
+    input: &Value,
+    commands: Vec<String>,
+) -> Vec<String> {
+    let rewritten = input.get("base_synchronized").and_then(Value::as_bool) == Some(true);
+    host.run_settings().validation_commands(rewritten, commands)
+}
+
 /// Attribute every path the candidate changed since `ownership_base` to the
 /// delivered tasks. A reviewer may change any path a fix requires: a path
 /// none of the tasks' selectors covers widens the first task's selectors with
 /// review provenance rather than refusing. Shared ownership is accepted: a
 /// reviewer fix may touch a path two batched tasks both declare.
-fn attribute_reviewed_paths<H: RunLifecycle + ProcessEnvironment + ?Sized>(
+fn attribute_reviewed_paths<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     input: &Value,
     ownership_base: &str,
@@ -399,7 +513,7 @@ fn attribute_reviewed_paths<H: RunLifecycle + ProcessEnvironment + ?Sized>(
         .map(std::path::PathBuf::from)
         .ok_or_else(|| OrbitError::InvalidInput("workspace_path is required".to_string()))?;
     let changed = git_output_paths(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &[
             "diff",
@@ -475,7 +589,7 @@ fn attach_logs<H: RunLifecycle + ReviewGate + ?Sized>(
     // Absorbed PR synchronization also uses this runner on a claimed leaf:
     // there is no PR candidate to pin through claim_validate. Route its
     // diagnostic evidence through the trusted claim, never the local store.
-    let claimed = host.worker_invocation().is_some();
+    let claimed = host.worker_claim().is_some();
     if claimed {
         let claim = host.claim_execution_context()?;
         if task_ids != std::slice::from_ref(&claim.task_id) || run_id != claim.run_id {

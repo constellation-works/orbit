@@ -1,7 +1,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use chrono::{Duration, TimeZone, Utc};
-use orbit_core::test_support::{FixtureRuntime, fixture_core};
+use orbit_core::test_support::fixture_core;
 use std::net::IpAddr;
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -19,7 +19,7 @@ async fn remote_access_http_snapshot_excludes_out_of_order_expired_activity() {
         return;
     }
 
-    let runtime = Arc::new(FixtureRuntime::in_memory().expect("build runtime"));
+    let runtime = Arc::new(orbit_core::composition::in_memory().expect("build runtime"));
     let state = DashboardState::single(Arc::new(fixture_core(&runtime)));
     let access = state.remote_access();
     let device = Some(IpAddr::from([100, 64, 0, 1]));

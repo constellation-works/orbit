@@ -12,11 +12,13 @@ use super::fields::{
     require_object_field,
 };
 use super::{Command, Operation};
-use crate::OrbitRuntime;
 use crate::app::run::{
     ChildPipelineAdmission, ChildSubmission, JobCatalogEntry, JobRunCancelResultProfile,
+    PipelineSubmissionProfile,
 };
 use crate::app::tool_fields::{parse_task_priority, serialize_error};
+use crate::runtime::Host;
+use crate::runtime::Run;
 
 impl<'a> Command<'a, Value> {
     pub(crate) fn pipeline_invoke(
@@ -27,14 +29,7 @@ impl<'a> Command<'a, Value> {
         trigger: JobRunTrigger,
     ) -> Self {
         Self::new(Operation::command("pipeline", "invoke"), move |core| {
-            invoke(
-                core.runtime(),
-                input,
-                agent,
-                model,
-                reservation_owner,
-                trigger,
-            )
+            invoke(core.run()?, input, agent, model, reservation_owner, trigger)
         })
     }
 }
@@ -46,7 +41,16 @@ impl<'a> Command<'a, Value> {
         model: Option<String>,
     ) -> Self {
         Self::new(Operation::command("pipeline", "wait"), move |core| {
-            let runtime = core.runtime();
+            let runtime = core.run()?;
+            reject_unknown_tool_fields(
+                &input,
+                &[
+                    "run_ids",
+                    "timeout_seconds",
+                    "poll_interval_seconds",
+                    "model",
+                ],
+            )?;
             let run_ids = parse_string_array_field(&input, "run_ids")?;
             let timeout_seconds = crate::app::run::normalize_pipeline_wait_timeout(
                 parse_optional_timeout_seconds(&input)?,
@@ -59,7 +63,7 @@ impl<'a> Command<'a, Value> {
                     model.as_deref().or(agent.as_deref()),
                     model.as_deref(),
                 )
-                .unwrap_or_else(|| runtime.actor_label().to_string()),
+                .unwrap_or_else(|| runtime.base().actor_label().to_string()),
             )
             .filter(|value| !value.trim().is_empty());
             serde_json::to_value(crate::app::run::wait_pipeline_runs(
@@ -81,26 +85,32 @@ impl<'a> Command<'a, Value> {
         Self::new(Operation::command("pipeline", "invoke"), move |core| {
             let job_name = required_string(&input, &["job_name"], "job_name")?;
             let result = super::submit_pipeline_run_with_trigger(
-                core.runtime(),
+                core.run()?,
                 &job_name,
                 json!({}),
                 None,
                 actor.as_deref(),
                 trigger,
             )?;
-            serde_json::to_value(result).map_err(serialize_error("serialize pipeline invoke"))
+            Ok(Value::Object(
+                result.receipt(PipelineSubmissionProfile::Tool).fields(),
+            ))
         })
     }
 
     pub(crate) fn pipeline_cancel(input: Value, actor: Option<String>) -> Self {
         Self::new(Operation::command("pipeline", "cancel"), move |core| {
             let run_id = confirmed_cancel_run_id(&input)?;
-            let runtime = core.runtime();
-            runtime.ensure_coordination_task_write_permitted()?;
+            let runtime = core.run()?;
+            runtime
+                .stored()
+                .ensure_coordination_task_write_permitted()?;
             let result = super::cancel_job_run_with_options_and_policy(
                 runtime,
                 &run_id,
-                actor.as_deref().unwrap_or_else(|| runtime.actor_label()),
+                actor
+                    .as_deref()
+                    .unwrap_or_else(|| runtime.base().actor_label()),
                 "orbit.pipeline.cancel",
                 None,
                 false,
@@ -114,13 +124,13 @@ impl<'a> Command<'a, Value> {
 /// Validate a jobs-right call against the actual target before consensus can
 /// open an approval request or ledger an action.
 pub(crate) fn validate_resident_job_call(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     tool: &str,
     input: &Value,
 ) -> Result<(), OrbitError> {
     if tool == OrbitBuiltinAction::PipelineCancel.tool_name() {
         let run_id = confirmed_cancel_run_id(input)?;
-        let run = super::show_job_run_observed(runtime, &run_id)?;
+        let run = super::show_job_run_observed(runtime.stored(), &run_id)?;
         return require_resident_job(&run.job_id);
     }
 
@@ -169,7 +179,9 @@ pub(crate) fn validate_resident_job_call(
             job.job_id
         )));
     }
-    runtime.ensure_coordination_task_write_permitted()?;
+    runtime
+        .stored()
+        .ensure_coordination_task_write_permitted()?;
     Ok(())
 }
 
@@ -193,7 +205,7 @@ fn confirmed_cancel_run_id(input: &Value) -> Result<String, OrbitError> {
 }
 
 fn invoke(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -211,7 +223,7 @@ fn invoke(
             model.as_deref().or(agent.as_deref()),
             model.as_deref(),
         )
-        .unwrap_or_else(|| runtime.actor_label().to_string()),
+        .unwrap_or_else(|| runtime.base().actor_label().to_string()),
     )
     .filter(|value| !value.trim().is_empty());
     let result = match child_admission(reservation_owner) {
@@ -223,7 +235,7 @@ fn invoke(
             actor.as_deref(),
             &admission,
         )?,
-        None => ChildSubmission::Submitted(crate::app::run::submit_pipeline_run_with_trigger(
+        None => ChildSubmission::Submitted(crate::app::run::submit_catalog_job_run_with_priority(
             runtime,
             &job_name,
             payload,
@@ -233,9 +245,9 @@ fn invoke(
         )?),
     };
     match result {
-        ChildSubmission::Submitted(result) | ChildSubmission::Resolved(result) => {
-            serde_json::to_value(result).map_err(serialize_error("serialize pipeline invoke"))
-        }
+        ChildSubmission::Submitted(result) | ChildSubmission::Resolved(result) => Ok(
+            Value::Object(result.receipt(PipelineSubmissionProfile::Tool).fields()),
+        ),
         ChildSubmission::Skipped(reason) => Ok(serde_json::json!({
             "skipped": true,
             "reason": reason,

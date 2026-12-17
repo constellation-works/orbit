@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use super::super::stall::{self, dedupe_miss_hook};
-use crate::OrbitRuntime;
+use crate::app::automation::stall::{self, dedupe_miss_hook};
+use crate::runtime::Run;
 use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 
 struct ClearHook;
@@ -40,22 +40,17 @@ fn serialize_reports() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn runtime() -> (tempfile::TempDir, OrbitRuntime) {
+fn runtime() -> (tempfile::TempDir, Run) {
     let root = tempfile::tempdir().expect("tempdir");
     let global_root = root.path().join("global");
     let workspace_root = root.path().join("repo").join(".orbit");
     std::fs::create_dir_all(&global_root).expect("global root");
     std::fs::create_dir_all(&workspace_root).expect("workspace root");
-    let runtime = OrbitRuntime::from_roots(&global_root, &workspace_root).expect("runtime");
+    let runtime = crate::composition::from_roots(&global_root, &workspace_root).expect("runtime");
     (root, runtime)
 }
 
-fn report(
-    runtime: &OrbitRuntime,
-    consumer: &str,
-    commit: &str,
-    at: chrono::DateTime<Utc>,
-) -> String {
+fn report(runtime: &Run, consumer: &str, commit: &str, at: chrono::DateTime<Utc>) -> String {
     let divergence = HistoryDivergence {
         observed: SourceRevision {
             commit: commit.to_string(),
@@ -69,7 +64,7 @@ fn report(
         obligations: vec!["delivery d1 (evidence)".to_string()],
     };
     stall::report(
-        runtime,
+        runtime.host(),
         &StallReport {
             consumer,
             repository: "repo",
@@ -97,16 +92,16 @@ fn list_all(store: &Store, workspace_id: &str, files_root: &std::path::Path) -> 
 
 #[test]
 fn concurrent_reporters_for_one_divergence_persist_one_friction() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &concurrent_reporters_for_one_divergence_persist_one_friction,
     )) {
         return;
     }
     let _serialize = serialize_reports();
     let (_root, runtime) = runtime();
-    let store = runtime.sqlite_store().expect("store");
-    let workspace_id = runtime.workspace_id().expect("workspace");
-    let files_root = runtime.data_root().join("frictions");
+    let store = runtime.stored().sqlite_store().expect("store");
+    let workspace_id = runtime.base().workspace_id().expect("workspace");
+    let files_root = crate::runtime::data_root(runtime.base()).join("frictions");
     let saw_empty = Arc::new(AtomicBool::new(false));
     let gate = Arc::new((
         Mutex::new(Gate {
@@ -211,16 +206,16 @@ fn concurrent_reporters_for_one_divergence_persist_one_friction() {
 
 #[test]
 fn retries_and_sibling_consumers_reuse_one_divergence_record() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &retries_and_sibling_consumers_reuse_one_divergence_record,
     )) {
         return;
     }
     let _serialize = serialize_reports();
     let (root, runtime) = runtime();
-    let store = runtime.sqlite_store().expect("store");
-    let workspace_id = runtime.workspace_id().expect("workspace");
-    let files_root = runtime.data_root().join("frictions");
+    let store = runtime.stored().sqlite_store().expect("store");
+    let workspace_id = runtime.base().workspace_id().expect("workspace");
+    let files_root = crate::runtime::data_root(runtime.base()).join("frictions");
     let frictions =
         FrictionStore::open(store.clone(), &workspace_id, &files_root).expect("open friction");
     let at = Utc.with_ymd_and_hms(2026, 10, 4, 12, 0, 0).unwrap();
@@ -285,6 +280,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
         .add_or_reuse_with_key(
             &key_a,
             FrictionAddParams {
+                actor: None,
                 model: "system".to_string(),
                 title: Some("Duplicate".to_string()),
                 body: "Different body with no marker".to_string(),
@@ -321,6 +317,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
         .add_or_reuse_with_key(
             &key_a,
             FrictionAddParams {
+                actor: None,
                 model: "system".to_string(),
                 title: Some("Other workspace".to_string()),
                 body: "Independent workspace record".to_string(),
@@ -415,6 +412,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
             .add_or_reuse_with_key(
                 &key_a,
                 FrictionAddParams {
+                    actor: None,
                     model: "system".to_string(),
                     title: Some("Retry in target".to_string()),
                     body: "Should reuse re-homed copy".to_string(),
@@ -441,6 +439,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
             .add_or_reuse(
                 invalid,
                 FrictionAddParams {
+                    actor: None,
                     model: "system".to_string(),
                     title: Some("Invalid".to_string()),
                     body: "Should never be persisted".to_string(),

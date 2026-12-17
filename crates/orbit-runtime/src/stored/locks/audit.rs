@@ -8,11 +8,11 @@ use orbit_store::contract::{
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
 
-use crate::RuntimeKernel;
 use crate::audit::coordination::{CoordinationAuditEvent, record_coordination_audit_event};
+use crate::stored::Stored;
 
 pub fn emit_expired_reservation_events(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     expired_reservations: &[ExpiredTaskReservation],
 ) -> Result<(), OrbitError> {
     for expired in expired_reservations {
@@ -33,7 +33,7 @@ pub fn emit_expired_reservation_events(
 }
 
 pub fn emit_task_lock_release_event(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     reservation: &ReleasedTaskReservation,
     release_reason: TaskReservationReleaseReason,
 ) -> Result<(), OrbitError> {
@@ -54,7 +54,7 @@ pub fn emit_task_lock_release_event(
 }
 
 pub(super) fn record_task_lock_audit_event(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     command: &str,
     tool_name: &str,
     target_id: Option<&str>,
@@ -62,7 +62,7 @@ pub(super) fn record_task_lock_audit_event(
     status: AuditEventStatus,
     payload: Value,
 ) -> Result<(), OrbitError> {
-    let workspace_id = runtime.workspace_id()?;
+    let workspace_id = runtime.base().workspace_id()?;
     record_coordination_audit_event(
         runtime,
         CoordinationAuditEvent {
@@ -81,7 +81,7 @@ pub(super) fn record_task_lock_audit_event(
 /// One audit event per lease that lazy expiry ended during a lease
 /// operation, attributed to the tool whose call observed it.
 pub(super) fn emit_expired_lease_events(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     tool_name: &str,
     expired_leases: &[ExpiredTaskReservation],
 ) -> Result<(), OrbitError> {
@@ -102,14 +102,14 @@ pub(super) fn emit_expired_lease_events(
 }
 
 pub(super) fn record_lease_audit_event(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     command: &str,
     tool_name: &str,
     lease_id: Option<&str>,
     status: AuditEventStatus,
     payload: Value,
 ) -> Result<(), OrbitError> {
-    let workspace_id = runtime.workspace_id()?;
+    let workspace_id = runtime.base().workspace_id()?;
     let lease_id = lease_id.map(redact_all);
     record_coordination_audit_event(
         runtime,

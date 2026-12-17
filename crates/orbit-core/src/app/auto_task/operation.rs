@@ -22,8 +22,10 @@ use super::{
     AutoTaskAddParams, AutoTaskDeleteParams, AutoTaskTemplatePatch, AutoTaskUpdateParams,
     cursor_state_path, cursor_store,
 };
+use crate::Core;
 use crate::app::task;
-use crate::{Core, OrbitRuntime};
+use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// A field-scoped template edit: absent fields are unchanged and present
 /// lists replace the stored ones.
@@ -67,7 +69,7 @@ pub(super) fn dispatch(
     verb: AutoTaskVerb,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     match verb {
         AutoTaskVerb::Add => add(runtime, input, None),
         AutoTaskVerb::List => list(runtime, input),
@@ -76,7 +78,7 @@ pub(super) fn dispatch(
         AutoTaskVerb::Toggle => toggle(runtime, input),
         AutoTaskVerb::Delete => delete(runtime, input),
         AutoTaskVerb::Restore => to_json(&super::delete::auto_task_restore(
-            runtime,
+            runtime.stored(),
             &input.required_string("name")?,
         )?),
         AutoTaskVerb::Mint => mint(core, input),
@@ -89,7 +91,7 @@ pub(super) fn dispatch(
 /// enabled state. The dashboard operation admits an operator before this
 /// runs, since the fields can include tool grants.
 pub(super) fn create_from_fields(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     fields: Value,
     enabled: Option<bool>,
 ) -> Result<Value, OrbitError> {
@@ -97,11 +99,7 @@ pub(super) fn create_from_fields(
     add(runtime, &input, enabled)
 }
 
-fn add(
-    runtime: &OrbitRuntime,
-    input: &OperationInput,
-    enabled: Option<bool>,
-) -> Result<Value, OrbitError> {
+fn add(runtime: &Run, input: &OperationInput, enabled: Option<bool>) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     let description = input
         .optional_raw_string("description")?
@@ -135,12 +133,12 @@ fn add(
 /// unless `include_inactive_plugins` is true; then each is marked with the
 /// plugin and the reason it never fires. A delivery definition this host can
 /// never admit carries that reason too.
-fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+fn list(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let include_inactive_plugins = input
         .optional_bool("include_inactive_plugins")?
         .unwrap_or(false);
     let array = super::listing::auto_task_listing_state(
-        runtime,
+        runtime.host(),
         include_inactive_plugins,
         chrono::Utc::now(),
     )?
@@ -156,29 +154,30 @@ fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitEr
 /// One definition with the diagnostics that explain why it did or did not
 /// mint: where it is defined, how its settings layer over a bundled body, the
 /// host-local scheduler cursor, and a delivery definition's automation state.
-fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+fn show(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
-    let definition = existing_definition(runtime, &name)?;
+    let definition = existing_definition(runtime.base(), &name)?;
     // A definition listings hide still resolves here, marked inactive.
-    let listed = super::scheduler::listed_auto_task(runtime, definition);
+    let listed = super::scheduler::listed_auto_task(runtime.host(), definition);
     let mut value = projection::auto_task_definition_document(
         &listed,
-        crate::app::automation::auto_task_enabled(runtime, &listed.definition),
+        crate::app::automation::auto_task_enabled(runtime.base(), &listed.definition),
         listed.skipped_reason.as_deref(),
     )?;
-    let (definition_root, definition_path) = super::read::auto_task_read_source(runtime, &name)?
-        .ok_or_else(|| super::read::auto_task_missing(runtime, &name, true))?;
+    let (definition_root, definition_path) =
+        super::read::auto_task_read_source(runtime.base(), &name)?
+            .ok_or_else(|| super::read::auto_task_missing(runtime.base(), &name, true))?;
     value["definition_source"] = json!({
         "root": definition_root,
         "path": definition_path,
     });
-    match super::setting::auto_task_layering(runtime, &name) {
+    match super::setting::auto_task_layering(runtime.base(), &name) {
         Ok(layering) => value["layering"] = json!(layering),
         Err(error) => value["layering_error"] = json!(error.to_string()),
     }
     // An unreadable cursor file is reported, never rendered as "never
     // observed".
-    match cursor_store(&cursor_state_path(&runtime.paths().state_dir))
+    match cursor_store(&cursor_state_path(&runtime.base().paths().state_dir))
         .read()
         .auto_task()
         .get()
@@ -194,11 +193,11 @@ fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitEr
     }
     let definition = listed.definition;
     if let Some(note) =
-        crate::app::automation::review_crew_overrides_definition(runtime, &definition)
+        crate::app::automation::review_crew_overrides_definition(runtime.base(), &definition)
     {
         value["crew_overridden"] = json!(note);
     }
-    if let Some(condition) = projection::auto_task_condition_document(runtime, &definition) {
+    if let Some(condition) = projection::auto_task_condition_document(runtime.host(), &definition) {
         value["condition"] = condition;
     }
     if matches!(definition.schedule, AutoTaskSchedule::Deliveries { .. }) {
@@ -218,7 +217,7 @@ fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitEr
     Ok(value)
 }
 
-fn update(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+fn update(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     // The tool's `template` is a full replacement, including defaults for
     // omitted fields. `template_patch`, which the CLI composes from its flags,
@@ -252,19 +251,19 @@ fn update(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbit
     let definition = super::crud::auto_task_update(runtime, &name, params)?;
     let mut response = to_json(&definition)?;
     response["effective_enabled"] = json!(crate::app::automation::auto_task_enabled(
-        runtime,
+        runtime.base(),
         &definition
     ));
     let mut warnings = super::crud::auto_task_update_tool_warnings(runtime, &definition, waived)?;
     // An edited crew the review pool replaces would otherwise read as applied.
     warnings.extend(crate::app::automation::review_crew_overrides_definition(
-        runtime,
+        runtime.base(),
         &definition,
     ));
     with_warnings(response, warnings)
 }
 
-fn toggle(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+fn toggle(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     let enabled = match input.required_string("state")?.as_str() {
         "on" => true,
@@ -275,7 +274,7 @@ fn toggle(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbit
             )));
         }
     };
-    let condition = super::crud::auto_task_show(runtime, &name)?.is_some_and(|definition| {
+    let condition = super::crud::auto_task_show(runtime.base(), &name)?.is_some_and(|definition| {
         matches!(definition.schedule, AutoTaskSchedule::Condition { .. })
     });
     if input.optional_bool("dry_run")?.unwrap_or(false) {
@@ -301,7 +300,7 @@ fn toggle(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbit
     Ok(value)
 }
 
-fn delete(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+fn delete(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let report = super::delete::auto_task_delete(
         runtime,
         AutoTaskDeleteParams {
@@ -326,7 +325,7 @@ fn mint(core: &Core, input: &OperationInput) -> Result<Value, OrbitError> {
 
 /// Recover a delivery consumer stalled by settings or rebased history.
 /// Without an applying request this is a read-only preview.
-fn recover(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+fn recover(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     let request = RecoveryRequest {
         adopt_settings: input.optional_bool("adopt_settings")?.unwrap_or(false),
@@ -341,9 +340,9 @@ fn recover(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbi
         ));
     }
     let definition = if request.mutates() {
-        super::crud::require_local_auto_task(runtime, &name)?
+        super::crud::require_local_auto_task(runtime.base(), &name)?
     } else {
-        existing_definition(runtime, &name)?
+        existing_definition(runtime.base(), &name)?
     };
     let preview = crate::app::automation::recover_auto_task(
         runtime,
@@ -356,16 +355,16 @@ fn recover(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbi
 
 /// Forget one delivery consumer's coverage debt and re-baseline it. Without a
 /// `reason` this only previews what would be forgotten.
-fn reset(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+fn reset(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     let request = ResetRequest {
         reason: input.optional_string("reason")?.unwrap_or_default(),
         force: input.optional_bool("force")?.unwrap_or(false),
     };
     let definition = if request.mutates() {
-        super::crud::require_local_auto_task(runtime, &name)?
+        super::crud::require_local_auto_task(runtime.base(), &name)?
     } else {
-        existing_definition(runtime, &name)?
+        existing_definition(runtime.base(), &name)?
     };
     let preview = crate::app::automation::reset_auto_task(
         runtime,
@@ -376,10 +375,7 @@ fn reset(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitE
     serde_json::to_value(&preview).map_err(|error| OrbitError::InvalidInput(error.to_string()))
 }
 
-fn existing_definition(
-    runtime: &OrbitRuntime,
-    name: &str,
-) -> Result<AutoTaskDefinition, OrbitError> {
+fn existing_definition(runtime: &Base, name: &str) -> Result<AutoTaskDefinition, OrbitError> {
     super::crud::auto_task_show(runtime, name)?
         .ok_or_else(|| super::read::auto_task_missing(runtime, name, true))
 }

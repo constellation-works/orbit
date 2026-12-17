@@ -37,7 +37,7 @@ struct Host {
 
 impl Host {
     fn new() -> Self {
-        let temp = tempdir().expect("tempdir");
+        let temp = tempfile::tempdir_in(test_env::unenclosed_temp_dir()).expect("tempdir");
         let home = temp.path().join("home");
         fs::create_dir_all(&home).expect("create home");
         let host = Self { temp, home };

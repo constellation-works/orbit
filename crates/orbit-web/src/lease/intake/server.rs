@@ -66,55 +66,6 @@ struct IntakeServer {
     connections: Arc<Semaphore>,
 }
 
-impl LeaseIntakeSocket {
-    /// The accept loop, to spawn on the server's Tokio runtime; it runs until
-    /// the runtime drops it. Call from inside that runtime. The socket file
-    /// stays in place for as long as `self` lives.
-    pub(crate) fn serve(
-        &mut self,
-        state: DashboardState,
-        limits: IntakeLimits,
-    ) -> Result<impl Future<Output = ()> + Send + 'static, OrbitError> {
-        let limits = IntakeLimits {
-            max_frame_bytes: limits.max_frame_bytes.min(LEASE_INTAKE_MAX_FRAME_BYTES),
-            ..limits
-        };
-        let std_listener = self.listener.take().ok_or_else(|| {
-            OrbitError::Execution("the lease intake socket is already being served".to_string())
-        })?;
-        let listener = std_listener
-            .set_nonblocking(true)
-            .and_then(|()| UnixListener::from_std(std_listener))
-            .map_err(|error| OrbitError::Io(format!("lease intake socket: {error}")))?;
-        tracing::info!(
-            socket = %self.path.display(),
-            peer_user = %self.peer.name,
-            peer_uid = self.peer.uid,
-            "serving the lease intake socket"
-        );
-        let server = Arc::new(IntakeServer {
-            state,
-            peer_uid: self.peer.uid,
-            limits,
-            connections: Arc::new(Semaphore::new(limits.max_connections)),
-        });
-        Ok(async move {
-            loop {
-                let stream = match listener.accept().await {
-                    Ok((stream, _)) => stream,
-                    Err(error) => {
-                        tracing::warn!(%error, "lease intake accept failed");
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                        continue;
-                    }
-                };
-                let server = Arc::clone(&server);
-                tokio::spawn(async move { server.connection(stream).await });
-            }
-        })
-    }
-}
-
 impl IntakeServer {
     async fn connection(self: Arc<Self>, mut stream: UnixStream) {
         let peer_uid = match stream.peer_cred() {
@@ -339,6 +290,55 @@ impl IntakeServer {
             Ok(Ok(())) => Ok(()),
             _ => Err(()),
         }
+    }
+}
+
+impl LeaseIntakeSocket {
+    /// The accept loop, to spawn on the server's Tokio runtime; it runs until
+    /// the runtime drops it. Call from inside that runtime. The socket file
+    /// stays in place for as long as `self` lives.
+    pub(crate) fn serve(
+        &mut self,
+        state: DashboardState,
+        limits: IntakeLimits,
+    ) -> Result<impl Future<Output = ()> + Send + 'static, OrbitError> {
+        let limits = IntakeLimits {
+            max_frame_bytes: limits.max_frame_bytes.min(LEASE_INTAKE_MAX_FRAME_BYTES),
+            ..limits
+        };
+        let std_listener = self.listener.take().ok_or_else(|| {
+            OrbitError::Execution("the lease intake socket is already being served".to_string())
+        })?;
+        let listener = std_listener
+            .set_nonblocking(true)
+            .and_then(|()| UnixListener::from_std(std_listener))
+            .map_err(|error| OrbitError::Io(format!("lease intake socket: {error}")))?;
+        tracing::info!(
+            socket = %self.path.display(),
+            peer_user = %self.peer.name,
+            peer_uid = self.peer.uid,
+            "serving the lease intake socket"
+        );
+        let server = Arc::new(IntakeServer {
+            state,
+            peer_uid: self.peer.uid,
+            limits,
+            connections: Arc::new(Semaphore::new(limits.max_connections)),
+        });
+        Ok(async move {
+            loop {
+                let stream = match listener.accept().await {
+                    Ok((stream, _)) => stream,
+                    Err(error) => {
+                        tracing::warn!(%error, "lease intake accept failed");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        continue;
+                    }
+                };
+                let server = Arc::clone(&server);
+                tokio::spawn(async move { server.connection(stream).await });
+            }
+        })
     }
 }
 

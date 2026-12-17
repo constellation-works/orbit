@@ -20,7 +20,7 @@ fn unwatched_mandate(fx: &Fixture, cadence: Value) -> String {
         "schema": "resident.mandate/v1",
         "goal": "Keep the workspace's delivery moving",
         "exit_criteria": ["The operator ends the mandate"],
-        "workspaces": [fx.runtime.workspace_id().unwrap()],
+        "workspaces": [fx.runtime.base().workspace_id().unwrap()],
         "crew": "sol",
         "cadence": cadence
     });
@@ -69,7 +69,7 @@ fn acting_cycle(fx: &Fixture, mandate: &str, key: &str, subject: &str, not_befor
     fx.finish_cycle(&run);
 }
 
-/// Drain churn on `task`: edits and moves between active states.
+/// Drain churn on `task`: a description edit per round.
 fn churn(fx: &Fixture, task: &str, round: usize) {
     fx.update_task(
         task,
@@ -82,7 +82,7 @@ fn churn(fx: &Fixture, task: &str, round: usize) {
 
 #[test]
 fn an_unwatched_mandate_ignores_churn_and_cycles_at_its_heartbeat() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::wake_scope::an_unwatched_mandate_ignores_churn_and_cycles_at_its_heartbeat",
     ) {
         return;
@@ -99,9 +99,10 @@ fn an_unwatched_mandate_ignores_churn_and_cycles_at_its_heartbeat() {
         now + Duration::hours(2),
     );
 
-    // A busy workspace: the task it acted on is edited and moved between
-    // active states, and an info notice is posted. None of it is a state
-    // the mandate acts on, so the 5-minute floor never becomes the interval.
+    // A busy workspace: the task it acted on is moved to backlog and then has
+    // its description edited each minute, and an info notice is posted. None
+    // of it is a state the mandate acts on, so the 5-minute floor never
+    // becomes the interval.
     fx.update_task(
         &subject,
         TaskUpdateParams {
@@ -161,7 +162,7 @@ fn an_unwatched_mandate_ignores_churn_and_cycles_at_its_heartbeat() {
 
 #[test]
 fn a_checkpoints_next_wake_is_honoured_between_floor_and_heartbeat() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::wake_scope::a_checkpoints_next_wake_is_honoured_between_floor_and_heartbeat",
     ) {
         return;
@@ -208,7 +209,7 @@ fn a_checkpoints_next_wake_is_honoured_between_floor_and_heartbeat() {
 
 #[test]
 fn a_mandate_without_a_floor_gets_its_heartbeat_as_floor() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::wake_scope::a_mandate_without_a_floor_gets_its_heartbeat_as_floor",
     ) {
         return;
@@ -249,7 +250,7 @@ fn a_mandate_without_a_floor_gets_its_heartbeat_as_floor() {
 
 #[test]
 fn heartbeat_skips_unchanged_but_runs_when_watched_state_changes() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::wake_scope::heartbeat_skips_unchanged_but_runs_when_watched_state_changes",
     ) {
         return;
@@ -283,7 +284,7 @@ fn heartbeat_skips_unchanged_but_runs_when_watched_state_changes() {
     let result = fx.begin_cycle(&skip, now + Duration::hours(3));
     assert_eq!(result["cycle_count"], 0, "{result}");
     assert_eq!(result["skip_reason"], "unchanged", "{result}");
-    let comments = task::get_task_comments(&fx.runtime, &mandate).unwrap();
+    let comments = task::get_task_comments(fx.runtime.stored(), &mandate).unwrap();
     let checkpoint = comments
         .iter()
         .filter_map(|comment| {
@@ -298,19 +299,18 @@ fn heartbeat_skips_unchanged_but_runs_when_watched_state_changes() {
     let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
     assert_eq!(shown["stalled"], false, "{shown}");
     fx.stop_run(&skip, JobRunState::Success);
-    let request = fx
-        .runtime
-        .run_tool(
-            "orbit.decision.raise",
-            json!({
-                "task_id": acted, "model": "codex", "question": "Which next step?",
-                "options": [
-                    {"label": "Proceed", "consequence": "Proceed now.", "recommended": true},
-                    {"label": "Wait", "consequence": "Wait for later."}
-                ]
-            }),
-        )
-        .unwrap();
+    let request = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.raise",
+        json!({
+            "task_id": acted, "model": "codex", "question": "Which next step?",
+            "options": [
+                {"label": "Proceed", "consequence": "Proceed now.", "recommended": true},
+                {"label": "Wait", "consequence": "Wait for later."}
+            ]
+        }),
+    )
+    .unwrap();
     fx.update_task(
         &watched,
         TaskUpdateParams {
@@ -357,7 +357,7 @@ fn heartbeat_skips_unchanged_but_runs_when_watched_state_changes() {
         checkpoint["checkpoint"]["continuity"], "resumed",
         "{checkpoint}"
     );
-    let stored = task::get_task_comments(&fx.runtime, &mandate)
+    let stored = task::get_task_comments(fx.runtime.stored(), &mandate)
         .unwrap()
         .iter()
         .filter_map(
@@ -381,9 +381,9 @@ fn heartbeat_skips_unchanged_but_runs_when_watched_state_changes() {
 }
 
 #[test]
-fn a_sweep_starts_a_model_when_nothing_changed_and_heartbeats_between_start_none() {
+fn a_sweep_due_alone_starts_a_model_when_nothing_changed() {
     if !crate::dispatch_admission::isolated(
-        "resident_cycle::wake_scope::a_sweep_starts_a_model_when_nothing_changed_and_heartbeats_between_start_none",
+        "resident_cycle::wake_scope::a_sweep_due_alone_starts_a_model_when_nothing_changed",
     ) {
         return;
     }
@@ -391,12 +391,12 @@ fn a_sweep_starts_a_model_when_nothing_changed_and_heartbeats_between_start_none
     let subject = fx.task("Keep the export green");
     let swept = unwatched_mandate(
         &fx,
-        json!({"floor_minutes": 5, "heartbeat_minutes": 20, "sweep_minutes": 90}),
+        json!({"floor_minutes": 5, "heartbeat_minutes": 300, "sweep_minutes": 90}),
     );
     let shown = resident::show_resident_mandate(&fx.runtime, &swept).unwrap();
     assert_eq!(
         shown["mandate"]["cadence"],
-        json!({"floor_minutes": 5, "heartbeat_minutes": 20, "sweep_minutes": 90}),
+        json!({"floor_minutes": 5, "heartbeat_minutes": 300, "sweep_minutes": 90}),
         "{shown}"
     );
     let now = Utc::now();
@@ -408,26 +408,270 @@ fn a_sweep_starts_a_model_when_nothing_changed_and_heartbeats_between_start_none
         now + Duration::hours(8),
     );
 
-    // Between sweeps an unchanged heartbeat records `unchanged`, starts no
-    // model, and does not move the sweep clock.
-    for (key, minutes) in [
-        ("heartbeat-1", 25),
-        ("heartbeat-2", 50),
-        ("heartbeat-3", 75),
-    ] {
-        let run = fx.cycle_run(&swept, key);
-        let result = fx.begin_cycle(&run, now + Duration::minutes(minutes));
-        assert_eq!(result["cycle_count"], 0, "{result}");
-        assert_eq!(result["skip_reason"], "unchanged", "{result}");
-        fx.stop_run(&run, JobRunState::Success);
-    }
+    // Neither the heartbeat nor the sweep is due yet.
+    let run = fx.cycle_run(&swept, "early");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(50));
+    assert_eq!(result["skip_reason"], "not_due", "{result}");
+    fx.stop_run(&run, JobRunState::Success);
 
-    // With nothing changed for the sweep period, a model cycle starts.
+    // The heartbeat is not due, so the sweep alone starts a model with
+    // nothing changed.
     let run = fx.cycle_run(&swept, "sweep-1");
     let result = fx.begin_cycle(&run, now + Duration::minutes(95));
     assert_eq!(result["cycle_count"], 1, "{result}");
     let reasons = result["wake"]["reasons"].as_array().unwrap();
     assert!(reasons.contains(&json!("sweep")), "{result}");
+    assert!(!reasons.contains(&json!("heartbeat")), "{result}");
+}
+
+/// The incident shape: heartbeat and sweep on the same cadence, so every
+/// wake carries both reasons.
+fn coincident_mandate(fx: &Fixture) -> (String, String, DateTime<Utc>) {
+    coincident_mandate_with_rights(fx, &[])
+}
+
+/// [`coincident_mandate`] holding `rights`, so the attention its rights can act on qualifies.
+fn coincident_mandate_with_rights(
+    fx: &Fixture,
+    rights: &[&str],
+) -> (String, String, DateTime<Utc>) {
+    let subject = fx.add_task(TaskAddParams {
+        title: "Keep the export green".into(),
+        description: "An acted-on subject".into(),
+        acceptance_criteria: vec!["Green".into()],
+        crew: Some("dk".into()),
+        ..Default::default()
+    });
+    let mandate = unwatched_mandate(
+        fx,
+        json!({"floor_minutes": 5, "heartbeat_minutes": 60, "sweep_minutes": 60}),
+    );
+    if !rights.is_empty() {
+        fx.grant(&mandate, rights);
+    }
+    let now = Utc::now();
+    acting_cycle(
+        fx,
+        &mandate,
+        "resident-cycle-1",
+        &subject,
+        now + Duration::hours(8),
+    );
+    (subject, mandate, now)
+}
+
+#[test]
+fn a_sweep_coinciding_with_the_heartbeat_skips_when_nothing_changed() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::a_sweep_coinciding_with_the_heartbeat_skips_when_nothing_changed",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (_, mandate, now) = coincident_mandate(&fx);
+    // Every hourly wake carries heartbeat and sweep; none starts a model, and
+    // the unchanged checkpoint leaves the sweep clock where the last launch put it.
+    for hour in 1..=3 {
+        let run = fx.cycle_run(&mandate, &format!("hourly-{hour}"));
+        let result = fx.begin_cycle(&run, now + Duration::minutes(61 * hour));
+        assert_eq!(result["cycle_count"], 0, "{result}");
+        assert_eq!(result["skip_reason"], "unchanged", "{result}");
+        fx.stop_run(&run, JobRunState::Success);
+    }
+    let launches = task::get_task_history(fx.runtime.stored(), &mandate)
+        .unwrap()
+        .iter()
+        .filter(|entry| entry.event == "resident_model_launched")
+        .count();
+    assert_eq!(launches, 1, "only the acting cycle launched a model");
+}
+
+#[test]
+fn a_coinciding_sweep_that_finds_a_change_still_starts_a_model() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::a_coinciding_sweep_that_finds_a_change_still_starts_a_model",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (subject, mandate, now) = coincident_mandate(&fx);
+    let run = fx.cycle_run(&mandate, "hourly-1");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(61));
+    assert_eq!(result["skip_reason"], "unchanged", "{result}");
+    fx.stop_run(&run, JobRunState::Success);
+
+    fx.update_task(
+        &subject,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        },
+    );
+    let run = fx.cycle_run(&mandate, "hourly-2");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(122));
+    assert_eq!(result["cycle_count"], 1, "{result}");
+    let reasons = result["wake"]["reasons"].as_array().unwrap();
+    for reason in ["digest_changed", "heartbeat", "sweep"] {
+        assert!(reasons.contains(&json!(reason)), "{result}");
+    }
+}
+
+#[test]
+fn a_coinciding_sweep_that_finds_new_attention_starts_a_model_once() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::a_coinciding_sweep_that_finds_new_attention_starts_a_model_once",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (_, mandate, now) = coincident_mandate_with_rights(&fx, &["dispatch"]);
+    let run = fx.cycle_run(&mandate, "hourly-1");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(61));
+    assert_eq!(result["skip_reason"], "unchanged", "{result}");
+    fx.stop_run(&run, JobRunState::Success);
+
+    // A task nothing watches or acted on blocks: once it has stood for the
+    // condition hold, it joins the wake baseline (`digest_changed`) alongside
+    // the coinciding heartbeat and sweep.
+    let blocked = fx.task("Blocked delivery task");
+    super::would_wake::block_with_final_recovery(
+        &fx.runtime,
+        &fx.repo,
+        &blocked,
+        Some(&super::would_wake::escalate_without_options()),
+    );
+    let at = now + Duration::minutes(122);
+    let run = fx.cycle_run(&mandate, "hourly-2");
+    let brief = fx.begin_cycle(&run, at);
+    assert_eq!(brief["cycle_count"], 1, "{brief}");
+    let reasons = brief["wake"]["reasons"].as_array().unwrap();
+    for reason in ["digest_changed", "heartbeat", "sweep"] {
+        assert!(reasons.contains(&json!(reason)), "{brief}");
+    }
+    fx.append_history_at(
+        &mandate,
+        "resident_model_launched",
+        brief["cycle"].as_str().unwrap().into(),
+        at,
+    );
+    fx.checkpoint(&brief, &run);
+    fx.finish_cycle(&run);
+
+    // The read is recorded, so the same attention no longer forces a model.
+    let run = fx.cycle_run(&mandate, "hourly-3");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(183));
+    assert_eq!(result["cycle_count"], 0, "{result}");
+    assert_eq!(result["skip_reason"], "unchanged", "{result}");
+    fx.stop_run(&run, JobRunState::Success);
+
+    // A further item is new again.
+    let second = fx.task("Second blocked task");
+    super::would_wake::block_with_final_recovery(
+        &fx.runtime,
+        &fx.repo,
+        &second,
+        Some(&super::would_wake::escalate_without_options()),
+    );
+    let run = fx.cycle_run(&mandate, "hourly-4");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(244));
+    assert_eq!(result["cycle_count"], 1, "{result}");
+}
+
+#[test]
+fn a_coinciding_sweep_skips_when_unchanged_attention_is_already_present() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::a_coinciding_sweep_skips_when_unchanged_attention_is_already_present",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (_, mandate, now) = coincident_mandate_with_rights(&fx, &["dispatch"]);
+    let blocked = fx.task("Blocked delivery task");
+    super::would_wake::block_with_final_recovery(
+        &fx.runtime,
+        &fx.repo,
+        &blocked,
+        Some(&super::would_wake::escalate_without_options()),
+    );
+    // The first read of standing attention starts one model; a later one with
+    // the same item and the same wake baseline skips.
+    let at = now + Duration::minutes(61);
+    let run = fx.cycle_run(&mandate, "hourly-1");
+    let brief = fx.begin_cycle(&run, at);
+    assert_eq!(brief["cycle_count"], 1, "{brief}");
+    fx.append_history_at(
+        &mandate,
+        "resident_model_launched",
+        brief["cycle"].as_str().unwrap().into(),
+        at,
+    );
+    fx.checkpoint(&brief, &run);
+    fx.finish_cycle(&run);
+    for hour in 2..=3 {
+        let run = fx.cycle_run(&mandate, &format!("hourly-{hour}"));
+        let result = fx.begin_cycle(&run, at + Duration::minutes(61 * (hour - 1)));
+        assert_eq!(result["skip_reason"], "unchanged", "{result}");
+        fx.stop_run(&run, JobRunState::Success);
+    }
+}
+
+#[test]
+fn the_unchanged_skip_guards_still_hold_for_a_coinciding_sweep() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::the_unchanged_skip_guards_still_hold_for_a_coinciding_sweep",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (subject, mandate, now) = coincident_mandate(&fx);
+
+    // An open request on a task the resident acted on keeps the cycle.
+    orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.raise",
+        json!({
+            "task_id": subject, "model": "codex", "question": "Which next step?",
+            "options": [
+                {"label": "Proceed", "consequence": "Proceed now.", "recommended": true},
+                {"label": "Wait", "consequence": "Wait for later."}
+            ]
+        }),
+    )
+    .unwrap();
+    let run = fx.cycle_run(&mandate, "hourly-open-request");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(61));
+    assert_eq!(result["cycle_count"], 1, "{result}");
+    let reasons = result["wake"]["reasons"].as_array().unwrap();
+    assert!(reasons.contains(&json!("sweep")), "{result}");
+    assert!(!reasons.contains(&json!("digest_changed")), "{result}");
+}
+
+#[test]
+fn a_sweep_alongside_a_manager_wake_still_starts_a_model() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::a_sweep_alongside_a_manager_wake_still_starts_a_model",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (_, mandate, now) = coincident_mandate(&fx);
+    call(
+        &fx.runtime,
+        "orbit.resident.control",
+        json!({"task_id": mandate, "action": "wake", "reason": "Look now"}),
+        McpCapability::Operator,
+    )
+    .unwrap();
+    let run = fx.cycle_run(&mandate, "hourly-wake");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(61));
+    assert_eq!(result["cycle_count"], 1, "{result}");
+    assert!(
+        result["wake"]["reasons"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("wake")),
+        "{result}"
+    );
 }
 
 #[test]
@@ -474,7 +718,7 @@ fn abandoned_sweep_stays_due_until_provider_launch() {
     let subject = fx.task("Keep the export green");
     let mandate = unwatched_mandate(
         &fx,
-        json!({"floor_minutes": 5, "heartbeat_minutes": 20, "sweep_minutes": 90}),
+        json!({"floor_minutes": 5, "heartbeat_minutes": 300, "sweep_minutes": 90}),
     );
     let now = Utc::now();
     acting_cycle(
@@ -510,11 +754,15 @@ fn abandoned_sweep_stays_due_until_provider_launch() {
         recovered["cycle"].as_str().unwrap().into(),
         now + Duration::minutes(101),
     );
-    fx.write_checkpoint(&recovered, &retry, json!({}));
+    fx.write_checkpoint(
+        &recovered,
+        &retry,
+        json!({"next_wake": {"reason": "planned", "not_before": now + Duration::hours(8)}}),
+    );
     fx.finish_cycle(&retry);
     let later = fx.cycle_run(&mandate, "after-launch");
     let skipped = fx.begin_cycle(&later, now + Duration::minutes(126));
-    assert_eq!(skipped["skip_reason"], "unchanged", "{skipped}");
+    assert_eq!(skipped["skip_reason"], "not_due", "{skipped}");
     fx.stop_run(&later, JobRunState::Success);
     let next = fx.cycle_run(&mandate, "next-sweep");
     let result = fx.begin_cycle(&next, now + Duration::minutes(192));
@@ -525,4 +773,377 @@ fn abandoned_sweep_stays_due_until_provider_launch() {
             .contains(&json!("sweep")),
         "{result}"
     );
+}
+
+#[test]
+fn a_coinciding_sweep_does_not_skip_when_attention_is_degraded_and_skips_once_complete() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::a_coinciding_sweep_does_not_skip_when_attention_is_degraded_and_skips_once_complete",
+    ) {
+        return;
+    }
+    use orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget;
+    use std::sync::Arc;
+
+    let mut fx = fixture();
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let other_global = root.path().join("other-global");
+    let other_repo = root.path().join("other-repo");
+    std::fs::create_dir_all(&other_global).unwrap();
+    std::fs::create_dir_all(other_repo.join(".orbit")).unwrap();
+    std::fs::write(other_repo.join(".orbit/config.toml"), CONFIG).unwrap();
+    let other_raw =
+        orbit_core::composition::from_roots(&other_global, &other_repo.join(".orbit")).unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
+    let other_id = other_raw.base().workspace_id().unwrap();
+    assert_ne!(home_id, other_id);
+    let targets = vec![
+        FederatedWorkspaceTarget {
+            workspace_id: home_id.clone(),
+            name: fx.runtime.base().workspace_label(),
+            repo_root: fx.repo.clone(),
+        },
+        FederatedWorkspaceTarget {
+            workspace_id: other_id.clone(),
+            name: "other".into(),
+            repo_root: other_repo,
+        },
+    ];
+    let catalog = Arc::new(super::would_wake::TwoWorkspaces {
+        targets,
+        runtimes: vec![fx.runtime.clone(), other_raw.clone()],
+    });
+    fx.runtime = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
+    let other_runtime = orbit_core::runtime::with_workspace_catalog(other_raw, catalog);
+    let other_task = task::add_task(
+        &other_runtime,
+        TaskAddParams {
+            title: "Task in covered workspace".into(),
+            description: "Keeps a task id handy for recovery.".into(),
+            acceptance_criteria: vec!["Read cleanly.".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+
+    let subject = fx.task("Keep the export green");
+    let mandate = fx.add_task(TaskAddParams {
+        title: "[orchestration]: multi-ws sweep - sol".into(),
+        tags: vec!["resident".into()],
+        ..Default::default()
+    });
+    let body = json!({
+        "schema": "resident.mandate/v1",
+        "goal": "Keep both workspaces moving",
+        "exit_criteria": ["The operator ends the mandate"],
+        "workspaces": [home_id, other_id],
+        "crew": "sol",
+        "cadence": {"floor_minutes": 5, "heartbeat_minutes": 60, "sweep_minutes": 60}
+    });
+    fx.update_task(
+        &mandate,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+    );
+    fx.operator_call(
+        "orbit.resident.grant",
+        json!({
+            "task_id": mandate,
+            "add": ["dispatch"],
+            "workspaces": [home_id, other_id],
+        }),
+    );
+    let now = Utc::now();
+    acting_cycle(
+        &fx,
+        &mandate,
+        "resident-cycle-1",
+        &subject,
+        now + Duration::hours(8),
+    );
+
+    // First coincident sweep: complete read with no qualifying attention skips.
+    let run = fx.cycle_run(&mandate, "hourly-1");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(61));
+    assert_eq!(result["cycle_count"], 0, "{result}");
+    assert_eq!(result["skip_reason"], "unchanged", "{result}");
+    fx.stop_run(&run, JobRunState::Success);
+
+    // A pending task commit in the other covered workspace degrades attention
+    // while leaving visible items empty (same visible digest as hourly-1).
+    let connection = rusqlite::Connection::open(other_global.join("orbit.db")).unwrap();
+    connection
+        .execute(
+            "INSERT INTO task_commit_journal \
+                 (journal_id, workspace_id, task_id, state, intent_json, created_at) \
+             VALUES (?1, ?2, ?3, 'prepared', '{}', ?4)",
+            rusqlite::params![
+                "sweep-degraded-pending",
+                other_id,
+                other_task,
+                Utc::now().to_rfc3339()
+            ],
+        )
+        .unwrap();
+
+    // Repeated degraded reads must not record an `unchanged` skip.
+    for (hour, key) in [(2, "hourly-2"), (3, "hourly-3")] {
+        let at = now + Duration::minutes(61 * hour);
+        let run = fx.cycle_run(&mandate, key);
+        let brief = fx.begin_cycle(&run, at);
+        assert_eq!(brief["cycle_count"], 1, "{brief}");
+        let reasons = brief["wake"]["reasons"].as_array().unwrap();
+        assert!(reasons.contains(&json!("heartbeat")), "{brief}");
+        assert!(reasons.contains(&json!("sweep")), "{brief}");
+        assert!(!reasons.contains(&json!("digest_changed")), "{brief}");
+        fx.append_history_at(
+            &mandate,
+            "resident_model_launched",
+            brief["cycle"].as_str().unwrap().into(),
+            at,
+        );
+        fx.checkpoint(&brief, &run);
+        fx.finish_cycle(&run);
+    }
+
+    // Once the pending commit is cleared, the complete read matches the
+    // earlier complete baseline and records `unchanged`.
+    task::get_task_history(other_runtime.stored(), &other_task).unwrap();
+    let run = fx.cycle_run(&mandate, "hourly-4");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(244));
+    assert_eq!(result["cycle_count"], 0, "{result}");
+    assert_eq!(result["skip_reason"], "unchanged", "{result}");
+    fx.stop_run(&run, JobRunState::Success);
+}
+
+#[test]
+fn a_coinciding_sweep_does_not_skip_when_attention_is_capped() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::a_coinciding_sweep_does_not_skip_when_attention_is_capped",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (_, mandate, now) = coincident_mandate_with_rights(&fx, &["dispatch"]);
+
+    // Seed 200 qualifying blocked tasks (the per-workspace candidate cap).
+    for i in 0..200 {
+        let task_id = fx.task(&format!("Blocked task {i:03}"));
+        super::would_wake::block_with_final_recovery(
+            &fx.runtime,
+            &fx.repo,
+            &task_id,
+            Some(&super::would_wake::escalate_without_options()),
+        );
+    }
+
+    // Complete 200-item read starts a model once, then skips when unchanged.
+    let at = now + Duration::minutes(61);
+    let run = fx.cycle_run(&mandate, "hourly-1");
+    let brief = fx.begin_cycle(&run, at);
+    assert_eq!(brief["cycle_count"], 1, "{brief}");
+    fx.append_history_at(
+        &mandate,
+        "resident_model_launched",
+        brief["cycle"].as_str().unwrap().into(),
+        at,
+    );
+    fx.checkpoint(&brief, &run);
+    fx.finish_cycle(&run);
+
+    let run = fx.cycle_run(&mandate, "hourly-2");
+    let skipped = fx.begin_cycle(&run, now + Duration::minutes(122));
+    assert_eq!(skipped["cycle_count"], 0, "{skipped}");
+    assert_eq!(skipped["skip_reason"], "unchanged", "{skipped}");
+    fx.stop_run(&run, JobRunState::Success);
+
+    // A 201st blocked task sorts after the 200 older items, leaving the
+    // visible 200-item slice identical while `counts.truncated` is true.
+    let overflow = fx.task("Blocked task 200 (overflow)");
+    super::would_wake::block_with_final_recovery(
+        &fx.runtime,
+        &fx.repo,
+        &overflow,
+        Some(&super::would_wake::escalate_without_options()),
+    );
+
+    // Repeated capped sweeps must not record `unchanged`.
+    for (hour, key) in [(3, "hourly-3"), (4, "hourly-4")] {
+        let cycle_at = now + Duration::minutes(61 * hour);
+        let run = fx.cycle_run(&mandate, key);
+        let brief = fx.begin_cycle(&run, cycle_at);
+        assert_eq!(brief["cycle_count"], 1, "{brief}");
+        let reasons = brief["wake"]["reasons"].as_array().unwrap();
+        assert!(reasons.contains(&json!("heartbeat")), "{brief}");
+        assert!(reasons.contains(&json!("sweep")), "{brief}");
+        assert!(!reasons.contains(&json!("digest_changed")), "{brief}");
+        fx.append_history_at(
+            &mandate,
+            "resident_model_launched",
+            brief["cycle"].as_str().unwrap().into(),
+            cycle_at,
+        );
+        fx.checkpoint(&brief, &run);
+        fx.finish_cycle(&run);
+    }
+
+    // Resolving the 201st task restores a complete 200-item read matching the
+    // last complete baseline, so the next coincident sweep skips `unchanged`.
+    fx.update_task(
+        &overflow,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    );
+    let run = fx.cycle_run(&mandate, "hourly-5");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(305));
+    assert_eq!(result["cycle_count"], 0, "{result}");
+    assert_eq!(result["skip_reason"], "unchanged", "{result}");
+    fx.stop_run(&run, JobRunState::Success);
+}
+
+/// A held condition the last checkpoint recorded stays in the baseline across a
+/// degraded read, so the next complete read neither wakes the mandate nor
+/// re-delivers it.
+#[test]
+fn a_degraded_read_keeps_held_conditions_in_the_baseline() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::a_degraded_read_keeps_held_conditions_in_the_baseline",
+    ) {
+        return;
+    }
+    use orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget;
+    use std::sync::Arc;
+
+    let mut fx = fixture();
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let other_global = root.path().join("other-global");
+    let other_repo = root.path().join("other-repo");
+    std::fs::create_dir_all(&other_global).unwrap();
+    std::fs::create_dir_all(other_repo.join(".orbit")).unwrap();
+    std::fs::write(other_repo.join(".orbit/config.toml"), CONFIG).unwrap();
+    let other_raw =
+        orbit_core::composition::from_roots(&other_global, &other_repo.join(".orbit")).unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
+    let other_id = other_raw.base().workspace_id().unwrap();
+    let catalog = Arc::new(super::would_wake::TwoWorkspaces {
+        targets: vec![
+            FederatedWorkspaceTarget {
+                workspace_id: home_id.clone(),
+                name: fx.runtime.base().workspace_label(),
+                repo_root: fx.repo.clone(),
+            },
+            FederatedWorkspaceTarget {
+                workspace_id: other_id.clone(),
+                name: "other".into(),
+                repo_root: other_repo.clone(),
+            },
+        ],
+        runtimes: vec![fx.runtime.clone(), other_raw.clone()],
+    });
+    fx.runtime = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
+    let other_runtime = orbit_core::runtime::with_workspace_catalog(other_raw, catalog);
+    let add_other = |title: &str| {
+        task::add_task(
+            &other_runtime,
+            TaskAddParams {
+                title: title.into(),
+                description: "A task in the other covered workspace.".into(),
+                acceptance_criteria: vec!["Done".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+    };
+    let held = add_other("Held blocked task");
+    let journaled = add_other("Task with a pending commit");
+
+    let mandate = fx.add_task(TaskAddParams {
+        title: "[orchestration]: multi-ws condition baseline - sol".into(),
+        tags: vec!["resident".into()],
+        ..Default::default()
+    });
+    fx.update_task(
+        &mandate,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                json!({
+                    "schema": "resident.mandate/v1",
+                    "goal": "Keep both workspaces moving",
+                    "exit_criteria": ["The operator ends the mandate"],
+                    "workspaces": [home_id, other_id],
+                    "crew": "sol",
+                    "cadence": {"floor_minutes": 5, "heartbeat_minutes": 60}
+                })
+                .to_string(),
+            )],
+            ..Default::default()
+        },
+    );
+    fx.operator_call(
+        "orbit.resident.grant",
+        json!({"task_id": mandate, "add": ["dispatch"], "workspaces": [home_id, other_id]}),
+    );
+    super::would_wake::block_with_final_recovery(
+        &other_runtime,
+        &other_repo,
+        &held,
+        Some(&super::would_wake::escalate_without_options()),
+    );
+
+    // The first cycle sees the held condition and records it in its baseline.
+    let now = Utc::now() + Duration::minutes(11);
+    let run = fx.cycle_run(&mandate, "cond-baseline-1");
+    let brief = fx.begin_cycle(&run, now);
+    assert_eq!(brief["cycle_count"], 1, "{brief}");
+    assert_eq!(brief["condition_items_total"], 1, "{brief}");
+    fx.append_history_at(
+        &mandate,
+        "resident_model_launched",
+        brief["cycle"].as_str().unwrap().into(),
+        now,
+    );
+    fx.checkpoint(&brief, &run);
+    fx.finish_cycle(&run);
+
+    // A pending task commit degrades the other workspace's read.
+    let connection = rusqlite::Connection::open(other_global.join("orbit.db")).unwrap();
+    connection
+        .execute(
+            "INSERT INTO task_commit_journal \
+                 (journal_id, workspace_id, task_id, state, intent_json, created_at) \
+             VALUES (?1, ?2, ?3, 'prepared', '{}', ?4)",
+            rusqlite::params![
+                "condition-baseline-pending",
+                other_id,
+                journaled,
+                Utc::now().to_rfc3339()
+            ],
+        )
+        .unwrap();
+    let run = fx.cycle_run(&mandate, "cond-baseline-2");
+    let skipped = fx.begin_cycle(&run, now + Duration::minutes(61));
+    assert_eq!(skipped["cycle_count"], 0, "{skipped}");
+    assert_eq!(skipped["skip_reason"], "unchanged", "{skipped}");
+    fx.stop_run(&run, JobRunState::Success);
+
+    // The degraded read is gone: the condition the resident already saw
+    // starts no cycle and is not delivered again.
+    connection
+        .execute("DELETE FROM task_commit_journal", [])
+        .unwrap();
+    let run = fx.cycle_run(&mandate, "cond-baseline-3");
+    let complete = fx.begin_cycle(&run, now + Duration::minutes(122));
+    assert_eq!(complete["cycle_count"], 0, "{complete}");
+    assert_eq!(complete["skip_reason"], "unchanged", "{complete}");
+    fx.stop_run(&run, JobRunState::Success);
 }

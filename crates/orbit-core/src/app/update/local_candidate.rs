@@ -489,6 +489,7 @@ pub fn run_local_candidate_update(
         drop(staged);
         let contract = require_admission_contract(target, environment.probe_timeout)?;
         let admissions = acquire_current_admissions(
+            &environment.env,
             &environment.admission_roots,
             &candidate.sha256,
             contract.identity.as_ref(),
@@ -533,8 +534,11 @@ pub fn run_local_candidate_update(
 
     // What the staged copy resumes decides which live processes may stay:
     // those that hand over to it after the rename.
-    let admissions =
-        acquire_candidate_admissions(&environment.admission_roots, &contract.handover)?;
+    let admissions = acquire_candidate_admissions(
+        &environment.env,
+        &environment.admission_roots,
+        &contract.handover,
+    )?;
     report.handover = handover_of(&admissions).iter().map(Into::into).collect();
 
     // The swap installs the staged file, so hold it — and the target it

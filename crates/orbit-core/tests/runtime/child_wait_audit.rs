@@ -22,7 +22,7 @@ mod stop;
 
 use chrono::Utc;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::telemetry::incident::FailureClass;
@@ -55,18 +55,10 @@ thread_local! {
     };
 }
 
-fn prepared_poll_wait(duration: Duration) {
-    let ready = CHILD_PREPARED.with(|slot| slot.borrow_mut().take());
-    if let Some(ready) = ready {
-        ready.recv_timeout(Duration::from_secs(30)).unwrap();
-    }
-    std::thread::sleep(duration.min(Duration::from_millis(10)));
-}
-
 struct Fixture {
     global: PathBuf,
     repo: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
     parent: String,
     #[cfg(unix)]
@@ -84,23 +76,6 @@ struct Fixture {
     // host-resource sampler (see `Fixture::new`), so no owner is left
     // that can recreate a path inside the tree while `TempDir` removes it.
     root: TempDir,
-}
-
-#[cfg(unix)]
-struct Substitute {
-    run: String,
-    pid: u32,
-    process: orbit_common::process::signal::BoundProcess,
-    control: std::net::TcpStream,
-}
-
-#[cfg(unix)]
-fn reaped(pid: u32) -> bool {
-    // Signal zero is observational and, unlike process_is_alive, includes
-    // zombies. ESRCH therefore proves the supervisor has reaped the child.
-    // SAFETY: signal zero neither mutates memory nor delivers a signal.
-    let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    result == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 impl Fixture {
@@ -146,12 +121,13 @@ impl Fixture {
         // via an atomic write that recreates parent directories. It has
         // no join handle, so it could recreate the tree after teardown.
         // An injected probe keeps the monitor unsampled in the background.
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-            .unwrap()
-            .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+            crate::dispatch_admission::PressureProbe::calm(),
+        );
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         let parent = jobs
             .insert_job_run(PARENT, 1, Utc::now(), Some(json!({})), None)
@@ -186,7 +162,7 @@ impl Fixture {
         &self,
         results: Value,
         timeout_seconds: u64,
-        settle: impl FnOnce(&OrbitRuntime, &str) + Send,
+        settle: impl FnOnce(&Run, &str) + Send,
     ) -> (String, AuditEvent, Value) {
         self.observe_configured(results, timeout_seconds, None, settle)
     }
@@ -196,7 +172,7 @@ impl Fixture {
         results: Value,
         timeout_seconds: u64,
         on_timeout: Option<&str>,
-        settle: impl FnOnce(&OrbitRuntime, &str) + Send,
+        settle: impl FnOnce(&Run, &str) + Send,
     ) -> (String, AuditEvent, Value) {
         let before = self.child_runs();
         let (prepared, ready) = std::sync::mpsc::channel();
@@ -208,9 +184,11 @@ impl Fixture {
                 self.own_worker(&child).unwrap();
                 // A second runtime on the same roots, as a worker opens.
                 // Same no-background-sampler rule as `Fixture::new`.
-                let runtime = OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-                    .unwrap()
-                    .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
+                let runtime = orbit_core::runtime::with_host_resource_probe(
+                    orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit"))
+                        .unwrap(),
+                    crate::dispatch_admission::PressureProbe::calm(),
+                );
                 settle(&runtime, &child);
                 prepared.send(()).unwrap();
                 child
@@ -249,15 +227,21 @@ impl Fixture {
         });
         CHILD_PREPARED.with(|slot| slot.borrow_mut().take());
         std::fs::write(self.root.path().join(format!("ran-{child}")), "").unwrap();
-        let row =
-            orbit_core::app::audit::list_audit_events(&self.runtime, None, None, None, None, 1000)
-                .unwrap()
-                .into_iter()
-                .find(|event| {
-                    event.command == "pipeline.child_wait"
-                        && event.target_id.as_deref() == Some(child.as_str())
-                })
-                .unwrap_or_else(|| panic!("no pipeline.child_wait row for {child}"));
+        let row = orbit_core::app::audit::list_audit_events(
+            self.runtime.stored(),
+            None,
+            None,
+            None,
+            None,
+            1000,
+        )
+        .unwrap()
+        .into_iter()
+        .find(|event| {
+            event.command == "pipeline.child_wait"
+                && event.target_id.as_deref() == Some(child.as_str())
+        })
+        .unwrap_or_else(|| panic!("no pipeline.child_wait row for {child}"));
         (child, row, output)
     }
 
@@ -273,7 +257,7 @@ impl Fixture {
                 phase.get(), error.kind(), error.raw_os_error(), self.root.path().display()
             );
             if let Ok(log) = std::fs::read_to_string(
-                self.runtime.paths().logs_dir.join(format!("{child}.worker.log")),
+                self.runtime.base().paths().logs_dir.join(format!("{child}.worker.log")),
             ) {
                 let _ = writeln!(io::stderr(), "unacquired worker log: run={child}\n{log}");
             }
@@ -518,6 +502,7 @@ impl Drop for Fixture {
         for worker in workers.iter() {
             if let Ok(log) = std::fs::read_to_string(
                 self.runtime
+                    .base()
                     .paths()
                     .logs_dir
                     .join(format!("{}.worker.log", worker.run)),
@@ -549,7 +534,32 @@ impl Drop for Fixture {
     }
 }
 
-fn execute(runtime: &OrbitRuntime, child: &str) {
+fn prepared_poll_wait(duration: Duration) {
+    let ready = CHILD_PREPARED.with(|slot| slot.borrow_mut().take());
+    if let Some(ready) = ready {
+        ready.recv_timeout(Duration::from_secs(30)).unwrap();
+    }
+    std::thread::sleep(duration.min(Duration::from_millis(10)));
+}
+
+#[cfg(unix)]
+struct Substitute {
+    run: String,
+    pid: u32,
+    process: orbit_common::process::signal::BoundProcess,
+    control: std::net::TcpStream,
+}
+
+#[cfg(unix)]
+fn reaped(pid: u32) -> bool {
+    // Signal zero is observational and, unlike process_is_alive, includes
+    // zombies. ESRCH therefore proves the supervisor has reaped the child.
+    // SAFETY: signal zero neither mutates memory nor delivers a signal.
+    let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    result == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+fn execute(runtime: &Run, child: &str) {
     // The worker reports an unsuccessful run as an error; the parent's wait
     // reads the stored outcome.
     let _ = orbit_core::app::run::execute_pipeline_run_worker(runtime, child);

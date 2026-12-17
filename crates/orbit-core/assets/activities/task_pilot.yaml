@@ -361,6 +361,8 @@ spec:
                 behaviour the pinned code or contract contradicts. Every
                 entry holds promotion; there is no holds_promotion opt-out.
                 A criterion that matches the pinned contract gets no entry.
+                Description-level constraints without a criterion number are
+                not recorded here; they hold through `utility_warnings`.
               type: array
               items:
                 type: object
@@ -398,6 +400,8 @@ spec:
                         minLength: 1
                       holds_promotion:
                         type: boolean
+                      hold:
+                        enum: [sandboxed_git_metadata]
             surface_warnings:
               description: >
                 Findings with explicit admission severity. Advisory observations
@@ -755,10 +759,13 @@ spec:
     - Registration wiring: for a new or renamed action or a changed
       cross-module interface, inspect the existing sites it needs to resolve
       and run: the typed action catalog or registry, any embedding or asset
-      registry, the dispatcher, and module declarations or re-exports. Propose
-      a site only when source evidence shows it must change, and record why in
-      `assessment_rationale`. Do not sweep every registry or caller; a
-      same-name action-body-only change adds no registry selector.
+      registry, the dispatcher, and module declarations or re-exports. A new
+      `#[cfg(feature = "test-support")]` hook, or a new `pub` or `pub(crate)`
+      child-module re-export, changes the owning `mod.rs`: propose that
+      declaration file. Propose a site only when source evidence shows it must
+      change, and record why in `assessment_rationale`. Do not sweep every
+      registry or caller; a same-name action-body-only change adds no registry
+      selector.
     - Parent module declaration: when the plan creates a new Rust source or
       test file in a directory whose existing declaration file (`main.rs`,
       `mod.rs`, `lib.rs` or `<dir>.rs`) must declare it with a `mod`
@@ -875,6 +882,7 @@ spec:
     another OS's admission refusal requires no particular host: report it in
     none of `required_os`, `required_machine` or `utility_warnings`.
 
+    <!-- pilot-feasibility-rules:begin -->
     - **Sandboxed Git metadata writes.** Inspect the description and acceptance
       criteria for instructions that require the implementing agent to mutate
       the current checkout's Git metadata, including `git rebase`, index or
@@ -884,7 +892,8 @@ spec:
       `sync_base` step owns rebasing onto the integration branch.
       When a task instructs the implementer to perform one of these writes in
       the task checkout, return a `utility_warnings` object with
-      `holds_promotion: true`. Quote the instruction, explain that the managed
+      `hold: sandboxed_git_metadata` and `holds_promotion: true`. In
+      its `text`, quote the instruction, explain that the managed
       `.git` mount cannot accept it, and ask the author to remove the in-agent
       Git-write step and rely on `sync_base` for rebasing. For another required
       metadata write, ask for a supported pipeline/host route or a criterion
@@ -903,6 +912,7 @@ spec:
       - Title: `Test Orbit's git_rebase recovery`; criteria: `Add regression
         coverage using a disposable repository.` This is about Orbit's own
         `git_rebase` tests; do not emit a holding finding for those references.
+    <!-- pilot-feasibility-rules:end -->
 
     - **Tool feasibility.** A criterion is infeasible when it needs a tool over
       a transport that does not advertise it (an MCP session reaches only
@@ -1016,6 +1026,26 @@ spec:
       promotion. This adds only a promotion hold; do not claim an agent can
       record sign-off or change the existing operator promotion or resident
       `promote_held` guards.
+    - **Unmeetable before handoff.** The implementer hands off before the
+      PR exists, merges or runs CI, so a criterion cannot be met when it needs
+      one of these four shapes: (1) post-merge state, such as "agent-main CI
+      is green after it lands" or "the next scheduled run passes"; (2)
+      required PR checks, such as "required PR checks pass on the repair PR";
+      (3) an operator act, such as a sign-off, approval or manual deploy (an
+      owner or operator sign-off is the **Owner sign-off** hold above); (4)
+      interactive UI QA that the repository guide forbids or the lane has no
+      verified browser kit to run, such as "verified with manual QA under
+      repository UI rules" in a repository that bars UI tests. Return one
+      `utility_warnings` object with `holds_promotion: false` per such
+      criterion: name the criterion number, quote the phrase, say which shape
+      it is, and give the rewrite: move it to the reviewer or the pipeline, or
+      phrase it as the pre-handoff proxy (`make ci-guards`, the affected
+      tests, or the guide's pre-handoff checks). Do not report a criterion the
+      **Post-deploy** route types, manual dashboard QA the **Manual dashboard
+      QA** rule treats as feasible, or a criterion that asks the implementer
+      for a pre-handoff check only. For a task tagged `ci-failure-sweep`, the
+      sweep re-checks the base itself, so the rewrite for a "green after it
+      lands" criterion is to drop it.
     - **Contract existence.** Inventory every concrete contract required by
       the description and criteria: tools, tool output fields, schema fields,
       port methods, config sections and authority requirements. Check the
@@ -1078,6 +1108,29 @@ spec:
       field to a `contract_conflicts` entry; every entry holds promotion.
       A criterion that matches the pinned contract gets no entry. Do not
       weaken, restate or drop the criterion to clear the hold.
+      Check explicit description-level constraints the same way, even when no
+      criterion restates them: when the description names a pinned command and
+      separately requires preservation — for example it requires a file-only
+      or store-free read flow and states the change keeps behavior unchanged —
+      while the pinned implementation of that command reads persisted state
+      (cite the `path:line` at the revision showing the state read), the
+      description cannot be met as written without changing that behavior or
+      weakening the constraint. Apply the same dependency check above; when no
+      unfinished predecessor explicitly supplies the change, return a
+      `utility_warnings` object with `holds_promotion: true` whose text quotes
+      the description constraint and the preservation requirement and cites
+      the pinned `path:line` and what it reads. For example, a description
+      that requires scoped config reads to need only `Base` and states no
+      behavior change, while the pinned `effective config show` reads
+      persisted review-switch state, holds; the same description stating the
+      command may open stored state on demand for that state does not hold.
+      A description-level constraint has no criterion number: never record it
+      in `contract_conflicts` and never invent a criterion index for it;
+      `contract_conflicts` stays per-criterion. This is not an intended
+      behavior change: when the description states the new read or behavior
+      is the work, there is no conflict and no entry. Do not infer a conflict
+      from a vague or implicit constraint; hold only on an explicit
+      description requirement with evidenced pinned behavior.
     - **Rejected named step.** When a criterion or the description names
       another task as a step the outcome relies on, show that task and read
       its status and the note on the history entry that rejected or archived

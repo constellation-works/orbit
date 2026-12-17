@@ -160,13 +160,16 @@ fn exclusions<'a>(pass: &'a Value, crew: &str) -> Vec<&'a Value> {
 fn an_owners_limit_does_not_hold_an_unlimited_executor() {
     let pair = Pair::with_configs(CREWS, CREWS, &[Some("sol")]);
     let resets_at = (Utc::now() + Duration::hours(2)).trunc_subsecs(6);
-    pair.wire
-        .owner
-        .record_provider_limit(&codex_reading(100.0, resets_at))
-        .unwrap();
-    pair.follower
-        .record_provider_limit(&codex_reading(31.0, resets_at))
-        .unwrap();
+    orbit_core::runtime::record_provider_limit(
+        pair.wire.owner.stored(),
+        &codex_reading(100.0, resets_at),
+    )
+    .unwrap();
+    orbit_core::runtime::record_provider_limit(
+        pair.follower.stored(),
+        &codex_reading(31.0, resets_at),
+    )
+    .unwrap();
     let drain = pair.run_drain();
     let pass = pair.pass(&drain);
     for crew in ["sol", "luna"] {
@@ -184,13 +187,16 @@ fn a_limited_provider_sits_out_the_window_only_until_its_reading_lapses() {
     let drain = pair.run_drain();
     // The store keeps microseconds, so the expected reset must too.
     let resets_at = (Utc::now() + Duration::hours(2)).trunc_subsecs(6);
-    pair.wire
-        .owner
-        .record_provider_limit(&codex_reading(31.0, resets_at))
-        .expect("the owner's login still has capacity");
-    pair.follower
-        .record_provider_limit(&codex_reading(95.0, resets_at))
-        .expect("seed the follower's reading");
+    orbit_core::runtime::record_provider_limit(
+        pair.wire.owner.stored(),
+        &codex_reading(31.0, resets_at),
+    )
+    .expect("the owner's login still has capacity");
+    orbit_core::runtime::record_provider_limit(
+        pair.follower.stored(),
+        &codex_reading(95.0, resets_at),
+    )
+    .expect("seed the follower's reading");
 
     let limited = pair.pass(&drain);
     for crew in ["sol", "luna"] {
@@ -224,9 +230,11 @@ fn a_limited_provider_sits_out_the_window_only_until_its_reading_lapses() {
     );
 
     // The window rolled over: the next reading's reset has passed.
-    pair.follower
-        .record_provider_limit(&codex_reading(95.0, Utc::now() - Duration::seconds(1)))
-        .expect("record the lapsed reading");
+    orbit_core::runtime::record_provider_limit(
+        pair.follower.stored(),
+        &codex_reading(95.0, Utc::now() - Duration::seconds(1)),
+    )
+    .expect("record the lapsed reading");
     let lapsed = pair.pass(&drain);
     for crew in ["sol", "luna"] {
         assert!(exclusions(&lapsed, crew).is_empty(), "{lapsed:#}");
@@ -256,9 +264,11 @@ fn an_allowlist_restriction_with_an_unrelated_limited_crew_refuses_the_allowlist
     let pair = Pair::with_configs(CREWS, CREWS, &[Some("sol")]);
     pair.follower_cli("claude", "orbit-test-no-such-provider-cli");
     let resets_at = Utc::now() + Duration::hours(2);
-    pair.follower
-        .record_provider_limit(&codex_reading(95.0, resets_at))
-        .expect("seed the follower's reading");
+    orbit_core::runtime::record_provider_limit(
+        pair.follower.stored(),
+        &codex_reading(95.0, resets_at),
+    )
+    .expect("seed the follower's reading");
     let drain = pair
         .run_drain_with_input(json!({"destination": pair.destination, "allowed_crews": ["opus"]}));
 
@@ -285,9 +295,11 @@ fn an_allowlist_restriction_on_a_limited_crew_reports_provider_limit_refusal() {
     let pair = Pair::with_configs(CREWS, CREWS, &[Some("sol")]);
     pair.follower_cli("claude", "orbit-test-no-such-provider-cli");
     let resets_at = Utc::now() + Duration::hours(2);
-    pair.follower
-        .record_provider_limit(&codex_reading(95.0, resets_at))
-        .expect("seed the follower's reading");
+    orbit_core::runtime::record_provider_limit(
+        pair.follower.stored(),
+        &codex_reading(95.0, resets_at),
+    )
+    .expect("seed the follower's reading");
     let drain = pair
         .run_drain_with_input(json!({"destination": pair.destination, "allowed_crews": ["sol"]}));
 
@@ -326,9 +338,11 @@ fn a_pool_drawn_task_over_the_limit_is_offered_on_a_runnable_pool_member() {
     assert_eq!(drawn, "sol", "the pool drew its heavy member: {source:?}");
     assert_eq!(source.as_deref(), Some("pool:low"));
     let resets_at = (Utc::now() + Duration::hours(2)).trunc_subsecs(6);
-    pair.follower
-        .record_provider_limit(&codex_reading(95.0, resets_at))
-        .expect("seed the follower's reading");
+    orbit_core::runtime::record_provider_limit(
+        pair.follower.stored(),
+        &codex_reading(95.0, resets_at),
+    )
+    .expect("seed the follower's reading");
     let drain = pair.run_drain();
 
     let leaf = pair.queued_leaf(&drain, 1);
@@ -349,12 +363,11 @@ fn a_pool_drawn_task_over_the_limit_is_offered_on_a_runnable_pool_member() {
 /// waiting for its own provider.
 fn an_explicit_crew_over_the_limit_is_not_redrawn_on_a_pull() {
     let pair = Pair::with_configs(POOL_CREWS, POOL_CREWS, &[Some("sol")]);
-    pair.follower
-        .record_provider_limit(&codex_reading(
-            95.0,
-            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
-        ))
-        .expect("seed the follower's reading");
+    orbit_core::runtime::record_provider_limit(
+        pair.follower.stored(),
+        &codex_reading(95.0, (Utc::now() + Duration::hours(2)).trunc_subsecs(6)),
+    )
+    .expect("seed the follower's reading");
     let drain = pair.run_drain();
 
     let pass = pair.pass(&drain);
@@ -373,12 +386,11 @@ fn an_explicit_crew_over_the_limit_draws_from_its_pool_under_the_pool_setting() 
         1,
     );
     let pair = Pair::with_configs(&owner, POOL_CREWS, &[Some("sol")]);
-    pair.follower
-        .record_provider_limit(&codex_reading(
-            95.0,
-            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
-        ))
-        .expect("seed the follower's reading");
+    orbit_core::runtime::record_provider_limit(
+        pair.follower.stored(),
+        &codex_reading(95.0, (Utc::now() + Duration::hours(2)).trunc_subsecs(6)),
+    )
+    .expect("seed the follower's reading");
     let drain = pair.run_drain();
 
     let leaf = pair.queued_leaf(&drain, 1);
@@ -420,9 +432,11 @@ fn a_pool_drawn_task_waits_when_every_pool_member_is_limited() {
     let task = pair.tasks[0].clone();
     assert_eq!(recorded_crew(&pair, &task).0, "sol");
     let resets_at = (Utc::now() + Duration::hours(2)).trunc_subsecs(6);
-    pair.follower
-        .record_provider_limit(&codex_reading(95.0, resets_at))
-        .expect("seed the follower's reading");
+    orbit_core::runtime::record_provider_limit(
+        pair.follower.stored(),
+        &codex_reading(95.0, resets_at),
+    )
+    .expect("seed the follower's reading");
     let drain = pair.run_drain();
 
     let pass = pair.pass(&drain);
@@ -452,7 +466,7 @@ fn a_pool_drawn_task_waits_when_every_pool_member_is_limited() {
     );
 
     // The follower's pass names the reading and the reset.
-    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let recorded = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -498,8 +512,9 @@ fn a_pool_drawn_task_waits_when_every_pool_member_is_limited() {
         effective_capabilities: [McpCapability::Operator].into(),
         ..Default::default()
     };
-    let attention = owner
-        .execute_tool_command_dispatch_with_session_context(
+    let attention =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            owner,
             "orbit.attention",
             json!({"kind": ["provider_limit_wait"]}),
             None,
@@ -529,13 +544,15 @@ fn age_backlog_tasks(pair: &Pair) {
     let owner = &pair.wire.owner;
     for task in &pair.tasks {
         let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-            &orbit_store::maintenance::task_registry::task_registry_path(&owner.global_root()),
+            &orbit_store::maintenance::task_registry::task_registry_path(
+                &owner.base().global_root(),
+            ),
         )
         .unwrap();
         let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
             registry,
-            owner.workspace_id().unwrap(),
-            owner.sqlite_store().unwrap(),
+            owner.base().workspace_id().unwrap(),
+            owner.stored().sqlite_store().unwrap(),
         )
         .unwrap();
         let mut entry =
@@ -561,8 +578,8 @@ fn age_backlog_tasks(pair: &Pair) {
 fn record_owner_drain_census(pair: &Pair) -> String {
     let owner = &pair.wire.owner;
     let jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(
@@ -574,7 +591,7 @@ fn record_owner_drain_census(pair: &Pair) -> String {
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        owner,
+        owner.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({})),
     )
@@ -582,6 +599,7 @@ fn record_owner_drain_census(pair: &Pair) -> String {
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .unwrap();
     owner
+        .stored()
         .stores()
         .tasks()
         .record_executor_census(&ExecutorCensusEntry {
@@ -612,14 +630,18 @@ fn a_stopped_owner_census_row_falls_back_to_local_provider_limits() {
     age_backlog_tasks(&pair);
     let resets_at = (Utc::now() + Duration::hours(3)).trunc_subsecs(6);
     let run_id = record_owner_drain_census(&pair);
-    owner
-        .record_provider_limit(&codex_reading(95.0, resets_at))
+    orbit_core::runtime::record_provider_limit(owner.stored(), &codex_reading(95.0, resets_at))
         .unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
-    let census = owner.stores().tasks().recorded_executor_census().unwrap();
+    let census = owner
+        .stored()
+        .stores()
+        .tasks()
+        .recorded_executor_census()
+        .unwrap();
     assert_eq!(census.len(), 1, "one owner declaration: {census:#?}");
     let owner_row = &census[0];
     assert_eq!(owner_row.machine_id, OWNER);
@@ -646,12 +668,16 @@ fn a_stopped_owner_census_row_falls_back_to_local_provider_limits() {
     jobs.finalize_job_run(&run_id, JobRunState::Success, Utc::now(), None)
         .unwrap();
     // A new local reading arrives after the owner drain stopped.
-    owner
-        .record_provider_limit(&codex_reading(95.0, resets_at))
+    orbit_core::runtime::record_provider_limit(owner.stored(), &codex_reading(95.0, resets_at))
         .unwrap();
-    let task_before = task::get_task(owner, &pair.tasks[0]).unwrap();
-    let history_before = task::get_task_history(owner, &pair.tasks[0]).unwrap();
-    let census_before = owner.stores().tasks().recorded_executor_census().unwrap();
+    let task_before = task::get_task(owner.stored(), &pair.tasks[0]).unwrap();
+    let history_before = task::get_task_history(owner.stored(), &pair.tasks[0]).unwrap();
+    let census_before = owner
+        .stored()
+        .stores()
+        .tasks()
+        .recorded_executor_census()
+        .unwrap();
     let run_before = jobs.get_job_run(&run_id).unwrap().unwrap();
 
     let readiness =
@@ -679,8 +705,9 @@ fn a_stopped_owner_census_row_falls_back_to_local_provider_limits() {
         effective_capabilities: [McpCapability::Operator].into(),
         ..Default::default()
     };
-    let attention = owner
-        .execute_tool_command_dispatch_with_session_context(
+    let attention =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            owner,
             "orbit.attention",
             json!({"kind": ["provider_limit_wait"]}),
             None,
@@ -705,13 +732,21 @@ fn a_stopped_owner_census_row_falls_back_to_local_provider_limits() {
         "{item:#}"
     );
 
-    assert_eq!(task::get_task(owner, &pair.tasks[0]).unwrap(), task_before);
     assert_eq!(
-        task::get_task_history(owner, &pair.tasks[0]).unwrap(),
+        task::get_task(owner.stored(), &pair.tasks[0]).unwrap(),
+        task_before
+    );
+    assert_eq!(
+        task::get_task_history(owner.stored(), &pair.tasks[0]).unwrap(),
         history_before
     );
     assert_eq!(
-        owner.stores().tasks().recorded_executor_census().unwrap(),
+        owner
+            .stored()
+            .stores()
+            .tasks()
+            .recorded_executor_census()
+            .unwrap(),
         census_before
     );
     assert_eq!(jobs.get_job_run(&run_id).unwrap().unwrap(), run_before);
@@ -728,7 +763,7 @@ fn distinct_pool_resets_drive_readiness_and_attention() {
     for (model, reset) in [("gpt-sol", long), ("gpt-luna", short)] {
         let mut reading = codex_reading(95.0, reset);
         reading.model = Some(model.into());
-        pair.follower.record_provider_limit(&reading).unwrap();
+        orbit_core::runtime::record_provider_limit(pair.follower.stored(), &reading).unwrap();
     }
     let drain = pair.run_drain();
     pair.pass(&drain);
@@ -755,8 +790,9 @@ fn distinct_pool_resets_drive_readiness_and_attention() {
         effective_capabilities: [McpCapability::Operator].into(),
         ..Default::default()
     };
-    let attention = owner
-        .execute_tool_command_dispatch_with_session_context(
+    let attention =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            owner,
             "orbit.attention",
             json!({"kind": ["provider_limit_wait"]}),
             None,
@@ -786,7 +822,7 @@ fn an_allowlisted_member_sets_the_reset_when_a_disallowed_member_resets_sooner()
     for (model, reset) in [("gpt-sol", long), ("gpt-luna", short)] {
         let mut reading = codex_reading(95.0, reset);
         reading.model = Some(model.into());
-        pair.follower.record_provider_limit(&reading).unwrap();
+        orbit_core::runtime::record_provider_limit(pair.follower.stored(), &reading).unwrap();
     }
     let drain = pair.run_drain_with_input(
         json!({"destination": pair.destination, "allowed_crews": ["sol", "opus"]}),
@@ -822,8 +858,9 @@ fn an_allowlisted_member_sets_the_reset_when_a_disallowed_member_resets_sooner()
         effective_capabilities: [McpCapability::Operator].into(),
         ..Default::default()
     };
-    let attention = owner
-        .execute_tool_command_dispatch_with_session_context(
+    let attention =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            owner,
             "orbit.attention",
             json!({"kind": ["provider_limit_wait"]}),
             None,
@@ -851,7 +888,7 @@ fn distinct_local_pool_resets_select_the_earliest_member() {
     for (model, reset) in [("gpt-sol", long), ("gpt-luna", short)] {
         let mut reading = codex_reading(95.0, reset);
         reading.model = Some(model.into());
-        owner.record_provider_limit(&reading).unwrap();
+        orbit_core::runtime::record_provider_limit(owner.stored(), &reading).unwrap();
     }
     let readiness =
         orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
@@ -924,21 +961,20 @@ fn a_crew_the_follower_lacks_is_still_crew_unavailable() {
 /// task is offered on that member, not left waiting or drawn elsewhere.
 fn a_linux_owner_offers_a_macos_only_pool_member_to_a_limited_macos_follower() {
     let pair = Pair::with_owner_host(MUSE_POOL_CREWS, MUSE_POOL_CREWS, &[None], |owner| {
-        owner.with_host_os(Some(HostOs::Linux))
+        orbit_core::runtime::with_host_os(owner, Some(HostOs::Linux))
     });
     crate::host_os_executor::declare_muse_macos(&pair.wire.owner);
     let mut pair = pair;
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Macos));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Macos));
     let task = pair.tasks[0].clone();
     let (drawn, source) = recorded_crew(&pair, &task);
     assert_eq!(drawn, "sol", "the Linux owner drew a member it can run");
     assert_eq!(source.as_deref(), Some("pool:low"));
-    pair.follower
-        .record_provider_limit(&codex_reading(
-            95.0,
-            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
-        ))
-        .expect("seed the follower's reading");
+    orbit_core::runtime::record_provider_limit(
+        pair.follower.stored(),
+        &codex_reading(95.0, (Utc::now() + Duration::hours(2)).trunc_subsecs(6)),
+    )
+    .expect("seed the follower's reading");
     let drain = pair.run_drain();
 
     let leaf = pair.queued_leaf(&drain, 1);
@@ -962,10 +998,10 @@ fn a_linux_owner_offers_a_macos_only_pool_member_to_a_limited_macos_follower() {
 fn a_shadowed_pool_offers_its_own_runnable_member_to_a_limited_follower() {
     let mut pair = Pair::with_owner_host(SHADOWED_POOL_CREWS, SHADOWED_POOL_CREWS, &[], |owner| {
         crate::host_os_executor::declare_muse_macos(&owner);
-        owner.with_host_os(Some(HostOs::Linux))
+        orbit_core::runtime::with_host_os(owner, Some(HostOs::Linux))
     });
     crate::host_os_executor::declare_muse_macos(&pair.follower);
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Macos));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Macos));
     // Creation draws on a random ticket, and `opus` holds only the first of
     // 1,000,001 tickets. Pin the draw inside `sol`'s span, so the task starts
     // on the usage-limited Codex member on every run.
@@ -982,12 +1018,11 @@ fn a_shadowed_pool_offers_its_own_runnable_member_to_a_limited_follower() {
     let (drawn, source) = recorded_crew(&pair, &task);
     assert_eq!(drawn, "sol", "the Linux owner fell through to the low pool");
     assert_eq!(source.as_deref(), Some("pool:low"));
-    pair.follower
-        .record_provider_limit(&codex_reading(
-            95.0,
-            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
-        ))
-        .expect("seed the follower's reading");
+    orbit_core::runtime::record_provider_limit(
+        pair.follower.stored(),
+        &codex_reading(95.0, (Utc::now() + Duration::hours(2)).trunc_subsecs(6)),
+    )
+    .expect("seed the follower's reading");
     let drain = pair.run_drain();
 
     let leaf = pair.queued_leaf(&drain, 1);
@@ -1012,10 +1047,10 @@ fn a_cross_os_follower_does_not_claim_an_os_ineligible_pool_on_the_default() {
     );
     let mut pair = Pair::with_owner_host(&config, &config, &[None], |owner| {
         crate::host_os_executor::declare_muse_macos(&owner);
-        owner.with_host_os(Some(HostOs::Macos))
+        orbit_core::runtime::with_host_os(owner, Some(HostOs::Macos))
     });
     crate::host_os_executor::declare_muse_macos(&pair.follower);
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Linux));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Linux));
     assert_eq!(
         recorded_crew(&pair, &pair.tasks[0]),
         ("muse-wonder".into(), Some("pool:low".into()))
@@ -1051,11 +1086,11 @@ fn an_os_ineligible_pool_is_skipped_when_the_owners_default_is_disabled() {
         &[None],
         |owner| {
             crate::host_os_executor::declare_muse_macos(&owner);
-            owner.with_host_os(Some(HostOs::Macos))
+            orbit_core::runtime::with_host_os(owner, Some(HostOs::Macos))
         },
     );
     crate::host_os_executor::declare_muse_macos(&pair.follower);
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Linux));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Linux));
     let pooled = pair.tasks[0].clone();
     assert_eq!(
         recorded_crew(&pair, &pooled),

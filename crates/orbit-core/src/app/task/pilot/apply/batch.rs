@@ -4,22 +4,25 @@ use orbit_engine::DispatchError;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-use super::super::requested_workspace_root;
-use super::super::source::SourceSnapshot;
 use super::input::{self, ApplyInput};
 use super::partition::settle_partition;
 use super::report::Report;
 use super::{Applied, ApplyContext, selection, unresolved};
-use crate::OrbitRuntime;
+use crate::app::task::pilot::feasibility::feasibility_rules_current;
+use crate::app::task::pilot::requested_workspace_root;
+use crate::app::task::pilot::source::SourceSnapshot;
 use crate::app::task::{TaskAutomationPort, TaskRunReadPort};
+use crate::runtime::Run;
 
-pub(crate) fn apply(
-    runtime: &OrbitRuntime,
-    action: &str,
-    input: &Value,
-) -> Result<Value, DispatchError> {
-    let workspace_root = requested_workspace_root(runtime, action, input)?;
+pub(crate) fn apply(runtime: &Run, action: &str, input: &Value) -> Result<Value, DispatchError> {
+    let workspace_root = requested_workspace_root(runtime.base(), action, input)?;
     let mut envelope = ApplyInput::parse(action, input)?.envelope(action, &workspace_root)?;
+    if !feasibility_rules_current(&envelope.prepared) {
+        return Err(DispatchError::action_failed(
+            action,
+            "The prepared assessment does not cover the current task-pilot feasibility rules. Verify that the task-pilot activity is current, then start a fresh pilot.",
+        ));
+    }
     let claim = crate::app::port::TaskAutomation(runtime)
         .state_claim(&envelope.prepared)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
@@ -54,7 +57,7 @@ pub(crate) fn apply(
         None => BTreeMap::new(),
     };
     let authority = selection::authority(
-        runtime,
+        runtime.stored(),
         action,
         &envelope.authority,
         &selection::PreparedSelection {
@@ -81,10 +84,10 @@ pub(crate) fn apply(
         .and_then(|run| run.resolved_crew);
     let round = envelope
         .prepared
-        .get(super::super::auto_effort::PILOT_ROUND)
+        .get(crate::app::task::pilot::auto_effort::PILOT_ROUND)
         .and_then(Value::as_str)
-        .filter(|round| *round == super::super::auto_effort::REPAIR_ROUND)
-        .unwrap_or(super::super::auto_effort::FIRST_ROUND);
+        .filter(|round| *round == crate::app::task::pilot::auto_effort::REPAIR_ROUND)
+        .unwrap_or(crate::app::task::pilot::auto_effort::FIRST_ROUND);
     let partition_draws = envelope
         .authority
         .run_id
@@ -99,7 +102,10 @@ pub(crate) fn apply(
             partitions
                 .iter()
                 .filter_map(|partition| {
-                    let key = super::super::auto_effort::partition_draw_key(round, partition.index);
+                    let key = crate::app::task::pilot::auto_effort::partition_draw_key(
+                        round,
+                        partition.index,
+                    );
                     let draw = state.activity_crew_draws.get(&key)?;
                     Some((partition.index, draw.clone()))
                 })
@@ -109,9 +115,9 @@ pub(crate) fn apply(
     let pilot_notes = source
         .as_ref()
         .map(|source| {
-            crate::application::pilot_note::admitted_pilot_notes_at(
-                &runtime.paths().repo_root,
-                runtime.pilot_note_settings(),
+            crate::app::task::admitted_pilot_notes_at(
+                &runtime.base().paths().repo_root,
+                runtime.base().pilot_note_settings(),
                 &source.source_revision,
             )
         })

@@ -7,7 +7,7 @@
 // Verified CLI contract: Antigravity CLI (agy) 1.1.27. These tests are
 // fixture-driven and are not an authenticated live `agy` run.
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::{DispatchOutcome, V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
 use orbit_types::resource::{EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource};
 use orbit_types::workflow::activity_job::{
@@ -31,7 +31,7 @@ struct Harness {
     argv_path: PathBuf,
     stdin_path: PathBuf,
     edit_path: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl Harness {
@@ -45,7 +45,7 @@ impl Harness {
         let body = body.replace("{EDIT_PATH}", &edit_path.display().to_string());
         let program = fake_agy(dir.path(), &body, &argv_path, &stdin_path);
 
-        let runtime = OrbitRuntime::in_memory().expect("build runtime");
+        let runtime = orbit_core::composition::in_memory().expect("build runtime");
         seed_antigravity_executor(&runtime, &program, false);
         Self {
             _dir: dir,
@@ -71,13 +71,13 @@ impl Harness {
 
 fn fake_agy(dir: &Path, body: &str, argv_path: &Path, stdin_path: &Path) -> PathBuf {
     let program = dir.join("agy");
-    // After each run Orbit reads agy's quota with `--print /usage` through the same
+    // After each run Orbit reads agy's quota with `usage --json` through the same
     // launcher. That query is not a model turn: answer it without recording argv or
     // stdin, so the run's own invocation is what the assertions read.
     let script = format!(
         r#"#!/bin/sh
 case " $* " in
-  *" /usage "*) exit 1 ;;
+  *" usage --json "*) exit 1 ;;
 esac
 : > '{argv}'
 for arg in "$@"; do printf '%s\n' "$arg" >> '{argv}'; done
@@ -102,7 +102,7 @@ fn antigravity_resource() -> ExecutorResource {
         .expect("parse embedded Antigravity executor")
 }
 
-fn seed_antigravity_executor(runtime: &OrbitRuntime, program: &Path, keep_sandbox: bool) {
+fn seed_antigravity_executor(runtime: &Run, program: &Path, keep_sandbox: bool) {
     let resource = antigravity_resource();
     assert_eq!(resource.schema_version, EXECUTOR_RESOURCE_SCHEMA_VERSION);
     assert_eq!(resource.metadata.name, "antigravity");
@@ -115,6 +115,7 @@ fn seed_antigravity_executor(runtime: &OrbitRuntime, program: &Path, keep_sandbo
         def.sandbox = None;
     }
     runtime
+        .stored()
         .upsert_executor_def(&def)
         .expect("seed Antigravity executor");
 }

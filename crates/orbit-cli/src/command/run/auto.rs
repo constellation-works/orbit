@@ -6,7 +6,9 @@ use orbit_core::app::drain::{
     self, PULL_START_CONFLICT_ARG_IDS, PULL_START_HOST_REQUIRES_ARG_ID, WorkspacePullRequest,
     pull_start_review_refusal,
 };
-use orbit_core::app::run::{AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest};
+use orbit_core::app::run::{
+    AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopIntent, DrainAdmissionsStopRequest,
+};
 use orbit_core::app::run::{AutoDrainSubmissionProfile, DrainAdmissionsStopOutcome};
 use orbit_core::app::run::{Command, exec};
 
@@ -19,8 +21,8 @@ use crate::parse::parse_duration_seconds;
     about = "Drain the workspace backlog for a window",
     override_usage = "orbit run auto [OPTIONS]",
     after_help = "Examples:\n  orbit run auto\n  orbit run auto --medium-complexity-crews grok,sol\n  orbit run auto --for 4h\n  orbit run auto --for 4h --concurrency 8\n  orbit run auto --for 4h --complete\n  orbit run auto --for 4h --auto-fix\n  orbit run auto --for 4h --approve-proposed\n  orbit run auto --for 2h --review before-landing\n  orbit run auto --stop\n  orbit run auto --pull hm_owner/ws_orbit --for 8h --concurrency 3\n  orbit run auto --pull hm_owner/ws_orbit --for 8h --allow-crew sol,luna\n\n\
-                  Prints the run ID and returns; follow it with `orbit run show <RUN_ID>`.\n\
-                  Run-wide flags cover every task the window admits, even ones filed later.\n\
+                  Prints the run ID and returns; follow it with `orbit run show <RUN_ID>`. \
+                  Run-wide flags cover every task the window admits, even ones filed later. \
                   Details: the orbit-orchestrate skill, references/orchestration-dispatch.md."
 )]
 pub struct AutoCommand {
@@ -42,7 +44,8 @@ pub struct AutoCommand {
     /// Repair failing checks and conflicts on the pull requests this drain opens.
     #[arg(long)]
     pub auto_fix: bool,
-    /// Add a review layer before landing when workspace policy has none.
+    /// Add a review layer before landing when workspace policy has none
+    ///
     /// `before-landing` is recommended; `before-pr` is deprecated but still
     /// holds PR creation for a reviewer.
     #[arg(long, value_enum, value_name = "LAYER")]
@@ -196,6 +199,7 @@ fn execute_stop(core: &Core, claim_token: Option<&str>) -> CommandOut {
             lines.push("No pull settlements pending.".to_string());
         }
         lines.extend(settlement_lines);
+        lines.push(drain_intent_line(&result.drain_intent));
         return Ok(Payload::detail(doc, lines.join("\n")).into());
     }
     let mut lines = Vec::new();
@@ -244,5 +248,36 @@ fn execute_stop(core: &Core, claim_token: Option<&str>) -> CommandOut {
         }
     }
     lines.extend(settlement_lines);
+    lines.push(drain_intent_line(&result.drain_intent));
     Ok(Payload::detail(doc, lines.join("\n")).into())
+}
+
+fn drain_intent_line(intent: &DrainAdmissionsStopIntent) -> String {
+    match intent.current.as_ref() {
+        Some(current) if current.intent.as_str() == "paused" && intent.changed == Some(true) => {
+            let previous = intent.previous.map_or("off", |state| state.as_str());
+            format!(
+                "Drain intent is now paused (changed from {previous}; recorded by {} from {}).",
+                current.actor, current.source
+            )
+        }
+        Some(current) if current.intent.as_str() == "paused" && intent.changed == Some(false) => {
+            format!(
+                "Drain intent was already paused (recorded by {} from {}).",
+                current.actor, current.source
+            )
+        }
+        Some(current) if current.intent.as_str() == "paused" => format!(
+            "Drain intent is now paused (previous state unknown; recorded by {} from {}).",
+            current.actor, current.source
+        ),
+        Some(current) => format!(
+            "Drain intent unchanged: {} (last recorded by {} from {}).",
+            current.intent.as_str(),
+            current.actor,
+            current.source
+        ),
+        None if intent.current_known => "Drain intent unchanged: off.".to_string(),
+        None => "Drain intent state is unknown; pause status could not be confirmed.".to_string(),
+    }
 }

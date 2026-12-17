@@ -15,10 +15,11 @@
 use chrono::Utc;
 use orbit_common::Env;
 use orbit_core::app::task::{self, OperatorRequeueDisposition, TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::{JobRuns, OrbitRuntime};
+use orbit_core::runtime::{JobRuns, Run};
 use orbit_core::test_support::{EngineHost, with_runtime_env};
 use orbit_engine::{
-    HostEnvironment, RunLifecycle, TaskAutomationUpdate, execute_deterministic_action,
+    HostEnvironment, RunLifecycle, TaskActivityUpdate, TaskAutomationUpdate,
+    execute_deterministic_action,
 };
 use orbit_types::resource::ExecutorResource;
 use orbit_types::task::{GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskStatus};
@@ -48,7 +49,7 @@ enum ProviderOutcome {
 struct FenceFixture {
     _root: TempDir,
     global: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
     repo: PathBuf,
     remote: PathBuf,
@@ -188,7 +189,7 @@ model = "fixture-model"
         let env = Env::from_vars(env_entries);
 
         let runtime = with_runtime_env(
-            OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap(),
+            orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
             env.clone(),
         );
 
@@ -204,13 +205,14 @@ model = "fixture-model"
             executor.spec.command = Some(provider.display().to_string());
             executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
             runtime
+                .stored()
                 .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
                 .unwrap();
         }
 
         let jobs = JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         let task_id = task::add_task(
             &runtime,
@@ -484,7 +486,7 @@ fn late_step_result_after_interrupted_requeue_leaves_task_and_remote_unchanged()
         assert_eq!(entered.trim(), "entered", "{label}");
 
         // Confirm worktree_setup admitted the task to this live run.
-        let in_progress = task::get_task(&fx.runtime, &fx.task_id).unwrap();
+        let in_progress = task::get_task(fx.runtime.stored(), &fx.task_id).unwrap();
         assert_eq!(in_progress.status, TaskStatus::InProgress, "{label}");
         assert_eq!(
             in_progress.job_run_id.as_deref(),
@@ -496,8 +498,8 @@ fn late_step_result_after_interrupted_requeue_leaves_task_and_remote_unchanged()
         // (with a stale/dead owner identity) while the worker is still
         // executing `implement_one`, followed by an operator requeue returning
         // the task to backlog.
-        let store = fx.runtime.sqlite_store().unwrap();
-        let workspace_id = fx.runtime.workspace_id().unwrap();
+        let store = fx.runtime.stored().sqlite_store().unwrap();
+        let workspace_id = fx.runtime.base().workspace_id().unwrap();
         let mut stale_run = fx.jobs.get_job_run(&run_id).unwrap().unwrap();
         stale_run.pid = Some(999_999_999);
         stale_run.pid_start_time = Some("stale-owner-start-time".into());
@@ -529,7 +531,7 @@ fn late_step_result_after_interrupted_requeue_leaves_task_and_remote_unchanged()
             Some("human:operator"),
         )
         .unwrap();
-        let requeued = task::get_task(&fx.runtime, &fx.task_id).unwrap();
+        let requeued = task::get_task(fx.runtime.stored(), &fx.task_id).unwrap();
         assert_eq!(requeued.status, TaskStatus::Backlog, "{label}");
         let requeued_job_run_id = requeued.job_run_id.clone();
 
@@ -548,7 +550,7 @@ fn late_step_result_after_interrupted_requeue_leaves_task_and_remote_unchanged()
         );
 
         // 1. Operator requeue was NOT undone; no failure handoff or PR ref written.
-        let after = task::get_task(&fx.runtime, &fx.task_id).unwrap();
+        let after = task::get_task(fx.runtime.stored(), &fx.task_id).unwrap();
         assert_eq!(
             after.status,
             TaskStatus::Backlog,
@@ -563,7 +565,7 @@ fn late_step_result_after_interrupted_requeue_leaves_task_and_remote_unchanged()
             "{label}: late worker must not attach a PR ref: {:?}",
             after.external_refs
         );
-        let history = task::get_task_history(&fx.runtime, &fx.task_id).unwrap();
+        let history = task::get_task_history(fx.runtime.stored(), &fx.task_id).unwrap();
         assert!(
             !history
                 .iter()
@@ -608,7 +610,7 @@ fn live_non_terminal_run_keeps_normal_delivery_and_failure_handoff_behavior() {
 
         let run = fx.jobs.get_job_run(&run_id).unwrap().unwrap();
         assert_eq!(run.state, JobRunState::Success);
-        let task_after = task::get_task(&fx.runtime, &fx.task_id).unwrap();
+        let task_after = task::get_task(fx.runtime.stored(), &fx.task_id).unwrap();
         assert_eq!(task_after.status, TaskStatus::Review);
         assert!(
             task_after
@@ -642,7 +644,7 @@ fn live_non_terminal_run_keeps_normal_delivery_and_failure_handoff_behavior() {
 
         let run = fx.jobs.get_job_run(&run_id).unwrap().unwrap();
         assert_eq!(run.state, JobRunState::Failed);
-        let task_after = task::get_task(&fx.runtime, &fx.task_id).unwrap();
+        let task_after = task::get_task(fx.runtime.stored(), &fx.task_id).unwrap();
         assert_eq!(task_after.status, TaskStatus::Blocked);
         let refs = fx.remote_refs();
         assert!(
@@ -697,6 +699,40 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
                 },
             )
             .unwrap();
+        let history = task::get_task_history(fx.runtime.stored(), &fx.task_id).unwrap();
+        let actor = history
+            .iter()
+            .find(|entry| entry.event == "started")
+            .and_then(|entry| entry.actor.as_deref())
+            .expect("the run's startup write records its actor");
+        assert_eq!(
+            actor.actor_kind,
+            orbit_types::identity::RecordActorKind::JobRun
+        );
+        assert_eq!(actor.job_run_id.as_deref(), Some(run.run_id.as_str()));
+        assert_eq!(actor.task_id.as_deref(), Some(fx.task_id.as_str()));
+        live_host
+            .update_task_from_activity(
+                &fx.task_id,
+                TaskActivityUpdate {
+                    status: TaskStatus::InProgress,
+                    expected_status: TaskStatus::InProgress,
+                    comment: Some("Live activity recorded its progress.".into()),
+                    execution_summary: None,
+                    note: None,
+                    agent: None,
+                    model: None,
+                    calling_run_id: None,
+                },
+            )
+            .unwrap();
+        let comments = task::get_task_comments(fx.runtime.stored(), &fx.task_id).unwrap();
+        let activity_actor = comments
+            .iter()
+            .find(|comment| comment.message == "Live activity recorded its progress.")
+            .and_then(|comment| comment.actor.as_deref())
+            .expect("the activity comment records its actor");
+        assert_eq!(activity_actor, actor);
 
         let branch = format!("orbit/{}", run.run_id);
         git(&fx.repo, &["checkout", "-qb", &branch]);
@@ -716,18 +752,18 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
                 ]),
         );
         let managed_rt = with_runtime_env(
-            OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
+            orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
             managed_env,
         );
-        managed_rt
-            .run_tool(
-                "orbit.task.update",
-                json!({
-                    "id": fx.task_id,
-                    "execution_summary": "live summary before terminalization",
-                }),
-            )
-            .expect("managed-run orbit.task.update must succeed while run is live");
+        orbit_core::adapter::tool_execution::run_tool(
+            &managed_rt,
+            "orbit.task.update",
+            json!({
+                "id": fx.task_id,
+                "execution_summary": "live summary before terminalization",
+            }),
+        )
+        .expect("managed-run orbit.task.update must succeed while run is live");
 
         // Turn the run terminal and operator-requeue the task to backlog.
         assert!(
@@ -754,7 +790,9 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
         )
         .unwrap();
 
-        let requeued_job_run_id = task::get_task(&fx.runtime, &fx.task_id).unwrap().job_run_id;
+        let requeued_job_run_id = task::get_task(fx.runtime.stored(), &fx.task_id)
+            .unwrap()
+            .job_run_id;
 
         let bound_host = EngineHost::new(&fx.runtime).with_run_id(&run.run_id);
         let assert_fenced = |label: &str, result: Result<Value, orbit_common::OrbitError>| {
@@ -893,16 +931,16 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
         }
 
         // 6. Managed-run `orbit.task.update` tool call scoped to the terminal run is refused.
-        let tool_err = managed_rt
-            .run_tool(
-                "orbit.task.update",
-                json!({
-                    "id": fx.task_id,
-                    "status": "blocked",
-                    "execution_summary": "late summary",
-                }),
-            )
-            .expect_err("managed-run orbit.task.update must be refused for terminal run");
+        let tool_err = orbit_core::adapter::tool_execution::run_tool(
+            &managed_rt,
+            "orbit.task.update",
+            json!({
+                "id": fx.task_id,
+                "status": "blocked",
+                "execution_summary": "late summary",
+            }),
+        )
+        .expect_err("managed-run orbit.task.update must be refused for terminal run");
         assert!(
             tool_err
                 .to_string()
@@ -911,7 +949,7 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
         );
 
         // Verify task, bare remote and fake gh remain completely untouched.
-        let task_after = task::get_task(&fx.runtime, &fx.task_id).unwrap();
+        let task_after = task::get_task(fx.runtime.stored(), &fx.task_id).unwrap();
         assert_eq!(task_after.status, TaskStatus::Backlog, "{terminal_state}");
         assert_eq!(
             task_after.job_run_id, requeued_job_run_id,
@@ -1047,7 +1085,7 @@ fn terminal_run_fences_review_gate_and_owed_criteria_admissions() {
                 .finalize_job_run(&run.run_id, terminal_state, Utc::now(), Some(50))
                 .unwrap()
         );
-        let before = task::get_task_history(&fx.runtime, &fx.task_id).unwrap();
+        let before = task::get_task_history(fx.runtime.stored(), &fx.task_id).unwrap();
         let assert_fenced = |label: &str, result: Result<(), orbit_common::OrbitError>| {
             let err = result.expect_err(&format!("{terminal_state} {label} must be refused"));
             assert!(
@@ -1092,7 +1130,7 @@ fn terminal_run_fences_review_gate_and_owed_criteria_admissions() {
             host.admit_owed_criteria(&fx.task_id, &run.run_id, &owed),
         );
 
-        let after = task::get_task_history(&fx.runtime, &fx.task_id).unwrap();
+        let after = task::get_task_history(fx.runtime.stored(), &fx.task_id).unwrap();
         assert_eq!(
             before.len(),
             after.len(),

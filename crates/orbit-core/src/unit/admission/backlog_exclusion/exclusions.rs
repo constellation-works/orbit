@@ -5,13 +5,16 @@ use orbit_types::task::{
 };
 use std::collections::BTreeMap;
 
-use super::super::auto_admission::{DeferralReason, DeferredAdmission};
-use super::super::pass_error::PassError;
 use super::{BacklogTaskConflict, BacklogTaskExclusion, BacklogTaskExclusionReason};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::schedule_hold_in;
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
+use crate::unit::admission::auto_admission::{DeferralReason, DeferredAdmission};
+use crate::unit::admission::pass_error::PassError;
 use crate::unit::crew_pool::{self, CapturedCrewPools};
 
 /// A ship's exclusion for a task the unknown-footprint rule withheld. A
@@ -52,7 +55,7 @@ pub(super) fn footprint_exclusion(deferred: DeferredAdmission) -> BacklogTaskExc
 /// name the same wait. `limits` is empty when no executor declares `host_os`,
 /// which leaves the tag requirement unchanged.
 pub(super) fn host_os_exclusion(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     limits: &BTreeMap<String, ExecutorOsLimit>,
     pools: &CapturedCrewPools,
@@ -77,11 +80,8 @@ pub(super) fn host_os_exclusion(
 /// The exclusion for a task whose `requires_labels` this host does not
 /// carry. Shared by automatic selection and the explicit ship override, like
 /// [`host_os_exclusion`].
-pub(super) fn host_labels_exclusion(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Option<BacklogTaskExclusion> {
-    let reason = runtime.task_host_labels_wait(task)?;
+pub(super) fn host_labels_exclusion(runtime: &Base, task: &Task) -> Option<BacklogTaskExclusion> {
+    let reason = crate::unit::host_label::task_host_labels_wait(runtime, task)?;
     Some(BacklogTaskExclusion {
         id: task.id.clone(),
         reason: BacklogTaskExclusionReason::HostLabelsMissing,
@@ -144,10 +144,7 @@ pub(crate) fn no_drain_exclusion(
 /// or ship admits. Shared by automatic selection and the explicit ship
 /// override, like [`scheduled_exclusion`], and read by the `held_ready`
 /// attention kind.
-pub(crate) fn human_crew_exclusion(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Option<BacklogTaskExclusion> {
+pub(crate) fn human_crew_exclusion(runtime: &Host, task: &Task) -> Option<BacklogTaskExclusion> {
     let human = runtime.human_crew(task.crew.as_deref())?;
     Some(BacklogTaskExclusion {
         id: task.id.clone(),
@@ -166,10 +163,7 @@ pub(crate) fn human_crew_exclusion(
 /// Shared by automatic selection and the explicit ship override, like
 /// [`host_os_exclusion`]. A hold that cannot be read is not one: the
 /// workflow-entry check at dispatch reads it again.
-pub(super) fn scheduled_exclusion(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Option<BacklogTaskExclusion> {
+pub(super) fn scheduled_exclusion(runtime: &Stored, task: &Task) -> Option<BacklogTaskExclusion> {
     match task::schedule_hold(runtime, task) {
         Ok(hold) => hold.map(|hold| scheduled_hold_exclusion(task, hold.detail())),
         Err(error) => {
@@ -202,6 +196,24 @@ fn scheduled_hold_exclusion(task: &Task, detail: String) -> BacklogTaskExclusion
         crew: None,
         detail: Some(detail),
     }
+}
+
+pub(super) fn recovery_wait_exclusion(
+    task: &Task,
+    hold: Result<Option<task::RecoveryWait>, orbit_common::OrbitError>,
+) -> Option<BacklogTaskExclusion> {
+    let detail = match hold {
+        Ok(Some(wait)) => wait.detail(),
+        Ok(None) => return None,
+        Err(error) => format!("Could not read the final-recovery hold. {error}"),
+    };
+    Some(BacklogTaskExclusion {
+        id: task.id.clone(),
+        reason: BacklogTaskExclusionReason::FinalRecoveryWait,
+        conflicts: Vec::new(),
+        crew: None,
+        detail: Some(detail),
+    })
 }
 
 /// The exclusion for an inherited-only `epic` root.
@@ -265,19 +277,19 @@ pub(super) fn clears_complexity_gate(task: &Task, pilot: TaskPilotState) -> bool
 }
 
 pub(super) fn pilot_finding_exclusion(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     action: &str,
     task: &Task,
 ) -> Result<Option<BacklogTaskExclusion>, PassError> {
     let hold = crate::app::task::pilot::pilot_admission_hold(runtime, &task.id)
         .map_err(|error| PassError::store(action, "read pilot findings", error))?;
-    Ok(pilot_hold_exclusion(runtime, task, hold))
+    Ok(pilot_hold_exclusion(runtime.stored(), task, hold))
 }
 
 /// The exclusion `hold` reports for `task`. `None` admits it. `task` is the
 /// snapshot's task: native-host waits read its tags.
 pub(super) fn pilot_hold_exclusion(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task: &Task,
     hold: Option<PilotAdmissionHold>,
 ) -> Option<BacklogTaskExclusion> {
@@ -298,7 +310,7 @@ pub(super) fn pilot_hold_exclusion(
                 BacklogTaskExclusionReason::NativeOsRequired,
                 hold.wait_on(
                     task,
-                    runtime.host_os(),
+                    crate::runtime::host_os(runtime.base()),
                     runtime.automation_machine_identity(),
                 )?,
             ),

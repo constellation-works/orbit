@@ -4,12 +4,13 @@
 
 use std::path::Path;
 
-use super::poll_state::{DriveScope, RefreshState};
-use crate::context::{ReviewGate, RuntimeHostProcessEnvironment};
+use super::poll::state::{DriveScope, RefreshState};
+use crate::context::ReviewGate;
+use crate::context::RuntimeHostRunSettings;
 use crate::executor::automation::vcs::checks::verify_refreshed_head_from_base;
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
-use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 
 /// Accept an out-of-run refresh only when the exact first-parent path
 /// matches successful Orbit refreshes of this task and PR.
@@ -19,7 +20,7 @@ pub(super) fn adopt_audited_refresh<H>(
     refresh: &mut RefreshState,
     status: &PullRequestStatus,
 ) where
-    H: ReviewGate + RuntimeHostProcessEnvironment + ?Sized,
+    H: ReviewGate + RuntimeHostRunSettings + ?Sized,
 {
     let pr_number = scope.pr_number;
     let (Some(head), Some(candidate), Some(head_branch), Some(base_branch), Ok(number)) = (
@@ -61,7 +62,7 @@ pub(super) fn adopt_audited_refresh<H>(
             }
         };
         if let Err(why) = verify_refreshed_head_from_base(
-            &scope.host.process_env(),
+            &scope.host.run_settings().execution.delivery,
             workspace,
             candidate,
             head,
@@ -76,7 +77,7 @@ pub(super) fn adopt_audited_refresh<H>(
         // commit in that chain must also have its own successful audit.
         let range = format!("{candidate}..{head}");
         match git_output(
-            &scope.host.process_env(),
+            &scope.host.run_settings().execution.delivery,
             workspace,
             &["rev-list", "--first-parent", &range],
         ) {

@@ -9,11 +9,13 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::entry::V2JobRunResult;
-use crate::OrbitRuntime;
 use crate::app::port::JobGc;
 use crate::app::run::JobGcPort;
 use crate::app::run::ResumePlan;
 use crate::app::run::log_best_effort;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::audit::run::AuditStepOutcome;
 
 /// Path-specific durable records retained while finalizing a v2 run.
@@ -45,22 +47,23 @@ impl V2RunFinalizationOptions {
 /// executes it. A resume re-keys checkpoints and reconciles the failed
 /// lineage's task ownership before admission evaluates the first step.
 pub(crate) fn seed_v2_pipeline_run(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     input: &Value,
     resume: Option<&ResumePlan>,
-    trigger: JobRunTrigger,
+    mut trigger: JobRunTrigger,
 ) -> Result<(), OrbitError> {
     let mut initial_state = match resume.and_then(|plan| plan.resume_state.as_ref()) {
         Some(source_state) => super::seeded_resume_state(source_state, run),
         None => PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone()),
     };
+    crate::app::run::stamp_run_starter(&mut trigger, || rt.local_record_actor());
     initial_state.trigger = Some(trigger);
     // [ORB-11283] A queued drain can carry an operator stop (or worker
     // ceiling, or window extension) written before the worker seeded this
     // document. Replacing the whole state would silently resume
     // admissions.
-    if let Some(existing) = crate::app::run::read_run_state(rt, &run.run_id)? {
+    if let Some(existing) = crate::app::run::read_run_state(rt.stored(), &run.run_id)? {
         if initial_state.pull_drain.drain_worker_limit.is_none() {
             initial_state.pull_drain.drain_worker_limit = existing.pull_drain.drain_worker_limit;
         }
@@ -82,7 +85,8 @@ pub(crate) fn seed_v2_pipeline_run(
             initial_state.trigger = existing.trigger;
         }
     }
-    rt.stores()
+    rt.stored()
+        .stores()
         .jobs()
         .write_run_state(&run.run_id, &initial_state)?;
     if let Some(plan) = resume
@@ -90,7 +94,7 @@ pub(crate) fn seed_v2_pipeline_run(
             .get(orbit_types::workflow::SOURCE_REPAIR_KEY)
             .is_none()
     {
-        crate::app::run::reconcile_resume_task_ownership(rt, plan, &run.run_id)?;
+        crate::app::run::reconcile_resume_task_ownership(rt.stored(), plan, &run.run_id)?;
     }
     Ok(())
 }
@@ -98,7 +102,7 @@ pub(crate) fn seed_v2_pipeline_run(
 /// Persist the common terminal lifecycle for foreground and detached v2
 /// execution without changing their established checkpoint conventions.
 pub(crate) fn finalize_v2_pipeline_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     input: &Value,
     started_at: chrono::DateTime<chrono::Utc>,
@@ -113,17 +117,19 @@ pub(crate) fn finalize_v2_pipeline_run(
     // event. Releasing this run's own reservations and review attempts is
     // idempotent and scoped strictly to `run.run_id`.
     if rt
+        .stored()
         .stores()
         .jobs()
         .get_job_run_state(&run.run_id)?
         .is_some_and(JobRunState::is_terminal)
     {
-        rt.best_effort_release_task_reservations_for_owner_run_id(
-            &run.run_id,
-            TaskReservationReleaseReason::RunTerminal,
-        );
+        rt.stored()
+            .best_effort_release_task_reservations_for_owner_run_id(
+                &run.run_id,
+                TaskReservationReleaseReason::RunTerminal,
+            );
         crate::app::run::ReviewAdmissionHook::release_run_review_attempts(
-            &crate::app::port::JobReview(rt),
+            &crate::app::port::JobReview(rt.stored()),
             &run.run_id,
             finished_at,
         );
@@ -142,13 +148,13 @@ pub(crate) fn finalize_v2_pipeline_run(
             log_best_effort(
                 "persist held run state",
                 &run.run_id,
-                persist_v2_run_state(rt, run, input, result, JobRunState::Held, options),
+                persist_v2_run_state(rt.stored(), run, input, result, JobRunState::Held, options),
             );
             log_best_effort(
                 "record held step",
                 &run.run_id,
                 crate::app::run::record_pipeline_diagnostic_step(
-                    rt,
+                    rt.stored(),
                     run,
                     started_at,
                     finished_at,
@@ -165,14 +171,14 @@ pub(crate) fn finalize_v2_pipeline_run(
             log_best_effort(
                 "persist held run state",
                 &run.run_id,
-                persist_v2_run_state(rt, run, input, result, JobRunState::Held, options),
+                persist_v2_run_state(rt.stored(), run, input, result, JobRunState::Held, options),
             );
             let fallback = "the forge refused the delivery push past its retry budget";
             log_best_effort(
                 "record held step",
                 &run.run_id,
                 crate::app::run::record_pipeline_diagnostic_step(
-                    rt,
+                    rt.stored(),
                     run,
                     started_at,
                     finished_at,
@@ -189,7 +195,14 @@ pub(crate) fn finalize_v2_pipeline_run(
             log_best_effort(
                 "persist cancelled run state",
                 &run.run_id,
-                persist_v2_run_state(rt, run, input, result, JobRunState::Cancelled, options),
+                persist_v2_run_state(
+                    rt.stored(),
+                    run,
+                    input,
+                    result,
+                    JobRunState::Cancelled,
+                    options,
+                ),
             );
             let fallback = "a child run this run waited on was cancelled";
             log_best_effort(
@@ -199,7 +212,7 @@ pub(crate) fn finalize_v2_pipeline_run(
                 // Retain the cancellation explanation as step output, not
                 // an error; the activity audit still names the child too.
                 record_synthetic_v2_terminal_step(
-                    rt,
+                    rt.stored(),
                     run,
                     started_at,
                     finished_at,
@@ -215,14 +228,21 @@ pub(crate) fn finalize_v2_pipeline_run(
             log_best_effort(
                 "persist successful run state",
                 &run.run_id,
-                persist_v2_run_state(rt, run, input, result, JobRunState::Success, options),
+                persist_v2_run_state(
+                    rt.stored(),
+                    run,
+                    input,
+                    result,
+                    JobRunState::Success,
+                    options,
+                ),
             );
             if options.record_synthetic_success_step {
                 log_best_effort(
                     "record success step",
                     &run.run_id,
                     record_synthetic_v2_terminal_step(
-                        rt,
+                        rt.stored(),
                         run,
                         started_at,
                         finished_at,
@@ -234,7 +254,13 @@ pub(crate) fn finalize_v2_pipeline_run(
                 log_best_effort(
                     "persist worker step summary",
                     &run.run_id,
-                    persist_detached_worker_steps(rt, run, started_at, finished_at, result),
+                    persist_detached_worker_steps(
+                        rt.stored(),
+                        run,
+                        started_at,
+                        finished_at,
+                        result,
+                    ),
                 );
             }
             JobRunState::Success
@@ -256,13 +282,13 @@ pub(crate) fn finalize_v2_pipeline_run(
                     "persist failed run state"
                 },
                 &run.run_id,
-                persist_v2_run_state(rt, run, input, result, final_state, options),
+                persist_v2_run_state(rt.stored(), run, input, result, final_state, options),
             );
             log_best_effort(
                 "record failure step",
                 &run.run_id,
                 crate::app::run::record_pipeline_diagnostic_step(
-                    rt,
+                    rt.stored(),
                     run,
                     started_at,
                     finished_at,
@@ -276,13 +302,14 @@ pub(crate) fn finalize_v2_pipeline_run(
                     final_state,
                 ),
             );
-            crate::app::run::record_held_deferral(rt, run, held, &message);
+            crate::app::run::record_held_deferral(rt.stored(), run, held, &message);
             final_state
         }
         Err(error) => {
             // [ORB-15202] A red base or a refusal awaiting a recorded
             // decision kept its candidate: the run holds, it did not fail.
-            // So do local provider capacity/limit/unavailability/refusal holds
+            // So do local provider capacity/limit/unavailability/refusal holds,
+            // local upgrade-admission refusals (`upgrade_pending`),
             // and a claimed leaf its provider's usage limit stopped [ORB-15517].
             let typed_code = error.step_failure_code();
             let held = held_error(&run.job_id, error);
@@ -301,7 +328,7 @@ pub(crate) fn finalize_v2_pipeline_run(
                 "record failure step",
                 &run.run_id,
                 crate::app::run::record_pipeline_diagnostic_step(
-                    rt,
+                    rt.stored(),
                     run,
                     started_at,
                     finished_at,
@@ -310,7 +337,7 @@ pub(crate) fn finalize_v2_pipeline_run(
                     final_state,
                 ),
             );
-            crate::app::run::record_held_deferral(rt, run, held, &message);
+            crate::app::run::record_held_deferral(rt.stored(), run, held, &message);
             final_state
         }
     };
@@ -325,18 +352,21 @@ pub(crate) fn finalize_v2_pipeline_run(
     if final_state == JobRunState::Success {
         record_delivered_worktree_cleanup(rt, &run.run_id);
     }
-    rt.record_event(OrbitEvent::JobRunCompleted {
-        job_id: run.job_id.clone(),
-        run_id: run.run_id.clone(),
-        state: final_state.to_string(),
-    })
+    crate::runtime::record_event(
+        rt.base(),
+        OrbitEvent::JobRunCompleted {
+            job_id: run.job_id.clone(),
+            run_id: run.run_id.clone(),
+            state: final_state.to_string(),
+        },
+    )
 }
 
 /// Reap a delivered run only after its terminal state is durable. Cleanup
 /// is best-effort: a retained report makes a failed Git safety check
 /// visible to `run show`, while the hourly GC routine remains the backstop
 /// for an infrastructure error here.
-fn record_delivered_worktree_cleanup(rt: &OrbitRuntime, run_id: &str) {
+fn record_delivered_worktree_cleanup(rt: &Run, run_id: &str) {
     let cleanup = match JobGc(rt).cleanup_delivered_worktree(run_id) {
         Ok(Some(result)) => serde_json::to_value(result).unwrap_or_else(|error| {
             json!({
@@ -355,7 +385,7 @@ fn record_delivered_worktree_cleanup(rt: &OrbitRuntime, run_id: &str) {
         }),
     };
 
-    let Ok(Some(mut state)) = crate::app::run::read_run_state(rt, run_id) else {
+    let Ok(Some(mut state)) = crate::app::run::read_run_state(rt.stored(), run_id) else {
         tracing::warn!(
             run_id,
             "delivery cleanup completed but its report could not read the pipeline state",
@@ -364,7 +394,7 @@ fn record_delivered_worktree_cleanup(rt: &OrbitRuntime, run_id: &str) {
     };
     if let Some(object) = state.pipeline.as_object_mut() {
         object.insert("worktree_cleanup".to_string(), cleanup);
-        if let Err(error) = crate::app::run::write_run_state(rt, run_id, &state) {
+        if let Err(error) = crate::app::run::write_run_state(rt.stored(), run_id, &state) {
             tracing::warn!(
                 run_id,
                 %error,
@@ -375,7 +405,7 @@ fn record_delivered_worktree_cleanup(rt: &OrbitRuntime, run_id: &str) {
 }
 
 fn persist_v2_run_state(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     input: &Value,
     result: &V2JobRunResult,
@@ -401,7 +431,7 @@ fn persist_v2_run_state(
 
 /// Record a terminal summary without promoting its output to a run error.
 fn record_synthetic_v2_terminal_step(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     started_at: chrono::DateTime<chrono::Utc>,
     finished_at: chrono::DateTime<chrono::Utc>,
@@ -452,7 +482,7 @@ fn record_synthetic_v2_terminal_step(
 /// reconstructed view. The synthetic job-level step is the fallback when
 /// the trail is empty, matching replay.
 fn persist_detached_worker_steps(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     started_at: chrono::DateTime<chrono::Utc>,
     finished_at: chrono::DateTime<chrono::Utc>,
@@ -509,8 +539,9 @@ fn persist_detached_worker_steps(
 }
 
 /// The hold an unsuccessful run of `job_id` ends on instead of failing, if
-/// its typed `error_code` or failure `message` names one. Owner-local runs hold on provider
-/// capacity, usage limits, unavailability and refusals; claimed leaves hold on usage limits.
+/// its typed `error_code` or failure `message` names one. Owner-local runs hold on upgrade
+/// refusals and provider capacity, usage limits, unavailability and refusals; claimed leaves
+/// hold on usage limits.
 fn held_failure(
     job_id: &str,
     error_code: Option<&str>,

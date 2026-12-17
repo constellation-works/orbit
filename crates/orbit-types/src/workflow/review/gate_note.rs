@@ -41,6 +41,17 @@ pub struct RecordedReviewFixValidationFailure {
 }
 
 impl RecordedReviewFixValidationFailure {
+    /// Decode this event's versioned note once; other events are not failures.
+    #[must_use]
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.event != REVIEW_FIX_VALIDATION_FAILED_EVENT {
+            return None;
+        }
+        serde_json::from_str::<Self>(entry.note.as_deref()?)
+            .ok()
+            .filter(|record| record.schema_version == REVIEW_FIX_VALIDATION_FAILURE_SCHEMA_VERSION)
+    }
+
     /// JSON history note with the same timestamp and author as its display comment.
     pub fn history_entry(
         &self,
@@ -51,17 +62,6 @@ impl RecordedReviewFixValidationFailure {
             TaskHistoryEntry::new(at, by, REVIEW_FIX_VALIDATION_FAILED_EVENT)
                 .with_note(Some(serde_json::to_string(self)?)),
         )
-    }
-
-    /// Decode this event's versioned note once; other events are not failures.
-    #[must_use]
-    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
-        if entry.event != REVIEW_FIX_VALIDATION_FAILED_EVENT {
-            return None;
-        }
-        serde_json::from_str::<Self>(entry.note.as_deref()?)
-            .ok()
-            .filter(|record| record.schema_version == REVIEW_FIX_VALIDATION_FAILURE_SCHEMA_VERSION)
     }
 }
 
@@ -84,17 +84,6 @@ pub enum ReviewGateHistoryEvent {
 }
 
 impl ReviewGateHistoryEvent {
-    /// The historical spelling recorded as the history `event`.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::TimeoutIncomplete => "review_timeout_incomplete",
-            Self::AwaitingEvidence => "review_awaiting_evidence",
-            Self::EvidenceReceived => "review_evidence_received",
-            Self::EvidenceFindings => "review_evidence_findings",
-        }
-    }
-
     /// The review-gate event a stored history `event` names, if it names one.
     #[must_use]
     pub fn from_event(event: &str) -> Option<Self> {
@@ -106,6 +95,17 @@ impl ReviewGateHistoryEvent {
         ]
         .into_iter()
         .find(|known| known.as_str() == event)
+    }
+
+    /// The historical spelling recorded as the history `event`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TimeoutIncomplete => "review_timeout_incomplete",
+            Self::AwaitingEvidence => "review_awaiting_evidence",
+            Self::EvidenceReceived => "review_evidence_received",
+            Self::EvidenceFindings => "review_evidence_findings",
+        }
     }
 }
 
@@ -129,6 +129,40 @@ pub struct ReviewGateHistoryNote {
 }
 
 impl ReviewGateHistoryNote {
+    /// Parse a stored note. `None` when it names no run.
+    #[must_use]
+    pub fn from_text(note: &str) -> Option<Self> {
+        let mut run_id = None;
+        let mut candidate = None;
+        let mut candidate_tree = None;
+        let mut implementation_tree = None;
+        for segment in split_note_fields(note) {
+            let Some((key, value)) = field_body(segment).split_once('=') else {
+                continue;
+            };
+            if !is_bare_key(key) {
+                continue;
+            }
+            match key {
+                "run" if run_id.is_none() => run_id = Some(value.to_string()),
+                "candidate" if candidate.is_none() => candidate = Some(value.to_string()),
+                "candidate_tree" if candidate_tree.is_none() => {
+                    candidate_tree = Some(value.to_string());
+                }
+                "implementation_tree" if implementation_tree.is_none() => {
+                    implementation_tree = Some(value.to_string());
+                }
+                _ => {}
+            }
+        }
+        Some(Self {
+            run_id: run_id.filter(|id| !id.is_empty())?,
+            candidate,
+            candidate_tree,
+            implementation_tree,
+        })
+    }
+
     /// Comma-separated preservation note the review-gate failure writer records.
     #[must_use]
     pub fn preservation_text(
@@ -182,40 +216,6 @@ impl ReviewGateHistoryNote {
             "run={run_id}; candidate={candidate}; owner evidence reported {results} finding(s) \
              on the held candidate; queued to repair it."
         )
-    }
-
-    /// Parse a stored note. `None` when it names no run.
-    #[must_use]
-    pub fn from_text(note: &str) -> Option<Self> {
-        let mut run_id = None;
-        let mut candidate = None;
-        let mut candidate_tree = None;
-        let mut implementation_tree = None;
-        for segment in split_note_fields(note) {
-            let Some((key, value)) = field_body(segment).split_once('=') else {
-                continue;
-            };
-            if !is_bare_key(key) {
-                continue;
-            }
-            match key {
-                "run" if run_id.is_none() => run_id = Some(value.to_string()),
-                "candidate" if candidate.is_none() => candidate = Some(value.to_string()),
-                "candidate_tree" if candidate_tree.is_none() => {
-                    candidate_tree = Some(value.to_string());
-                }
-                "implementation_tree" if implementation_tree.is_none() => {
-                    implementation_tree = Some(value.to_string());
-                }
-                _ => {}
-            }
-        }
-        Some(Self {
-            run_id: run_id.filter(|id| !id.is_empty())?,
-            candidate,
-            candidate_tree,
-            implementation_tree,
-        })
     }
 
     /// Tree a recorded timeout counted against.

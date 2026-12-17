@@ -2,17 +2,17 @@
 title: Human decision channel — Decisions
 owner: claude
 created_date: 2026-11-07
-updated_date: 2026-12-07
+updated_date: 2026-12-09
 last_validated: 2026-11-28
 status: Draft
 feature: human-decision-channel
 doc_role: decisions
 type: design
-summary: "Decisions: a decision's effect runs on the host that owns its request, a plugin's effect is never written under the human's label, plugin-raised requests are human-only by construction, the channel's notice is the fleet notice, and a surface that shows past answers gives them no authority; approved with decision routing: one routing table for every gate, the asker never settles its own question, a reader settles only on an agent's kinds, a wait raises no request, and a session holds rights only as an attended shift"
+summary: "Decisions: a decision's effect runs on the host that owns its request, a plugin's effect is never written under the human's label, plugin-raised requests are human-only by construction, the channel's notice is the fleet notice, and a surface that shows past answers gives them no authority; approved with decision routing: one routing table for every gate, the asker never settles its own question, a reader settles only on an agent's kinds, a wait raises no request, and a session holds rights only as an attended shift; approved with landing stop requests: a stop Orbit assigns to the operator is raised, not only recorded"
 tags: [human-decision-channel, plugins, distributions]
 paths: ["crates/orbit-core/src/app/task/decision/**", "crates/orbit-types/src/task/decision/request/**", "crates/orbit-web/src/api/decisions.rs"]
 related_features: [plugins, distributions, operator-attention, application-approvals, state-compatibility]
-related_artifacts: [ORB-22824, ORB-33806]
+related_artifacts: [ORB-22824, ORB-33806, ORB-34192]
 ---
 
 # Human decision channel — Decisions
@@ -316,8 +316,45 @@ act under the operator's or a human's label. This applies to every later interac
   the session id is not stored; and the binding is an accident guard, not a boundary, against a
   process running as the same OS user.
 
+The operator approved the entry below with [landing stop requests](./specs/landing-stop.md) on
+2026-12-09 ([ORB-34192]). It is a standing rule (Door 2): it governs every later pass that
+records a next step as the operator's.
+
+## A stop Orbit assigns to the operator is raised, not only recorded
+
+**Recorded:** 2026-12-09 · [ORB-34192]
+
+**Principles:** CP-3 over CP-4: everything that waits on the operator is in one queue, at the price of a holder task for each stop. CP-1: a stop Orbit names as the operator's is never left where only a search finds it.
+
+### Context
+
+The owner landing wrote why it left a review pull request unmerged into the task's history and
+named the operator as owner of the next step. Nothing carried the entry further. One such stop
+stood for seventeen hours beside a resident that could only restate it. The alternatives were to
+leave the stop to the attention list, which is read only when someone asks for it, or to widen
+what a resident may repair.
+
+### Decision
+
+When a system pass records that the next step is the operator's, and the stop still stands
+after the stall that makes it an attention item, the pass raises one decision request for it.
+The request sits on a holder task of its own, so it never holds the work it asks about. It
+applies nothing. The pass closes it when the stop ends. A stop that only waits raises none, by
+the rule above. This applies to every later pass that writes an operator-owned follow-up.
+
+### Consequences
+
+- The decision queue holds every stop Orbit has assigned to the operator, with what was read and
+  one recommendation.
+- The recorded answers show which act each kind of stop gets, which is the evidence for giving
+  an act to a seat or to the answer itself.
+- Cost: one short-lived human-crew task per stop, and an answer that still leaves the act to
+  the answerer.
+- Cost: the request adds no reader. With the operator away it waits as the history entry did.
+
 ## Task References
 
+- [ORB-34192] — designed landing stop requests and the rule that an operator-owned stop is raised.
 - [ORB-33806] — designed decision routing and its five routing rules.
 - [ORB-30021] — proposed the decision history view and this rule.
 - [ORB-29992] — proposed sending standing notices through the channel as fleet notices.

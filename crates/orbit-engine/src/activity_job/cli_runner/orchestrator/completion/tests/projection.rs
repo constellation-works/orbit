@@ -4,8 +4,10 @@ use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
 use serde_json::json;
 use std::time::Duration;
 
-use super::super::super::super::supervisor::CapturedOutput;
-use super::super::super::completion::{ProviderExit, print_budget_exhausted, project_completion};
+use crate::activity_job::cli_runner::orchestrator::completion::{
+    ProviderExit, print_budget_exhausted, project_completion,
+};
+use crate::activity_job::cli_runner::supervisor::CapturedOutput;
 use crate::activity_job::cli_runner::tests::test_support::TestHost;
 
 pub(super) fn project(stalled: bool, timed_out: bool) -> crate::DispatchOutcome {
@@ -24,6 +26,28 @@ pub(super) fn project_stdout(
 
 pub(super) fn project_provider_output(
     provider: &str,
+    stdout: &[u8],
+    stderr: &[u8],
+    exit_success: bool,
+    stalled: bool,
+    timed_out: bool,
+) -> crate::DispatchOutcome {
+    project_provider_model_output(
+        provider,
+        None,
+        stdout,
+        stderr,
+        exit_success,
+        stalled,
+        timed_out,
+    )
+}
+
+/// [`project_provider_output`] for a run that named its model, which a
+/// provider's model-access refusal is judged against.
+pub(super) fn project_provider_model_output(
+    provider: &str,
+    model: Option<&str>,
     stdout: &[u8],
     stderr: &[u8],
     exit_success: bool,
@@ -49,7 +73,7 @@ pub(super) fn project_provider_output(
         run_id: "run",
         provider: provider.to_string(),
         provider_enum: Provider::parse(provider).unwrap_or(Provider::Ollama),
-        model: None,
+        model: model.map(str::to_string),
         agent_execution_id: None,
         task_ids: &[],
         worktree_boundary: None,

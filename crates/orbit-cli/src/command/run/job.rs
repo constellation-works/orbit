@@ -6,7 +6,7 @@ use orbit_core::app::run::{
     JobRunProjectionEvidence, JobRunProjectionProfile, ResumeSubmissionProfile,
     ResumeSubmissionReceipt, project_job_run,
 };
-use orbit_core::app::run::{PipelineInvokeResult, PipelineWaitEntry};
+use orbit_core::app::run::{PipelineInvokeResult, PipelineSubmissionProfile, PipelineWaitEntry};
 use orbit_types::workflow::JobRun;
 use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
@@ -26,20 +26,15 @@ use crate::command::{CommandOut, CommandOutput, ExecuteCore, Payload};
         "ew=luna --json",
     ),
     after_long_help = concat!(
-        "Examples:\n  orbit run job task_auto_pipeline\n",
-        "  orbit run job task_auto_pipeline --input mo",
-        "de=local\n  orbit run job task_pilot_pipeline ",
-        "--wait\n  orbit run job task_pilot_pipeline --",
-        "input crew=luna --json\n\nThere is no `--crew` ",
-        "flag: crew selection is a run input, `--input",
-        " crew=<name>`.\nThat picks this run's resolved",
-        " crew; an activity with an explicit `crew` or",
-        "\n`crew_config_key` pool still routes there in",
-        "stead. Check `activity_provenance` in\n`orbit ",
-        "run show <RUN_ID> --json` for what actually d",
-        "ispatched.\n\nBy default the run is submitted to a detached worker and the command ret",
-        "urns as soon as it is durable.\n`--wait` blocks until the run reaches a terminal ",
-        "outcome or the wait deadline (`--timeout-seconds`, 3600 seconds by default).\n",
+        "Examples:\n  orbit run job task_auto_pipeline\n  orbit run job task_auto_pipeline --input mode=local\n",
+        "  orbit run job task_pilot_pipeline --wait\n  orbit run job task_pilot_pipeline --input crew=luna --json\n\n",
+        "There is no `--crew` flag: crew selection is a run input, `--input crew=<name>`. ",
+        "That picks this run's resolved crew; an activity with an explicit `crew` or ",
+        "`crew_config_key` pool still routes there instead. ",
+        "Check `activity_provenance` in `orbit run show <RUN_ID> --json` for what actually dispatched.\n\n",
+        "By default the run is submitted to a detached worker and the command returns as soon as it is durable. ",
+        "`--wait` blocks until the run reaches a terminal outcome or the wait deadline ",
+        "(`--timeout-seconds`, 3600 seconds by default). ",
         "Inspect it with `orbit run history -j <JOB_ID>` and `orbit run show <RUN_ID>`.\n\n",
         "Details: the installed orbit skill reference `cli-command-details.md`.",
     )
@@ -51,6 +46,9 @@ pub struct JobRunArgs {
     /// Example: --input task_id=T123 --input base=main
     #[arg(long)]
     pub input: Vec<String>,
+    /// Issue a global run binding that permits operator dispatch (operator terminal only)
+    #[arg(long, value_name = "NAME")]
+    pub binding: Option<String>,
     #[command(flatten)]
     pub(super) wait: WaitArgs,
 }
@@ -65,9 +63,14 @@ impl JobRunArgs {
         // `--wait`, so the two outcomes never share an exit path.
         let result = exec(
             core,
-            Command::submit_job(entry, &self.job_id, input, timeout_seconds, |message| {
-                eprintln!("warning: {message}")
-            }),
+            Command::submit_job(
+                entry,
+                &self.job_id,
+                input,
+                self.binding.as_deref(),
+                timeout_seconds,
+                |message| eprintln!("warning: {message}"),
+            ),
         )?
         .value;
         match result.waited {
@@ -129,13 +132,10 @@ impl ExecuteCore for JobReplayArgs {
 #[derive(Args)]
 #[command(
     after_help = concat!(
-        "Examples:\n  orbit job resume jrun-20260704-07",
-        "10\n  orbit job resume jrun-20260704-0710 --wa",
-        "it\n\nSubmits a new linked run to a detached wo",
-        "rker and returns its run ID.\nCompleted top-le",
-        "vel checkpoints are reused. Use `orbit run sh",
-        "ow <RUN_ID>`\nto inspect it, or `--wait` to bl",
-        "ock and exit with its terminal outcome.",
+        "Examples:\n  orbit job resume jrun-20260704-0710\n  orbit job resume jrun-20260704-0710 --wait\n\n",
+        "Submits a new linked run to a detached worker and returns its run ID. ",
+        "Completed top-level checkpoints are reused. ",
+        "Use `orbit run show <RUN_ID>` to inspect it, or `--wait` to block and exit with its terminal outcome.",
     )
 )]
 pub struct JobResumeArgs {
@@ -174,16 +174,12 @@ impl ExecuteCore for JobRunPipelineWorkerArgs {
 }
 
 fn render_submission(invoke: &PipelineInvokeResult) -> CommandOut {
-    let state = invoke.submission_state();
-    let doc = json!({
-        "job_id": invoke.job_name,
-        "run_id": invoke.run_id,
-        "state": state,
-        "queued": invoke.queued,
-        "submitted_at": invoke.submitted_at,
-        "waited": false,
-    });
-    Ok(Payload::detail(doc, submission_lines(invoke, state).join("\n")).into())
+    let receipt = invoke.receipt(PipelineSubmissionProfile::Cli);
+    Ok(Payload::detail(
+        Value::Object(receipt.fields()),
+        submission_lines(invoke, receipt.state()).join("\n"),
+    )
+    .into())
 }
 
 fn render_resume_submission(
@@ -204,19 +200,16 @@ fn render_wait(
     entry: &PipelineWaitEntry,
     wait_timeout: bool,
 ) -> CommandOut {
-    let doc = json!({
-        "job_id": invoke.job_name,
-        "run_id": invoke.run_id,
-        "state": entry.status,
-        "queued": invoke.queued,
-        "submitted_at": invoke.submitted_at,
-        "waited": true,
-        "wait_timeout": wait_timeout,
-        "finished_at": entry.finished_at,
-        "duration_ms": entry.duration_ms,
-        "error": entry.error,
-        "pipeline": entry.pipeline,
-    });
+    let mut doc = Value::Object(invoke.receipt(PipelineSubmissionProfile::Cli).fields());
+    doc["state"] = json!(entry.status);
+    doc["waited"] = json!(true);
+    doc["wait_timeout"] = json!(wait_timeout);
+    doc["finished_at"] = json!(entry.finished_at);
+    doc["duration_ms"] = json!(entry.duration_ms);
+    doc["error"] = json!(entry.error);
+    doc["pipeline"] = json!(entry.pipeline);
+    doc["delivery_holds"] = json!(entry.delivery_holds);
+    doc["delivery_hold_scan_errors"] = json!(entry.delivery_hold_scan_errors);
     let payload = Payload::detail(doc, wait_lines(invoke, entry, wait_timeout).join("\n"));
     if wait_timeout || !entry.status.is_success() {
         return Ok(payload.with_exit_code(1).into());
@@ -254,6 +247,30 @@ fn wait_lines(
     }
     if let Some(error) = &entry.error {
         lines.push(format!("Error: {}", single_line(error)));
+    }
+    for hold in &entry.delivery_holds {
+        let tasks = hold["task_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!(
+            "Delivery held: {} run {} ({})\n  {}\n  {}",
+            tasks,
+            hold["run_id"].as_str().unwrap_or("-"),
+            hold["code"].as_str().unwrap_or("held"),
+            hold["message"].as_str().unwrap_or(""),
+            hold["next"].as_str().unwrap_or("")
+        ));
+    }
+    for error in &entry.delivery_hold_scan_errors {
+        lines.push(format!(
+            "Delivery hold scan incomplete for {}: {}",
+            error["run_id"].as_str().unwrap_or("-"),
+            error["error"].as_str().unwrap_or("unknown error")
+        ));
     }
     lines.push(inspect_line(invoke));
     lines

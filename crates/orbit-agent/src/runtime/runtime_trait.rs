@@ -13,6 +13,12 @@ pub trait AgentRuntime {
         false
     }
 
+    /// The provider conversation a finished run can be resumed from, read
+    /// from its stdout. `None` when the provider reports none.
+    fn conversation_ref(&self, _stdout: &[u8]) -> Option<String> {
+        None
+    }
+
     fn resume_failed(&self, exit_code: Option<i32>, _stdout: &[u8], _stderr: &[u8]) -> bool {
         exit_code != Some(0)
     }

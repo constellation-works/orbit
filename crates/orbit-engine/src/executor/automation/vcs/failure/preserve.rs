@@ -5,17 +5,18 @@ use orbit_types::workflow::{CANDIDATE_HELD_EVENT, FailureHandoffDecision, HeldCa
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::claim::carry_to_durable_ref;
-use super::super::commit::commit_failure_candidate;
-use super::super::git::git_output;
 use super::{MAX_VALIDATION_ENVIRONMENT_DIAGNOSTIC_BYTES, VALIDATION_ENVIRONMENT_EVENT};
+use crate::context::RuntimeHostRunSettings;
 use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+    HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
 };
+use crate::executor::automation::vcs::claim::carry_to_durable_ref;
+use crate::executor::automation::vcs::commit::commit_failure_candidate;
+use crate::executor::automation::vcs::git::git_output;
 
 /// Read the branch and committed head kept by a failure handoff.
-fn candidate_head(
-    process_env: &orbit_common::Env,
+pub(super) fn candidate_head(
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<(String, String), OrbitError> {
     let branch = git_output(
@@ -65,9 +66,7 @@ pub(super) fn recorded_spec_digest<H: RunLifecycle + ?Sized>(
 /// task's next run may be a claim on another host, which can fetch the
 /// candidate only from `origin`. A refused push never stops the hold: the
 /// candidate stays on this host, and the record says why.
-fn carry_held_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn carry_held_candidate<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     task: &orbit_types::task::Task,
     run_id: &str,
@@ -156,7 +155,7 @@ fn insert_carry(output: &mut Value, held: &HeldCandidate) {
 /// it commits nothing, so there is no candidate commit to push, and
 /// `candidate_resume` never resumes its decision.
 pub(super) fn preserve_agent_blocked_candidate<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     task: &orbit_types::task::Task,
@@ -165,7 +164,8 @@ pub(super) fn preserve_agent_blocked_candidate<
     error_message: &str,
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
-    let (branch, head_sha) = candidate_head(&host.process_env(), workspace_path)?;
+    let (branch, head_sha) =
+        candidate_head(&host.run_settings().execution.delivery, workspace_path)?;
     // The step failure carries the blocker as text; parse it once here and
     // record it typed beside the note, which keeps its kind for older readers.
     let blocker = orbit_types::workflow::AgentBlocker::from_step_failure_message(error_message)
@@ -192,6 +192,7 @@ pub(super) fn preserve_agent_blocked_candidate<
             status_decision: blocker
                 .map(|blocker| orbit_types::task::TaskDecision::AgentBlocked { blocker }),
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(
@@ -240,7 +241,7 @@ pub(super) fn preserve_agent_blocked_candidate<
 /// candidate (`candidate_resume` treats `held_owner_signoff` as
 /// preserving); the held run itself is not resumed.
 pub(super) fn preserve_owner_signoff_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     task: &orbit_types::task::Task,
@@ -251,7 +252,7 @@ pub(super) fn preserve_owner_signoff_candidate<
 ) -> Result<Value, OrbitError> {
     let (head_sha, committed_files) = commit_failure_candidate(host, run_id, workspace_path, task)?;
     let branch = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?
@@ -272,6 +273,7 @@ pub(super) fn preserve_owner_signoff_candidate<
         &task.id,
         TaskAutomationUpdate {
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(
@@ -324,7 +326,7 @@ pub(super) fn preserve_owner_signoff_candidate<
 /// resuming the run, and a claim on another host may take it next, so the
 /// candidate is also pushed to its durable ref on `origin`.
 pub(super) fn preserve_validation_environment_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     task: &orbit_types::task::Task,
@@ -333,7 +335,8 @@ pub(super) fn preserve_validation_environment_candidate<
     _error_message: &str,
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
-    let (branch, head_sha) = candidate_head(&host.process_env(), workspace_path)?;
+    let (branch, head_sha) =
+        candidate_head(&host.run_settings().execution.delivery, workspace_path)?;
     let held = carry_held_candidate(
         host,
         task,
@@ -358,6 +361,7 @@ pub(super) fn preserve_validation_environment_candidate<
                 run_id: run_id.to_string(),
             }),
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(
@@ -402,7 +406,7 @@ pub(super) fn preserve_validation_environment_candidate<
 /// history for admission to offer. A refused push is recorded in a task
 /// comment: the candidate is host-local.
 pub(super) fn hold_provider_failure_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     task: &orbit_types::task::Task,
@@ -413,7 +417,7 @@ pub(super) fn hold_provider_failure_candidate<
 ) -> Result<Value, OrbitError> {
     let (head_sha, committed_files) = commit_failure_candidate(host, run_id, workspace_path, task)?;
     let branch = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?
@@ -438,6 +442,7 @@ pub(super) fn hold_provider_failure_candidate<
                 .carry_failure
                 .is_some()
                 .then(|| TaskComment {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".to_string(),
                     message: format!(
@@ -483,7 +488,7 @@ pub(super) fn hold_provider_failure_candidate<
 /// status is not written here: run finalization returns it to the backlog,
 /// and its next run, once the upgrade settles, resumes this candidate.
 pub(super) fn hold_upgrade_pending_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     task: &orbit_types::task::Task,
@@ -494,7 +499,7 @@ pub(super) fn hold_upgrade_pending_candidate<
 ) -> Result<Value, OrbitError> {
     let (head_sha, committed_files) = commit_failure_candidate(host, run_id, workspace_path, task)?;
     let branch = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?
@@ -517,6 +522,7 @@ pub(super) fn hold_upgrade_pending_candidate<
         &task.id,
         TaskAutomationUpdate {
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(
@@ -564,7 +570,7 @@ pub(super) fn hold_upgrade_pending_candidate<
 /// task's status is not written here: the cancellation returns it to the
 /// backlog naming the timeout and this candidate, and its next run resumes it.
 pub(super) fn hold_child_timeout_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     task: &orbit_types::task::Task,
@@ -576,7 +582,7 @@ pub(super) fn hold_child_timeout_candidate<
 ) -> Result<Value, OrbitError> {
     let (head_sha, committed_files) = if review_stopped {
         let head = git_output(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace_path,
             &["rev-parse", "--verify", "HEAD^{commit}"],
         )?;
@@ -585,7 +591,7 @@ pub(super) fn hold_child_timeout_candidate<
         commit_failure_candidate(host, run_id, workspace_path, task)?
     };
     let branch = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?
@@ -605,6 +611,7 @@ pub(super) fn hold_child_timeout_candidate<
         &task.id,
         TaskAutomationUpdate {
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(
@@ -660,7 +667,7 @@ pub(super) fn hold_child_timeout_candidate<
 /// the candidate on this host. The `candidate_held` history entry's typed
 /// `CandidateHeld` decision carries the same `durable_ref` and `carry_failure`.
 pub(super) fn hold_baseline_red_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     task: &orbit_types::task::Task,
@@ -670,7 +677,8 @@ pub(super) fn hold_baseline_red_candidate<
     hold: &orbit_types::workflow::BaselineRedHold,
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
-    let (branch, head_sha) = candidate_head(&host.process_env(), workspace_path)?;
+    let (branch, head_sha) =
+        candidate_head(&host.run_settings().execution.delivery, workspace_path)?;
     let held = carry_held_candidate(
         host,
         task,
@@ -710,6 +718,7 @@ pub(super) fn hold_baseline_red_candidate<
             status_note: Some(note),
             status_decision: Some(TaskDecision::BaselineRedHold(hold.clone())),
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(

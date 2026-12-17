@@ -12,7 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::agent_detect::{DetectedAgents, available_crew_families, detect};
-use super::agent_prompt::{Prompter, StdinPrompter, collect_default_crew};
+use super::agent_prompt::{StdinPrompter, collect_default_crew};
 use crate::entry::resolved::Resolved;
 
 /// Probe the host and build the seed for `orbit init`.
@@ -62,7 +62,7 @@ fn config_would_be_written(
 fn collect_interactive_crew_choices(
     detected: &DetectedAgents,
     seed: ConfigSeed,
-    prompter: &mut dyn Prompter,
+    prompter: &mut StdinPrompter,
 ) -> io::Result<ConfigSeed> {
     let mut seed = seed;
     if let Some(default_crew) = collect_default_crew(detected, &seed, prompter)? {

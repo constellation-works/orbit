@@ -4,28 +4,30 @@ use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::approvals::readiness_approvals;
-use super::super::classify::{
-    DEFAULT_CANDIDATE_POOL, candidate_pool_limit, leaf_load_failure_holds,
-    retain_leaf_load_failure_holds,
-};
-use super::super::drains::{
-    DRAIN_JOB_NAME, drain_ceiling, live_pull_drain, read_live_leaf_runs, shared_leaf_occupancy,
-    workspace_drains,
-};
-use super::super::live_agents;
-use super::super::wave::{AdmissionWave, AdmissionWaveInput, unreserved_admission_slots};
 use super::api::FleetReadinessFacts;
 use super::drain_progress::{self, DrainProgress};
 use super::{hosts, projection};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::unit::admission::{
     BacklogSnapshot, ClaimHolders, PassError, ResourceGate, backlog_snapshot_observed,
     occupancy_json, read_leaf_occupancy, sort_tasks_for_automatic_dispatch,
 };
 use crate::unit::crew_pool;
+use crate::unit::workspace_auto::approvals::readiness_approvals;
+use crate::unit::workspace_auto::classify::{
+    DEFAULT_CANDIDATE_POOL, candidate_pool_limit, leaf_load_failure_holds,
+    retain_leaf_load_failure_holds,
+};
+use crate::unit::workspace_auto::drains::{
+    DRAIN_JOB_NAME, drain_ceiling, live_pull_drain, read_live_leaf_runs, shared_leaf_occupancy,
+    workspace_drains,
+};
+use crate::unit::workspace_auto::live_agents;
+use crate::unit::workspace_auto::wave::{
+    AdmissionWave, AdmissionWaveInput, unreserved_admission_slots,
+};
 
 pub(super) const MAX_READINESS_LIMIT: usize = 500;
 
@@ -102,7 +104,7 @@ fn readiness_selected_ids(
 }
 
 pub(super) fn readiness_snapshot(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_ids: &[String],
     max_active_leaf_runs: Option<u32>,
     limit: usize,
@@ -129,7 +131,7 @@ pub(super) fn readiness_snapshot(
 /// workspace does not have — therefore cannot change that listing, its totals
 /// or its forecast titles.
 pub(super) fn readiness_snapshot_with_detail(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_ids: &[String],
     detail_task_ids: &[String],
     max_active_leaf_runs: Option<u32>,
@@ -155,8 +157,8 @@ pub(super) fn readiness_snapshot_with_detail(
     // ceiling that decides `capacity_saturated`. A replica often has no local
     // drain: its pull drain's own ceiling is that number [ORB-16337]. A local
     // drain still wins when both are live.
-    let (active_drain, queued_drains) = workspace_drains(runtime)?;
-    let pull_drain = live_pull_drain(runtime)?;
+    let (active_drain, queued_drains) = workspace_drains(runtime.host())?;
+    let pull_drain = live_pull_drain(runtime.stored())?;
     let DrainProgress {
         recent_drain,
         status_state,
@@ -164,7 +166,7 @@ pub(super) fn readiness_snapshot_with_detail(
         admitted_workers,
         running_admitted_workers,
         phase: drain_phase,
-    } = drain_progress::drain_progress(runtime, active_drain.as_ref())?;
+    } = drain_progress::drain_progress(runtime.stored(), active_drain.as_ref())?;
     let status_run_id = active_drain
         .as_ref()
         .map(|drain| drain.run_id.as_str())
@@ -176,7 +178,7 @@ pub(super) fn readiness_snapshot_with_detail(
 
     let pull_state = pull_drain
         .as_ref()
-        .map(|drain| crate::app::run::read_run_state(runtime, &drain.run_id))
+        .map(|drain| crate::app::run::read_run_state(runtime.stored(), &drain.run_id))
         .transpose()?
         .flatten();
 
@@ -185,7 +187,7 @@ pub(super) fn readiness_snapshot_with_detail(
     let pool_input = active_drain
         .as_ref()
         .map_or_else(|| json!({}), |drain| json!({"run_id": drain.run_id}));
-    let pools = crew_pool::auto_crew_pools_for_input(runtime, &pool_input)?;
+    let pools = crew_pool::auto_crew_pools_for_input(runtime.host(), &pool_input)?;
     // Without an explicit `--allow-crew`, apply the live drain's own crew
     // restriction, so a task it excludes as `crew_not_allowed` never reads as
     // eligible here. A replica's live pull drain applies when no local drain is
@@ -196,11 +198,11 @@ pub(super) fn readiness_snapshot_with_detail(
             .map(|drain| &drain.input)
             .or_else(|| pull_drain.as_ref().map(|drain| &drain.input))
         {
-            Some(input) => runtime.crew_allowlist_from_input(input)?,
+            Some(input) => runtime.host().crew_allowlist_from_input(input)?,
             None => None,
         }
     } else {
-        runtime.crew_allowlist(allowed_crews)?
+        runtime.host().crew_allowlist(allowed_crews)?
     };
     // The live local drain's captured review, so a local-route task its
     // `--review` holds reads as held here too.
@@ -232,7 +234,7 @@ pub(super) fn readiness_snapshot_with_detail(
         },
     )
     .map_err(|error| OrbitError::Execution(format!("read readiness snapshot: {error}")))?;
-    let live_leaves = read_live_leaf_runs(runtime)?;
+    let live_leaves = read_live_leaf_runs(runtime.stored())?;
     let claimed_by_task =
         live_leaves
             .iter()
@@ -247,16 +249,20 @@ pub(super) fn readiness_snapshot_with_detail(
             });
     // A live leaf may carry a task that has since closed, and an explicit
     // selection may name one; the snapshot holds only open work otherwise.
-    snapshot.include_tasks(runtime, claimed_by_task.keys().chain(task_ids), true)?;
+    snapshot.include_tasks(
+        runtime.stored(),
+        claimed_by_task.keys().chain(task_ids),
+        true,
+    )?;
     let admissions_stopped = active_drain
         .as_ref()
         .is_some_and(|drain| drain.admissions_stopped());
-    let host_shutdown = runtime.scheduled_host_shutdown();
-    let host_shutdown_holding = runtime.host_shutdown_admission_hold();
+    let host_shutdown = runtime.host().scheduled_host_shutdown();
+    let host_shutdown_holding = runtime.host().host_shutdown_admission_hold();
     // [ORB-13901] The live drain's own throttle when this process has not
     // sampled long enough to judge sustained pressure itself.
-    let resource = crate::unit::distributed::admission_resource_throttle(runtime);
-    let shared_occupancy = shared_leaf_occupancy(runtime)?;
+    let resource = crate::unit::distributed::admission_resource_throttle(runtime.host());
+    let shared_occupancy = shared_leaf_occupancy(runtime.stored())?;
     let unthrottled_slots = if admissions_stopped || host_shutdown_holding.is_some() {
         0
     } else {
@@ -270,7 +276,7 @@ pub(super) fn readiness_snapshot_with_detail(
     let claimed = claimed_by_task.keys().cloned().collect::<BTreeSet<_>>();
     let mut leaf_load_holds = match active_drain.as_ref() {
         Some(drain) => leaf_load_failure_holds(
-            runtime,
+            runtime.stored(),
             "explain_workspace_auto_readiness",
             Some(drain.run_id.as_str()),
         )
@@ -300,7 +306,7 @@ pub(super) fn readiness_snapshot_with_detail(
             .map_err(|error| OrbitError::InvalidInput(error.to_string()))?,
         None => usize::try_from(DEFAULT_CANDIDATE_POOL).unwrap_or(usize::MAX),
     };
-    let workspace_root = runtime.paths().repo_root.as_path();
+    let workspace_root = runtime.base().paths().repo_root.as_path();
     let wave = AdmissionWave::build(AdmissionWaveInput {
         snapshot: &snapshot,
         claimed: &claimed,
@@ -311,8 +317,8 @@ pub(super) fn readiness_snapshot_with_detail(
         max_active_leaf_runs,
         occupied: shared_occupancy.occupied,
         workspace_root,
-        unlocked: runtime.unlocked_context_paths(),
-        lock_modes: runtime.footprint_lock_modes(),
+        unlocked: runtime.base().unlocked_context_paths(),
+        lock_modes: runtime.base().footprint_lock_modes(),
     });
     let selection = wave.select(None);
     let candidate_pool_truncated = wave.candidate_pool_truncated(selection.selected.len());
@@ -325,11 +331,11 @@ pub(super) fn readiness_snapshot_with_detail(
     // [ORB-15514] A held footprint a follower's claim holds names that claim.
     // Claims only annotate a wait with its holder; they never change its reason.
     let claim_holders = match depth {
-        ReadinessDepth::Full => ClaimHolders::read(runtime),
+        ReadinessDepth::Full => ClaimHolders::read(runtime.stored()),
         ReadinessDepth::FleetRow(_) => ClaimHolders::default(),
     };
     let occupancy = read_leaf_occupancy(
-        runtime,
+        runtime.stored(),
         &live_leaves
             .iter()
             .map(|run| (run.run_id.clone(), run.task_ids.clone()))
@@ -342,8 +348,8 @@ pub(super) fn readiness_snapshot_with_detail(
     // change. Rebuilding it per id was the `also_task` request's second snapshot.
     // The follower census and the recorded forecast views are the same for both
     // projections; reading them again made `also_task` about twice the plain read.
-    let host_os_limits = runtime.executor_host_os_limits().unwrap_or_default();
-    let follower_evidence = hosts::FollowerEvidence::read(runtime);
+    let host_os_limits = runtime.host().executor_host_os_limits().unwrap_or_default();
+    let follower_evidence = hosts::FollowerEvidence::read(runtime.host());
     // A wait no host's drain can take until a provider limit resets, read
     // once from the census and this host's readings.
     let provider_limit_waits = task::provider_limit_waits(runtime, chrono::Utc::now())
@@ -382,7 +388,7 @@ pub(super) fn readiness_snapshot_with_detail(
         );
         let (forecast_view, last_forecast_view) = if build_views {
             projection::project_readiness_forecasts(
-                runtime,
+                runtime.host(),
                 snapshot,
                 &status_state,
                 status_run_id,
@@ -442,7 +448,7 @@ pub(super) fn readiness_snapshot_with_detail(
     // [ORB-14880] Build budget inspection is advisory: an invalid setting or
     // unreadable slots file must not fail readiness.
     let (build_budget_warnings, build_budget_error) =
-        match crate::app::run::build_budget_capacity_warnings(runtime) {
+        match crate::app::run::build_budget_capacity_warnings(runtime.host()) {
             Ok(warnings) => (warnings, None),
             Err(error) => (Vec::new(), Some(error.to_string())),
         };
@@ -450,19 +456,20 @@ pub(super) fn readiness_snapshot_with_detail(
     // [ORB-14698] Every live provider usage reading, with whether it keeps
     // its crews out of admission and until when.
     let now = Utc::now();
-    let provider_limits = task::provider_limits_view(runtime, now);
+    let provider_limits = task::provider_limits_view(runtime.host(), now);
     if let Some(error) = &provider_limits.error {
         tracing::warn!("readiness shows no provider limits: {error}");
     }
     // Recent authentication failures, grouped by host and provider, dropped
     // once a successful run of that provider on that host that started after
     // the failure is on record.
-    let provider_auth_failures = crate::unit::distributed::provider_auth_failures(runtime, now);
+    let provider_auth_failures =
+        crate::unit::distributed::provider_auth_failures(runtime.stored(), now);
 
     let mut payload = json!({
         "crew_pool_warnings": status_state.as_ref().filter(|_| active_drain.is_some() || pull_drain.is_none()).or(pull_state.as_ref()).map(|state| state.pull_drain.pool_crew_exclusion_warnings()).unwrap_or_default(),
         "auto_concurrency": crate::unit::workspace_auto::mode::auto_concurrency_view(
-            runtime,
+            runtime.host(),
             active_drain.as_ref().map(|drain| &drain.input)
                 .or_else(|| recent_drain.as_ref().and_then(|run| run.input.as_ref()))
         )?,
@@ -475,7 +482,7 @@ pub(super) fn readiness_snapshot_with_detail(
             "build_budget_error": build_budget_error,
             "max_active_leaf_runs": max_active_leaf_runs,
             "default_max_active_leaf_runs": crate::app::run::job_default_input(
-                runtime, DRAIN_JOB_NAME,
+                runtime.host(), DRAIN_JOB_NAME,
             )?.as_ref()
                 .and_then(|input| input.get("max_active_leaf_runs")).and_then(Value::as_u64).unwrap_or(5),
             "last_drain_max_active_leaf_runs": active_drain.as_ref().map(|drain| u64::from(drain.effective_max_active_leaf_runs()))
@@ -544,7 +551,7 @@ pub(super) fn readiness_snapshot_with_detail(
             "host_shutdown_holding": host_shutdown_holding.is_some(),
             // [ORB-13901] Sustained host resource pressure holding every new
             // admission, and readings that could not be used (which admit).
-            "resource_cpu_source": runtime.settings().resource_throttle().cpu_source,
+            "resource_cpu_source": runtime.base().settings().resource_throttle().cpu_source,
             "resource_throttle": resource.throttle,
             "resource_telemetry_unknown": resource.unknown,
             // [ORB-14624] Light slots a CPU-only throttle still admits into;
@@ -586,7 +593,7 @@ pub(super) fn readiness_snapshot_with_detail(
     }
     // Keep the existing live-repair entries and add the latest completed
     // pass's refusals. This is recorded history, never a new forge scan.
-    let mut repairs = match crate::app::run::live_out_of_run_auto_fixes(runtime) {
+    let mut repairs = match crate::app::run::live_out_of_run_auto_fixes(runtime.stored()) {
         Ok(repairs) => repairs,
         Err(error) => {
             tracing::warn!("readiness shows no live out-of-run auto-fix: {error}");
@@ -629,7 +636,7 @@ pub(super) fn readiness_snapshot_with_detail(
     // After the primary payload owns its forecast titles. Loading a closed
     // detail task into the lookup before this point would add its title.
     let detail = if let Some(task_id) = detail_task_ids.first() {
-        snapshot.include_tasks(runtime, detail_task_ids, true)?;
+        snapshot.include_tasks(runtime.stored(), detail_task_ids, true)?;
         match project_tasks(&snapshot, detail_task_ids, false) {
             Ok(detail) => Some(ReadinessDetail::Tasks(detail.tasks)),
             Err(OrbitError::InvalidInput(_)) => Some(ReadinessDetail::Unavailable {
@@ -649,7 +656,7 @@ pub(super) fn readiness_snapshot_with_detail(
     // be read, so an older client and a failed observation both leave the row
     // off. Fleet rows do not report it.
     if matches!(depth, ReadinessDepth::Full)
-        && let Some(counts) = live_agents::observe_live_agents(runtime)
+        && let Some(counts) = live_agents::observe_live_agents(runtime.stored())
     {
         payload["live_agents"] = counts;
     }

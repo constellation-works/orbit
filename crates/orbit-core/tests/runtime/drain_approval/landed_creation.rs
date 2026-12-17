@@ -24,7 +24,7 @@ fn landed_creation_is_held_without_losing_authority_or_redispatching() {
             ..Default::default()
         },
     );
-    let history = task::get_task_history(&workspace.runtime, &operator.id).unwrap();
+    let history = task::get_task_history(workspace.runtime.stored(), &operator.id).unwrap();
     let prepared = workspace
         .action(
             "prepare_task_pilot",
@@ -98,7 +98,7 @@ fn landed_creation_is_held_without_losing_authority_or_redispatching() {
             true
         );
         assert_eq!(
-            task::get_task(&workspace.runtime, &task.id)
+            task::get_task(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .context_files,
             task.context_files
@@ -108,12 +108,12 @@ fn landed_creation_is_held_without_losing_authority_or_redispatching() {
     assert_eq!(workspace.status(&outstanding), TaskStatus::Backlog);
     assert_eq!(workspace.status(&pending), TaskStatus::Backlog);
     assert_eq!(
-        task::get_task(&workspace.runtime, &pending.id)
+        task::get_task(workspace.runtime.stored(), &pending.id)
             .unwrap()
             .context_files,
         pending.context_files
     );
-    let after_history = task::get_task_history(&workspace.runtime, &operator.id).unwrap();
+    let after_history = task::get_task_history(workspace.runtime.stored(), &operator.id).unwrap();
     assert_eq!(
         serde_json::to_value(&after_history[..history.len()]).unwrap(),
         serde_json::to_value(history).unwrap()
@@ -151,7 +151,7 @@ fn landed_creation_is_held_without_losing_authority_or_redispatching() {
         Some("already_landed"),
         "{readiness}"
     );
-    let comments = task::get_task_comments(&workspace.runtime, &operator.id).unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), &operator.id).unwrap();
     assert!(
         comments
             .iter()

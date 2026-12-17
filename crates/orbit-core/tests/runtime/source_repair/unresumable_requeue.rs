@@ -13,6 +13,7 @@ fn break_identity(f: &mut Fixture, predicate: &str) {
     match predicate {
         "source_machine" => {
             f.runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .with_transaction(|tx| {
@@ -29,7 +30,8 @@ fn break_identity(f: &mut Fixture, predicate: &str) {
                 })
                 .unwrap();
             f.source =
-                orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
+                orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &f.source.run_id)
+                    .unwrap();
         }
         "task_set" => {
             f.source.input.as_mut().unwrap()["task_ids"] = json!([f.task, "ORB-999999"]);
@@ -40,12 +42,18 @@ fn break_identity(f: &mut Fixture, predicate: &str) {
 }
 
 fn final_recovery_requeue(f: &Fixture) -> FinalRecoveryOutcome {
-    let observed =
-        task::final_recovery_revision(&f.runtime, &task::get_task(&f.runtime, &f.task).unwrap())
-            .unwrap();
+    requeue_run(f, &f.source.run_id)
+}
+
+fn requeue_run(f: &Fixture, run_id: &str) -> FinalRecoveryOutcome {
+    let observed = task::final_recovery_revision(
+        f.runtime.stored(),
+        &task::get_task(f.runtime.stored(), &f.task).unwrap(),
+    )
+    .unwrap();
     let request = FinalRecoveryRequest {
         task_id: f.task.clone(),
-        run_id: f.source.run_id.clone(),
+        run_id: run_id.into(),
         observed,
         repo_root: f.repo.clone(),
         base_ref: "origin/main".into(),
@@ -80,9 +88,9 @@ pub(super) fn requeue_refuses_a_publication_candidate_resume_would_refuse() {
             reason.contains(&format!(": {predicate} (")),
             "{predicate}: the refusal names its predicate: {reason}"
         );
-        let task = task::get_task(&f.runtime, &f.task).unwrap();
+        let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
         assert_eq!(task.status, TaskStatus::Blocked, "{predicate}");
-        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
         assert!(
             !history
                 .iter()
@@ -169,7 +177,7 @@ pub(super) fn requeue_refuses_a_push_with_no_pr_open_checkpoint() {
             .remove("pr_open")
             .is_some()
     );
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     let outcome = final_recovery_requeue(&f);
     let FinalRecoveryOutcome::Escalated {
         reason: Some(reason),
@@ -193,7 +201,7 @@ pub(super) fn requeue_refuses_a_push_with_no_pr_open_checkpoint() {
             && action.contains("explicit source repair cannot adopt it"),
         "the first-publication action is to discard and retry fresh: {action}"
     );
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     assert!(
         !history
             .iter()
@@ -226,14 +234,17 @@ pub(super) fn requeue_reports_unreadable_source_definition() {
     );
     let snapshot = f
         .runtime
+        .base()
         .paths()
         .job_runs_dir
         .join(format!("{}.job.yaml", f.source.run_id));
-    std::fs::create_dir_all(&f.runtime.paths().job_runs_dir).unwrap();
+    std::fs::create_dir_all(&f.runtime.base().paths().job_runs_dir).unwrap();
     std::fs::write(&snapshot, "invalid: [").unwrap();
-    let observed =
-        task::final_recovery_revision(&f.runtime, &task::get_task(&f.runtime, &f.task).unwrap())
-            .unwrap();
+    let observed = task::final_recovery_revision(
+        f.runtime.stored(),
+        &task::get_task(f.runtime.stored(), &f.task).unwrap(),
+    )
+    .unwrap();
     let request = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: f.source.run_id.clone(),
@@ -253,7 +264,7 @@ pub(super) fn requeue_reports_unreadable_source_definition() {
         error.to_string().contains(&snapshot.display().to_string()),
         "{error}"
     );
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     assert!(
         !history
             .iter()
@@ -263,5 +274,62 @@ pub(super) fn requeue_reports_unreadable_source_definition() {
         !history
             .iter()
             .any(|entry| entry.event == "final_recovery_unresumable_publication")
+    );
+}
+
+/// Completion retries inherit the publisher's checkpoints without running
+/// worktree setup again. Admission would still see the original publisher.
+#[test]
+fn completion_retry_cannot_requeue_under_a_different_publication_owner() {
+    let mut f = Fixture::new();
+    publication(&mut f);
+    f.source.state = JobRunState::Failed;
+    f.source.pid = None;
+    f.source.finished_at = Some(Utc::now());
+    save_run(&f, &f.source);
+    let mut retry = orbit_core::test_support::EngineHost::new(&f.runtime)
+        .insert_job_run(
+            "task_pr_pipeline",
+            2,
+            Utc::now(),
+            f.source.input.clone(),
+            Some(f.source.run_id.clone()),
+        )
+        .unwrap();
+    retry.state = JobRunState::Failed;
+    retry.finished_at = Some(Utc::now());
+    save_run(&f, &retry);
+    let mut state = f.state.clone();
+    state.run_id = retry.run_id.clone();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &retry.run_id, &state).unwrap();
+
+    let outcome = requeue_run(&f, &retry.run_id);
+    assert!(
+        matches!(outcome, FinalRecoveryOutcome::Escalated { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(requeue_run(&f, &retry.run_id), outcome);
+    let current = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    assert_eq!(current.status, TaskStatus::Blocked);
+    assert_eq!(current.job_run_id, Some(f.source.run_id.clone()));
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    assert!(!history.iter().any(|entry| matches!(
+        entry.event.as_str(),
+        "published_owner_requeued"
+            | "final_recovery_requeued"
+            | orbit_types::task::CANDIDATE_DISCARDED_EVENT
+    )));
+    let requests = task::get_task_decision_requests(&f.runtime, &f.task).unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].answers.len(), 1);
+    assert!(requests[0].answers[0].option.is_none());
+    let action = requests[0].human_action.as_deref().unwrap();
+    assert!(
+        action.contains(&retry.run_id)
+            && action.contains(&f.source.run_id)
+            && action.contains("orbit.workflow")
+            && action.contains("refresh")
+            && !action.contains("--discard-candidate"),
+        "{action}"
     );
 }

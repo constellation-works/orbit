@@ -163,7 +163,7 @@ pub(super) fn write(
     core: &Core,
     write: DashboardConfigWrite,
 ) -> Result<DashboardConfigWriteResult, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.host()?;
     let kind = write.kind;
     let (result_target, _) = kind.audited();
     let caller = super::caller_for_core(core);
@@ -187,7 +187,7 @@ pub(super) fn write(
             match unset_key_preserving_effective(core, &key, scope)? {
                 GuardedConfigUnset::Unset(outcome) => DashboardConfigWriteResult::Applied {
                     target: result_target,
-                    outcome: Box::new(outcome),
+                    outcome,
                 },
                 GuardedConfigUnset::Refused(refusal) => {
                     DashboardConfigWriteResult::Refused(refusal)

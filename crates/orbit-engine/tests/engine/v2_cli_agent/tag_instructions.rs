@@ -98,10 +98,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for TagHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for TagHost {}
-}
-
 /// Dispatch `agent_implement` through a fake provider that saves its prompt.
 fn dispatch(
     instructions: Result<Vec<TagInstruction>, String>,

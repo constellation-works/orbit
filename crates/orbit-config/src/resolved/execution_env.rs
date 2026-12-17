@@ -1,10 +1,13 @@
 //! Codex execution settings and agent subprocess environment projection.
 
+use orbit_common::OrbitError;
 use orbit_common::security::child_env::{
     allowlisted_child_env_from, apply_crew_env_from, inherited_child_env_from,
     login_auth_credential_names, unset_crew_env_from, unset_pass_names_from,
 };
 use orbit_types::identity::CrewEnvVar;
+use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::registry::ConfigSnapshot;
@@ -19,15 +22,6 @@ const PLATFORM_SPECIFIC_TEMPLATE_PASS_NAMES: &[&str] = &["__CF_USER_TEXT_ENCODIN
 pub struct CodexExecutionPolicy {
     sandbox: String,
     approval_policy: Option<String>,
-}
-
-impl Default for CodexExecutionPolicy {
-    fn default() -> Self {
-        Self {
-            sandbox: "workspace-write".to_string(),
-            approval_policy: None,
-        }
-    }
 }
 
 impl CodexExecutionPolicy {
@@ -46,6 +40,40 @@ impl CodexExecutionPolicy {
     /// Configured approval policy, when one is set.
     pub fn approval_policy(&self) -> Option<&str> {
         self.approval_policy.as_deref()
+    }
+}
+
+impl Default for CodexExecutionPolicy {
+    fn default() -> Self {
+        Self {
+            sandbox: "workspace-write".to_string(),
+            approval_policy: None,
+        }
+    }
+}
+
+/// Which owner process opened a writable core.
+///
+/// All origins read `clock.env` the same way. The value names the caller
+/// in logs; it does not select a different file or name list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerJobOrigin {
+    /// A CLI submission on the owner.
+    Cli,
+    /// The web service, including dashboard jobs.
+    Service,
+    /// `orbit mcp serve` on the owner.
+    Mcp,
+}
+
+impl OwnerJobOrigin {
+    /// Stable log label. Never a credential.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cli => "cli",
+            Self::Service => "service",
+            Self::Mcp => "mcp",
+        }
     }
 }
 
@@ -76,18 +104,6 @@ pub struct ExecutionEnvPolicy {
     /// so runtime defaults (`clock.env`) and a detached worker's launch
     /// environment can supply them as well as `pass` names.
     crew_sources: Vec<String>,
-}
-
-impl std::fmt::Debug for ExecutionEnvPolicy {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ExecutionEnvPolicy")
-            .field("inherit", &self.inherit)
-            .field("pass", &self.pass)
-            .field("login_auth", &self.login_auth)
-            .field("crew_sources", &self.crew_sources)
-            .finish()
-    }
 }
 
 impl ExecutionEnvPolicy {
@@ -133,8 +149,27 @@ impl ExecutionEnvPolicy {
         self
     }
 
+    /// Fill admitted names this process snapshot lacks from `clock.env` under
+    /// `global_root`.
+    ///
+    /// Admitted names are this policy's `pass` list and its crews' `env`
+    /// sources. A non-empty value already in the snapshot wins. A missing
+    /// file leaves the policy unchanged. A refused file is returned as an
+    /// error and this policy is dropped, so callers clone first when the
+    /// open must continue. The process environment is never changed, and the
+    /// error names the path and the repair only.
+    pub fn with_clock_env_file(self, global_root: &Path) -> Result<Self, OrbitError> {
+        let defaults = orbit_common::security::operator_env::load_clock_env(
+            &self.env,
+            global_root,
+            &self.default_names(),
+        )?;
+        Ok(self.with_defaults(&defaults))
+    }
+
     /// The parent process snapshot before runtime-supplied child defaults.
-    pub fn process_env(&self) -> &orbit_common::Env {
+    #[cfg(test)]
+    pub(super) fn process_env(&self) -> &orbit_common::Env {
         &self.env
     }
 
@@ -187,8 +222,25 @@ impl ExecutionEnvPolicy {
             parent.retain(|(key, _)| key != name);
             parent.push((name.clone(), value.clone()));
         }
+        orbit_common::security::redaction::register_child_secrets(&parent);
         self.parent = Arc::new(parent);
         self
+    }
+
+    /// `execution.env.pass` names the child environment actually receives.
+    ///
+    /// Names only. Values stay inside [`Self::agent_subprocess_env`].
+    pub fn pass_through_names(&self) -> BTreeSet<String> {
+        let child = self.agent_subprocess_env(&[]);
+        self.pass
+            .iter()
+            .filter(|name| {
+                child
+                    .iter()
+                    .any(|(held, value)| held == *name && !value.is_empty())
+            })
+            .cloned()
+            .collect()
     }
 
     /// The complete environment an agent subprocess is launched with.
@@ -220,6 +272,7 @@ impl ExecutionEnvPolicy {
         let mut env = self.agent_subprocess_env(extras);
         if !crew_env.is_empty() {
             apply_crew_env_from(&self.env, &mut env, &self.parent, crew_env);
+            orbit_common::security::redaction::register_child_secrets(&env);
         }
         env
     }
@@ -246,6 +299,21 @@ impl ExecutionEnvPolicy {
             .filter(|(name, value)| self.crew_sources.contains(name) && !value.is_empty())
             .cloned()
             .collect()
+    }
+
+    /// Child environment for an owner job opened by `origin`.
+    ///
+    /// All owner launchers use [`Self::with_clock_env_file`].
+    pub fn for_owner_job(
+        self,
+        origin: OwnerJobOrigin,
+        global_root: &Path,
+    ) -> Result<Self, OrbitError> {
+        match origin {
+            OwnerJobOrigin::Cli | OwnerJobOrigin::Service | OwnerJobOrigin::Mcp => {
+                self.with_clock_env_file(global_root)
+            }
+        }
     }
 }
 
@@ -293,6 +361,18 @@ impl ExecutionEnvPolicy {
         self.login_auth
             .iter()
             .any(|provider| login_auth_credential_names(provider).contains(&name))
+    }
+}
+
+impl std::fmt::Debug for ExecutionEnvPolicy {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ExecutionEnvPolicy")
+            .field("inherit", &self.inherit)
+            .field("pass", &self.pass)
+            .field("login_auth", &self.login_auth)
+            .field("crew_sources", &self.crew_sources)
+            .finish()
     }
 }
 

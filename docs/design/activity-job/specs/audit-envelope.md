@@ -3,6 +3,7 @@ type: design
 summary: "Spec: V2 Audit Envelope"
 tags: ["activity-job"]
 last_validated: 2026-11-04
+created_date: 2026-04-21
 ---
 
 # Spec: V2 Audit Envelope
@@ -42,6 +43,9 @@ Common event families are:
 - policy/tool denial and CLI invocation events
 
 `cli.invocation.started` includes redacted argv, stdin blob ref, optional model, wall-clock timeout, and optional `cwd`. When present, `cwd` is the subprocess working directory selected by Activity/Job's workspace resolver.
+After redaction, each argv value is capped at 1,024 UTF-8 bytes, including the truncation marker. The cap applies to the audit record. The provider receives the complete arguments and the input sent through stdin or a prompt file remains available via `stdin_blob_ref`.
+
+`tool_allowlist.harness_delegated` writes the effective allowlist in `tools`. Readers accept historical records that also contain `effective_tools`.
 
 Historical HTTP agent-loop rows can be correlated with envelope rows by shared run identity. They are not v2-envelope descendants: those SQLite loop-event rows do not carry an envelope `parent_event_id`. Current provider invocations emit CLI envelope events.
 

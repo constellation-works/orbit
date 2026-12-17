@@ -27,7 +27,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::invocations::AgentInvocationFacts;
 use super::launches::AgentLaunchFacts;
 use super::model::TaskFacts;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// The most `activity.started` events read per run. A run that reaches it
 /// may have more, so its trail cannot prove an absence.
@@ -36,7 +36,7 @@ const ACTIVITY_EVENTS_PER_RUN: usize = 1024;
 /// Mark each attempt whose local run provably launched no implementer. A
 /// failed read marks nothing: every attempt stays a unit.
 pub(in crate::app::agent) fn mark_implementer_less_attempts(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     tasks: &mut [TaskFacts],
     invocations: &AgentInvocationFacts,
     launches: &AgentLaunchFacts,
@@ -101,10 +101,10 @@ fn telemetry_names_an_implementer(
 /// The runs among `run_ids` whose complete audit trail started no
 /// implementing activity.
 fn runs_without_implementing_activity(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_ids: &BTreeSet<String>,
 ) -> Result<HashSet<String>, orbit_common::OrbitError> {
-    let workspace_id = runtime.workspace_id()?;
+    let workspace_id = runtime.base().workspace_id()?;
     let snapshot = runtime.stores().host_store().read()?;
     let v2 = snapshot.v2_audit();
     let run_ids: Vec<String> = run_ids.iter().cloned().collect();

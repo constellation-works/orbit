@@ -75,8 +75,12 @@ status() {
         if [ -f "$forge/merged-head" ]; then
             merged_head=$(cat "$forge/merged-head")
         fi
-        printf '{"number":42,"state":"MERGED","isDraft":false,"mergedAt":"2026-10-03T00:00:00Z","mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN","reviewDecision":"","statusCheckRollup":[%s],"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":{"oid":"%s"},"url":"%s"}\n' \
-            "$(check success)" "$pr_head" "$merged_head" "$pr_base" "$(cat "$forge/merged")" "$url"
+        # `merged-omit-rollup`: the view carries no check rollup, as when
+        # GitHub's executor drops it, so the status read fetches it apart.
+        merged_rollup="\"statusCheckRollup\":[$(check success)],"
+        if [ -f "$forge/merged-omit-rollup" ]; then merged_rollup=''; fi
+        printf '{"number":42,"state":"MERGED","isDraft":false,"mergedAt":"2026-10-03T00:00:00Z","mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN","reviewDecision":"",%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":{"oid":"%s"},"url":"%s"}\n' \
+            "$merged_rollup" "$pr_head" "$merged_head" "$pr_base" "$(cat "$forge/merged")" "$url"
         return
     fi
     # `status-hang` stalls the status read until the caller's deadline kills it.
@@ -438,6 +442,13 @@ merge() {
                 *+policy_disallowed) touch "$forge/merge-methods-disallowed" ;;
             esac
             refuse 405 "$base_modified" ;;
+        throttle_empty) echo 'gh: Too many merges are in progress for this repository. Please try again shortly. (HTTP 429)' >&2; exit 1 ;;
+        throttle_numeric) echo '{"message":"Too many merges are in progress for this repository. Please try again shortly.","status":429}'; echo 'gh: Too many merges are in progress for this repository. Please try again shortly. (HTTP 429)' >&2; exit 1 ;;
+        throttle) refuse 429 "Too many merges are in progress for this repository. Please try again shortly." ;;
+        throttle_error)
+            cat "$forge/in-progress-body"
+            cat "$forge/in-progress-stderr" >&2
+            exit 1 ;;
         in_progress_error)
             cat "$forge/in-progress-body"
             cat "$forge/in-progress-stderr" >&2
@@ -602,8 +613,8 @@ if [ -f "$forge/infrastructure" ]; then
     case "$1 ${2:-}" in
         "api graphql")
             case "$*" in
-                *requiredStatusChecks*) cat "$forge/infra-policy"; exit ;;
                 *statusCheckRollup*) cat "$forge/infra-rollup-policy"; exit ;;
+                *requiredStatusChecks*) cat "$forge/infra-policy"; exit ;;
             esac ;;
         "api repos/{owner}/{repo}") cat "$forge/infra-repo"; exit ;;
         "api repos/{owner}/{repo}/pulls/42") cat "$forge/infra-pr"; exit ;;
@@ -681,6 +692,7 @@ if [ -f "$forge/gates" ]; then
             exit ;;
         "api graphql")
             case "$*" in
+                *statusCheckRollup*) ;;
                 *requiredStatusChecks*)
                     printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","baseRefName":"%s","reviewDecision":null,"baseRef":{"branchProtectionRule":{"id":"RULE-1","requiredStatusChecks":[{"context":"test","app":null}]}}}}}}\n' "$head" "$pr_base"
                     exit ;;
@@ -748,6 +760,11 @@ case "$1 ${2:-}" in
                 draft_field=0
                 case "$*" in *isDraft*) draft_field=1 ;; esac
                 status "$draft_field" ;;
+            *headRefName,headRefOid,baseRefName,url,autoMergeRequest,mergedAt*)
+                state=OPEN
+                if [ -f "$forge/merged" ]; then state=MERGED; fi
+                printf '{"number":42,"state":"%s","headRefName":"%s","headRefOid":"%s","baseRefName":"%s","url":"%s","autoMergeRequest":null}\n' \
+                    "$state" "$(cat "$forge/pr-head")" "$(head_sha)" "$(cat "$forge/pr-base")" "$url" ;;
             *)
                 python3 - "$forge" "$number_json" "$url" <<'PYVIEW'
 import json, pathlib, sys
@@ -765,6 +782,14 @@ PYVIEW
     "repo view") echo '{"nameWithOwner":"orbit/test","url":"https://github.com/orbit/test"}' ;;
     "api graphql")
         case "$*" in
+            # `rollup-graphql-fault`: GitHub's executor fails the rollup query,
+            # so the status read answers it from the REST check endpoints.
+            *prStatusRollup*)
+                if [ -f "$forge/rollup-graphql-fault" ]; then
+                    echo 'GraphQL: Something went wrong while executing your query. Please include `ABCD:1234` when reporting this issue.' >&2
+                    exit 1
+                fi
+                echo "fake gh: unsupported rollup query" >&2; exit 2 ;;
             *statusCheckRollup*)
                 observed=$(sed -n "$(cat "$forge/reads")p" "$forge/checks")
                 [ -n "$observed" ] || observed=$(tail -n 1 "$forge/checks")
@@ -792,7 +817,14 @@ PYVIEW
                     mixed_*|paired_failure|paired_failure_reversed|optional_pending) ;;
                     *) rollup=$(printf '%s' "$rollup" | sed 's/}$/,"isRequired":true}/') ;;
                 esac
-                printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","commits":{"nodes":[{"commit":{"oid":"%s","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}}]}}}}}\n' "${rc_head:-$(head_sha)}" "${rc_rollup:-${rc_head:-$(head_sha)}}" "$rollup"
+                pr_base_name=$(cat "$forge/pr-base" 2>/dev/null || echo agent-main)
+                base_ref='{"branchProtectionRule":{"requiredStatusChecks":[{"context":"test","app":null}]}}'
+                if [ -f "$forge/required-base-ref" ]; then
+                    base_ref=$(cat "$forge/required-base-ref")
+                elif [ -f "$forge/required-classic-checks" ]; then
+                    base_ref=$(printf '{"branchProtectionRule":{"requiredStatusChecks":%s}}' "$(cat "$forge/required-classic-checks")")
+                fi
+                printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","baseRefName":"%s","baseRef":%s,"commits":{"nodes":[{"commit":{"oid":"%s","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}}]}}}}}\n' "${rc_head:-$(head_sha)}" "$pr_base_name" "$base_ref" "${rc_rollup:-${rc_head:-$(head_sha)}}" "$rollup"
                 exit ;;
         esac
         # An unreviewed push that lands after the freshness check, while the
@@ -804,6 +836,56 @@ PYVIEW
         allowed=true
         [ ! -f "$forge/merge-methods-disallowed" ] || allowed=false
         printf '{"data":{"repository":{"autoMergeAllowed":true,"mergeCommitAllowed":false,"rebaseMergeAllowed":%s,"squashMergeAllowed":%s,"pullRequest":{"baseRefName":"%s","baseRef":{"branchProtectionRule":{"requiresLinearHistory":true}}}}}}\n' "$allowed" "$allowed" "$(cat "$forge/pr-base")" ;;
+    "api repos/{owner}/{repo}/rules/branches/"*)
+        if [ -f "$forge/required-rules-error" ]; then
+            cat "$forge/required-rules-error" >&2
+            exit 1
+        fi
+        if [ -f "$forge/required-rules" ]; then
+            cat "$forge/required-rules"
+        else
+            echo '[]'
+        fi ;;
+    "api repos/{owner}/{repo}/commits/"*"/check-runs"*)
+        if [ -s "$forge/status-faults" ] && [ "$(cat "$forge/status-faults")" -gt 0 ]; then
+            printf '%s\n' "$(( $(cat "$forge/status-faults") - 1 ))" > "$forge/status-faults"
+            cat "$forge/status-fault-stderr" >&2
+            exit 1
+        fi
+        next_read=$(( $(cat "$forge/reads" 2>/dev/null || echo 0) + 1 ))
+        observed=$(sed -n "${next_read}p" "$forge/checks")
+        [ -n "$observed" ] || observed=$(tail -n 1 "$forge/checks")
+        reported_head=$(head_sha)
+        if [ -f "$forge/stale-check-runs-head" ]; then
+            reported_head=$(cat "$forge/stale-check-runs-head")
+        fi
+        if [ -f "$forge/merged" ]; then
+            printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' "$reported_head"
+            exit
+        fi
+        case "$observed" in
+            pending|merge_pending)
+                printf '%s\n' "$next_read" > "$forge/reads"
+                printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"in_progress","conclusion":null}]}\n' "$reported_head" ;;
+            mixed_pending)
+                printf '%s\n' "$next_read" > "$forge/reads"
+                printf '{"total_count":2,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"in_progress","conclusion":null},{"id":2,"name":"coverage","head_sha":"%s","status":"completed","conclusion":"failure"}]}\n' "$reported_head" "$reported_head" ;;
+            mixed_failure)
+                printf '{"total_count":2,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"failure"},{"id":2,"name":"coverage","head_sha":"%s","status":"completed","conclusion":"failure"}]}\n' "$reported_head" "$reported_head" ;;
+            mixed_success)
+                printf '{"total_count":2,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"success"},{"id":2,"name":"coverage","head_sha":"%s","status":"completed","conclusion":"failure"}]}\n' "$reported_head" "$reported_head" ;;
+            paired_pending)
+                printf '{"total_count":2,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"failure"},{"id":2,"name":"lint","head_sha":"%s","status":"in_progress","conclusion":null}]}\n' "$reported_head" "$reported_head" ;;
+            failure|dirty_failure|clean_failure|unstable_failure)
+                printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"failure"}]}\n' "$reported_head" ;;
+            skipped|neutral)
+                printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"%s"}]}\n' "$reported_head" "$observed" ;;
+            *)
+                printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' "$reported_head" ;;
+        esac ;;
+    "api repos/{owner}/{repo}/commits/"*"/status"*)
+        printf '{"sha":"%s","total_count":0,"statuses":[]}\n' "$(head_sha)" ;;
+    "api repos/{owner}/{repo}/actions/runs"*) echo '{"total_count":0,"workflow_runs":[]}' ;;
     "api repos/{owner}/{repo}/pulls/42/merge") merge "$@" ;;
     "api --method") commit_ci_api "$@" ;;
     "run view") commit_ci_log "$@" ;;

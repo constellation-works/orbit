@@ -25,7 +25,6 @@ use orbit_store::contract::{
 use orbit_types::task::ExecutionLocation;
 use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Component, Path};
 use std::sync::Arc;
 
 /// One workspace partition of the host store's job runs.
@@ -40,6 +39,10 @@ pub struct JobRuns {
     /// Trusted runtime identity stamped on runs this handle inserts. Neither
     /// caller input nor updates to existing runs can rewrite a run's origin.
     executed_on: Option<ExecutionLocation>,
+    submission_trigger: Option<orbit_types::workflow::JobRunTrigger>,
+    /// The owner-issued binding the next admission records with its run, in
+    /// the same transaction. Only an authorized dispatch sets it.
+    submission_binding: Option<orbit_types::workflow::RunBinding>,
 }
 
 impl JobRuns {
@@ -50,6 +53,8 @@ impl JobRuns {
             store,
             workspace_id: workspace_id.into(),
             executed_on: None,
+            submission_trigger: None,
+            submission_binding: None,
         }
     }
 
@@ -64,6 +69,54 @@ impl JobRuns {
             executed_on: location,
             ..self.clone()
         })
+    }
+
+    /// This handle with provenance for the next top-level admission.
+    pub fn with_submission_trigger(&self, trigger: orbit_types::workflow::JobRunTrigger) -> Self {
+        Self {
+            submission_trigger: Some(trigger),
+            ..self.clone()
+        }
+    }
+
+    /// This handle, recording `binding` with the next admitted run. The
+    /// caller has resolved and authorized it against the owner config.
+    pub fn with_run_binding(&self, binding: Option<orbit_types::workflow::RunBinding>) -> Self {
+        Self {
+            submission_binding: binding,
+            ..self.clone()
+        }
+    }
+
+    /// The binding `run_id` was issued, with its stamped actor; `None` for an
+    /// unbound run. A row that no longer parses is refused as
+    /// `run_binding_missing`, never read as unbound.
+    pub fn get_run_binding(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<orbit_types::workflow::RunBinding>, OrbitError> {
+        let Some((binding_json, actor_json)) = self
+            .store
+            .read()?
+            .job_run()
+            .get_binding(&self.workspace_id, run_id)?
+        else {
+            return Ok(None);
+        };
+        let unreadable = || {
+            OrbitError::run_binding_refused(
+                orbit_common::RunBindingRefusalCode::Missing,
+                format!("run '{run_id}' has a binding record that cannot be read"),
+            )
+        };
+        let mut binding: orbit_types::workflow::RunBinding =
+            serde_json::from_str(&binding_json).map_err(|_| unreadable())?;
+        binding.actor = actor_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|_| unreadable())?;
+        Ok(Some(binding))
     }
 
     /// The workspace partition this handle reads and writes runs under.
@@ -99,7 +152,7 @@ impl JobRuns {
     }
 
     pub fn list_job_runs(&self, job_id: &str) -> Result<Vec<JobRun>, OrbitError> {
-        validate_job_id(job_id)?;
+        orbit_common::fs::path::validate_single_path_component(job_id, "job")?;
         self.list_job_runs_filtered(&JobRunQuery {
             job_id: Some(job_id.to_string()),
             ..Default::default()
@@ -197,7 +250,7 @@ impl JobRuns {
         &self,
         job_id: &str,
     ) -> Result<Vec<JobRun>, OrbitError> {
-        validate_job_id(job_id)?;
+        orbit_common::fs::path::validate_single_path_component(job_id, "job")?;
         self.list_job_runs_filtered(&JobRunQuery {
             job_id: Some(job_id.to_string()),
             active_only: true,
@@ -294,23 +347,13 @@ impl JobRuns {
         self.store.read()?.drain_intent().get(&self.workspace_id)
     }
 
-    /// Replace this workspace's drain intent with `record`.
-    pub fn record_drain_intent(&self, record: &DrainIntentRecord) -> Result<(), OrbitError> {
+    /// Replace this workspace's drain intent with `record` and return the
+    /// persisted record.
+    pub fn record_drain_intent(
+        &self,
+        record: &DrainIntentRecord,
+    ) -> Result<DrainIntentRecord, OrbitError> {
         self.store
             .write(|tx| tx.drain_intent().put(&self.workspace_id, record))
     }
-}
-
-/// A job id names a definition file, so it must be one path component.
-fn validate_job_id(job_id: &str) -> Result<(), OrbitError> {
-    let mut components = Path::new(job_id).components();
-    if matches!(
-        (components.next(), components.next()),
-        (Some(Component::Normal(part)), None) if part.to_str() == Some(job_id)
-    ) {
-        return Ok(());
-    }
-    Err(OrbitError::InvalidInput(format!(
-        "job id must be a single path component without separators or traversal: {job_id}"
-    )))
 }

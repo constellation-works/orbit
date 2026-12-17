@@ -2,8 +2,8 @@
 title: Agent Scorecards — Design
 owner: claude
 created_date: 2026-10-18
-updated_date: 2026-12-04
-last_validated: 2026-12-04
+updated_date: 2026-12-13
+last_validated: 2026-12-11
 status: Draft
 feature: agent-scorecards
 doc_role: design
@@ -38,9 +38,9 @@ Every role tab has the same layout:
 4. **How the score works.** A disclosure listing every term with its weight and definition, plus the smoothing formula.
 5. **Who each problem counts against.** A collapsed disclosure: one bar across the window's problems, split by owning role plus a **Not scored** segment, with the current role highlighted and each role's legend entry linking to its tab. The retired **Orchestrators** owner has no tab and no link, and no problem counts against it now (§5.1 moves its problems to **Not scored**), so its segment and legend entry appear only if the payload counts a problem against it. This strip is how a reader sees the one-owner rule at work.
 
-Reviewers also carry a **provisional** banner above the ranking while any review in the window is younger than the 30-day miss lookback (§4.4). It counts those reviews against the window's total. A reviewer whose accept rate is well above its peers' carries an `accepts often` tag under its name in the ranking (§5.3). A role module supplies the banner and the row tags through optional hooks beside its panel.
+Reviewers also carry a **provisional** banner above the ranking while any review in the window is within the inclusive 14-day miss lookback measured from the scan (§4.4); a review exactly 14 days before the scan is still provisional. It counts those reviews against the window's total. A reviewer whose accept rate is well above its peers' carries an `accepts often` tag under its name in the ranking (§5.3). A role module supplies the banner and the row tags through optional hooks beside its panel.
 
-The view opens on a count window, `last 500`, and offers `last 1000` beside the calendar windows 7d and 30d. Other shared windows (1h, 24h and all) fall back to `last 500`, which stays selected while the panel follows its own count. A calendar tab hands the view back to the shared window. The panel header names the count, with the date it reaches back to behind its info hint. It is read-only and scoped to the selected workspace; the aggregate view shows the usual placeholder. It builds HTML with `el()` and the radar with inline SVG. The layout keeps its ranking table in an `overflow-x` box and stacks the detail column under the ranking at phone width.
+The view opens on a count window, `last 500`, and offers `last 1000` beside the calendar windows 7d and 30d. Other shared windows (1h, 24h and all) fall back to `last 500`, which stays selected while the panel follows its own count. A calendar tab hands the view back to the shared window. The panel header names the count, with the date it reaches back to behind its info hint. It is read-only and scoped to the selected workspace; the aggregate view shows the usual placeholder. It builds HTML with `el()` and the radar with inline SVG. The ranking table keeps its `overflow-x` box. Above 1800 px the detail column sits beside the ranking, and at 1800 px and below the ranking spans the full width and selecting a row opens the detail in a modal dialog.
 
 ### 1.1 Agent profile radar
 
@@ -76,7 +76,7 @@ with no median subtracted.
 - Expectation-adjusted axes place the row by `row.contributions[key]`, the
   signed excess the score sums (`weight × (full-precision rate −
   full-precision expected rate)`) at full `f64` precision, with floating-point
-  ULP noise around zero mapped to positive zero. It is not a difference of the
+  ULP noise around zero mapped to positive zero [ORB-26791]. It is not a difference of the
   two-decimal display rates. A positive or negative excess that those display
   rates would turn into zero still plots on that side of the middle ring. Exact
   zero excess, including a raw count equal to its expected count, sits at radius
@@ -109,7 +109,7 @@ with no median subtracted.
   when every axis is expectation-adjusted, **Expected / fleet median** when the
   chart mixes the two kinds, and **Fleet median** when none is. The plot's
   accessible name says the same. When an axis has no data, the legend also
-  shows **No data (no marker)**; a radar with every axis scored has no such key.
+  shows **No data (no marker)** [ORB-29763]; a radar with every axis scored has no such key.
 - Roles with fewer than five scored terms add count-valued **Shown, not
   scored** axes, stopping at five. The fixed preference order is unclassified
   rework/regressions, dropped initiative, unknown origin, infrastructure
@@ -134,9 +134,10 @@ with no median subtracted.
   deliveries**). Measured zeros stay values.
   A positive reviewed count below `review_min_support` (30) is rated and
   shown but provisional, so those axes are gaps too (§5.2); zero is
-  unmeasured. Reviewers' pending
-  `provisional` reviews make the missed-regressions axis provisional, while
-  their other observed terms remain available. An explicitly unmeasured
+  unmeasured. For Reviewers, provisional reviews are context on the
+  missed-regressions axis: a supported rate remains plotted, and its evidence
+  gives the provisional review count. Other observed terms remain available.
+  An explicitly unmeasured
   missed-scope-block source is also a gap. Unsupported rates never enter the
   fleet reference. If no fleet rate is supported, that axis has no comparison.
   Missing vertices have no marker, on the rim or the centre, so a gap never
@@ -222,10 +223,9 @@ Every problem counts against exactly one role, or against none (**Not scored**).
 | Finding filed as a task by a review job and REJECTED by finding verification | `finding_verified` history | Reviewer | the review job run that filed it |
 | Review verdict `incomplete` | review report | Reviewer | the review run; Not scored (`infrastructure`) when run failure classification names the block that followed as infrastructure |
 | Landed file outside every pilot selector that a base-conflict block or a refused lock request of the task named | codebase facts | Pilot | the pilot run behind the newest pilot receipt |
-| Lock wait on a path the holder reserved through a selector that covered none of its landed files | lock-wait episodes, pilot receipt | Pilot | the holder task's pilot run |
 | Rework with cause `infrastructure`, `other` or no recorded cause | history | Not scored | — |
 
-A rework's **cause** is the cause of the status change that ended the attempt (an operator's requeue is passed over for the change before it). A run failure is cause `crew` only while nothing judged it otherwise: when final recovery recorded a fault for the run that change names, the fault decides (`implementer` → `crew`, `specification` → `spec`, `infrastructure` → `infrastructure`; `review`, `orbit`, `external` and `unknown` → `other`), and a final-recovery escalation with no recorded fault is `other`, because an escalation hands the task to a person rather than judging the work. So an infrastructure interruption, a recovery refusal and a requeue of the unchanged candidate are never implementer rework, and in a mixed history each restart keeps the cause of its own run [ORB-23642]. Before its retirement, the crew-memory evidence builder mapped these same charges to `crew_rework`; the current implementer scorecard still uses these rules to attribute crew-caused rework.
+A rework's **cause** is the cause of the status change that ended the attempt (an operator's requeue is passed over for the change before it). A run failure is cause `crew` only while nothing judged it otherwise: when final recovery recorded a fault for the run that change names, the fault decides (`implementer` → `crew`, `specification` → `spec`, `infrastructure` → `infrastructure`; `review`, `orbit`, `external` and `unknown` → `other`), and a final-recovery escalation with no recorded fault is `other`, because an escalation hands the task to a person rather than judging the work. So an infrastructure interruption, a recovery refusal and a requeue of the unchanged candidate are never implementer rework, and in a mixed history each restart keeps the cause of its own run [ORB-23642]. Before its retirement, the crew-memory evidence builder mapped these same charges to `crew_rework`; the current implementer scorecard still uses these rules to attribute crew-caused rework [ORB-33030].
 
 A regression's **escape** decides its owner, because the escape records which safeguard failed. Its **nature** takes precedence: `merge_reintroduced` and `contract_drift` go to Not scored regardless of escape. Every other nature follows the escape's owner. Ownership does not by itself make a problem a scored term; `no_test` regressions are scored for Implementers as escaped regressions (§5.2) [ORB-21789]. Two consequences follow:
 
@@ -288,7 +288,7 @@ Shrinking toward the average can reverse the order of rows with different suppor
 
 Rows with fewer than 10 units (`min_support`, default 10, at least 1) are `below_support`. They are greyed, listed after every supported row, and have no rank. Their scores are still computed and shown.
 
-A row with no supported outcome to score is `unjudged`: a reviewer row none of whose units has a verdict (§5.3), or a pilot row with zero assessed tasks and no term meeting its support (§5.4). It has no rank and no score (`raw` and `score` are null), is greyed with an `unjudged` tag, is listed after every other row, and is left out of the fleet average. For pilots, settled warning assessments can exist even with no assessed tasks; their warning terms need 10 settled assessments (`warning_min_support`) and remain provisional below that threshold. With enough settled assessments, warning terms can score without assessed tasks, but the row remains below assessed-task `min_support` and unranked. Pilot calibration separately needs `min_support` placed tasks.
+A row with no supported outcome to score is `unjudged`: a reviewer row none of whose units has a verdict (§5.3), or a pilot row with zero assessed tasks and no term meeting its support (§5.4) [ORB-32022]. It has no rank and no score (`raw` and `score` are null), is greyed with an `unjudged` tag, is listed after every other row, and is left out of the fleet average. For pilots, settled warning assessments can exist even with no assessed tasks; their warning terms need 10 settled assessments (`warning_min_support`) and remain provisional below that threshold. With enough settled assessments, warning terms can score without assessed tasks, but the row remains below assessed-task `min_support` and unranked. Pilot calibration separately needs `min_support` placed tasks.
 
 ### 4.3a Score interval
 
@@ -298,7 +298,7 @@ Every ranked row carries `interval`: `p10` and `p90`, the 10th and 90th percenti
 
 ### 4.4 Windows and late evidence
 
-A role's **unit** decides window membership (§5). Problems count whenever they are recorded, so a regression filed after the window still counts against the work in it. For reviewers this is the expected case: a `review_missed` regression is usually filed days later. A review younger than the 30-day **miss lookback** is **provisional**, measured from the scan. The payload reports each row's provisional count and the window's total (`provisional` beside `rows`), and the view shows the banner from §1. Other roles report `provisional` as null.
+A role's **unit** decides window membership (§5). Problems count whenever they are recorded, so a regression filed after the window still counts against the work in it. For reviewers this is the expected case: a `review_missed` regression is usually filed days later. Reviews within the inclusive 14-day **miss lookback** are **provisional**, measured from scan time rather than the review window's end. The cutoff is scan time minus 14 days and it is inclusive: a review exactly 14 days before scan time is provisional, and one older is not. This marker does not limit attribution: a later-filed regression still counts whenever it is recorded. The payload reports each row's provisional count and the window's total (`provisional` beside `rows`), and the view shows the banner from §1. Other roles report `provisional` as null.
 
 ### 4.5 Cost is shown, never scored
 
@@ -378,8 +378,7 @@ contribution, with a null rate rather than a measured zero.
 can exceed one per reviewed task. Other terms include unreviewed and unlanded
 implemented tasks, not just tasks with the outcome.
 
-**Sparse tiers:** below 30 fleet row-task observations, a tier retains its own
-observations and borrows evidence from the nearest supported assessed tier in
+**Sparse tiers [ORB-23071]:** below 30 fleet row-task observations, a tier retains its own observations and borrows evidence from the nearest supported assessed tier in
 `low < medium < hard < xhard` order. Equal distances prefer the lower tier;
 size does not choose the reference. If no assessed tier is supported, or the
 sparse tier is unassessed, use the supported tiers together, weighted by their
@@ -527,15 +526,17 @@ the term's count, expected count and contribution carry them. Each row's
   format or backfill is introduced.
 
 Other unscored context: cost per landed task, cost coverage, median completed
-run duration, and tasks by tier. Cost sums the workspace's recorded invocations
-for the row's delivery runs (including delivery review and repair activities),
+run duration, and tasks by tier. Cost sums recorded implementation invocations (`implement_one` and `agent_implement`)
+for the row's delivery runs, excluding review and recovery activities, whatever
+model name those invocations report (a provider may report a dated or aliased
+name for the crew's model),
 counting each distinct run once, using provider-reported cost when present and
 derived pricing otherwise, from the same telemetry as `/cost`. It divides by
 this row's landed task count. Missing run telemetry, an unpriced invocation, a
 truncated cost scan, or no landed credit returns null, never zero — a valid
 zero spend returns zero. The complete-cohort average is strict: it is never
 averaged over priced attempts alone. These are recorded costs as of the scan,
-not a final bill. Pulled work without local cost records remains unpriced.
+not a final bill. Pulled work without local implementation telemetry remains missing.
 
 Cost coverage makes that null readable. Every row also carries, beside the
 cost stat, `cost_coverage` (a summary string) and the counted-attempt counts
@@ -545,12 +546,11 @@ every counted attempt behind the cost calculation — an attempt started in
 the window, not admitted as `no-diff-expected`, whose model and recorded effort match
 the row — counted per attempt, not per distinct run: a run shared by two
 attempts covers both, and the counts sum to the denominator. An attempt is
-measured when its run has a priced cost (zero included), unpriced when it
-has a run with no priced cost, and missing-run when it has no run at all.
+measured when its run has a priced cost (zero included), unpriced when its implementation telemetry is present but lacks a price, and missing-run when it has no run or no matching local implementation telemetry.
 Coverage is display-only: it enters no tally, denominator or score, so
 scores and ranks are unchanged by it or by pricing. The detail column shows
 the coverage stats under **Shown, not scored** and, while the cost is null,
-explains why — how many counted attempts have no run or no priced cost,
+explains why — how many counted attempts have no run or local implementation telemetry, or have no priced cost,
 measured of the denominator — instead of leaving an unexplained dash.
 Complete coverage still shows the existing cost per landed task.
 
@@ -592,7 +592,7 @@ return 400 as on the other scorecard routes.
 
 **Current.**
 
-Unit: **settled reviews**, meaning review gate attempts by the row's model at the row's recorded effort whose verdict settled in the window. Review jobs that file findings as tasks count too: each attempt of a review job task that filed at least one finding (a bug tagged `code-review`, `delivery-code-review`, `qa-full-sweep`, `qa-sweep` or `security-review`, linked `spawned_from` the job) is one unit, in the window of the attempt's start, under the attempt's model and recorded effort.
+Unit: **settled reviews**, meaning review gate attempts by the row's model at the row's recorded effort whose verdict settled in the window. Review jobs that file findings as tasks count too: each attempt of a review job task that filed at least one finding (a bug tagged `code-review`, `delivery-code-review`, `qa-full-sweep`, `qa-sweep` or `security-review`, linked `spawned_from` the job) is one unit, in the window of the attempt's start, under the attempt's model and recorded effort [ORB-32058].
 
 | Term | Weight | Definition |
 |---|---|---|
@@ -643,7 +643,7 @@ The role panel, **How verdicts turned out**, splits each reviewer's settled revi
 
 Unit: **assessed tasks**, meaning done tasks with a landed commit whose newest task-pilot receipt was written in the window. Bulk tasks (more than 12 landed files) and `no-diff-expected` tasks are left out. A row is the model and recorded effort of the pilot run the newest receipt names (`pilot_run_id`), with the contributing crews as detail; an older receipt without that field is matched to the one task-pilot run active when it was written, or among several, the one whose step outputs carry its operation id. The pilot crew comes from the run’s frozen `workflow.purpose_crews.task_pilot` draw, falling back to its `workflow.low_complexity_crews` draw for older runs. This is the same lookup readiness authentication failures and routine provider holds use. A missing draw or a receipt whose run is not found is ranked as `crew unknown`. The model comes from the invocation of the worker paired with the apply report carrying the receipt’s exact operation id. Task links distinguish fan-out invocations; a task-linked retry uses its latest recorded model, including an explicitly missing model. Without a matching report, only one recorded worker can identify the round; legacy invocations without task links must also be unique. Missing or ambiguous evidence is `model unknown`, never a different pilot or repair round. Neither field falls back to the run’s `resolved_crew` or `crew_model`, which describe the wrapper. Crew-draw and apply-report state is batch-read as a slim projection. One accounting-invocation read is grouped by run, preserving the per-run 1,000-record limit and model-selection semantics; failed or truncated evidence leaves the model unknown [ORB-24977]. The task detail’s **Handled by** pilot badges share this resolver, deriving historical identities on read while keeping the receipt’s original run and time. Linked task-detail receipts load only their named runs. No task history, settings or stored actor attribution is rewritten.
 
-The pilot's selectors are the newest receipt's `context_files_after`; the filer's are the oldest receipt's `context_files_before`. Both are graded against the files the landed commit changed. Recall is landed files a selector covers ÷ landed files; precision is selectors that cover a landed file ÷ selectors; F1 is their harmonic mean. A `dir:` selector covers the files beneath it and a wildcard selector the files it matches. A mirrored or generated output counts as covered when a selector covers its source: `plugin/skills/**` through `crates/orbit-core/assets/skills/**`, the CLI help, output and MCP snapshot goldens through any CLI, MCP, tools or governance source, and `docs/INDEX.md` through any `docs/` file. These rules live in `application/agents/roles/pilots.rs`; Analytics › Codebase no longer grades pilots.
+The pilot's selectors are the newest receipt's `context_files_after`; the filer's are the oldest receipt's `context_files_before`. Both are graded against the files the landed commit changed. Recall is landed files a selector covers ÷ landed files; precision is selectors that cover a landed file ÷ selectors; F1 is their harmonic mean. A `dir:` selector covers the files beneath it and a wildcard selector the files it matches. A mirrored or generated output counts as covered when a selector covers its source: `plugin/skills/**` through `crates/orbit-core/assets/skills/**`, the CLI help, output and MCP snapshot goldens through any CLI, MCP, tools or governance source, and `docs/INDEX.md` through any `docs/` file. These rules live in `crates/orbit-core/src/app/agent/role/pilots.rs`; Analytics › Codebase no longer grades pilots.
 
 | Term | Weight | Definition |
 |---|---|---|
@@ -653,15 +653,16 @@ The pilot's selectors are the newest receipt's `context_files_after`; the filer'
 | Confirmed warnings | +3 | Held assessments the records proved right (below), per 100 settled assessments. |
 | Dismissed warnings | −1 | Held assessments overridden as harmless (below), per 100 settled assessments. |
 | Missed scope blocks | −3 | Clean assessments whose task was promoted, then blocked on a decision block triage proposed, per 100 settled assessments. |
-| Lock-wait hours | −1 | Hours other tasks waited, in lock-wait episodes, on paths the holder reserved through a pilot selector that covered none of the holder's landed files. |
 
-A lock-wait episode (Analytics › Codebase's lock contention) knows its holders: each refused request records which task or reservation held each conflicting path, and a reservation resolves to the tasks it named. A wait is charged to a holder's pilot when at least one of the holder's pilot selectors reserves the path and none of those selectors covered a landed file. A wait on a path that a useful selector reserved is not charged, and neither is a wait on a holder no pilot assessed. Both pilot problems count against the pilot run of the holder's newest receipt, in the window that receipt falls in.
+**Operational diagnostic.** The Pilots panel shows lock-wait hours on unused selectors under “Shown, not scored”. The API exposes `lock_wait_hours` in each row’s `stats`. Waits contribute to neither pilot problems nor the six score terms, ranking, fleet average or resampled intervals.
+
+A denial starts a wait only while its task is in backlog. Retries on the same path share a wait until the first grant or backlog exit. A later return to backlog needs a fresh denial. Analytics › Codebase shows the episodes and their durations. For each assessed holder, the pilot diagnostic sums waits on paths reserved solely through selectors that covered no landed files. The assessment date selects the reporting window.
 
 The **observed tier** ranks the window's assessed tasks that have an assessed tier (low, medium, hard or xhard) and a total implementation cost (every attempt's run priced) by that cost, cheapest first, and cuts the ranking into tiers in the same proportions the pilots assigned. The observed column totals therefore equal the assessed row totals. Calibration measures whether a pilot orders work correctly, not whether it guesses absolute cost (§11). Tasks without a tier or a priced implementation are not placed. Cost decides only the observed tier and is never a term.
 
-Tier calibration uses only **placed tasks** as its denominator and support (`term_units.tier_calibration`), leaving unplaced tasks out of both the credit and denominator. The tier matrix reports placement coverage as `placed` and `not_placed`. Below the query's `min_support` placed tasks, calibration is provisional and contributes nothing to the score even if the row has enough assessed tasks to rank. Zero placements therefore mean unmeasured calibration: its displayed rate is 0 with support 0 and a provisional marker, never evidence of incorrect assessments. F1 lift, costly misses and lock-wait hours retain all assessed tasks as their denominator; warning terms retain settled assessments and their independent minimum of 10. With full placement coverage and sufficient support, calibration and the score are unchanged.
+Tier calibration uses only **placed tasks** as its denominator and support (`term_units.tier_calibration`), leaving unplaced tasks out of both the credit and denominator. The tier matrix reports placement coverage as `placed` and `not_placed`. Below the query's `min_support` placed tasks, calibration is provisional and contributes nothing to the score even if the row has enough assessed tasks to rank. Zero placements therefore mean unmeasured calibration: its displayed rate is 0 with support 0 and a provisional marker, never evidence of incorrect assessments. F1 lift and costly misses retain all assessed tasks as their denominator; warning terms retain settled assessments and their independent minimum of 10. With full placement coverage and sufficient support, calibration and the score are unchanged.
 
-**Pilot warnings.** F1 lift, tier calibration, costly misses and lock-wait hours grade done tasks; the three warning terms grade every assessment, held or clean, by how it settled. They live in `application/agents/roles/pilot_warnings.rs`. An assessment is one task-pilot receipt: the receipt comment the apply step seals with the assessment artifact it persisted (legacy receipts contain the audit inline). It is **held** when that assessment has at least one finding that holds promotion (`blocked_by`, `adr_conflicts`, `contract_conflicts`, `utility_warnings`, `surface_warnings` or `validation_tool_warnings`), and **clean** otherwise. A finding marked `holds_promotion: false` is advisory and never counts. A `blocked_by`, `utility_warnings` or `surface_warnings` finding is judged against the task's current dependency edges, never against which prerequisites are done now: the done state at assessment time is not stored, and a prerequisite finishing later must not turn a past hold clean. The receipt says only whether the assessment held. How it settled comes from task history (edits and status transitions) and block-triage markers, never from agent output.
+**Pilot warnings.** F1 lift, tier calibration and costly misses grade done tasks; the three warning terms grade every assessment, held or clean, by how it settled. They live in `crates/orbit-core/src/app/agent/role/pilot_warnings.rs`. An assessment is one task-pilot receipt: the receipt comment the apply step seals with the assessment artifact it persisted (legacy receipts contain the audit inline). It is **held** when that assessment has at least one finding that holds promotion (`blocked_by`, `adr_conflicts`, `contract_conflicts`, `utility_warnings`, `surface_warnings` or `validation_tool_warnings`), and **clean** otherwise. A finding marked `holds_promotion: false` is advisory and never counts. A `blocked_by`, `utility_warnings` or `surface_warnings` finding is judged against the task's current dependency edges, never against which prerequisites are done now: the done state at assessment time is not stored, and a prerequisite finishing later must not turn a past hold clean. The receipt says only whether the assessment held. How it settled comes from task history (edits and status transitions) and block-triage markers, never from agent output.
 
 A **scope edit** is an `updated` history entry written by someone other than `task-pilot` or `system` whose note names `description` or `acceptance_criteria`. A **bare-note edit** is one whose note names no document. Every envelope-only write leaves that bare note: context files, dependencies and relations, but also tags, title, priority and crew. So history cannot tell a scope fix from bookkeeping there.
 
@@ -703,8 +704,8 @@ A landed file outside the declared context on a task no pilot assessed is not ch
 All routes are GET, scoped by `workspace`, follow the host picker through `/api/on/<host>/…`, and answer only GET.
 
 ```
-GET /api/agents/{role}/scorecard?window=&min_support=&execution=&until=
-GET /api/agents/{role}/detail?window=&min_support=&execution=&crew=&model=&effort=&until=
+GET /api/agents/{role}/scorecard?window=&min_support=&execution=&reviews=&until=
+GET /api/agents/{role}/detail?window=&min_support=&execution=&reviews=&crew=&model=&effort=&until=
 GET /api/agents/attribution?window=&until=
 GET /api/agents/implementers/by-type?window=&min_support=&execution=&until=
 GET /api/agents/implementers/size-curves?window=&complexity=&execution=&until=
@@ -712,13 +713,15 @@ GET /api/agents/implementers/size-curves?window=&complexity=&execution=&until=
 
 `execution` is `managed` (default), `all` or `interactive` (§5.2 Execution split); only implementer counts read it.
 
+`reviews` is `all` (default), `gate` or `sweep`; only the Reviewers role reads it, and the CLI and MCP tools always count `all`. The two populations are not comparable: a gate settlement is a unit even when clean and can be charged missed regressions, false rejects, failed fixes and incomplete reviews, while a sweep review job is a unit only when it filed a finding and can be charged only a rejected finding. `gate` counts review gate settlements and the charges they carry, `sweep` counts review jobs that filed findings and their rejected-finding charges, and `all` counts both. Each scope has its own units, scores, ranks, `fleet_average` and peer accept rates, so a gate reviewer is benchmarked against gate reviewers alone. The Reviewers response reports the selection as `reviews`; the dashboard defaults to `gate` and offers a Gate, Sweep and All control. An unknown value is a 400.
+
 `until` is optional. Set, it is an RFC 3339 instant or a duration ago (`30d`; units `m`/`min`/`minute`, `h`/`hour`, `d`/`day`, `w`/`week`, whitespace ignored, a trailing `s` trimmed). A calendar window is then `[until - window, until)`. A count window takes the newest N delivery attempts with `start < until`. A bare calendar date is not accepted, and a future instant is a 400. Omitted, behaviour is unchanged: nothing is excluded for falling at or after now. Reviewer provisional counts and the other lookbacks stay measured against the scan's now, not against `until`, so a window that ends 30 or more days before now reports `provisional: 0` for reviewers.
 
 `{role}` is `implementers`, `reviewers` or `pilots`; `orchestrators` is refused as an unknown role since [ORB-23582]. `model` is the literal `model unknown` for an unknown model. It may be omitted when the crew has one row, and is required when it has several. `effort` (a wire name, `provider_default` for a null effort, or `unknown`) narrows a crew-and-model selection that names several rows to one model-and-effort row.
 
 **Scorecard** answers:
 
-- `role`, `window`, `requested_window`, `since`, `until`, `min_support`, `execution`, `computed_at`, `cache_ttl_seconds`, `tasks_scanned`. `window` is the window served: `all` is requested as `all` and served as `90d`; `window_attempts` is a count window's size (null for a calendar window). `since` and `until` are the served bounds as RFC 3339 UTC with second precision, after clamping `since` so it is not after a set `until`. When `until` was omitted, `until` is the instant used as now and it is not an exclusive filter;
+- `role`, `window`, `requested_window`, `since`, `until`, `min_support`, `execution`, `reviews` (Reviewers only), `computed_at`, `cache_ttl_seconds`, `tasks_scanned`. `window` is the window served: `all` is requested as `all` and served as `90d`; `window_attempts` is a count window's size (null for a calendar window). `since` and `until` are the served bounds as RFC 3339 UTC with second precision, after clamping `since` so it is not after a set `until`. When `until` was omitted, `until` is the instant used as now and it is not an exclusive filter;
 - `status`: `ok`, or `not_computed` while a role's track has not landed. A `not_computed` role still returns its `terms`, with empty `rows`.
 - `unit` (label of the role's unit);
 - `fleet_average`, over the judged rows;
@@ -744,6 +747,7 @@ Errors are 400 for:
 - an unknown role or window;
 - a zero `min_support`;
 - an `execution` other than `managed`, `all` or `interactive`;
+- a `reviews` other than `all`, `gate` or `sweep`;
 - a malformed `until`, or one in the future;
 - a detail request without `crew`, naming a row the window does not contain, or naming several rows without the `model`/`effort` needed to pick one.
 
@@ -771,7 +775,7 @@ One `AgentFacts` scan per workspace serves all three roles and the attribution s
 - the review gate's typed settlements in task history (settlement comments for records written before them) and escalation comments, and, for each judged `reject`, the cited paths' blobs in the rejected and next reviewed candidates, read from the workspace repository without fetching;
 - the `finding_verified` history of review findings filed as tasks;
 - the `regression_from` links and failed claim settlements;
-- task-pilot receipts and the codebase facts the pilot terms need (landed files, base-conflict blocks, lock denials with their holders, lock-wait episodes), from the incremental Analytics › Codebase scan (`codebase_scan`), whose stored per-task facts keep the pilot receipts. A failed codebase scan leaves the pilots role without rows and logs a warning rather than failing the other roles.
+- task-pilot receipts and the codebase facts the pilot scorecard needs (landed files, base-conflict blocks, lock denials with their holders, lock-wait episodes), from the incremental Analytics › Codebase scan (`codebase_scan`), whose stored per-task facts keep the pilot receipts. A failed codebase scan leaves the pilots role without rows and logs a warning rather than failing the other roles.
 
 It reads at most 90 days back. `all` is served as 90 days, so the scan stays bounded however old the workspace gets.
 
@@ -820,7 +824,7 @@ Tests follow the repository rules: behavior at public boundaries, no copy-matchi
   - Below-support rows sort last without a rank.
   - Regressions filed after the window still count.
   - A delivery-review finding lowers the score of an implementer no pre-landing review saw, and a defect both review layers report counts once.
-  - Reviewer provisional counts follow the 30-day lookback.
+  - Reviewer provisional counts follow the inclusive 14-day lookback measured from scan time.
   - A reject the next run proved wrong is the reviewer's false reject, a reject whose cited path changed holds its finding, and rejecting more without being right never raises a reviewer's score.
   - A pilot hold settles from history alone: a description edit before approval confirms it, an unedited approval delivered clean dismisses it, an approval after a bare-note edit is excluded, advisory findings never hold, and a superseded assessment gives way to the next. Warning terms are rated per 100 settled assessments and provisional below 10, and the missed-scope-block source reads unavailable until a block-triage marker is in the window.
 - **API** (`orbit-web` HTTP tests): the payload contract, `not_computed`, the 400 cases, and that one scan serves role and window changes.
@@ -866,7 +870,7 @@ Each track updates the docs its change makes stale in the same PR. That includes
 - **Pilot warnings are graded per assessment, not per finding.** An edit cannot be tied to one finding, so a hold with one right and one wrong warning counts once, as confirmed. History names only body documents in a field-edit note, so a context, dependency or relation fix after a hold is excluded rather than credited. Naming envelope fields in that note would let them count as scope edits. Overridden holds that then blocked are confirmed whatever the block's cause, since the block's cause is not tied to the warning either.
 - **The escape decides the owner.** An implementer whose visible defects pass a weak reviewer is not charged for them; the reviewer is. Reading the Implementers and Reviewers tabs together is part of the design, not an accident.
 - **Weights are judgment.** They are shown with every score and kept in one table per role so they can be changed in one place. Tests check how scores behave, not the weight values.
-- **Provisional scores move.** Reviewer scores for the last 30 days can fall when regressions are filed. The banner says so, but a ranking read on a given day is not final.
+- **Provisional scores move.** Reviewer scores can fall while reviews are in the 14-day provisional window as regressions are filed. The banner says so, but a ranking read on a given day is not final.
 - **Scores steer crew pools.** Operators will tune complexity pools on these rankings, which rewards whatever the terms measure. The terms favour outcomes recorded by other roles (reviews, regressions, waits) over what an agent says about itself, and nothing reads a self-report.
 - **Pulled attempts are attributed from what their follower reported.** A machine that pulls a task runs it outside this host's job runs, so its attempt's crew, model and reasoning effort are the ones its follower reported when it settled the claim, kept on the claim's settlement record (§2). Nothing on the owner checks them, and they change no validation, settlement outcome or review-crew selection. A follower that predates the effort report sends none, and an owner that predates it ignores the field, so in the 30-day compatibility window such attempts stay effort-unknown. A follower that predates the report, or an attempt whose claim has not settled yet, has no model on that record: its attempt is charged to the crew the record or task history names, under `model unknown`, and is `crew unknown` when neither names one. Attempts settled before the report existed stay effort-unknown, and those settled before the model report existed stay model-unknown, until their follower runs `orbit migrate --backfill-claimed-effort` (§2, Late effort reports from followers) [ORB-24150].
 
@@ -910,5 +914,11 @@ Each track updates the docs its change makes stale in the same PR. That includes
 - [ORB-24640] — preserved explicit provider-default effort through stored-facts reuse.
 - [ORB-23728] — indexed invocations by run to bound cached scorecard projections.
 - [ORB-24977] — batched scan inputs and narrowed invalidation to cut uncached scan cost.
+- [ORB-23071] — replaced largest-tier fallback with conservative exchange shrinkage for sparse tiers.
+- [ORB-26791] — retained full `f64` precision for genuine expectation-adjusted excesses while snapping ULP noise around zero.
+- [ORB-29763] — added the `No data (no marker)` radar legend key when an axis lacks data.
+- [ORB-32022] — documented `unjudged` pilot rows when assessed tasks are zero and warning terms are below support.
+- [ORB-32058] — documented `qa-full-sweep` findings as reviewer scorecard review-job units.
+- [ORB-33030] — updated the crew-memory rework note after crew-memory evidence retirement.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -3,8 +3,8 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-use super::super::query::{SpanError, parse_span};
-use super::super::{AgentFacts, AgentQuery, WindowBounds, WindowSpan};
+use crate::app::agent::query::{SpanError, parse_span};
+use crate::app::agent::{AgentFacts, AgentQuery, WindowBounds, WindowSpan};
 
 const DEFAULT_SETTLE_LAG: &str = "14d";
 

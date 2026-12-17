@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::JobRunState;
 
-use crate::contract::{JobRunOrder, JobRunQuery, JobRunStepTargetQuery};
+use crate::contract::{JobRunExecutionHostFilter, JobRunOrder, JobRunQuery, JobRunStepTargetQuery};
 
 /// Columns [`row_to_job_run`] reads, in its order.
 ///
@@ -306,6 +306,20 @@ pub(super) fn job_run_step_target_sql(
 ) -> Result<(String, Vec<Box<dyn rusqlite::types::ToSql>>), OrbitError> {
     let mut conditions = vec!["r.workspace_id = ?1".to_string()];
     let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(workspace_id.to_string())];
+    if let Some(host) = &query.execution_host {
+        match host {
+            JobRunExecutionHostFilter::Missing => {
+                conditions.push("r.executed_on_json IS NULL".into());
+            }
+            JobRunExecutionHostFilter::MissingOrMachine(machine_id) => {
+                params.push(Box::new(machine_id.clone()));
+                conditions.push(format!(
+                    "(r.executed_on_json IS NULL OR json_extract(r.executed_on_json, '$.machine_id') = ?{})",
+                    params.len()
+                ));
+            }
+        }
+    }
     if let Some(state) = query.state {
         conditions.push(format!("r.state = ?{}", params.len() + 1));
         params.push(Box::new(state.to_string()));

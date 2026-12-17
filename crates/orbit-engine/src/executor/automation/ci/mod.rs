@@ -37,15 +37,17 @@ mod pending;
 mod query;
 mod rate_limit;
 mod refs;
+mod resolution;
 pub mod run_event;
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::{CI_EVIDENCE_SCHEMA_VERSION, CiEvidenceCapability};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
 use super::github_host::{OUTCOME_CAPABILITY_UNAVAILABLE, query_root};
 use super::input::input_string_field;
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, RunLifecycle};
 
 /// The queries ran and found no current, non-superseded failure.
 pub(super) const OUTCOME_NO_CURRENT_FAILURE: &str = "no_current_failure";
@@ -97,13 +99,14 @@ pub(super) fn bounded_u64(
 }
 
 /// Collect forge CI outcomes and the job evidence used to classify failures.
-pub fn collect_ci_evidence<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub fn collect_ci_evidence<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    let queries = query::HostCiQueries::new(host.process_env(), &query_root(host, input)?);
+    let queries = query::HostCiQueries::new(
+        host.run_settings().execution.delivery.clone(),
+        &query_root(host, input)?,
+    );
     // A sweep before the last rate limit's reset reads nothing from GitHub.
     let now = chrono::Utc::now();
     let now_ms = u64::try_from(now.timestamp_millis()).unwrap_or_default();
@@ -113,15 +116,16 @@ pub fn collect_ci_evidence<
         .as_deref()
         .and_then(|path| rate_limit::pending_rate_limit(path, now_ms))
     {
-        let capability = serde_json::json!({
-            "available": serde_json::Value::Null,
-            "authenticated": serde_json::Value::Null,
-            "detail": "not checked: the sweep waits for GitHub's rate-limit reset",
-        });
+        let capability = CiEvidenceCapability {
+            available: None.into(),
+            authenticated: None.into(),
+            detail: Some("not checked: the sweep waits for GitHub's rate-limit reset".into()),
+            ..Default::default()
+        };
         return Ok(serde_json::json!({
             "phase": "collect_ci_evidence",
             "ci_evidence": rate_limit::rate_limited_snapshot(
-                collect::CI_EVIDENCE_SCHEMA_VERSION,
+                CI_EVIDENCE_SCHEMA_VERSION,
                 capability,
                 pending,
                 &now.to_rfc3339(),
@@ -135,10 +139,10 @@ pub fn collect_ci_evidence<
         .unwrap_or_default();
     let sweep_id = retryable_history_sweep_id(host, input);
     let evidence = collect::collect_for_sweep(&queries, input, &mut history, &sweep_id)?;
-    if evidence["outcome_hint"] == rate_limit::OUTCOME_RATE_LIMITED
+    if let Some(limit) = evidence.rate_limit.as_ref()
         && let Some(path) = rate_limit_path.as_deref()
     {
-        rate_limit::save_rate_limit(path, &evidence["rate_limit"]);
+        rate_limit::save_rate_limit(path, limit);
     }
     if let Some(path) = history_path
         && let Err(error) = history::save(&path, &history)

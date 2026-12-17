@@ -4,13 +4,13 @@
 mod delivery;
 mod per_line;
 
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput, ExperimentReadout,
 };
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_store::contract::{
     ExperimentAssignment, ExperimentEventRow, ExperimentWrite, ExperimentWriteOutcome,
     InvocationInsertParams,
@@ -38,13 +38,13 @@ fn large_valid_arm_weights_produce_the_expected_sample_ratio() {
     )
     .unwrap();
 
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "sample-ratio-overflow",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -63,8 +63,8 @@ fn large_valid_arm_weights_produce_the_expected_sample_ratio() {
             .unwrap();
     assert_eq!(started.segment, 1);
 
-    let workspace_id = runtime.workspace_id().unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     for index in 0..200 {
         let task = task::add_task(
             &runtime,
@@ -113,7 +113,7 @@ fn large_valid_arm_weights_produce_the_expected_sample_ratio() {
         assert_eq!(assignments.len(), 1);
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment_id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment_id, None).unwrap();
     assert_eq!(readout.enrollment.analysed, 200);
     let sample_ratio = &readout.sample_ratio;
     let segment = sample_ratio.segments.first().unwrap();
@@ -204,13 +204,13 @@ fn expired_readout_requires_a_primary_comparison_interval() {
             "[experiments]\nenabled = true\n",
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let actor = ExperimentActor {
             actor: "readout-test".into(),
             reason: None,
         };
         let experiment = experiment::create_experiment(
-            &runtime,
+            runtime.stored(),
             case.name,
             ExperimentDefinitionInput {
                 arms: Some(json!([
@@ -225,8 +225,8 @@ fn expired_readout_requires_a_primary_comparison_interval() {
             actor.clone(),
         )
         .unwrap();
-        let workspace_id = runtime.workspace_id().unwrap();
-        let store = runtime.sqlite_store().unwrap();
+        let workspace_id = runtime.base().workspace_id().unwrap();
+        let store = runtime.stored().sqlite_store().unwrap();
         let mut record = store
             .read()
             .unwrap()
@@ -288,7 +288,8 @@ fn expired_readout_requires_a_primary_comparison_interval() {
                 }
             }
         }
-        let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+        let readout =
+            experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
         assert!(readout.verdict.horizon_reached, "{}", case.name);
         assert!(!readout.sample_ratio.mismatch, "{}", case.name);
         let primary = readout
@@ -357,13 +358,13 @@ fn readout_leaves_interactive_assignments_out_of_the_treated_population() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "interactive-excluded",
         ExperimentDefinitionInput {
             arms: Some(json!([{"name":"control","control":true},{"name":"treatment"}])),
@@ -393,7 +394,7 @@ fn readout_leaves_interactive_assignments_out_of_the_treated_population() {
         .unwrap();
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     assert_eq!(
         readout.enrollment.analysed, 2,
         "unrun assignments stay analysed"
@@ -407,7 +408,7 @@ fn readout_leaves_interactive_assignments_out_of_the_treated_population() {
 
 /// Creates a backlog task of `complexity` and enrolls it in `arm_name`.
 fn enroll_arm_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     experiment_id: &str,
     arm_name: &str,
     complexity: TaskComplexity,
@@ -423,8 +424,8 @@ fn enroll_arm_task(
         },
     )
     .unwrap();
-    let workspace_id = runtime.workspace_id().unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     store
         .write(|tx| {
             orbit_core::app::experiment::assign_experiments(
@@ -456,7 +457,7 @@ fn enroll_arm_task(
 }
 
 fn enroll_primary_sample(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     experiment_id: &str,
     arm_name: &str,
     complexity: TaskComplexity,
@@ -465,6 +466,7 @@ fn enroll_primary_sample(
     let task_id = enroll_arm_task(runtime, experiment_id, arm_name, complexity);
     if let Some(tokens) = tokens {
         runtime
+            .stored()
             .insert_invocation_trace_record(&InvocationInsertParams {
                 agent_execution_id: None,
                 job_run_id: format!("fixture-{task_id}"),
@@ -493,7 +495,7 @@ fn enroll_primary_sample(
 /// implement invocation. Archives the task when `terminal`, so its outcome
 /// settles.
 fn enroll_first_edit_sample(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     experiment_id: &str,
     arm_name: &str,
     calls: Option<&[(&str, u64)]>,
@@ -512,6 +514,7 @@ fn enroll_first_edit_sample(
             })
             .collect();
         runtime
+            .stored()
             .insert_invocation_trace_record(&InvocationInsertParams {
                 agent_execution_id: None,
                 job_run_id: format!("fixture-{task_id}"),
@@ -539,13 +542,14 @@ fn enroll_first_edit_sample(
 /// output capture. Inserts made in sequence get increasing `(ts, id)`, so the
 /// first one is the task's earlier invocation.
 fn insert_implement_calls(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     job_run_id: &str,
     calls: &[&str],
     tool_calls_incomplete: bool,
 ) {
     runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: job_run_id.into(),
@@ -672,13 +676,13 @@ fn first_edit_readout_scores_the_first_implement_invocation() {
             "[experiments]\nenabled = true\n",
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let actor = ExperimentActor {
             actor: "readout-test".into(),
             reason: None,
         };
         let experiment = experiment::create_experiment(
-            &runtime,
+            runtime.stored(),
             case.name,
             ExperimentDefinitionInput {
                 arms: Some(json!([
@@ -694,6 +698,7 @@ fn first_edit_readout_scores_the_first_implement_invocation() {
         experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
             .unwrap();
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .connection()
@@ -712,7 +717,8 @@ fn first_edit_readout_scores_the_first_implement_invocation() {
             case.terminal,
         );
 
-        let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+        let readout =
+            experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
         // (n, mean, unmeasured, open) of the treatment arm for one metric.
         let treatment = |metric_name: &str| {
             let metric = readout
@@ -784,13 +790,13 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "explorer-uptake",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -809,6 +815,7 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
     let seed = |arm: &str, activity: &str, calls: &[(&str, u64)], suffix: &str| {
         let task_id = enroll_arm_task(&runtime, &experiment.id, arm, TaskComplexity::Low);
         runtime
+            .stored()
             .insert_invocation_trace_record(&InvocationInsertParams {
                 agent_execution_id: None,
                 job_run_id: format!("fixture-{task_id}-{suffix}"),
@@ -874,6 +881,7 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
     let twice = enroll_arm_task(&runtime, &experiment.id, "treatment", TaskComplexity::Low);
     for turn in 0..2 {
         runtime
+            .stored()
             .insert_invocation_trace_record(&InvocationInsertParams {
                 agent_execution_id: None,
                 job_run_id: format!("fixture-{twice}-{turn}"),
@@ -910,7 +918,7 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
     );
     seed("control", "agent_implement", &[], "control-no");
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     let arm = |name: &str| {
         readout
             .arms
@@ -968,13 +976,13 @@ fn readout_does_not_measure_or_rule_out_calls_from_a_truncated_tool_trace() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "truncated-tool-trace",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -1007,7 +1015,7 @@ fn readout_does_not_measure_or_rule_out_calls_from_a_truncated_tool_trace() {
     seed("treatment", &["orbit.agent.invoke", "hashline_edit"], true);
     seed("control", &["read_file", "hashline_edit"], false);
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     let arm = |name: &str| readout.arms.iter().find(|arm| arm.name == name).unwrap();
     assert_eq!(arm("treatment").tasks_with_explorer_call, 1);
     assert_eq!(
@@ -1065,13 +1073,13 @@ fn readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "complete-first-then-truncated-retry",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -1119,7 +1127,7 @@ fn readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated() {
     );
     task::archive_task_as_operator(&runtime, &control, false).unwrap();
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     let arm = |name: &str| readout.arms.iter().find(|arm| arm.name == name).unwrap();
     assert_eq!(
         first_edit(&readout, "treatment"),
@@ -1161,7 +1169,7 @@ fn readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated() {
         true,
     );
     task::archive_task_as_operator(&runtime, &truncated, false).unwrap();
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     assert_eq!(
         first_edit(&readout, "treatment"),
         (1, Some(1.0), 1),
@@ -1197,13 +1205,13 @@ fn readout_counts_explorer_call_beyond_workspace_invocation_scan_limit() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "explorer-uptake-beyond-scan-limit",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -1222,6 +1230,7 @@ fn readout_counts_explorer_call_beyond_workspace_invocation_scan_limit() {
     let seed = |activity: &str, tool_name: &str, suffix: &str| {
         let task_id = enroll_arm_task(&runtime, &experiment.id, "treatment", TaskComplexity::Low);
         runtime
+            .stored()
             .insert_invocation_trace_record(&InvocationInsertParams {
                 agent_execution_id: None,
                 job_run_id: format!("explorer-cap-{task_id}-{suffix}"),
@@ -1248,6 +1257,7 @@ fn readout_counts_explorer_call_beyond_workspace_invocation_scan_limit() {
     // Counted once, however many post-assignment implement calls it made.
     let counted = seed("agent_implement", "orbit.agent.invoke", "counted");
     runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: format!("explorer-cap-{counted}-counted-again"),
@@ -1272,7 +1282,7 @@ fn readout_counts_explorer_call_beyond_workspace_invocation_scan_limit() {
 
     // An explorer call recorded before assignment does not count.
     let before_assignment = seed("agent_implement", "orbit_agent_invoke", "before-assignment");
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     store
         .connection()
         .lock()
@@ -1308,13 +1318,13 @@ fn readout_counts_explorer_call_beyond_workspace_invocation_scan_limit() {
              ) INSERT INTO invocations(ts, workspace_id, job_run_id, activity_id, agent)
              SELECT ?1, ?2, 'explorer-cap-unrelated-' || n, 'agent_implement', 'codex'
              FROM fixture",
-            rusqlite::params![newer.to_rfc3339(), runtime.workspace_id().unwrap()],
+            rusqlite::params![newer.to_rfc3339(), runtime.base().workspace_id().unwrap()],
         )
         .unwrap();
         tx.commit().unwrap();
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     assert_eq!(readout.enrollment.analysed, 4);
     let treatment = readout
         .arms
@@ -1347,13 +1357,13 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "first-edit-incomplete",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -1371,6 +1381,7 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
     experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
         .unwrap();
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .connection()
@@ -1397,7 +1408,7 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
     );
     let older = Utc::now() - Duration::hours(1);
     let newer = older + Duration::minutes(1);
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     store
         .connection()
         .lock()
@@ -1405,7 +1416,7 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
         .execute("UPDATE invocations SET ts = ?1", [older.to_rfc3339()])
         .unwrap();
 
-    let complete = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let complete = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     for (name, means) in [
         ("turns_before_first_edit", [2.0, 1.0]),
         ("result_bytes_before_first_edit", [200.0, 100.0]),
@@ -1427,6 +1438,7 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
     );
 
     runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: "first-edit-retry".into(),
@@ -1462,19 +1474,20 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
                 VALUES(1) UNION ALL SELECT n + 1 FROM fixture WHERE n < 9999
              ) INSERT INTO invocations(ts, workspace_id, job_run_id, activity_id, agent)
              SELECT ?1, ?2, 'first-edit-page-' || n, 'agent_implement', 'codex' FROM fixture",
-            rusqlite::params![newer.to_rfc3339(), runtime.workspace_id().unwrap()],
+            rusqlite::params![newer.to_rfc3339(), runtime.base().workspace_id().unwrap()],
         )
         .unwrap();
         tx.commit().unwrap();
     }
-    let collected = runtime.first_implement_edits(Some(older)).unwrap();
+    let collected = runtime.stored().first_implement_edits(Some(older)).unwrap();
     assert!(
         collected.truncated,
         "fixture must hit the pagination boundary"
     );
     assert_eq!(collected.by_task[&task_id].score, Some((0, 0)));
 
-    let incomplete = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let incomplete =
+        experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     for name in ["turns_before_first_edit", "result_bytes_before_first_edit"] {
         let metric = incomplete
             .metrics
@@ -1529,13 +1542,13 @@ fn cost_readout_excludes_partial_sums_and_identifies_estimated_tasks() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "cost-coverage",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -1581,11 +1594,12 @@ fn cost_readout_excludes_partial_sums_and_identifies_estimated_tasks() {
                 };
                 let execution = (case_index % 4 != 3).then(|| {
                     runtime
+                        .stored()
                         .sqlite_store()
                         .unwrap()
                         .write(|tx| {
                             tx.invocation().insert_agent_execution(
-                                runtime.stores().jobs().workspace_id(),
+                                runtime.stored().stores().jobs().workspace_id(),
                                 &run_id,
                                 activity,
                                 "codex",
@@ -1603,6 +1617,7 @@ fn cost_readout_excludes_partial_sums_and_identifies_estimated_tasks() {
                         .unwrap()
                 });
                 runtime
+                    .stored()
                     .insert_invocation_trace_record(&InvocationInsertParams {
                         agent_execution_id: execution,
                         job_run_id: format!("fixture-{task_id}-{index}"),
@@ -1635,7 +1650,7 @@ fn cost_readout_excludes_partial_sums_and_identifies_estimated_tasks() {
         }
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     for arm in &readout.arms {
         let efforts: std::collections::BTreeSet<_> = arm
             .effort_breakdown
@@ -1708,13 +1723,13 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "primary-all-unmeasured",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -1755,7 +1770,7 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
     // A still-open task must not suppress the warning.
     enroll_arm_task(&runtime, &experiment.id, "control", TaskComplexity::Low);
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     let warning = readout
         .warnings
         .iter()
@@ -1808,7 +1823,7 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
     )
     .unwrap();
     task::archive_task_as_operator(&runtime, &settled, false).unwrap();
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     assert!(
         !readout
             .warnings
@@ -1829,4 +1844,354 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
     assert_eq!(control.estimate.n, 1);
     assert_eq!(control.estimate.mean, Some(0.0));
     assert_eq!(control.unmeasured, 2);
+}
+
+/// A concluded experiment is judged on its collected sample: below
+/// `min_sample` and inside `max_days` it never reports `collecting`, while
+/// running and paused experiments still do [ORB-36419].
+#[test]
+fn concluded_experiment_is_judged_on_its_collected_sample() {
+    if !super::dispatch_admission::isolated(
+        "experiment_readout::concluded_experiment_is_judged_on_its_collected_sample",
+    ) {
+        return;
+    }
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(
+        workspace.join("config.toml"),
+        "[experiments]\nenabled = true\n",
+    )
+    .unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let actor = ExperimentActor {
+        actor: "readout-test".into(),
+        reason: None,
+    };
+    let experiment = experiment::create_experiment(
+        runtime.stored(),
+        "concluded-early",
+        ExperimentDefinitionInput {
+            arms: Some(json!([
+                { "name": "control", "control": true },
+                { "name": "treatment" }
+            ])),
+            primary_metric: Some("total_tokens".into()),
+            min_sample: Some(40),
+            max_days: Some(42),
+            ..ExperimentDefinitionInput::default()
+        },
+        actor.clone(),
+    )
+    .unwrap();
+    experiment::change_experiment(
+        &runtime,
+        &experiment.id,
+        ExperimentChange::Start,
+        actor.clone(),
+    )
+    .unwrap();
+    // One settled outcome per arm: far below `min_sample`, inside `max_days`.
+    enroll_primary_sample(
+        &runtime,
+        &experiment.id,
+        "control",
+        TaskComplexity::Low,
+        Some(200),
+    );
+    enroll_primary_sample(
+        &runtime,
+        &experiment.id,
+        "treatment",
+        TaskComplexity::Low,
+        Some(100),
+    );
+
+    let running = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    assert_eq!(running.experiment.status, "running");
+    assert_eq!(running.verdict.state, "collecting");
+
+    experiment::change_experiment(
+        &runtime,
+        &experiment.id,
+        ExperimentChange::Pause,
+        actor.clone(),
+    )
+    .unwrap();
+    let paused = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    assert_eq!(paused.experiment.status, "paused");
+    assert_eq!(paused.verdict.state, "collecting");
+
+    experiment::change_experiment(
+        &runtime,
+        &experiment.id,
+        ExperimentChange::Conclude { arm: None },
+        actor,
+    )
+    .unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    assert_eq!(readout.experiment.status, "concluded");
+    assert_ne!(readout.verdict.state, "collecting");
+    assert_eq!(readout.verdict.state, "inconclusive");
+    assert!(readout.verdict.horizon_reached);
+    assert_eq!(readout.verdict.arm, None);
+    assert!(
+        readout
+            .verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("concluded")),
+        "early conclusion must be named: {:?}",
+        readout.verdict.reasons
+    );
+}
+
+/// Starts `experiment_id` at `started_at` through the store contract, so a
+/// fixture can begin further back than the readout clock.
+fn start_experiment_at(runtime: &Run, experiment_id: &str, started_at: DateTime<Utc>) {
+    let store = runtime.stored().sqlite_store().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let mut record = store
+        .read()
+        .unwrap()
+        .experiment()
+        .get(&workspace_id, experiment_id)
+        .unwrap()
+        .unwrap();
+    let revision = record.experiment.revision;
+    record.experiment.status = "running".into();
+    record.experiment.segment = 1;
+    record.experiment.revision += 1;
+    assert_eq!(
+        store
+            .write(|tx| orbit_core::app::experiment::write_experiment(
+                tx,
+                &ExperimentWrite {
+                    event: ExperimentEventRow {
+                        seq: record.experiment.revision,
+                        kind: "started".into(),
+                        from_status: Some("draft".into()),
+                        to_status: Some("running".into()),
+                        segment: 1,
+                        actor: "readout-test".into(),
+                        at: started_at,
+                        reason: None,
+                        detail_json:
+                            json!({"segment": 1, "weights": {"control": 1, "treatment": 1}})
+                                .to_string(),
+                    },
+                    experiment: record.experiment,
+                    arms: None,
+                    expected_revision: Some(revision),
+                    running_limit: None,
+                }
+            ))
+            .unwrap(),
+        ExperimentWriteOutcome::Written
+    );
+}
+
+/// A concluded experiment's early-conclusion reason reflects what the
+/// conclusion saw, not when a readout is opened: it stays once the ordinary
+/// horizon passes with the sample unchanged. An experiment concluded after its
+/// horizon, or with every arm at `min_sample`, names no early conclusion, and a
+/// withheld verdict keeps its own reason [ORB-36473].
+#[test]
+fn early_conclusion_reason_survives_the_ordinary_horizon() {
+    if !super::dispatch_admission::isolated(
+        "experiment_readout::early_conclusion_reason_survives_the_ordinary_horizon",
+    ) {
+        return;
+    }
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(
+        workspace.join("config.toml"),
+        "[experiments]\nenabled = true\n",
+    )
+    .unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let actor = ExperimentActor {
+        actor: "readout-test".into(),
+        reason: None,
+    };
+    let create = |name: &str, primary: &str, min_sample: usize| {
+        experiment::create_experiment(
+            runtime.stored(),
+            name,
+            ExperimentDefinitionInput {
+                arms: Some(json!([
+                    { "name": "control", "control": true },
+                    { "name": "treatment" }
+                ])),
+                primary_metric: Some(primary.into()),
+                min_sample: Some(min_sample),
+                max_days: Some(14),
+                ..ExperimentDefinitionInput::default()
+            },
+            actor.clone(),
+        )
+        .unwrap()
+    };
+    let early_named = |readout: &ExperimentReadout| {
+        readout
+            .verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("concluded before"))
+    };
+    let measured = |readout: &ExperimentReadout| -> Vec<(String, usize)> {
+        readout
+            .metrics
+            .iter()
+            .find(|metric| metric.metric == "total_tokens")
+            .unwrap()
+            .arms
+            .iter()
+            .map(|arm| (arm.arm.clone(), arm.estimate.n))
+            .collect()
+    };
+
+    // Concluded on day 0 with one settled outcome per arm: far below
+    // `min_sample`, with the 14-day horizon still ahead.
+    let early = create("early-conclusion", "total_tokens", 40);
+    experiment::change_experiment(&runtime, &early.id, ExperimentChange::Start, actor.clone())
+        .unwrap();
+    enroll_primary_sample(
+        &runtime,
+        &early.id,
+        "control",
+        TaskComplexity::Low,
+        Some(200),
+    );
+    enroll_primary_sample(
+        &runtime,
+        &early.id,
+        "treatment",
+        TaskComplexity::Low,
+        Some(100),
+    );
+    experiment::change_experiment(
+        &runtime,
+        &early.id,
+        ExperimentChange::Conclude { arm: None },
+        actor.clone(),
+    )
+    .unwrap();
+    let concluded = experiment::experiment_readout(runtime.stored(), &early.id, None).unwrap();
+    assert_eq!(concluded.verdict.state, "inconclusive");
+    assert!(early_named(&concluded), "{:?}", concluded.verdict.reasons);
+
+    // Day 15: the ordinary horizon has passed and the sample is unchanged.
+    let horizon = DateTime::parse_from_rfc3339(concluded.experiment.horizon_at.as_deref().unwrap())
+        .unwrap()
+        .with_timezone(&Utc);
+    let later = experiment::experiment_readout_at(
+        runtime.stored(),
+        &early.id,
+        None,
+        horizon + Duration::days(1),
+    )
+    .unwrap();
+    assert_eq!(measured(&later), measured(&concluded));
+    assert_eq!(later.verdict.state, "inconclusive");
+    assert!(early_named(&later), "{:?}", later.verdict.reasons);
+
+    // Every arm already at `min_sample` when it concluded: the conclusion is
+    // not early, however soon after the start it came.
+    let sampled = create("sampled-conclusion", "total_tokens", 1);
+    experiment::change_experiment(
+        &runtime,
+        &sampled.id,
+        ExperimentChange::Start,
+        actor.clone(),
+    )
+    .unwrap();
+    enroll_primary_sample(
+        &runtime,
+        &sampled.id,
+        "control",
+        TaskComplexity::Low,
+        Some(200),
+    );
+    enroll_primary_sample(
+        &runtime,
+        &sampled.id,
+        "treatment",
+        TaskComplexity::Low,
+        Some(100),
+    );
+    experiment::change_experiment(
+        &runtime,
+        &sampled.id,
+        ExperimentChange::Conclude { arm: None },
+        actor.clone(),
+    )
+    .unwrap();
+    let sampled_readout =
+        experiment::experiment_readout(runtime.stored(), &sampled.id, None).unwrap();
+    assert_eq!(sampled_readout.experiment.status, "concluded");
+    assert!(
+        !early_named(&sampled_readout),
+        "{:?}",
+        sampled_readout.verdict.reasons
+    );
+
+    // Started 15 days ago and concluded now: the horizon had passed when the
+    // experiment concluded, so no early conclusion is named.
+    let late = create("late-conclusion", "total_tokens", 40);
+    start_experiment_at(&runtime, &late.id, Utc::now() - Duration::days(15));
+    experiment::change_experiment(
+        &runtime,
+        &late.id,
+        ExperimentChange::Conclude { arm: None },
+        actor.clone(),
+    )
+    .unwrap();
+    let late_readout = experiment::experiment_readout(runtime.stored(), &late.id, None).unwrap();
+    assert_eq!(late_readout.experiment.status, "concluded");
+    assert!(
+        !early_named(&late_readout),
+        "{:?}",
+        late_readout.verdict.reasons
+    );
+
+    // Two control and thirty treatment tasks fail the sample-ratio check, so the
+    // verdict is withheld with that reason rather than an early-conclusion one.
+    let skewed = create("skewed-conclusion", "total_tokens", 40);
+    experiment::change_experiment(&runtime, &skewed.id, ExperimentChange::Start, actor.clone())
+        .unwrap();
+    for _ in 0..2 {
+        enroll_primary_sample(&runtime, &skewed.id, "control", TaskComplexity::Low, None);
+    }
+    for _ in 0..30 {
+        enroll_primary_sample(&runtime, &skewed.id, "treatment", TaskComplexity::Low, None);
+    }
+    experiment::change_experiment(
+        &runtime,
+        &skewed.id,
+        ExperimentChange::Conclude { arm: None },
+        actor,
+    )
+    .unwrap();
+    let withheld = experiment::experiment_readout(runtime.stored(), &skewed.id, None).unwrap();
+    assert_eq!(withheld.verdict.state, "withheld");
+    assert!(
+        withheld
+            .verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("sample-ratio")),
+        "{:?}",
+        withheld.verdict.reasons
+    );
+    assert!(!early_named(&withheld), "{:?}", withheld.verdict.reasons);
 }

@@ -11,8 +11,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::super::exec::{V2JobRunResult, V2RunFinalizationOptions};
-use crate::OrbitRuntime;
+use crate::app::run::exec::{V2JobRunResult, V2RunFinalizationOptions};
 
 #[derive(Clone, Copy, Debug)]
 enum SummaryFault {
@@ -22,7 +21,7 @@ enum SummaryFault {
 
 #[test]
 fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &held_and_unsuccessful_runs_finalize_despite_summary_store_faults,
     )) {
         return;
@@ -38,10 +37,11 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                 let workspace = root.path().join("repo/.orbit");
                 std::fs::create_dir_all(&global).unwrap();
                 std::fs::create_dir_all(&workspace).unwrap();
-                let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+                let runtime = crate::composition::from_roots(&global, &workspace).unwrap();
                 let started = Utc::now();
                 let input = json!({});
                 let run = runtime
+                    .stored()
                     .stores()
                     .jobs()
                     .insert_job_run(
@@ -53,13 +53,14 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                     )
                     .unwrap();
                 runtime
+                    .stored()
                     .stores()
                     .jobs()
                     .mark_job_run_running(&run.run_id, started, std::process::id())
                     .unwrap();
                 let seeded =
                     PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone());
-                crate::app::run::write_run_state(&runtime, &run.run_id, &seeded).unwrap();
+                crate::app::run::write_run_state(runtime.stored(), &run.run_id, &seeded).unwrap();
                 let held = final_state == JobRunState::Held;
                 let hold = held.then(|| ReviewEvidenceHold {
                     schema_version: 1,
@@ -145,7 +146,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                 })
                 .expect("ORB-14525: a summary fault must not escape before terminal finalization");
 
-                let stored = crate::app::run::get_job_run_backend(&runtime, &run.run_id)
+                let stored = crate::app::run::get_job_run_backend(runtime.stored(), &run.run_id)
                     .unwrap()
                     .unwrap();
                 assert_eq!(stored.state, final_state, "{options:?}, {fault:?}");
@@ -153,7 +154,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                 match fault {
                     SummaryFault::State => {
                         assert_eq!(
-                            crate::app::run::read_run_state(&runtime, &run.run_id)
+                            crate::app::run::read_run_state(runtime.stored(), &run.run_id)
                                 .unwrap()
                                 .unwrap(),
                             seeded
@@ -178,7 +179,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                     SummaryFault::Diagnostic => {
                         assert!(stored.steps.is_empty(), "the diagnostic fault must fire");
                         assert_eq!(
-                            crate::app::run::read_run_state(&runtime, &run.run_id)
+                            crate::app::run::read_run_state(runtime.stored(), &run.run_id)
                                 .unwrap()
                                 .unwrap()
                                 .pipeline,
@@ -230,7 +231,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
 /// which no crate-root fixture can stand up.
 #[test]
 fn a_claimed_leaf_provider_limit_holds_and_records_a_deferral() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_claimed_leaf_provider_limit_holds_and_records_a_deferral,
     )) {
         return;
@@ -245,21 +246,23 @@ fn a_claimed_leaf_provider_limit_holds_and_records_a_deferral() {
             let workspace = root.path().join("repo/.orbit");
             std::fs::create_dir_all(&global).unwrap();
             std::fs::create_dir_all(&workspace).unwrap();
-            let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+            let runtime = crate::composition::from_roots(&global, &workspace).unwrap();
             let started = Utc::now();
             let input = json!({});
             let run = runtime
+                .stored()
                 .stores()
                 .jobs()
                 .insert_job_run(job, 1, started, Some(input.clone()), None)
                 .unwrap();
             runtime
+                .stored()
                 .stores()
                 .jobs()
                 .mark_job_run_running(&run.run_id, started, std::process::id())
                 .unwrap();
             let seeded = PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone());
-            crate::app::run::write_run_state(&runtime, &run.run_id, &seeded).unwrap();
+            crate::app::run::write_run_state(runtime.stored(), &run.run_id, &seeded).unwrap();
             let result = V2JobRunResult {
                 run_id: run.run_id.clone(),
                 job_name: run.job_id.clone(),
@@ -286,12 +289,12 @@ fn a_claimed_leaf_provider_limit_holds_and_records_a_deferral() {
             )
             .unwrap();
 
-            let stored = crate::app::run::get_job_run_backend(&runtime, &run.run_id)
+            let stored = crate::app::run::get_job_run_backend(runtime.stored(), &run.run_id)
                 .unwrap()
                 .unwrap();
             let case = format!("{job}, as_error={as_error}: {:?}", stored.steps);
             let deferred = crate::app::audit::audit_failure_incidents(
-                &runtime,
+                runtime.stored(),
                 &orbit_store::contract::FailureIncidentQuery::default(),
             )
             .unwrap()
@@ -331,9 +334,9 @@ fn code_only_hold_is_audited_held_and_finalizes_held() {
     use orbit_engine::JobOutcome;
     use orbit_types::workflow::StepFailureCode;
 
-    use super::super::exec::audit_terminal_outcome;
+    use crate::app::run::exec::audit_terminal_outcome;
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &code_only_hold_is_audited_held_and_finalizes_held,
     )) {
         return;
@@ -369,21 +372,23 @@ fn code_only_hold_is_audited_held_and_finalizes_held() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = crate::composition::from_roots(&global, &workspace).unwrap();
     let started = Utc::now();
     let input = json!({});
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, started, Some(input.clone()), None)
         .unwrap();
     runtime
+        .stored()
         .stores()
         .jobs()
         .mark_job_run_running(&run.run_id, started, std::process::id())
         .unwrap();
     crate::app::run::write_run_state(
-        &runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone()),
     )
@@ -411,7 +416,7 @@ fn code_only_hold_is_audited_held_and_finalizes_held() {
         V2RunFinalizationOptions::DETACHED_WORKER,
     )
     .unwrap();
-    let stored = crate::app::run::get_job_run_backend(&runtime, &run.run_id)
+    let stored = crate::app::run::get_job_run_backend(runtime.stored(), &run.run_id)
         .unwrap()
         .unwrap();
     assert_eq!(stored.state, JobRunState::Held);
@@ -422,7 +427,7 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
     use orbit_engine::V2AuditWriter;
     use orbit_types::workflow::activity_job::V2AuditEventKind;
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &detached_worker_persists_unrecognized_audit_step_outcomes_as_failed,
     )) {
         return;
@@ -432,32 +437,34 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = crate::composition::from_roots(&global, &workspace).unwrap();
     let started = Utc::now();
     let input = json!({});
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, started, Some(input.clone()), None)
         .unwrap();
     runtime
+        .stored()
         .stores()
         .jobs()
         .mark_job_run_running(&run.run_id, started, std::process::id())
         .unwrap();
     crate::app::run::write_run_state(
-        &runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone()),
     )
     .unwrap();
     let writer = V2AuditWriter::with_disk_sinks(
-        &runtime.paths().audit_dir,
-        runtime.stores().host_store().clone(),
-        runtime.workspace_id().unwrap(),
+        &runtime.base().paths().audit_dir,
+        runtime.stored().stores().host_store().clone(),
+        runtime.base().workspace_id().unwrap(),
         &run.run_id,
         "fixture",
-        Some(runtime.paths().repo_root.as_path()),
+        Some(runtime.base().paths().repo_root.as_path()),
     )
     .unwrap();
     let emit = |kind| writer.emit(kind).unwrap();
@@ -507,7 +514,7 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
         V2RunFinalizationOptions::DETACHED_WORKER,
     )
     .unwrap();
-    let stored = crate::app::run::get_job_run_backend(&runtime, &run.run_id)
+    let stored = crate::app::run::get_job_run_backend(runtime.stored(), &run.run_id)
         .unwrap()
         .unwrap();
     let state_of = |id: &str| {

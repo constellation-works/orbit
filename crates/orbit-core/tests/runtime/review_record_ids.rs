@@ -40,16 +40,19 @@ fn report(fixture: &Fixture, verdict: &str, validation: Value, retired: Value) -
 }
 
 fn certificate(fixture: &Fixture) -> ReviewCertificate {
-    let artifact =
-        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
-            .unwrap()
-            .expect("settlement issues a certificate");
+    let artifact = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &fixture.task_id,
+        REVIEW_GATE_ARTIFACT,
+    )
+    .unwrap()
+    .expect("settlement issues a certificate");
     serde_json::from_slice(&artifact.content).unwrap()
 }
 
 fn history_len(fixture: &Fixture) -> usize {
     let history = task::get_task_artifact(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         &fixture.task_id,
         REVIEW_REPORT_HISTORY_ARTIFACT,
     )
@@ -115,9 +118,13 @@ fn seed_post_session_report(fixture: &Fixture, current: &Value) {
 
 fn store_report_artifacts(fixture: &Fixture, report_bytes: Vec<u8>, history_bytes: Vec<u8>) {
     let registry =
-        TaskRegistryStore::open(&task_registry_path(&fixture.runtime.global_root())).unwrap();
+        TaskRegistryStore::open(&task_registry_path(&fixture.runtime.base().global_root()))
+            .unwrap();
     let bundle = registry
-        .canonical_task_bundle_path(&fixture.runtime.workspace_id().unwrap(), &fixture.task_id)
+        .canonical_task_bundle_path(
+            &fixture.runtime.base().workspace_id().unwrap(),
+            &fixture.task_id,
+        )
         .unwrap();
     let artifacts = bundle.join(TASK_ARTIFACTS_DIR_NAME);
     let manifest_path = artifacts.join(TASK_ARTIFACT_MANIFEST_FILE_NAME);
@@ -133,6 +140,7 @@ fn store_report_artifacts(fixture: &Fixture, report_bytes: Vec<u8>, history_byte
         std::fs::write(artifacts.join(&blob), &bytes).unwrap();
         manifest.files.retain(|file| file.path != path);
         manifest.files.push(ArtifactManifestFileV2 {
+            actor: None,
             origin: None,
             writer: None,
             path: path.into(),
@@ -289,10 +297,13 @@ fn a_revision_dropping_a_record_id_is_refused_at_attach_and_resubmitted() {
     );
 
     // Neither refusal replaced the report or entered the history.
-    let current =
-        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_REPORT_ARTIFACT)
-            .unwrap()
-            .unwrap();
+    let current = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &fixture.task_id,
+        REVIEW_REPORT_ARTIFACT,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&current.content).unwrap(),
         first
@@ -336,7 +347,7 @@ fn a_revision_dropping_a_record_id_is_refused_at_attach_and_resubmitted() {
         }]
     );
     assert_eq!(certificate_acceptable(&certificate), Ok(()));
-    let comment = task::get_task_comments(&fixture.runtime, &fixture.task_id)
+    let comment = task::get_task_comments(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .into_iter()
         .map(|comment| comment.message)
@@ -351,9 +362,8 @@ fn a_revision_dropping_a_record_id_is_refused_at_attach_and_resubmitted() {
     );
 }
 
-/// Reports written without record ids attach and settle as before: a
-/// command-identity match resolves the earlier record, and a renamed command
-/// is still a dropped obligation.
+/// Already-stored reports without record IDs settle by command identity; a
+/// renamed command remains a dropped obligation. New required records need IDs.
 fn reports_without_record_ids_keep_the_command_identity_rules() {
     for (earlier, current, passes) in [
         (

@@ -75,6 +75,7 @@ impl CommitTestHost {
         self.history.lock().unwrap().push((
             task_id.to_string(),
             TaskHistoryEntry {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 event: event.to_string(),
@@ -135,6 +136,7 @@ impl CommitTestHost {
         self.history.lock().unwrap().push((
             task_id.to_string(),
             TaskHistoryEntry {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 event: REVIEW_SETTLED_EVENT.to_string(),
@@ -158,6 +160,7 @@ impl CommitTestHost {
         self.comments.lock().unwrap().push((
             task_id.to_string(),
             TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: by.to_string(),
                 message: format!(
@@ -201,6 +204,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for CommitTestHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 repo_root: Some(self.repo_root.to_string_lossy().to_string()),
                 data_root: self.data_root.clone(),
                 pr_config: self.pr_config.clone(),
@@ -298,8 +302,11 @@ impl_test_host! {
             Ok(())
         }
 
-        fn worker_invocation(&self) -> Option<WorkerInvocation> {
-            self.worker.clone()
+        fn worker_claim(&self) -> Option<orbit_engine::WorkerClaim> {
+            self.worker.as_ref().map(|worker| orbit_engine::WorkerClaim {
+                    run_id: worker.bound_run_id.clone(),
+                    task_id: worker.task_id.clone(),
+                })
         }
 
         fn get_task_history(&self, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
@@ -366,6 +373,7 @@ impl_test_host! {
             self.history.lock().unwrap().push((
                 task_id.to_string(),
                 TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".to_string(),
                     event: CONTEXT_FILES_WIDENED_EVENT.to_string(),
@@ -386,10 +394,6 @@ impl_test_host! {
 impl_test_host! { impl Recovery for CommitTestHost {} }
 
 impl_test_host! { impl ReviewGate for CommitTestHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for CommitTestHost {}
-}
 
 /// Detach a fixture repo from any machine-global `core.hooksPath`.
 ///

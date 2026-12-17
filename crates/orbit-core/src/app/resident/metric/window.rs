@@ -1,17 +1,16 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
-use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{DECISION_ANSWERED_EVENT, Task, TaskComment, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    RESIDENT_AUTHORITY_CHANGED_EVENT, RESIDENT_CYCLE_GRANTED_EVENT, ResidentComment,
-    ResidentMandate,
+    RESIDENT_AUTHORITY_CHANGED_EVENT, RESIDENT_CYCLE_GRANTED_EVENT, ResidentMandate,
 };
 
 use crate::app::resident::control::{
     RESIDENT_CONTROL_EVENT, ResidentControlAction, ResidentControlEntry, ResidentControlState,
 };
-use crate::app::resident::due::started_cycles;
+use crate::app::resident::due::{checkpoints_with_times, started_cycles};
 use crate::app::resident::resident_mandate_ended;
-use crate::application::statistics;
+use crate::unit::statistics;
 
 /// The reversal window of design §9: a human undo within 7 days of the
 /// resident decision or action it undoes.
@@ -20,41 +19,47 @@ pub(super) const REVERSAL_WINDOW_DAYS: i64 = 7;
 /// Default metrics window when `--since` is absent.
 const DEFAULT_WINDOW_DAYS: i64 = 30;
 
-pub(super) fn is_human_writer(by: &str) -> bool {
-    let by = by.trim();
-    by == "human" || by == "operator" || by.starts_with("human:") || by.starts_with("human-")
+/// How close to a `decision_answered` record a same-writer comment or status change must
+/// fall to count as that answer's side effect. The answer applies its effect
+/// and writes its record in one task-lock window.
+const DECISION_ANSWER_EFFECT_WINDOW_SECS: i64 = 30;
+
+/// The decision answers recorded in one task's history. Answering a decision
+/// request writes a comment and may move the task's status beside the
+/// `decision_answered` record; those side effects are part of the answer.
+pub(super) struct DecisionAnswers {
+    answers: Vec<(DateTime<Utc>, String)>,
 }
 
-/// Custom process actor labels carry no human prefix. Count one only when the
-/// control record explicitly captured a human actor, while preserving the
-/// legacy label check and excluding system and agent writers.
-pub(super) fn is_explicit_human_control_writer(entry: &TaskHistoryEntry) -> bool {
-    if entry.event != RESIDENT_CONTROL_EVENT {
-        return false;
+impl DecisionAnswers {
+    pub(super) fn from_history(history: &[TaskHistoryEntry]) -> Self {
+        let answers = history
+            .iter()
+            .filter(|entry| entry.event == DECISION_ANSWERED_EVENT)
+            .map(|entry| (entry.at, entry.by.trim().to_string()))
+            .collect();
+        Self { answers }
     }
-    let Some(note) = entry.note.as_deref() else {
-        return false;
-    };
-    let Ok(control) = serde_json::from_str::<ResidentControlEntry>(note) else {
-        return false;
-    };
-    let writer = entry.by.trim();
-    control.human_actor
-        && control.by == entry.by
-        && writer != "unknown"
-        && !orbit_types::identity::is_automation_actor(writer)
-}
 
-/// The action of a `resident_control` entry that counts as a manual
-/// intervention (design §9): a `stop` or a `takeover`. Wake, pause, resume
-/// and release do not count.
-pub(super) fn counted_control_action(entry: &TaskHistoryEntry) -> Option<ResidentControlAction> {
-    let note: ResidentControlEntry = serde_json::from_str(entry.note.as_deref()?).ok()?;
-    matches!(
-        note.action,
-        ResidentControlAction::Stop | ResidentControlAction::Takeover
-    )
-    .then_some(note.action)
+    /// The comment an answer posts: its fixed lead-in, written by the answerer
+    /// around the time of their `decision_answered` record.
+    pub(super) fn is_answer_comment(&self, comment: &TaskComment) -> bool {
+        comment.message.starts_with("Decision answer: ")
+            && self.is_answer_write(comment.at, &comment.by)
+    }
+
+    /// A status change the answerer wrote around the time of their answer.
+    pub(super) fn is_answer_effect(&self, entry: &TaskHistoryEntry) -> bool {
+        self.is_answer_write(entry.at, &entry.by)
+    }
+
+    fn is_answer_write(&self, at: DateTime<Utc>, by: &str) -> bool {
+        let by = by.trim();
+        self.answers.iter().any(|(answered_at, answered_by)| {
+            answered_by == by
+                && (at - *answered_at).num_seconds().abs() <= DECISION_ANSWER_EFFECT_WINDOW_SECS
+        })
+    }
 }
 
 pub(in crate::app::resident) fn parse_window_start(
@@ -73,11 +78,18 @@ pub(in crate::app::resident) fn parse_window_start(
         return Ok(DateTime::from_naive_utc_and_offset(at, Utc));
     }
     let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
-    let compact = compact.trim_end_matches('s');
     let split = compact
         .find(|c: char| c.is_ascii_alphabetic())
         .ok_or_else(|| OrbitError::InvalidInput(format!("unrecognised `--since` window: {raw}")))?;
     let (amount, unit) = compact.split_at(split);
+    // A plural is one `s` on a long unit name. Any other trailing `s` stays on
+    // the unit, so `5ms` and `2hs` fall through to the refusal below.
+    let unit = match unit.strip_suffix('s') {
+        Some(singular) if matches!(singular, "min" | "minute" | "hour" | "day" | "week") => {
+            singular
+        }
+        _ => unit,
+    };
     let amount: i64 = amount
         .parse()
         .map_err(|_| OrbitError::InvalidInput(format!("unrecognised `--since` window: {raw}")))?;
@@ -146,16 +158,9 @@ pub(super) fn mandate_activated_at(
         .map(|entry| entry.at)
         .chain(started_cycles(history).into_iter().map(|cycle| cycle.at))
         .min();
-    let first_checkpoint_at = comments
-        .iter()
-        .filter(|comment| {
-            matches!(
-                ResidentComment::parse(&comment.message),
-                Ok(ResidentComment::Checkpoint(record)) if record.mandate == task.id.as_str()
-            )
-        })
-        .map(|comment| comment.at)
-        .min();
+    let first_checkpoint_at = checkpoints_with_times(task.id.as_str(), comments)
+        .first()
+        .map(|(at, _)| *at);
     let first_authority_at = history
         .iter()
         .filter(|entry| entry.event == RESIDENT_AUTHORITY_CHANGED_EVENT)

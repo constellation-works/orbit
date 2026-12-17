@@ -22,9 +22,16 @@ const CHILD_TEST: &str = "ORBIT_HTTP_TEST_CHILD";
 
 const FIXTURE_ROOT: &str = "ORBIT_HTTP_FIXTURE_ROOT";
 
+/// The header an enrolled browser sends its press token in.
+pub(super) const PRESS_TOKEN_HEADER: &str = "x-orbit-press-token";
+
 /// No environment mutation in the parent: managed authority is removed only on the child command.
 /// Asks the server child to open its workspace with path leases enabled.
 const LEASES_ENABLED: &str = "ORBIT_HTTP_LEASES_ENABLED";
+
+/// Holds the aggregate row hydration and projection budgets open (`"1"`), so a loaded runner
+/// cannot degrade a row a test reads full-row fields from.
+pub(super) const HOLD_PROJECTION: &str = "ORBIT_HTTP_TEST_HOLD_PROJECTION";
 
 struct Process(Child);
 
@@ -41,6 +48,9 @@ struct ServerFeatures {
     operator: bool,
     resources: bool,
     replay_worker: bool,
+    /// Enrol the fixture's browser once an operator server is ready. Enrolling
+    /// needs a readable press key, so a server booted without one turns it off.
+    enrol_browser: bool,
 }
 
 pub(super) struct Server {
@@ -49,6 +59,9 @@ pub(super) struct Server {
     log: tempfile::NamedTempFile,
     client: Client,
     pub(super) origin: String,
+    /// The press token this fixture enrolled with on an operator server, so
+    /// its writes pass the press gate the way an enrolled browser's do.
+    press_token: Option<String>,
 }
 
 impl Server {
@@ -60,8 +73,44 @@ impl Server {
             .collect()
     }
 
+    pub(super) fn output(&self) -> String {
+        fs::read_to_string(self.log.path()).unwrap()
+    }
+
     pub(super) fn pid(&self) -> u32 {
         self.process.0.id()
+    }
+
+    /// A request from the fixture's enrolled browser: on an operator server an
+    /// unsafe method carries the press token.
+    pub(super) fn request(&self, method: &str, path: &str) -> RequestBuilder {
+        let request = self.unenrolled_request(method, path);
+        match &self.press_token {
+            Some(token) if !matches!(method, "GET" | "HEAD") => {
+                request.header(PRESS_TOKEN_HEADER, token)
+            }
+            _ => request,
+        }
+    }
+
+    /// A request from a client that holds no press token.
+    pub(super) fn unenrolled_request(&self, method: &str, path: &str) -> RequestBuilder {
+        self.client
+            .request(method.parse().unwrap(), format!("{}{path}", self.origin))
+    }
+
+    pub(super) fn get(&self, path: &str) -> Response {
+        sent("GET", path, self.request("GET", path))
+    }
+
+    pub(super) fn send(&self, method: &str, path: &str, body: Value) -> Response {
+        sent(
+            method,
+            path,
+            self.request(method, path)
+                .header("origin", &self.origin)
+                .json(&body),
+        )
     }
 
     /// SIGTERM the server (graceful shutdown) and wait, bounded, for its exit.
@@ -83,25 +132,6 @@ impl Server {
             thread::sleep(Duration::from_millis(20));
         }
     }
-
-    pub(super) fn request(&self, method: &str, path: &str) -> RequestBuilder {
-        self.client
-            .request(method.parse().unwrap(), format!("{}{path}", self.origin))
-    }
-
-    pub(super) fn get(&self, path: &str) -> Response {
-        sent("GET", path, self.request("GET", path))
-    }
-
-    pub(super) fn send(&self, method: &str, path: &str, body: Value) -> Response {
-        sent(
-            method,
-            path,
-            self.request(method, path)
-                .header("origin", &self.origin)
-                .json(&body),
-        )
-    }
 }
 
 pub(super) struct Fixture {
@@ -113,97 +143,33 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn new() -> Self {
-        Self::with_owner(None, "http-fixture", "HF")
+        Self::create(None, "http-fixture", "HF")
     }
 
     /// A second host: its own root and `[machine]` identity.
     pub(super) fn host(name: &str, task_prefix: &str) -> Self {
-        Self::with_owner(None, name, task_prefix)
+        Self::create(None, name, task_prefix)
     }
 
     /// A replica checkout of a workspace `owner_machine_id` owns.
     pub(super) fn replica_of(owner_machine_id: &str) -> Self {
-        Self::with_owner(Some(owner_machine_id), "http-fixture", "HF")
+        Self::create(Some(owner_machine_id), "http-fixture", "HF")
     }
 
-    pub(super) fn machine_id(&self) -> String {
-        orbit_registry::machine_identity::load_machine_identity(&self.global)
-            .unwrap()
-            .id
-    }
-
-    /// Appends `toml` to the workspace `config.toml` and reopens the runtime,
-    /// so the in-process runtime reads it as well as any server started next.
-    pub(super) fn with_workspace_config(self, toml: &str) -> Self {
-        let Self {
-            temp,
-            global,
-            work,
-            runtime,
-        } = self;
-        drop(runtime);
-        let config = work.join("config.toml");
-        let mut text = fs::read_to_string(&config).unwrap_or_default();
-        text.push_str(toml);
-        fs::write(&config, text).unwrap();
-        let registry = orbit_registry::workspace_registry::load_registry_from(
-            &orbit_registry::workspace_registry::registry_path_for(&global),
-        )
-        .unwrap();
-        let runtime = orbit_cmd::test_support::open_registered_checkout(
-            &global,
-            &registry.workspaces[0],
-            &registry.checkouts[0],
-        )
-        .map(orbit_core::composition::Opening::into_runtime)
-        .expect("reopened disposable runtime");
-        Self {
-            temp,
-            global,
-            work,
-            runtime,
-        }
-    }
-
-    /// Reopens an owner-prepared checkout with replica authority for HTTP tests.
-    pub(super) fn into_replica(self, owner_machine_id: &str) -> Self {
-        let Self {
-            temp,
-            global,
-            work,
-            runtime,
-        } = self;
-        drop(runtime);
-
-        let registry_path = orbit_registry::workspace_registry::registry_path_for(&global);
-        let mut registry =
-            orbit_registry::workspace_registry::load_registry_from(&registry_path).unwrap();
-        registry.workspaces[0].owner_machine_id = Some(owner_machine_id.to_owned());
-        registry.checkouts[0].role = Some(WorkspaceCheckoutRole::Replica);
-        registry.checkouts[0].owner_machine_id = Some(owner_machine_id.to_owned());
-        orbit_registry::workspace_registry::save_registry_to(&registry, &registry_path).unwrap();
-        let runtime = orbit_cmd::test_support::open_registered_checkout(
-            &global,
-            &registry.workspaces[0],
-            &registry.checkouts[0],
-        )
-        .map(orbit_core::composition::Opening::into_runtime)
-        .expect("reopened disposable replica runtime");
-
-        Self {
-            temp,
-            global,
-            work,
-            runtime,
-        }
-    }
-
-    fn with_owner(remote_owner: Option<&str>, machine_name: &str, task_prefix: &str) -> Self {
+    fn create(remote_owner: Option<&str>, machine_name: &str, task_prefix: &str) -> Self {
         assert!(
             std::env::var_os(CHILD_TEST).is_some(),
             "mutable fixture must be isolated"
         );
-        let temp = tempfile::tempdir().unwrap();
+        Self::create_with_temp(remote_owner, machine_name, task_prefix, short_fixture_dir())
+    }
+
+    fn create_with_temp(
+        remote_owner: Option<&str>,
+        machine_name: &str,
+        task_prefix: &str,
+        temp: tempfile::TempDir,
+    ) -> Self {
         let global = temp.path().join("global");
         let repo = temp.path().join("repo");
         let work = repo.join(".orbit");
@@ -263,8 +229,117 @@ impl Fixture {
             &registry.workspaces[0],
             &registry.checkouts[0],
         )
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .expect("disposable registered runtime");
+        Self {
+            temp,
+            global,
+            work,
+            runtime,
+        }
+    }
+
+    pub(super) fn machine_id(&self) -> String {
+        orbit_registry::machine_identity::load_machine_identity(&self.global)
+            .unwrap()
+            .id
+    }
+
+    #[cfg(unix)]
+    pub(super) fn has_forward_socket(&self) -> bool {
+        let path = self
+            .temp
+            .path()
+            .join("x".repeat("x/.orbit/run/fw-00000000/s".len()));
+        // SAFETY: zero is a valid empty Unix address buffer.
+        let capacity = unsafe { std::mem::zeroed::<libc::sockaddr_un>() }
+            .sun_path
+            .len();
+        let resolved = self
+            .temp
+            .path()
+            .canonicalize()
+            .unwrap_or_else(|_| self.temp.path().to_path_buf());
+        let available = resolved
+            .join(path.file_name().unwrap_or_default())
+            .as_os_str()
+            .len()
+            < capacity
+            && std::os::unix::net::UnixListener::bind(&path).is_ok();
+        if available {
+            let _ = fs::remove_file(path);
+        }
+        if !available {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "missing capability: HTTP forward socket"
+            );
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                b"skipped: missing capability: HTTP forward socket\n",
+            );
+        }
+        available
+    }
+
+    /// Appends `toml` to the workspace `config.toml` and reopens the runtime,
+    /// so the in-process runtime reads it as well as any server started next.
+    pub(super) fn with_workspace_config(self, toml: &str) -> Self {
+        let Self {
+            temp,
+            global,
+            work,
+            runtime,
+        } = self;
+        drop(runtime);
+        let config = work.join("config.toml");
+        let mut text = fs::read_to_string(&config).unwrap_or_default();
+        text.push_str(toml);
+        fs::write(&config, text).unwrap();
+        let registry = orbit_registry::workspace_registry::load_registry_from(
+            &orbit_registry::workspace_registry::registry_path_for(&global),
+        )
+        .unwrap();
+        let runtime = orbit_cmd::test_support::open_registered_checkout(
+            &global,
+            &registry.workspaces[0],
+            &registry.checkouts[0],
+        )
+        .and_then(orbit_core::composition::Opening::into_run)
+        .expect("reopened disposable runtime");
+        Self {
+            temp,
+            global,
+            work,
+            runtime,
+        }
+    }
+
+    /// Reopens an owner-prepared checkout with replica authority for HTTP tests.
+    pub(super) fn into_replica(self, owner_machine_id: &str) -> Self {
+        let Self {
+            temp,
+            global,
+            work,
+            runtime,
+        } = self;
+        drop(runtime);
+
+        let registry_path = orbit_registry::workspace_registry::registry_path_for(&global);
+        let mut registry =
+            orbit_registry::workspace_registry::load_registry_from(&registry_path).unwrap();
+        registry.workspaces[0].owner_machine_id = Some(owner_machine_id.to_owned());
+        registry.checkouts[0].role = Some(WorkspaceCheckoutRole::Replica);
+        registry.checkouts[0].owner_machine_id = Some(owner_machine_id.to_owned());
+        orbit_registry::workspace_registry::save_registry_to(&registry, &registry_path).unwrap();
+        let runtime = orbit_cmd::test_support::open_registered_checkout(
+            &global,
+            &registry.workspaces[0],
+            &registry.checkouts[0],
+        )
+        .and_then(orbit_core::composition::Opening::into_run)
+        .expect("reopened disposable replica runtime");
+
         Self {
             temp,
             global,
@@ -374,6 +449,7 @@ impl Fixture {
                 operator,
                 resources: false,
                 replay_worker: false,
+                enrol_browser: true,
             },
             &self.path("process.log"),
             None,
@@ -541,11 +617,12 @@ impl Fixture {
 
     pub(super) fn save_run(&self, run: &JobRun) {
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&self.runtime.workspace_id().unwrap(), run, None)
+                    .put(&self.runtime.base().workspace_id().unwrap(), run, None)
             })
             .unwrap();
     }
@@ -628,10 +705,30 @@ pub(super) fn spawn_server(
             operator,
             resources,
             replay_worker,
+            enrol_browser: true,
         },
         log_path,
         task_query_log,
         env,
+    )
+}
+
+/// An operator server that boots with no readable press key: it starts with
+/// none and does not enrol the fixture's browser, since enrolling needs the key.
+pub(super) fn server_booted_without_press_key(fixture: &Fixture) -> Server {
+    let root = fixture.temp.path();
+    spawn_server_from(
+        root,
+        root,
+        ServerFeatures {
+            operator: true,
+            resources: false,
+            replay_worker: false,
+            enrol_browser: false,
+        },
+        &fixture.path("process.log"),
+        None,
+        &[],
     )
 }
 
@@ -648,6 +745,7 @@ fn spawn_server_from(
         operator,
         resources,
         replay_worker,
+        enrol_browser,
     } = features;
     orbit_common::test_env::assert_child_test_exists("server_child");
     let log = tempfile::NamedTempFile::new_in(root).unwrap();
@@ -690,6 +788,7 @@ fn spawn_server_from(
         log,
         client,
         origin,
+        press_token: None,
     };
     let started = Instant::now();
     loop {
@@ -719,6 +818,14 @@ fn spawn_server_from(
                 .send()
                 .is_ok_and(|response| response.status().is_success())
         {
+            if operator && enrol_browser {
+                let home = env
+                    .iter()
+                    .rev()
+                    .find(|(key, _)| *key == "HOME")
+                    .map_or(root, |(_, value)| Path::new(value));
+                server.press_token = Some(enrol(&server, home));
+            }
             return server;
         }
         assert!(
@@ -729,6 +836,30 @@ fn spawn_server_from(
         );
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Enrol the fixture's browser on the operator server `server`, whose home is
+/// `home`: mint a ticket under the host's press key and trade it, as a browser
+/// opening a ticket URL does.
+fn enrol(server: &Server, home: &Path) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let ticket = orbit_web::press_test_support::ticket_issued_at(
+        &orbit_common::Env::from_vars([("HOME", home)]),
+        now,
+    )
+    .expect("an operator server writes its press key before it listens");
+    let traded = json_ok(sent(
+        "POST",
+        "/api/session",
+        server
+            .unenrolled_request("POST", "/api/session")
+            .header("origin", &server.origin)
+            .json(&json!({ "ticket": ticket })),
+    ));
+    traded["token"].as_str().expect("a press token").to_string()
 }
 
 /// Send `request`; a failure, such as the client's hang guard expiring, names
@@ -822,7 +953,11 @@ pub(super) fn serve_fixture() {
         std::env::var_os("ORBIT_HTTP_PAGE_CALL_TRACE")
             .map(|path| (path, &["orbit.web.plugin_page"][..]))
     });
-    if let Some((path, targets)) = trace {
+    if std::env::var_os("ORBIT_HTTP_CAPTURE_WARNINGS").is_some() {
+        tracing_subscriber::fmt()
+            .with_writer(std::io::stderr)
+            .init();
+    } else if let Some((path, targets)) = trace {
         // Count task-store operations (with the codebase scan's per-task
         // computes and landed diffs) or stale-run scans across blocking threads.
         tracing_subscriber::registry()
@@ -867,7 +1002,9 @@ pub(super) fn serve_fixture() {
     let args = orbit_web::ServeArgs {
         host: host.parse().expect("ORBIT_HTTP_HOST is an IP address"),
         port: std::env::var("ORBIT_HTTP_PORT").unwrap().parse().unwrap(),
-        no_open: true,
+        // `ORBIT_HTTP_OPEN=1` lets the child start its browser launcher,
+        // which the test replaces with a stub on `PATH`.
+        no_open: std::env::var("ORBIT_HTTP_OPEN").as_deref() != Ok("1"),
         global: true,
         workspace: Some("fixture".into()),
         operator: std::env::var("ORBIT_HTTP_OPERATOR").unwrap() == "1",
@@ -876,10 +1013,8 @@ pub(super) fn serve_fixture() {
         use orbit_core::runtime::host_resource::{
             DiskSample, HostResourceProbe, HostResourceSample,
         };
-        use std::sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        };
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
         struct Probe(AtomicUsize);
         impl HostResourceProbe for Probe {
             fn sample(&self, paths: &[PathBuf]) -> HostResourceSample {
@@ -911,9 +1046,10 @@ pub(super) fn serve_fixture() {
                 }
             }
         }
-        let runtime = FixtureRuntime::in_memory()
-            .unwrap()
-            .with_host_resource_probe(Arc::new(Probe(AtomicUsize::new(0))));
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::in_memory().unwrap(),
+            Arc::new(Probe(AtomicUsize::new(0))),
+        );
         orbit_web::serve(fixture_core(&runtime), args, &orbit_common::Env::capture()).unwrap();
     } else if std::env::var("ORBIT_HTTP_EMBEDDED").as_deref() == Ok("1") {
         let global = root.join("global");
@@ -926,22 +1062,25 @@ pub(super) fn serve_fixture() {
             &registry.workspaces[0],
             &registry.checkouts[0],
         )
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .unwrap();
         // fixture_command runs from root, outside repo and its .orbit directory.
         assert_eq!(
             std::env::current_dir().unwrap(),
             root.canonicalize().unwrap()
         );
-        assert_ne!(runtime.workspace_id().unwrap(), "default");
+        assert_ne!(runtime.base().workspace_id().unwrap(), "default");
         orbit_web::serve(fixture_core(&runtime), args, &orbit_common::Env::capture()).unwrap();
     } else {
-        orbit_web::serve_from_env(
-            args,
-            Some(&root.join("global")),
-            &orbit_common::Env::capture(),
-        )
-        .unwrap();
+        // `ORBIT_HTTP_GLOBAL_DETOUR=1` serves a root through a missing parent
+        // and a `..` component. Startup cannot canonicalize it, so it keeps
+        // the `..` that host-edit validation rejects.
+        let global = if std::env::var("ORBIT_HTTP_GLOBAL_DETOUR").as_deref() == Ok("1") {
+            root.join("missing").join("..").join("global")
+        } else {
+            root.join("global")
+        };
+        orbit_web::serve_from_env(args, Some(&global), &orbit_common::Env::capture()).unwrap();
     }
 }
 
@@ -989,10 +1128,10 @@ pub(super) fn execute_replay_worker() {
         };
         let runtime =
             orbit_cmd::test_support::open_registered_checkout(&global, workspace, checkout)
-                .map(orbit_core::composition::Opening::into_runtime)
+                .and_then(orbit_core::composition::Opening::into_run)
                 .unwrap();
         // The read-only lookup: NotFound from any other workspace's store.
-        if orbit_core::app::run::show_job_run_observed(&runtime, &run_id).is_ok() {
+        if orbit_core::app::run::show_job_run_observed(runtime.stored(), &run_id).is_ok() {
             orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run_id).unwrap();
             return;
         }
@@ -1024,6 +1163,7 @@ pub(super) fn error_code(response: Response, status: u16, code: &str) -> Value {
 pub(super) fn rewind_retention_analytics(fixture: &Fixture) {
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -1046,6 +1186,7 @@ pub(super) fn rewind_retention_analytics(fixture: &Fixture) {
              DROP TRIGGER IF EXISTS friction_revision_delete;
              DROP TABLE IF EXISTS friction_revision;
              ALTER TABLE friction_records DROP COLUMN applicable_workspace_ids;
+             ALTER TABLE drain_intents DROP COLUMN last_started_at;
              DELETE FROM schema_meta WHERE key LIKE 'migration.v%' AND key >= 'migration.v0054';
              DROP TABLE landed_diff_stats;
              DROP TRIGGER job_run_tasks_insert;
@@ -1102,16 +1243,20 @@ pub(super) fn id_set(ids: &[&str]) -> BTreeSet<String> {
 }
 
 pub(super) fn ws_id(fixture: &Fixture) -> String {
-    fixture.runtime.workspace_id().unwrap()
+    fixture.runtime.base().workspace_id().unwrap()
 }
 
 pub(super) fn store(fixture: &Fixture) -> fixture_store::Store {
-    fixture.runtime.sqlite_store().unwrap()
+    fixture.runtime.stored().sqlite_store().unwrap()
 }
 
 /// The one `v2_audit_events` insert shape every scenario seeds through.
 pub(super) fn insert_audit(fixture: &Fixture, params: V2AuditEventInsertParams) {
-    fixture.runtime.insert_v2_audit_event(&params).unwrap();
+    fixture
+        .runtime
+        .stored()
+        .insert_v2_audit_event(&params)
+        .unwrap();
 }
 
 /// [`insert_audit`] with the default source and the fixture agent.
@@ -1193,7 +1338,7 @@ pub(super) fn make_job_run(
 }
 
 pub(super) fn write_state(fixture: &Fixture, run: &JobRun, state: &PipelineState) {
-    orbit_core::app::run::write_run_state(&fixture.runtime, &run.run_id, state).unwrap();
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run.run_id, state).unwrap();
 }
 
 pub(super) fn pipeline_for(run: &JobRun) -> PipelineState {
@@ -1300,7 +1445,7 @@ pub(super) fn add_workspace(fixture: &Fixture, id: &str, name: &str) -> FixtureR
     registry.checkouts.push(checkout.clone());
     orbit_registry::workspace_registry::save_registry_to(&registry, &path).unwrap();
     orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .unwrap()
 }
 
@@ -1321,11 +1466,12 @@ pub(super) fn seed_other_run(
         Some(json!({"task_id": "ORB-2"})),
     );
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &run, None)
+                .put(&runtime.base().workspace_id().unwrap(), &run, None)
         })
         .unwrap();
 }
@@ -1462,4 +1608,151 @@ pub(super) fn persist_admission(
         "UPDATE local_pull_admissions SET leaf_run_id=?1, record_json=?2 WHERE workspace_id=?3 AND request_id=?4",
         (admission.leaf_run_id.as_deref(), serde_json::to_string(admission).unwrap(), workspace, request_id),
     ).unwrap();
+}
+
+#[cfg(unix)]
+pub(super) fn executable_stub_dir() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    for parent in [std::env::temp_dir(), PathBuf::from("/var/tmp")] {
+        let Ok(dir) = tempfile::Builder::new()
+            .prefix("orbit-stub-")
+            .tempdir_in(parent)
+        else {
+            continue;
+        };
+        let probe = dir.path().join("probe");
+        if fs::write(&probe, "#!/bin/sh\nexit 0\n").is_ok()
+            && fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)).is_ok()
+            && std::process::Command::new(&probe)
+                .status()
+                .is_ok_and(|s| s.success())
+        {
+            return dir;
+        }
+    }
+    panic!("missing capability: executable directory for fixture stubs");
+}
+
+/// A fixture root whose `~/.orbit/run/fw-<8 hex>/s` forward socket (with at
+/// least one byte of padding for `long_home_refuses_private_forwarding_with_actionable_error`)
+/// fits inside `sockaddr_un.sun_path`.
+///
+/// Uses the process temp dir when it fits, otherwise `/dev/shm` or
+/// `/var/tmp` when available. If no short root exists, ordinary fixtures
+/// still use the process temp directory.
+#[cfg(unix)]
+pub(super) fn short_fixture_dir() -> tempfile::TempDir {
+    let parents = [
+        std::env::temp_dir(),
+        PathBuf::from("/dev/shm"),
+        PathBuf::from("/var/tmp"),
+    ];
+    short_fixture_dir_in(&parents, &std::env::temp_dir())
+}
+
+#[cfg(unix)]
+fn short_fixture_dir_in(parents: &[PathBuf], fallback: &Path) -> tempfile::TempDir {
+    // SAFETY: an all-zero sockaddr_un is a valid empty Unix address buffer.
+    let address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    let capacity = address.sun_path.len();
+    const LONGEST_RELATIVE: &str = "x/.orbit/run/fw-00000000/s";
+    for parent in parents {
+        let Ok(canonical) = std::fs::canonicalize(parent) else {
+            continue;
+        };
+        let estimate = canonical.as_os_str().len().max(parent.as_os_str().len())
+            + 1
+            + 8
+            + 1
+            + LONGEST_RELATIVE.len();
+        if estimate >= capacity {
+            continue;
+        }
+        let Ok(temp) = tempfile::Builder::new()
+            .prefix("ohf")
+            .rand_bytes(5)
+            .tempdir_in(parent)
+        else {
+            continue;
+        };
+        let spelled = temp.path().join(LONGEST_RELATIVE);
+        let resolved = temp
+            .path()
+            .canonicalize()
+            .unwrap_or_else(|_| temp.path().to_path_buf())
+            .join(LONGEST_RELATIVE);
+        if spelled.as_os_str().len() < capacity && resolved.as_os_str().len() < capacity {
+            let probe = temp.path().join("socket-probe");
+            if let Ok(listener) = std::os::unix::net::UnixListener::bind(&probe) {
+                drop(listener);
+                if fs::remove_file(&probe).is_ok() {
+                    return temp;
+                }
+            }
+        }
+    }
+    let _ = std::io::Write::write_all(
+        &mut std::io::stderr(),
+        concat!(
+            "missing capability: no usable short HTTP socket directory; ",
+            "using ordinary fixture directory\n"
+        )
+        .as_bytes(),
+    );
+    tempfile::Builder::new()
+        .tempdir_in(fallback)
+        .expect("create ordinary HTTP fixture directory")
+}
+
+#[cfg(not(unix))]
+pub(super) fn short_fixture_dir() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn restricted_short_roots_preserve_http_fixture_requests() {
+    isolated(
+        "support::restricted_short_roots_preserve_http_fixture_requests",
+        || {
+            let outer = tempfile::tempdir().expect("test temp");
+            let long = outer.path().join("x".repeat(100));
+            fs::create_dir(&long).expect("long temp");
+            let missing = outer.path().join("missing");
+            let short = short_fixture_dir_in(
+                &[long.clone(), missing.clone(), PathBuf::from("/tmp")],
+                &long,
+            );
+            if short.path().parent() == Some(Path::new("/tmp")) {
+                let fixture = Fixture::create_with_temp(None, "http-fixture", "HF", short);
+                assert!(fixture.has_forward_socket());
+                assert!(
+                    fixture
+                        .server(false)
+                        .get("/api/tasks?workspace=ws_http_fixture")
+                        .status()
+                        .is_success()
+                );
+            } else {
+                assert!(
+                    std::env::var_os("CI").is_none(),
+                    "missing capability: short HTTP socket test root"
+                );
+                let _ = std::io::Write::write_all(
+                    &mut std::io::stderr(),
+                    b"skipped: missing capability: short HTTP socket test root\n",
+                );
+            }
+            let root = short_fixture_dir_in(&[long.clone(), missing], &long);
+            assert!(root.path().starts_with(&long));
+            let fixture = Fixture::create_with_temp(None, "http-fixture", "HF", root);
+            let server = fixture.server(false);
+            assert!(
+                server
+                    .get("/api/tasks?workspace=ws_http_fixture")
+                    .status()
+                    .is_success()
+            );
+        },
+    );
 }

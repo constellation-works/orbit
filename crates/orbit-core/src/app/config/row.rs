@@ -1,4 +1,3 @@
-use orbit_common::Env;
 use orbit_config::{
     CONFIG_KEY_REGISTRY, ConfigKeyDescriptor, ConfigScope, ConfigSection, ConfigSnapshot,
     ConfigStore, ConfigValueSourceKind, ConfigValueState, EffectiveConfigValue, ShadowReason,
@@ -11,7 +10,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::path::path_cell;
 use crate::app::task;
-use crate::runtime::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Host;
 
 /// Fields a crew table carries, in the order a crew row renders them.
 pub(super) const CREW_FIELDS: &[&str] = &[
@@ -63,20 +63,6 @@ pub(super) fn fnv1a_hash(bytes: &[u8]) -> u64 {
     for byte in bytes {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
-}
-
-/// Hash of the process environment. Config resolution admits environment
-/// defaults, so every cache of resolved values in this module keys on it:
-/// a changed environment can never be served the previous one's values.
-pub(super) fn environment_hash(env: &Env) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for (name, value) in env.vars() {
-        for byte in format!("{name:?}={value:?};").as_bytes() {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
     }
     hash
 }
@@ -458,7 +444,7 @@ fn build_base_row(
 ///
 /// [ORB-14698] `limit` is the crew's tightest live usage window from the
 /// host's provider-limit view, `null` when no reading covers it.
-pub(super) fn crew_rows(runtime: &OrbitRuntime, values: &[EffectiveConfigValue]) -> Vec<JsonValue> {
+pub(super) fn crew_rows(runtime: &Host, values: &[EffectiveConfigValue]) -> Vec<JsonValue> {
     let limits = task::provider_limits_view(runtime, chrono::Utc::now());
     let mut references: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for entry in values {
@@ -639,10 +625,7 @@ fn label_for(section: Option<ConfigSection>, key: &str) -> String {
 /// The registered base branch and ship mode delivery actually reads, plus
 /// whether `workflow.base_branch` agrees with it. Null for an unregistered
 /// checkout, which is what makes the strip absent rather than empty.
-pub(super) fn workspace_binding_json(
-    runtime: &OrbitRuntime,
-    values: &[EffectiveConfigValue],
-) -> JsonValue {
+pub(super) fn workspace_binding_json(runtime: &Base, values: &[EffectiveConfigValue]) -> JsonValue {
     let Some(binding) = runtime.workspace_runtime_binding() else {
         return JsonValue::Null;
     };

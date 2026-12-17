@@ -1,4 +1,5 @@
 use chrono::{DateTime, Duration, Utc};
+use orbit_common::governance::notice::NOTICE_EVIDENCE_VALUE_MAX_CHARS;
 use orbit_common::{NoticeRefusalCode, OrbitError};
 use orbit_types::record::{
     AuthorClass, NoticeEvidence, NoticeKind, NoticeLinkedTask, NoticeScope,
@@ -6,21 +7,25 @@ use orbit_types::record::{
 };
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::app::notice::authority::NoticePoster;
 use crate::app::notice::{limit as limits, refuse};
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// The shortest expiry a post may set.
 const MIN_EXPIRY_MINUTES: i64 = 5;
+
 /// The most hosts a maintenance notice may name.
 const MAX_HOSTS: usize = 32;
+
 /// The longest dedupe key.
 const MAX_DEDUPE_KEY_CHARS: usize = 128;
+
 /// The longest derived dedupe key.
 const DERIVED_DEDUPE_KEY_CHARS: usize = 120;
+
 /// The longest evidence value.
-const MAX_EVIDENCE_VALUE_CHARS: usize = 256;
+const MAX_EVIDENCE_VALUE_CHARS: usize = NOTICE_EVIDENCE_VALUE_MAX_CHARS as usize;
 
 /// One post request, as the tool or CLI collected it.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -37,27 +42,6 @@ pub struct NoticePostRequest {
     pub hosts: Vec<String>,
     pub expires_in_hours: Option<u64>,
     pub expires_at: Option<DateTime<Utc>>,
-}
-
-/// Raw notice-post fields as one surface collected them, before the core
-/// parse. `kind` and `expires_at` are still strings; optional strings are
-/// uninterpreted, so the blank rule below is the only one.
-#[derive(Debug, Clone, Default)]
-pub struct NoticePostRawFields {
-    pub kind: Option<String>,
-    pub title: String,
-    pub body: Option<String>,
-    pub scope: Option<String>,
-    pub dedupe_key: Option<String>,
-    pub linked_task: Option<String>,
-    pub close_on_linked_done: Option<bool>,
-    pub evidence: Vec<NoticeEvidence>,
-    pub hosts: Vec<String>,
-    pub expires_in_hours: Option<u64>,
-    pub expires_at: Option<String>,
-    /// The dashboard form submits empty fields: a blank optional string
-    /// means absent. Tool input refuses a present blank instead.
-    pub blank_means_absent: bool,
 }
 
 impl NoticePostRequest {
@@ -117,6 +101,27 @@ impl NoticePostRequest {
     }
 }
 
+/// Raw notice-post fields as one surface collected them, before the core
+/// parse. `kind` and `expires_at` are still strings; optional strings are
+/// uninterpreted, so the blank rule below is the only one.
+#[derive(Debug, Clone, Default)]
+pub struct NoticePostRawFields {
+    pub kind: Option<String>,
+    pub title: String,
+    pub body: Option<String>,
+    pub scope: Option<String>,
+    pub dedupe_key: Option<String>,
+    pub linked_task: Option<String>,
+    pub close_on_linked_done: Option<bool>,
+    pub evidence: Vec<NoticeEvidence>,
+    pub hosts: Vec<String>,
+    pub expires_in_hours: Option<u64>,
+    pub expires_at: Option<String>,
+    /// The dashboard form submits empty fields: a blank optional string
+    /// means absent. Tool input refuses a present blank instead.
+    pub blank_means_absent: bool,
+}
+
 /// The content a post sets, validated against the poster and the limits.
 pub(super) struct ValidatedPost {
     pub(super) kind: NoticeKind,
@@ -154,6 +159,15 @@ impl ValidatedPost {
             .to_string()
     }
 
+    /// The expiry the request asked for, as its post event records it. A later
+    /// repost that asks for something else has changed the expiry.
+    pub(super) fn requested_expiry(&self) -> serde_json::Value {
+        serde_json::json!({
+            "expires_in_hours": self.fingerprint_request.expires_in_hours,
+            "expires_at": self.fingerprint_request.expires_at,
+        })
+    }
+
     /// Validate and resolve expiry only after ruling out an unchanged retry.
     pub(super) fn resolve_expiry(
         &self,
@@ -167,7 +181,7 @@ impl ValidatedPost {
             self.fingerprint_request.expires_at,
         );
         if let Some(resident) = &poster.resident {
-            // Every post of a resident's notice renews it, so one that is
+            // Each accepted resident update renews the notice, so one that is
             // no longer re-posted lapses: the status line after twice the
             // heartbeat, anything else after its kind's default.
             if self.status_line {
@@ -228,7 +242,7 @@ impl ValidatedPost {
 }
 
 pub(super) fn validate_notice_post(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     poster: &NoticePoster,
     request: NoticePostRequest,
 ) -> Result<ValidatedPost, OrbitError> {
@@ -267,8 +281,21 @@ pub(super) fn validate_notice_post(
             "`title` must be non-empty single-line text",
         ));
     }
-    if title.chars().count() > limits::MAX_TITLE_CHARS as usize {
-        return Err(limit("max_title_chars", limits::MAX_TITLE_CHARS));
+    if is_placeholder_title(&title) {
+        return Err(refuse(
+            NoticeRefusalCode::InvalidField,
+            "`title` is a placeholder; state what the notice is about in one line",
+        ));
+    }
+    let title_chars = title.chars().count();
+    if title_chars > limits::MAX_TITLE_CHARS as usize {
+        return Err(refuse(
+            NoticeRefusalCode::LimitExceeded,
+            format!(
+                "limit `max_title_chars` ({}) reached: `title` is {title_chars} characters",
+                limits::MAX_TITLE_CHARS
+            ),
+        ));
     }
     let body = body.unwrap_or_default();
     if has_control(&body, true) {
@@ -366,7 +393,7 @@ pub(super) fn validate_notice_post(
                 workspace_id: task::registered_task_workspace(rt, &task.id.to_string())
                     .ok()
                     .flatten()
-                    .unwrap_or_else(|| rt.workspace_id().unwrap_or_default()),
+                    .unwrap_or_else(|| rt.base().workspace_id().unwrap_or_default()),
                 status: None,
             })
         }
@@ -439,7 +466,12 @@ pub(super) fn validate_notice_post(
             "a resident's status line is an info notice; post an operator ask as a warn under its own key",
         ));
     }
-    let close_on_linked_done = linked_task.is_some() && close_on_linked_done.unwrap_or(true);
+    // A decision can still need intervention after its context task completes.
+    let close_on_linked_done = linked_task.is_some()
+        && close_on_linked_done.unwrap_or(true)
+        && !(poster.resident.is_some()
+            && kind == NoticeKind::Warn
+            && evidence.iter().any(|item| item.kind == "decision"));
     fingerprint_request.body.get_or_insert_default();
     fingerprint_request
         .dedupe_key
@@ -487,6 +519,35 @@ pub(super) fn limit(name: &str, value: u32) -> OrbitError {
     refuse(
         NoticeRefusalCode::LimitExceeded,
         format!("limit `{name}` ({value}) reached"),
+    )
+}
+
+/// Whether a trimmed title is a template token or filler rather than a
+/// statement: wrapped as `{{x}}`, `{x}`, `${x}` or `<x>`, or a bare filler
+/// word such as `title` or `TBD`.
+fn is_placeholder_title(title: &str) -> bool {
+    let wrapped = (title.starts_with('{') && title.ends_with('}'))
+        || (title.starts_with("${") && title.ends_with('}'))
+        || (title.starts_with('<') && title.ends_with('>'));
+    if wrapped {
+        return true;
+    }
+    let word = title
+        .trim_matches(|ch: char| !ch.is_alphanumeric())
+        .to_ascii_lowercase();
+    matches!(
+        word.as_str(),
+        "title"
+            | "notice title"
+            | "placeholder"
+            | "untitled"
+            | "tbd"
+            | "todo"
+            | "xxx"
+            | "n/a"
+            | "none"
+            | "null"
+            | "undefined"
     )
 }
 

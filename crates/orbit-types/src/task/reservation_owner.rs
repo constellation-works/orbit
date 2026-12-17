@@ -30,16 +30,6 @@ pub struct ReservationOwnerMetadata {
     pub extra: Map<String, Value>,
 }
 
-/// The durable child-pipeline admission recorded in owner metadata:
-/// whether a managed activity may submit a child pipeline run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PipelineChildAdmissionMeta {
-    pub action: String,
-    #[serde(default)]
-    pub parent_step_id: Option<String>,
-    pub blocking: bool,
-}
-
 impl ReservationOwnerMetadata {
     /// The single accessor both admission readers use. An admission is
     /// present only as a fully typed value: a stored document whose
@@ -59,4 +49,14 @@ impl ReservationOwnerMetadata {
     pub fn encode_owner_metadata(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string(self)
     }
+}
+
+/// The durable child-pipeline admission recorded in owner metadata:
+/// whether a managed activity may submit a child pipeline run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PipelineChildAdmissionMeta {
+    pub action: String,
+    #[serde(default)]
+    pub parent_step_id: Option<String>,
+    pub blocking: bool,
 }

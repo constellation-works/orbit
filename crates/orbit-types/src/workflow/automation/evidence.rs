@@ -3,7 +3,10 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{BatchAttempt, CoverageClass, SourceRevision};
+use super::{
+    BatchAttempt, BoundaryCheckStatus, BoundaryEvidence, CoverageClass, SecurityCoverageReport,
+    SecurityReviewDecision, SourceRevision,
+};
 
 /// The [`CoverageEvidence`] schema settlement accepts. Version 1 named the
 /// examined commits and deliveries only; it still decodes, so receipts
@@ -42,6 +45,10 @@ pub struct CoverageEvidence {
     /// Concrete commands/checks and their observations. Findings may remain open.
     pub checks: Vec<ExaminationCheck>,
     pub findings: Vec<String>,
+    /// Structured security review attestation required for
+    /// [`CoverageClass::ScopedSecurityReviewV1`] batches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security: Option<SecurityCoverageReport>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,5 +193,42 @@ pub fn evidence_template(attempt: &BatchAttempt) -> CoverageEvidence {
             .collect(),
         checks: vec![],
         findings: vec![],
+        security: attempt
+            .batch
+            .security
+            .as_ref()
+            .map(|scope| SecurityCoverageReport {
+                base: attempt.batch.from_exclusive.clone(),
+                head: attempt.batch.through_inclusive.clone(),
+                affected_boundaries: scope.affected_boundaries.clone(),
+                boundary_evidence: scope
+                    .affected_boundaries
+                    .iter()
+                    .map(|boundary| BoundaryEvidence {
+                        boundary: *boundary,
+                        property: String::new(),
+                        examined_paths: scope
+                            .deliveries
+                            .iter()
+                            .flat_map(|delivery| {
+                                delivery
+                                    .boundary_paths
+                                    .get(boundary)
+                                    .into_iter()
+                                    .flatten()
+                                    .cloned()
+                            })
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .into_iter()
+                            .collect(),
+                        supporting_evidence: vec![],
+                        status: BoundaryCheckStatus::Gap,
+                    })
+                    .collect(),
+                unresolved_gaps: vec![],
+                decision: SecurityReviewDecision::Incomplete,
+                follow_up_owners: vec![],
+                commit_coverage: scope.commits.clone(),
+            }),
     }
 }

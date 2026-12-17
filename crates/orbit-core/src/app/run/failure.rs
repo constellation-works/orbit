@@ -10,7 +10,9 @@ use super::{Command, Operation};
 use crate::app::run::{
     RunFailureCause, RunFailureContextProfile, RunFailureContextWarning, RunFailureEvidence,
 };
-use crate::{JobRun, JobRunState, OrbitRuntime, V2AuditEventFilter};
+use crate::runtime::Run;
+use crate::runtime::Stored;
+use crate::{JobRun, JobRunState, V2AuditEventFilter};
 
 /// Exact phrase when a cancelled run has no recorded reason.
 const NO_REASON_RECORDED: &str = "no reason recorded";
@@ -19,14 +21,14 @@ impl<'a> Command<'a, Option<RunFailureCause>> {
     /// Read the deepest recorded cause, falling back to the run's own evidence.
     pub fn failure_cause(run: &'a JobRun) -> Self {
         Self::new(Operation::command("run", "failure-root"), move |core| {
-            Ok(failure_cause(core.runtime(), run))
+            Ok(failure_cause(core.run()?, run))
         })
     }
 }
 
 /// The deepest recorded cause of `run`, falling back to its own evidence.
-fn failure_cause(rt: &OrbitRuntime, run: &JobRun) -> Option<RunFailureCause> {
-    let state = read_state(rt, &run.run_id);
+fn failure_cause(rt: &Run, run: &JobRun) -> Option<RunFailureCause> {
+    let state = read_state(rt.stored(), &run.run_id);
     let chain = failure_root(rt, run, state.as_ref()).filter(|cause| {
         [cause.step.as_deref(), cause.message.as_deref()]
             .into_iter()
@@ -35,7 +37,7 @@ fn failure_cause(rt: &OrbitRuntime, run: &JobRun) -> Option<RunFailureCause> {
     });
     chain.or_else(|| {
         crate::app::run::run_failure_cause(
-            rt,
+            rt.stored(),
             run,
             RunFailureContextProfile::DeepestObserved,
             &mut log_failure_warning,
@@ -45,7 +47,7 @@ fn failure_cause(rt: &OrbitRuntime, run: &JobRun) -> Option<RunFailureCause> {
 }
 
 /// The diagnostic cause line the dashboard's task detail shows for `run`.
-pub(crate) fn failure_root_line(runtime: &OrbitRuntime, run: &JobRun) -> Option<String> {
+pub(crate) fn failure_root_line(runtime: &Run, run: &JobRun) -> Option<String> {
     let cause = failure_cause(runtime, run)?;
     format_cause_line(
         &cause.run_id,
@@ -88,7 +90,7 @@ fn format_cause_line(
 /// when the record has none. A failed supplementary read is logged and left
 /// out; it does not fail the detail page.
 pub(super) fn attach_run_failure_context(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &JobRun,
     state: Option<&PipelineState>,
     full: &mut Value,
@@ -96,7 +98,7 @@ pub(super) fn attach_run_failure_context(
     full["failure_root"] =
         failure_root(runtime, run, state).map_or(Value::Null, |cause| cause.to_failure_root_json());
     full["cancellation"] = if run.state == JobRunState::Cancelled {
-        cancellation_value(runtime, run, state)
+        cancellation_value(runtime.stored(), run, state)
     } else {
         Value::Null
     };
@@ -105,7 +107,7 @@ pub(super) fn attach_run_failure_context(
 /// The deepest failed descendant, through the shared failure query. Every
 /// read this profile makes is supplementary, so it is logged, never raised.
 fn failure_root(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &JobRun,
     state: Option<&PipelineState>,
 ) -> Option<RunFailureCause> {
@@ -147,7 +149,7 @@ fn log_failure_warning(warning: &RunFailureContextWarning) {
     }
 }
 
-fn read_state(runtime: &OrbitRuntime, run_id: &str) -> Option<PipelineState> {
+fn read_state(runtime: &Stored, run_id: &str) -> Option<PipelineState> {
     crate::app::run::read_run_state(runtime, run_id).unwrap_or_else(|error| {
         tracing::warn!(
             run_id,
@@ -158,11 +160,7 @@ fn read_state(runtime: &OrbitRuntime, run_id: &str) -> Option<PipelineState> {
     })
 }
 
-fn cancellation_value(
-    runtime: &OrbitRuntime,
-    run: &JobRun,
-    state: Option<&PipelineState>,
-) -> Value {
+fn cancellation_value(runtime: &Stored, run: &JobRun, state: Option<&PipelineState>) -> Value {
     if let Some(cancel) = state.and_then(|state| state.pull_drain.drain_cancel.as_ref()) {
         return json!({
             "actor": owned(Some(cancel.actor.as_str())),
@@ -193,9 +191,10 @@ fn cancellation_value(
     })
 }
 
-fn cancellation_from_audit(runtime: &OrbitRuntime, run: &JobRun) -> Option<Value> {
-    let rows = runtime
-        .list_v2_audit_events(V2AuditEventFilter {
+fn cancellation_from_audit(runtime: &Stored, run: &JobRun) -> Option<Value> {
+    let rows = crate::runtime::list_v2_audit_events(
+        runtime,
+        V2AuditEventFilter {
             workspace_id: String::new(),
             run_id: Some(run.run_id.clone()),
             event_type: Some("run.cancelled".to_string()),
@@ -203,15 +202,16 @@ fn cancellation_from_audit(runtime: &OrbitRuntime, run: &JobRun) -> Option<Value
             limit: Some(1),
             oldest_first: false,
             ..V2AuditEventFilter::default()
-        })
-        .map_err(|error| {
-            tracing::warn!(
-                run_id = %run.run_id,
-                %error,
-                "run detail omitted the cancellation audit"
-            );
-        })
-        .ok()?;
+        },
+    )
+    .map_err(|error| {
+        tracing::warn!(
+            run_id = %run.run_id,
+            %error,
+            "run detail omitted the cancellation audit"
+        );
+    })
+    .ok()?;
     let row = rows.into_iter().next()?;
     let payload = serde_json::from_str::<Value>(&row.payload_json).unwrap_or_else(|error| {
         tracing::warn!(

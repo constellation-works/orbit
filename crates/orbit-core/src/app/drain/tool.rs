@@ -15,10 +15,12 @@ use orbit_store::contract::{
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::exec::Operation;
 use crate::app::run::Command;
-use crate::unit::distributed::DeclaredCallerContract;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
+use crate::unit::distributed::{ClaimSelection, DeclaredCallerContract};
 
 /// The run command for one drain operation of the owner surface.
 pub(crate) fn tool<'a>(
@@ -27,14 +29,14 @@ pub(crate) fn tool<'a>(
     input: Value,
 ) -> Command<'a, Value> {
     Command::new(Operation::of(verb, &input), move |core| {
-        dispatch(core.runtime(), session, verb, input)
+        dispatch(core.run()?, session, verb, input)
     })
 }
 
 /// Run a drain operation. Compatibility precedes validation, including for
 /// in-process host callers that did not enter through the generic tool.
 fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     verb: DrainVerb,
     mut input: Value,
@@ -43,12 +45,12 @@ fn dispatch(
     let input = verb.spec().parse_input(input)?;
     match verb {
         DrainVerb::Probe => probe(runtime, session, &input),
-        DrainVerb::ReceiptLookup => receipt_lookup(runtime, session, &input),
+        DrainVerb::ReceiptLookup => receipt_lookup(runtime.stored(), session, &input),
         DrainVerb::Pull => pull(runtime, session, &input),
-        DrainVerb::ClaimBind => claim_bind(runtime, session, &input),
+        DrainVerb::ClaimBind => claim_bind(runtime.host(), session, &input),
         DrainVerb::ClaimSettle => claim_settle(runtime, session, &input),
-        DrainVerb::Claims => claims(runtime),
-        DrainVerb::ClaimEffort => claim_effort(runtime, session, &input),
+        DrainVerb::Claims => claims(runtime.stored(), &input),
+        DrainVerb::ClaimEffort => claim_effort(runtime.stored(), session, &input),
     }
 }
 
@@ -84,7 +86,7 @@ pub(crate) fn prepare_input(verb: DrainVerb, input: &mut Value) -> Result<(), Or
 }
 
 fn probe(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
@@ -103,7 +105,7 @@ fn probe(
 }
 
 fn receipt_lookup(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     session: &ToolSessionContext,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
@@ -125,7 +127,7 @@ fn receipt_lookup(
 /// `orbit.task.pull`. The request is the caller's durable admission request,
 /// parsed whole so the owner's replay comparison sees exactly what was sent.
 fn pull(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
@@ -146,7 +148,7 @@ fn pull(
 
 /// `orbit.drain.claim.bind`.
 fn claim_bind(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     session: &ToolSessionContext,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
@@ -161,7 +163,7 @@ fn claim_bind(
 
 /// `orbit.drain.claim.settle`.
 fn claim_settle(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
@@ -190,7 +192,7 @@ fn claim_settle(
 /// `orbit.drain.claim.effort`: a follower's late report of a settled leaf's
 /// effort [ORB-24115] and model [ORB-24150].
 fn claim_effort(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     session: &ToolSessionContext,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
@@ -238,9 +240,14 @@ fn parse_fields<T: serde::de::DeserializeOwned>(
         .map_err(|error| OrbitError::InvalidInput(error.to_string()))
 }
 
-fn claims(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
+/// `orbit.drain.claims`: every claim, or the ones `task_id` and `state` select.
+fn claims(runtime: &Stored, input: &OperationInput) -> Result<Value, OrbitError> {
+    let selection = ClaimSelection::parse(
+        input.optional_string("task_id")?.as_deref(),
+        input.optional_string("state")?.as_deref(),
+    )?;
     Ok(Value::Array(
-        crate::unit::distributed::inspect_distributed_claims(runtime)?,
+        crate::unit::distributed::inspect_distributed_claims(runtime, &selection)?,
     ))
 }
 

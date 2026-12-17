@@ -9,10 +9,10 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use std::ffi::OsStr;
 
-use crate::OrbitRuntime;
 use crate::redact_sensitive_env_text;
+use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Audit `command` (and `tool_name`) recorded for federated, tool-session, and
 /// web task mutations on the owning host.
@@ -51,25 +51,22 @@ pub struct TaskMutationAudit<'a> {
 
 /// Resolve the effective actor label recorded on a `task.mutation` row.
 pub fn resolve_task_mutation_audit_role(
-    rt: &OrbitRuntime,
+    rt: &Base,
     agent: Option<&str>,
     model: Option<&str>,
 ) -> String {
     let (canonical_agent, canonical_model) = rt
         .try_canonical_agent_model_identity(agent, model)
         .unwrap_or((None, None));
-    crate::app::task::effective_actor_label(
-        &rt.actor().label,
-        canonical_agent.as_deref(),
-        canonical_model.as_deref(),
-    )
-    .unwrap_or_else(|_| rt.actor().audit_role().to_string())
+    rt.actor()
+        .resolve_write_label(canonical_agent.as_deref(), canonical_model.as_deref())
+        .unwrap_or_else(|_| rt.actor().audit_role().to_string())
 }
 
 /// Persist one owner-side `task.mutation` audit row. An audit-store failure
 /// is logged rather than raised so a committed task write is never reported
 /// as failed.
-pub fn record_task_mutation_audit(rt: &OrbitRuntime, event: TaskMutationAudit<'_>) {
+pub fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
     let TaskMutationAudit {
         verb,
         target_id,
@@ -94,11 +91,10 @@ pub fn record_task_mutation_audit(rt: &OrbitRuntime, event: TaskMutationAudit<'_
     }
     let workspace_id = session_context
         .and_then(|context| context.workspace_id.clone())
-        .or_else(|| rt.workspace_id().ok());
+        .or_else(|| rt.base().workspace_id().ok());
     let origin_session_id = session_context
         .and_then(|context| context.origin_session_id.clone())
         .or_else(|| caller.map(ToOwned::to_owned));
-    let env = rt.execution_env_policy().process_env();
     let params = AuditEventInsertParams {
         execution_id: audit_execution_id("task-mutation"),
         command: TASK_MUTATION_AUDIT_COMMAND.to_string(),
@@ -110,15 +106,12 @@ pub fn record_task_mutation_audit(rt: &OrbitRuntime, event: TaskMutationAudit<'_
         status,
         exit_code: i32::from(status != AuditEventStatus::Success),
         duration_ms: duration_ms.max(0),
-        working_directory: rt.paths().repo_root.display().to_string(),
+        working_directory: rt.base().paths().repo_root.display().to_string(),
         arguments_json: serde_json::to_string(&payload).ok(),
         stdout_truncated: None,
         stderr_truncated: None,
         error_message: error_message.map(|message| redact_sensitive_env_text(&message)),
-        host: env
-            .hostname()
-            .and_then(OsStr::to_str)
-            .map(ToOwned::to_owned),
+        host: rt.base().environment().hostname.clone(),
         pid: std::process::id(),
         session_id: None,
         workspace_id,
@@ -138,20 +131,9 @@ pub fn record_task_mutation_audit(rt: &OrbitRuntime, event: TaskMutationAudit<'_
         mcp_call_id: session_context.and_then(|context| context.mcp_call_id.clone()),
         lease_id: None,
         task_id: target_id.map(ToOwned::to_owned),
-        job_run_id: env
-            .orbit_run_id()
-            .and_then(OsStr::to_str)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned),
-        activity_id: env
-            .orbit_activity_id()
-            .and_then(OsStr::to_str)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned),
-        step_index: env
-            .orbit_step_index()
-            .and_then(OsStr::to_str)
-            .and_then(|value| value.parse().ok()),
+        job_run_id: rt.base().environment().audit_run_id.clone(),
+        activity_id: rt.base().environment().audit_activity_id.clone(),
+        step_index: rt.base().environment().audit_step_index,
     };
     let invocation = || AuditInvocationFields {
         trace_id: session_context.and_then(|context| context.trace_id.as_deref()),
@@ -175,14 +157,19 @@ pub fn record_task_mutation_audit(rt: &OrbitRuntime, event: TaskMutationAudit<'_
     }
 }
 
-/// Run `operation` with `provenance` active on the current thread so every
-/// human-attributed task history event persisted inside `operation` stamps
-/// `surface` and `caller`.
+/// Scope attribution to this synchronous operation and any writes it makes.
+/// A nested surface may supply its own caller label while keeping the actor
+/// attested by the outer dispatch.
 pub fn with_task_write_provenance<T>(
-    provenance: TaskWriteProvenance,
+    mut provenance: TaskWriteProvenance,
     operation: impl FnOnce() -> T,
 ) -> T {
-    let previous = CURRENT_TASK_WRITE_PROVENANCE.with(|slot| slot.replace(Some(provenance)));
+    let previous = CURRENT_TASK_WRITE_PROVENANCE.with(|slot| {
+        if provenance.actor.is_none() {
+            provenance.actor = slot.borrow().as_ref().and_then(|outer| outer.actor.clone());
+        }
+        slot.replace(Some(provenance))
+    });
     let _guard = TaskWriteProvenanceGuard { previous };
     operation()
 }

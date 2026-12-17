@@ -9,7 +9,7 @@ feature: operator-attention
 tags: [operator-attention, spec]
 related_features: [operator-attention, standing-drain, distributed-drain]
 related_artifacts: [ORB-29623, ORB-29656, ORB-29657, ORB-29658, ORB-29662]
-last_updated: 2026-11-28
+created_date: 2026-11-27
 ---
 
 # Spec: Task hold

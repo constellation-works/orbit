@@ -1,17 +1,11 @@
 //! Test-only implementations of individual host capabilities.
 
 mod dispatch;
-
 mod environment;
-
 mod error;
-
 mod execution;
-
 mod lifecycle;
-
 mod recovery;
-
 mod review;
 
 // Macro expansions use these paths so a fixture's crate need not declare
@@ -19,8 +13,8 @@ mod review;
 pub use chrono;
 pub use error::{unsupported_dispatch_capability, unsupported_runtime_capability};
 pub use execution::{
-    baseline_activity_tools, overlay_crew_env, refuse_script_step, unavailable_deferral_probe,
-    validate_input_crew,
+    baseline_activity_tools, overlay_crew_env, refuse_script_act, refuse_script_line,
+    refuse_script_step, unavailable_deferral_probe, validate_input_crew,
 };
 pub use orbit_common;
 pub use orbit_common::OrbitError;
@@ -71,19 +65,8 @@ macro_rules! __orbit_test_host_impl {
 /// Implement one host capability for a fixture, supplying only the methods
 /// the fixture customizes. Every other method uses that capability's fixture
 /// answer. Each required capability has to be implemented separately.
-///
-/// The process-environment fixture captures the current process environment.
-/// A fixture that supplies a different snapshot implements
-/// `RuntimeHostProcessEnvironment` directly.
 #[macro_export]
 macro_rules! impl_test_host {
-    (impl $([$($generics:tt)*])? RuntimeHostProcessEnvironment for $host:ty {}) => {
-        impl $($($generics)*)? $crate::RuntimeHostProcessEnvironment for $host {
-            fn process_env(&self) -> $crate::test_support::host::orbit_common::Env {
-                $crate::test_support::host::orbit_common::Env::capture()
-            }
-        }
-    };
     (impl $([$($generics:tt)*])? Dispatch $($rest:tt)*) => {
         $crate::__orbit_test_host_dispatch! { impl $([$($generics)*])? Dispatch $($rest)* }
     };

@@ -22,14 +22,16 @@
 //! workspace lives on the remote, so it needs no [`orbit_core::Core`].
 
 use clap::Args;
-use orbit_common::OrbitError;
 use orbit_common::process::shell::quote_posix_arg;
+use orbit_common::{Env, OrbitError};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::browser_launch::{self, open_browser};
+use crate::press_binding;
 use crate::ssh_tunnel::{self, ProbeLimit, SshTunnel, TunnelOrigin, TunnelSpec};
 
 /// Conventional loopback port for the dashboard. Shared by `web serve`'s
@@ -68,6 +70,12 @@ const PROBE_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(5);
 /// boot is what [`READINESS_TIMEOUT`] is for).
 const ATTACH_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long the remote `orbit web open` may take, SSH connect included.
+const REMOTE_TICKET_DEADLINE: Duration = Duration::from_secs(30);
+
+/// A ticket URL is under 200 bytes; a login banner around it is not kept.
+const REMOTE_TICKET_OUTPUT_LIMIT: usize = 16 * 1024;
+
 /// Arguments for `orbit web connect`.
 #[derive(Args, Clone)]
 #[command(about = "Open a remote workspace's dashboard over an SSH tunnel")]
@@ -85,14 +93,17 @@ pub struct ConnectArgs {
     #[arg(long, default_value_t = DEFAULT_DASHBOARD_PORT)]
     pub remote_port: u16,
 
-    /// Workspace hint passed to `orbit web serve --workspace` when starting
-    /// a remote dashboard. An existing server keeps its hint. Accepts a
-    /// registered name, logical ID (`ws_*`), or remote checkout path.
+    /// Workspace hint for the remote dashboard's `orbit web serve --workspace`
+    ///
+    /// An existing server keeps its hint. Accepts a registered name, logical
+    /// ID (`ws_*`), or remote checkout path.
     #[arg(long, value_name = "SELECTOR")]
     pub workspace: Option<String>,
 
-    /// Deprecated, no-op: remote dashboards always serve every registered
-    /// workspace. Forwarded when spawning a dashboard for compatibility with
+    /// Deprecated; does nothing
+    ///
+    /// Remote dashboards always serve every registered workspace. The flag is
+    /// still forwarded when spawning a dashboard, for compatibility with
     /// older remote binaries.
     #[arg(long)]
     pub global: bool,
@@ -101,9 +112,10 @@ pub struct ConnectArgs {
     #[arg(long)]
     pub no_open: bool,
 
-    /// Spawn the remote dashboard without operator capability. Operations
-    /// controls stay read-only. The default is to pass `--operator` because
-    /// the SSH login is the operator act.
+    /// Spawn the remote dashboard without operator capability
+    ///
+    /// Operations controls stay read-only. The default passes `--operator`
+    /// because the SSH login is the operator act.
     #[arg(long)]
     pub no_operator: bool,
 }
@@ -137,7 +149,11 @@ pub(crate) struct ProbedHttp {
 /// local `.orbit/` state, so there is no data directory for it to override,
 /// and the flag previously used to name the *remote* workspace is now
 /// `--workspace`.
-pub fn connect(args: ConnectArgs, root_override: Option<&Path>) -> Result<(), OrbitError> {
+pub fn connect(
+    args: ConnectArgs,
+    root_override: Option<&Path>,
+    env: &Env,
+) -> Result<(), OrbitError> {
     reject_root_override(root_override)?;
     let local_port = select_local_port(args.port)?;
 
@@ -168,12 +184,47 @@ pub fn connect(args: ConnectArgs, root_override: Option<&Path>) -> Result<(), Or
         }
     }
 
-    if !args.no_open {
-        open_browser(&url);
+    // The remote's operator dashboard takes writes from an enrolled browser.
+    // An older remote, or one without a press key, sends no ticket.
+    let ticket_url = if args.no_operator {
+        None
+    } else {
+        match fetch_remote_ticket(&args.ssh_host, args.remote_port) {
+            Ok(ticket) => Some(browser_launch::ticket_url(&url, &ticket)),
+            Err(error) => {
+                tracing::debug!(%error, "no press ticket from the remote dashboard host");
+                None
+            }
+        }
+    };
+    match ticket_url {
+        Some(ticket_url) if args.no_open => {
+            #[expect(
+                clippy::print_stdout,
+                reason = "--no-open: this line is the only channel for the one-time enrolment URL"
+            )]
+            {
+                println!("Enrol a browser for writes, once, within five minutes: {ticket_url}");
+            }
+        }
+        Some(ticket_url) => open_enrolling(&ticket_url, &url, env),
+        None if args.no_open => {}
+        None => open_browser(&url),
     }
 
     wait_for_shutdown(&mut tunnel);
     Ok(())
+}
+
+/// Open `ticket_url` through a private launch file in this machine's press
+/// directory, or the plain `url` when that cannot be done.
+fn open_enrolling(ticket_url: &str, url: &str, env: &Env) {
+    let opened = press_binding::press_dir(env)
+        .and_then(|dir| browser_launch::open_ticket_url(&dir, ticket_url));
+    if let Err(error) = opened {
+        tracing::warn!(%error, "opening the dashboard without a press ticket");
+        open_browser(url);
+    }
 }
 
 /// `orbit web connect` overrides no local data directory, so `--root` can only
@@ -659,17 +710,37 @@ fn wait_for_shutdown(tunnel: &mut SshTunnel) {
     });
 }
 
-pub(crate) fn open_browser(url: &str) {
-    #[cfg(target_os = "macos")]
-    let cmd = "open";
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let cmd = "xdg-open";
-    #[cfg(windows)]
-    let cmd = "explorer";
-
-    let _ = std::process::Command::new(cmd)
-        .arg(url)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+/// Ask the dashboard host for a ticket over SSH: the fragment of the URL its
+/// `orbit web open --no-open` prints. The ticket crosses inside the SSH
+/// session. SSH runs in batch mode, so a host that prompts at every login
+/// sends no ticket.
+fn fetch_remote_ticket(ssh_host: &str, remote_port: u16) -> Result<String, OrbitError> {
+    let mut command = std::process::Command::new("ssh");
+    command
+        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--"])
+        .arg(ssh_host)
+        .arg(format!("orbit web open --no-open --port {remote_port}"));
+    let output = orbit_common::process::run_bounded_capped(
+        &mut command,
+        REMOTE_TICKET_DEADLINE,
+        REMOTE_TICKET_OUTPUT_LIMIT,
+    )?;
+    if !output.status.success() {
+        return Err(OrbitError::Execution(format!(
+            "`orbit web open` on {ssh_host} exited with {}",
+            output.status
+        )));
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .rev()
+        .find_map(|line| {
+            let (_, fragment) = line.trim().split_once('#')?;
+            press_binding::ticket_in_fragment(fragment).map(str::to_owned)
+        })
+        .ok_or_else(|| {
+            OrbitError::Execution(format!(
+                "`orbit web open` on {ssh_host} printed no ticket URL"
+            ))
+        })
 }

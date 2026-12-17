@@ -53,7 +53,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           SHA: ${{ github.sha }}
           BEFORE: ${{ github.event.before }}
-        # Markdown paths named by FILE_READERS in scripts/ci-test-affected.py
+        # Markdown paths named by FILE_READERS in scripts/ci/ci-test-affected.py
         # are not docs-only; the classifier derives that exclusion.
         run: scripts/ci-change-scope.sh
 
@@ -95,7 +95,7 @@ jobs:
       # helper, so keys stay identical (docs/runbooks/RB-05-compiler-cache.md).
       - name: Derive Rust dependency cache identity
         id: rust-dependency-key
-        run: python3 scripts/ci-rust-dependency-cache-key.py --manifest Cargo.toml
+        run: python3 scripts/ci/ci-rust-dependency-cache-key.py --manifest Cargo.toml
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         id: lookup
@@ -151,9 +151,9 @@ jobs:
         if: ${{ steps.lookup.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
-          scripts/with-test-build-lint.sh --check cargo check --locked --workspace --lib --bins --message-format=json
-          RUSTDOCFLAGS="-D warnings" scripts/with-test-build-lint.sh --check cargo doc --locked --no-deps --workspace --message-format=json
-          CC_aarch64_apple_darwin="${GITHUB_WORKSPACE:-.}/scripts/ci-apple-target-cc.sh" \
+          scripts/ci/with-test-build-lint.sh --check cargo check --locked --workspace --lib --bins --message-format=json
+          RUSTDOCFLAGS="-D warnings" scripts/ci/with-test-build-lint.sh --check cargo doc --locked --no-deps --workspace --message-format=json
+          CC_aarch64_apple_darwin="${GITHUB_WORKSPACE:-.}/scripts/ci/ci-apple-target-cc.sh" \
             env -u RUSTC_WORKSPACE_WRAPPER -u CLIPPY_ARGS \
             cargo check --locked --workspace --lib --bins --tests --target aarch64-apple-darwin
 
@@ -177,7 +177,7 @@ jobs:
       # helper, so keys stay identical (docs/runbooks/RB-05-compiler-cache.md).
       - name: Derive Rust dependency cache identity
         id: rust-dependency-key
-        run: python3 scripts/ci-rust-dependency-cache-key.py --manifest Cargo.toml
+        run: python3 scripts/ci/ci-rust-dependency-cache-key.py --manifest Cargo.toml
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         id: lookup
@@ -199,4 +199,4 @@ jobs:
 
       - name: Compile Test build dependencies
         if: ${{ steps.lookup.outputs.cache-hit != 'true' }}
-        run: scripts/with-test-build-lint.sh --check cargo test --no-run --locked --workspace --lib --bins --tests --examples --message-format=json
+        run: scripts/ci/with-test-build-lint.sh --check cargo test --no-run --locked --workspace --lib --bins --tests --examples --message-format=json

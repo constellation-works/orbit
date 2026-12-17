@@ -17,7 +17,7 @@ use orbit_store::contract::{
 use orbit_types::workflow::{ChildDispatch, JobRun, JobRunState, PipelineState, RunIdRole};
 use serde_json::Value;
 
-use super::{JobRuns, validate_job_id};
+use super::JobRuns;
 
 /// One pending run's fields; everything else starts empty.
 struct NewRun {
@@ -31,30 +31,6 @@ struct NewRun {
 }
 
 impl JobRuns {
-    fn pending_run(&self, new: NewRun) -> JobRun {
-        JobRun {
-            build: Some(current_orbit_build()),
-            executed_on: self.executed_on.clone(),
-            run_id: new.run_id,
-            job_id: new.job_id,
-            attempt: new.attempt,
-            state: JobRunState::Pending,
-            scheduled_at: new.scheduled_at,
-            started_at: None,
-            finished_at: None,
-            duration_ms: None,
-            created_at: new.created_at,
-            pid: None,
-            pid_start_time: None,
-            input: new.input,
-            retry_source_run_id: new.retry_source_run_id,
-            knowledge_metrics: None,
-            resolved_crew: None,
-            crew_model: None,
-            steps: Vec::new(),
-        }
-    }
-
     pub fn insert_job_run(
         &self,
         job_id: &str,
@@ -63,7 +39,7 @@ impl JobRuns {
         input: Option<Value>,
         retry_source_run_id: Option<String>,
     ) -> Result<JobRun, OrbitError> {
-        validate_job_id(job_id)?;
+        orbit_common::fs::path::validate_single_path_component(job_id, "job")?;
         let created_at = Utc::now();
         self.store.write(|tx| {
             let runs = tx.job_run();
@@ -76,7 +52,14 @@ impl JobRuns {
                 input,
                 retry_source_run_id,
             });
-            runs.put(&self.workspace_id, &run, None)?;
+            runs.put(
+                &self.workspace_id,
+                &run,
+                self.initial_submission_state(&run).as_ref(),
+            )?;
+            if let Some(binding) = self.submission_binding_json()? {
+                runs.put_binding(&self.workspace_id, &run.run_id, &binding)?;
+            }
             Ok(run)
         })
     }
@@ -97,7 +80,7 @@ impl JobRuns {
         input: Option<Value>,
         retry_source_run_id: &str,
     ) -> Result<JobRun, OrbitError> {
-        validate_job_id(job_id)?;
+        orbit_common::fs::path::validate_single_path_component(job_id, "job")?;
         let created_at = Utc::now();
         self.store.write(|tx| {
             let runs = tx.job_run();
@@ -118,7 +101,14 @@ impl JobRuns {
                 input,
                 retry_source_run_id: Some(retry_source_run_id.to_string()),
             });
-            runs.put(&self.workspace_id, &run, None)?;
+            runs.put(
+                &self.workspace_id,
+                &run,
+                self.initial_submission_state(&run).as_ref(),
+            )?;
+            if let Some(binding) = self.submission_binding_json()? {
+                runs.put_binding(&self.workspace_id, &run.run_id, &binding)?;
+            }
             Ok(run)
         })
     }
@@ -136,7 +126,7 @@ impl JobRuns {
         &self,
         params: &KeyedJobRunParams,
     ) -> Result<KeyedJobRunAdmission, OrbitError> {
-        validate_job_id(&params.job_id)?;
+        orbit_common::fs::path::validate_single_path_component(&params.job_id, "job")?;
         let key = params
             .input
             .get(&params.retry_key_field)
@@ -181,7 +171,14 @@ impl JobRuns {
                 input: Some(params.input.clone()),
                 retry_source_run_id: None,
             });
-            runs.put(&self.workspace_id, &run, None)?;
+            runs.put(
+                &self.workspace_id,
+                &run,
+                self.initial_submission_state(&run).as_ref(),
+            )?;
+            if let Some(binding) = self.submission_binding_json()? {
+                runs.put_binding(&self.workspace_id, &run.run_id, &binding)?;
+            }
             Ok(KeyedJobRunAdmission::Admitted(Box::new(run)))
         })
     }
@@ -197,7 +194,7 @@ impl JobRuns {
         input: Value,
         key: &str,
     ) -> Result<KeyedJobRunAdmission, OrbitError> {
-        validate_job_id(job_id)?;
+        orbit_common::fs::path::validate_single_path_component(job_id, "job")?;
         self.store.write(|tx| {
             let runs = tx.job_run();
             if let Some(id) = runs.get_automation_key(&self.workspace_id, key)? {
@@ -222,8 +219,13 @@ impl JobRuns {
                 input: Some(input.clone()),
                 retry_source_run_id: None,
             });
-            let state = PipelineState::new(id.clone(), job_id.into(), input);
+            let state = self
+                .initial_submission_state(&run)
+                .unwrap_or_else(|| PipelineState::new(id.clone(), job_id.into(), input));
             runs.put(&self.workspace_id, &run, Some(&state))?;
+            if let Some(binding) = self.submission_binding_json()? {
+                runs.put_binding(&self.workspace_id, &run.run_id, &binding)?;
+            }
             runs.put_automation_key(&self.workspace_id, key, &id)?;
             Ok(KeyedJobRunAdmission::Admitted(Box::new(run)))
         })
@@ -242,7 +244,7 @@ impl JobRuns {
         &self,
         params: &ChildJobRunAdmissionParams,
     ) -> Result<ChildJobRunAdmissionOutcome, OrbitError> {
-        validate_job_id(&params.job_id)?;
+        orbit_common::fs::path::validate_single_path_component(&params.job_id, "job")?;
         self.store.write(|tx| {
             let runs = tx.job_run();
             let (parent_run_state, raw_parent_state) = runs
@@ -298,6 +300,9 @@ impl JobRuns {
             );
 
             runs.put(&self.workspace_id, &run, Some(&child_state))?;
+            if let Some(binding) = self.submission_binding_json()? {
+                runs.put_binding(&self.workspace_id, &run.run_id, &binding)?;
+            }
             let parent_state_json = serde_json::to_string(&parent_state)
                 .map_err(|error| OrbitError::Store(format!("serialize pipeline state: {error}")))?;
             runs.put_pipeline_state_json(
@@ -307,5 +312,49 @@ impl JobRuns {
             )?;
             Ok(ChildJobRunAdmissionOutcome::Admitted(Box::new(run)))
         })
+    }
+
+    fn initial_submission_state(&self, run: &JobRun) -> Option<PipelineState> {
+        let mut state = PipelineState::new(
+            run.run_id.clone(),
+            run.job_id.clone(),
+            run.input.clone().unwrap_or_else(|| serde_json::json!({})),
+        );
+        state.trigger = Some(self.submission_trigger.clone()?);
+        Some(state)
+    }
+
+    /// This handle's submission binding as the JSON its run's binding row
+    /// stores, written in the run's insert transaction.
+    fn submission_binding_json(&self) -> Result<Option<String>, OrbitError> {
+        self.submission_binding
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|error| OrbitError::Store(format!("serialize run binding: {error}")))
+    }
+
+    fn pending_run(&self, new: NewRun) -> JobRun {
+        JobRun {
+            build: Some(current_orbit_build()),
+            executed_on: self.executed_on.clone(),
+            run_id: new.run_id,
+            job_id: new.job_id,
+            attempt: new.attempt,
+            state: JobRunState::Pending,
+            scheduled_at: new.scheduled_at,
+            started_at: None,
+            finished_at: None,
+            duration_ms: None,
+            created_at: new.created_at,
+            pid: None,
+            pid_start_time: None,
+            input: new.input,
+            retry_source_run_id: new.retry_source_run_id,
+            knowledge_metrics: None,
+            resolved_crew: None,
+            crew_model: None,
+            steps: Vec::new(),
+        }
     }
 }

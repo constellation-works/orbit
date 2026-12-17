@@ -1,3 +1,9 @@
+---
+type: context
+summary: "Validation record for the desktop control-center MCP App and its resource contract."
+created_date: 2026-10-02
+---
+
 # Orbit desktop control-center validation
 
 The candidate provides Tasks, Runs, Review, Auto-drain and Automation views in the existing Orbit plugin.
@@ -270,7 +276,7 @@ directory or checkout, run `df --output=pcent <parent-directory>` and stop at
 ./scripts/build-budget.py -- cargo test -p orbit-mcp --test boundary mcp_wire_roundtrip::
 ./scripts/build-budget.py -- cargo test -p orbit-cli --test mcp mcp_roundtrip::desktop::
 node --test crates/orbit-mcp/src/adapter/tests/task-panel.mjs
-python3 scripts/probe-mcp-apps.py --binary target/debug/orbit
+python3 scripts/mcp/probe-mcp-apps.py --binary target/debug/orbit
 ORBIT_PANEL_RESOURCE=.orbit/tmp/mcp-apps-probe/task-panel.html node --test crates/orbit-mcp/src/adapter/tests/task-panel.mjs
 ```
 

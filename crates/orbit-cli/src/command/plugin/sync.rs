@@ -11,8 +11,9 @@ pub struct PluginSyncArgs {
     /// Report what would be installed without installing it
     #[arg(long)]
     pub dry_run: bool,
-    /// Complete permission grant set consenting to enable pinned plugins whose
-    /// manifests request grants (repeatable, comma-separated)
+    /// Complete permission grant set to enable pinned plugins whose manifests request grants
+    ///
+    /// Repeatable and comma-separated.
     #[arg(long = "grant", value_delimiter = ',', conflicts_with = "dry_run")]
     pub grants: Vec<String>,
 }

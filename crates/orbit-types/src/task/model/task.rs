@@ -144,16 +144,6 @@ pub struct Task {
     pub hold: Option<crate::task::TaskHold>,
 }
 
-impl Display for Task {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}\t{}\t{}\t{}",
-            self.id, self.status, self.priority, self.title
-        )
-    }
-}
-
 impl Task {
     /// Digest of what a candidate implementation answers to: the description
     /// and acceptance criteria. A preserved or held candidate is resumed only
@@ -171,6 +161,7 @@ impl Task {
     /// Whether a recorded [`Self::spec_digest`] still describes this task.
     /// Digests recorded before [ORB-14450] also covered the selectors; they
     /// match while the selectors are unchanged too.
+    // compat-until: 2026-11-06 (bba811f74, ORB-14450)
     pub fn spec_digest_matches(&self, recorded: &str) -> bool {
         if recorded == self.spec_digest() {
             return true;
@@ -282,6 +273,16 @@ impl Task {
             .filter(|relation| relation.relation_type == relation_type)
             .map(|relation| relation.target.clone())
             .collect()
+    }
+}
+
+impl Display for Task {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}\t{}\t{}\t{}",
+            self.id, self.status, self.priority, self.title
+        )
     }
 }
 

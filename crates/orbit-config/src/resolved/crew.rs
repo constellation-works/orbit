@@ -16,6 +16,7 @@ use super::config::ResolvedConfig;
 use crate::crew_defaults::builtin_default_crews;
 use crate::crew_pools::reject_unpoolable_crew_name_in_config;
 use crate::raw::RawCrewEntry;
+use crate::registry::COUNCIL_REFUSAL_PREFIX;
 
 /// The crew name the retired system lane used [ORB-15663].
 ///
@@ -144,6 +145,28 @@ pub fn disabled_crew_message(crew: &str) -> String {
     )
 }
 
+/// Whether `message` is a disabled-crew refusal, including the dispatch
+/// prefix (`task.crew selects `, `workflow.default_crew selects `) that
+/// [`disabled_crew_message`] does not itself include.
+///
+/// Callers use this to tell a crew switched off with `enabled = false`
+/// from a provider usage limit. The match is the subject both messages
+/// share, not the remediation that follows it.
+pub fn is_disabled_crew_message(message: &str) -> bool {
+    message.contains("which is disabled ([crews.") && message.contains("] enabled = false)")
+}
+
+/// Whether `message` is a retired built-in crew refusal from
+/// [`orbit_types::identity::IdentityError::RetiredBuiltinCrew`].
+///
+/// Drain admission and provider-limit wait checks use this alongside
+/// [`is_disabled_crew_message`] so a backlog task still pinned to a removed
+/// built-in crew skips with the migration message instead of crashing the
+/// drain or degrading attention as a provider-limit wait.
+pub fn is_retired_builtin_crew_message(message: &str) -> bool {
+    message.contains("built-in crew '") && message.contains("' was removed;")
+}
+
 fn disabled_crew_subject(crew: &str) -> String {
     format!("crew `{crew}`, which is disabled ([crews.{crew}] enabled = false)")
 }
@@ -177,16 +200,34 @@ pub(crate) fn crews_from_raw(
     config_path: &Path,
     crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
 ) -> Result<(BTreeMap<String, Crew>, Vec<IgnoredCrewProperty>), OrbitError> {
+    crews_from_raw_filtered(raw, config_path, crew_field_path, None)
+}
+
+/// Like [`crews_from_raw`], but when `selected` is `Some`, only constructs and
+/// validates agent crews whose trimmed table name is in `selected`, while still
+/// counting all agent vs. human crew tables so human-only `[crews]` tables keep
+/// the built-in defaults.
+pub(crate) fn crews_from_raw_filtered(
+    raw: Option<&BTreeMap<String, RawCrewEntry>>,
+    config_path: &Path,
+    crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
+    selected: Option<&BTreeSet<&str>>,
+) -> Result<(BTreeMap<String, Crew>, Vec<IgnoredCrewProperty>), OrbitError> {
     let Some(raw_crews) = raw else {
         return Ok((builtin_default_crews(), Vec::new()));
     };
     let mut crews = BTreeMap::new();
     let mut ignored = Vec::new();
     let mut human_tables = 0;
+    let mut agent_tables = 0;
     for (name, entry) in raw_crews {
         let trimmed = admitted_crew_table_name(name, config_path)?;
         if crew_table_is_human(trimmed, entry)? {
             human_tables += 1;
+            continue;
+        }
+        agent_tables += 1;
+        if selected.is_some_and(|names| !names.contains(trimmed)) {
             continue;
         }
         let crew = Crew {
@@ -207,7 +248,7 @@ pub(crate) fn crews_from_raw(
     // Human crews are not agent crews. A `[crews]` table that declares only
     // human crews keeps the built-in agent crews, as an absent table does, so
     // `orbit init` seeding the operator's crew never empties the registry.
-    if crews.is_empty() && human_tables > 0 {
+    if agent_tables == 0 && human_tables > 0 {
         return Ok((builtin_default_crews(), ignored));
     }
     Ok((crews, ignored))
@@ -278,12 +319,18 @@ pub(crate) fn reject_human_crew_name_collisions(
     }
 }
 
-/// Rewrite an admission refusal that failed because a pool, default or review
-/// crew named a human crew, which the agent registry does not hold, into the
-/// human-crew refusal. Any other error passes through unchanged.
+/// Rewrite an admission refusal that failed because a pool, default, review or
+/// council crew named a human crew, which the agent registry does not hold,
+/// into the human-crew refusal. Any other error passes through unchanged.
+///
+/// `acts_human_crews` is the global file's human crews, which the council
+/// alone resolves against (a layered load), so a council refusal is explained
+/// by them and keeps its trailing global-scope note. Every other refusal is
+/// explained by `human_crews`, the effective workspace context.
 pub(crate) fn explain_human_crew_reference(
     error: OrbitError,
     human_crews: &BTreeMap<String, HumanCrew>,
+    acts_human_crews: Option<&BTreeMap<String, HumanCrew>>,
 ) -> OrbitError {
     let message = match &error {
         OrbitError::InvalidInput(message) | OrbitError::InvalidInputDiagnostic { message, .. } => {
@@ -291,16 +338,32 @@ pub(crate) fn explain_human_crew_reference(
         }
         _ => return error,
     };
+    let human_crews = match acts_human_crews {
+        Some(global) if message.starts_with(COUNCIL_REFUSAL_PREFIX) => global,
+        _ => human_crews,
+    };
     for name in human_crews.keys() {
         let undefined = format!("crew '{name}' is not defined in [crews.*]");
-        if let Some((subject, _)) = message.split_once(&undefined) {
+        let retired =
+            orbit_types::identity::retired_builtin_crew_replacement(name).map(|replacement| {
+                orbit_types::identity::retired_builtin_crew_message(name, replacement)
+            });
+        let matched = message.split_once(&undefined).or_else(|| {
+            retired
+                .as_deref()
+                .and_then(|pattern| message.split_once(pattern))
+        });
+        if let Some((subject, scope)) = matched {
             let subject = subject.trim_end_matches([':', ' ']);
             let subject = if subject.is_empty() {
                 "configuration"
             } else {
                 subject
             };
-            return OrbitError::InvalidInput(human_crew_refusal(subject, name));
+            return OrbitError::InvalidInput(format!(
+                "{}{scope}",
+                human_crew_refusal(subject, name)
+            ));
         }
     }
     error

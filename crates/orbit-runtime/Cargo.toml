@@ -20,6 +20,7 @@ doctest = false
 test-support = ["orbit-tools/test-support"]
 
 [dependencies]
+once_cell.workspace = true
 blake3.workspace = true
 chrono.workspace = true
 fs2.workspace = true
@@ -44,7 +45,5 @@ tracing.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
-# Unit tests reach the `test-support` hooks through this self dependency.
-orbit-runtime = { path = ".", features = ["test-support"] }
 orbit-engine = { path = "../orbit-engine", features = ["test-support"] }
 orbit-store = { path = "../orbit-store", features = ["test-support"] }

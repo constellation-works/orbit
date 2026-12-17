@@ -6,6 +6,16 @@ use super::identity::PublicationIdentity;
 use super::observation::authenticated_checkpoint;
 use super::resumed_recovery::authenticated_repair_parent;
 use super::*;
+use crate::runtime::Host;
+use crate::runtime::Run;
+
+/// Read context for [`observe_handoff_publication_with`].
+#[derive(Clone, Copy)]
+pub(super) struct HandoffReads<'a> {
+    pub(super) history: Option<&'a [TaskHistoryEntry]>,
+    pub(super) observational: bool,
+    pub(super) allow_adoption_conflict: bool,
+}
 
 /// Whether `job`'s failure activity routes to the deterministic
 /// `pr_failure_handoff` action and `receipt` names that same activity.
@@ -24,24 +34,39 @@ pub(super) fn routes_failure_handoff(job: &JobV2, receipt: &FailureActivityCheck
 }
 
 pub(super) fn observe_handoff_publication(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     state: PipelineState,
     definition: JobV2,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
-    observe_handoff_publication_with(rt, source, task, state, definition, None, false)
+    observe_handoff_publication_with(
+        rt,
+        source,
+        task,
+        state,
+        definition,
+        HandoffReads {
+            history: None,
+            observational: false,
+            allow_adoption_conflict: false,
+        },
+    )
 }
 
 pub(super) fn observe_handoff_publication_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     state: PipelineState,
     definition: JobV2,
-    history: Option<&[TaskHistoryEntry]>,
-    observational: bool,
+    reads: HandoffReads<'_>,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
+    let HandoffReads {
+        history,
+        observational,
+        allow_adoption_conflict,
+    } = reads;
     let checkpoint = state
         .failure_activity_checkpoint
         .as_ref()
@@ -62,11 +87,61 @@ pub(super) fn observe_handoff_publication_with(
                  once every required check has passed on its recorded head",
         ));
     }
+    if allow_adoption_conflict
+        && super::adoption_conflict::is_blocked_adoption_conflict_handoff(&state)
+    {
+        let prior = authenticate_adoption_conflict_prior(
+            rt.host(),
+            &source,
+            &task,
+            &state,
+            &definition,
+            reads,
+        )?;
+        let mut result = bind_source_publication_with(
+            rt,
+            source,
+            task,
+            state,
+            definition,
+            PublicationIdentity {
+                branch: &prior.branch,
+                head: &prior.head_sha,
+                base_sha: &prior.base_sha,
+                base_branch: &prior.base_branch,
+                number: &prior.pull_request,
+                allow_missing_branch: true,
+                allow_base_only_merge: false,
+                certified_tip: None,
+                completion_repair_tip: None,
+                preserved_review_tip: None,
+            },
+            observational,
+        )?;
+        if prior.pull_request_url != result.2.pull_request_url
+            || prior.remote_url != result.2.remote_url
+            || prior.repository != result.2.repository
+        {
+            return Err(refuse("failure-handoff PR repository identity disagrees"));
+        }
+        if let Some(candidate_head) = prior.candidate_head_sha.as_deref()
+            && result.2.candidate_head_sha.is_none()
+        {
+            if !observation::is_exact_sha(candidate_head)
+                || !observation::resolves_to_commit(&rt.base().paths().repo_root, candidate_head)?
+            {
+                return Err(refuse("adopted candidate object unavailable or inexact"));
+            }
+            result.2.candidate_head_sha = Some(candidate_head.to_string());
+            result.2.candidate_ref = prior.candidate_ref;
+        }
+        return Ok(result);
+    }
     let worktree = authenticated_checkpoint(&definition, &state, "worktree", "worktree_setup")?;
     // A generic resume's hook names the run whose worktree it reused; the
     // owner's immutable checkpoints then stand in for the preceding host
     // chain, and the resumed run contributes only its exact repair.
-    let resumed = resumed_recovery(rt, &source, &task.id)?;
+    let resumed = resumed_recovery(rt.host(), &source, &task.id)?;
     let (owner, owner_state, owner_definition) = match &resumed {
         Some(resumed) => (
             &resumed.owner,
@@ -149,7 +224,7 @@ pub(super) fn observe_handoff_publication_with(
         .is_some_and(|i| i.get(SOURCE_REPAIR_KEY).is_some())
     {
         Some(source_repair_adopted_binding_with(
-            rt,
+            rt.host(),
             owner,
             &task,
             worktree,
@@ -162,7 +237,13 @@ pub(super) fn observe_handoff_publication_with(
             history,
         )?)
     } else {
-        read_owner_publication_binding_with(rt, &owner.run_id, false, observational, history)?
+        read_owner_publication_binding_with(
+            rt.host(),
+            &owner.run_id,
+            false,
+            observational,
+            history,
+        )?
     };
     if branch
         != prior
@@ -191,7 +272,7 @@ pub(super) fn observe_handoff_publication_with(
     // A hook may commit dirty repairs after validation failed. Its immediate
     // parent must be the immutable setup base or a successful host candidate;
     // an arbitrary descendant supplied as a receipt is insufficient.
-    let repo = &rt.paths().repo_root;
+    let repo = &rt.base().paths().repo_root;
     let preservation = output
         .get("preservation_commit_created")
         .and_then(Value::as_bool)
@@ -323,7 +404,7 @@ pub(super) fn observe_handoff_publication_with(
             let implementation = if state.pipeline.get("validate").is_some_and(|v| !v.is_null()) {
                 let tested = field(checkpoint("validate", "candidate_validate")?, "tested_head")?;
                 super::publication::ValidationEvidence {
-                    runtime: rt,
+                    runtime: rt.stored(),
                     run_id: &owner.run_id,
                     task_id: &task.id,
                     base: base_sha,
@@ -347,7 +428,13 @@ pub(super) fn observe_handoff_publication_with(
                 &checkpoint,
                 false,
                 implementation,
-                (branch, base_sha),
+                super::publication::ReviewBinding::new(
+                    branch,
+                    base_sha,
+                    &crate::app::run::host_validation_gates(rt)
+                        .gates
+                        .required_validation_commands,
+                ),
                 repo,
             )?;
             allowed.push(reviewed.into());
@@ -408,6 +495,7 @@ pub(super) fn observe_handoff_publication_with(
             allow_missing_branch: true,
             allow_base_only_merge: false,
             certified_tip: None,
+            completion_repair_tip: None,
             preserved_review_tip: None,
         },
         observational,
@@ -421,4 +509,71 @@ pub(super) fn observe_handoff_publication_with(
     }
     result.2.checkpoint_owner = checkpoint_owner;
     Ok(result)
+}
+
+fn authenticate_adoption_conflict_prior(
+    rt: &Host,
+    source: &JobRun,
+    task: &Task,
+    state: &PipelineState,
+    definition: &JobV2,
+    reads: HandoffReads<'_>,
+) -> Result<SourceRepairBinding, OrbitError> {
+    if resumed_recovery(rt, source, &task.id)?.is_some() {
+        return Err(refuse(
+            "blocked_adoption_conflict handoff cannot reuse another run's worktree",
+        ));
+    }
+    let verified = super::adoption_conflict::authenticate_blocked_adoption_conflict(
+        rt.stored(),
+        source,
+        task,
+        state,
+        definition,
+        true,
+    )?;
+    let worktree = authenticated_checkpoint(definition, state, "worktree", "worktree_setup")?;
+    let prior = if source
+        .input
+        .as_ref()
+        .is_some_and(|i| i.get(SOURCE_REPAIR_KEY).is_some())
+    {
+        source_repair_adopted_binding_with(
+            rt,
+            source,
+            task,
+            worktree,
+            authenticated_checkpoint(definition, state, "resume_candidate", "candidate_resume")?,
+            reads.history,
+        )?
+    } else {
+        read_owner_publication_binding_with(
+            rt,
+            &source.run_id,
+            false,
+            reads.observational,
+            reads.history,
+        )?
+        .ok_or_else(|| {
+            refuse(
+                "blocked_adoption_conflict handoff lacks an authenticated prior publication binding",
+            )
+        })?
+    };
+    let base_branch = source
+        .input
+        .as_ref()
+        .and_then(|i| i.get("base_branch"))
+        .and_then(Value::as_str)
+        .unwrap_or("main");
+    if verified.branch != prior.branch
+        || verified.pull_request != prior.pull_request
+        || verified.reused_head_sha != prior.head_sha
+        || prior.base_branch != base_branch
+    {
+        return Err(refuse(
+            "blocked_adoption_conflict handoff disagrees with the adopted publication identity",
+        ));
+    }
+    Ok(prior)
 }

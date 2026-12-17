@@ -24,20 +24,25 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::TaskRecordUpdateParams;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::FINDING_VERIFICATION_JOB;
+use crate::app::task::InspectionPool;
 use crate::app::task::{TaskCrewPoolPort, TaskRecords};
-use crate::application::contracts::FINDING_VERIFICATION_JOB;
-use crate::application::contracts::InspectionPool;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// The actor every verdict write is attributed to.
 pub(crate) const FINDING_VERIFICATION_ACTOR: &str = "finding-verification";
+
 /// The trusted history event carrying a verdict record.
 const FINDING_VERIFIED_EVENT: &str = "finding_verified";
+
 /// The status event of a rejection by verification.
 const FINDING_REJECTED_EVENT: &str = "finding_rejected";
+
 /// First line of the verdict comment; the verdict follows in lowercase.
 const COMMENT_HEADER: &str = "finding-verification:";
+
 /// Version of [`FindingVerification`] persisted in history.
 pub const FINDING_VERIFICATION_SCHEMA_VERSION: u32 = 1;
 
@@ -320,7 +325,7 @@ pub(crate) struct VerifierAssignment {
 /// draws the same crew. `Ok(None)` when no tier from `tier` upward has an
 /// inspection-capable member with a ticket.
 pub(crate) fn draw_finding_verifier(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     tier: TaskComplexity,
     avoid: &[&str],
@@ -359,7 +364,7 @@ pub(crate) fn draw_finding_verifier(
 /// The latest verdict recorded for `task_id`.
 #[cfg(feature = "test-support")]
 pub fn finding_verification(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
 ) -> Result<Option<FindingVerification>, OrbitError> {
     Ok(latest_verification(&task::get_task_history(rt, task_id)?))
@@ -374,7 +379,7 @@ pub fn finding_verification(
 /// recorded for the same material returns `Recorded(rejected)` without a
 /// second write.
 pub(crate) fn reject_invalid_finding(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     finding: &InvalidFinding<'_>,
 ) -> Result<VerdictWrite, OrbitError> {
@@ -461,7 +466,7 @@ pub(crate) fn reject_invalid_finding(
 /// its material, or was verified by another run since is left untouched.
 /// Legacy prepared records without a fingerprint are stale.
 pub(crate) fn record_finding_verification(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     record: &FindingVerification,
     prepared_status: TaskStatus,
@@ -531,6 +536,7 @@ pub(crate) fn record_finding_verification(
                         .with_note(Some(note.clone())),
                 ],
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: now,
                     by: FINDING_VERIFICATION_ACTOR.to_string(),
                     message: comment.clone(),

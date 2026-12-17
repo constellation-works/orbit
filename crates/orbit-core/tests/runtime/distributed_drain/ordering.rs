@@ -30,10 +30,10 @@ fn pull(pair: &Pair, request_id: &str, os: HostOs) -> Value {
 
 /// A running local drain on the owner, whose admission pass declares the
 /// owner's census row.
-fn owner_drain(owner: &OrbitRuntime) -> String {
+fn owner_drain(owner: &Run) -> String {
     let jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(
@@ -45,7 +45,7 @@ fn owner_drain(owner: &OrbitRuntime) -> String {
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        owner,
+        owner.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -55,7 +55,7 @@ fn owner_drain(owner: &OrbitRuntime) -> String {
     run.run_id
 }
 
-fn local_order(owner: &OrbitRuntime) -> Value {
+fn local_order(owner: &Run) -> Value {
     orbit_core::test_support::EngineHost::new(owner)
         .run_deterministic(
             "list_backlog_tasks",
@@ -75,7 +75,7 @@ fn local_order(owner: &OrbitRuntime) -> Value {
 fn census_orders_the_mac_dk_server_and_owner_mix() {
     let root = Arc::new(TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap());
     let (owner, repo) = open_runtime(root.path(), OWNER);
-    let owner = owner.with_host_os(Some(HostOs::Linux));
+    let owner = orbit_core::runtime::with_host_os(owner, Some(HostOs::Linux));
     // Keep the census independent of provider CLIs installed on the test
     // host: the owner can run the shared Sol crew, but its crew preflight
     // excludes Opus; followers below get launchable provider stand-ins.
@@ -90,12 +90,12 @@ fn census_orders_the_mac_dk_server_and_owner_mix() {
         (&linux, "low", json!(["os:linux"])),
         (&mac, "medium", json!(["os:macos"])),
     ] {
-        owner
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": task, "priority": priority, "tags": tags, "model": "codex"}),
-            )
-            .unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            &owner,
+            "orbit.task.update",
+            json!({"id": task, "priority": priority, "tags": tags, "model": "codex"}),
+        )
+        .unwrap();
     }
     // A pass with no free slot declares the owner's row and admits nothing,
     // so no owner-wave footprint holds the tasks back from the followers.
@@ -150,19 +150,19 @@ fn pull_matches_local_dispatch_for_an_expiring_frozen_batch() {
     let pair = Pair::new(3);
     let (older, expiring, distant) = (&pair.tasks[0], &pair.tasks[1], &pair.tasks[2]);
     let owner = &pair.wire.owner;
-    owner
-        .run_tool(
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({"id": older, "type": "bug", "model": "codex"}),
+    )
+    .unwrap();
+    for task in [expiring, distant] {
+        orbit_core::adapter::tool_execution::run_tool(
+            owner,
             "orbit.task.update",
-            json!({"id": older, "type": "bug", "model": "codex"}),
+            json!({"id": task, "tags": ["no-diff-expected"], "model": "codex"}),
         )
         .unwrap();
-    for task in [expiring, distant] {
-        owner
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": task, "tags": ["no-diff-expected"], "model": "codex"}),
-            )
-            .unwrap();
     }
     crate::dispatch_admission::admitted_frozen_batch(
         owner,

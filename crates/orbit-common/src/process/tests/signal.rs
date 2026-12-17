@@ -1,6 +1,6 @@
 //! Kernel-level identity-bound delivery under deterministic numeric PID reuse.
 
-use super::super::signal::BoundProcess;
+use crate::process::signal::BoundProcess;
 
 /// Substitute a real bystander's number after binding the original, simulating
 /// the otherwise unforceable PID-reuse window without exhausting host PIDs.
@@ -18,7 +18,7 @@ fn retained_signal_identity_never_targets_a_reused_numeric_pid() {
         assert!(!bound.is_alive().unwrap());
         assert!(!bound.signal(signal).unwrap());
         assert!(
-            super::super::identity::process_is_alive(replacement.pid()),
+            crate::process::identity::process_is_alive(replacement.pid()),
             "a retained identity must never signal the replacement numeric PID"
         );
     }

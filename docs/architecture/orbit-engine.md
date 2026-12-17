@@ -1,8 +1,9 @@
 ---
 type: context
 summary: "Architecture map for orbit-engine: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-12-05
+last_validated: 2026-12-13
 tags: [architecture, orbit-engine]
+created_date: 2026-11-08
 ---
 
 # orbit-engine
@@ -20,7 +21,7 @@ Executes activities/jobs: template rendering, retries, subprocess + tool-aware a
 - Depends on (internal, production): `orbit-agent`, `orbit-common`, `orbit-exec`, `orbit-store`, `orbit-tools`, `orbit-types`.
 - Depended on by: `orbit-core`, `orbit-runtime`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 
@@ -42,7 +43,23 @@ Activity-job helpers declare the host capabilities they use. Script steps use `D
 - `executor/automation/vcs/operations/` separates private operation dispatch, input parsing, process execution, push retries, and the PR operation family under `executor/automation/vcs/operations/pr/` (queries, create, merge, branch/close mutations, body edits, labels, and ready transitions). `executor/automation/vcs/candidate_resume/` separates candidate lookup from applying and recording a resume; required candidate validation remains in `candidate_validate.rs`.
 - `executor/automation/vcs/landing/` splits the owner's handoff landing by phase; failed hosted-check classification lives in `executor/automation/vcs/checks/`, shared by landing, PR auto-fix and completion, base refresh and claim; `executor/automation/vcs/pr/complete/` splits PR completion the same way. `executor/automation/vcs/pr/auto_fix/` separates admission and stop verdicts, check classification, repair evidence, published-head adoption, and local publication; `executor/automation/vcs/pr/open/` separates create-or-reuse, templates, superseded PR closure, evidence, and lookup/output projection. `executor/automation/vcs/base/` groups the modules that keep a delivery current with its base, and `executor/automation/vcs/required/` runs a required validation command, keeps its bounded output and evidence, and judges a result once for the owner's delivery path and a claimed leaf (`judgment.rs`: base comparison, known red, failing-test replay, typed failure).
 - `executor/automation/vcs/pr/delivery/` separates delivery identity from check state; `executor/automation/vcs/git/` separates command execution, fetch and timeout budgets.
-- Functions in `executor/automation/` declare the host capabilities used by their call paths. Only the action dispatchers `execute_action` and `execute_engine_action`, which reach every capability, keep `RuntimeHost`. Code that runs Git locally also requires `RuntimeHostProcessEnvironment` when it reads the host's process environment.
+- Functions in `executor/automation/` declare the host capabilities used by their call paths. Only the action dispatchers `execute_action` and `execute_engine_action`, which reach every capability, keep `RuntimeHost`. Code that runs Git locally receives delivery inputs through `RuntimeHostRunSettings`.
+
+## RuntimeHost capability triples
+
+Each `RuntimeHost` capability trait has one definition file, one production `EngineHost` implementation file, and one test-support default macro file. Adding or changing a required method (no default body) touches all three files with the same `<trait>` name; a trait method with a default body, or a body-only adapter edit that keeps the trait surface unchanged, touches only the file it edits.
+
+| Capability trait | Definition | `EngineHost` impl | Test-support defaults |
+|---|---|---|---|
+| `Dispatch` | `crates/orbit-engine/src/context/hosts/runtime_host/dispatch.rs` | `crates/orbit-core/src/adapter/engine_host/runtime_host/host/dispatch.rs` | `crates/orbit-engine/src/test_support/host/dispatch.rs` (`__orbit_test_host_dispatch`) |
+| `HostEnvironment` (+ `RuntimeHostRunSettings`) | `crates/orbit-engine/src/context/hosts/runtime_host/environment.rs` (`HostEnvironment`); `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs` (`RuntimeHostRunSettings`) | `crates/orbit-core/src/adapter/engine_host/runtime_host/host/environment.rs` | `crates/orbit-engine/src/test_support/host/environment.rs` (`__orbit_test_host_environment`, `__orbit_test_host_run_settings`) |
+| `RunLifecycle` | `crates/orbit-engine/src/context/hosts/runtime_host/lifecycle.rs` | `crates/orbit-core/src/adapter/engine_host/runtime_host/host/lifecycle.rs` | `crates/orbit-engine/src/test_support/host/lifecycle.rs` (`__orbit_test_host_lifecycle`) |
+| `Recovery` | `crates/orbit-engine/src/context/hosts/runtime_host/recovery.rs` | `crates/orbit-core/src/adapter/engine_host/runtime_host/host/recovery.rs` | `crates/orbit-engine/src/test_support/host/recovery.rs` (`__orbit_test_host_recovery`) |
+| `ReviewGate` | `crates/orbit-engine/src/context/hosts/runtime_host/review.rs` | `crates/orbit-core/src/adapter/engine_host/runtime_host/host/review.rs` | `crates/orbit-engine/src/test_support/host/review.rs` (`__orbit_test_host_review`) |
+
+Declare all three files upfront when the trait surface changes; recent `Dispatch` additions (`run_script_line`, `load_script_act`, `record_script_act`, `record_resident_conversation_ref`) each widened mid-run onto all three.
+
+The environment row has one exception. `RuntimeHostRunSettings` is defined in the facade `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs`, so a change to its required method declares that file as the definition, with the row's `EngineHost` impl and `__orbit_test_host_run_settings` default files.
 
 ## Hosted check dependency order
 

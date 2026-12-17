@@ -19,7 +19,7 @@ pub const WORKFLOW_RUN_INTERRUPTED_EVENT: &str = "workflow_run_interrupted";
 /// bytes and points at the run record for the rest.
 ///
 /// This is the only size threshold on the history-note surface and it is
-/// declared exactly once on purpose — `scripts/check-history-note-size.sh`
+/// declared exactly once on purpose — `scripts/history/check-history-note-size.sh`
 /// fails the build if a second one appears, because a threshold copied into a
 /// second writer is a threshold that drifts.
 ///

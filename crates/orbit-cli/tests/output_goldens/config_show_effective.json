@@ -7,6 +7,90 @@
     "workspace_exists": true
   },
   "provenance": {
+    "acts.allow": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.council": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.council_ceiling.env_pass": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.council_ceiling.network": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.council_ceiling.write_roots": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.council_runs": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.env_pass": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.free_form": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.host_workspace": {
+      "scope": "built-in",
+      "state": "unset",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.machine_approval": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.orbit": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.script": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
     "branch.name_template": {
       "scope": "built-in",
       "state": "unset",
@@ -140,6 +224,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "github.auth": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
     "machine.auto_concurrency.admit_cpu_percent": {
       "scope": "built-in",
       "state": "default",
@@ -161,6 +252,27 @@
       "path": null,
       "shadowed_by": []
     },
+    "machine.github.app.client_id": {
+      "scope": "built-in",
+      "state": "unset",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "machine.github.app.installation_id": {
+      "scope": "built-in",
+      "state": "unset",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "machine.github.app.private_key": {
+      "scope": "built-in",
+      "state": "unset",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
     "machine.github_quota.agent_reserve_percent": {
       "scope": "built-in",
       "state": "default",
@@ -169,6 +281,13 @@
       "shadowed_by": []
     },
     "machine.github_quota.background_reserve_percent": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "machine.github_quota.delivery_reserve_percent": {
       "scope": "built-in",
       "state": "default",
       "tier": "standard",
@@ -385,6 +504,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "resident.shortfall_deferral_warn_cycles": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
     "retention.audit_days": {
       "scope": "built-in",
       "state": "default",
@@ -504,6 +630,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "workflow.ci_sweep_resolution_runs": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
     "workflow.crew_selection": {
       "scope": "built-in",
       "state": "default",
@@ -523,6 +656,13 @@
       "scope": "built-in",
       "state": "default",
       "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "workflow.final_recovery_wait_hours": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
       "path": null,
       "shadowed_by": []
     },
@@ -593,6 +733,13 @@
       "scope": "built-in",
       "state": "default",
       "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
+    "workflow.post_sync_check_commands": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
       "path": null,
       "shadowed_by": []
     },

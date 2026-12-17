@@ -11,10 +11,32 @@ use super::candidate::{
 };
 use super::operator::unsettled_run;
 use super::{HandoffReceipt, operator_discard_hint};
-use crate::OrbitRuntime;
+use crate::app::task::ConflictSourceRepairRoute;
 use crate::app::task::authoritative_recovery_outcome;
 use crate::app::task::{TaskPublicationPort, TaskRunReadPort};
-use crate::application::contracts::ConflictSourceRepairRoute;
+use crate::runtime::Run;
+
+/// Why a plain blocked-to-backlog move is already guaranteed to fail based
+/// solely on local state, and which operator action can succeed instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BacklogReturnOverride {
+    /// A non-terminal run still owns or blocks the task; cancel it first.
+    CancelLiveRun(String),
+    /// A preserved candidate cannot be resumed; discard it and requeue fresh.
+    DiscardCandidate,
+}
+
+impl BacklogReturnOverride {
+    /// The CLI command that performs this override for `task_id`.
+    pub(crate) fn command(&self, task_id: &str) -> String {
+        match self {
+            Self::CancelLiveRun(run_id) => format!("orbit run cancel {run_id} --confirm"),
+            Self::DiscardCandidate => {
+                format!("orbit task update {task_id} --status backlog --discard-candidate")
+            }
+        }
+    }
+}
 
 /// Authenticate a plain blocked/review-to-backlog status update without a
 /// discard, exactly as an operator requeue does. Returns the
@@ -23,14 +45,14 @@ use crate::application::contracts::ConflictSourceRepairRoute;
 /// published). A refusal leaves the task in its current status with
 /// nothing written.
 pub(crate) fn authenticate_published_backlog_return(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
 ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
     authenticate_published_backlog_return_with(rt, task, None, false)
 }
 
 pub(crate) fn authenticate_published_backlog_return_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: Option<&[TaskHistoryEntry]>,
     observational: bool,
@@ -40,7 +62,7 @@ pub(crate) fn authenticate_published_backlog_return_with(
     // blocked by hand is the PR-closure path's concern, not a stopped
     // run's candidate).
     if task.job_run_id.is_none() {
-        kept_claim_requeue_with(rt, task, history, observational)?;
+        kept_claim_requeue_with(rt.stored(), task, history, observational)?;
         return Ok(None);
     }
     let receipt = handoff_receipt(rt, task)?;
@@ -51,34 +73,31 @@ pub(crate) fn authenticate_published_backlog_return_with(
     }
     // A kept claim candidate the specification has outgrown is refused
     // the same way, as a requeue refuses it.
-    let kept = kept_claim_requeue_with(rt, task, history, observational)?;
-    if kept.is_none() && held_candidate_requeue(rt, task)?.is_none() {
+    let kept = kept_claim_requeue_with(rt.stored(), task, history, observational)?;
+    if kept.is_none() && held_candidate_requeue(rt.stored(), task)?.is_none() {
         guard_uncommitted_requeue(rt, task)?;
     }
     Ok(None)
 }
 
-/// Authenticate what an operator requeue without a discard resumes: the
-/// failure handoff's publication when there is one, else nothing, refusing
-/// exactly what the next admission would refuse. The preservation record
-/// is `None` when the task already holds that same record.
 /// Whether returning `task` to the backlog without `--discard-candidate` is
 /// already guaranteed to fail based solely on local state (without querying
-/// remotes or the forge), and the exact CLI command that can succeed.
-pub(crate) fn backlog_return_refused_locally(rt: &OrbitRuntime, task: &Task) -> Option<String> {
-    let discard = format!(
-        "orbit task update {} --status backlog --discard-candidate",
-        task.id
-    );
+/// remotes or the forge), and the operator action that can succeed.
+pub(crate) fn backlog_return_refused_locally(
+    rt: &Run,
+    task: &Task,
+) -> Option<BacklogReturnOverride> {
     let cancel_if_live = |run_id: &str| {
         crate::app::port::TaskJob(rt)
             .observed_job_run(run_id)
             .ok()
             .filter(|run| !run.state.is_terminal())
-            .map(|_| format!("orbit run cancel {run_id} --confirm"))
+            .map(|_| BacklogReturnOverride::CancelLiveRun(run_id.to_string()))
     };
-    if let Ok(Some((live_run_id, _))) = crate::app::task::live_local_run_owning(rt, &task.id) {
-        return Some(format!("orbit run cancel {live_run_id} --confirm"));
+    if let Ok(Some((live_run_id, _))) =
+        crate::app::task::live_local_run_owning(rt.stored(), &task.id)
+    {
+        return Some(BacklogReturnOverride::CancelLiveRun(live_run_id));
     }
     if unsettled_run(rt, task).ok().flatten().is_some() {
         if let Some(run_id) = task.job_run_id.as_deref()
@@ -86,14 +105,16 @@ pub(crate) fn backlog_return_refused_locally(rt: &OrbitRuntime, task: &Task) -> 
         {
             return Some(cancel);
         }
-        return Some(discard);
+        return Some(BacklogReturnOverride::DiscardCandidate);
     }
     if task.job_run_id.is_none() {
-        return kept_claim_requeue(rt, task).is_err().then_some(discard);
+        return kept_claim_requeue(rt.stored(), task)
+            .is_err()
+            .then_some(BacklogReturnOverride::DiscardCandidate);
     }
     if let Ok(Some(receipt)) = handoff_receipt(rt, task) {
         if !task.spec_digest_matches(&receipt.task_spec_digest) {
-            return Some(discard);
+            return Some(BacklogReturnOverride::DiscardCandidate);
         }
         if let Err(err) = crate::app::port::TaskJob(rt).check_failure_handoff_requeue(task) {
             if err.source_repair_run_state_refusal().is_some()
@@ -102,7 +123,7 @@ pub(crate) fn backlog_return_refused_locally(rt: &OrbitRuntime, task: &Task) -> 
             {
                 return Some(cancel);
             }
-            return Some(discard);
+            return Some(BacklogReturnOverride::DiscardCandidate);
         }
         return None;
     }
@@ -115,20 +136,20 @@ pub(crate) fn backlog_return_refused_locally(rt: &OrbitRuntime, task: &Task) -> 
             {
                 return Some(cancel);
             }
-            return Some(discard);
+            return Some(BacklogReturnOverride::DiscardCandidate);
         }
         return None;
     }
     if crate::app::port::TaskJob(rt).unbound_publication(task).ok() == Some(true)
-        || kept_claim_requeue(rt, task).is_err()
+        || kept_claim_requeue(rt.stored(), task).is_err()
     {
-        return Some(discard);
+        return Some(BacklogReturnOverride::DiscardCandidate);
     }
     None
 }
 
 pub(super) fn authenticate_operator_requeue(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     receipt: Option<&HandoffReceipt>,
 ) -> Result<Option<(Option<TaskHistoryEntry>, SourceRepairBinding)>, OrbitError> {
@@ -136,7 +157,7 @@ pub(super) fn authenticate_operator_requeue(
 }
 
 pub(super) fn authenticate_operator_requeue_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     receipt: Option<&HandoffReceipt>,
     history: Option<&[TaskHistoryEntry]>,
@@ -273,11 +294,24 @@ pub(super) fn authenticate_operator_requeue_with(
     Ok(None)
 }
 
+/// The source run id recorded inside a `published_owner_requeued` history
+/// entry, when readable.
+pub(crate) fn preserved_source_run_id(entry: &TaskHistoryEntry) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(entry.note.as_deref()?)
+        .ok()?
+        .get("source_run_id")?
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
 /// Whether the newest typed final-recovery decision Orbit recorded for
-/// `task`'s current run is `requeued`, with no discard after it. Such a
-/// requeue keeps the run's publication for the next run to resume, whichever
-/// status event carried it (final recovery, an operator, the cleared-infra
-/// requeue), so the task's moves back to the backlog must not close it.
+/// `task`'s current run (or a preserved held completion-retry successor
+/// recorded since the last `in-progress` transition) is `requeued`, with no
+/// discard after it. Such a requeue keeps the run's publication for the next
+/// run to resume, whichever status event carried it (final recovery, an
+/// operator, the cleared-infra requeue), so the task's moves back to the
+/// backlog must not close it.
 pub(crate) fn current_run_requeue_stands(task: &Task, history: &[TaskHistoryEntry]) -> bool {
     let Some(run_id) = task.job_run_id.as_deref() else {
         return false;
@@ -286,8 +320,23 @@ pub(crate) fn current_run_requeue_stands(task: &Task, history: &[TaskHistoryEntr
         .iter()
         .rposition(|entry| entry.event == CANDIDATE_DISCARDED_EVENT)
         .map_or(0, |index| index + 1);
-    authoritative_recovery_outcome(&history[after_discard..], run_id)
-        == Some(&RecordedFinalRecovery::Requeued)
+    let tail = &history[after_discard..];
+    if authoritative_recovery_outcome(tail, run_id) == Some(&RecordedFinalRecovery::Requeued) {
+        return true;
+    }
+    let after_start = tail
+        .iter()
+        .rposition(|entry| entry.to_status == Some(TaskStatus::InProgress))
+        .map_or(0, |index| index + 1);
+    tail[after_start..]
+        .iter()
+        .rev()
+        .find(|entry| entry.event == "published_owner_requeued" && entry.by == "system")
+        .and_then(preserved_source_run_id)
+        .is_some_and(|preserved_id| {
+            authoritative_recovery_outcome(tail, &preserved_id)
+                == Some(&RecordedFinalRecovery::Requeued)
+        })
 }
 
 fn conflict_recovery_message(

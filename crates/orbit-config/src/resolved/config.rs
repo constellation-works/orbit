@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::identity::{Crew, HumanCrew};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::compatibility::{
@@ -10,8 +10,8 @@ use super::compatibility::{
     reject_retired_backend_overrides, removed_keys_present,
 };
 use super::crew::{
-    IgnoredCrewProperty, crews_from_raw, explain_human_crew_reference, human_crews_from_raw,
-    reject_human_crew_name_collisions,
+    IgnoredCrewProperty, crews_from_raw, crews_from_raw_filtered, explain_human_crew_reference,
+    human_crews_from_raw, reject_human_crew_name_collisions,
 };
 use super::execution_env::{CodexExecutionPolicy, ExecutionEnvPolicy};
 use crate::config_document;
@@ -23,12 +23,38 @@ use crate::registry::{
     AdmissionOptions, AdmissionScope, AutoConcurrencyMemoryThreshold, ConfigSnapshot,
 };
 
-struct DocumentAdmissionOptions {
+struct DocumentAdmissionOptions<'a> {
     emit_compatibility_warnings: bool,
     scoped: bool,
     operation_layer_source: OperationLayerSource,
     auto_memory_threshold: AutoConcurrencyMemoryThreshold,
     consensus: Option<crate::ConsensusSettings>,
+    /// The global file's crews, when `acts.council` must resolve against
+    /// them instead of the merged registry (a layered load).
+    acts_crews: Option<&'a BTreeMap<String, Crew>>,
+    /// The global file's human crews, which explain a council refusal.
+    acts_human_crews: Option<&'a BTreeMap<String, HumanCrew>>,
+}
+
+/// What a layered load resolves from its layers rather than from the merged
+/// document.
+pub(crate) struct LayeredInputs<'a> {
+    /// The global layer's `workflow.resource_throttle.memory_high_percent`.
+    pub(crate) global_memory_high_percent: u8,
+    /// The consensus settings, resolved per layer.
+    pub(crate) consensus: crate::ConsensusSettings,
+    /// The global file's crews, when `acts.council` names any.
+    pub(crate) acts_crews: Option<&'a BTreeMap<String, Crew>>,
+    /// The global file's human crews, when `acts.council` names any.
+    pub(crate) acts_human_crews: Option<&'a BTreeMap<String, HumanCrew>>,
+}
+
+/// The crews a council resolves against, read from the global file alone.
+pub(crate) struct GlobalCouncilCrews {
+    /// The agent crews a council member names.
+    pub(crate) crews: BTreeMap<String, Crew>,
+    /// Every human crew the global file declares, which explains a refusal.
+    pub(crate) human_crews: BTreeMap<String, HumanCrew>,
 }
 
 /// PR rendering and lifecycle settings owned by configuration.
@@ -121,56 +147,6 @@ pub struct ResolvedConfig {
     pub consensus: crate::ConsensusSettings,
 }
 
-/// The settings both constructors take from one admitted [`ConfigSnapshot`].
-///
-/// Built once here so the built-in and document paths cannot project the same
-/// snapshot field differently. Both constructors destructure it exhaustively,
-/// so adding a field fails to compile until each path names it.
-struct SnapshotProjection {
-    pr: PrSettings,
-    workflow_base_branch: String,
-    resource_throttle: crate::registry::ResourceThrottleSettings,
-    auto_concurrency: crate::registry::AutoConcurrencySettings,
-    default_crew: Option<String>,
-    complexity_crews: crate::ComplexityCrewPools,
-    tasks_id_start: Option<u32>,
-    codex_execution: CodexExecutionPolicy,
-}
-
-impl SnapshotProjection {
-    fn from_snapshot(snapshot: &ConfigSnapshot) -> Self {
-        Self {
-            pr: PrSettings {
-                task_url_template: snapshot.pr_task_url_template.clone(),
-                delivery_authors: snapshot.pr_delivery_authors.clone(),
-                ci_infrastructure_signatures: snapshot
-                    .workflow_ci_infrastructure_signatures
-                    .clone(),
-                ci_infrastructure_retry: orbit_types::workflow::CiInfrastructureRetryPolicy {
-                    max_attempts: snapshot.workflow_ci_infrastructure_retry_max_attempts,
-                    backoff_seconds: snapshot.workflow_ci_infrastructure_retry_backoff_seconds,
-                },
-                ci_handoff_steps: snapshot
-                    .workflow_ci_infrastructure_retry_handoff_steps
-                    .clone(),
-                conventions: snapshot.delivery_conventions(),
-            },
-            workflow_base_branch: snapshot.workflow_base_branch.clone(),
-            resource_throttle: snapshot.resource_throttle(),
-            auto_concurrency: snapshot.auto_concurrency(),
-            default_crew: snapshot.workflow_default_crew.clone(),
-            complexity_crews: crate::ComplexityCrewPools {
-                low: Some(snapshot.workflow_low_complexity_crews.clone()),
-                medium: Some(snapshot.workflow_medium_complexity_crews.clone()),
-                hard: Some(snapshot.workflow_hard_complexity_crews.clone()),
-                xhard: Some(snapshot.workflow_xhard_complexity_crews.clone()),
-            },
-            tasks_id_start: snapshot.tasks_id_start,
-            codex_execution: CodexExecutionPolicy::from_snapshot(snapshot),
-        }
-    }
-}
-
 impl ResolvedConfig {
     /// Built-in defaults for every setting, with caller-supplied persistence
     /// paths. There is no cwd-derived variant: persistence is always a
@@ -250,6 +226,8 @@ impl ResolvedConfig {
                     AutoConcurrencyMemoryThreshold::Skip
                 },
                 consensus: None,
+                acts_crews: None,
+                acts_human_crews: None,
             },
         )?;
         // A merged layered document is checked once its layers resolve, with
@@ -270,9 +248,14 @@ impl ResolvedConfig {
         config_path: &Path,
         crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
         persistence: PersistenceConfig,
-        global_memory_high_percent: u8,
-        consensus: crate::ConsensusSettings,
+        layers: LayeredInputs<'_>,
     ) -> Result<Self, OrbitError> {
+        let LayeredInputs {
+            global_memory_high_percent,
+            consensus,
+            acts_crews,
+            acts_human_crews,
+        } = layers;
         Self::from_document_with_warnings(
             env,
             document,
@@ -287,6 +270,8 @@ impl ResolvedConfig {
                     global_memory_high_percent,
                 ),
                 consensus: Some(consensus),
+                acts_crews,
+                acts_human_crews,
             },
         )
     }
@@ -312,6 +297,8 @@ impl ResolvedConfig {
                 operation_layer_source: OperationLayerSource::Workspace,
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::Skip,
                 consensus: None,
+                acts_crews: None,
+                acts_human_crews: None,
             },
         )
     }
@@ -322,7 +309,7 @@ impl ResolvedConfig {
         config_path: &Path,
         crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
         persistence: PersistenceConfig,
-        options: DocumentAdmissionOptions,
+        options: DocumentAdmissionOptions<'_>,
     ) -> Result<Self, OrbitError> {
         let parsed = document
             .clone()
@@ -353,12 +340,14 @@ impl ResolvedConfig {
                 } else {
                     AdmissionScope::Layered
                 },
+                acts_crews: options.acts_crews,
             },
         );
-        // A pool, default or review crew naming a human crew fails as an
-        // unknown agent crew; say why instead.
-        let snapshot =
-            admitted.map_err(|error| explain_human_crew_reference(error, &human_crews))?;
+        // A pool, default, review or council crew naming a human crew fails as
+        // an unknown agent crew; say why instead.
+        let snapshot = admitted.map_err(|error| {
+            explain_human_crew_reference(error, &human_crews, options.acts_human_crews)
+        })?;
         // One document is one layer. The layered loader replaces this with
         // the exact global/workspace resolution; a store passes the scope of
         // its file so pre-write validation reports accurate provenance.
@@ -377,6 +366,9 @@ impl ResolvedConfig {
             deprecated_keys: deprecated_keys_present(&document),
         };
         if options.emit_compatibility_warnings {
+            // A standalone document has no layered loader to report its
+            // unknown keys, so the retired ones surface here (once per file).
+            crate::unknown::warn_unknown_keys(&document, config_path);
             compatibility_keys.warn(config_path);
         }
 
@@ -438,6 +430,119 @@ impl ResolvedConfig {
             review_skip_tags,
             consensus,
         })
+    }
+
+    /// The agent and human crews a host reading the global file alone would
+    /// load for the references in `council_names`, used to resolve
+    /// `acts.council` in a layered load: the host reads `[acts]` from that
+    /// file only, so a crew only a workspace defines cannot seat a council,
+    /// while unrelated global crews keep their per-field workspace layering.
+    /// An absent file or human-only `[crews]` table yields the built-in crews,
+    /// as that host load does. The human crews name every global human crew,
+    /// so a refused council explains itself against the same file.
+    pub(crate) fn global_crews(
+        global: Option<&toml::Value>,
+        global_path: &Path,
+        council_names: &BTreeSet<&str>,
+    ) -> Result<GlobalCouncilCrews, OrbitError> {
+        let Some(document) = global else {
+            return Ok(GlobalCouncilCrews {
+                crews: builtin_default_crews(),
+                human_crews: BTreeMap::new(),
+            });
+        };
+        // Deserialize only selected definitions. Other global entries matter
+        // solely for deciding whether a human-only registry keeps defaults;
+        // their fields are admitted after workspace layering instead.
+        let mut council_document = document.clone();
+        if let Some(table) = council_document.as_table_mut() {
+            table.retain(|key, _| key == "crews");
+        }
+        if let Some(crews) = council_document
+            .get_mut("crews")
+            .and_then(toml::Value::as_table_mut)
+        {
+            for (name, entry) in crews {
+                if !council_names.contains(name.trim()) {
+                    let human = entry
+                        .get("kind")
+                        .and_then(toml::Value::as_str)
+                        .is_some_and(|kind| kind.trim() == "human");
+                    let mut placeholder = toml::map::Map::new();
+                    if human {
+                        placeholder.insert("kind".into(), toml::Value::String("human".into()));
+                    }
+                    *entry = toml::Value::Table(placeholder);
+                }
+            }
+        }
+        let parsed = council_document
+            .try_into::<RawRuntimeConfig>()
+            .map_err(|err| config_document::invalid_runtime_config(global_path, err))?;
+        let (crews, _ignored) = crews_from_raw_filtered(
+            parsed.crews.as_ref(),
+            global_path,
+            &|_, _| global_path.to_path_buf(),
+            Some(council_names),
+        )?;
+        // Placeholders keep each unrelated human crew's `kind`, so this names
+        // every global human crew, not only the council's.
+        let human_crews = human_crews_from_raw(parsed.crews.as_ref(), global_path)?;
+        // A human-only global table keeps the built-in crews, so a human crew
+        // sharing a built-in's name is refused here as the host load refuses
+        // it, whatever the workspace layers on top.
+        reject_human_crew_name_collisions(&crews, &human_crews)?;
+        Ok(GlobalCouncilCrews { crews, human_crews })
+    }
+}
+
+/// The settings both constructors take from one admitted [`ConfigSnapshot`].
+///
+/// Built once here so the built-in and document paths cannot project the same
+/// snapshot field differently. Both constructors destructure it exhaustively,
+/// so adding a field fails to compile until each path names it.
+struct SnapshotProjection {
+    pr: PrSettings,
+    workflow_base_branch: String,
+    resource_throttle: crate::registry::ResourceThrottleSettings,
+    auto_concurrency: crate::registry::AutoConcurrencySettings,
+    default_crew: Option<String>,
+    complexity_crews: crate::ComplexityCrewPools,
+    tasks_id_start: Option<u32>,
+    codex_execution: CodexExecutionPolicy,
+}
+
+impl SnapshotProjection {
+    fn from_snapshot(snapshot: &ConfigSnapshot) -> Self {
+        Self {
+            pr: PrSettings {
+                task_url_template: snapshot.pr_task_url_template.clone(),
+                delivery_authors: snapshot.pr_delivery_authors.clone(),
+                ci_infrastructure_signatures: snapshot
+                    .workflow_ci_infrastructure_signatures
+                    .clone(),
+                ci_infrastructure_retry: orbit_types::workflow::CiInfrastructureRetryPolicy {
+                    max_attempts: snapshot.workflow_ci_infrastructure_retry_max_attempts,
+                    backoff_seconds: snapshot.workflow_ci_infrastructure_retry_backoff_seconds,
+                },
+                ci_handoff_steps: snapshot
+                    .workflow_ci_infrastructure_retry_handoff_steps
+                    .clone(),
+                conventions: snapshot.delivery_conventions(),
+            },
+            workflow_base_branch: snapshot.workflow_base_branch.clone(),
+            resource_throttle: snapshot.resource_throttle(),
+            auto_concurrency: snapshot.auto_concurrency(),
+            default_crew: snapshot.workflow_default_crew.clone(),
+            complexity_crews: crate::ComplexityCrewPools {
+                low: Some(snapshot.workflow_low_complexity_crews.clone()),
+                medium: Some(snapshot.workflow_medium_complexity_crews.clone()),
+                hard: Some(snapshot.workflow_hard_complexity_crews.clone()),
+                xhard: Some(snapshot.workflow_xhard_complexity_crews.clone()),
+            },
+            tasks_id_start: snapshot.tasks_id_start,
+            codex_execution: CodexExecutionPolicy::from_snapshot(snapshot),
+        }
     }
 }
 

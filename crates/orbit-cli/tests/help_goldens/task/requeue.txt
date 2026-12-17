@@ -14,7 +14,9 @@ Options:
           Explanation recorded with the operator decision
 
       --discard-candidate
-          Operator only: discard a stopped candidate on any open task (or a blocked task), close undelivered PRs and rerun from scratch
+          Operator only: discard a stopped candidate and rerun from scratch
+          
+          Applies to any open task (or a blocked task) and closes undelivered PRs
 
   -h, --help
           Print help (see a summary with '-h')

@@ -1,5 +1,6 @@
 use orbit_common::Env;
 use orbit_common::OrbitError;
+use orbit_common::fs::path::home_dir;
 use orbit_registry::workspace_registry;
 use orbit_types::workspace::{WorkspaceCheckout, WorkspaceRegistry};
 use std::env;
@@ -44,7 +45,7 @@ fn resolve_workspace_layout_for_cwd(
 ) -> Result<WorkspaceLayout, OrbitError> {
     let explicit_root = explicit_orbit_root(cwd, root_override, env)?;
     let explicit_root = explicit_root.as_deref();
-    let registry_root = registry_root(explicit_root);
+    let registry_root = registry_root(env, explicit_root);
 
     let registered_paths = registry_root
         .as_deref()
@@ -57,7 +58,7 @@ fn resolve_workspace_layout_for_cwd(
     };
     let workspace_id = registry_root
         .as_deref()
-        .and_then(|registry_root| registered_workspace_id(registry_root, &repo_root));
+        .and_then(|registry_root| registered_workspace_id(env, registry_root, &repo_root));
 
     Ok(WorkspaceLayout {
         repo_root,
@@ -96,11 +97,13 @@ fn explicit_orbit_root(
 /// out of the machine-global catalog behind the operator's back. A repo-local
 /// `.orbit` passed as `--root` holds no catalog of its own, so the machine's
 /// global root answers for it.
-fn registry_root(explicit_root: Option<&Path>) -> Option<PathBuf> {
+fn registry_root(env: &Env, explicit_root: Option<&Path>) -> Option<PathBuf> {
     if let Some(root) = explicit_root.filter(|root| has_registry(root)) {
         return Some(root.to_path_buf());
     }
-    global_root_for(None).ok().filter(|root| has_registry(root))
+    global_root_for(env, None)
+        .ok()
+        .filter(|root| has_registry(root))
 }
 
 fn has_registry(global_root: &Path) -> bool {
@@ -261,7 +264,7 @@ fn walk_up_checkout_paths(
     // Skip the user's global $HOME/.orbit during ancestor walk-up. It is the
     // global Orbit root, not a workspace, so adopting it would silently write
     // workspace-scope MCP configs to home-scope paths.
-    let home = env_home_dir(env);
+    let home = home_dir(env).ok();
     for ancestor in cwd.ancestors() {
         let orbit_root = ancestor.join(".orbit");
         if orbit_root.is_dir() && !is_global_orbit_dir(&orbit_root, global_orbit_dir) {
@@ -292,9 +295,9 @@ fn walk_up_checkout_paths(
 /// An unregistered checkout is not an error here: the generated server simply
 /// stays unbound, exactly as it was before a binding existed, and every
 /// workspace-scoped call supplies its own selector.
-fn registered_workspace_id(global_root: &Path, repo_root: &Path) -> Option<String> {
+fn registered_workspace_id(env: &Env, global_root: &Path, repo_root: &Path) -> Option<String> {
     let selector = repo_root.to_str()?;
-    RegisteredRuntimeFactory::resolve_workspace_selector(global_root, selector)
+    RegisteredRuntimeFactory::resolve_workspace_selector(env, global_root, selector)
         .ok()
         .map(|selected| selected.workspace.id)
 }
@@ -309,15 +312,4 @@ fn paths_equivalent(left: &Path, right: &Path) -> bool {
 
 fn canonical_or_original(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
-pub fn env_home_dir(env: &Env) -> Option<PathBuf> {
-    env.home()
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            env.userprofile()
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-        })
 }

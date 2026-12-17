@@ -133,6 +133,7 @@ const ADD: FrictionOperation = FrictionOperation {
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -215,6 +216,7 @@ const LIST: FrictionOperation = FrictionOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     // Agents list frictions through `orbit.search` with `kind: friction` and
     // no query; this verb backs the CLI listing and the dashboard.
     mcp_scope: None,
@@ -233,6 +235,7 @@ const SHOW: FrictionOperation = FrictionOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     // `list` already returns the record bodies an agent needs; fetching one by
     // id is a human/dashboard follow-up and stays on the CLI surface.
     mcp_scope: None,
@@ -266,6 +269,7 @@ const STATS: FrictionOperation = FrictionOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -282,6 +286,7 @@ const TAGS: FrictionOperation = FrictionOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     // The taxonomy is already spelled out in the `add`/`update` tag parameter
     // descriptions, so a separate advertised lookup earns nothing.
     mcp_scope: None,
@@ -419,6 +424,7 @@ const UPDATE: FrictionOperation = FrictionOperation {
     at_least_one_of: &["status", "tags", "body", "title", "rehome_to"],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a friction id is workspace-local and carries no host prefix",
@@ -437,6 +443,7 @@ const RESOLVE: FrictionOperation = FrictionOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     // Resolution is an operator decision taken through the CLI / dashboard.
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
@@ -487,6 +494,7 @@ const REHOME: FrictionOperation = FrictionOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     // Agents move a record with `orbit.friction.update` `rehome_to`; this verb
     // remains the CLI spelling of the same move.
     mcp_scope: None,
@@ -498,28 +506,40 @@ const REHOME: FrictionOperation = FrictionOperation {
 const FRICTION_ID_HELP: Description = Description::Static(
     "Friction ID: FR-NNNN, <workspace>:FYYYY-MM-NNN, or FYYYY-MM-NNN in this workspace",
 );
+
 const BODY_HELP: Description =
     Description::Static("Markdown body describing what happened and why it caused friction");
+
 // The MCP descriptions carry the authoring guidance an agent needs at call
 // time; the CLI help stays one line so `--help` keeps its compact layout.
 const ADD_TITLE_HELP: Description = Description::Computed(add_title_description);
+
 const ADD_TITLE_CLI_HELP: Description = Description::Computed(add_title_cli_help);
+
 const UPDATE_TITLE_HELP: Description = Description::Computed(update_title_description);
+
 const UPDATE_TITLE_CLI_HELP: Description = Description::Computed(update_title_cli_help);
+
 const UPDATE_BODY_HELP: Description = Description::Static("Optional replacement markdown body");
+
 const REHOME_TO_HELP: Description =
     Description::Static("Owning workspace; moves record unless `move` is false (empty clears).");
+
 const MOVE_HELP: Description = Description::Static(
     "With `rehome_to`: false records disposition without moving (default true).",
 );
+
 const REHOME_TO_CLI_HELP: Description = Description::Static(
-    "Optional registered workspace that owns a friction recorded in the wrong one; moves the record there unless --move false. An empty string clears a recorded disposition",
+    "Optional registered workspace that owns a misfiled friction\n\nMoves the record there unless --move false. An empty string clears a recorded disposition",
 );
+
 const MOVE_CLI_HELP: Description = Description::Static(
-    "With --rehome-to: false records the rehome-required disposition without moving, for a workspace that is not registered here; defaults to true",
+    "With --rehome-to: false records the rehome-required disposition without moving\n\nFor a workspace that is not registered here. Defaults to true",
 );
+
 const TO_WORKSPACE_HELP: Description =
     Description::Static("Registered name or ID of the workspace that owns this friction");
+
 const DURING_TASK_HELP: Description = Description::Static(
     "Optional task ID being worked on when friction occurred; an ID that names no task is refused",
 );

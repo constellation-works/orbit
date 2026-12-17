@@ -12,7 +12,6 @@ use super::model::{
     SampleRatioSegment, SegmentCount,
 };
 use super::{metrics, stats, verdict};
-use crate::OrbitRuntime;
 use crate::app::experiment::assignment::{EXPLICIT_CREW_EXCLUSION, SURFACE_CONFLICT_EXCLUSION};
 use crate::app::experiment::definition::{
     ExperimentOverlay, Kind, METRIC_SPECS, experiment_metric_is_review_derived, metric_spec,
@@ -23,6 +22,8 @@ use crate::app::experiment::overlay::instruction_role;
 use crate::app::experiment::readout::outcome::{
     Observed, Outcome, REGRESSION_WINDOW_DAYS, TaskOutcome,
 };
+use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// The label of the per-protocol view.
 const PER_PROTOCOL_LABEL: &str = "per-protocol (delivered runs only)";
@@ -35,14 +36,24 @@ struct TreatmentRequirements {
 /// The readout of the experiment whose id, or else whose name, is
 /// `id_or_name`; `metric` narrows the metric list to one.
 pub fn experiment_readout(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id_or_name: &str,
     metric: Option<&str>,
+) -> Result<ExperimentReadout, OrbitError> {
+    experiment_readout_at(rt, id_or_name, metric, Utc::now())
+}
+
+/// [`experiment_readout`] as of `now`, the read clock.
+pub fn experiment_readout_at(
+    rt: &Stored,
+    id_or_name: &str,
+    metric: Option<&str>,
+    now: DateTime<Utc>,
 ) -> Result<ExperimentReadout, OrbitError> {
     if let Some(metric) = metric {
         validate_metric("metric", metric)?;
     }
-    let workspace = rt.workspace_id()?;
+    let workspace = rt.base().workspace_id()?;
     let store = rt.sqlite_store()?;
     let snapshot = store.read()?;
     let record = snapshot
@@ -55,7 +66,6 @@ pub fn experiment_readout(
         .experiment_assignment()
         .list_for_experiment(&workspace, &record.experiment.id)?;
     drop(snapshot);
-    let now = Utc::now();
     let enrolled: Vec<_> = rows
         .iter()
         .filter(|row| row.arm.is_some() && !row.forced)
@@ -80,7 +90,7 @@ pub fn experiment_readout(
         interactive_excluded: observed.interactive_excluded,
         unreadable: enrolled.len() - observed.tasks.len() - observed.interactive_excluded,
     };
-    let min_delivered_rate = super::super::EXPERIMENTS_MIN_DELIVERED_RATE;
+    let min_delivered_rate = crate::app::experiment::EXPERIMENTS_MIN_DELIVERED_RATE;
     let mut readout = build_readout(
         &record,
         enrollment,
@@ -117,7 +127,7 @@ pub fn experiment_readout(
     }
     readout
         .warnings
-        .extend(crew_pool_mismatches(rt, &record, &observed.tasks)?);
+        .extend(crew_pool_mismatches(rt.base(), &record, &observed.tasks)?);
     Ok(readout)
 }
 
@@ -130,7 +140,7 @@ pub fn experiment_readout(
 /// a historical mismatch. When no admission pool was recorded, the
 /// task is reported `crew_mismatch_unavailable` instead.
 fn crew_pool_mismatches(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     record: &ExperimentRecord,
     tasks: &[TaskOutcome],
 ) -> Result<Vec<ReadoutWarning>, OrbitError> {
@@ -407,8 +417,18 @@ fn build_readout(
             });
         }
     }
-    let horizon_reached = verdict::horizon_reached(record, primary, horizon_at, now);
-    let undelivered = verdict::undelivered_reasons(&arms, min_delivered_rate, horizon_reached);
+    let concluded = record.experiment.status == "concluded";
+    // A concluded experiment is judged as of its conclusion, so whether it
+    // ended early does not change with the read clock.
+    let horizon_reached = if concluded {
+        verdict::horizon_reached_at_conclusion(record, horizon_at)
+    } else {
+        verdict::horizon_reached(record, primary, horizon_at, now)
+    };
+    // Conclusion ends enrollment permanently: judge the collected sample
+    // even when neither the sample nor the time horizon was reached.
+    let effective_horizon = horizon_reached || concluded;
+    let undelivered = verdict::undelivered_reasons(&arms, min_delivered_rate, effective_horizon);
     for reason in &undelivered {
         warnings.push(ReadoutWarning {
             kind: "undelivered",
@@ -419,6 +439,7 @@ fn build_readout(
     }
     let verdict = verdict::verdict(
         horizon_reached,
+        concluded,
         sample_ratio.mismatch,
         &undelivered,
         started_at.is_some(),

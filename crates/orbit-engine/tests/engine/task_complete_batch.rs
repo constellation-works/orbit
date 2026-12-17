@@ -6,19 +6,27 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_engine::TaskActivityUpdate;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::test_support::task_complete;
-use orbit_types::task::{Task, TaskPriority, TaskStatus, TaskType};
+use orbit_engine::{TaskActivityUpdate, TaskAutomationUpdate};
+use orbit_types::task::{Task, TaskHistoryEntry, TaskPriority, TaskStatus, TaskType};
+use orbit_types::workflow::{UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_REPORTED_EVENT};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 const RUN_ID: &str = "task-complete-batch-run";
 
+const UNMET_REPORT: &str = concat!(
+    r#"{"run_id":"impl-run","criteria":"#,
+    r#"[{"criterion":2,"status":"partial","reason":"two hosts could not be read"}]}"#,
+);
+
 struct BatchHost {
     tasks: Mutex<BTreeMap<String, Task>>,
     owed: Mutex<BTreeMap<String, Vec<usize>>>,
+    history: Mutex<BTreeMap<String, Vec<TaskHistoryEntry>>>,
+    comments: Mutex<Vec<String>>,
 }
 
 impl BatchHost {
@@ -31,6 +39,8 @@ impl BatchHost {
                     .collect(),
             ),
             owed: Mutex::new(BTreeMap::new()),
+            history: Mutex::new(BTreeMap::new()),
+            comments: Mutex::new(Vec::new()),
         }
     }
 
@@ -41,6 +51,35 @@ impl BatchHost {
             .map(|(id, criteria)| (id.to_string(), criteria.clone()))
             .collect();
         host
+    }
+
+    /// Record the implementer's current unmet-criteria report for `id`; a
+    /// `note` that is not a report's JSON makes the report unreadable.
+    fn report_unmet(&self, id: &str, note: &str) {
+        self.history
+            .lock()
+            .expect("history")
+            .entry(id.to_string())
+            .or_default()
+            .push(
+                TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_REPORTED_EVENT)
+                    .with_note(Some(note.to_string())),
+            );
+    }
+
+    fn held_entries(&self, id: &str) -> Vec<TaskHistoryEntry> {
+        self.history
+            .lock()
+            .expect("history")
+            .get(id)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter(|entry| entry.event == UNMET_CRITERIA_HELD_EVENT)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn status(&self, id: &str) -> TaskStatus {
@@ -77,6 +116,34 @@ impl_test_host! {
                 .get(task_id)
                 .cloned()
                 .ok_or_else(|| OrbitError::Execution(format!("unknown task '{task_id}'")))
+        }
+
+        fn get_task_history(&self, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            Ok(self
+                .history
+                .lock()
+                .expect("history")
+                .get(task_id)
+                .cloned()
+                .unwrap_or_default())
+        }
+
+        fn apply_task_automation_update(
+            &self,
+            task_id: &str,
+            update: TaskAutomationUpdate,
+        ) -> Result<(), OrbitError> {
+            self.comments
+                .lock()
+                .expect("comments")
+                .extend(update.append_comments.into_iter().map(|comment| comment.message));
+            self.history
+                .lock()
+                .expect("history")
+                .entry(task_id.to_string())
+                .or_default()
+                .extend(update.append_history);
+            Ok(())
         }
 
         fn update_task_from_activity(
@@ -204,4 +271,70 @@ fn a_batch_with_an_owed_review_task_completes_only_the_unowed_tasks() {
     assert_eq!(output["owed_task_ids"], json!(["T-owed"]));
     assert_eq!(host.status("T-owed"), TaskStatus::Review);
     assert_eq!(host.status("T-ready"), TaskStatus::Done);
+}
+
+#[test]
+fn an_owed_task_that_also_reports_an_unmet_criterion_records_one_hold() {
+    let host = BatchHost::with_owed(
+        vec![
+            task("T-both", TaskStatus::Review),
+            task("T-owed", TaskStatus::Review),
+            task("T-unmet", TaskStatus::Review),
+            task("T-ready", TaskStatus::Review),
+        ],
+        &[("T-both", vec![0]), ("T-owed", vec![0])],
+    );
+    host.report_unmet("T-both", UNMET_REPORT);
+    host.report_unmet("T-unmet", UNMET_REPORT);
+
+    let output = complete(&host, &["T-both", "T-owed", "T-unmet", "T-ready"])
+        .expect("held tasks stay in review");
+    // A repeated run records nothing a second time.
+    complete(&host, &["T-both"]).expect("a resumed run is idempotent");
+
+    assert_eq!(output["completed_task_ids"], json!(["T-ready"]));
+    assert_eq!(output["owed_task_ids"], json!(["T-both", "T-owed"]));
+    assert_eq!(
+        output["unmet_criteria_task_ids"],
+        json!(["T-both", "T-unmet"])
+    );
+    for id in ["T-both", "T-owed", "T-unmet"] {
+        assert_eq!(host.status(id), TaskStatus::Review, "{id}");
+    }
+    assert_eq!(host.status("T-ready"), TaskStatus::Done);
+    assert_eq!(host.held_entries("T-both").len(), 1);
+    assert_eq!(host.held_entries("T-unmet").len(), 1);
+    assert!(host.held_entries("T-owed").is_empty());
+    let comments = host.comments.lock().expect("comments");
+    assert_eq!(
+        comments
+            .iter()
+            .filter(|comment| comment.contains("criterion 2 partial"))
+            .count(),
+        2,
+        "one hold comment per unmet task: {comments:?}"
+    );
+}
+
+#[test]
+fn an_owed_task_with_an_unreadable_unmet_report_is_held_too() {
+    let host = BatchHost::with_owed(
+        vec![task("T-both", TaskStatus::Review)],
+        &[("T-both", vec![0])],
+    );
+    host.report_unmet("T-both", "not json");
+
+    let output = complete(&host, &["T-both"]).expect("held task stays in review");
+
+    assert_eq!(output["owed_task_ids"], json!(["T-both"]));
+    assert_eq!(output["unmet_criteria_task_ids"], json!(["T-both"]));
+    assert_eq!(host.status("T-both"), TaskStatus::Review);
+    assert_eq!(host.held_entries("T-both").len(), 1);
+    assert!(
+        host.comments
+            .lock()
+            .expect("comments")
+            .iter()
+            .any(|comment| comment.contains("unreadable"))
+    );
 }

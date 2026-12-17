@@ -9,7 +9,7 @@ use orbit_common::OrbitError;
 use orbit_core::app::run::{DrainWindowExtensionOutcome, DrainWorkerLimitOutcome};
 use orbit_core::app::run::{DrainWindowExtensionRequest, DrainWorkerLimitRequest};
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_store::contract::AuditEventFilter;
 use orbit_tools::ToolContext;
@@ -33,7 +33,7 @@ const WORKERS_COMPLETED_AUDIT: &str = "pipeline.run.workers.completed";
 
 struct Drains {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
 }
 
@@ -44,10 +44,10 @@ impl Drains {
         let workspace = root.path().join("repo/.orbit");
         std::fs::create_dir_all(&global).unwrap();
         std::fs::create_dir_all(&workspace).unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         Self {
             _root: root,
@@ -87,7 +87,7 @@ impl Drains {
         concurrency: Option<u32>,
     ) -> Result<orbit_core::app::run::DrainWindowExtensionChange, OrbitError> {
         orbit_core::app::run::extend_drain_window(
-            &self.runtime,
+            self.runtime.host(),
             DrainWindowExtensionRequest {
                 run_id,
                 for_seconds: window.num_seconds() as u64,
@@ -113,7 +113,7 @@ impl Drains {
     }
 
     fn state(&self, run_id: &str) -> PipelineState {
-        orbit_core::app::run::read_run_state(&self.runtime, run_id)
+        orbit_core::app::run::read_run_state(self.runtime.stored(), run_id)
             .unwrap()
             .unwrap()
     }
@@ -126,7 +126,7 @@ impl Drains {
     /// Audit arguments for `tool_name` recorded against `run_id`, newest first.
     fn audits(&self, run_id: &str, tool_name: &str, status: AuditEventStatus) -> Vec<Value> {
         orbit_core::app::audit::list_audit_events_filtered(
-            &self.runtime,
+            self.runtime.stored(),
             &AuditEventFilter {
                 tool_name: Some(tool_name.to_string()),
                 status: Some(status),
@@ -575,7 +575,7 @@ fn combined_extension_resize_audit_links_to_the_extension_request() {
     // Standalone resize pairing remains intact.
     let standalone = drains.running(PULL, 3600, Utc::now() + Duration::minutes(10), |_| {});
     orbit_core::app::run::set_drain_worker_limit(
-        &drains.runtime,
+        drains.runtime.host(),
         DrainWorkerLimitRequest {
             run_id: &standalone,
             max_active_leaf_runs: 4,

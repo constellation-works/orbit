@@ -31,9 +31,11 @@ use orbit_types::workflow::activity_job::{
     script_grant_diff,
 };
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::scripts::ScriptGrantOptions;
 
 /// The `raised_by` mechanism of a script grant request.
@@ -88,17 +90,17 @@ pub struct ScriptGrantOverview {
 /// granted and that grant still stands; otherwise one is raised, which
 /// supersedes any older request for the script.
 pub(crate) fn raise_script_grant_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     snapshot: &ScriptSnapshot,
     refusal: &str,
     refusal_message: &str,
     run_id: Option<&str>,
     step_id: Option<&str>,
 ) -> Result<ScriptGrantRaised, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let asset = &snapshot.asset;
     let name = asset.name.clone();
-    let granted = rt.verified_script_grant(&name).ok().flatten();
+    let granted = rt.stored().verified_script_grant(&name).ok().flatten();
     let host_role = granted
         .as_ref()
         .map_or(ScriptHostRole::Owner, |grant| grant.host_role);
@@ -108,7 +110,7 @@ pub(crate) fn raise_script_grant_request(
         digest: asset.digest.clone(),
         capabilities: requested.key(),
     };
-    let lock = rt.paths().orbit_dir.join("script-grant-raise");
+    let lock = rt.base().paths().orbit_dir.join("script-grant-raise");
     let mut outcome = None;
     orbit_common::fs::io::with_exclusive_file_lock(
         &lock,
@@ -119,7 +121,7 @@ pub(crate) fn raise_script_grant_request(
                     "no holder task for script `{name}`'s grant requests"
                 ))
             })?;
-            rt.stores()
+            rt.stored().stores()
                     .tasks()
                     .with_task_write_lock(&holder.id, &mut || {
                         let existing = task::get_task_decision_requests(rt, &holder.id)?
@@ -147,7 +149,7 @@ pub(crate) fn raise_script_grant_request(
                             });
                             return Ok(());
                         }
-                        let granted_bytes = rt.granted_script_bytes(&name).ok().flatten();
+                        let granted_bytes = rt.stored().granted_script_bytes(&name).ok().flatten();
                         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
                         let granted_text = granted_bytes
                             .as_ref()
@@ -186,9 +188,9 @@ pub(crate) fn raise_script_grant_request(
                         )
                         .with_summary(summary, None)
                         .with_topic_and_filer(None, SYSTEM_ACTOR_LABEL.to_string())
-                        .with_category(&rt.workspace_id()?)
+                        .with_category(&rt.base().workspace_id()?)
                         .with_script_grant(ScriptGrantRequest {
-                            workspace_id: rt.workspace_id()?,
+                            workspace_id: rt.base().workspace_id()?,
                             name: name.clone(),
                             digest: asset.digest.clone(),
                             manifest_digest: asset.manifest_digest.clone(),
@@ -207,7 +209,7 @@ pub(crate) fn raise_script_grant_request(
                             run_id: run_id.map(str::to_string),
                             step_id: step_id.map(str::to_string),
                         });
-                        rt.stores().task_records().update(
+                        rt.stored().stores().task_records().update(
                             &holder.id,
                             TaskRecordUpdateParams {
                                 actor: SYSTEM_ACTOR_LABEL.to_string(),
@@ -236,17 +238,15 @@ pub(crate) fn raise_script_grant_request(
 
 /// The open holder task for `script`'s grant requests, filed as a
 /// `someday` task when `create` is set and none exists.
-fn script_grant_holder(
-    rt: &OrbitRuntime,
-    script: &str,
-    create: bool,
-) -> Result<Option<Task>, OrbitError> {
+fn script_grant_holder(rt: &Run, script: &str, create: bool) -> Result<Option<Task>, OrbitError> {
     let title = holder_title(script);
-    let found = task::list_task_metadata(rt)?.into_iter().find(|task| {
-        task.title == title
-            && task.tags.iter().any(|tag| tag == SCRIPT_GRANT_TASK_TAG)
-            && holder_open(task)
-    });
+    let found = task::list_task_metadata(rt.stored())?
+        .into_iter()
+        .find(|task| {
+            task.title == title
+                && task.tags.iter().any(|tag| tag == SCRIPT_GRANT_TASK_TAG)
+                && holder_open(task)
+        });
     if found.is_some() || !create {
         return Ok(found);
     }
@@ -277,7 +277,7 @@ fn script_grant_holder(
 }
 
 /// The open `script_grant` requests in this workspace, newest last.
-pub fn open_script_grant_requests(rt: &OrbitRuntime) -> Result<Vec<DecisionRequest>, OrbitError> {
+pub fn open_script_grant_requests(rt: &Run) -> Result<Vec<DecisionRequest>, OrbitError> {
     task::list_decision_requests(rt, Some(DecisionGate::ScriptGrant), None, false)
 }
 
@@ -287,7 +287,7 @@ pub fn open_script_grant_requests(rt: &OrbitRuntime) -> Result<Vec<DecisionReque
 /// answers. `reject` writes nothing; `grant` writes exactly the bound
 /// grant, or refuses when the script's bytes or requests moved on.
 pub(crate) fn apply_script_grant_answer(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     request: &DecisionRequest,
     answer_id: &str,
     actor_label: &str,
@@ -347,13 +347,13 @@ pub(crate) fn apply_script_grant_answer(
             request.id
         )));
     }
-    if payload.workspace_id != rt.workspace_id()? {
+    if payload.workspace_id != rt.base().workspace_id()? {
         return Err(not_applicable(format!(
             "decision request `{}` was raised for workspace {}",
             request.id, payload.workspace_id
         )));
     }
-    let catalog = rt.v2_script_catalog()?;
+    let catalog = rt.base().v2_script_catalog()?;
     let Some(asset) = catalog.get(script) else {
         return Err(superseded(format!("script `{script}` was removed")));
     };
@@ -370,7 +370,33 @@ pub(crate) fn apply_script_grant_answer(
             "script `{script}`'s requested capabilities changed"
         )));
     }
-    let requested = &payload.requested;
+    write_requested_grant(rt, script, digest, &payload.requested, actor_label, via).map_err(
+        |error| match error {
+            OrbitError::InvalidInput(message) => not_applicable(message),
+            other => other,
+        },
+    )
+}
+
+/// Write the grant a human's `grant` answer writes: exactly `requested` at
+/// `digest`, with `grantor` as grantor and the answer surface `via` as
+/// provenance. Refused, writing nothing, when the script's bytes are no
+/// longer `digest`. The `script_grant` answer and a `script` act's "Grant
+/// and run" both grant through this one function.
+pub(super) fn write_requested_grant(
+    rt: &Stored,
+    script: &str,
+    digest: &str,
+    requested: &ScriptGrantCapabilities,
+    grantor: &str,
+    via: &str,
+) -> Result<(), OrbitError> {
+    if is_automation_actor(grantor) {
+        return Err(OrbitError::decision_refused(
+            DecisionRefusalCode::CallerNotAllowed,
+            format!("a script grant is the human's; `{grantor}` is automation"),
+        ));
+    }
     rt.grant_script(
         script,
         &ScriptGrantOptions {
@@ -379,27 +405,23 @@ pub(crate) fn apply_script_grant_answer(
             timeout_seconds: requested.timeout_seconds,
             output_max_files: requested.output_max_files,
             output_max_file_bytes: requested.output_max_file_bytes,
-            grantor: Some(actor_label.to_string()),
+            grantor: Some(grantor.to_string()),
             provenance: Some(grant_provenance(via)),
-            expected_digest: Some(digest.clone()),
+            expected_digest: Some(digest.to_string()),
             ..Default::default()
         },
-    )
-    .map_err(|error| match error {
-        OrbitError::InvalidInput(message) => not_applicable(message),
-        other => other,
-    })?;
+    )?;
     Ok(())
 }
 
 /// Every script with its grant standing, live diff and open request, for
 /// the dashboard Scripts view.
-pub fn script_grant_overview(rt: &OrbitRuntime) -> Result<Vec<ScriptGrantOverview>, OrbitError> {
+pub fn script_grant_overview(rt: &Run) -> Result<Vec<ScriptGrantOverview>, OrbitError> {
     use crate::runtime::scripts::ScriptGrantState;
     let requests = open_script_grant_requests(rt).unwrap_or_default();
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let mut out = Vec::new();
-    for status in rt.script_statuses()? {
+    for status in rt.stored().script_statuses()? {
         let name = status.name.clone();
         let verified_grant = matches!(
             status.state,
@@ -408,6 +430,7 @@ pub fn script_grant_overview(rt: &OrbitRuntime) -> Result<Vec<ScriptGrantOvervie
         let mut state = status.state.as_str();
         if status.state == ScriptGrantState::Ungranted
             && rt
+                .stored()
                 .script_execution_history(&name, 20)
                 .unwrap_or_default()
                 .iter()
@@ -425,7 +448,7 @@ pub fn script_grant_overview(rt: &OrbitRuntime) -> Result<Vec<ScriptGrantOvervie
             let manifest = std::fs::read(&asset.manifest_path).unwrap_or_default();
             let entry = std::fs::read(&asset.entry_path).unwrap_or_default();
             let granted = if verified_grant {
-                rt.granted_script_bytes(&name).ok().flatten()
+                rt.stored().granted_script_bytes(&name).ok().flatten()
             } else {
                 None
             };
@@ -439,7 +462,7 @@ pub fn script_grant_overview(rt: &OrbitRuntime) -> Result<Vec<ScriptGrantOvervie
                 &text(&entry),
             );
             if status.state == ScriptGrantState::Stale {
-                stale_commit = script_change_commit(rt, asset);
+                stale_commit = script_change_commit(rt.base(), asset);
             }
         }
         let current_digest = status.asset.as_ref().map(|asset| asset.digest.clone());
@@ -481,7 +504,7 @@ pub fn script_grant_overview(rt: &OrbitRuntime) -> Result<Vec<ScriptGrantOvervie
 /// The latest commit that touched a script's manifest or entry, when
 /// the workspace is a Git checkout.
 fn script_change_commit(
-    rt: &OrbitRuntime,
+    rt: &Base,
     asset: &orbit_engine::activity_job::ScriptAsset,
 ) -> Option<String> {
     // Most commits walked back from HEAD; an older change is not named.
@@ -523,7 +546,7 @@ fn script_change_commit(
 /// reviewed, and records `dashboard` as provenance. The web layer has
 /// already admitted the operator session.
 pub fn grant_script_from_dashboard(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     digest: &str,
     grantor: String,
@@ -547,17 +570,18 @@ pub fn grant_script_from_dashboard(
             Some("dashboard".to_string()),
         )?;
     } else {
-        let catalog = rt.v2_script_catalog()?;
+        let catalog = rt.base().v2_script_catalog()?;
         let asset = catalog.get(name).ok_or_else(|| {
             OrbitError::InvalidInput(format!("no script named `{name}` in this workspace"))
         })?;
         let host_role = rt
+            .stored()
             .verified_script_grant(name)
             .ok()
             .flatten()
             .map_or(ScriptHostRole::Owner, |grant| grant.host_role);
         let requested = ScriptGrantCapabilities::requested_by(&asset.spec, host_role);
-        rt.grant_script(
+        rt.stored().grant_script(
             name,
             &ScriptGrantOptions {
                 network: Some(requested.network),
@@ -572,7 +596,8 @@ pub fn grant_script_from_dashboard(
             },
         )?;
     }
-    rt.verified_script_grant(name)?
+    rt.stored()
+        .verified_script_grant(name)?
         .ok_or_else(|| OrbitError::Execution(format!("script `{name}` grant was not recorded")))
 }
 
@@ -598,6 +623,6 @@ fn grant_provenance(via: &str) -> String {
     }
 }
 
-fn short(digest: &str) -> &str {
+pub(super) fn short(digest: &str) -> &str {
     digest.get(..12).unwrap_or(digest)
 }

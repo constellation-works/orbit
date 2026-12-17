@@ -1,3 +1,9 @@
+---
+type: context
+summary: "Full text of the AGENTS.md code rules that need more than one line."
+created_date: 2026-11-22
+---
+
 # Code rules
 
 The full text behind the `## Code` bullets of the root [`AGENTS.md`](../../AGENTS.md) that need more than a line.
@@ -5,7 +11,7 @@ The full text behind the `## Code` bullets of the root [`AGENTS.md`](../../AGENT
 - Names must be greppable. A `pub`/`pub(crate)` item used outside its module gets a name that says what it does and is near-unique in the repo (`role_styled_text`, not `text`; avoid bare `run`, `handle`, `process`, `new_state`). Never encode the file path in a name (`text_oc`); it lies after a move.
 - Call such functions through their module (`use crate::output::common::color;` then `color::text(…)`), not `use …::{text}`, so `grep 'color::text('` finds every call site. Rename generic names when you touch them, not in bulk.
 - User-facing CLI help and errors, MCP descriptions and UI text must stand alone: no Orbit source-tree paths or repo docs, only verified published docs or installed resources. Contributor docs may cite source paths; user-workspace paths like `.orbit/tmp/` are fine.
-- Skill docs are canonical under `crates/orbit-core/assets/skills/`; after editing, run `scripts/sync-plugin-skills.sh` to regenerate `plugin/skills/`.
+- Skill docs are canonical under `crates/orbit-core/assets/skills/`; after editing, run `scripts/plugins/sync-plugin-skills.sh` to regenerate `plugin/skills/`.
 
 ## Builtin MCP tool companions
 
@@ -54,9 +60,15 @@ fixture when a plan adds, removes or renames a builtin MCP tool, or changes its
 advertised description or input schema. A placement-only change, id-route-only
 change, or implementation-only edit that leaves the advertised name,
 description and input schema unchanged does not trigger it. Keep the measured
-surface within the recorded ceilings. If a change requires more surface, raise
-only the affected ceiling in this file as a reviewed decision and explain in
-the PR why the role needs the extra surface, as the file comment requires.
+surface within the recorded ceilings. `make goldens` runs this check as
+`role_surface_budget` through its golden script, so an overrun fails before
+handoff. The golden script also runs the short-help and MCP description length
+bounds (`help_row::every_short_help_row_fits_one_short_line`,
+`property_description::advertised_property_descriptions_stay_within_length_bound`
+and `mcp_roundtrip::role_tools_list_descriptions_and_byte_budgets`), which have
+no regeneration mode and run as checks even under `UPDATE=1`. If a change requires more surface, raise only the affected ceiling in
+this file as a reviewed decision and explain in the PR why the role needs the
+extra surface, as the file comment requires.
 
 Each advertised builtin tool description is also bounded at 300 characters
 (`chars().count()`). Move detailed policy or rules into the installed Orbit
@@ -98,26 +110,66 @@ document set above. Use `rg -n -F '<name>' docs website/src/content ARCHITECTURE
 crates/orbit-core/assets/skills plugin/skills` and `rg -n -F '<name>'
 crates/*/AGENTS.md crates/*/CLAUDE.md`.
 
-Declare `scripts/removed-code-identifiers-allowlist.json` with `file:` when a
+Declare `scripts/docs/removed-code-identifiers-allowlist.json` with `file:` when a
 mention will stay as a legitimate keep. Also declare it when the plan renames or
 moves a document it keys on. Find such entries with
-`rg -n -F '<doc path>' scripts/removed-code-identifiers-allowlist.json`. Declare
+`rg -n -F '<doc path>' scripts/docs/removed-code-identifiers-allowlist.json`. Declare
 it as well when a diff removes a guarded identifier and removes its last matching
 mention from a document keyed for that identifier, even if the document stays at
 the same path; remove the now-stale allowlist entry. An unrelated existing entry
 may remain and does not need cleanup. Add no companion without one of these
 results.
-`scripts/check-removed-code-identifiers.py` fails an unrecorded stale name and
+`scripts/docs/check-removed-code-identifiers.py` fails an unrecorded stale name and
 accepts only an `(identifier, doc)` entry with a reason.
 
 Declaring the allowlist does not authorize weakening, bypassing or pre-filling
 the guard: add an entry only for a stale name the guard reports in this diff, with
-its reason, and never edit `scripts/check-removed-code-identifiers.py` or its
+its reason, and never edit `scripts/docs/check-removed-code-identifiers.py` or its
 fixtures to get past it. Its fixtures run with
-`python3 scripts/test-ci-fast-guards.py RemovedCodeIdentifierTests`.
+`python3 scripts/ci/test-ci-fast-guards.py RemovedCodeIdentifierTests`.
 
 This rule stays out of the shipped skill reference: its guard and allowlist exist
 only in this checkout, so a consumer workspace has neither file.
+
+## orbit-core module facades
+
+`crates/orbit-core/AGENTS.md` makes each `app/<subject>/` and `unit/<name>/`
+directory reach its callers only through its `mod.rs` facade. When a plan
+does either of these, declare that `mod.rs` with `file:` and cite its
+`path:line` evidence in `assessment_rationale`:
+
+- adds a child module declaration (`mod x;`, any visibility), with or without
+  a new file; or
+- adds, changes or removes a `pub`, `pub(crate)` or `pub use` re-export in
+  that file, including a `#[cfg(feature = "test-support")]` hook.
+
+No declaration comes from these alone:
+
+- body-only edits to a child module that leave the `mod` declarations and
+  re-exports in `mod.rs` unchanged;
+- a private item or private `use` in a child module or in `mod.rs`, since
+  nothing outside the directory can name it through the facade;
+- a caller that only uses an export the facade already has.
+
+A plan that edits a facade without declaring it widens onto the `mod.rs`
+mid-run, as `app/resident/mod.rs` has repeatedly. Declare it up front.
+
+## RuntimeHost capability triples
+
+When a plan adds a required method to, or changes a required method signature on, a `RuntimeHost` capability trait, declare three `file:` selectors with the same `<trait>` name (`dispatch`, `environment`, `lifecycle`, `recovery`, `review`):
+
+- `crates/orbit-engine/src/context/hosts/runtime_host/<trait>.rs` (trait definition, e.g. `Dispatch`)
+- `crates/orbit-core/src/adapter/engine_host/runtime_host/host/<trait>.rs` (`impl <Trait> for EngineHost`)
+- `crates/orbit-engine/src/test_support/host/<trait>.rs` (`__orbit_test_host_<trait>` defaults via `test_support::impl_test_host!`)
+
+The environment triple covers `HostEnvironment` and its `RuntimeHostRunSettings` supertrait. `HostEnvironment` is defined in `crates/orbit-engine/src/context/hosts/runtime_host/environment.rs`, but `RuntimeHostRunSettings` is defined in the facade `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs`: a plan that changes its required method declares `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs` as the definition file, plus the `EngineHost` impl and the `__orbit_test_host_run_settings` default in the two environment files (`crates/orbit-core/src/adapter/engine_host/runtime_host/host/environment.rs` and `crates/orbit-engine/src/test_support/host/environment.rs`).
+
+No companion comes from these alone:
+
+- a trait method with a default body;
+- a body-only adapter edit that keeps the trait surface unchanged.
+
+A plan that changes the trait surface without declaring all three widens mid-run, as recent `Dispatch` additions (`run_script_line`, `load_script_act`/`record_script_act`, `record_resident_conversation_ref`) have repeatedly. Declare them up front.
 
 ## CodeQL helper selection
 

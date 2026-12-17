@@ -111,6 +111,7 @@ with open({calls:?}, "a", encoding="utf-8") as handle:
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     calls
@@ -120,7 +121,7 @@ with open({calls:?}, "a", encoding="utf-8") as handle:
 /// claim: `state_automation` plus every member's task id. Prepare accepts
 /// that claim only from this run. Returns the run and its input.
 pub(super) fn claimed_preparation_run(workspace: &Workspace, tasks: &[&Task]) -> (String, Value) {
-    let store = workspace.runtime.sqlite_store().unwrap();
+    let store = workspace.runtime.stored().sqlite_store().unwrap();
     let state = workspace.routine_state();
     let members = tasks
         .iter()
@@ -185,12 +186,12 @@ pub(super) fn claimed_preparation_run(workspace: &Workspace, tasks: &[&Task]) ->
             ))
             .unwrap()
     );
-    pin_attempt_source(&workspace.runtime, &attempt).unwrap();
+    pin_attempt_source(workspace.runtime.stored(), &attempt).unwrap();
     (run.run_id, input)
 }
 
 pub(super) fn install_routine(workspace: &Workspace) {
-    let routines = workspace.runtime.shared_root().join("routines");
+    let routines = workspace.runtime.base().shared_root().join("routines");
     std::fs::create_dir_all(&routines).unwrap();
     std::fs::write(
         routines.join("fixture-pilot.yaml"),
@@ -203,7 +204,11 @@ pub(super) fn install_routine(workspace: &Workspace) {
 /// succeeds whenever it starts. It never calls `prepare_task_pilot`, so
 /// only run start can refuse its bundle.
 fn install_probe_job(workspace: &Workspace) -> std::path::PathBuf {
-    let jobs = workspace.runtime.global_root().join("resources/jobs");
+    let jobs = workspace
+        .runtime
+        .base()
+        .global_root()
+        .join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     let path = jobs.join("mixed_crew_probe.yaml");
     std::fs::write(
@@ -270,7 +275,7 @@ fn a_preparation_pass_assesses_two_crews_as_separate_partitions() {
         Some("haiku"),
         "the pass records the first task's crew: {run:?}"
     );
-    let pipeline = orbit_core::app::run::read_run_state(&workspace.runtime, &run_id)
+    let pipeline = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &run_id)
         .unwrap()
         .unwrap()
         .pipeline;
@@ -292,7 +297,7 @@ fn a_preparation_pass_assesses_two_crews_as_separate_partitions() {
     assert_eq!(pipeline["apply"]["applied_count"], 2, "{pipeline}");
     for id in [&haiku.id, &sol.id] {
         assert_eq!(
-            task::get_task(&workspace.runtime, id)
+            task::get_task(workspace.runtime.stored(), id)
                 .unwrap()
                 .context_files,
             ["file:README.md"],
@@ -311,7 +316,8 @@ fn an_operator_mixed_crew_bundle_is_still_refused() {
     let calls = install_provider(&workspace);
     let haiku = task(&workspace, "haiku sibling", "haiku");
     let sol = task(&workspace, "sol sibling", "sol");
-    let before = [&haiku.id, &sol.id].map(|id| task::get_task(&workspace.runtime, id).unwrap());
+    let before =
+        [&haiku.id, &sol.id].map(|id| task::get_task(workspace.runtime.stored(), id).unwrap());
     let job = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("assets/jobs/task_pilot_pipeline.yaml");
     let error = orbit_core::app::run::run_job_v2_from_yaml(
@@ -333,7 +339,10 @@ fn an_operator_mixed_crew_bundle_is_still_refused() {
     );
     assert_eq!(std::fs::read_to_string(&calls).unwrap(), "", "{error}");
     for task in before {
-        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+        assert_eq!(
+            task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+            task
+        );
     }
 }
 
@@ -371,9 +380,17 @@ fn auto_dispatch_runs_partition_mixed_crew_tasks_into_singleton_bundles() {
         },
     )
     .unwrap();
-    let job = workspace.runtime.global_root().join("resources/jobs");
+    let job = workspace
+        .runtime
+        .base()
+        .global_root()
+        .join("resources/jobs");
     std::fs::create_dir_all(&job).unwrap();
-    let activities = workspace.runtime.global_root().join("resources/activities");
+    let activities = workspace
+        .runtime
+        .base()
+        .global_root()
+        .join("resources/activities");
     std::fs::create_dir_all(&activities).unwrap();
     std::fs::copy(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/activities/list_backlog_tasks.yaml"),
@@ -403,7 +420,7 @@ fn auto_dispatch_runs_partition_mixed_crew_tasks_into_singleton_bundles() {
 
     let run = orbit_core::app::run::show_job_run(&workspace.runtime, &queued.run_id).unwrap();
     assert_eq!(run.state, JobRunState::Success, "{run:?}");
-    let pipeline = orbit_core::app::run::read_run_state(&workspace.runtime, &queued.run_id)
+    let pipeline = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &queued.run_id)
         .unwrap()
         .unwrap()
         .pipeline;
@@ -475,7 +492,7 @@ fn a_non_pilot_job_refuses_mixed_crews_under_any_unproven_claim() {
     let run = orbit_core::app::run::show_job_run(&workspace.runtime, &queued.run_id).unwrap();
     assert_eq!(run.state, JobRunState::Failed, "{run:?}");
     assert_eq!(run.resolved_crew, None, "{run:?}");
-    let checked = orbit_core::app::run::read_run_state(&workspace.runtime, &queued.run_id)
+    let checked = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &queued.run_id)
         .unwrap()
         .is_some_and(|state| state.pipeline.get("check").is_some());
     assert!(!checked, "the probe step must not run: {run:?}");
@@ -490,6 +507,7 @@ fn a_live_claim_admits_mixed_crews_only_in_its_own_pilot_run() {
     let (haiku, sol, run_id, input) = live_preparation_claim(&workspace);
     let job = workspace
         .runtime
+        .base()
         .global_root()
         .join("resources/jobs/task_pilot_pipeline.yaml");
     assert_refused_at_start(
@@ -499,7 +517,7 @@ fn a_live_claim_admits_mixed_crews_only_in_its_own_pilot_run() {
     assert_eq!(std::fs::read_to_string(&calls).unwrap(), "");
     for id in [&haiku.id, &sol.id] {
         assert!(
-            task::get_task(&workspace.runtime, id)
+            task::get_task(workspace.runtime.stored(), id)
                 .unwrap()
                 .context_files
                 .is_empty()
@@ -541,7 +559,8 @@ fn drain_pilot_repartitions_after_crew_edits_before_start() {
         "workspace_auto_pipeline".into(),
         json!({}),
     );
-    orbit_core::app::run::write_run_state(&workspace.runtime, &drain.run_id, &drain_state).unwrap();
+    orbit_core::app::run::write_run_state(workspace.runtime.stored(), &drain.run_id, &drain_state)
+        .unwrap();
     workspace
         .jobs
         .mark_job_run_running(&drain.run_id, Utc::now(), std::process::id())
@@ -564,7 +583,7 @@ fn drain_pilot_repartitions_after_crew_edits_before_start() {
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &workspace.runtime,
+        workspace.runtime.stored(),
         &pilot.run_id,
         &PipelineState::new(
             pilot.run_id.clone(),
@@ -581,7 +600,8 @@ fn drain_pilot_repartitions_after_crew_edits_before_start() {
         false,
         Utc::now(),
     ));
-    orbit_core::app::run::write_run_state(&workspace.runtime, &drain.run_id, &drain_state).unwrap();
+    orbit_core::app::run::write_run_state(workspace.runtime.stored(), &drain.run_id, &drain_state)
+        .unwrap();
     // Checkpoint: the child is persisted but not started. Crew edits via
     // the task API are the operator's authoritative reassignment.
     for (task, crew) in [(&first, "haiku"), (&second, "sol")] {
@@ -600,7 +620,7 @@ fn drain_pilot_repartitions_after_crew_edits_before_start() {
         .unwrap_or_else(|error| panic!("stale drain selection must replan, not fail: {error}"));
     let run = orbit_core::app::run::show_job_run(&workspace.runtime, &pilot.run_id).unwrap();
     assert_eq!(run.state, JobRunState::Success, "{run:?}");
-    let pipeline = orbit_core::app::run::read_run_state(&workspace.runtime, &pilot.run_id)
+    let pipeline = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &pilot.run_id)
         .unwrap()
         .unwrap()
         .pipeline;

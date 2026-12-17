@@ -53,9 +53,7 @@ fn dashboard_task_writes_return_the_core_preflight_warnings() {
         || {
             let fixture = Fixture::new();
             let required_tool = "orbit.search";
-            fixture
-                .runtime
-                .disable_tool(required_tool)
+            orbit_core::adapter::command::disable_tool(fixture.runtime.host(), required_tool)
                 .expect("disable required tool");
             let server = fixture.server(true);
 
@@ -268,7 +266,9 @@ fn dashboard_status_change_on_a_run_owned_task_offers_the_force_override() {
             assert_eq!(body["run_id"], json!(run.run_id), "{body}");
             assert_eq!(body["run_state"], json!("pending"), "{body}");
             assert_eq!(
-                task::get_task(&fixture.runtime, &id).expect("task").status,
+                task::get_task(fixture.runtime.stored(), &id)
+                    .expect("task")
+                    .status,
                 TaskStatus::Proposed,
                 "a refused change writes nothing"
             );
@@ -315,7 +315,9 @@ fn dashboard_archive_of_a_run_owned_task_offers_the_force_override() {
             assert_eq!(body["guard"], json!("run_still_owns_task"), "{body}");
             assert_eq!(body["run_id"], json!(run.run_id), "{body}");
             assert_eq!(
-                task::get_task(&fixture.runtime, &id).expect("task").status,
+                task::get_task(fixture.runtime.stored(), &id)
+                    .expect("task")
+                    .status,
                 TaskStatus::Backlog,
                 "a refused archive writes nothing"
             );
@@ -383,7 +385,7 @@ fn dashboard_update_of_a_run_owned_task_keeps_the_strict_context_check() {
                 "{refused}"
             );
             assert!(
-                task::get_task(&fixture.runtime, &id)
+                task::get_task(fixture.runtime.stored(), &id)
                     .expect("task")
                     .context_files
                     .is_empty()
@@ -433,10 +435,10 @@ fn dashboard_approval_refuses_while_a_local_run_owns_the_task() {
             let mut proposed_run = own_pending(&fixture, &proposed);
             let mut review_run = own_pending(&fixture, &review);
             for id in [&proposed, &review] {
-                let task = task::get_task(&fixture.runtime, id).expect("task");
+                let task = task::get_task(fixture.runtime.stored(), id).expect("task");
                 assert!(task.job_run_id.is_none(), "{id}");
                 assert!(
-                    task::inspect_execution_claims(&fixture.runtime)
+                    task::inspect_execution_claims(fixture.runtime.stored())
                         .expect("claims")
                         .iter()
                         .all(|inspection| inspection.claim.task_id != *id),
@@ -496,7 +498,7 @@ fn dashboard_approval_preserves_open_revision_decisions() {
             }
             let server = fixture.server(true);
             for id in [&proposed, &review] {
-                let task = task::get_task(&fixture.runtime, id).expect("task");
+                let task = task::get_task(fixture.runtime.stored(), id).expect("task");
                 let request = DecisionRequest::new(
                     id.clone(),
                     DecisionGate::AgentRequest,
@@ -507,6 +509,7 @@ fn dashboard_approval_preserves_open_revision_decisions() {
                             consequence: "Accept".into(),
                             option: None,
                             risk_tier: Default::default(),
+                            acts: Vec::new(),
                         },
                         DecisionAnswer {
                             id: "reject".into(),
@@ -514,6 +517,7 @@ fn dashboard_approval_preserves_open_revision_decisions() {
                             consequence: "Decline".into(),
                             option: None,
                             risk_tier: Default::default(),
+                            acts: Vec::new(),
                         },
                     ],
                     DecisionBinding::for_task(&task, None),
@@ -682,7 +686,7 @@ fn dashboard_answers_a_decision_request_as_human() {
 
             let fixture = Fixture::new();
             let id = seed(&fixture, "Blocked awaiting a decision", TaskStatus::Blocked);
-            let history = task::get_task_history(&fixture.runtime, &id).unwrap();
+            let history = task::get_task_history(fixture.runtime.stored(), &id).unwrap();
             let blocked_at = history
                 .iter()
                 .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -698,6 +702,7 @@ fn dashboard_answers_a_decision_request_as_human() {
                         label: "Drop criterion 2".to_string(),
                         consequence: "the old API stays retired".to_string(),
                         option: None,
+                        acts: Vec::new(),
                     },
                     DecisionAnswer {
                         risk_tier: Default::default(),
@@ -705,6 +710,7 @@ fn dashboard_answers_a_decision_request_as_human() {
                         label: "Dismiss".to_string(),
                         consequence: "Leave blocked, stop asking for this episode.".to_string(),
                         option: None,
+                        acts: Vec::new(),
                     },
                 ],
                 DecisionBinding::BlockEpisode {
@@ -829,7 +835,7 @@ fn web_status_updates_record_surface_caller_note_audit_and_preserve_legacy_event
             // directly to `events.jsonl` to prove older history still loads.
             let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
                 &fixture_store::maintenance::task_registry::task_registry_path(
-                    &fixture.runtime.global_root(),
+                    &fixture.runtime.base().global_root(),
                 ),
             )
             .expect("open task registry");
@@ -930,7 +936,7 @@ fn web_status_updates_record_surface_caller_note_audit_and_preserve_legacy_event
 
             // 3. Owning host recorded `task.mutation` audit rows for the web writes.
             let audits = orbit_core::app::audit::list_audit_events(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 None,
                 Some("task.mutation".to_string()),
                 None,

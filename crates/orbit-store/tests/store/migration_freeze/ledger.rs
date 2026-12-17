@@ -861,6 +861,27 @@ fn legacy_db_adopts_versioned_ledger() {
                 "migration.v0107".to_string(),
                 "consensus_lease_elected_term".to_string()
             ),
+            (
+                "migration.v0108".to_string(),
+                "compressed_terminal_pipeline".to_string()
+            ),
+            (
+                "migration.v0109".to_string(),
+                "prune_unused_command_audit_indexes".to_string()
+            ),
+            ("migration.v0110".to_string(), "friction_actor".to_string()),
+            (
+                "migration.v0111".to_string(),
+                "drain_start_cutoff".to_string()
+            ),
+            (
+                "migration.v0112".to_string(),
+                "job_run_bindings".to_string()
+            ),
+            (
+                "migration.v0113".to_string(),
+                "audit_plugin_binding".to_string()
+            ),
         ]
     );
 }

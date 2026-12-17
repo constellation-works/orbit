@@ -5,15 +5,19 @@
 
 use orbit_core::app::task;
 use orbit_engine::{Dispatch, ReviewGate};
-use orbit_types::workflow::OwedCriterion;
+use orbit_types::task::TaskDecision;
+use orbit_types::workflow::{
+    OwedCriterion, POST_DEPLOY_OWED_EVENT, POST_DEPLOY_RECORDED_EVENT, PostDeployOutcome,
+    PostDeployOwed, PostDeployResult,
+};
 
 use super::*;
 
-const HOST: &str = "hm_owner";
+pub(super) const HOST: &str = "hm_owner";
 
-const COMMAND: &str = "orbit-latency --samples 20 /api/workflows/auto/readiness";
+pub(super) const COMMAND: &str = "orbit-latency --samples 20 /api/workflows/auto/readiness";
 
-fn owed() -> OwedCriterion {
+pub(super) fn owed() -> OwedCriterion {
     OwedCriterion {
         criterion: 1,
         host: HOST.into(),
@@ -25,7 +29,7 @@ fn owed() -> OwedCriterion {
 
 /// Apply the owner pilot's assessment of the pair's task, typing criterion 1
 /// post-deploy when `typed`.
-fn assess(pair: &Pair, typed: bool) {
+pub(super) fn assess(pair: &Pair, typed: bool) {
     let owner = &pair.wire.owner;
     let task = &pair.tasks[0];
     let action = |name: &str, input: Value| {
@@ -45,21 +49,43 @@ fn assess(pair: &Pair, typed: bool) {
     } else {
         json!([])
     };
+    // A checkout under version control must prove what the pilot inspected.
+    let has_commit = crate::git_test_support::command()
+        .arg("-C")
+        .arg(&pair.owner_repo)
+        .args(["rev-parse", "--verify", "-q", "HEAD"])
+        .output()
+        .unwrap()
+        .status
+        .success();
+    let inspected = if has_commit {
+        json!({
+            "observed_revision": git(&pair.owner_repo, &["rev-parse", "HEAD"]).trim(),
+            "observed_tree": git(&pair.owner_repo, &["rev-parse", "HEAD^{tree}"]).trim(),
+        })
+    } else {
+        json!({})
+    };
+    let mut result = json!({"partition_index": 0, "task_ids": [task], "tasks": [{
+        "task_id": task, "context_files_after": ["file:src/f0.rs"],
+        "disposition": "selectors", "recommended_crew": "fixture",
+        "recommended_complexity": "low", "confidence": "high",
+        "assessment_rationale": "The file contains the repair.",
+        "validation_approach": "Land the handoff.",
+        "evidence_gaps": [], "reassessment_triggers": [], "blocked_by": [],
+        "adr_conflicts": [], "utility_warnings": [], "surface_warnings": [],
+        "duplicate_of": null, "already_landed": null,
+        "post_deploy": post_deploy,
+    }]});
+    result
+        .as_object_mut()
+        .unwrap()
+        .extend(inspected.as_object().unwrap().clone());
     let applied = action(
         "apply_task_pilot_results",
         json!({
             "workspace_path": pair.owner_repo, "prepared": prepared,
-            "results": [{"partition_index": 0, "task_ids": [task], "tasks": [{
-                "task_id": task, "context_files_after": ["file:src/f0.rs"],
-                "disposition": "selectors", "recommended_crew": "fixture",
-                "recommended_complexity": "low", "confidence": "high",
-                "assessment_rationale": "The file contains the repair.",
-                "validation_approach": "Land the handoff.",
-                "evidence_gaps": [], "reassessment_triggers": [], "blocked_by": [],
-                "adr_conflicts": [], "utility_warnings": [], "surface_warnings": [],
-                "duplicate_of": null, "already_landed": null,
-                "post_deploy": post_deploy,
-            }]}],
+            "results": [result],
         }),
     );
     assert_eq!(applied["applied_count"], 1, "{applied}");
@@ -85,9 +111,10 @@ fn hand_off_owing(pair: &Pair) -> (Value, TaskHandoff, String) {
 
 fn authorize_landing(pair: &Pair, delivered: &TaskHandoff) -> (String, ClaimInvocation) {
     let owner = &pair.wire.owner;
-    let handoff_id = orbit_core::app::review::accepted_task_handoff(owner, &delivered.claim_id)
-        .unwrap()
-        .handoff_id;
+    let handoff_id =
+        orbit_core::app::review::accepted_task_handoff(owner.stored(), &delivered.claim_id)
+            .unwrap()
+            .handoff_id;
     let context = ClaimInvocation::trusted_operator(
         delivered.task_id.clone(),
         delivered.claim_id.clone(),
@@ -118,7 +145,7 @@ fn authorize_landing(pair: &Pair, delivered: &TaskHandoff) -> (String, ClaimInvo
             },
         ),
     ] {
-        task::mutate_execution_claim(owner, Some(&context), id, &mutation).unwrap();
+        task::mutate_execution_claim(owner.host(), Some(&context), id, &mutation).unwrap();
     }
     (handoff_id, context)
 }
@@ -150,6 +177,35 @@ fn a_claimed_handoff_owing_a_typed_criterion_lands_in_review() {
         delivered.run_id.as_str(),
         "{task}"
     );
+    let expected_owed = PostDeployOwed {
+        run_id: delivered.run_id.clone(),
+        criteria: vec![owed()],
+    };
+    let owed_entry = task::get_task_history(owner.stored(), &delivered.task_id)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|entry| entry.event == POST_DEPLOY_OWED_EVENT)
+        .expect("claimed handoff post_deploy_owed history entry");
+    assert_eq!(
+        owed_entry.decision,
+        Some(TaskDecision::PostDeployOwed(expected_owed.clone()))
+    );
+    assert_eq!(
+        owed_entry.note,
+        Some(serde_json::to_string(&expected_owed).unwrap())
+    );
+    assert!(
+        task["history"]
+            .as_array()
+            .expect("raw history")
+            .iter()
+            .any(|entry| {
+                entry["event"] == POST_DEPLOY_OWED_EVENT
+                    && entry["decision"]["kind"] == "post_deploy_owed"
+            }),
+        "raw history must expose typed post_deploy_owed decision: {task}"
+    );
 }
 
 fn a_claimed_handoff_owing_an_untyped_criterion_is_refused() {
@@ -157,9 +213,11 @@ fn a_claimed_handoff_owing_an_untyped_criterion_is_refused() {
     assess(&pair, false);
     let (settled, delivered, drain) = hand_off_owing(&pair);
     assert_eq!(settled["settlement_refused"], 1, "{settled}");
-    let refused =
-        orbit_core::unit::distributed::pull_drain_refused_settlements(&pair.follower, &drain)
-            .unwrap();
+    let refused = orbit_core::unit::distributed::pull_drain_refused_settlements(
+        pair.follower.stored(),
+        &drain,
+    )
+    .unwrap();
     assert!(
         refused[0]
             .reason
@@ -328,6 +386,25 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
             let shown = pair.owner_task(&first.task_id);
             assert_eq!(shown["status"], "done", "{shown}");
             assert_eq!(shown["owed_criteria"][0]["state"], "met", "{shown}");
+            let expected_result = PostDeployResult {
+                criterion: 1,
+                outcome: PostDeployOutcome::Met,
+                evidence: "Measured on the deployed owner host.".into(),
+            };
+            let recorded_entry = task::get_task_history(owner.stored(), &first.task_id)
+                .unwrap()
+                .into_iter()
+                .rev()
+                .find(|entry| entry.event == POST_DEPLOY_RECORDED_EVENT)
+                .expect("post_deploy_recorded history entry");
+            assert_eq!(
+                recorded_entry.decision,
+                Some(TaskDecision::PostDeployResult(expected_result.clone()))
+            );
+            assert_eq!(
+                recorded_entry.note,
+                Some(serde_json::to_string(&expected_result).unwrap())
+            );
         }
     }
 }

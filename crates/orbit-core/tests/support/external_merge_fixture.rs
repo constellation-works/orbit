@@ -12,7 +12,7 @@ use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions, SweepOutcom
 use orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::app::task::{self, ExternalMergeSettlement};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
     PullRequestMergeOutcome, TaskPrForge,
@@ -28,11 +28,11 @@ use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_p
 use orbit_store::{AdmissionCall, TaskCoordination};
 use orbit_types::task::ExternalRef;
 use orbit_types::task::{TaskComplexity, TaskStatus};
-use orbit_types::workflow::ReviewTiming;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::handoff::{
     HandoffCandidate, HandoffDelivery, HandoffReview, HandoffReviewDisposition, TaskHandoff,
 };
+use orbit_types::workflow::{ReviewTiming, UnmetCriterion};
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
@@ -85,6 +85,8 @@ pub(crate) const LAND_READ_CAP: u32 = 8;
 #[derive(Default)]
 pub(crate) struct ForgeState {
     pub(crate) fail_merged: bool,
+    /// Merged-pull-request reads still to fail before the forge recovers.
+    pub(crate) failing_merged_reads: u32,
     pub(crate) recent: Vec<MergedPullRequest>,
     pub(crate) older: BTreeMap<u64, MergedPullRequest>,
     pub(crate) unmerged: BTreeMap<u64, &'static str>,
@@ -97,10 +99,16 @@ pub(crate) struct ForgeState {
     pub(crate) answers: VecDeque<MergeabilityAnswer>,
     pub(crate) repeat: Option<MergeabilityAnswer>,
     pub(crate) reads: u32,
+    pub(crate) merged_list_reads: u32,
+    pub(crate) merged_single_reads: u32,
     /// The head reports no required check run at all.
     pub(crate) no_required_checks: bool,
     /// Required checks the scripted head reports as failed.
     pub(crate) failed_checks: Vec<String>,
+    pub(crate) missing_checks: Vec<String>,
+    pub(crate) inconclusive_checks: Vec<String>,
+    pub(crate) requires_status_checks: Option<bool>,
+    pub(crate) coverage: Option<(String, Vec<String>)>,
     /// Required checks the scripted head reports as pending, and per-read overrides.
     pub(crate) pending_checks: Vec<String>,
     pub(crate) pending_check_answers: VecDeque<Vec<String>>,
@@ -109,10 +117,24 @@ pub(crate) struct ForgeState {
     pub(crate) head_answers: VecDeque<String>,
     /// Refusal reason returned by `merge_pull_request` instead of merging.
     pub(crate) merge_refusal: Option<String>,
+    /// Reason `merge_pull_request` reports that no merge request was sent.
+    pub(crate) merge_not_sent: Option<String>,
     /// Error returned by `merge_pull_request` instead of merging.
     pub(crate) merge_error: Option<String>,
     pub(crate) merges: Vec<(u64, String)>,
     pub(crate) landed: Option<MergedPullRequest>,
+}
+
+impl ForgeState {
+    /// Whether this merged-pull-request read fails, spending one scripted
+    /// failure.
+    fn fails_merged_read(&mut self) -> bool {
+        if self.failing_merged_reads > 0 {
+            self.failing_merged_reads -= 1;
+            return true;
+        }
+        self.fail_merged
+    }
 }
 
 #[derive(Default, Clone)]
@@ -210,14 +232,34 @@ impl FakeForge {
         self.0.lock().unwrap().merge_refusal = reason.map(str::to_string);
     }
 
+    /// Configure `merge_pull_request` to report that no request was sent, as a
+    /// failed pre-send read or audit does, or `None` to allow merges.
+    pub(crate) fn not_send_merge(&self, reason: Option<&str>) {
+        self.0.lock().unwrap().merge_not_sent = reason.map(str::to_string);
+    }
+
     /// Error `merge_pull_request` returns instead of merging, or `None` to
     /// allow a merge unless a refusal is configured.
     pub(crate) fn fail_merge(&self, error: Option<&str>) {
         self.0.lock().unwrap().merge_error = error.map(str::to_string);
     }
 
+    /// Fail the next `count` merged-pull-request reads, as a forge outage
+    /// that recovers would.
+    pub(crate) fn fail_merged_reads(&self, count: u32) {
+        self.0.lock().unwrap().failing_merged_reads = count;
+    }
+
     pub(crate) fn reads(&self) -> u32 {
         self.0.lock().unwrap().reads
+    }
+
+    pub(crate) fn merged_list_reads(&self) -> u32 {
+        self.0.lock().unwrap().merged_list_reads
+    }
+
+    pub(crate) fn merged_single_reads(&self) -> u32 {
+        self.0.lock().unwrap().merged_single_reads
     }
 
     pub(crate) fn merges(&self) -> Vec<(u64, String)> {
@@ -229,11 +271,8 @@ impl FakeForge {
             pull,
             head_sha: LAND_HEAD.into(),
             conflicting,
-            failed_required_checks: Vec::new(),
-            pending_required_checks: Vec::new(),
             passed_required_checks: vec!["Test".into()],
-            unreported_required_checks: Vec::new(),
-            requires_status_checks: None,
+            ..PullRequestBlockers::default()
         }
     }
 
@@ -250,6 +289,31 @@ impl FakeForge {
 }
 
 impl TaskPrForge for FakeForge {
+    fn hosted_bubblewrap_tests(
+        &self,
+        _: &Path,
+        number: u64,
+        head: &str,
+        _final_pass: bool,
+    ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
+        assert_eq!(number, LAND_PR);
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .coverage
+            .as_ref()
+            .filter(|(sha, _)| sha == head)
+            .map(|(_, tests)| {
+                let mut evidence = orbit_types::workflow::ObservedEvidence::new(
+                    orbit_types::workflow::PostHandoffEvidence::BubblewrapTests,
+                    format!("hosted Linux CI passed on head {head}"),
+                );
+                evidence.bubblewrap_tests.clone_from(tests);
+                evidence
+            }))
+    }
+
     fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
         let state = self.0.lock().unwrap();
         let mut pulls: Vec<_> = state.open.values().cloned().collect();
@@ -316,6 +380,9 @@ impl TaskPrForge for FakeForge {
             .or_else(|| state.head.clone())
             .unwrap_or_else(|| LAND_HEAD.into());
         blockers.failed_required_checks = state.failed_checks.clone();
+        blockers.unreported_required_checks = state.missing_checks.clone();
+        blockers.inconclusive_required_checks = state.inconclusive_checks.clone();
+        blockers.requires_status_checks = state.requires_status_checks;
         blockers.pending_required_checks = state
             .pending_check_answers
             .pop_front()
@@ -331,6 +398,9 @@ impl TaskPrForge for FakeForge {
         _: &orbit_types::workflow::MergeMessage,
     ) -> Result<PullRequestMergeOutcome, OrbitError> {
         let mut state = self.0.lock().unwrap();
+        if let Some(reason) = state.merge_not_sent.clone() {
+            return Ok(PullRequestMergeOutcome::NotSent { reason });
+        }
         if let Some(error) = state.merge_error.clone() {
             return Err(OrbitError::Execution(error));
         }
@@ -353,8 +423,9 @@ impl TaskPrForge for FakeForge {
     }
 
     fn merged_pull_requests(&self, _: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
-        let state = self.0.lock().unwrap();
-        if state.fail_merged {
+        let mut state = self.0.lock().unwrap();
+        state.merged_list_reads += 1;
+        if state.fails_merged_read() {
             return Err(OrbitError::Execution("forge unavailable".into()));
         }
         let mut merged = state.recent.clone();
@@ -367,8 +438,9 @@ impl TaskPrForge for FakeForge {
         _: &Path,
         number: u64,
     ) -> Result<Option<MergedPullRequest>, OrbitError> {
-        let state = self.0.lock().unwrap();
-        if state.fail_merged {
+        let mut state = self.0.lock().unwrap();
+        state.merged_single_reads += 1;
+        if state.fails_merged_read() {
             return Err(OrbitError::Execution("forge unavailable".into()));
         }
         if state.unmerged.contains_key(&number) {
@@ -398,14 +470,46 @@ impl TaskPrForge for FakeForge {
 
 pub(crate) struct Fixture {
     pub(crate) _root: TempDir,
-    pub(crate) runtime: OrbitRuntime,
+    pub(crate) runtime: Run,
     pub(crate) forge: FakeForge,
     pub(crate) base: String,
+    /// An `unmet_criteria_reported` note recorded on the next claimed task
+    /// before its claim binds, as an earlier delivery's report: a bound claim
+    /// refuses the owner's history writes.
+    pub(crate) report_before_claim: std::cell::RefCell<Option<String>>,
+    /// The `unmet_criteria` every handoff this fixture builds carries, which
+    /// the owner records as the task's report when it accepts the handoff.
+    pub(crate) handoff_unmet_criteria: std::cell::RefCell<Option<Vec<UnmetCriterion>>>,
 }
 
 impl Fixture {
     pub(crate) fn new() -> Self {
         Self::with_config("")
+    }
+
+    pub(crate) fn insert_claim(runtime: &Run, task_id: &str, run_id: &str, phase: &str) {
+        let claim_id = format!("claim-{run_id}");
+        let claim = json!({
+            "claim_id": claim_id,
+            "task_id": task_id,
+            "request_id": format!("req-{run_id}"),
+            "executed_on": {"machine_id": "machine-1", "machine_name": null},
+            "run_context": {"run_id": run_id, "job_name": "test-job", "machine_name": null},
+            "footprint": ["file:shared.txt"],
+            "reservation_id": format!("res-{run_id}"),
+            "reservation_expires_at": (Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+            "phase": phase,
+        });
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db"))
+            .unwrap()
+            .execute(
+                "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
+                 VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
+                rusqlite::params![
+                    runtime.base().workspace_id().unwrap(),
+                    claim_id,
+                    claim.to_string(),
+                    Utc::now().to_rfc3339() ], ) .unwrap();
     }
 
     pub(crate) fn with_config(config: &str) -> Self {
@@ -420,15 +524,19 @@ impl Fixture {
         std::fs::write(repo_root.join("shared.txt"), "fixture\n").expect("write shared file");
         std::fs::write(workspace_root.join("config.toml"), config).expect("write config");
         let forge = FakeForge::default();
-        let runtime = OrbitRuntime::from_roots(&global_root, &workspace_root)
-            .expect("build test runtime")
-            .with_task_pr_forge(Arc::new(forge.clone()));
-        let base = runtime.workspace_base_branch().to_string();
+        let runtime = orbit_core::runtime::with_task_pr_forge(
+            orbit_core::composition::from_roots(&global_root, &workspace_root)
+                .expect("build test runtime"),
+            Arc::new(forge.clone()),
+        );
+        let base = runtime.base().workspace_base_branch().to_string();
         Self {
             _root: root,
             runtime,
             forge,
             base,
+            report_before_claim: std::cell::RefCell::new(None),
+            handoff_unmet_criteria: std::cell::RefCell::new(Some(Vec::new())),
         }
     }
 
@@ -466,36 +574,11 @@ impl Fixture {
         Self::insert_claim(&self.runtime, task_id, run_id, phase);
     }
 
-    pub(crate) fn insert_claim(runtime: &OrbitRuntime, task_id: &str, run_id: &str, phase: &str) {
-        let claim_id = format!("claim-{run_id}");
-        let claim = json!({
-            "claim_id": claim_id,
-            "task_id": task_id,
-            "request_id": format!("req-{run_id}"),
-            "executed_on": {"machine_id": "machine-1", "machine_name": null},
-            "run_context": {"run_id": run_id, "job_name": "test-job", "machine_name": null},
-            "footprint": ["file:shared.txt"],
-            "reservation_id": format!("res-{run_id}"),
-            "reservation_expires_at": (Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
-            "phase": phase,
-        });
-        rusqlite::Connection::open(runtime.global_root().join("orbit.db"))
-            .unwrap()
-            .execute(
-                "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
-                 VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
-                rusqlite::params![
-                    runtime.workspace_id().unwrap(),
-                    claim_id,
-                    claim.to_string(),
-                    Utc::now().to_rfc3339() ], ) .unwrap();
-    }
-
     /// Bind `task_id` to a running run of this process.
     pub(crate) fn bind_live_run(&self, task_id: &str) {
         let jobs = orbit_core::runtime::JobRuns::shared(
-            self.runtime.sqlite_store().unwrap(),
-            self.runtime.workspace_id().unwrap(),
+            self.runtime.stored().sqlite_store().unwrap(),
+            self.runtime.base().workspace_id().unwrap(),
         );
         let run = jobs
             .insert_job_run(
@@ -520,14 +603,17 @@ impl Fixture {
     }
 
     pub(crate) fn status(&self, task_id: &str) -> TaskStatus {
-        task::get_task(&self.runtime, task_id).unwrap().status
+        task::get_task(self.runtime.stored(), task_id)
+            .unwrap()
+            .status
     }
 
     pub(crate) fn boundary(&self) -> TaskCoordination {
         TaskCoordination::open(
-            self.runtime.sqlite_store().unwrap(),
-            TaskRegistryStore::open(&task_registry_path(&self.runtime.global_root())).unwrap(),
-            self.runtime.workspace_id().unwrap(),
+            self.runtime.stored().sqlite_store().unwrap(),
+            TaskRegistryStore::open(&task_registry_path(&self.runtime.base().global_root()))
+                .unwrap(),
+            self.runtime.base().workspace_id().unwrap(),
         )
         .unwrap()
     }
@@ -553,6 +639,9 @@ impl Fixture {
         mode: &str,
     ) -> (String, String, ClaimInvocation) {
         let task = self.add_task("Claimed delivery", TaskStatus::Backlog, &[]);
+        if let Some(note) = self.report_before_claim.borrow_mut().take() {
+            self.report_unmet_criteria(&task, &note);
+        }
         let boundary = self.boundary();
         let ship = AdmissionShipContract {
             mode: mode.into(),
@@ -620,7 +709,7 @@ impl Fixture {
             None,
         );
         task::mutate_execution_claim(
-            &self.runtime,
+            self.runtime.host(),
             Some(&worker),
             "bind",
             &ClaimMutation::Bind {
@@ -681,9 +770,10 @@ impl Fixture {
         } else {
             ClaimMutation::Fail(evidence)
         };
-        task::mutate_execution_claim(&self.runtime, Some(&worker), "release", &mutation).unwrap();
+        task::mutate_execution_claim(self.runtime.host(), Some(&worker), "release", &mutation)
+            .unwrap();
         assert!(
-            task::get_task(&self.runtime, &task)
+            task::get_task(self.runtime.stored(), &task)
                 .unwrap()
                 .external_refs
                 .is_empty()
@@ -708,7 +798,7 @@ impl Fixture {
     ) -> TaskHandoff {
         TaskHandoff {
             schema_version: 1,
-            workspace_id: self.runtime.workspace_id().unwrap(),
+            workspace_id: self.runtime.base().workspace_id().unwrap(),
             task_id: task.into(),
             claim_id: claim_id.into(),
             machine_id: "follower".into(),
@@ -731,6 +821,7 @@ impl Fixture {
             validation: vec![],
             footprint_widening: vec![],
             owed_criteria: vec![],
+            unmet_criteria: self.handoff_unmet_criteria.borrow().clone(),
             regression_from: vec![],
             visual: None,
         }
@@ -756,7 +847,7 @@ impl Fixture {
         let (task, claim_id, worker) =
             self.bound_claim_with_mode(number, LANDING, authorized, mode);
         let (candidate_revision, base_revision) = if authority == Authority::Stopped {
-            let repo = self.runtime.paths().repo_root.clone();
+            let repo = self.runtime.base().paths().repo_root.clone();
             settlement_git(&repo, &["init", "-q", "-b", &self.base]);
             settlement_git(&repo, &["add", "shared.txt"]);
             settlement_git(&repo, &["commit", "-qm", "base"]);
@@ -795,22 +886,28 @@ impl Fixture {
             light_delivery: vec![],
         };
         task::mutate_execution_claim(
-            &self.runtime,
+            self.runtime.host(),
             Some(&worker.with_handoff_observation(observation)),
             "handoff",
             &ClaimMutation::AcceptHandoff(handoff),
         )
         .expect("the owner accepts the handoff");
         assert_eq!(self.status(&task), TaskStatus::Review);
-        let handoff_id = orbit_core::app::review::accepted_task_handoff(&self.runtime, &claim_id)
-            .unwrap()
-            .handoff_id;
+        let handoff_id =
+            orbit_core::app::review::accepted_task_handoff(self.runtime.stored(), &claim_id)
+                .unwrap()
+                .handoff_id;
 
         let operator =
             ClaimInvocation::trusted_operator(task.clone(), claim_id.clone(), "operator".into());
         let landing = |mutation_id: &str, mutation: ClaimMutation| {
-            task::mutate_execution_claim(&self.runtime, Some(&operator), mutation_id, &mutation)
-                .unwrap_or_else(|error| panic!("{mutation_id}: {error}"));
+            task::mutate_execution_claim(
+                self.runtime.host(),
+                Some(&operator),
+                mutation_id,
+                &mutation,
+            )
+            .unwrap_or_else(|error| panic!("{mutation_id}: {error}"));
         };
         if matches!(
             authority,
@@ -845,7 +942,7 @@ impl Fixture {
             Authority::Revoked | Authority::RevokedWhileDispatched
         ) {
             orbit_core::app::review::revoke_handoff_as_operator(
-                &self.runtime,
+                self.runtime.host(),
                 &handoff_id,
                 &ExpectedCandidate {
                     candidate_commit: "a".repeat(40),
@@ -867,7 +964,7 @@ impl Fixture {
 
     /// The phase of `claim_id` on the owner.
     pub(crate) fn claim_phase(&self, claim_id: &str) -> ExecutionClaimPhase {
-        task::inspect_execution_claims(&self.runtime)
+        task::inspect_execution_claims(self.runtime.stored())
             .unwrap()
             .into_iter()
             .find(|state| state.claim.claim_id == claim_id)
@@ -896,6 +993,40 @@ impl Fixture {
 
     pub(crate) fn set_forge_down(&self, down: bool) {
         self.forge.0.lock().unwrap().fail_merged = down;
+    }
+
+    /// The implement step's `unmet_criteria_reported` entry on `task`, written
+    /// by automation with `note` as its body.
+    pub(crate) fn report_unmet_criteria(&self, task: &str, note: &str) {
+        orbit_core::test_support::EngineHost::new(&self.runtime)
+            .apply_task_automation_update(
+                task,
+                TaskAutomationUpdate {
+                    append_history: vec![
+                        orbit_types::task::TaskHistoryEntry::new(
+                            Utc::now(),
+                            "system",
+                            orbit_types::workflow::UNMET_CRITERIA_REPORTED_EVENT,
+                        )
+                        .with_note(Some(note.to_string())),
+                    ],
+                    ..TaskAutomationUpdate::default()
+                },
+            )
+            .unwrap();
+    }
+
+    /// A report naming criterion 2 as `partial`, as an implementer hands off.
+    pub(crate) fn report_partial_criterion(&self, task: &str) {
+        self.report_unmet_criteria(task, &partial_criterion_report().to_string());
+    }
+
+    /// A later handoff reporting every criterion met.
+    pub(crate) fn clear_unmet_criteria(&self, task: &str) {
+        self.report_unmet_criteria(
+            task,
+            &json!({"run_id": "jrun-later", "criteria": []}).to_string(),
+        );
     }
 
     pub(crate) fn settle_one(&self, task: &str) -> ExternalMergeSettlement {
@@ -945,7 +1076,7 @@ impl Fixture {
     }
 
     pub(crate) fn settled_entry(&self, task: &str) -> orbit_types::task::TaskHistoryEntry {
-        task::get_task_history(&self.runtime, task)
+        task::get_task_history(self.runtime.stored(), task)
             .unwrap()
             .into_iter()
             .find(|e| e.event == EXTERNAL_MERGE_SETTLED_EVENT)
@@ -958,7 +1089,7 @@ impl Fixture {
 
     pub(crate) fn assert_no_settled(&self, task: &str, case: &str) {
         assert!(
-            !task::get_task_history(&self.runtime, task)
+            !task::get_task_history(self.runtime.stored(), task)
                 .unwrap()
                 .iter()
                 .any(|e| e.event == EXTERNAL_MERGE_SETTLED_EVENT),
@@ -994,14 +1125,14 @@ impl Fixture {
 }
 
 pub(crate) struct TickProvider {
-    pub(crate) runtime: OrbitRuntime,
+    pub(crate) runtime: Run,
     pub(crate) replica: bool,
 }
 
 impl RoutineWorkspaceProvider for TickProvider {
     fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
         let workspace = Workspace {
-            id: self.runtime.workspace_id()?,
+            id: self.runtime.base().workspace_id()?,
             name: "tick-workspace".into(),
             retired_names: Vec::new(),
             owner_machine_id: None,
@@ -1029,7 +1160,7 @@ impl RoutineWorkspaceProvider for TickProvider {
 
 pub(crate) fn tick(fx: &Fixture, dry_run: bool, replica: bool) -> SweepOutcome {
     orbit_core::test_support::run_sweep_at(
-        &fx.runtime.global_root(),
+        &fx.runtime.base().global_root(),
         SweepOptions {
             dry_run,
             ..SweepOptions::default()
@@ -1112,4 +1243,16 @@ pub(crate) fn mergeability_land(
 
 pub(crate) fn virtual_mergeability_wait() -> orbit_common::test_env::ScopedEnv {
     orbit_common::test_env::scoped([("ORBIT_TEST_MERGEABILITY_WAIT", Some("virtual"))])
+}
+
+/// An implementer's report naming criterion 2 as `partial`.
+pub(crate) fn partial_criterion_report() -> serde_json::Value {
+    json!({"run_id": "jrun-held", "criteria": [
+        {"criterion": 2, "status": "partial", "reason": "docs missing"}
+    ]})
+}
+
+/// The `unmet_criteria` of [`partial_criterion_report`], as a handoff carries it.
+pub(crate) fn partial_criterion() -> Vec<UnmetCriterion> {
+    serde_json::from_value(partial_criterion_report()["criteria"].clone()).expect("unmet criteria")
 }

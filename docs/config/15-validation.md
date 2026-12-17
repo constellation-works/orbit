@@ -1,68 +1,154 @@
+---
+type: context
+summary: "Config load errors and how to fix each one, how unknown and deprecated keys behave, and how `orbit doctor --fix-retired-config-keys` repairs a file."
+reader: "an operator whose config.toml fails to load or draws a warning"
+question: "what does this config error or warning mean, and how do I fix it?"
+created_date: 2026-11-27
+---
+
 # Validation and errors
 
-Config is parsed at startup, and invalid entries fail loud. Common errors:
+This page lists the errors Orbit prints when it loads `config.toml`, says how to fix each, and explains how unknown and deprecated keys behave, for an operator whose config fails to load or warns.
+
+Config is parsed at startup, and invalid entries fail loudly.
+
+**On this page**
+
+- [Fix a load error](#fix-a-load-error)
+- [Unknown keys and tables](#unknown-keys-and-tables)
+- [Remove unknown and retired keys with doctor](#remove-unknown-and-retired-keys-with-doctor)
+- [When the repair refuses](#when-the-repair-refuses)
+- [Deprecated keys](#deprecated-keys)
+- [Keys that are no longer retired](#keys-that-are-no-longer-retired)
+
+## Fix a load error
 
 | Message | Fix |
 |---|---|
-| `crew '<x>' is not defined in [crews.*]` | Name a crew that exists. |
-| `[workflow].default_crew must be set when defining [crews.*]` | Set `default_crew`, or define an `opus` crew. |
-| `[crews.<name>].<field> must not be empty` | Give the crew a `model` and `provider`. |
-| ``crew `<x>`, which is disabled ([crews.<x>] enabled = false)`` | `orbit config set crews.<x>.enabled true`, or select an enabled crew. |
-| `invalid type: string "…", expected a boolean` for `enabled` | Write `enabled = true` or `enabled = false`, unquoted. |
-| `execution.codex.sandbox has invalid value '<x>'` | Use `read-only`, `workspace-write` or `danger-full-access`. |
-| `operation.review_policy has invalid value '<x>'` | Use a supported legacy value or migrate to `[review]`. |
+| `crew '<x>' is not defined in [crews.*]` | Name a crew that exists |
+| `[workflow].default_crew must be set when defining [crews.*]` | Set `default_crew`, or define an `opus` crew |
+| `[crews.<name>].<field> must not be empty` | Give the crew a `model` and `provider` |
+| ``crew `<x>`, which is disabled ([crews.<x>] enabled = false)`` | Run `orbit config set crews.<x>.enabled true`, or select an enabled crew |
+| `invalid type: string "…", expected a boolean` for `enabled` | Write `enabled = true` or `enabled = false`, unquoted |
+| `execution.codex.sandbox has invalid value '<x>'` | Use `read-only`, `workspace-write` or `danger-full-access` |
+| `operation.review_policy (deprecated) has invalid value '<x>'` | Use a supported legacy value or migrate to `[review]` |
 
-**Unknown keys and tables warn and are ignored.** Loading names the file and unknown path, suggests a nearby known key when available, and warns once per process for each file and path. An unknown table is reported once as a whole, including when empty; known section headers such as `[runtime]` stay quiet. This includes unknown `[operation]` and `[review]` fields; known values still undergo validation. Plugin-owned settings (`[plugins.<ns>]`), workspace plugin toggles and registered table-valued settings retain their own validation. A `[routines]` table left over from an older release is one such table: it warns, `orbit doctor` lists it, and `orbit doctor --fix-retired-config-keys` removes it.
+A crew is a named provider and model; see [Crews and crew selection](06-crews.md).
 
-`orbit doctor` lists unknown paths alongside retired keys. `orbit doctor --fix-retired-config-keys` backs up each affected file, then removes unknown keys or whole unknown tables as well as compatibility keys. Check the list before repairing a file shared with a newer binary: a setting unknown to this version may belong to that newer version. Known settings, plugin sections and unrelated comments are preserved.
+## Unknown keys and tables
 
-**Retired keys warn and are ignored.** Delete them; `orbit config get`/`set` reject them with migration notes. `orbit doctor` lists each one with the file that still sets it, and `orbit doctor --fix-retired-config-keys` backs up that file and removes those keys, preserving translated review settings as described below.
+An unknown key or table warns and is ignored. Loading names the file and the unknown path, and suggests a nearby known key when one exists. It warns once per process for each file and path.
 
-| Retired | Note |
+- An unknown table is reported once as a whole, including when empty.
+- Known section headers such as `[runtime]` stay quiet.
+- Unknown `[operation]` and `[review]` fields are included. Known values still undergo validation.
+- Plugin-owned settings (`[plugins.<ns>]`), workspace plugin toggles and registered table-valued settings keep their own validation.
+
+A `[routines]` table left over from an older release is one such table. It warns and `orbit doctor` lists it. `orbit doctor --fix-retired-config-keys` removes it.
+
+## Remove unknown and retired keys with doctor
+
+`orbit doctor` lists unknown paths alongside retired keys. `orbit doctor --fix-retired-config-keys` backs up each affected file. It then removes unknown keys or whole unknown tables, as well as compatibility keys.
+
+Check the list before repairing a file shared with a newer binary. A setting unknown to this version may belong to that newer version. Known settings, plugin sections and unrelated comments are preserved.
+
+### What the repair does with a deprecated key
+
+A deprecated key is still loaded and warned on every load. `orbit config get` and `orbit config set` refuse it, except `machine.worker_containment`, which stays settable. Only that key's boolean value is deprecated. A later release makes deprecated keys errors.
+
+The repair treats each deprecated key in one of three ways:
+
+- It removes an ignored key directly.
+- It rewrites a translated key into its replacement in the same file, then removes the old key. It writes only replacements that file does not already set.
+- It keeps a deprecated boolean `machine.worker_containment` and rewrites its value in place as its mode.
+
+Each edited file keeps an original backup. A second successful run writes nothing.
+
+### Which keys are translated
+
+| Deprecated key | The repair makes it |
 |---|---|
-| `execution.env.inherit` | Inheritance is fixed off. |
+| `operation.review_policy` (`before-pr` or `none`) and the review booleans | `review.timing` |
+| `operation.review_minutes` | `review.minutes` |
+| The old pool keys | Their `workflow.purpose_crews.*` replacements |
+| The containment pair | `machine.worker_containment` as a mode |
 
-**Deprecated keys warn and are translated or ignored.** Still loaded, warned on every load, and refused by `orbit config get`/`set` (except `machine.worker_containment`, which stays settable; only its boolean value is deprecated); a later release makes them errors. `orbit doctor --fix-retired-config-keys` removes ignored keys directly. It rewrites each translated key into its replacement in the same file before removing the old keys, writing only replacements that file does not already set: `operation.review_policy` (`before-pr` or `none`) and the review booleans become `review.timing`, `operation.review_minutes` becomes `review.minutes`, the old pool keys become their `workflow.purpose_crews.*` replacements, and the containment and shell-probe pairs become their modes. A deprecated boolean `machine.worker_containment` is the exception to removal: the repair rewrites its value in place as its mode and keeps the key. A workspace file is rewritten against the global file beneath it, so a workspace that stated one review or shell-probe half gets the mode it already resolved to. Explicit modern values in that file win, preserving global/workspace precedence. Each edited file keeps an original backup; a second successful run writes nothing.
+A workspace file is rewritten against the global file beneath it. A workspace that stated one review half gets the mode it already resolved to. Explicit modern values in that file win, which preserves global and workspace precedence.
 
-If **either file** contains `review_policy = "after-landing"`, even if another layer masks it, the repair refuses before changing or backing up either config. First choose the intended consumer state with `orbit auto-task toggle delivery-code-review on` or `off`. Set `review.timing` and `review.minutes` explicitly as needed, then remove the legacy policy manually and rerun the repair. Toggling the consumer alone does not make the legacy key safe for automatic removal.
+### Which keys are removed untranslated
+
+The fixed validation-environment switches have no replacement mode, so the repair does not translate them. It removes them as unknown settings:
+
+- `workflow.validation_env.login_shell`
+- `workflow.validation_env.interactive`
+- `workflow.validation_env.shell_probe`
+- `workflow.validation_env.path_mode`
+- `workflow.validation_env.cargo_incremental`
+
+The behaviour they once selected is now fixed: the login-shell probe, the PATH prefix and `CARGO_INCREMENTAL=0` for bound host validation.
+
+## When the repair refuses
+
+### A file contains `review_policy = "after-landing"`
+
+If **either file** contains it, even if another layer masks it, the repair refuses. It refuses before changing or backing up either config.
+
+1. Choose the intended consumer state with `orbit auto-task toggle delivery-code-review on` or `off`.
+2. Set `review.timing` and `review.minutes` explicitly as needed.
+3. Remove the legacy policy manually.
+4. Rerun the repair.
+
+Toggling the consumer alone does not make the legacy key safe for automatic removal.
+
+### Removing keys would leave only `[plugin_enablement]`
+
+The repair also refuses, before any write, when removing a workspace file's retired keys would leave it holding only `[plugin_enablement]`. Such a file no longer overrides `execution.codex.approval_policy`, `execution.codex.sandbox` or `execution.env.pass`. They would start inheriting from the global file.
+
+1. Set those keys explicitly in the workspace file with `orbit config set <key> <value>`.
+2. Rerun the repair.
+
+## Deprecated keys
+
+These keys still load, warn and translate, or are ignored.
 
 | Deprecated | Translation |
 |---|---|
-| `workflow.system_crew` | Ignored: system work draws from `workflow.<tier>_complexity_crews` ([system work](06-crews.md#system-work-draws-from-the-complexity-pools)). Delete the key and set those pools. |
-| `operation.review_policy` | `before-pr` sets `review.timing = "before_pr"`. `after-landing` and `none` turn neither on: after-landing review is the `delivery-code-review` auto-task's own `enabled` flag (`orbit auto-task toggle delivery-code-review on|off`). A `[review]` table in the same file wins. |
-| `operation.review_minutes` | Becomes `review.minutes`, now one candidate's review limit rather than a lineage total. |
-| `operation.review_crew` | Becomes `workflow.purpose_crews.review`, the same crew or pool. |
-| `workflow.final_recovery_crews` | Becomes `workflow.purpose_crews.final_recovery`, the same pool. |
-| `workflow.purpose_crews.ci_failure_sweep`, `dependabot`, `merged_head_repair` | Become `workflow.purpose_crews.sweep_tasks`. Load fails while one file sets them to different pools. |
-| `review.before_pr`, `review.before_landing` | Become `review.timing`: `before_pr`, `before_landing` or `off`. Both on fails load. |
-| `machine.worker_containment_strict` | Becomes `machine.worker_containment`: `true` is `strict` (refused beside a `false` boolean), and `false` keeps the boolean's mode. The key is removed. |
-| `machine.worker_containment = true`/`false` (boolean) | Not removed: rewritten in place to `warn` (`true`) or `off` (`false`), or `strict` when `worker_containment_strict = true` is also set. The key stays settable. |
-| `workflow.validation_env.login_shell`, `interactive` | Ignored: required validation always probes the interactive login shell, falling back to a login shell. Delete the keys. Recognised until 2026-12-08. |
-| `workflow.crew_performance_types` | Becomes `workflow.task_types`, the same ordered entries. Recognised until 2026-12-07. |
-| `workflow.crew_performance`, `crew_performance_strength`, `crew_performance_cap`, `crew_performance_window_days` | Ignored: crew-performance weighting and its snapshots were removed. Delete the keys. Recognised until 2026-12-07. |
-| `workflow.crew_ladder.mode`, `rungs`, `tiers`, `explore_rate`, `margin`, `look_every`, `max_sample`, `exclude_types`, `watch_window`, `retry_after_days`, `delivery_quality`, `quality_grade_margin`, `min_grade_coverage` | Ignored: the crew ladder, its standing shadow trials and `orbit agents ladder` were removed. Route each tier with `workflow.<tier>_complexity_crews` and compare crews with [experiments](14-extensions.md#experiments--experiments-over-agent-treatments). Delete the `[workflow.crew_ladder]` table. Recognised until 2026-12-07; after that they are unknown keys. |
-| `workflow.regression_risk.enabled`, `window_days`, `min_support`, `threshold_percent`, `max_files` | Ignored: regression-risk prompt marks were removed. Task riskiness scores use a fixed 30-day window and a minimum support of 5, the former defaults. Delete the `[workflow.regression_risk]` table. Recognised until 2026-12-07; after that they are unknown keys. |
-| `workflow.explore_brief.enabled`, `tags`, `deliver` | Ignored: the task pilot's explore brief was removed. The pilot no longer returns a brief, no implement dispatch receives one, and the brief-accuracy diagnostics endpoint is gone. Existing `explore-brief.json` task artifacts and `activity.explore_brief_applied` audit rows stay readable. Delete the `[workflow.explore_brief]` table. Recognised until 2026-12-07; after that they are unknown keys. |
-| `visual_review.manifests`, `default_width`, `mode`, `max_mocks`, `reviewer`, `max_images`, `max_image_tokens`, `max_findings`, `require_established`, `block_at`, `file_at`; `workflow.purpose_crews.visual_review` | Ignored: visual review (mock comparison, the `verify-mock-ui` capture, checks, comparison review and post-landing follow-ups) was removed [ORB-22807]. No delivery captures or compares mocks, `mocks/` and `visual/` are ordinary artifact names, and `orbit visual` and the `orbit.visual.*` tools are gone. Delete the `[visual_review]` table and the purpose pool. Recognised until 2026-12-07. |
-| `resident.evolution.min_occurrences`, `min_distinct_cycles`, `min_distinct_mandates`, `min_cost_minutes`, `max_proposals` | Ignored: the weekly evolution pass routine and the evolution ledger (`orbit evolution`, the `orbit.evolution.*` tools) were removed [ORB-22844], so nothing records capability-gap costs or files evolution proposal tasks. Delete the keys. Recognised until 2026-12-07. |
-| `ux_rules.surfaces`, `runner`, `ui_base_url`, `max_new_tasks`, `file_at`, `disabled` | Ignored: the `ux-rules` routine, `ux_rules_pipeline` and its rule-findings filer were removed [ORB-22844]; nothing runs the rules on a schedule or files tasks from them, and no `ux_rules_runner` script grant is needed. Delete the `[ux_rules]` table. If the workspace set up the routine, also delete `.orbit/resources/scripts/ux_rules_runner.yaml` and run `orbit script revoke ux_rules_runner`: its entry, the routine's deleted `step.mjs` adapter, no longer ships, and jobs that reference the manifest refuse until it is repaired or removed. `orbit doctor` reports it under `retired-scripts`. Recognised until 2026-12-07. |
-| `machine.web_terminal.enabled`, `machine.web_session.ttl` | Ignored: dashboard browser sessions and `orbit web open` were removed [ORB-22808]. The dashboard opens its plain URL, and operator capability still comes from `orbit web serve --operator`. Delete the `[machine.web_terminal]` and `[machine.web_session]` tables. Recognised until 2026-12-08; after that they are unknown keys. |
-| `publication.routine_attachments`, `publication.routine_allow_unscanned_attachments` | Ignored: the scheduled task-publication routine always omits attachments [ORB-22808], the former `omit` default. Publish attachments by hand with `orbit task publication publish --attachments`. Delete the keys. Recognised until 2026-12-08; after that they are unknown keys. |
-| `review.verify_findings` | Ignored: the `finding_verification` routine and `finding_verification_pipeline` were removed [ORB-22844], and nothing holds a review-filed bug as `unverified_review_finding`; it is approved and promoted like any other task. The task pilot's `finding_invalid` result and an implementer's `finding-invalid.json` still reject an invalid finding with a REJECTED verdict, and verdicts the removed job wrote still load. Delete the key. Recognised until 2026-12-07. |
-| `review.selective_before_landing.mode`, `risk_threshold`, `paths`, `unknown_risk` | Ignored: selective before-landing review was removed [ORB-22808], so no candidate is selected for review by risk or changed paths (the former `off` mode). Review before landing with `review.timing = "before_landing"` or `review.before_landing_hosts`. Runs, claims and handoffs recorded with a selective policy or receipt still load; the legacy fields are ignored. A stored claim that captured only that policy (both timing flags false, with the legacy review contract still present) is not a review requirement, so its pull-request handoff is accepted without review evidence. A claim that captured before-PR or before-landing review still requires that evidence. Delete the `[review.selective_before_landing]` table. Recognised until 2026-12-08; after that they are unknown keys. |
-| `assistance` | Ignored: decision assistance was removed [ORB-22808]: its model service, the task-quality, delivery-quality and precedent-decision consumers, precedent retrieval and `orbit decision assist`. Nothing calls the OpenAI Decisions endpoint. Delete the global `[assistance]` table. Recognised until 2026-12-08; after that it is an unknown key. |
-| `notice.default_expiry_hours.*`, `max_expiry_hours.*`, `max_title_chars`, `max_body_bytes`, `max_evidence`, `max_open_per_workspace`, `max_open_global_per_owner`, `max_open_per_agent_task`, `agent_posts_per_task_per_day`, `orchestrator_posts_per_hour`, `retention_days`, `agent_posting`, `brief_delivery`, `brief_max_items`, `brief_body_chars`, `brief_read_timeout_ms` | Ignored: fleet notice limits are fixed at the former defaults ([fleet notices](13-operations.md#fleet-notices--fixed-limits)); agent posting and brief delivery stay on. Delete the `[notice]` table. Recognised until 2026-12-08; after that they are unknown keys. |
-| `pr.close_on_terminal`, `draft`, `freshness_section`, `orchestration_trailer`, `screenshot_section`, `signature`; `commit.orchestrated_by_trailer`, `regression_trailers` | Ignored [ORB-22808]: delivery always closes a task's open Orbit PRs when it ends, opens PRs ready for review (a draft only for a required-section gap), adds the Screenshots table for `ui`-tagged tasks, the Branch Freshness section, the model signature and the `Orchestrated-By` line, and adds the `Orchestrated-By` and regression trailers to commits. Delete the keys. Recognised until 2026-12-08. |
-| `workflow.admission_affinity`, `auto_effort.explore_share`, `provider_limit_max_used_pct`, `usage_pressure_cap`, `usage_pressure_strength` | Ignored [ORB-22808]: admission affinity is fixed at `band`, the `@auto` exploration share at `0.1`, the provider-limit threshold at 90% (`workflow.provider_limit_overrides` still sets it per provider or crew), and the usage-pressure cap and strength at 8 and 1 (`workflow.crew_selection` still chooses the draw). Delete the keys. Recognised until 2026-12-08. |
-| `workflow.resource_throttle.cpu_light_leaves`, `io_full_high_percent`, `io_full_resume_percent` | Ignored [ORB-22808]: the throttle keeps 2 CPU-light leaves under CPU-only pressure and throttles on Linux disk I/O stalls at 20%, resuming below 10%. Delete the keys. Recognised until 2026-12-08. |
-| `workflow.validation_env.shell_probe`, `path_mode`, `cargo_incremental` | Ignored [ORB-22808]: required validation always probes the interactive login shell (falling back to a login shell), prepends `workflow.validation_env.path` to the resolved PATH, and sets `CARGO_INCREMENTAL=0` for bound host validation. Delete the keys. Recognised until 2026-12-08. |
-| `attention.cursor_ttl_hours`, `run_window_hours`, `run_stuck_after_minutes`, `ci_cache_seconds`, `source_timeout_seconds`, `fanout_budget_seconds`, `per_workspace_item_cap`, `age_bump_hours` | Ignored [ORB-22808]: the attention feed's bounds are fixed at their former defaults: 24-hour cursors, a 48-hour failed-run window, runs stuck after 120 minutes, a 60-second CI cache, 10-second source reads, a 20-second cross-host budget, 200 candidates per workspace and severity steps at 24 and 72 hours. Delete the `[attention]` table. Recognised until 2026-12-08. |
-| `automation.stall_window_minutes`, `ci_failure.operator_suppression_hours`, `jobs.failure_streak_warn`, `security_alert_sweep.min_severity`, `worktree.parked_reclaim_after_hours` | Ignored [ORB-22808]: fixed at 60 minutes, 6 hours, 5 failed runs, `moderate` and 336 hours. A security sweep run's `min_severity` input still overrides its floor. Delete the keys. Recognised until 2026-12-08. |
-| `execution.agent_stall_minutes`, `execution.proc_spawn_max_timeout_minutes` | Ignored [ORB-22808]: fixed at 30 and 45 minutes. Delete the keys. Recognised until 2026-12-08. |
-| `experiments.max_running`, `experiments.min_delivered_rate` | Ignored [ORB-22808]: fixed at 3 running experiments and a 0.9 delivered rate. Delete the keys. Recognised until 2026-12-08. |
-| `machine.application_consent_max_days` | Ignored: application consent was removed. Global only. Delete the key. Recognised until 2026-12-08. |
-| `machine.host_shutdown_hold_minutes` | Ignored [ORB-22808]: fixed at 180 minutes. Global only. Delete the key. Recognised until 2026-12-08. |
-| `machine.auto_concurrency.admit_memory_percent`, `profile_window`, `horizon_cap_minutes`, `head_max_wait_minutes`, `head_stuck_passes` | Ignored [ORB-22808]: fixed at 75%, 50 deliveries, 120 minutes, 30 minutes and 20 passes. `mode`, `admit_cpu_percent` and `min_profile_deliveries` stay settable. Delete the keys. Recognised until 2026-12-08. |
-| `resident.evolution.window_days`, `decline_suppress_days` | Ignored [ORB-22808]: the evolution ledger was removed. Delete the keys. Recognised until 2026-12-08. |
-| `retention.journal_days`, `retention.store_warn_bytes` | Ignored [ORB-22808]: fixed at 14 days and 1 GiB. `retention.audit_days` and `runs_days` stay settable. Delete the keys. Recognised until 2026-12-08. |
-| `runtime.log_retention_days`, `log_max_total_mb`, `log_max_file_mb` | Ignored [ORB-22808]: the operational log keeps archives 7 days within 500 MiB and rolls past 100 MiB. Delete the `[runtime]` table. Recognised until 2026-12-08. |
+| `workflow.system_crew` | Ignored. System work draws from `workflow.<tier>_complexity_crews` ([old pool keys](21-crew-details.md#old-pool-keys)). Delete the key and set those pools |
+| `operation.review_policy` | `before-pr` sets `review.timing = "before_pr"`. See [the review policy values](#the-review-policy-values) |
+| `operation.review_minutes` | Becomes `review.minutes`, now one candidate's review limit rather than a lineage total |
+| `operation.review_crew` | Becomes `workflow.purpose_crews.review`, the same crew or pool |
+| `workflow.final_recovery_crews` | Becomes `workflow.purpose_crews.final_recovery`, the same pool |
+| `workflow.purpose_crews.ci_failure_sweep`, `dependabot`, `merged_head_repair` | Become `workflow.purpose_crews.sweep_tasks`. Load fails while one file sets them to different pools |
+| `review.before_pr`, `review.before_landing` | Become `review.timing`: `before_pr`, `before_landing` or `off`. Both on fails load |
+| `machine.worker_containment_strict` | Becomes `machine.worker_containment`. See [the containment keys](#the-containment-keys). The key is removed |
+| `machine.worker_containment = true` or `false` (boolean) | Not removed. Rewritten in place. See [the containment keys](#the-containment-keys). The key stays settable |
+| `crew_memory.enabled` | Ignored, because crew memory was retired. Remove the key |
+| `[workflow.agent_corpus]` | Loads with a warning. See [the deprecated corpus table](03-workflow.md#deprecated-workflowagent_corpus) |
+
+### The review policy values
+
+- `before-pr` sets `review.timing = "before_pr"`.
+- `after-landing` and `none` turn neither timing on. After-landing review is the `delivery-code-review` auto-task's own `enabled` flag, set with `orbit auto-task toggle delivery-code-review on|off`.
+- A `[review]` table in the same file wins.
+
+### The containment keys
+
+- `machine.worker_containment_strict = true` becomes `strict`. It is refused beside a `false` boolean. `false` keeps the boolean's mode.
+- A boolean `machine.worker_containment` is rewritten in place to `warn` (`true`) or `off` (`false`). It becomes `strict` when `worker_containment_strict = true` is also set.
+
+## Keys that are no longer retired
+
+**No key is retired at this release.** A key whose window has closed is an ordinary unknown setting, not a retired one. `execution.env.inherit` is one, because inheritance is fixed off.
+
+A `config.toml` that still sets such a key loads with the unknown-key warning. `orbit config get` and `set` report an unknown key. `orbit doctor --fix-retired-config-keys` removes it.
+
+These keys are ordinary unknown settings too. The feature was removed or its value fixed, so delete them:
+
+- The fixed tuning keys under `pr`, `commit`, `workflow`, `machine`, `execution`, `experiments`, `retention`, `automation`, `ci_failure`, `jobs`, `security_alert_sweep` and `worktree`.
+- The `[notice]`, `[lease]`, `[assistance]` and `[attention]` tables.
+- The browser-session keys: `[machine.web_terminal]` and `[machine.web_session]`.
+- The `[visual_review]`, `[ux_rules]` and `[review.selective_before_landing]` tables, and `review.verify_findings`.
+- The `[workflow.crew_ladder]`, `[workflow.regression_risk]` and `[workflow.explore_brief]` tables, the `workflow.explore.*` keys, and `workflow.crew_performance` with its `_strength`, `_cap` and `_window_days` keys.
+- The `visual_review` and `explorer` purpose pools under `workflow.purpose_crews`.
+- The `publication.routine_*` keys and the `[runtime]` log keys.
+- The `resident.evolution.*` keys: `min_occurrences`, `min_distinct_cycles`, `min_distinct_mandates`, `min_cost_minutes`, `max_proposals`, `window_days` and `decline_suppress_days`. The evolution ledger, `orbit evolution` and the `orbit.evolution.*` tools were removed.

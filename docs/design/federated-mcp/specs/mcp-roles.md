@@ -1,8 +1,7 @@
 ---
 type: design
 summary: "Spec: MCP roles — every tool in one toolset, roles as named toolset sets, --role and machine.mcp.role, refusal, remote and federated forwarding, size budgets"
-last_updated: 2026-11-22
-last_validated: 2026-11-22
+last_validated: 2026-12-12
 title: Spec — MCP roles and toolsets
 owner: claude
 status: Implemented
@@ -10,6 +9,7 @@ feature: federated-mcp
 tags: [federated-mcp, mcp, spec, resident-orchestrator]
 related_features: [federated-mcp, mcp-bridge, resident-orchestrator, fleet-notices]
 related_artifacts: [ORB-21263, ORB-21245, ORB-21211, ORB-20234]
+created_date: 2026-11-01
 ---
 
 # Spec: MCP roles and toolsets
@@ -60,7 +60,9 @@ Roles are defined in one place, `McpRole::toolsets`:
 their own allowlists, which still decide what a managed run may call. The
 `resident` toolset (every `orbit.resident.*` tool,
 including `orbit.resident.grant`, `show` and `list` from [ORB-21242] and
-`relay` and `control` from [ORB-21245]) is in `manager` and `resident`.
+`relay` and `control` from [ORB-21245]) is in `manager` and `resident`; `operator` serves `orbit.resident.control` alone
+([ORB-34191], `McpRole::tools`), so an operator-authorized session can pause,
+resume, stop or wake a mandate.
 The `notice` toolset ([ORB-21211]) is in `manager`, `resident` and `agent`.
 The roles, not another add-on toolset, are how those surfaces are served.
 
@@ -93,9 +95,10 @@ filters. `orbit mcp listen` takes the same `--role` and `--toolset`.
 
 - `--mode remote` asks the destination for the same surface:
   `--role <role>` when a role is set, and `--toolset <extra>` for the
-  toolsets beyond the role (or beyond the default tier without one). With no
-  role the argv is the `--toolset` list it always was, so a destination that
-  predates roles is asked for nothing new.
+  toolsets beyond the role (or beyond the default tier without one). A hidden
+  routing flag tells the destination the selection is complete, so its host
+  defaults do not fill omitted components. Older destinations that lack the
+  flag reject the connection; upgrade the destination before using remote mode.
 - `--mode federated` applies the selection at the mux, so every destination
   row, local and remote, is filtered by the same role; each destination's
   own SSH session serves every toolset.
@@ -118,5 +121,6 @@ filters. `orbit mcp listen` takes the same `--role` and `--toolset`.
 - [ORB-20234] — opt-in toolsets and the `toolset_not_enabled` refusal
 - [ORB-21245] — the resident toolset that joins the manager and resident roles
 - [ORB-21211] — the `notice` toolset
+- [ORB-34191] — the operator role serves `orbit.resident.control` alone
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

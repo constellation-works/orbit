@@ -1,0 +1,930 @@
+//! A `partial` criterion owed to post-handoff evidence does not refuse a
+//! landing that checks that evidence itself: `workflow land` and the owner's
+//! automatic landing merge the pull request after its required checks passed,
+//! settle the task to done and record the criterion met with the evidence. A
+//! partial with no evidence kind still refuses before anything merges, and an
+//! external merge settles a partial owed to the merge but not one owed to
+//! required checks it never observed. When the first read of a merge Orbit
+//! made fails, a retry settles that same merge with the check evidence the
+//! landing recorded, and never merges again.
+
+use orbit_types::task::TaskHistoryEntry;
+use orbit_types::workflow::{
+    UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UnmetCriteriaReport,
+};
+
+use super::*;
+
+const HIGHER_PR: u64 = LAND_PR + 1;
+
+const OTHER_HEAD: &str = "1111111111111111111111111111111111111111";
+
+const OTHER_MERGE_COMMIT: &str = "2222222222222222222222222222222222222222";
+
+crate::scenario_table!(
+    owed_evidence,
+    land_requires_exact_head_coverage_for_each_bubblewrap_criterion,
+    land_merges_a_task_whose_only_partial_is_owed_to_required_checks,
+    land_still_refuses_a_partial_with_no_evidence_kind_before_merging,
+    landing_refuses_an_open_pr_when_a_sibling_criterion_is_not_owed_to_the_landing,
+    auto_landing_merges_and_settles_a_partial_owed_to_required_checks,
+    an_external_merge_meets_a_partial_owed_to_the_merge_but_not_to_required_checks,
+    a_verified_merge_records_its_criterion_beside_a_manual_one_once,
+    already_recorded_pre_merge_and_merged_criteria_are_not_duplicated_or_reheld,
+    actor_attributed_settlement_writes_met_by_pipeline_as_system_for_current_hold,
+    an_unverified_merge_records_no_criterion_beside_a_manual_one,
+    land_binds_settlement_and_check_evidence_to_the_merged_pr_head,
+    land_holds_when_merged_pr_identity_disagrees_with_checked_head,
+    a_retry_settles_a_native_merge_whose_first_settlement_read_failed,
+    inconclusive_required_checks_do_not_prove_a_native_merge
+);
+
+fn land_requires_exact_head_coverage_for_each_bubblewrap_criterion() {
+    let first = "orbit-core::runtime boundary::first";
+    let second = "orbit-core::runtime boundary::second";
+    for case in [
+        "green",
+        "auto",
+        "missing coverage",
+        "missing test",
+        "stale head",
+        "red",
+        "missing check",
+        "inconclusive check",
+        "non-sandbox",
+    ] {
+        let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+        let state = if case == "auto" {
+            JobRunState::Success
+        } else {
+            JobRunState::Held
+        };
+        auto_landing::delivery_run(&fx, &task, "done", state, None);
+        let sibling = if case == "non-sandbox" {
+            json!({"criterion": 2, "status": "partial", "reason": "manual QA remains"})
+        } else {
+            json!({"criterion": 2, "status": "partial", "reason": "namespace refused",
+                   "owed_to": "bubblewrap_tests", "bubblewrap_tests": [second]})
+        };
+        fx.report_unmet_criteria(
+            &task,
+            &json!({
+                "run_id": "jrun-impl",
+                "criteria": [
+                    {"criterion": 1, "status": "partial", "reason": "namespace refused",
+                     "owed_to": "bubblewrap_tests", "bubblewrap_tests": [first]},
+                    sibling
+                ]
+            })
+            .to_string(),
+        );
+        {
+            let mut state = forge.0.lock().unwrap();
+            let head = if case == "stale head" {
+                OTHER_HEAD
+            } else {
+                LAND_HEAD
+            };
+            let tests = if case == "missing test" {
+                vec![first]
+            } else {
+                vec![first, second]
+            };
+            state.requires_status_checks = Some(true);
+            if case != "missing coverage" {
+                state.coverage =
+                    Some((head.into(), tests.into_iter().map(str::to_owned).collect()));
+            }
+            if case == "red" {
+                state.failed_checks.push("Check".into());
+            }
+            if case == "missing check" {
+                state.missing_checks.push("Check".into());
+            }
+            if case == "inconclusive check" {
+                state.inconclusive_checks.push("Test".into());
+            }
+        }
+        if case == "auto" {
+            auto_landing::observe_passed(&fx, &task);
+            task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+        } else {
+            let result = task::land_task_pull_request(&fx.runtime, &task, Some("operator"));
+            assert_eq!(result.is_ok(), case == "green", "{case}: {result:?}");
+        }
+        if matches!(case, "green" | "auto") {
+            assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.into())], "{case}");
+            fx.assert_done(&task, case);
+            let entries = met_entries(&fx, &task);
+            assert_eq!(entries.len(), 1, "{case}");
+            let record: Value = serde_json::from_str(entries[0].note.as_deref().unwrap()).unwrap();
+            assert_eq!(record["criteria"].as_array().unwrap().len(), 2, "{case}");
+            assert_eq!(
+                record["criteria"][0]["owed_to"], "bubblewrap_tests",
+                "{case}"
+            );
+        } else {
+            assert!(forge.merges().is_empty(), "{case}");
+            assert!(met_entries(&fx, &task).is_empty(), "{case}");
+            fx.assert_status(&task, TaskStatus::Review, case);
+        }
+    }
+}
+
+fn report_owed(fx: &Fixture, task: &str, owed_to: Option<&str>) {
+    let mut criterion =
+        json!({"criterion": 3, "status": "partial", "reason": "runs after handoff"});
+    if let Some(owed_to) = owed_to {
+        criterion["owed_to"] = json!(owed_to);
+    }
+    fx.report_unmet_criteria(
+        task,
+        &json!({"run_id": "jrun-impl", "criteria": [criterion]}).to_string(),
+    );
+}
+
+fn met_entries(fx: &Fixture, task: &str) -> Vec<TaskHistoryEntry> {
+    task::get_task_history(fx.runtime.stored(), task)
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.event == UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
+        .collect()
+}
+
+/// The one met-by-pipeline record names criterion 3, `owed_to` and evidence
+/// containing every part of `evidence`.
+fn assert_met(fx: &Fixture, task: &str, owed_to: &str, evidence: &[&str], case: &str) {
+    let met = met_entries(fx, task);
+    assert_eq!(met.len(), 1, "{case}: {met:?}");
+    let record: Value = serde_json::from_str(met[0].note.as_deref().unwrap()).unwrap();
+    assert_eq!(record["run_id"], "jrun-impl", "{case}");
+    assert_eq!(record["criteria"][0]["criterion"], 3, "{case}");
+    assert_eq!(record["criteria"][0]["owed_to"], owed_to, "{case}");
+    let detail = record["criteria"][0]["evidence"].as_str().unwrap();
+    for part in evidence {
+        assert!(detail.contains(part), "{case}: missing {part}: {detail}");
+    }
+}
+
+fn land_merges_a_task_whose_only_partial_is_owed_to_required_checks() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    // A run with completion authority: without one the operator's merge
+    // decides and no report holds.
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+    report_owed(&fx, &task, Some("required_checks"));
+    let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+        .expect("a partial owed to the required checks lands");
+    assert_eq!(landed.status, TaskStatus::Done, "{landed:?}");
+    assert!(landed.settlement_pending.is_none(), "{landed:?}");
+    assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);
+    fx.assert_done(&task, "land settles the task");
+    assert_met(
+        &fx,
+        &task,
+        "required_checks",
+        &[&format!("passed on head {LAND_HEAD}"), "Test"],
+        "land",
+    );
+}
+
+fn land_still_refuses_a_partial_with_no_evidence_kind_before_merging() {
+    for owed_to in [None, Some("base_ci")] {
+        let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+        auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+        report_owed(&fx, &task, owed_to);
+        let error = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+            .expect_err("an unobservable partial still refuses")
+            .to_string();
+        assert!(
+            error.contains("task_landing_refused") && error.contains("criterion 3 partial"),
+            "{owed_to:?}: {error}"
+        );
+        assert!(forge.merges().is_empty(), "{owed_to:?}: nothing merges");
+        fx.assert_status(&task, TaskStatus::Review, "refused land stays in review");
+        assert!(met_entries(&fx, &task).is_empty(), "{owed_to:?}");
+    }
+}
+
+/// A sibling `partial` owed to the merge or the required checks must not
+/// admit an open pull request while another criterion is unmet or owed to
+/// nothing the landing observes: both landing routes refuse, merge nothing
+/// and record nothing.
+fn landing_refuses_an_open_pr_when_a_sibling_criterion_is_not_owed_to_the_landing() {
+    let siblings = [
+        (
+            "manual partial",
+            json!({"status": "partial", "reason": "manual QA"}),
+        ),
+        (
+            "base_ci partial",
+            json!({"status": "partial", "reason": "after CI", "owed_to": "base_ci"}),
+        ),
+        ("unmet", json!({"status": "unmet", "reason": "not done"})),
+    ];
+    for owed_to in ["merged", "required_checks"] {
+        for (kind, sibling) in &siblings {
+            for auto_land in [false, true] {
+                let case = format!("{owed_to} + {kind}, auto={auto_land}");
+                let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+                if auto_land {
+                    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+                    auto_landing::observe_passed(&fx, &task);
+                } else {
+                    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+                }
+                let mut second = sibling.clone();
+                second["criterion"] = json!(2);
+                fx.report_unmet_criteria(
+                    &task,
+                    &json!({"run_id": "jrun-impl", "criteria": [
+                        {"criterion": 1, "status": "partial", "reason": "owed", "owed_to": owed_to},
+                        second,
+                    ]})
+                    .to_string(),
+                );
+                if auto_land {
+                    let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+                    assert!(landed.is_empty(), "{case}: {landed:?}");
+                } else {
+                    let error = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                        .expect_err("a sibling that nothing proves refuses")
+                        .to_string();
+                    assert!(
+                        error.contains("task_landing_refused") && error.contains("criterion 2"),
+                        "{case}: {error}"
+                    );
+                }
+                assert!(forge.merges().is_empty(), "{case}: nothing merges");
+                fx.assert_status(&task, TaskStatus::Review, &case);
+                assert!(met_entries(&fx, &task).is_empty(), "{case}");
+            }
+        }
+    }
+}
+
+fn auto_landing_merges_and_settles_a_partial_owed_to_required_checks() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    auto_landing::observe_passed(&fx, &task);
+    report_owed(&fx, &task, Some("required_checks"));
+    let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+    assert_eq!(landed.len(), 1, "{landed:?}");
+    assert_eq!(forge.merges().len(), 1);
+    fx.assert_done(&task, "the owner's landing settles the task");
+    assert_met(
+        &fx,
+        &task,
+        "required_checks",
+        &[&format!("passed on head {LAND_HEAD}")],
+        "auto landing",
+    );
+}
+
+fn an_external_merge_meets_a_partial_owed_to_the_merge_but_not_to_required_checks() {
+    // Required checks: an external merge observed none of them, so it holds.
+    let fx = Fixture::new();
+    let task = fx.add_task("Owed to checks", TaskStatus::Review, &[711]);
+    fx.merge(711, &task, BOT, &fx.base.clone());
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    report_owed(&fx, &task, Some("required_checks"));
+    let error = fx.settle_err(&task, "required checks were not observed");
+    assert!(error.contains("criterion 3 partial"), "{error}");
+    fx.assert_status(&task, TaskStatus::Review, "held");
+    assert!(met_entries(&fx, &task).is_empty());
+
+    // The merge: the settlement verified it, so the task settles.
+    let fx = Fixture::new();
+    let task = fx.add_task("Owed to the merge", TaskStatus::Review, &[712]);
+    fx.merge(712, &task, BOT, &fx.base.clone());
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    report_owed(&fx, &task, Some("merged"));
+    let settlement = fx.settle_one(&task);
+    assert_eq!(settlement.pr_number, 712);
+    fx.assert_done(&task, "a partial owed to the merge settles");
+    assert_met(
+        &fx,
+        &task,
+        "merged",
+        &["pull request #712 merged", &settlement.merge_commit],
+        "external merge",
+    );
+}
+
+/// Criterion 1 is owed to the merge; criterion 2 awaits manual QA (no
+/// evidence kind), so only a person releases the task.
+fn report_merge_and_manual(fx: &Fixture, task: &str) {
+    fx.report_unmet_criteria(
+        task,
+        &json!({"run_id": "jrun-impl", "criteria": [
+            {"criterion": 1, "status": "partial", "reason": "after handoff", "owed_to": "merged"},
+            {"criterion": 2, "status": "partial", "reason": "manual QA"},
+        ]})
+        .to_string(),
+    );
+}
+
+fn assert_met_criterion_one(fx: &Fixture, task: &str, merge_commit: &str, case: &str) {
+    let met = met_entries(fx, task);
+    assert_eq!(met.len(), 1, "{case}: {met:?}");
+    let record: Value = serde_json::from_str(met[0].note.as_deref().unwrap()).unwrap();
+    let criteria = record["criteria"].as_array().unwrap();
+    assert_eq!(criteria.len(), 1, "{case}: {record}");
+    assert_eq!(criteria[0]["criterion"], 1, "{case}");
+    assert_eq!(criteria[0]["owed_to"], "merged", "{case}");
+    assert!(
+        criteria[0]["evidence"]
+            .as_str()
+            .unwrap()
+            .contains(merge_commit),
+        "{case}: {record}"
+    );
+}
+
+fn a_verified_merge_records_its_criterion_beside_a_manual_one_once() {
+    // Operator route: the merged PR proves criterion 1; criterion 2 holds.
+    let fx = Fixture::new();
+    let task = fx.add_task("Merge and manual", TaskStatus::Review, &[721]);
+    fx.merge(721, &task, BOT, &fx.base.clone());
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    report_merge_and_manual(&fx, &task);
+    let error = fx.settle_err(&task, "the manual criterion holds the task");
+    assert!(error.contains("criterion 2 partial"), "{error}");
+    assert!(!error.contains("criterion 1 partial"), "{error}");
+    assert_eq!(fx.forge.merged_single_reads(), 1);
+    fx.assert_status(&task, TaskStatus::Review, "operator route holds");
+    assert_met_criterion_one(&fx, &task, "pull request #721 merged", "operator");
+    // Repeating the settlement skips candidate selection before calling the forge.
+    let repeat_error = fx.settle_err(&task, "still held");
+    assert!(
+        repeat_error.contains("criterion 2 partial"),
+        "{repeat_error}"
+    );
+    assert!(
+        !repeat_error.contains("criterion 1 partial"),
+        "{repeat_error}"
+    );
+    assert_eq!(
+        fx.forge.merged_single_reads(),
+        1,
+        "repeat settle_externally_merged_task must not re-poll the forge"
+    );
+    assert_eq!(met_entries(&fx, &task).len(), 1);
+
+    // Owner sweep route.
+    let fx = Fixture::new();
+    let task = fx.add_task("Merge and manual sweep", TaskStatus::Review, &[722]);
+    fx.merge(722, &task, BOT, &fx.base.clone());
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    report_merge_and_manual(&fx, &task);
+    assert!(fx.settle_all().is_empty());
+    assert_eq!(fx.forge.merged_list_reads(), 1);
+    fx.assert_status(&task, TaskStatus::Review, "sweep route holds");
+    assert_met_criterion_one(&fx, &task, "pull request #722 merged", "sweep");
+    assert!(fx.settle_all().is_empty());
+    assert_eq!(
+        fx.forge.merged_list_reads(),
+        1,
+        "repeat settle_externally_merged_tasks with no other candidate must not call merged_pull_requests"
+    );
+    assert_eq!(met_entries(&fx, &task).len(), 1, "a repeated sweep");
+}
+
+fn append_met_history(fx: &Fixture, task: &str, by: &str, criteria: Value) {
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), by, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
+                        .with_note(Some(
+                            json!({"run_id": "jrun-impl", "criteria": criteria}).to_string(),
+                        )),
+                ],
+                ..TaskAutomationUpdate::default()
+            },
+        )
+        .unwrap();
+}
+
+fn report_merged_checks_and_manual(fx: &Fixture, task: &str) {
+    fx.report_unmet_criteria(
+        task,
+        &json!({
+            "run_id": "jrun-impl",
+            "criteria": [
+                {
+                    "criterion": 1,
+                    "status": "partial",
+                    "reason": "after handoff",
+                    "owed_to": "merged"
+                },
+                {
+                    "criterion": 2,
+                    "status": "partial",
+                    "reason": "CI required",
+                    "owed_to": "required_checks"
+                },
+                {
+                    "criterion": 3,
+                    "status": "partial",
+                    "reason": "manual QA"
+                },
+            ]
+        })
+        .to_string(),
+    );
+}
+
+fn already_recorded_pre_merge_and_merged_criteria_are_not_duplicated_or_reheld() {
+    let met_merged = json!({
+        "criterion": 1,
+        "owed_to": "merged",
+        "evidence": "pull request #751 merged head abc into main as def",
+    });
+    let met_checks = json!({
+        "criterion": 2,
+        "owed_to": "required_checks",
+        "evidence": "required checks passed on head abc: Test",
+    });
+
+    for (case, prior_entries) in [
+        ("combined met entry", vec![json!([met_checks, met_merged])]),
+        (
+            "separate met entries",
+            vec![json!([met_checks]), json!([met_merged])],
+        ),
+    ] {
+        let fx = Fixture::new();
+        let task = fx.add_task(case, TaskStatus::Review, &[751]);
+        fx.merge(751, &task, BOT, &fx.base.clone());
+        auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+        report_merged_checks_and_manual(&fx, &task);
+        for criteria in &prior_entries {
+            append_met_history(&fx, &task, "system", criteria.clone());
+        }
+
+        assert!(
+            fx.settle_all().is_empty(),
+            "{case}: held by manual criterion"
+        );
+        // The first sweep reads the forge once to record the merged-PR refusal
+        // without duplicating already-recorded met entries; a repeat sweep
+        // makes no further forge read.
+        assert_eq!(
+            fx.forge.merged_list_reads(),
+            1,
+            "{case}: one forge sweep read to record refusal"
+        );
+        assert!(
+            fx.settle_all().is_empty(),
+            "{case}: repeat sweep still held"
+        );
+        assert_eq!(
+            fx.forge.merged_list_reads(),
+            1,
+            "{case}: repeat sweep skips forge read once refusal is recorded"
+        );
+        assert_eq!(
+            met_entries(&fx, &task).len(),
+            prior_entries.len(),
+            "{case}: no duplicate met entry from sweep"
+        );
+
+        let error = fx.settle_err(&task, case);
+        assert!(error.contains("criterion 3 partial"), "{case}: {error}");
+        assert!(
+            !error.contains("criterion 1") && !error.contains("criterion 2"),
+            "{case}: already-recorded criteria must be omitted from hold: {error}"
+        );
+        assert_eq!(fx.forge.merged_single_reads(), 0, "{case}: no forge read");
+        assert_eq!(
+            met_entries(&fx, &task).len(),
+            prior_entries.len(),
+            "{case}: no duplicate met entry from single settle"
+        );
+    }
+
+    // Only `required_checks` was recorded earlier: `merged` is still selected and
+    // recorded once, while `required_checks` is omitted from the hold refusal.
+    let fx = Fixture::new();
+    let task = fx.add_task("Checks recorded earlier", TaskStatus::Review, &[752]);
+    fx.merge(752, &task, BOT, &fx.base.clone());
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    report_merged_checks_and_manual(&fx, &task);
+    append_met_history(&fx, &task, "system", json!([met_checks]));
+
+    assert!(fx.settle_all().is_empty(), "held by manual criterion");
+    assert_eq!(fx.forge.merged_list_reads(), 1);
+    let entries = met_entries(&fx, &task);
+    assert_eq!(entries.len(), 2, "merged criterion recorded once");
+    let newest: Value = serde_json::from_str(entries[1].note.as_deref().unwrap()).unwrap();
+    assert_eq!(newest["criteria"].as_array().unwrap().len(), 1);
+    assert_eq!(newest["criteria"][0]["criterion"], 1);
+    assert_eq!(newest["criteria"][0]["owed_to"], "merged");
+
+    // Repeat sweep makes no forge call and adds no duplicate row.
+    assert!(fx.settle_all().is_empty());
+    assert_eq!(fx.forge.merged_list_reads(), 1);
+    assert_eq!(met_entries(&fx, &task).len(), 2);
+
+    let error = fx.settle_err(&task, "held only by manual criterion");
+    assert!(error.contains("criterion 3 partial"), "{error}");
+    assert!(
+        !error.contains("criterion 1") && !error.contains("criterion 2"),
+        "already-recorded criteria omitted from hold: {error}"
+    );
+    assert_eq!(fx.forge.merged_single_reads(), 0);
+    assert_eq!(met_entries(&fx, &task).len(), 2);
+}
+
+fn actor_attributed_settlement_writes_met_by_pipeline_as_system_for_current_hold() {
+    // Held settlement via DashboardAction::SettleMerged (non-automation actor).
+    let fx = Fixture::new();
+    let task = fx.add_task("Dashboard settle while held", TaskStatus::Review, &[761]);
+    fx.merge(761, &task, BOT, &fx.base.clone());
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    report_merge_and_manual(&fx, &task);
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_HELD_EVENT)
+                        .with_note(Some("held for review".into())),
+                ],
+                ..TaskAutomationUpdate::default()
+            },
+        )
+        .unwrap();
+
+    let error = task::exec(
+        &orbit_core::composition::core_for_session(
+            fx.runtime.clone(),
+            orbit_core::app::Session::new(true),
+        ),
+        task::Command::dashboard(task::DashboardWrite {
+            verb: "settle_merged",
+            target_id: Some(task.clone()),
+            caller: None,
+            role: Some("dashboard".into()),
+            model: None,
+            detail: json!({}),
+            origin: orbit_core::app::DashboardOrigin::default(),
+            action: task::DashboardAction::SettleMerged {
+                id: task.clone(),
+                actor: "dashboard",
+            },
+        }),
+    )
+    .map(|_| ())
+    .expect_err("manual criterion still holds")
+    .to_string();
+    assert!(error.contains("criterion 2 partial"), "{error}");
+
+    let met = met_entries(&fx, &task);
+    assert_eq!(met.len(), 1, "{met:?}");
+    assert_eq!(met[0].by, "system");
+
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
+    let hold = UnmetCriteriaReport::current_hold(&history)
+        .expect("readable")
+        .expect("still held");
+    assert_eq!(hold.summary(), "criterion 2 partial");
+
+    // A forged non-automation entry claiming criterion 2 is met must still be ignored.
+    append_met_history(
+        &fx,
+        &task,
+        "human:operator",
+        json!([{"criterion": 2, "owed_to": "merged", "evidence": "forged"}]),
+    );
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
+    let hold = UnmetCriteriaReport::current_hold(&history)
+        .expect("readable")
+        .expect("forged entry ignored");
+    assert_eq!(hold.summary(), "criterion 2 partial");
+
+    // Settled-to-done landings with non-automation actors (`operator` and `owner-landing`)
+    // also write `unmet_criteria_met_by_pipeline` as `system` while keeping the transition actor.
+    for (auto_land, expected_transition_actor) in [(false, "operator"), (true, "owner-landing")] {
+        let (fx, _, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+        if auto_land {
+            auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+            auto_landing::observe_passed(&fx, &task);
+        } else {
+            auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+        }
+        report_owed(&fx, &task, Some("required_checks"));
+        if auto_land {
+            let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+            assert_eq!(landed.len(), 1);
+        } else {
+            let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                .expect("lands and settles");
+            assert_eq!(landed.status, TaskStatus::Done);
+        }
+        let met = met_entries(&fx, &task);
+        assert_eq!(met.len(), 1);
+        assert_eq!(met[0].by, "system");
+        assert_eq!(fx.settled_entry(&task).by, expected_transition_actor);
+    }
+}
+
+fn an_unverified_merge_records_no_criterion_beside_a_manual_one() {
+    // Never merged.
+    let fx = Fixture::new();
+    let task = fx.add_task("Unmerged", TaskStatus::Review, &[731]);
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    report_merge_and_manual(&fx, &task);
+    fx.settle_err(&task, "nothing merged");
+    assert!(fx.settle_all().is_empty());
+    assert!(met_entries(&fx, &task).is_empty(), "unmerged");
+
+    // Merged, but by an author that never delivered this task.
+    let fx = Fixture::new();
+    let task = fx.add_task("Unrelated", TaskStatus::Review, &[732]);
+    fx.merge(732, &task, "someone-else", &fx.base.clone());
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    report_merge_and_manual(&fx, &task);
+    fx.settle_err(&task, "unverified author");
+    assert!(fx.settle_all().is_empty());
+    assert!(met_entries(&fx, &task).is_empty(), "unverified");
+}
+
+/// A task with two qualifying recorded delivery PRs on different heads:
+/// `LAND_PR` is still open at `LAND_HEAD` with green required checks, while
+/// `HIGHER_PR` is already merged at `OTHER_HEAD` / `OTHER_MERGE_COMMIT` with
+/// unobserved checks.
+fn two_pr_fixture() -> (Fixture, FakeForge, String) {
+    let fx = Fixture::new();
+    let task = fx.add_task(
+        "Two recorded delivery PRs",
+        TaskStatus::Review,
+        &[LAND_PR, HIGHER_PR],
+    );
+    let base = fx.base.clone();
+    fx.forge
+        .script_land(&task, &base, &[], MergeabilityAnswer::Mergeable);
+    let mut higher = FakeForge::merged(
+        HIGHER_PR,
+        format!("orbit/{task}-99999999"),
+        format!("Delivers {task}.\n\nOrbit run jrun-2"),
+        BOT,
+        &base,
+    );
+    higher.head_sha = OTHER_HEAD.into();
+    higher.merge_commit = OTHER_MERGE_COMMIT.into();
+    fx.forge.0.lock().unwrap().recent.push(higher);
+    let forge = fx.forge.clone();
+    (fx, forge, task)
+}
+
+fn land_binds_settlement_and_check_evidence_to_the_merged_pr_head() {
+    for auto_land in [false, true] {
+        let case = if auto_land {
+            "auto landing"
+        } else {
+            "workflow land"
+        };
+        let (fx, forge, task) = two_pr_fixture();
+        if auto_land {
+            auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+            auto_landing::observe_passed(&fx, &task);
+        } else {
+            auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+        }
+        fx.report_unmet_criteria(
+            &task,
+            &json!({"run_id": "jrun-impl", "criteria": [
+                {
+                    "criterion": 1,
+                    "status": "partial",
+                    "reason": "after merge",
+                    "owed_to": "merged",
+                },
+                {
+                    "criterion": 3,
+                    "status": "partial",
+                    "reason": "CI required",
+                    "owed_to": "required_checks",
+                },
+            ]})
+            .to_string(),
+        );
+
+        if auto_land {
+            let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+            assert_eq!(landed.len(), 1, "{case}: {landed:?}");
+            assert_eq!(landed[0].pull_request, LAND_PR, "{case}");
+            assert_eq!(landed[0].merge_commit, MERGE_COMMIT, "{case}");
+        } else {
+            let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                .expect("workflow land settles the PR it merged");
+            assert_eq!(landed.status, TaskStatus::Done, "{case}: {landed:?}");
+            assert!(landed.settlement_pending.is_none(), "{case}: {landed:?}");
+            assert_eq!(landed.pull_request, LAND_PR, "{case}");
+            assert_eq!(landed.merge_commit, MERGE_COMMIT, "{case}");
+        }
+
+        assert_eq!(
+            forge.merges(),
+            vec![(LAND_PR, LAND_HEAD.to_string())],
+            "{case}: only the open PR merges"
+        );
+        fx.assert_done(&task, case);
+
+        let entry = fx.settled_entry(&task);
+        assert_eq!(
+            entry.decision,
+            Some(TaskDecision::ExternalMergeSettled(
+                ExternalMergeSettlementEvidence {
+                    pr_number: LAND_PR,
+                    base_branch: fx.base.clone(),
+                    merge_commit: MERGE_COMMIT.into(),
+                }
+            )),
+            "{case}: settlement decision names the merged PR and commit"
+        );
+        let note = entry.note.unwrap_or_default();
+        assert!(
+            note.contains(&format!("#{LAND_PR}"))
+                && note.contains(MERGE_COMMIT)
+                && !note.contains(&format!("#{HIGHER_PR}"))
+                && !note.contains(OTHER_MERGE_COMMIT),
+            "{case}: settlement note disagrees with merged PR: {note}"
+        );
+
+        let met = met_entries(&fx, &task);
+        assert_eq!(met.len(), 1, "{case}: {met:?}");
+        let record: Value = serde_json::from_str(met[0].note.as_deref().unwrap()).unwrap();
+        let criteria = record["criteria"].as_array().unwrap();
+        assert_eq!(criteria.len(), 2, "{case}: {record}");
+
+        let merged_detail = criteria[0]["evidence"].as_str().unwrap();
+        assert_eq!(criteria[0]["owed_to"], "merged", "{case}");
+        assert!(
+            merged_detail.contains(&format!("#{LAND_PR}"))
+                && merged_detail.contains(LAND_HEAD)
+                && merged_detail.contains(MERGE_COMMIT)
+                && !merged_detail.contains(&format!("#{HIGHER_PR}"))
+                && !merged_detail.contains(OTHER_HEAD)
+                && !merged_detail.contains(OTHER_MERGE_COMMIT),
+            "{case}: merged evidence disagrees: {merged_detail}"
+        );
+
+        let checks_detail = criteria[1]["evidence"].as_str().unwrap();
+        assert_eq!(criteria[1]["owed_to"], "required_checks", "{case}");
+        assert!(
+            checks_detail.contains(&format!("#{LAND_PR}"))
+                && checks_detail.contains(LAND_HEAD)
+                && checks_detail.contains("Test")
+                && !checks_detail.contains(&format!("#{HIGHER_PR}"))
+                && !checks_detail.contains(OTHER_HEAD),
+            "{case}: check evidence disagrees: {checks_detail}"
+        );
+    }
+}
+
+fn land_holds_when_merged_pr_identity_disagrees_with_checked_head() {
+    for mismatch in ["head", "merge_commit"] {
+        let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+        auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+        report_owed(&fx, &task, Some("required_checks"));
+        let mut altered = FakeForge::merged(
+            LAND_PR,
+            format!("orbit/{task}-47642870"),
+            format!("Delivers {task}.\n\nOrbit run jrun-1"),
+            BOT,
+            &fx.base.clone(),
+        );
+        if mismatch == "head" {
+            altered.head_sha = OTHER_HEAD.into();
+        } else {
+            altered.merge_commit = OTHER_MERGE_COMMIT.into();
+        }
+        fx.forge.0.lock().unwrap().older.insert(LAND_PR, altered);
+
+        let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+            .expect("the forge merge itself succeeded");
+        assert_eq!(landed.status, TaskStatus::Review, "{mismatch}: {landed:?}");
+        assert!(
+            landed.settlement_pending.is_some(),
+            "{mismatch}: settlement holds when merged identity disagrees"
+        );
+        assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);
+        fx.assert_status(&task, TaskStatus::Review, mismatch);
+        fx.assert_no_settled(&task, mismatch);
+        assert!(
+            met_entries(&fx, &task).is_empty(),
+            "{mismatch}: check evidence from another {mismatch} must not discharge the criterion"
+        );
+        // A retry reads the same disagreeing merge: the recorded evidence
+        // binds to the merge Orbit made, so it still holds.
+        let error = fx.settle_err(&task, "the recorded evidence names another merge");
+        assert!(error.contains("criterion 3 partial"), "{mismatch}: {error}");
+        fx.assert_status(&task, TaskStatus::Review, mismatch);
+        assert!(met_entries(&fx, &task).is_empty(), "{mismatch}: retry");
+        assert_eq!(forge.merges().len(), 1, "{mismatch}: no second merge");
+    }
+}
+
+fn a_retry_settles_a_native_merge_whose_first_settlement_read_failed() {
+    for (auto_land, sweep_retry) in [(false, false), (false, true), (true, true)] {
+        let case = format!("auto landing {auto_land}, sweep retry {sweep_retry}");
+        let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+        if auto_land {
+            auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+            auto_landing::observe_passed(&fx, &task);
+        } else {
+            auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+        }
+        report_owed(&fx, &task, Some("required_checks"));
+        // The forge merges, then its first read of the merged pull request fails.
+        forge.fail_merged_reads(1);
+        if auto_land {
+            let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+            assert_eq!(landed.len(), 1, "{case}: {landed:?}");
+        } else {
+            let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                .expect("the forge merge itself succeeded");
+            assert_eq!(landed.status, TaskStatus::Review, "{case}: {landed:?}");
+            assert!(landed.settlement_pending.is_some(), "{case}: {landed:?}");
+        }
+        assert_eq!(
+            forge.merges(),
+            vec![(LAND_PR, LAND_HEAD.to_string())],
+            "{case}"
+        );
+        fx.assert_status(&task, TaskStatus::Review, &case);
+        assert!(met_entries(&fx, &task).is_empty(), "{case}");
+
+        // The forge recovered: the retry reads the same merge and settles it
+        // with the required checks the landing observed on its head.
+        if sweep_retry {
+            let settled = fx.settle_all();
+            assert_eq!(settled.len(), 1, "{case}: {settled:?}");
+            assert_eq!(settled[0].merge_commit, MERGE_COMMIT, "{case}");
+        } else {
+            let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                .expect("the retry settles the merge");
+            assert_eq!(landed.status, TaskStatus::Done, "{case}: {landed:?}");
+            assert_eq!(landed.merge_commit, MERGE_COMMIT, "{case}");
+        }
+        fx.assert_done(&task, &case);
+        assert_met(
+            &fx,
+            &task,
+            "required_checks",
+            &[
+                &format!("#{LAND_PR}"),
+                &format!("passed on head {LAND_HEAD}"),
+                "Test",
+            ],
+            &case,
+        );
+        // Further retries neither merge again nor record the evidence twice.
+        assert!(fx.settle_all().is_empty(), "{case}");
+        land_err(&fx, &task, &case);
+        assert_eq!(forge.merges().len(), 1, "{case}: one merge");
+        assert_eq!(met_entries(&fx, &task).len(), 1, "{case}: recorded once");
+    }
+}
+
+fn inconclusive_required_checks_do_not_prove_a_native_merge() {
+    for retry in [false, true] {
+        let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+        auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+        fx.report_unmet_criteria(
+            &task,
+            &json!({"run_id": "jrun-impl", "criteria": [
+                {"criterion": 1, "status": "partial", "reason": "owed", "owed_to": "merged"},
+                {"criterion": 2, "status": "partial", "reason": "owed",
+                 "owed_to": "required_checks"},
+            ]})
+            .to_string(),
+        );
+        // A skipped or neutral latest run passes branch protection, but does
+        // not prove a successful run, regardless of earlier check history.
+        forge
+            .0
+            .lock()
+            .unwrap()
+            .inconclusive_checks
+            .push("Test".into());
+        if retry {
+            forge.fail_merged_reads(1);
+        }
+        let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+            .expect("the branch-protection-passing merge succeeds");
+        assert_eq!(landed.status, TaskStatus::Review);
+        assert!(landed.settlement_pending.is_some());
+        if retry {
+            assert!(met_entries(&fx, &task).is_empty());
+            let error = fx.settle_err(&task, "checks remain unproven after retry");
+            assert!(error.contains("criterion 2 partial"), "{error}");
+        }
+        assert_met_criterion_one(&fx, &task, "pull request", "inconclusive checks");
+        fx.assert_status(&task, TaskStatus::Review, "checks remain unproven");
+        assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);
+    }
+}

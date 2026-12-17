@@ -35,10 +35,8 @@ fn page_work(
     store: &orbit_core::test_support::fixture_store::Store,
     query: &orbit_core::test_support::fixture_store::contract::JobRunQuery,
 ) -> (Vec<String>, usize) {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     let instructions = Arc::new(AtomicUsize::new(0));
     let counter = instructions.clone();
@@ -329,7 +327,7 @@ fn job_run_list_reconciles_a_worker_that_died_after_server_open() {
             assert_eq!(page["items"][0]["run_id"], run.run_id);
             assert_eq!(page["items"][0]["state"], "interrupted");
             assert_eq!(
-                orbit_core::app::run::show_job_run_observed(&fixture.runtime, &run.run_id)
+                orbit_core::app::run::show_job_run_observed(fixture.runtime.stored(), &run.run_id)
                     .unwrap()
                     .state,
                 JobRunState::Interrupted
@@ -554,7 +552,8 @@ fn run_list_rows_carry_their_pipeline_state() {
             drain.job_id = "workspace_pull_pipeline".into();
             fixture.save_run(&drain);
             let state = drain_state(&drain, &child);
-            orbit_core::app::run::write_run_state(&fixture.runtime, &drain.run_id, &state).unwrap();
+            orbit_core::app::run::write_run_state(fixture.runtime.stored(), &drain.run_id, &state)
+                .unwrap();
             let expected = job_run_to_json(&drain, Some(&state));
             let server = fixture.server(false);
             let row = |page: &Value, id: &str| {
@@ -602,6 +601,7 @@ fn run_list_rows_carry_their_pipeline_state() {
 
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .connection()

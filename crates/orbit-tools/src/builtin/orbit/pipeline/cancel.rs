@@ -22,6 +22,7 @@ impl Tool for OrbitPipelineCancelTool {
                 tool_param("workspace", WORKSPACE_SELECTOR_DESCRIPTION, "string", false),
             ],
             builtin: true,
+            additional_properties: None,
         }
     }
 

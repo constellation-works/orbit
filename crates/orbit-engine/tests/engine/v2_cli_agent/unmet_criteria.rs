@@ -181,10 +181,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for UnmetHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for UnmetHost {}
-}
-
 /// The implement step, stubbed setup steps, and the route's shipped
 /// completion step resolved to its real action.
 fn completion_job(route: Route) -> orbit_types::workflow::JobV2 {

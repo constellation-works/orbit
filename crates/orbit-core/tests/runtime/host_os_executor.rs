@@ -10,7 +10,7 @@ use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::Recovery;
 use orbit_tools::ToolContext;
@@ -53,17 +53,20 @@ provider = "muse"
 
 const WAIT: &str = "waits for a macos host (crew muse-wonder)";
 
-fn runtime_on(os: HostOs, config: &str) -> (TempDir, OrbitRuntime) {
+fn runtime_on(os: HostOs, config: &str) -> (TempDir, Run) {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     std::fs::write(workspace.join("config.toml"), config).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .expect("build runtime")
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
-        .with_host_os(Some(os));
+    let runtime = orbit_core::runtime::with_host_os(
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &workspace).expect("build runtime"),
+            super::dispatch_admission::PressureProbe::calm(),
+        ),
+        Some(os),
+    );
     // A fresh runtime has no executor store. This fixture explicitly installs
     // a macOS-only muse declaration to exercise the general `host_os`
     // contract; the shipped muse asset itself is unrestricted.
@@ -72,8 +75,9 @@ fn runtime_on(os: HostOs, config: &str) -> (TempDir, OrbitRuntime) {
 }
 
 /// An explicitly constrained muse executor: macOS only. Other providers stay undeclared.
-pub(crate) fn declare_muse_macos(runtime: &OrbitRuntime) {
+pub(crate) fn declare_muse_macos(runtime: &Run) {
     runtime
+        .stored()
         .upsert_executor_def(&ExecutorDef {
             name: "muse".to_string(),
             executor_type: ExecutorType::DirectAgent,
@@ -96,14 +100,9 @@ pub(crate) fn declare_muse_macos(runtime: &OrbitRuntime) {
         .expect("seed muse host_os");
 }
 
-fn add(
-    runtime: &OrbitRuntime,
-    title: &str,
-    crew: Option<&str>,
-    tags: &[&str],
-) -> Result<Task, OrbitError> {
+fn add(runtime: &Run, title: &str, crew: Option<&str>, tags: &[&str]) -> Result<Task, OrbitError> {
     let file = format!("fixture-{title}.txt");
-    std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
+    std::fs::write(runtime.base().paths().repo_root.join(&file), "fixture\n").unwrap();
     task::add_task(
         runtime,
         TaskAddParams {
@@ -121,7 +120,7 @@ fn add(
     )
 }
 
-fn backlog(runtime: &OrbitRuntime) -> Value {
+fn backlog(runtime: &Run) -> Value {
     orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "list_backlog_tasks",
@@ -149,10 +148,10 @@ fn excluded<'a>(output: &'a Value, task: &str) -> Option<&'a Value> {
         .find(|entry| entry["id"] == task)
 }
 
-fn running_run(runtime: &OrbitRuntime) -> String {
+fn running_run(runtime: &Run) -> String {
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(
@@ -164,7 +163,7 @@ fn running_run(runtime: &OrbitRuntime) -> String {
         )
         .expect("run");
     orbit_core::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -174,7 +173,7 @@ fn running_run(runtime: &OrbitRuntime) -> String {
     run.run_id
 }
 
-fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
+fn ship(runtime: &Run, task: &str) -> OrbitError {
     orbit_core::app::run::submit_ship_run(
         runtime,
         orbit_core::app::run::ShipRunRequest {
@@ -216,7 +215,10 @@ fn a_linux_host_waits_on_a_muse_crew_and_a_macos_host_admits_it() {
     assert_eq!(skipped["reason"], "host_os_mismatch", "{discovered}");
     assert_eq!(skipped["detail"], WAIT, "{discovered}");
     assert_eq!(
-        task::get_task(&linux, &muse.id).unwrap().crew.as_deref(),
+        task::get_task(linux.stored(), &muse.id)
+            .unwrap()
+            .crew
+            .as_deref(),
         Some("muse-wonder"),
         "an explicit muse crew is not redrawn"
     );
@@ -231,7 +233,7 @@ fn a_linux_host_waits_on_a_muse_crew_and_a_macos_host_admits_it() {
         )
         .expect("classify");
     assert_eq!(wave["loose_task_ids"], json!([drawn.id]), "{wave}");
-    let pass = orbit_core::app::run::read_run_state(&linux, &drain)
+    let pass = orbit_core::app::run::read_run_state(linux.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -268,15 +270,15 @@ fn a_linux_host_waits_on_a_muse_crew_and_a_macos_host_admits_it() {
         "{refused}"
     );
     let jobs = orbit_core::runtime::JobRuns::shared(
-        linux.sqlite_store().unwrap(),
-        linux.workspace_id().unwrap(),
+        linux.stored().sqlite_store().unwrap(),
+        linux.base().workspace_id().unwrap(),
     );
     assert!(
         jobs.list_job_runs("task_auto_pipeline").unwrap().is_empty(),
         "a refused ship starts nothing"
     );
 
-    let mac = linux.clone().with_host_os(Some(HostOs::Macos));
+    let mac = orbit_core::runtime::with_host_os(linux.clone(), Some(HostOs::Macos));
     assert_eq!(
         admitted(&backlog(&mac)),
         vec![drawn.id.clone(), muse.id.clone()]
@@ -297,7 +299,10 @@ fn a_linux_host_waits_on_a_muse_crew_and_a_macos_host_admits_it() {
     );
     assert!(task::host_os_backlog_warning(&mac).is_none());
     assert_eq!(
-        task::get_task(&mac, &muse.id).unwrap().crew.as_deref(),
+        task::get_task(mac.stored(), &muse.id)
+            .unwrap()
+            .crew
+            .as_deref(),
         Some("muse-wonder")
     );
 }
@@ -314,42 +319,42 @@ fn an_empty_os_intersection_is_refused_on_add_and_update() {
         "{refused}"
     );
     assert!(
-        task::list_tasks(&linux).unwrap().is_empty(),
+        task::list_tasks(linux.stored()).unwrap().is_empty(),
         "nothing was stored"
     );
 
     let stored = add(&linux, "stored", Some("sol"), &["os:linux"]).expect("sol runs on linux");
-    let update = linux
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": stored.id,
-                "crew": "muse-wonder",
-                "model": "codex",
-            }),
-        )
-        .expect_err("retargeting onto muse does not intersect os:linux");
+    let update = orbit_core::adapter::tool_execution::run_tool(
+        &linux,
+        "orbit.task.update",
+        json!({
+            "id": stored.id,
+            "crew": "muse-wonder",
+            "model": "codex",
+        }),
+    )
+    .expect_err("retargeting onto muse does not intersect os:linux");
     assert!(
         matches!(&update, OrbitError::InvalidInput(message) if message.contains(reason)),
         "{update}"
     );
-    let kept = task::get_task(&linux, &stored.id).unwrap();
+    let kept = task::get_task(linux.stored(), &stored.id).unwrap();
     assert_eq!(kept.crew.as_deref(), Some("sol"));
     assert_eq!(kept.tags, vec!["os:linux".to_string()]);
 }
 
 /// Replay an empty delivery job in the foreground: real automatic crew
 /// admission runs, but no worker or provider is launched.
-fn select_task_crew(runtime: &OrbitRuntime, task: &str) -> Result<Value, OrbitError> {
-    let jobs_dir = runtime.paths().global_dir.join("resources/jobs");
+fn select_task_crew(runtime: &Run, task: &str) -> Result<Value, OrbitError> {
+    let jobs_dir = runtime.base().paths().global_dir.join("resources/jobs");
     std::fs::create_dir_all(&jobs_dir).unwrap();
     std::fs::write(
         jobs_dir.join("task_auto_pipeline.yaml"),
         "schemaVersion: 2\nkind: Job\nmetadata:\n  name: task_auto_pipeline\nspec:\n  state: enabled\n  steps: []\n",
     ).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let source = jobs
         .insert_job_run(
@@ -388,18 +393,18 @@ fn select_task_crew(runtime: &OrbitRuntime, task: &str) -> Result<Value, OrbitEr
         .unwrap())
 }
 
-fn install_discovery_worker(runtime: &OrbitRuntime) {
+fn install_discovery_worker(runtime: &Run) {
     let worker = "host_os_executor::discovery_gate_worker";
     orbit_common::test_env::assert_child_test_exists(worker);
     orbit_core::test_support::install_substitute_pipeline_worker([
         "env".to_string(),
         format!(
             "ORBIT_TEST_OS_GLOBAL={}",
-            runtime.paths().global_dir.display()
+            runtime.base().paths().global_dir.display()
         ),
         format!(
             "ORBIT_TEST_OS_WORKSPACE={}",
-            runtime.paths().orbit_dir.display()
+            runtime.base().paths().orbit_dir.display()
         ),
         "ORBIT_TEST_OS_RUN={run_id}".to_string(),
         std::env::current_exe()
@@ -421,13 +426,17 @@ fn discovery_gate_worker() {
     let global = std::env::var_os("ORBIT_TEST_OS_GLOBAL").unwrap();
     let workspace = std::env::var_os("ORBIT_TEST_OS_WORKSPACE").unwrap();
     let run = std::env::var("ORBIT_TEST_OS_RUN").unwrap();
-    let runtime = OrbitRuntime::from_roots(
-        std::path::Path::new(&global),
-        std::path::Path::new(&workspace),
-    )
-    .unwrap()
-    .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
-    .with_host_os(Some(HostOs::Linux));
+    let runtime = orbit_core::runtime::with_host_os(
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(
+                std::path::Path::new(&global),
+                std::path::Path::new(&workspace),
+            )
+            .unwrap(),
+            super::dispatch_admission::PressureProbe::calm(),
+        ),
+        Some(HostOs::Linux),
+    );
     install_discovery_worker(&runtime);
     orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run).unwrap();
 }
@@ -438,7 +447,7 @@ fn a_supported_explicit_run_crew_survives_discovery_and_replay() {
     let (_root, linux) = runtime_on(HostOs::Linux, DEFAULT_MUSE);
     let task = add(&linux, "run-override", None, &[]).unwrap();
     assert_eq!(task.crew, None);
-    let resources = linux.paths().global_dir.join("resources");
+    let resources = linux.base().paths().global_dir.join("resources");
     std::fs::create_dir_all(resources.join("jobs")).unwrap();
     std::fs::create_dir_all(resources.join("activities")).unwrap();
     for name in [
@@ -469,8 +478,8 @@ fn a_supported_explicit_run_crew_survives_discovery_and_replay() {
     ).unwrap();
     install_discovery_worker(&linux);
     let jobs = orbit_core::runtime::JobRuns::shared(
-        linux.sqlite_store().unwrap(),
-        linux.workspace_id().unwrap(),
+        linux.stored().sqlite_store().unwrap(),
+        linux.base().workspace_id().unwrap(),
     );
     // Ordinary submission captures the explicit selection before discovery.
     // Replay then keeps that choice and exercises the same shipped steps.
@@ -482,12 +491,12 @@ fn a_supported_explicit_run_crew_survives_discovery_and_replay() {
         Some("test"),
     )
     .unwrap();
-    let waited = linux
-        .run_tool(
-            "orbit.pipeline.wait",
-            json!({"run_ids": [submitted.run_id], "timeout_seconds": 60}),
-        )
-        .unwrap();
+    let waited = orbit_core::adapter::tool_execution::run_tool(
+        &linux,
+        "orbit.pipeline.wait",
+        json!({"run_ids": [submitted.run_id], "timeout_seconds": 60}),
+    )
+    .unwrap();
     assert_eq!(
         jobs.get_job_run(&submitted.run_id).unwrap().unwrap().state,
         JobRunState::Success,
@@ -545,7 +554,7 @@ fn a_supported_explicit_run_crew_survives_discovery_and_replay() {
     }
     // The task records the crew its run used [ORB-19416], under an automatic
     // source, so the override does not pin it.
-    let recorded = task::get_task(&linux, &task.id).unwrap();
+    let recorded = task::get_task(linux.stored(), &task.id).unwrap();
     assert_eq!(recorded.crew.as_deref(), Some("sol"));
     assert_eq!(
         recorded
@@ -565,7 +574,7 @@ fn a_supported_explicit_run_crew_survives_discovery_and_replay() {
         let mut update = update;
         update["id"] = json!(task.id);
         update["model"] = json!("codex");
-        linux.run_tool("orbit.task.update", update).unwrap();
+        orbit_core::adapter::tool_execution::run_tool(&linux, "orbit.task.update", update).unwrap();
         let listed = orbit_core::test_support::EngineHost::new(&linux)
             .run_deterministic(
                 "list_backlog_tasks",
@@ -665,7 +674,7 @@ fn an_excluded_default_crew_is_not_pinned() {
                 "{refused}"
             );
         }
-        let mac = linux.clone().with_host_os(Some(HostOs::Macos));
+        let mac = orbit_core::runtime::with_host_os(linux.clone(), Some(HostOs::Macos));
         assert!(admitted(&backlog(&mac)).contains(&unpinned.id));
         let selected = select_task_crew(&mac, &unpinned.id)
             .expect("macOS draws the default or supported pool");
@@ -706,13 +715,14 @@ fn activity_defaults_and_unrestricted_crews_remain_consistent() {
         );
     let (_root, linux) = runtime_on(HostOs::Linux, &config);
     let mut executor = linux
+        .stored()
         .list_executor_defs()
         .unwrap()
         .into_iter()
         .find(|def| def.name == "muse")
         .unwrap();
     executor.name = "codex".into();
-    linux.upsert_executor_def(&executor).unwrap();
+    linux.stored().upsert_executor_def(&executor).unwrap();
     for (key, inspection) in [
         ("workflow.medium_complexity_crews", false),
         ("workflow.medium_complexity_crews", true),
@@ -730,13 +740,13 @@ fn activity_defaults_and_unrestricted_crews_remain_consistent() {
             .expect_err("unsupported activity default is refused");
         assert!(refused.to_string().contains(WAIT), "{refused}");
         assert!(
-            orbit_core::app::run::read_run_state(&linux, &run)
+            orbit_core::app::run::read_run_state(linux.stored(), &run)
                 .unwrap()
                 .unwrap()
                 .activity_crew_draws
                 .is_empty()
         );
-        let mac = linux.clone().with_host_os(Some(HostOs::Macos));
+        let mac = orbit_core::runtime::with_host_os(linux.clone(), Some(HostOs::Macos));
         let selected = orbit_core::test_support::EngineHost::new(&mac)
             .agent_crew_config_for_input(&input)
             .unwrap()
@@ -744,7 +754,7 @@ fn activity_defaults_and_unrestricted_crews_remain_consistent() {
         assert_eq!(selected.model.as_deref(), Some("muse-spark-1.3"));
     }
     executor.host_os = None;
-    linux.upsert_executor_def(&executor).unwrap();
+    linux.stored().upsert_executor_def(&executor).unwrap();
     let unbounded = add(&linux, "unbounded", None, &[]).unwrap();
     assert_eq!(unbounded.crew.as_deref(), Some("muse-wonder"));
     assert!(admitted(&backlog(&linux)).contains(&unbounded.id));
@@ -766,6 +776,7 @@ fn init_seeds_host_os_and_preserves_operator_constraints() {
     let global = root.path().join("global");
     let seed = || {
         init_workspace_at_root(
+            &orbit_common::Env::capture(),
             &global,
             InitOptions {
                 global_only: true,
@@ -873,7 +884,7 @@ provider = "muse"
 /// claim rows, as a follower's pull would leave behind, aged `age_days`.
 /// With no lifecycle row the claim reads as legacy: its creation time is
 /// the reservation expiry minus the admission TTL.
-fn seed_claim_evidence(runtime: &OrbitRuntime, machine_id: &str, age_days: i64) {
+fn seed_claim_evidence(runtime: &Run, machine_id: &str, age_days: i64) {
     let created = chrono::Utc::now() - chrono::Duration::days(age_days);
     let expires = created + chrono::Duration::seconds(14_400);
     let claim_id = format!("claim-evidence-{machine_id}-{age_days}");
@@ -888,13 +899,14 @@ fn seed_claim_evidence(runtime: &OrbitRuntime, machine_id: &str, age_days: i64) 
         "reservation_expires_at": expires.to_rfc3339(),
         "phase": "landed",
     });
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     connection
         .execute(
             "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
              VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, ?2, ?4)",
             rusqlite::params![
-                runtime.workspace_id().unwrap(),
+                runtime.base().workspace_id().unwrap(),
                 claim_id,
                 payload.to_string(),
                 created.to_rfc3339(),
@@ -917,9 +929,10 @@ fn a_linux_owner_with_a_macos_follower_draws_the_macos_only_crew() {
     let (_root, linux) = runtime_on(HostOs::Linux, MUSE_ONLY_POOL);
     seed_claim_evidence(&linux, MAC, 0);
     seed_claim_evidence(&linux, STALE, 8);
-    let owner = linux
-        .clone()
-        .with_registered_host_oses([(MAC.to_string(), HostOs::Macos)]);
+    let owner = orbit_core::runtime::with_registered_host_oses(
+        linux.clone(),
+        [(MAC.to_string(), HostOs::Macos)],
+    );
     let drawn = add(&owner, "serving-drawn", None, &[]).expect("pool draw");
     assert_eq!(
         drawn.crew.as_deref(),
@@ -943,13 +956,16 @@ fn a_linux_owner_with_a_macos_follower_draws_the_macos_only_crew() {
     assert_eq!(skipped["reason"], "host_os_mismatch", "{discovered}");
     assert_eq!(skipped["detail"], WAIT, "{discovered}");
     assert_eq!(
-        task::get_task(&owner, &drawn.id).unwrap().crew.as_deref(),
+        task::get_task(owner.stored(), &drawn.id)
+            .unwrap()
+            .crew
+            .as_deref(),
         Some("muse-wonder"),
         "the pool-drawn muse crew is not redrawn on the Linux owner"
     );
 
     // A macOS host admits the same task.
-    let mac = linux.clone().with_host_os(Some(HostOs::Macos));
+    let mac = orbit_core::runtime::with_host_os(linux.clone(), Some(HostOs::Macos));
     assert_eq!(admitted(&backlog(&mac)), vec![drawn.id.clone()]);
 
     // No macOS follower: the macOS-only pool is skipped and the default
@@ -959,9 +975,10 @@ fn a_linux_owner_with_a_macos_follower_draws_the_macos_only_crew() {
     // A registered Mac with no claim in this workspace changes nothing:
     // registration alone is not service, even while another host's recent
     // claim sits in the same store.
-    let unrelated_owner = linux
-        .clone()
-        .with_registered_host_oses([(UNRELATED.to_string(), HostOs::Macos)]);
+    let unrelated_owner = orbit_core::runtime::with_registered_host_oses(
+        linux.clone(),
+        [(UNRELATED.to_string(), HostOs::Macos)],
+    );
     let unrelated = add(&unrelated_owner, "unrelated-mac", None, &[]).expect("fallback draw");
     assert_eq!(
         unrelated.crew.as_deref(),
@@ -970,9 +987,10 @@ fn a_linux_owner_with_a_macos_follower_draws_the_macos_only_crew() {
     );
     // A follower whose last claim here is older than the window has aged
     // out and no longer counts either.
-    let stale_owner = linux
-        .clone()
-        .with_registered_host_oses([(STALE.to_string(), HostOs::Macos)]);
+    let stale_owner = orbit_core::runtime::with_registered_host_oses(
+        linux.clone(),
+        [(STALE.to_string(), HostOs::Macos)],
+    );
     let stale = add(&stale_owner, "stale-follower", None, &[]).expect("fallback draw");
     assert_eq!(
         stale.crew.as_deref(),
@@ -986,18 +1004,19 @@ fn a_linux_owner_with_a_macos_follower_draws_the_macos_only_crew() {
     // macOS-only crew; without a follower it falls back to the default.
     let (_root2, rerate_linux) = runtime_on(HostOs::Linux, RERATE_POOL);
     seed_claim_evidence(&rerate_linux, MAC, 0);
-    let rerate_owner = rerate_linux
-        .clone()
-        .with_registered_host_oses([(MAC.to_string(), HostOs::Macos)]);
+    let rerate_owner = orbit_core::runtime::with_registered_host_oses(
+        rerate_linux.clone(),
+        [(MAC.to_string(), HostOs::Macos)],
+    );
     let task = add(&rerate_owner, "rerated", None, &[]).expect("medium draw");
     assert_eq!(task.crew.as_deref(), Some("sol"));
-    rerate_owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": task.id, "complexity": "hard", "model": "codex"}),
-        )
-        .expect("complexity re-rate");
-    let rerated = task::get_task(&rerate_owner, &task.id).unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &rerate_owner,
+        "orbit.task.update",
+        json!({"id": task.id, "complexity": "hard", "model": "codex"}),
+    )
+    .expect("complexity re-rate");
+    let rerated = task::get_task(rerate_owner.stored(), &task.id).unwrap();
     assert_eq!(
         rerated.crew.as_deref(),
         Some("muse-wonder"),
@@ -1013,14 +1032,14 @@ fn a_linux_owner_with_a_macos_follower_draws_the_macos_only_crew() {
     );
 
     let plain = add(&rerate_linux, "rerated-plain", None, &[]).expect("medium draw");
-    rerate_linux
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": plain.id, "complexity": "hard", "model": "codex"}),
-        )
-        .expect("complexity re-rate without a follower");
+    orbit_core::adapter::tool_execution::run_tool(
+        &rerate_linux,
+        "orbit.task.update",
+        json!({"id": plain.id, "complexity": "hard", "model": "codex"}),
+    )
+    .expect("complexity re-rate without a follower");
     assert_eq!(
-        task::get_task(&rerate_linux, &plain.id)
+        task::get_task(rerate_linux.stored(), &plain.id)
             .unwrap()
             .crew
             .as_deref(),
@@ -1047,10 +1066,13 @@ fn a_linux_owner_with_a_macos_follower_draws_the_macos_only_crew() {
         },
     )
     .unwrap();
-    let fleet_owner = linux.clone().with_registered_host_oses([
-        (MAC.to_string(), HostOs::Macos),
-        (STALE.to_string(), HostOs::Macos),
-    ]);
+    let fleet_owner = orbit_core::runtime::with_registered_host_oses(
+        linux.clone(),
+        [
+            (MAC.to_string(), HostOs::Macos),
+            (STALE.to_string(), HostOs::Macos),
+        ],
+    );
     let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
         &fleet_owner,
         &[drawn.id.clone(), dependent.id.clone()],
@@ -1102,21 +1124,26 @@ fn unreadable_claims_do_not_report_registered_hosts_as_not_pulling() {
     let (_root, linux) = runtime_on(HostOs::Linux, POOL);
     let task = add(&linux, "unreadable-claims", Some("muse-wonder"), &[]).unwrap();
     seed_claim_evidence(&linux, MAC, 0);
-    let owner = linux.with_registered_host_oses([(MAC.to_string(), HostOs::Macos)]);
-    assert!(owner.serving_host_oses().contains(&HostOs::Macos));
+    let owner =
+        orbit_core::runtime::with_registered_host_oses(linux, [(MAC.to_string(), HostOs::Macos)]);
+    assert!(owner.stored().serving_host_oses().contains(&HostOs::Macos));
 
-    let connection = rusqlite::Connection::open(owner.global_root().join("orbit.db")).unwrap();
+    let connection =
+        rusqlite::Connection::open(owner.base().global_root().join("orbit.db")).unwrap();
     assert_eq!(
         connection
             .execute(
                 "UPDATE task_coordination_rows SET payload_json = '{}' WHERE workspace_id = ?1 AND kind = 'distributed-execution-claim-v1'",
-                [owner.workspace_id().unwrap()],
+                [owner.base().workspace_id().unwrap()],
             )
             .unwrap(),
         1
     );
-    assert!(task::inspect_execution_claims(&owner).is_err());
-    assert_eq!(owner.serving_host_oses(), BTreeSet::from([HostOs::Linux]));
+    assert!(task::inspect_execution_claims(owner.stored()).is_err());
+    assert_eq!(
+        owner.stored().serving_host_oses(),
+        BTreeSet::from([HostOs::Linux])
+    );
 
     let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
         &owner,
@@ -1147,9 +1174,10 @@ fn serving_host_draws_respect_effective_task_os_tags() {
     const MAC: &str = "hm_fixture_mac";
     let (_root, linux) = runtime_on(HostOs::Linux, MUSE_ONLY_POOL);
     seed_claim_evidence(&linux, MAC, 0);
-    let owner = linux
-        .clone()
-        .with_registered_host_oses([(MAC.to_string(), HostOs::Macos)]);
+    let owner = orbit_core::runtime::with_registered_host_oses(
+        linux.clone(),
+        [(MAC.to_string(), HostOs::Macos)],
+    );
     let fallback = add(&owner, "linux-fallback", None, &[" OS:LiNuX "])
         .expect("a macOS-only pool must fall back for a Linux-only task");
     assert_eq!(fallback.crew.as_deref(), Some("sol"));
@@ -1175,11 +1203,11 @@ fn serving_host_draws_respect_effective_task_os_tags() {
     let either = add(&owner, "either-os", None, &["os:linux", "os:macos"]).unwrap();
     assert_eq!(either.crew.as_deref(), Some("muse-wonder"));
 
-    let count = task::list_tasks(&owner).unwrap().len();
+    let count = task::list_tasks(owner.stored()).unwrap().len();
     let refused = add(&owner, "impossible-pin", Some("muse-wonder"), &["os:linux"])
         .expect_err("an explicit impossible crew remains refused");
     assert!(matches!(refused, OrbitError::InvalidInput(_)), "{refused}");
-    assert_eq!(task::list_tasks(&owner).unwrap().len(), count);
+    assert_eq!(task::list_tasks(owner.stored()).unwrap().len(), count);
 
     let pinned = add(&owner, "cleared-linux", Some("sol"), &["os:linux"]).unwrap();
     for (task, tags) in [(&pinned, None), (&untagged, Some(json!(["os:linux"])))] {
@@ -1187,10 +1215,9 @@ fn serving_host_draws_respect_effective_task_os_tags() {
         if let Some(tags) = tags {
             update["tags"] = tags;
         }
-        owner
-            .run_tool("orbit.task.update", update)
+        orbit_core::adapter::tool_execution::run_tool(&owner, "orbit.task.update", update)
             .expect("clearing uses the effective tags and compatible fallback");
-        let cleared = task::get_task(&owner, &task.id).unwrap();
+        let cleared = task::get_task(owner.stored(), &task.id).unwrap();
         assert_eq!(cleared.crew.as_deref(), Some("sol"));
         assert_eq!(
             cleared
@@ -1205,7 +1232,8 @@ fn serving_host_draws_respect_effective_task_os_tags() {
 
     let (_rerate_root, linux) = runtime_on(HostOs::Linux, RERATE_POOL);
     seed_claim_evidence(&linux, MAC, 0);
-    let owner = linux.with_registered_host_oses([(MAC.to_string(), HostOs::Macos)]);
+    let owner =
+        orbit_core::runtime::with_registered_host_oses(linux, [(MAC.to_string(), HostOs::Macos)]);
     for (title, tags, edited_tags) in [
         ("kept-linux", vec!["os:linux"], None),
         ("added-linux", vec![], Some(json!(["os:linux"]))),
@@ -1216,10 +1244,9 @@ fn serving_host_draws_respect_effective_task_os_tags() {
         if let Some(tags) = edited_tags {
             update["tags"] = tags;
         }
-        owner
-            .run_tool("orbit.task.update", update)
+        orbit_core::adapter::tool_execution::run_tool(&owner, "orbit.task.update", update)
             .expect("valid re-rate");
-        let rerated = task::get_task(&owner, &task.id).unwrap();
+        let rerated = task::get_task(owner.stored(), &task.id).unwrap();
         let (crew, source) = if title == "removed-linux" {
             ("muse-wonder", "pool:hard")
         } else {
@@ -1259,11 +1286,14 @@ fn effective_os_readouts_follow_configuration_and_filter_before_the_limit() {
         &["os:macos"],
     )
     .unwrap();
-    let before = task::list_tasks(&runtime).unwrap();
-    let show = |runtime: &OrbitRuntime, task: &Task| {
-        runtime
-            .run_tool("orbit.task.show", json!({"id": task.id, "model": "codex"}))
-            .unwrap()
+    let before = task::list_tasks(runtime.stored()).unwrap();
+    let show = |runtime: &Run, task: &Task| {
+        orbit_core::adapter::tool_execution::run_tool(
+            runtime,
+            "orbit.task.show",
+            json!({"id": task.id, "model": "codex"}),
+        )
+        .unwrap()
     };
     let shown = show(&runtime, &mac);
     assert_eq!(shown["os_requirement"]["any_of"], json!(["macos"]));
@@ -1275,13 +1305,13 @@ fn effective_os_readouts_follow_configuration_and_filter_before_the_limit() {
         shown["os_requirement"]["describe"],
         "macOS hosts (crew muse-wonder)"
     );
-    let projected = runtime
-        .run_tool(
-            "orbit.task.show",
-            json!({"id": mac.id,
+    let projected = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.show",
+        json!({"id": mac.id,
         "fields": ["os_requirement"], "model": "codex"}),
-        )
-        .unwrap();
+    )
+    .unwrap();
     assert_eq!(
         projected,
         json!({"os_requirement": shown["os_requirement"].clone()})
@@ -1301,9 +1331,12 @@ fn effective_os_readouts_follow_configuration_and_filter_before_the_limit() {
     assert_eq!(human_tagged["os_requirement"]["any_of"], json!(["linux"]));
 
     // Removing a configured crew makes its stored assignment unresolved.
-    std::fs::write(runtime.paths().orbit_dir.join("config.toml"), POOL).unwrap();
-    let runtime =
-        OrbitRuntime::from_roots(&runtime.paths().global_dir, &runtime.paths().orbit_dir).unwrap();
+    std::fs::write(runtime.base().paths().orbit_dir.join("config.toml"), POOL).unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &runtime.base().paths().global_dir,
+        &runtime.base().paths().orbit_dir,
+    )
+    .unwrap();
     assert_eq!(
         show(&runtime, &gone)["os_requirement"]["state"],
         "unresolved"
@@ -1318,7 +1351,9 @@ fn effective_os_readouts_follow_configuration_and_filter_before_the_limit() {
             if let Some(fields) = fields {
                 input["fields"] = fields;
             }
-            let listed = runtime.run_tool("orbit.task.list", input).unwrap();
+            let listed =
+                orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.list", input)
+                    .unwrap();
             let ids = listed["tasks"]
                 .as_array()
                 .unwrap()
@@ -1334,7 +1369,7 @@ fn effective_os_readouts_follow_configuration_and_filter_before_the_limit() {
             assert_eq!(listed["truncated"], false);
             for task in listed["tasks"].as_array().unwrap() {
                 let id = task["id"].as_str().unwrap();
-                let stored = task::get_task(&runtime, id).unwrap();
+                let stored = task::get_task(runtime.stored(), id).unwrap();
                 assert_eq!(
                     task.get("os_requirement").unwrap_or(&Value::Null),
                     show(&runtime, &stored)
@@ -1343,48 +1378,49 @@ fn effective_os_readouts_follow_configuration_and_filter_before_the_limit() {
                 );
             }
         }
-        let limited = runtime
-            .run_tool(
-                "orbit.task.list",
-                json!({"runs_on": os, "limit": 1, "model": "codex"}),
-            )
-            .unwrap();
+        let limited = orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.task.list",
+            json!({"runs_on": os, "limit": 1, "model": "codex"}),
+        )
+        .unwrap();
         assert_eq!(limited["tasks"].as_array().unwrap().len(), 1);
         assert_eq!(limited["total"], expected.len());
         assert_eq!(limited["truncated"], expected.len() > 1);
     }
     assert!(
-        runtime
-            .run_tool(
-                "orbit.task.list",
-                json!({"runs_on": "plan9", "model": "codex"})
-            )
-            .is_err()
+        orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.task.list",
+            json!({"runs_on": "plan9", "model": "codex"})
+        )
+        .is_err()
     );
     // A later executor edit can invalidate an assignment accepted previously.
     let mut executor = runtime
+        .stored()
         .list_executor_defs()
         .unwrap()
         .into_iter()
         .find(|def| def.name == "muse")
         .unwrap();
     executor.host_os = Some(BTreeSet::from([HostOs::Linux]));
-    runtime.upsert_executor_def(&executor).unwrap();
+    runtime.stored().upsert_executor_def(&executor).unwrap();
     let conflict = show(&runtime, &tagged_mac);
     assert_eq!(conflict["os_requirement"]["state"], "conflict");
     assert_eq!(conflict["os_requirement"]["any_of"], json!([]));
-    let listed = runtime
-        .run_tool(
-            "orbit.task.list",
-            json!({"runs_on": "macos", "model": "codex"}),
-        )
-        .unwrap();
+    let listed = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.list",
+        json!({"runs_on": "macos", "model": "codex"}),
+    )
+    .unwrap();
     assert_eq!(
         listed["total"], 1,
         "only the unconstrained crew admits macOS after the edit: {listed}"
     );
     assert_eq!(
-        task::list_tasks(&runtime).unwrap(),
+        task::list_tasks(runtime.stored()).unwrap(),
         before,
         "all task records remain unchanged by reads and config edits"
     );
@@ -1402,7 +1438,7 @@ fn effective_os_readouts_follow_configuration_and_filter_before_the_limit() {
 fn a_live_default_crew_edit_is_limited_like_a_fresh_runtime() {
     let (root, linux) = runtime_on(HostOs::Linux, POOL);
     assert_eq!(
-        linux.resolve_crew_for_task(None, None).unwrap().name,
+        linux.host().resolve_crew_for_task(None, None).unwrap().name,
         "sol",
         "the startup default runs on Linux"
     );
@@ -1413,20 +1449,24 @@ fn a_live_default_crew_edit_is_limited_like_a_fresh_runtime() {
     std::fs::write(root.path().join("repo/.orbit/config.toml"), edited).unwrap();
 
     let live = linux
+        .host()
         .resolve_crew_for_task(None, None)
         .expect_err("the long-lived runtime must refuse the macOS-only default");
     assert!(
         matches!(&live, OrbitError::PolicyDenied(message) if message.contains("waits for a macos host (crew muse-new)")),
         "{live}"
     );
-    let fresh = OrbitRuntime::from_roots(
-        &root.path().join("home/.orbit"),
-        &root.path().join("repo/.orbit"),
-    )
-    .expect("reopen runtime")
-    .with_host_os(Some(HostOs::Linux));
+    let fresh = orbit_core::runtime::with_host_os(
+        orbit_core::composition::from_roots(
+            &root.path().join("home/.orbit"),
+            &root.path().join("repo/.orbit"),
+        )
+        .expect("reopen runtime"),
+        Some(HostOs::Linux),
+    );
     declare_muse_macos(&fresh);
     let reopened = fresh
+        .host()
         .resolve_crew_for_task(None, None)
         .expect_err("a freshly opened runtime refuses the same default");
     assert_eq!(live.to_string(), reopened.to_string());

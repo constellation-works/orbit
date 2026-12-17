@@ -151,6 +151,56 @@ pub struct AgentBlocker {
     pub requires_os: Option<HostOs>,
 }
 
+impl AgentBlocker {
+    /// The blocker a [`step_failure_message`](Self::step_failure_message)
+    /// carries, behind either marker: the `kind=` token, and the text after
+    /// it as evidence. `None` when no well-formed kind or no evidence
+    /// follows the marker.
+    #[must_use]
+    pub fn from_step_failure_message(message: &str) -> Option<Self> {
+        let (kind, evidence) = kind_and_rest_after(message, TASK_BLOCKED_BY_AGENT_MARKER)
+            .or_else(|| kind_and_rest_after(message, UPGRADE_PENDING_MARKER))?;
+        let (requires_os, evidence) = requires_os_and_rest(evidence);
+        let evidence = evidence.trim();
+        (!evidence.is_empty()).then(|| Self {
+            kind: kind.to_string(),
+            evidence: bounded_text(evidence, MAX_EVIDENCE_BYTES),
+            requires_os,
+        })
+    }
+
+    /// The class of this blocker's kind.
+    #[must_use]
+    pub fn class(&self) -> AgentBlockerClass {
+        AgentBlockerClass::of_kind(&self.kind)
+    }
+
+    /// The OS this blocker requires when `host` is not it: the claimed-leaf
+    /// requeue applies. `None` for a blocker that names no OS, or names the
+    /// OS `host` already runs. A host outside the namespace (`None`) runs
+    /// no OS-tagged task, so any named OS is foreign to it.
+    #[must_use]
+    pub fn foreign_os_requirement(&self, host: Option<HostOs>) -> Option<HostOs> {
+        self.requires_os.filter(|os| host != Some(*os))
+    }
+
+    /// The step-failure text for this blocker: [`task_blocked_by_agent_message`]
+    /// for a task blocker, the [`UPGRADE_PENDING_MARKER`] form for an upgrade
+    /// refusal. The marker and `kind=` lead either way.
+    #[must_use]
+    pub fn step_failure_message(&self) -> String {
+        match self.class() {
+            AgentBlockerClass::Task => task_blocked_by_agent_message(self),
+            AgentBlockerClass::UpgradePending => format!(
+                "{UPGRADE_PENDING_MARKER} kind={}{}\n{}",
+                self.kind,
+                requires_os_suffix(self.requires_os),
+                self.evidence
+            ),
+        }
+    }
+}
+
 /// What a blocker's kind says stopped the agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentBlockerClass {
@@ -184,56 +234,6 @@ impl AgentBlockerClass {
             Self::UpgradePending
         } else {
             Self::Task
-        }
-    }
-}
-
-impl AgentBlocker {
-    /// The class of this blocker's kind.
-    #[must_use]
-    pub fn class(&self) -> AgentBlockerClass {
-        AgentBlockerClass::of_kind(&self.kind)
-    }
-
-    /// The blocker a [`step_failure_message`](Self::step_failure_message)
-    /// carries, behind either marker: the `kind=` token, and the text after
-    /// it as evidence. `None` when no well-formed kind or no evidence
-    /// follows the marker.
-    #[must_use]
-    pub fn from_step_failure_message(message: &str) -> Option<Self> {
-        let (kind, evidence) = kind_and_rest_after(message, TASK_BLOCKED_BY_AGENT_MARKER)
-            .or_else(|| kind_and_rest_after(message, UPGRADE_PENDING_MARKER))?;
-        let (requires_os, evidence) = requires_os_and_rest(evidence);
-        let evidence = evidence.trim();
-        (!evidence.is_empty()).then(|| Self {
-            kind: kind.to_string(),
-            evidence: bounded_text(evidence, MAX_EVIDENCE_BYTES),
-            requires_os,
-        })
-    }
-
-    /// The OS this blocker requires when `host` is not it: the claimed-leaf
-    /// requeue applies. `None` for a blocker that names no OS, or names the
-    /// OS `host` already runs. A host outside the namespace (`None`) runs
-    /// no OS-tagged task, so any named OS is foreign to it.
-    #[must_use]
-    pub fn foreign_os_requirement(&self, host: Option<HostOs>) -> Option<HostOs> {
-        self.requires_os.filter(|os| host != Some(*os))
-    }
-
-    /// The step-failure text for this blocker: [`task_blocked_by_agent_message`]
-    /// for a task blocker, the [`UPGRADE_PENDING_MARKER`] form for an upgrade
-    /// refusal. The marker and `kind=` lead either way.
-    #[must_use]
-    pub fn step_failure_message(&self) -> String {
-        match self.class() {
-            AgentBlockerClass::Task => task_blocked_by_agent_message(self),
-            AgentBlockerClass::UpgradePending => format!(
-                "{UPGRADE_PENDING_MARKER} kind={}{}\n{}",
-                self.kind,
-                requires_os_suffix(self.requires_os),
-                self.evidence
-            ),
         }
     }
 }

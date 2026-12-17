@@ -68,10 +68,14 @@ fn report(fixture: &Fixture) -> Value {
 
 fn certificate(fixture: &Fixture) -> ReviewCertificate {
     serde_json::from_slice(
-        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
-            .unwrap()
-            .unwrap()
-            .content,
+        &task::get_task_artifact(
+            fixture.runtime.stored(),
+            &fixture.task_id,
+            REVIEW_GATE_ARTIFACT,
+        )
+        .unwrap()
+        .unwrap()
+        .content,
     )
     .unwrap()
 }
@@ -97,7 +101,7 @@ fn an_owner_landing_review_replays_its_bubblewrap_deferred_test() {
     assert!(ran.passed, "{ran:?}");
     assert_eq!(ran.command, COMMAND);
     let log: Value = serde_json::from_slice(
-        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, LOG)
+        &task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, LOG)
             .unwrap()
             .unwrap()
             .content,
@@ -112,7 +116,7 @@ fn an_owner_landing_review_replays_its_bubblewrap_deferred_test() {
         "{log}"
     );
     assert_eq!(
-        task::get_task(&fixture.runtime, &fixture.task_id)
+        task::get_task(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
             .status,
         TaskStatus::Review
@@ -165,7 +169,7 @@ fn owner_landing_host_replay_preserves_refusals() {
             "{case}: nothing runs"
         );
         assert!(
-            task::get_task_artifact(&fixture.runtime, &fixture.task_id, LOG)
+            task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, LOG)
                 .unwrap()
                 .is_none(),
             "{case}"
@@ -209,7 +213,7 @@ fn owner_landing_host_replay_preserves_refusals() {
         assert_eq!(refused.reason, Some(reason), "{command}: {refused:?}");
         assert!(refused.host_command.is_none(), "{command}: nothing runs");
         assert!(
-            task::get_task_artifact(&fixture.runtime, &fixture.task_id, LOG)
+            task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, LOG)
                 .unwrap()
                 .is_none()
         );
@@ -253,17 +257,17 @@ fn owner_landing_host_runs_must_execute_and_pass() {
         assert!(!ran.passed, "{ran:?}");
         assert_eq!(ran.reason, Some(reason), "{ran:?}");
         assert!(
-            task::get_task_artifact(&fixture.runtime, &fixture.task_id, ARTIFACT)
+            task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, ARTIFACT)
                 .unwrap()
                 .is_none()
         );
         assert!(
-            task::get_task_artifact(&fixture.runtime, &fixture.task_id, LOG)
+            task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, LOG)
                 .unwrap()
                 .is_some()
         );
         assert_eq!(
-            task::get_task(&fixture.runtime, &fixture.task_id)
+            task::get_task(fixture.runtime.stored(), &fixture.task_id)
                 .unwrap()
                 .status,
             TaskStatus::Review
@@ -320,13 +324,13 @@ fn owner_landing_host_replay_refuses_candidate_and_task_drift() {
         };
         assert!(refused.contains(reason), "{case}: {refused}");
         assert!(
-            task::get_task_artifact(&fixture.runtime, &fixture.task_id, LOG)
+            task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, LOG)
                 .unwrap()
                 .is_none(),
             "{case}"
         );
         assert!(
-            task::get_task_artifact(&fixture.runtime, &fixture.task_id, ARTIFACT)
+            task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, ARTIFACT)
                 .unwrap()
                 .is_none(),
             "{case}"

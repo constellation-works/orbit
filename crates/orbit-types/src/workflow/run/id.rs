@@ -27,21 +27,21 @@ pub enum RunIdRole {
 }
 
 impl RunIdRole {
-    /// The letter this role writes into a minted id. Each role numbers its own
-    /// sequence, so `-t2` and `-c2` can share a minute without colliding.
-    const fn marker(self) -> char {
-        match self {
-            Self::TopLevel => 't',
-            Self::Child => 'c',
-        }
-    }
-
     /// The inverse of [`Self::marker`], kept beside it so the two stay in step.
     const fn from_marker(marker: char) -> Option<Self> {
         match marker {
             't' => Some(Self::TopLevel),
             'c' => Some(Self::Child),
             _ => None,
+        }
+    }
+
+    /// The letter this role writes into a minted id. Each role numbers its own
+    /// sequence, so `-t2` and `-c2` can share a minute without colliding.
+    const fn marker(self) -> char {
+        match self {
+            Self::TopLevel => 't',
+            Self::Child => 'c',
         }
     }
 }

@@ -5,7 +5,7 @@
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use orbit_core::app::run::StreakErrorAgreement;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_store::contract::JobRunStepParams;
 use orbit_types::workflow::{JobRunState, JobTargetType};
 use serde_json::json;
@@ -17,7 +17,7 @@ const JOB: &str = "streak_fixture";
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
     next_minute: i64,
 }
@@ -32,10 +32,10 @@ impl Fixture {
         std::fs::create_dir_all(repo.join(".orbit")).unwrap();
         std::fs::write(global.join("config.toml"), config).unwrap();
         write_job(&jobs_dir);
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         Self {
             _root: root,

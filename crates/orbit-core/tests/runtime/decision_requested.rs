@@ -9,7 +9,7 @@ use orbit_core::app::automation::{consumer_key, evaluate_routine};
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -25,87 +25,41 @@ struct Fixture {
     _root: TempDir,
     global: PathBuf,
     repo: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
     runs: std::cell::Cell<u32>,
 }
 
-fn fixture() -> Fixture {
-    crate::scenarios::require_isolated_mutable_fixture("decision_requested::fixture");
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("global");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    std::fs::write(
-        repo.join(".orbit/config.toml"),
-        "[decision_channel]\nenabled = true\n",
-    )
-    .unwrap();
-    let git = |args: &[&str]| {
-        let status = crate::git_test_support::command()
-            .args([
-                "-c",
-                "user.name=Orbit Test",
-                "-c",
-                "user.email=orbit-test@example.com",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .current_dir(&repo)
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    };
-    git(&["init", "-q", "-b", "main"]);
-    std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
-    git(&["add", "."]);
-    git(&["commit", "-qm", "seed"]);
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-    );
-    Fixture {
-        _root: root,
-        global,
-        repo,
-        runtime,
-        jobs,
-        runs: std::cell::Cell::new(0),
-    }
-}
-
 impl Fixture {
-    fn automation_runtime(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-            .unwrap()
-            .with_automation_machine_identity(Some("fixture-machine".into()))
+    fn automation_runtime(&self) -> Run {
+        orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
+            Some("fixture-machine".into()),
+        )
     }
 
-    fn human(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-            .unwrap()
-            .with_actor(ActorIdentity::human("human:operator"))
+    fn human(&self) -> Run {
+        orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human("human:operator"),
+        )
     }
 
     fn task(&self) -> String {
-        let task = self
-            .runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "title": "Decide an escalated block",
-                    "description": "Decision-requested fixture task.",
-                    "acceptance_criteria": ["Recovered."],
-                    "complexity": "low",
-                    "type": "chore",
-                    "workspace": self.repo.to_string_lossy(),
-                    "model": "codex"
-                }),
-            )
-            .unwrap();
+        let task = orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.add",
+            json!({
+                "title": "Decide an escalated block",
+                "description": "Decision-requested fixture task.",
+                "acceptance_criteria": ["Recovered."],
+                "complexity": "low",
+                "type": "chore",
+                "workspace": self.repo.to_string_lossy(),
+                "model": "codex"
+            }),
+        )
+        .unwrap();
         let id = task["id"].as_str().unwrap().to_string();
         self.update(json!({"id": id, "plan": "1. Do it."}));
         self.update(json!({"id": id, "status": "backlog"}));
@@ -114,7 +68,8 @@ impl Fixture {
 
     fn update(&self, mut input: Value) {
         input["model"] = json!("codex");
-        self.runtime.run_tool("orbit.task.update", input).unwrap();
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
+            .unwrap();
     }
 
     /// Start `task` and let final recovery escalate it as a two-option decision.
@@ -122,8 +77,8 @@ impl Fixture {
         self.update(json!({"id": task, "status": "in_progress"}));
         self.runs.set(self.runs.get() + 1);
         let observed = task::final_recovery_revision(
-            &self.runtime,
-            &task::get_task(&self.runtime, task).unwrap(),
+            self.runtime.stored(),
+            &task::get_task(self.runtime.stored(), task).unwrap(),
         )
         .unwrap();
         task::apply_final_recovery(
@@ -157,7 +112,7 @@ impl Fixture {
         )
         .unwrap();
         assert_eq!(
-            task::get_task(&self.runtime, task).unwrap().status,
+            task::get_task(self.runtime.stored(), task).unwrap().status,
             TaskStatus::Blocked
         );
     }
@@ -193,12 +148,13 @@ impl Fixture {
 
     fn routine_state(&self) -> orbit_types::workflow::automation::AutomationState {
         let consumer = consumer_key(
-            &self.automation_runtime(),
+            self.automation_runtime().stored(),
             "routine",
             "decision-request-fixture",
         )
         .unwrap();
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
@@ -209,6 +165,53 @@ impl Fixture {
 
     fn members(&self) -> MemberState {
         self.routine_state().members.unwrap()
+    }
+}
+
+fn fixture() -> Fixture {
+    crate::scenarios::require_isolated_mutable_fixture("decision_requested::fixture");
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    std::fs::write(
+        repo.join(".orbit/config.toml"),
+        "[decision_channel]\nenabled = true\n",
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        let status = crate::git_test_support::command()
+            .args([
+                "-c",
+                "user.name=Orbit Test",
+                "-c",
+                "user.email=orbit-test@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "seed"]);
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+    );
+    Fixture {
+        _root: root,
+        global,
+        repo,
+        runtime,
+        jobs,
+        runs: std::cell::Cell::new(0),
     }
 }
 
@@ -247,7 +250,7 @@ fn fire(fx: &Fixture, task: &str, now: chrono::DateTime<Utc>) -> String {
     assert_eq!(due.batch.len(), 1, "{due:?}");
     assert_eq!(due.batch[0].task_ids, vec![task.to_string()]);
 
-    let store = fx.runtime.sqlite_store().unwrap();
+    let store = fx.runtime.stored().sqlite_store().unwrap();
     let state = fx.routine_state();
     let member = state.members.as_ref().unwrap().pending[task].clone();
     let id = digest(format!("attempt:{task}").as_bytes());
@@ -404,12 +407,12 @@ fn a_member_settles_when_its_request_is_superseded_before_it_fires() {
     assert!(fx.members().pending.contains_key(&task));
 
     // Leaving the block episode supersedes the request (slice 1's rule).
-    fx.human()
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": task, "status": "backlog"}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fx.human(),
+        "orbit.task.update",
+        json!({"id": task, "status": "backlog"}),
+    )
+    .unwrap();
     assert_eq!(
         task::get_task_decision_requests(&fx.runtime, &task).unwrap()[0].state,
         orbit_types::task::DecisionRequestState::Superseded
@@ -440,10 +443,12 @@ fn an_active_member_settles_when_its_request_is_answered() {
         &task,
         TaskAutomationUpdate {
             append_history: vec![orbit_types::task::TaskHistoryEntry {
+                actor: None,
                 at: Utc::now(),
                 by: "human:operator".into(),
                 event: orbit_types::task::DECISION_ANSWERED_EVENT.into(),
                 note: serde_json::to_string(&orbit_types::task::DecisionResolution {
+                    actor: None,
                     request_id: request.id.clone(),
                     answer_id: "1".into(),
                     answered_by: "human:operator".into(),
@@ -455,6 +460,8 @@ fn an_active_member_settles_when_its_request_is_answered() {
                     model: None,
                     confirmation: None,
                     apply: None,
+                    act_apply: None,
+                    allowed: None,
                 })
                 .ok(),
                 from_status: None,
@@ -499,12 +506,12 @@ fn an_active_member_settles_when_its_request_is_superseded() {
     fx.raise_request(&task);
     let now = Utc::now();
     fire(&fx, &task, now);
-    fx.human()
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": task, "status": "backlog"}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fx.human(),
+        "orbit.task.update",
+        json!({"id": task, "status": "backlog"}),
+    )
+    .unwrap();
     let runtime = fx.automation_runtime();
     evaluate_routine(
         &runtime,
@@ -576,7 +583,7 @@ fn member_state_from_before_the_variant_still_loads_and_runs() {
     let mut next = state.clone();
     next.generation += 1;
     next.members = Some(old);
-    let store = fx.runtime.sqlite_store().unwrap();
+    let store = fx.runtime.stored().sqlite_store().unwrap();
     assert!(
         store
             .write(|tx| orbit_automation::checkpoint::commit_state(tx, &state, &next, None))

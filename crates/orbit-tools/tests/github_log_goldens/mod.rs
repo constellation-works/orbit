@@ -26,10 +26,7 @@ impl CachedLogRead {
     fn new(tag: &str, job: Option<&'static str>) -> (Self, orbit_common::test_env::ScopedEnv) {
         let _ = std::fs::remove_dir_all(Self::cache_dir());
         let root = TempDir::new().unwrap();
-        let env = orbit_common::test_env::scoped([(
-            "GH_GOLDEN_CASE",
-            Some(root.path().to_str().unwrap()),
-        )]);
+        let env = golden_case(root.path().to_str().unwrap());
         let mut registry = ToolRegistry::new();
         registry.register_builtins();
         let read = Self {
@@ -177,6 +174,17 @@ impl CachedLogRead {
             .filter(|call| call.contains("actions/jobs/9/logs"))
             .count()
     }
+}
+
+/// Point the substitute `gh` at `case`. A `gh` child gets only the cleared
+/// `gh` environment, so the case directory travels through a file in `HOME`,
+/// which that environment keeps. The returned guard keeps the case's
+/// variable set, and other scoped variables out, for the case's lifetime.
+#[cfg(unix)]
+fn golden_case(case: &str) -> orbit_common::test_env::ScopedEnv {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    std::fs::write(home.join("golden-case"), case).unwrap();
+    orbit_common::test_env::scoped([("GH_GOLDEN_CASE", Some(case))])
 }
 
 fn directory() -> PathBuf {
@@ -676,7 +684,7 @@ fn isolated(test: &str) -> bool {
     std::fs::write(
         &program,
         r#"#!/bin/sh
-fixture_dir=${GH_GOLDEN_CASE:?}
+fixture_dir=$(/bin/cat "$HOME/golden-case")
 printf '%s\n' "$*" >> "$fixture_dir/calls"
 pwd -P >> "$fixture_dir/cwds"
 [ -f "$fixture_dir/denied" ] && { echo 'HTTP 404: Not Found' >&2; exit 1; }
@@ -747,7 +755,7 @@ fn fallback_fixture_goldens() {
         let workspace = root.path().join("workspace");
         std::fs::create_dir(&workspace).unwrap();
         let case_path = root.path().to_str().unwrap();
-        let _env = orbit_common::test_env::scoped([("GH_GOLDEN_CASE", Some(case_path))]);
+        let _env = golden_case(case_path);
         std::fs::write(root.path().join("view.json"), case["view"].to_string()).unwrap();
         std::fs::write(
             root.path().join("run_log"),
@@ -759,6 +767,11 @@ fn fallback_fixture_goldens() {
         }
         for (job, log) in case["job_logs"].as_object().unwrap() {
             std::fs::write(root.path().join(format!("job_{job}")), source(log)).unwrap();
+        }
+        // The stub answers every job endpoint with this metadata, so a case
+        // that writes it may request only one job the latest attempt does not list.
+        if let Some(metadata) = case.get("job_metadata") {
+            std::fs::write(root.path().join("job_metadata"), metadata.to_string()).unwrap();
         }
         let input = case["input"].clone();
         let selected = case["selected"] != false;
@@ -1016,6 +1029,62 @@ fn two_windows_of_a_completed_fallback_job_download_its_log_once() {
         .unwrap();
         assert_eq!(log_text(read), uncached.log.text, "{window}");
     }
+}
+
+/// A job the latest attempt does not list is read through the registered tool
+/// like any other fallback job: its own metadata is verified, its log downloads
+/// once, and a second window is served from the cache.
+#[test]
+#[cfg(unix)]
+fn an_earlier_attempt_job_log_downloads_once_and_is_cached() {
+    if !isolated(
+        "public_tool_surface::github_log_goldens::an_earlier_attempt_job_log_downloads_once_and_is_cached",
+    ) {
+        return;
+    }
+    let (fallback, _env) = CachedLogRead::fallback("earlier");
+    // The latest attempt lists only job 7, so job 9 belongs to an earlier attempt.
+    let view = json!({
+        "databaseId": 123,
+        "url": "https://github.com/acme/orbit/actions/runs/123",
+        "jobs": [{"databaseId": 7, "name": "lint", "status": "completed", "conclusion": "success"}],
+    });
+    std::fs::write(fallback.root.path().join("view.json"), view.to_string()).unwrap();
+    let metadata = json!({
+        "id": 9,
+        "run_id": 123,
+        "name": "build",
+        "status": "completed",
+        "conclusion": "failure",
+        "url": "https://api.github.com/repos/acme/orbit/actions/jobs/9",
+        "html_url": "https://github.com/acme/orbit/actions/runs/123/job/9",
+    });
+    std::fs::write(
+        fallback.root.path().join("job_metadata"),
+        metadata.to_string(),
+    )
+    .unwrap();
+
+    let early = fallback
+        .run_read(json!({"job": "9", "line_start": 5, "line_end": 8}))
+        .unwrap();
+    let later = fallback
+        .run_read(json!({"job": "9", "byte_start": 0, "byte_end": 60}))
+        .unwrap();
+
+    for read in [&early, &later] {
+        assert_eq!(read["source"], "job_api_log");
+        assert_eq!(read["source_jobs"][0]["job_id"], 9);
+    }
+    assert!(log_text(&early).contains("earlier line 5"));
+    assert!(log_text(&later).contains("earlier line 1"));
+    assert_eq!(
+        fallback.fallback_downloads(),
+        1,
+        "the earlier attempt's job log is downloaded once: {:?}",
+        fallback.calls()
+    );
+    assert_eq!(fallback.cache_entries().len(), 1);
 }
 
 /// Only a completed fallback job's log is cached. A running job, a refused read

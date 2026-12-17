@@ -1,20 +1,22 @@
 //! Reuse only the successful prefix of this worker's unchanged publication.
 
-use orbit_engine::HostEnvironment;
 use orbit_engine::{
     CompletionObservationAdmission, CompletionOwnerLiveness, PublishedCompletionObservation,
     admit_published_completion_observation,
 };
+use orbit_engine::{HostEnvironment, RuntimeHostRunSettings};
 use orbit_types::task::ArtifactWriter;
 use orbit_types::workflow::{
-    REVIEW_CONTRACT_VERSION, REVIEW_GATE_ARTIFACT, ReviewCertificate, ReviewTiming,
+    REVIEW_CONTRACT_VERSION, REVIEW_GATE_ARTIFACT, ReviewCertificate, ReviewTiming, RunCompletion,
+    run_completion,
 };
 use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 use crate::runtime::recovery_authority::RecoveryAuthority;
 
 enum CompletionAdmission<'a> {
@@ -85,14 +87,14 @@ pub(super) fn certified_sync_recovery(
 }
 
 pub(crate) fn published_completion_policy(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_ids: &[String],
 ) -> Result<Option<String>, OrbitError> {
-    if rt.role().is_worker() {
+    if rt.base().role().is_worker() {
         return Ok(None);
     }
-    let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
+    let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), run_id)? else {
         return Ok(None);
     };
     if run.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB {
@@ -100,7 +102,7 @@ pub(crate) fn published_completion_policy(
     }
     let tasks = task_ids
         .iter()
-        .map(|id| task::get_task(rt, id))
+        .map(|id| task::get_task(rt.stored(), id))
         .collect::<Result<Vec<_>, _>>()?;
     let meanings = tasks
         .iter()
@@ -112,15 +114,25 @@ pub(crate) fn published_completion_policy(
         // Older captures predate write-ahead completion mutation provenance.
         "schema_version": 2, "run_id": run_id, "input": run.input,
         "tasks": task_ids, "meanings": meanings,
-        "definition": source_repair_definition(rt, &run)?,
+        "definition": source_repair_definition(rt.host(), &run)?,
         "gates": crate::app::run::host_validation_gates(rt).gates,
-        "review": rt.operation_policy(),
-        "crews": rt.settings().crews(),
-        "validation_policy": format!("{:?}", rt.settings().validation_env()),
+        "review": rt.base().operation_policy(),
+        "crews": rt.base().settings().crews(),
+        "validation_policy": format!("{:?}", rt.base().settings().validation_env()),
         "environment": format!("{environment:?}"),
     });
+    // Set only when configured, so a capture from before the setting existed,
+    // or from a workspace that leaves it unset, keeps its digest.
+    let post_sync = rt
+        .engine_host()
+        .run_settings()
+        .post_sync_check_commands
+        .clone();
+    if !post_sync.is_empty() {
+        material["post_sync_check_commands"] = json!(post_sync);
+    }
     let strict = digest(&material)?;
-    material["review"] = json!({"version": rt.operation_policy().version});
+    material["review"] = json!({"version": rt.base().operation_policy().version});
     // Baseline replays belong to review, not native validation. Their
     // candidate obligations are compared separately with the admission.
     material["gates"]["baseline_commands"] = json!([]);
@@ -135,7 +147,7 @@ pub(crate) fn published_completion_policy(
 }
 
 pub(crate) fn authenticate_published_completion(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_id: &str,
     step_id: &str,
@@ -145,7 +157,7 @@ pub(crate) fn authenticate_published_completion(
 }
 
 pub(crate) fn classify_published_completion(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_id: &str,
     step_id: &str,
@@ -160,7 +172,7 @@ pub(crate) fn classify_published_completion(
 }
 
 pub(super) fn authenticate_quota_completion(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_id: &str,
     step_id: &str,
@@ -177,7 +189,7 @@ pub(super) fn authenticate_quota_completion(
 }
 
 fn classify_completion(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_id: &str,
     step_id: &str,
@@ -185,10 +197,10 @@ fn classify_completion(
 ) -> Result<CompletionObservationAdmission, OrbitError> {
     let observation = matches!(admission, CompletionAdmission::Observation);
     let stopped_quota = matches!(admission, CompletionAdmission::QuotaHold(_));
-    let source = crate::app::run::get_job_run_backend(rt, run_id)?
+    let source = crate::app::run::get_job_run_backend(rt.stored(), run_id)?
         .ok_or_else(|| refuse("completion run missing"))?;
-    let task = task::get_task(rt, task_id)?;
-    owner_source_identity(rt, &source, &task)?;
+    let task = task::get_task(rt.stored(), task_id)?;
+    owner_source_identity(rt.stored(), &source, &task)?;
     // Authenticate is an in-worker merge continuation: only this process,
     // on a live run with no retry parent, may take it. Observation may
     // continue for a stopped run, including a finished retry descendant.
@@ -196,7 +208,8 @@ fn classify_completion(
     let unbound = task.job_run_id.as_deref() != Some(run_id)
         || task.status != TaskStatus::Review
         || source.input.as_ref().is_none_or(|input| {
-            input["completion"] != "done" || input.get(SOURCE_REPAIR_KEY).is_some()
+            run_completion(input) != Some(RunCompletion::Done)
+                || input.get(SOURCE_REPAIR_KEY).is_some()
         });
     let process_owns = source.state == JobRunState::Running
         && source.pid == Some(std::process::id())
@@ -222,12 +235,13 @@ fn classify_completion(
     let state = if let CompletionAdmission::QuotaHold(state) = admission {
         state
     } else {
-        loaded = crate::app::run::read_run_state(rt, run_id)?
+        loaded = crate::app::run::read_run_state(rt.stored(), run_id)?
             .ok_or_else(|| refuse("completion state missing"))?;
         &loaded
     };
     if orbit_types::workflow::pr_completion_has_mutation_provenance(&task::get_task_history(
-        rt, task_id,
+        rt.stored(),
+        task_id,
     )?) {
         return Err(refuse(
             "PR completion repair or mutation provenance requires governed candidate recovery",
@@ -238,7 +252,7 @@ fn classify_completion(
             "failure_activity_checkpoint requires governed candidate recovery",
         ));
     }
-    let job = source_repair_definition(rt, &source)?;
+    let job = source_repair_definition(rt.host(), &source)?;
     let publication = job.steps.iter().position(|step| {
         matches!(&step.body, JobV2StepBody::Target(t)
                 if matches!(&t.spec, ActivityV2Spec::Deterministic(s) if s.action == "git_push"))
@@ -292,7 +306,7 @@ fn classify_completion(
             let worktree =
                 observation::authenticated_checkpoint(&job, state, "worktree", "worktree_setup")?;
             certified_sync_recovery(
-                &rt.global_root(),
+                &rt.base().global_root(),
                 run_id,
                 task_id,
                 checkpoint,
@@ -335,8 +349,13 @@ fn classify_completion(
             "reviewer repair requires governed candidate recovery",
         ));
     }
-    let (_, _, binding) =
-        observe_published_source(rt, source.clone(), task.clone(), PublicationMode::Automatic)?;
+    let (_, _, binding) = observe_published_source(
+        rt,
+        source.clone(),
+        task.clone(),
+        PublicationMode::Automatic,
+        None,
+    )?;
     let worktree = checkpoint("worktree", "worktree_setup")?;
     let checkout = std::path::Path::new(field(worktree, "workspace_path")?);
     // [ORB-17140] A base that advanced after publication is not drift.
@@ -353,13 +372,20 @@ fn classify_completion(
         return Err(refuse("completion candidate or checkout changed"));
     }
     let validation = checkpoint("validate", "candidate_validate")?;
-    let commands = rt.engine_host().required_validation_commands();
+    // [ORB-34288] A candidate sync_base rewrote ran its post-sync checks
+    // ahead of the required commands, so the receipts and the executed list
+    // follow the same derivation validation used.
+    let settings = rt.engine_host().run_settings();
+    let rewritten = !settings.post_sync_check_commands.is_empty()
+        && checkpoint("sync_base", "git_rebase")?["rewritten"] == true;
+    let commands =
+        settings.validation_commands(rewritten, rt.engine_host().required_validation_commands());
     let policy = published_completion_policy(rt, run_id, &[task_id.into()])?
         .ok_or_else(|| refuse("completion policy unavailable"))?;
     let policy: CompletionPolicy =
         serde_json::from_str(&policy).map_err(|error| refuse(error.to_string()))?;
-    // A workspace that requires no command has no receipt to check, but
-    // its capture still binds the effective completion policy.
+    // A workspace that runs no command, required or post-sync, has no receipt
+    // to check, but its capture still binds the effective completion policy.
     let validated = if commands.is_empty() {
         validation["decision"] == "skipped_no_required_commands"
             && validation["validation"] == json!([])
@@ -382,7 +408,7 @@ fn classify_completion(
     let references: Vec<orbit_types::workflow::handoff::HandoffArtifactRef> =
         serde_json::from_value(validation["validation"].clone())
             .map_err(|e| refuse(e.to_string()))?;
-    let manifest = task::get_task_artifact_manifest(rt, task_id)?;
+    let manifest = task::get_task_artifact_manifest(rt.stored(), task_id)?;
     if references.len() != commands.len() {
         return Err(refuse("native validation receipts incomplete"));
     }
@@ -396,7 +422,7 @@ fn classify_completion(
         {
             return Err(refuse("native validation receipt lacks host provenance"));
         }
-        let artifact = task::get_task_artifact(rt, task_id, &reference.path)?
+        let artifact = task::get_task_artifact(rt.stored(), task_id, &reference.path)?
             .ok_or_else(|| refuse("native validation log missing"))?;
         let log: Value =
             serde_json::from_slice(&artifact.content).map_err(|e| refuse(e.to_string()))?;
@@ -420,7 +446,7 @@ fn classify_completion(
             ));
         }
     }
-    let admission = crate::app::port::JobReview(rt).captured_review_admission(run_id)?;
+    let admission = crate::app::port::JobReview(rt.stored()).captured_review_admission(run_id)?;
     let timing = admission.as_ref().map(|a| a.timing);
     if stopped_quota
         && !matches!(
@@ -431,13 +457,13 @@ fn classify_completion(
         return Err(refuse("quota recovery requires settled exact-head review"));
     }
     let policy_change = if timing.is_none() {
-        (rt.operation_policy().review_before_pr.value
-            || rt.operation_policy().review_before_landing.value)
+        (rt.base().operation_policy().review_before_pr.value
+            || rt.base().operation_policy().review_before_landing.value)
             .then(|| "review policy has no captured admission for the newly required gate".into())
     } else if observation {
-        crate::app::port::JobReview(rt).completion_review_mismatch(&source)
+        crate::app::port::JobReview(rt.stored()).completion_review_mismatch(&source)
     } else {
-        crate::app::port::JobReview(rt).upgrade_resume_review_mismatch(&source)
+        crate::app::port::JobReview(rt.stored()).upgrade_resume_review_mismatch(&source)
     };
     if !observation && policy_change.is_some() {
         return Err(refuse(if timing.is_none() {
@@ -467,7 +493,7 @@ fn classify_completion(
                 "completion review disposition is not an unchanged approval",
             ));
         }
-        let artifact = task::get_task_artifact(rt, task_id, REVIEW_GATE_ARTIFACT)?
+        let artifact = task::get_task_artifact(rt.stored(), task_id, REVIEW_GATE_ARTIFACT)?
             .ok_or_else(|| refuse("review certificate missing"))?;
         let cert: ReviewCertificate =
             serde_json::from_slice(&artifact.content).map_err(|e| refuse(e.to_string()))?;

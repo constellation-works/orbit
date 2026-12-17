@@ -4,8 +4,6 @@ use orbit_types::workflow::PrAutoFixFailedCheck;
 use serde_json::Value;
 use std::path::Path;
 
-use super::super::super::ci::log_signature::error_signature;
-use super::super::pr_answers::RequiredChecks;
 use super::annotations::source_annotations;
 use super::dependency_excerpt::{DependencyProofScope, dependency_repair_excerpt};
 use super::jobs::{
@@ -13,7 +11,11 @@ use super::jobs::{
     failed_step, handoff_step_set, infrastructure_evidence, job_label, unsuccessful,
 };
 use super::log::{CheckReadGap, DeferredLogRead, prerequisite_log};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+use crate::executor::automation::ci::log_signature::error_signature;
+use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::pr_answers::RequiredChecks;
 
 /// What the failed checks on a pull request's head show an `--auto-fix`
 /// watcher, read with the same job and log answers the landing uses.
@@ -60,6 +62,23 @@ pub(in crate::executor::automation::vcs) struct HeadCheckRead<'a> {
     pub(in crate::executor::automation::vcs) dependency_context: Option<(&'a str, &'a str)>,
 }
 
+/// Resolve the accepted base revision a dependency proof binds to: the merge
+/// base of `head` and `origin/<base_branch>`.
+pub(in crate::executor::automation::vcs) fn dependency_base<H: RuntimeHostRunSettings + ?Sized>(
+    host: &H,
+    workspace: &Path,
+    head: &str,
+    base_branch: Option<&str>,
+) -> Option<String> {
+    let base = base_branch?;
+    git_output(
+        &host.run_settings().execution.delivery,
+        workspace,
+        &["merge-base", head, &format!("refs/remotes/origin/{base}")],
+    )
+    .ok()
+}
+
 /// Read the failed jobs behind `failed` on `head`, the exact commit the
 /// rollup reported, so the evidence a repair receives is bound to it.
 ///
@@ -74,7 +93,7 @@ pub(in crate::executor::automation::vcs) struct HeadCheckRead<'a> {
 /// provider throttled is [`HeadCheckEvidence::ReadDeferred`]; `deadline_ms`,
 /// when set, bounds the log read by the completion's absolute deadline.
 pub(in crate::executor::automation::vcs) fn head_check_evidence<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     read: HeadCheckRead<'_>,
@@ -228,7 +247,6 @@ pub(in crate::executor::automation::vcs) fn head_check_evidence<
                     base_branch: base,
                     accepted_base: accepted,
                 },
-                &jobs,
                 job,
                 deadline_ms,
             )

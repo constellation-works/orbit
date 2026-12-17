@@ -155,7 +155,7 @@ So the sink has to be reachable from a free function called by a body that was n
 
 Rejected alternative: **thread the sink through `Execute::execute`.** This is the correct end state and is what [Terminal Output Is a Rendering of a Structured Payload](#terminal-output-is-a-rendering-of-a-structured-payload) step 3 does. Rejected *for now* because it is the same 154-impl signature change that step 3 already owns; doing it here would either duplicate that churn or merge two independently reviewable changes, and would delay the `NO_COLOR` fix behind it. When step 3 lands, `active()` becomes removable in favor of the threaded value, and this ADR should be superseded rather than extended.
 
-Rejected alternative: **have each renderer call `OutputSink::from_process()` itself.** Cheap and needs no global, but it re-derives terminal state per render — exactly the drift [Terminal Output Is a Rendering of a Structured Payload](#terminal-output-is-a-rendering-of-a-structured-payload) exists to remove — and would re-issue a `TIOCGWINSZ` ioctl per table. It also defeats `scripts/check-terminal-state-guard.sh`, whose whole premise is that one file queries the environment.
+Rejected alternative: **have each renderer call `OutputSink::from_process()` itself.** Cheap and needs no global, but it re-derives terminal state per render — exactly the drift [Terminal Output Is a Rendering of a Structured Payload](#terminal-output-is-a-rendering-of-a-structured-payload) exists to remove — and would re-issue a `TIOCGWINSZ` ioctl per table. It also defeats `scripts/architecture/check-terminal-state-guard.sh`, whose whole premise is that one file queries the environment.
 
 Rejected alternative: **a thread-local rather than a `OnceLock`.** Correct for concurrent in-process consumers, but `orbit-cli` renders from one thread and a thread-local would silently answer "piped" on any worker thread that rendered, which is a harder bug to see than the limitation below.
 
@@ -179,3 +179,17 @@ Rejected alternative: **a thread-local rather than a `OnceLock`.** Correct for c
 - [T20260427-43] — Extend the earlier duplicated color vocabulary for friction status.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
+
+
+## Canon CLI exceptions and closed flag precedence
+
+**Recorded:** 2026-12-13 · delegated owner decision dr-6644258690fd0222
+
+The existing `audit export --format` selects export serialization rather than
+the global output format (STD-01@6 R4). The historical `--json` shorthand
+continues to pretty-print on pipes for byte compatibility, while `--format
+json` selects sink-dependent formatting (R7). These are scoped waivers.
+The previously listed R7 silent flag-precedence exception is closed: the
+central `requested_output` resolver rejects `--json` combined with a
+non-JSON output format across command levels. The R17 clap color and R34
+legacy task-list array exceptions remain recorded in `canon.toml`.

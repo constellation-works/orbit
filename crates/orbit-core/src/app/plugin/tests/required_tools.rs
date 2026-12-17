@@ -1,11 +1,10 @@
 use orbit_engine::Recovery;
 
 use super::fixture::{PluginFixture, PluginSpecFixture, enter_isolated_child};
-use crate::OrbitRuntime;
 use crate::app::plugin::{PluginAddOptions, PluginEnableOptions, enable_plugin, install_plugin};
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::TaskAddParams;
-use crate::application::contracts::EngineHostPort;
 
 #[test]
 fn filing_requires_plugin_tools_an_agent_can_call() {
@@ -24,15 +23,19 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
     );
     std::fs::write(manifest_path, manifest).expect("write manifest");
     install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().expect("path"),
         &PluginAddOptions::default(),
     )
     .expect("install");
-    enable_plugin(&fixture.runtime, "demo", &PluginEnableOptions::default())
-        .expect("enable without consent");
+    enable_plugin(
+        fixture.runtime.host(),
+        "demo",
+        &PluginEnableOptions::default(),
+    )
+    .expect("enable without consent");
     let unconsented =
-        OrbitRuntime::from_roots(&fixture.global_root, &fixture.repo_root.join(".orbit"))
+        crate::composition::from_roots(&fixture.global_root, &fixture.repo_root.join(".orbit"))
             .expect("reload registry");
     assert!(
         task::add_task(
@@ -46,7 +49,7 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
         .is_err()
     );
     enable_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         "demo",
         &PluginEnableOptions {
             grants: vec!["agent_tools".into()],
@@ -54,8 +57,9 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
         },
     )
     .expect("enable with consent");
-    let runtime = OrbitRuntime::from_roots(&fixture.global_root, &fixture.repo_root.join(".orbit"))
-        .expect("reload registry");
+    let runtime =
+        crate::composition::from_roots(&fixture.global_root, &fixture.repo_root.join(".orbit"))
+            .expect("reload registry");
     let file = |name: &str| {
         task::add_task(
             &runtime,
@@ -71,7 +75,11 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
         error.to_string().contains("operator or runner capability"),
         "{error}"
     );
-    assert!(task::list_tasks(&runtime).expect("tasks").is_empty());
+    assert!(
+        task::list_tasks(runtime.stored())
+            .expect("tasks")
+            .is_empty()
+    );
     for name in ["demo.hello", "demo.propose"] {
         let task = file(name).expect("agent-callable plugin requirement is accepted");
         assert_eq!(task.required_tools, [name]);

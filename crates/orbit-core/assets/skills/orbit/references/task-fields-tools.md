@@ -13,12 +13,14 @@ Contents:
   Filing refuses a covered name no grant could lift — a mutating tool, an
   always-operator-only tool, or a name a wildcard entry still covers — and
   names the tool, the activity and the reason.
-  - Have an operator perform that
-    step, or file it as a separate operator-owned task. A read/repeat-safe tool
-    denied by an exact entry can still be required.
-    Use only exact, active, agent-facing registered
-    names; wildcards and prefixes are rejected at dispatch. The list is normalized,
-    sorted, and deduplicated at creation.
+  - Raise the needed Orbit write (e.g. `orbit.task.update` with `granted_tools`,
+    or the operator-only call itself) as an `orbit` act via `orbit.decision`
+    action `raise` instead of relaying a command; use a human-crew task only for
+    steps no act can carry.
+  - A read/repeat-safe tool denied by an exact entry can still be required. Use
+    only exact, active, agent-facing registered names; wildcards and prefixes
+    are rejected at dispatch. The list is normalized, sorted and deduplicated at
+    creation.
   - It is immutable afterward, and every
     existing-task update surface rejects `required_tools` — so declare every tool
     your acceptance criteria name **at creation**, because setting it later
@@ -94,8 +96,9 @@ not enable their live execution.
 
 Do not also put a denied mutation in
 `required_tools`; filing refuses it, and a task that already carries it
-still refuses implementer admission. Have an operator perform that step,
-or file it as a separate operator-owned task.
+still refuses implementer admission. From an agent session, raise the needed
+write as an `orbit` act via `orbit.decision` action `raise` instead of relaying
+a command; use a human-crew task only for steps no act can carry.
 
 1. Before dispatch, set the complete grant list with
    `orbit task update <id> --granted-tools orbit.auto_task:update`.

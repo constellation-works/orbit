@@ -31,9 +31,11 @@ use std::collections::BTreeSet;
 
 use super::step_observation::{ReuseVerdict, StepContext, observe_with, reuse_verdict};
 use super::{completion, cursor_state_path, scheduler};
-use crate::OrbitRuntime;
 use crate::app::automation::condition::render_placeholders;
 use crate::app::task;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// How long a waiting step parks before the owner observes it again.
 /// Clock skew a creation-receipt lookup tolerates before a reservation.
@@ -44,7 +46,7 @@ const RECEIPT_LOOKBACK_SECONDS: i64 = 300;
 /// `release-readiness/v1`, the pinned integration revision. A run seeded from
 /// a resume already carries its source's checkpoint and keeps it unchanged.
 pub(crate) fn freeze_auto_task_run(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     yaml: &str,
     now: DateTime<Utc>,
@@ -60,10 +62,10 @@ pub(crate) fn freeze_auto_task_run(
         OuterBound::AfterStart(duration) => now + duration,
     };
     let source_revision = if checked.pinned_revision {
-        let branch = runtime.workflow_base_branch().to_string();
+        let branch = runtime.base().workflow_base_branch().to_string();
         let revision = crate::app::automation::source::Source::new(
-            &runtime.paths().repo_root,
-            runtime.execution_env_policy().process_env(),
+            &runtime.base().paths().repo_root,
+            runtime.base().environment().delivery_environment(),
         )
         .verify_branch(&branch)
         .map_err(|error| {
@@ -125,12 +127,12 @@ pub(crate) fn freeze_auto_task_run(
 
 /// The owner's observation of one step pass. Writes nothing.
 pub(crate) fn observe_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     step_id: &str,
     auto_task: &str,
 ) -> Result<AutoTaskObservation, OrbitError> {
-    let step = StepContext::load(runtime, run_id, step_id)?;
+    let step = StepContext::load(runtime.stored(), run_id, step_id)?;
     if step.checked.auto_task != auto_task {
         return Err(OrbitError::InvalidInput(format!(
             "step `{step_id}` targets auto-task `{}` in its frozen definition, not `{auto_task}`",
@@ -147,7 +149,7 @@ pub(crate) fn observe_step(
 /// first time this execution resolves it. Refuses a finished run, a
 /// checkpoint written by a newer binary, and a settled record moving back.
 pub(crate) fn checkpoint_step_record(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     step_id: &str,
     record: &AutoTaskStepRecord,
@@ -155,7 +157,7 @@ pub(crate) fn checkpoint_step_record(
     let frozen = crate::app::run::read_run_state(runtime, run_id)?
         .and_then(|state| state.auto_task)
         .filter(|checkpoint| !checkpoint.frozen_targets.contains_key(&record.auto_task))
-        .map(|_| resolve_target(runtime, &record.auto_task, Utc::now()))
+        .map(|_| resolve_target(runtime.base(), &record.auto_task, Utc::now()))
         .transpose()?
         .flatten()
         .map(|(_, frozen)| frozen);
@@ -167,7 +169,7 @@ pub(crate) fn checkpoint_step_record(
             .as_ref()
             .and_then(|receipt| receipt.result.as_ref())
     {
-        completion::record_accepted_result(runtime, &record.auto_task, result)?;
+        completion::record_accepted_result(runtime.base(), &record.auto_task, result)?;
     }
     update_existing_state(runtime, run_id, &mut |run_state, state| {
         let checkpoint = live_checkpoint(run_id, run_state, state)?;
@@ -202,7 +204,7 @@ pub(crate) fn checkpoint_step_record(
 
 /// Record a succeeded `parallel:` branch's output for replay.
 pub(crate) fn checkpoint_branch(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     step_id: &str,
     branch_id: &str,
@@ -220,7 +222,7 @@ pub(crate) fn checkpoint_branch(
 
 /// Park a running execution until `park.wake_at`.
 pub(crate) fn park_run(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     park: &ParkedWait,
 ) -> Result<(), OrbitError> {
@@ -240,25 +242,27 @@ pub(crate) fn park_run(
 /// instance, or one keyed mint after rechecking expiry, the definition and
 /// readiness.
 pub(crate) fn admit_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     step_id: &str,
 ) -> Result<AutoTaskAdmission, OrbitError> {
-    runtime.ensure_coordination_task_write_permitted()?;
+    runtime
+        .stored()
+        .ensure_coordination_task_write_permitted()?;
     // The sidecar lock the scheduler and manual mints hold. Its cursor is
     // neither read nor written: a job mint consumes no schedule slot.
-    let fence = cursor_state_path(&runtime.paths().state_dir);
+    let fence = cursor_state_path(&runtime.base().paths().state_dir);
     with_exclusive_file_lock(&fence, "auto-task cursor", || {
         admit_step_fenced(runtime, run_id, step_id)
     })
 }
 
 fn admit_step_fenced(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     step_id: &str,
 ) -> Result<AutoTaskAdmission, OrbitError> {
-    let step = StepContext::load(runtime, run_id, step_id)?;
+    let step = StepContext::load(runtime.stored(), run_id, step_id)?;
     let record = step.record.clone().ok_or_else(|| {
         OrbitError::InvalidInput(format!(
             "step `{step_id}` has no durable record; nothing was admitted"
@@ -276,7 +280,7 @@ fn admit_step_fenced(
         )));
     };
     // A reply lost after the create: the receipt names the task.
-    if let Some(task) = minted_for(runtime, &record, reserved_at)? {
+    if let Some(task) = minted_for(runtime.stored(), &record, reserved_at)? {
         return Ok(AutoTaskAdmission::Bound {
             task_id: task.id,
             minted: true,
@@ -328,18 +332,18 @@ fn admit_step_fenced(
             }
         }
     }
-    let Some(definition) = step.minting_definition(runtime, now)? else {
+    let Some(definition) = step.minting_definition(runtime.base(), now)? else {
         return Ok(AutoTaskAdmission::Held(format!(
             "auto-task `{}` did not resolve",
             record.auto_task
         )));
     };
     if definition.dedupe == DedupePolicy::SkipIfOpen
-        && let Some(open) = scheduler::open_auto_task_instances(runtime, &definition.name)?
+        && let Some(open) = scheduler::open_auto_task_instances(runtime.stored(), &definition.name)?
             .into_iter()
             .next()
     {
-        return match open_instance_mismatch(runtime, &open, &record, &step)? {
+        return match open_instance_mismatch(runtime.stored(), &open, &record, &step)? {
             None => Ok(AutoTaskAdmission::Bound {
                 task_id: open,
                 minted: false,
@@ -355,7 +359,7 @@ fn admit_step_fenced(
     // The stale-contract refusal is the same error a manual mint returns.
     // Hold the step with that text so the job parks and creates no task;
     // failing the step would run recovery instead of holding the mint.
-    let mut params = match scheduler::mint_params(runtime, &definition) {
+    let mut params = match scheduler::mint_params(runtime.host(), &definition) {
         Ok(params) => params,
         Err(error) => return Ok(AutoTaskAdmission::Held(error.to_string())),
     };
@@ -363,7 +367,7 @@ fn admit_step_fenced(
         params.title = render_placeholders(&params.title, None);
         params.description = render_placeholders(&params.description, None);
     }
-    if let Some(note) = completion::evidence_binding_note(runtime, &step, &definition)? {
+    if let Some(note) = completion::evidence_binding_note(runtime.base(), &step, &definition)? {
         params.description.push_str(&note);
     }
     params.creation_decision = Some(TaskDecision::JobStepInvocation(JobStepInvocation {
@@ -386,7 +390,7 @@ fn admit_step_fenced(
 /// restricts it. An unreadable parent holds rather than admits. History is
 /// read only for a task carrying an auto-task tag, as every mint does.
 pub(crate) fn step_bound_admission_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
 ) -> Option<String> {
@@ -412,15 +416,16 @@ pub(crate) fn step_bound_admission_hold(
             invocation.run_id, invocation.step_id
         ))
     };
-    let run = match crate::app::run::get_job_run_backend(runtime, &invocation.run_id) {
+    let run = match crate::app::run::get_job_run_backend(runtime.stored(), &invocation.run_id) {
         Ok(Some(run)) => run,
         Ok(None) => return hold("its run no longer exists".into()),
         Err(error) => return hold(format!("its run is unreadable: {error}")),
     };
-    let mut step = match StepContext::load(runtime, &invocation.run_id, &invocation.step_id) {
-        Ok(step) => step,
-        Err(error) => return hold(format!("its checkpoint is unreadable: {error}")),
-    };
+    let mut step =
+        match StepContext::load(runtime.stored(), &invocation.run_id, &invocation.step_id) {
+            Ok(step) => step,
+            Err(error) => return hold(format!("its checkpoint is unreadable: {error}")),
+        };
     if step.record.as_ref().map(|record| record.task_id.as_deref()) != Some(Some(&task.id)) {
         return hold(format!("the step is not bound to {}", task.id));
     }
@@ -432,20 +437,20 @@ pub(crate) fn step_bound_admission_hold(
         return hold("the checkpoint does not match its creation receipt".into());
     }
     if run.state.is_terminal() {
-        let continuation = match live_invocation_continuation(runtime, &run) {
+        let continuation = match live_invocation_continuation(runtime.stored(), &run) {
             Ok(Some(continuation)) => continuation,
             Ok(None) => return hold(format!("its run ended {}; no live continuation", run.state)),
             Err(error) => return hold(format!("its continuation is unreadable: {error}")),
         };
-        let continued = match StepContext::load(runtime, &continuation.run_id, &invocation.step_id)
-        {
-            Ok(continued) => continued,
-            Err(error) => {
-                return hold(format!(
-                    "its continuation checkpoint is unreadable: {error}"
-                ));
-            }
-        };
+        let continued =
+            match StepContext::load(runtime.stored(), &continuation.run_id, &invocation.step_id) {
+                Ok(continued) => continued,
+                Err(error) => {
+                    return hold(format!(
+                        "its continuation checkpoint is unreadable: {error}"
+                    ));
+                }
+            };
         if !step.preserves_step_obligation(&continued) {
             return hold("its continuation does not preserve the original step obligation".into());
         }
@@ -481,7 +486,7 @@ pub(crate) fn step_bound_admission_hold(
 /// job. Admission chooses no winner when stored lineage is ambiguous or
 /// unreadable. Read active rows without hydrating historical step outputs.
 fn live_invocation_continuation(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     source: &JobRun,
 ) -> Result<Option<JobRun>, OrbitError> {
     const SCAN_LIMIT: usize = 500;
@@ -544,7 +549,7 @@ fn live_invocation_continuation(
 /// A completed task is an accepted completion; archived and rejected tasks
 /// are not. The settlement time is the owner's recorded transition.
 pub(super) fn bound_task(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     now: DateTime<Utc>,
 ) -> Result<(Option<AutoTaskReceipt>, Option<String>), OrbitError> {
@@ -592,7 +597,7 @@ pub(super) fn bound_task(
 
 /// The task a reservation's mint created, found by its creation receipt.
 fn minted_for(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     record: &AutoTaskStepRecord,
     reserved_at: DateTime<Utc>,
 ) -> Result<Option<Task>, OrbitError> {
@@ -615,7 +620,7 @@ fn minted_for(
 /// instance binds only when the step pins neither a source revision nor a
 /// result contract it could fail to cover.
 fn open_instance_mismatch(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     record: &AutoTaskStepRecord,
     step: &StepContext,
@@ -641,7 +646,7 @@ pub(super) fn creation_receipt(history: &[TaskHistoryEntry]) -> Option<&JobStepI
 /// Resolve the named definition now, with the digest of its file and its
 /// resolved body for freezing. `None` when it does not exist.
 pub(super) fn resolve_target(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     name: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<(AutoTaskDefinition, FrozenAutoTaskTarget)>, OrbitError> {
@@ -668,7 +673,7 @@ pub(super) fn resolve_target(
 /// Update a run's stored state in one transaction; a run or state that is
 /// not there is an error, so no checkpoint write is silently dropped.
 fn update_existing_state(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     update: &mut dyn FnMut(JobRunState, &mut PipelineState) -> Result<(), OrbitError>,
 ) -> Result<(), OrbitError> {

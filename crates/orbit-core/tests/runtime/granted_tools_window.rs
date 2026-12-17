@@ -4,7 +4,7 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_store::contract::{
     AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase, ExecutionLocation,
 };
@@ -19,7 +19,7 @@ const ELIGIBLE_STATUSES: [TaskStatus; 3] = [
     TaskStatus::Someday,
 ];
 
-fn fixture(status: TaskStatus) -> (tempfile::TempDir, OrbitRuntime, PathBuf, Task) {
+fn fixture(status: TaskStatus) -> (tempfile::TempDir, Run, PathBuf, Task) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let repo = root.path().join("repo");
     let global = root.path().join("global");
@@ -39,7 +39,7 @@ fn fixture(status: TaskStatus) -> (tempfile::TempDir, OrbitRuntime, PathBuf, Tas
             "base",
         ],
     );
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -58,10 +58,10 @@ fn git(repo: &Path, args: &[&str]) {
     assert!(output.success, "{args:?}: {}", output.stderr);
 }
 
-fn recorded_run(runtime: &OrbitRuntime, input: serde_json::Value, state: JobRunState) -> JobRun {
+fn recorded_run(runtime: &Run, input: serde_json::Value, state: JobRunState) -> JobRun {
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input), None)
@@ -77,7 +77,7 @@ fn recorded_run(runtime: &OrbitRuntime, input: serde_json::Value, state: JobRunS
     run
 }
 
-fn record_claim(runtime: &OrbitRuntime, task: &Task, phase: ExecutionClaimPhase) {
+fn record_claim(runtime: &Run, task: &Task, phase: ExecutionClaimPhase) {
     let claim = ExecutionClaim {
         claim_id: "grant-window-claim".into(),
         task_id: task.id.clone(),
@@ -97,19 +97,21 @@ fn record_claim(runtime: &OrbitRuntime, task: &Task, phase: ExecutionClaimPhase)
         phase,
         repair: None,
     };
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     connection.execute(
         "INSERT OR REPLACE INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
          VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
-        rusqlite::params![runtime.workspace_id().unwrap(), claim.claim_id, serde_json::to_string(&claim).unwrap(), Utc::now().to_rfc3339()],
+        rusqlite::params![
+            runtime.base().workspace_id().unwrap(),
+             claim.claim_id,
+             serde_json::to_string(&claim).unwrap(),
+             Utc::now().to_rfc3339()
+        ],
     ).unwrap();
 }
 
-fn change_grant(
-    runtime: &OrbitRuntime,
-    task: &Task,
-    tools: Vec<String>,
-) -> Result<Task, OrbitError> {
+fn change_grant(runtime: &Run, task: &Task, tools: Vec<String>) -> Result<Task, OrbitError> {
     task::update_task_with_identity(
         runtime,
         &task.id,
@@ -123,10 +125,10 @@ fn change_grant(
     )
 }
 
-fn assert_refused_atomically(runtime: &OrbitRuntime, task: &Task, reason: &str) {
-    let before = task::get_task(runtime, &task.id).unwrap();
-    let history = task::get_task_history(runtime, &task.id).unwrap();
-    let comments = task::get_task_comments(runtime, &task.id).unwrap();
+fn assert_refused_atomically(runtime: &Run, task: &Task, reason: &str) {
+    let before = task::get_task(runtime.stored(), &task.id).unwrap();
+    let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
+    let comments = task::get_task_comments(runtime.stored(), &task.id).unwrap();
     for tools in [
         vec!["github.run.list".into(), "github.run.logs".into()],
         Vec::new(),
@@ -136,10 +138,13 @@ fn assert_refused_atomically(runtime: &OrbitRuntime, task: &Task, reason: &str) 
         );
         assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
         assert!(error.to_string().contains(reason), "{error}");
-        assert_eq!(task::get_task(runtime, &task.id).unwrap(), before);
-        assert_eq!(task::get_task_history(runtime, &task.id).unwrap(), history);
+        assert_eq!(task::get_task(runtime.stored(), &task.id).unwrap(), before);
         assert_eq!(
-            task::get_task_comments(runtime, &task.id).unwrap(),
+            task::get_task_history(runtime.stored(), &task.id).unwrap(),
+            history
+        );
+        assert_eq!(
+            task::get_task_comments(runtime.stored(), &task.id).unwrap(),
             comments
         );
     }

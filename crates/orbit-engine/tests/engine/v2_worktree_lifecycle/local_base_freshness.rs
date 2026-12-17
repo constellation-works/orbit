@@ -601,6 +601,37 @@ fn landing_preserves_ignored_owner_files() {
     }
 }
 
+fn landing_protects_ignored_files_on_an_unheld_base() {
+    for collision in [true, false] {
+        let (fixture, host) = Fixture::hosted();
+        let previous = head(&fixture.repo);
+        let base = commit_file(&fixture.repo, "private.txt", "tracked\n");
+        git(&fixture.repo, &["switch", "-c", "side", &previous]);
+        let file = if collision {
+            "private.txt"
+        } else {
+            "unrelated.txt"
+        };
+        ignore_owner_file(&fixture, file, "unpublished bytes\n");
+        host.add_task("T-UNHELD", TaskStatus::Backlog);
+        let run_id = "jrun-unheld-ignored";
+        let output = action(&host, "worktree_setup", &setup_input(&["T-UNHELD"], run_id)).unwrap();
+        let checkout = Checkout::from_setup(&output);
+        let candidate = commit_file(&checkout.path, "candidate.txt", "candidate\n");
+        let result = merge(&host, run_id, BASE, &checkout.path);
+        if collision {
+            assert!(result.is_err(), "{result:?}");
+            assert_eq!(git(&fixture.repo, &["branch", "--show-current"]), "side");
+            assert_eq!(git(&fixture.repo, &["rev-parse", BASE]), base);
+            assert_eq!(head(&checkout.path), candidate);
+        } else {
+            result.expect("unrelated ignored file permits landing");
+            assert_eq!(head(&fixture.repo), candidate);
+        }
+        assert_eq!(read(fixture.repo.join(file)), "unpublished bytes\n");
+    }
+}
+
 /// Without an origin remote, or with one that cannot be fetched, local setup
 /// keeps cutting from the owner's own branch.
 fn local_setup_keeps_the_owner_base_when_origin_is_absent_or_unreachable() {
@@ -771,6 +802,10 @@ fn local_base_freshness_contracts() {
             (
                 "landing_preserves_ignored_owner_files",
                 landing_preserves_ignored_owner_files,
+            ),
+            (
+                "landing_protects_ignored_files_on_an_unheld_base",
+                landing_protects_ignored_files_on_an_unheld_base,
             ),
             (
                 "local_setup_keeps_the_owner_base_when_origin_is_absent_or_unreachable",

@@ -52,6 +52,34 @@ fn a_replica_refuses_control_plane_and_runs_execute_class_tools() {
     }
 }
 
+#[test]
+fn replicas_refuse_task_control_plane_operations() {
+    let held = CapabilityClasses::new(false, true);
+    for tool in [
+        "orbit.task.block_triage",
+        "orbit.task.recover_claim",
+        "orbit.task.resume_delivery",
+        "orbit.task.repilot",
+        "orbit.task.retry_handoff",
+        "orbit.task.revoke_handoff",
+    ] {
+        for spelling in [tool.to_string(), tool.replace('.', "_")] {
+            assert_eq!(
+                orbit_mcp::federated::mcp_tool_class(&spelling),
+                McpToolClass::ControlPlane
+            );
+            assert!(
+                matches!(
+                    ensure_tool_class_held(&spelling, held),
+                    Err(OrbitError::CapabilityRefused(_))
+                ),
+                "{spelling}"
+            );
+        }
+    }
+    assert!(ensure_tool_class_held("orbit.decision.raise", held).is_ok());
+}
+
 /// Refresh merges the base branch into an owner delivery PR, a coordination
 /// write like `land` and `ship`; a replica must refuse it with the
 /// control-plane class rather than reach the forge path [ORB-26944].

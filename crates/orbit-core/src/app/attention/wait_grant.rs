@@ -13,26 +13,27 @@
 //! reads a grant without presenting the token whose digest names it.
 
 use chrono::{DateTime, Duration, Utc};
-use orbit_common::{
-    OrbitError,
-    fs::io::{create_private_dir_all, remove_path_if_exists, write_new_private_text},
-    governance::attention::ATTENTION_WAIT_TOKEN_ENV,
-    security::token::random_hex,
-};
+use orbit_common::OrbitError;
+use orbit_common::fs::io::{create_private_dir_all, remove_path_if_exists, write_new_private_text};
+use orbit_common::governance::attention::ATTENTION_WAIT_TOKEN_ENV;
+use orbit_common::security::token::random_hex;
 use orbit_types::tool::AttentionWorkspace;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Prefix of a wait token, so a captured one is recognisable.
 const WAIT_TOKEN_PREFIX: &str = "oatw_";
+
 /// Random bytes in a token (256 bits).
 const WAIT_TOKEN_BYTES: usize = 32;
+
 /// How long a minted grant stays valid.
 pub(crate) const WAIT_GRANT_TTL_MINUTES: i64 = 120;
+
 const GRANT_DIR: &str = "attention-wait-grants";
 
 /// What a presented token stands for.
@@ -122,10 +123,7 @@ fn refusal(reason: &str) -> OrbitError {
 
 /// Attach a freshly minted grant, for exactly the workspaces `response` read,
 /// as its `wait_grant` field. An unreadable workspace scope mints nothing.
-pub(crate) fn with_wait_grant(
-    runtime: &OrbitRuntime,
-    mut response: Value,
-) -> Result<Value, OrbitError> {
+pub(crate) fn with_wait_grant(runtime: &Base, mut response: Value) -> Result<Value, OrbitError> {
     let workspaces = response["filters"]["workspace"]
         .as_array()
         .into_iter()

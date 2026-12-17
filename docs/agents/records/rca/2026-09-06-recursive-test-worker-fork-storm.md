@@ -6,6 +6,7 @@ last_validated: 2026-09-26
 tags: [incident, rca, pipeline, testing, operations]
 paths: ["crates/orbit-core/src/application/job/**", "crates/orbit-core/src/application/tests/**", "crates/orbit-core/src/adapter/tool_host/tests/**"]
 related_artifacts: [ORB-11365, ORB-11414, ORB-11415, ORB-11416, F2026-09-042]
+created_date: 2026-09-06
 ---
 
 # Recursive test-worker fork storm
@@ -105,7 +106,7 @@ additional activation opportunities.
    session. Process inspection confirmed nested `orbit_core` test binaries
    running with `job run-pipeline-worker jrun-...` arguments.
 5. Recursive test entry reached
-   [`duplicate_worker_exit_leaves_real_owner_authoritative_and_non_terminal`](../../../crates/orbit-core/src/application/tests/job_pipeline.rs#L313),
+   [`duplicate_worker_exit_leaves_real_owner_authoritative_and_non_terminal`](../../../crates/orbit-core/src/app/run/tests/job_pipeline.rs#L313),
    which detached the 10 ms shell waiter before later assertions.
 6. The fixture released the owner only near the end of the normal path. It had
    no scope guard that would terminate and reap the child during unwinding or
@@ -196,7 +197,7 @@ the unprotected workflow path enough times for detached waiters to accumulate
 instead of disappearing with one short test process. The three-hour run window
 gave the failure time to compound.
 
-No part of `scripts/compiler-cache.sh` directly created the waiter or the
+No part of `scripts/build/compiler-cache.sh` directly created the waiter or the
 recursive worker. Its companion validation script exercises the compiler-cache
 wrapper and operator surface; the observed command came from the Rust pipeline
 test fixture. The compiler cache may have changed how quickly test binaries

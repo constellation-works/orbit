@@ -2,7 +2,7 @@ use rsa::PublicKey;
 use rsa::pkcs8::DecodePublicKey;
 use time::Date;
 
-use super::super::trust::{
+use crate::update::trust::{
     TRUSTED_RELEASE_KEYS, TrustedReleaseKey, checksum_for, parse_trust_date, verify_manifest,
 };
 

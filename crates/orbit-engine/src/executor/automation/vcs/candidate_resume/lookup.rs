@@ -5,22 +5,22 @@ use orbit_types::task::{CANDIDATE_DISCARDED_EVENT, Task, TaskHistoryEntry, TaskS
 use orbit_types::workflow::{
     FailureHandoffDecision, REVIEW_EVIDENCE_FINDINGS_ARTIFACT, REVIEW_EVIDENCE_FINDINGS_EVENT,
     REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_EVIDENCE_RECEIVED_EVENT, ReviewEvidenceFindings,
-    ReviewEvidenceHold, ReviewGateHistoryNote,
+    ReviewEvidenceHold, ReviewGateHistoryNote, is_claimed_run,
 };
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::operations::valid_candidate_ref;
 use super::adopt::{Adoption, adopt_published_branch};
 use super::apply::{Applied, apply, outcome_name, output, record, resume, tail};
 use super::{
     Candidate, ClaimSource, ForeignRun, Fresh, MAX_REPAIR_OUTPUT_BYTES, Outcome, Preserved,
     REVIEW_VERDICT_STEP,
 };
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string, required_job_run_id,
 };
+use crate::executor::automation::vcs::operations::valid_candidate_ref;
 
 /// How the task's latest status decision released held run `run_id`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +34,7 @@ enum HeldDecision {
 /// Apply the task's preserved candidate onto this run's base, if it may be
 /// resumed, and decide whether the implementation step runs.
 pub(in crate::executor::automation) fn candidate_resume<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -60,12 +60,17 @@ pub(in crate::executor::automation) fn candidate_resume<
             &base_sha,
         ));
     };
-    if input.get("claimed").and_then(Value::as_bool) == Some(true) {
+    if is_claimed_run(input) {
         if let Some(repair) = input
             .get("claim_repair")
             .filter(|repair| repair.is_object())
         {
-            return claim_repair_resume(&host.process_env(), repair, &workspace_path, &base_sha);
+            return claim_repair_resume(
+                &host.run_settings().execution.delivery,
+                repair,
+                &workspace_path,
+                &base_sha,
+            );
         }
         return claimed_resume(host, input, task_id, &workspace_path, &base_sha);
     }
@@ -144,7 +149,7 @@ pub(in crate::executor::automation) fn candidate_resume<
         Preserved::Usable(candidate) => {
             let from_claim = candidate.claim.is_some();
             let outcome = resume(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 &task.id,
                 &candidate,
                 &workspace_path,
@@ -168,14 +173,14 @@ pub(in crate::executor::automation) fn candidate_resume<
 
 /// [ORB-14257] Resume the candidate the owner kept from the task's last
 /// claim. Nothing is written to the task: its history lives on the owner.
-fn claimed_resume<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn claimed_resume<H: HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     task_id: &str,
     workspace_path: &Path,
     base_sha: &str,
 ) -> Result<Value, OrbitError> {
-    let process_env = &host.process_env();
+    let process_env = &host.run_settings().execution.delivery;
     let Some(candidate) = input
         .get("candidate")
         .and_then(|preserved| claim_candidate(preserved, None))
@@ -634,7 +639,7 @@ fn refuse_stale<H: RunLifecycle + ?Sized>(
 /// owner landing stopped on its base. Unlike a kept candidate it must not be
 /// dropped, so a candidate that cannot be restored fails the leaf.
 fn claim_repair_resume(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repair: &Value,
     workspace_path: &Path,
     base_sha: &str,

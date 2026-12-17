@@ -33,7 +33,7 @@ import {
 } from './forecast-shared.js';
 import {
   UNREPORTED_FORECAST_REASON, forecastDrainReason, forecastMetricReason, forecastSubsetReason, schedulableSubsetFigures, forecastBoundedGap, forecastUnavailableInfo, forecastBaselineFigures, formatForecastHours,
-  formatForecastQuantileRange, formatForecastTokens, formatForecastUsd, fmtParallelism, fmtRank, fmtRate,
+  formatForecastQuantileRange, formatForecastRange, formatForecastTokens, formatForecastUsd, fmtParallelism, fmtRank, fmtRate,
   fmtShare, forecastCount, hasHorizonCensoringEvidence, num, quantilePair, recordedPoolsContainGaps,
   regressionGapBecause, regressionHistoryIsAbsent, forecastDrainScope, backlogForecastPath,
 } from './forecast-summary.js';
@@ -80,6 +80,7 @@ const WAITS = [
   ["footprint", "Unknown footprint", "An editing task without context files runs alone, or waits for the tree to be free."],
   ["capacity", "Capacity", "Ready and unblocked, but every slot is taken."],
   ["return", "Returns", "Blocked, or blocked by an attempt, and waiting for a sampled return to the queue."],
+  ["regression_detection", "Regression detection", "A regression follow-up fix waiting to be filed after the task it repairs finished, as long as past regressions took to be found. It is not queued work, and one long lag can set the whole time to drain."],
 ];
 // The schedule table lists this many tasks in dispatch order.
 const SCHEDULE_ROWS = 50;
@@ -620,14 +621,6 @@ function arrivalsApprovedLine(scenario) {
   return `If proposed work is also approved${basis}: drain ${formatForecastQuantileRange(figures.time_to_drain_hours, formatForecastHours)}, cost ${formatForecastQuantileRange(figures.usd, formatForecastUsd)}, tokens ${formatForecastQuantileRange(figures.tokens, formatForecastTokens)}.`;
 }
 
-// One p50 – p90 range; a percentile the response left out reads "unknown".
-function rangeText(quantiles, fmt) {
-  const p50 = num(quantiles?.p50);
-  const p90 = num(quantiles?.p90);
-  if (p50 == null && p90 == null) return null;
-  return `${p50 == null ? "unknown" : fmt(p50)} – ${p90 == null ? "unknown" : fmt(p90)}`;
-}
-
 function totalTile(label, value, lines, className) {
   return el("div", {
     class: `stat-tile ${className}`,
@@ -644,7 +637,7 @@ function totalTile(label, value, lines, className) {
 }
 
 function tileValue(quantiles, fmt, missing) {
-  const text = rangeText(quantiles, fmt);
+  const text = formatForecastRange(quantiles, fmt);
   return { text: text ?? missing, known: text != null };
 }
 
@@ -654,15 +647,17 @@ function adjustedTiles(scenario) {
   const { source } = scenario;
   const inputs = view.payload.inputs || {};
   // Parallelism is averaged over the drain: with no drain estimate it measures nothing.
-  const parallelism = quantilePair(source.time_to_drain_hours) ? rangeText(source.effective_parallelism, fmtParallelism) : null;
-  const criticalPath = rangeText(source.critical_path_hours, formatForecastHours);
+  const parallelism = quantilePair(source.time_to_drain_hours) ? formatForecastRange(source.effective_parallelism, fmtParallelism) : null;
+  const criticalPath = formatForecastRange(source.critical_path_hours, formatForecastHours);
+  const unfiledPath = formatForecastRange(source.critical_path_without_filing_hours, formatForecastHours);
   return [
     totalTile("Time to drain", tileValue(source.time_to_drain_hours, formatForecastHours, "Unknown"), [
       forecastDrainReason(scenario, source.time_to_drain_hours),
       scenario.key === "proposed" ? drainDelta(source.time_to_drain_hours, view.payload.forecast?.time_to_drain_hours) : null,
       drainOdds(source),
       parallelism ? `Effective parallelism ${parallelism} of ${inputs.concurrency ?? "?"} slots, averaged over the drain.` : null,
-      criticalPath ? `Critical path ${criticalPath}: the longest dependency chain.` : null,
+      criticalPath ? `Critical path ${criticalPath}: the longest chain of work, return waits, arrival times and regression follow-up filing, ignoring contention.` : null,
+      criticalPath && unfiledPath ? `Without regression filing lag ${unfiledPath}: longest chain if regression follow-ups were filed as soon as their origin finished (arrival times kept); removing that lag can change which chain is longest, so the gap reflects its effect on the estimate rather than lag on one path.` : null,
       arrivalsApprovedLine(scenario),
     ], "fc-kpi"),
     totalTile("Cost", tileValue(source.usd, formatForecastUsd, "Unknown"), [metricReason(scenario, source.usd, "usd"), costedLine(scenario)], "fc-kpi"),
@@ -734,18 +729,25 @@ function proposedWarning(info, hasBaseline) {
 // Unforecastable dependencies withhold the full totals; the schedulable
 // subset is what the simulation could still drain. A draw that omitted
 // regression follow-up keeps those figures only on the pre-regression
-// baseline, and they are labelled as that baseline. When the subset has no
-// figures the line says why, in the words the totals tiles use.
-function subsetNote(forecast) {
+// baseline, and they are labelled as that baseline. Only the metrics with a
+// figure are listed; a missing one, or a missing drain p90, is explained in the
+// words the totals tiles use, never as a dash.
+function subsetNote(scenario) {
+  const forecast = scenario.source;
   const picked = schedulableSubsetFigures(forecast);
   if (!picked) return null;
   const { subset, fromBaseline } = picked;
-  const why = forecastSubsetReason(forecast, view.payload.coverage);
-  const figures = `drain ${formatForecastQuantileRange(subset.time_to_drain_hours, formatForecastHours)}, cost ${formatForecastQuantileRange(subset.usd, formatForecastUsd)}, tokens ${formatForecastQuantileRange(subset.tokens, formatForecastTokens)} (p50 – p90).`;
+  const why = forecastSubsetReason(forecast, scenario.coverage);
+  const shown = [
+    quantilePair(subset.time_to_drain_hours) ? `drain ${formatForecastRange(subset.time_to_drain_hours, formatForecastHours)}` : null,
+    quantilePair(subset.usd) ? `cost ${formatForecastRange(subset.usd, formatForecastUsd)}` : null,
+    quantilePair(subset.tokens) ? `tokens ${formatForecastRange(subset.tokens, formatForecastTokens)}` : null,
+  ].filter(Boolean);
+  const figures = shown.length ? `${shown.join(", ")} (p50 – p90).` : "";
   const detail = [
-    fromBaseline
+    figures && (fromBaseline
       ? `Pre-regression baseline, which excludes regression follow-up work: the other ${subset.tasks} of ${subset.of}: ${figures}`
-      : `The other ${subset.tasks} of ${subset.of}: ${figures}`,
+      : `The other ${subset.tasks} of ${subset.of}: ${figures}`),
     why.figuresText,
   ].filter(Boolean).join(" ");
   const lead = `No full total: ${why.exclusion}. `;
@@ -788,7 +790,7 @@ function totalsNodes(scenario) {
       el("div", { class: "stat-tiles-row" }, adjustedTiles(scenario)),
     ]);
     if (boundedGap) figures.dataset.boundedGap = "true";
-    return [figures, boundedGapNote(boundedGap), subsetNote(source)];
+    return [figures, boundedGapNote(boundedGap), subsetNote(scenario)];
   }
   const hasBaseline = Boolean(forecastBaselineFigures(source.pre_regression_baseline));
   const figures = el("section", { class: "stat-tiles", "aria-label": "Totals" }, [
@@ -798,7 +800,7 @@ function totalsNodes(scenario) {
   return [
     figures,
     scenario.key === "proposed" ? proposedWarning(info, hasBaseline) : warningLine(scenario, hasBaseline),
-    subsetNote(source),
+    subsetNote(scenario),
   ];
 }
 
@@ -876,7 +878,9 @@ function startsCell(row) {
 }
 
 function costCell(row) {
-  const thin = forecastMetricThin(row, "usd") || forecastMetricThin(row, "tokens");
+  // Only the cost range's own support: thin tokens are named in the task's
+  // evidence hint, not on a cost figure they do not shape.
+  const thin = forecastMetricThin(row, "usd");
   return el("td", { class: "num" }, [
     formatForecastQuantileRange(row.usd, formatForecastUsd),
     thin ? el("span", { class: "fc-thin", text: "thin" }) : null,
@@ -912,24 +916,43 @@ function tasksCard(scenario) {
 function waitsSection(scenario) {
   const waits = scenario.source?.wait_hours;
   if (!waits || !scenario.source?.tasks) return null;
-  const items = WAITS.map(([key, label, hint]) => el("div", { class: "fc-wait" }, [
+  const items = WAITS.filter(([key]) => waits[key] !== undefined).map(([key, label, hint]) => el("div", { class: "fc-wait" }, [
     el("dt", {}, [label, pinnedInfoHint(hint)]),
-    el("dd", { class: "fc-wait-value", text: formatForecastQuantileRange(waits[key], formatForecastHours) }),
+    // A withheld figure reads unknown, never a zero or a bare dash.
+    el("dd", { class: "fc-wait-value", text: formatForecastRange(waits[key], formatForecastHours) ?? "unknown" }),
   ]));
   return forecastMoreSection("waits", "Wait breakdown", "task-hours, p50 – p90", [
-    el("p", { class: "mx-blurb", text: "Summed over every waiting task, so hours add up across tasks and exceed the time to drain. A task counts under the first gate it fails." }),
+    el("p", { class: "mx-blurb", text: "Summed over every waiting task, so hours add up across tasks and exceed the time to drain. A task counts under the first gate it fails; regression detection is the filing lag of each follow-up fix, not a gate." }),
     el("dl", { class: "fc-waits" }, items),
   ]);
 }
 
 // ---- forecast tab ---------------------------------------------------------
 
+// Backtick-quoted spans of a reason as code, the rest as text.
+function reasonNodes(text) {
+  return text.split("`").map((part, index) => (index % 2 ? el("code", { text: part }) : part)).filter((part) => part !== "");
+}
+
+// One reason stated once, with the tasks it holds out listed by ID and title.
+function scopeGroup(group) {
+  const items = group.tasks.map((task) => {
+    const link = el("a", { class: "fc-scope-id mono", text: task.id, "aria-label": `${task.id}: ${task.title}` });
+    bindTaskLink(link, task.id);
+    return el("li", {}, [link, el("span", { class: "fc-scope-title", text: task.title })]);
+  });
+  return el("div", { class: "fc-scope-group" }, [
+    el("p", { class: "mx-blurb" }, [el("strong", { text: `${group.kind}: ` }), ...reasonNodes(group.reason)]),
+    el("ul", { class: "fc-scope-tasks" }, items),
+  ]);
+}
+
 function forecastPanelNodes(scenario) {
   const scope = forecastDrainScope(scenario.source);
   return [
     el("div", { class: "fc-scenario-row" }, [scenarioSwitch(), pinnedInfoHint(arrivalsText())]),
     ...totalsNodes(scenario),
-    scope.lines.length ? forecastCard("Outside this drain", pinnedInfoHint("Time to drain covers startable work. These tasks retain their own work, token and cost estimates; their regression follow-up is outside this drain."), scope.lines.map((line) => el("p", { class: "mx-blurb", text: line }))) : null,
+    scope.groups.length ? forecastCard("Outside this drain", pinnedInfoHint("Time to drain covers startable work. These tasks retain their own work, token and cost estimates; their regression follow-up is outside this drain."), scope.groups.map(scopeGroup)) : null,
     tasksCard(scenario),
     el("div", { class: "fc-more-list" }, [waitsSection(scenario)]),
   ];

@@ -24,23 +24,6 @@ pub struct RecoveryAuthority {
     pub(super) store: RecoveryAuthorityStore,
 }
 
-/// The identity a certificate binds. Every field is re-derived from the
-/// candidate checkpoint at verification time, so a payload that was edited,
-/// moved to another run, step or attempt, or pointed at another workspace no
-/// longer matches the record the host wrote.
-#[derive(Debug, PartialEq, Eq)]
-struct CertificateBinding {
-    run_id: String,
-    step_id: String,
-    /// The host-assigned recovery attempt; `None` only for a payload written
-    /// before attempts existed, which the legacy table alone can vouch for.
-    attempt: Option<i64>,
-    workspace_path: String,
-    head_sha: String,
-    base_sha: String,
-    payload_digest: String,
-}
-
 impl RecoveryAuthority {
     /// Open (creating on first use) the authority for `global_root`.
     pub fn open(global_root: &Path) -> Result<Self, OrbitError> {
@@ -216,6 +199,23 @@ impl RecoveryAuthority {
             })
             .collect())
     }
+}
+
+/// The identity a certificate binds. Every field is re-derived from the
+/// candidate checkpoint at verification time, so a payload that was edited,
+/// moved to another run, step or attempt, or pointed at another workspace no
+/// longer matches the record the host wrote.
+#[derive(Debug, PartialEq, Eq)]
+struct CertificateBinding {
+    run_id: String,
+    step_id: String,
+    /// The host-assigned recovery attempt; `None` only for a payload written
+    /// before attempts existed, which the legacy table alone can vouch for.
+    attempt: Option<i64>,
+    workspace_path: String,
+    head_sha: String,
+    base_sha: String,
+    payload_digest: String,
 }
 
 impl CertificateBinding {

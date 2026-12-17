@@ -28,8 +28,8 @@ fn evidence(pair: &Pair, leaf: &str) -> ClaimEvidence {
         summary: Some("executor returned this attempt".into()),
         claimed_review: Some(ClaimedReviewCarry {
             executor_machine_id: FOLLOWER.into(),
-            executor_data_root: pair.follower.global_root().display().to_string(),
-            executor_workspace_id: pair.follower.workspace_id().unwrap(),
+            executor_data_root: pair.follower.base().global_root().display().to_string(),
+            executor_workspace_id: pair.follower.base().workspace_id().unwrap(),
             ledgers: vec![ledger],
         }),
         ..Default::default()
@@ -47,12 +47,13 @@ fn mutation(fail: bool, evidence: ClaimEvidence) -> ClaimMutation {
 fn reset(pair: &Pair, ledger: &ReviewLedger) -> ReviewLedger {
     pair.wire
         .owner
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             orbit_core::test_support::review_ledger::review_reset(
                 tx,
-                &pair.wire.owner.workspace_id().unwrap(),
+                &pair.wire.owner.base().workspace_id().unwrap(),
                 &ReviewResetRequest {
                     lineage_key: &ledger.lineage_key,
                     task_id: &ledger.task_ids[0],
@@ -69,13 +70,14 @@ fn reset(pair: &Pair, ledger: &ReviewLedger) -> ReviewLedger {
 fn read(pair: &Pair, key: &str) -> Option<ReviewLedger> {
     pair.wire
         .owner
+        .stored()
         .sqlite_store()
         .unwrap()
         .read()
         .and_then(|snapshot| {
             snapshot
                 .review()
-                .ledger(&pair.wire.owner.workspace_id().unwrap(), key)
+                .ledger(&pair.wire.owner.base().workspace_id().unwrap(), key)
         })
         .unwrap()
 }
@@ -93,12 +95,13 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
             let ledger = &original.claimed_review.as_ref().unwrap().ledgers[0];
             pair.wire
                 .owner
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     orbit_core::test_support::review_ledger::import_claimed_ledger(
                         tx,
-                        &pair.wire.owner.workspace_id().unwrap(),
+                        &pair.wire.owner.base().workspace_id().unwrap(),
                         ledger,
                     )
                 })
@@ -229,7 +232,7 @@ fn settlement_review_scope_and_replay_preserve_operator_reset() {
             claim.claim_id
         );
         task::mutate_execution_claim(
-            &pair.wire.owner,
+            pair.wire.owner.host(),
             Some(&auth),
             &mutation_id,
             &mutation(fail, original.clone()),

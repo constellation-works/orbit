@@ -14,10 +14,14 @@ pub struct RoutinePauseArgs {
 }
 
 impl RoutinePauseArgs {
-    pub fn execute_without_runtime(self, global_root: &Path) -> CommandOut {
+    pub fn execute_without_runtime(
+        self,
+        env: &orbit_common::Env,
+        global_root: &Path,
+    ) -> CommandOut {
         // A pause is persisted by name, so a misspelt name would otherwise be
         // recorded and reported as success while pausing nothing.
-        let report = routine_statuses(global_root)?;
+        let report = routine_statuses(env, global_root)?;
         // A replica's owner-only routine never fires here, so a pause would
         // be recorded and reported while changing nothing.
         if let Some(owned) = report
@@ -41,8 +45,11 @@ impl RoutinePauseArgs {
             )));
         }
         let changed = pause_routine(
-            orbit_core::app::workspace::store_opener(),
-            global_root,
+            orbit_core::app::routine::RoutineStore {
+                env,
+                opener: orbit_core::app::workspace::store_opener(),
+                global_root,
+            },
             &self.name,
             "human",
         )?;

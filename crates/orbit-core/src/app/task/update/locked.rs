@@ -9,7 +9,8 @@ use orbit_types::task::{
     TaskHistoryEntry, TaskStatus, canonical_artifact_path, granted_tools_change_note,
 };
 use orbit_types::workflow::{
-    RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED,
+    RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, SHORTFALL_ACCEPTED_EVENT, SOURCE_REPAIR_KEY,
+    SOURCE_REPAIR_LINKED,
 };
 use serde_json::Value;
 
@@ -17,7 +18,6 @@ use super::artifacts::admit_task_artifact;
 use super::entry::{
     LockedTaskUpdate, StatusAuthority, TaskFieldWriter, TaskUpdateContext, task_field_writer,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::transition::{
     FORCED_STATUS_EVENT, HUMAN_CREW_BYPASS_NOTE, ensure_completion_run_stopped,
@@ -29,6 +29,7 @@ use crate::app::task::{
     TaskRecords, TaskResidentPort, TaskReviewPort, TaskRow, TaskRunReadPort, TaskUpdateParams,
     assemble_task_attribution, build_task_comments, describe_optional_field_value,
 };
+use crate::runtime::Run;
 
 /// Apply an update, holding the task's write lock across the whole
 /// read-modify-write.
@@ -41,7 +42,7 @@ use crate::app::task::{
 /// lock is re-entrant per thread, so the store's own per-write locking
 /// still holds underneath this one.
 pub(super) fn update_task_with_context(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     context: TaskUpdateContext,
@@ -52,7 +53,7 @@ pub(super) fn update_task_with_context(
 /// [`update_task_with_context`], also returning the post-write row
 /// when the write did not change status or attach evidence.
 pub(super) fn update_task_applied(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     context: TaskUpdateContext,
@@ -65,6 +66,16 @@ pub(super) fn update_task_applied(
         StatusAuthority::Lifecycle | StatusAuthority::Forced
     ) && !context.system_writer;
     let discarded = params.discard_candidate;
+    let mut provenance = task::current_task_write_provenance().unwrap_or_default();
+    if provenance.actor.is_none() {
+        let actor = match context.calling_run_id.as_deref() {
+            Some(run_id) => rt.host().automated_record_actor(Some(run_id)),
+            None => rt.host().local_record_actor(),
+        };
+        if actor.job_run_id.is_some() {
+            provenance.actor = Some(Box::new(actor));
+        }
+    }
     // [ORB-16723] An operator's comment-only update may land under an
     // execution claim. Its lock admits the claim; the write itself is
     // re-classified below and by the store, which refuses anything more.
@@ -78,18 +89,22 @@ pub(super) fn update_task_applied(
     // bundles, which must never happen while waiting on a writer that holds
     // one of them and waits on this one.
     let needs_seat_admission = may_publish_live_mandate(&params, || {
-        task::get_task(rt, id)
+        task::get_task(rt.stored(), id)
             .map(|task| task.tags.iter().any(|tag| tag == RESIDENT_TAG))
             .unwrap_or(true)
     });
     let write = move || {
-        if operator_comment {
-            task::with_task_comment_write_locked(rt, id, || {
-                update_task_locked(rt, id, params, context)
-            })
-        } else {
-            task::with_task_write_locked(rt, id, || update_task_locked(rt, id, params, context))
-        }
+        task::with_task_write_provenance(provenance, || {
+            if operator_comment {
+                task::with_task_comment_write_locked(rt.stored(), id, || {
+                    update_task_locked(rt, id, params, context)
+                })
+            } else {
+                task::with_task_write_locked(rt.stored(), id, || {
+                    update_task_locked(rt, id, params, context)
+                })
+            }
+        })
     };
     let locked = if needs_seat_admission {
         let mut write = Some(write);
@@ -117,10 +132,15 @@ pub(super) fn update_task_applied(
     // stays outside this task's lock.
     task::record_resolves_side_effects(rt, previous_status, &updated);
     // So does the forge round trip that closes the task's PRs.
-    task::close_task_prs_after_transition(rt, previous_status, &updated, status_note.as_deref());
+    task::close_task_prs_after_transition(
+        rt.host(),
+        previous_status,
+        &updated,
+        status_note.as_deref(),
+    );
     if attributed_requeue {
         task::close_task_prs_after_requeue(
-            rt,
+            rt.host(),
             previous_status,
             &updated,
             status_note.as_deref(),
@@ -207,7 +227,7 @@ pub(crate) fn ensure_seat_admitted(
 }
 
 pub(super) fn update_task_locked(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     mut params: TaskUpdateParams,
     context: TaskUpdateContext,
@@ -229,9 +249,11 @@ pub(super) fn update_task_locked(
         Some(_) => {
             crate::runtime::context::trusted_write_identity(agent.as_deref(), model.as_deref())
         }
-        None => rt.try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?,
+        None => rt
+            .base()
+            .try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?,
     };
-    let task = task::get_task(rt, id)?;
+    let task = task::get_task(rt.stored(), id)?;
     crate::app::port::TaskResident(rt).admit_locked_resident_comment(
         &task,
         params.comment.as_deref(),
@@ -272,7 +294,7 @@ pub(super) fn update_task_locked(
     let classification_label = if let Some(label) = actor_override.as_deref() {
         normalize_attribution_label(label, None)
     } else if canonical_agent.is_none() && canonical_model.is_none() {
-        crate::app::task::effective_actor_label(&rt.actor().label, None, None)?
+        rt.base().actor().label.clone()
     } else {
         String::new()
     };
@@ -283,17 +305,25 @@ pub(super) fn update_task_locked(
         &classification_label,
     );
     let requested_status = params.status.filter(|status| *status != task.status);
+    if requested_status.is_some() && calling_run_id.is_some() {
+        if task.status.is_terminal() {
+            return Err(OrbitError::InvalidInput(
+                "A run cannot change the status of a closed task.".into(),
+            ));
+        }
+        task::ensure_task_not_closing(rt.stored(), id)?;
+    }
     if requested_status.is_some()
         && status_authority == StatusAuthority::Lifecycle
         && !system_writer
     {
         let recovery = run_ownership_recovery_for_caller(
-            rt.actor().kind,
+            rt.base().actor().kind,
             writer == TaskFieldWriter::Operator,
             canonical_agent.as_deref(),
             canonical_model.as_deref(),
         );
-        ensure_status_change_not_run_owned(rt, id, recovery)?;
+        ensure_status_change_not_run_owned(rt.stored(), id, recovery)?;
     }
     // An operator moving a human crew's task is not held to the lifecycle
     // table or its plan, review, evidence and verdict gates: the operator
@@ -308,7 +338,8 @@ pub(super) fn update_task_locked(
         && !matches!(task.status, TaskStatus::Done | TaskStatus::Archived)
         && writer == TaskFieldWriter::Operator
     {
-        rt.human_crew(task.crew.as_deref())
+        rt.host()
+            .human_crew(task.crew.as_deref())
             .map(|crew| crew.name.clone())
     } else {
         None
@@ -333,14 +364,14 @@ pub(super) fn update_task_locked(
             && canonical_model.is_none()
             && !agent_context_declared(&orbit_common::Env::capture());
         if !human_force {
-            ensure_post_deploy_criteria_met(rt, &task)?;
-            task::ensure_mutation_proposals_applied(rt, &task)?;
+            ensure_post_deploy_criteria_met(rt.stored(), &task)?;
+            task::ensure_mutation_proposals_applied(rt.stored(), &task)?;
         }
     }
     // [granted-tools §4] An attributed completion is held the same way:
     // a task is never done while a mutation it proposed did not happen.
     if requested_status == Some(TaskStatus::Done) && gate_authority == StatusAuthority::Lifecycle {
-        task::ensure_mutation_proposals_applied(rt, &task)?;
+        task::ensure_mutation_proposals_applied(rt.stored(), &task)?;
     }
     let status_note = status_note
         .as_deref()
@@ -400,8 +431,9 @@ pub(super) fn update_task_locked(
             .as_ref()
             .map_or(task.crew.as_deref(), Option::as_deref);
         if let Some(human) = rt
+            .host()
             .human_crew(task.crew.as_deref())
-            .or_else(|| rt.human_crew(next_crew))
+            .or_else(|| rt.host().human_crew(next_crew))
         {
             return Err(OrbitError::PolicyDenied(format!(
                 "task {id} is assigned to human crew '{}': only an operator may move it to done",
@@ -423,48 +455,13 @@ pub(super) fn update_task_locked(
         && !system_writer
         && !params.discard_candidate
     {
-        let mut preview = task.clone();
-        if let Some(title) = &params.title {
-            preview.title = title.clone();
-        }
-        if let Some(description) = &params.description {
-            preview.description = description.clone();
-        }
-        if let Some(criteria) = &params.acceptance_criteria {
-            preview.acceptance_criteria = criteria.clone();
-        }
-        if let Some(plan) = &params.plan {
-            preview.plan = plan.clone();
-        }
-        if let Some(context_files) = &params.context_files {
-            preview.context_files = context_files.clone();
-        }
-        if let Some(tags) = &params.tags {
-            preview.tags = tags.clone();
-        }
-        if let Some(relations) = &params.relations {
-            preview.relations = relations.clone();
-        }
-        if let Some(task_type) = params.task_type {
-            preview.task_type = task_type;
-        }
-        if let Some(crew) = &params.crew {
-            preview.crew = crew.clone();
-        }
-        // The write applies the provenance resolved with the crew, and the
-        // publication digest covers it, so the preview carries it too.
-        if let Some(source) = &crew_source {
-            preview.crew_source = source.clone();
-        }
-        if let Some(complexity) = params.complexity {
-            preview.complexity = Some(complexity);
-        }
+        let preview = super::publication_preview(&task, &params, &crew_source);
         task::authenticate_published_backlog_return(rt, &preview)?
     } else {
         None
     };
 
-    let actor = rt.actor().clone();
+    let actor = rt.base().actor().clone();
     let attribution = assemble_task_attribution(
         &task,
         TaskAttributionInput {
@@ -501,7 +498,7 @@ pub(super) fn update_task_locked(
     let operator_write = operator_decision_authority
         && canonical_agent.is_none()
         && canonical_model.is_none()
-        && !crate::app::task::is_automation_actor(&effective_label);
+        && !crate::app::task::is_automation_actor(&classification_label);
     // [ORB-14530] Review evidence counts only from a trusted writer class,
     // so it is stamped from the entry point, never from a label. A process
     // that declares an agent envelope or a managed run is never an operator.
@@ -533,8 +530,20 @@ pub(super) fn update_task_locked(
             .with_note(Some(note)),
         );
     }
+    if let Some(note) = params.shortfall_acceptance.clone() {
+        // A resident's waiver of partly met criteria, in the same commit as
+        // the move to `done` it permits.
+        append_history.push(
+            TaskHistoryEntry::new(
+                chrono::Utc::now(),
+                effective_label.clone(),
+                SHORTFALL_ACCEPTED_EVENT,
+            )
+            .with_note(Some(note)),
+        );
+    }
     if let Some(edit) = crate::app::task::pilot::pilot_requirement_edit_history(
-        rt,
+        rt.stored(),
         &task,
         &params,
         &effective_label,
@@ -542,7 +551,7 @@ pub(super) fn update_task_locked(
         append_history.push(edit);
     }
     if let Some(edit) = crate::app::task::pilot::pilot_context_files_edit_history(
-        rt,
+        rt.stored(),
         &task,
         &params,
         &effective_label,
@@ -566,7 +575,9 @@ pub(super) fn update_task_locked(
     if let Some(preserved) = backlog_preservation {
         // The `requeued` decision is written only with its preservation
         // record, exactly as `write_candidate_requeue` writes it.
-        if let Some(run_id) = task.job_run_id.clone() {
+        if let Some(run_id) =
+            task::requeue::preserved_source_run_id(&preserved).or_else(|| task.job_run_id.clone())
+        {
             append_history.push(
                 TaskHistoryEntry::new(
                     chrono::Utc::now(),
@@ -590,14 +601,22 @@ pub(super) fn update_task_locked(
         append_history.push(preserved);
     }
     if operator_write
-        && let Some(resolution) =
-            crate::app::task::pilot::pilot_hold_resolution(rt, &task, &params, &effective_label)?
+        && let Some(resolution) = crate::app::task::pilot::pilot_hold_resolution(
+            rt.host(),
+            &task,
+            &params,
+            &effective_label,
+        )?
     {
         append_history.push(resolution);
     }
     if operator_write
-        && let Some(result) =
-            task::post_deploy_resolution(rt, &task, params.comment.as_deref(), &effective_label)?
+        && let Some(result) = task::post_deploy_resolution(
+            rt.stored(),
+            &task,
+            params.comment.as_deref(),
+            &effective_label,
+        )?
     {
         append_history.push(result);
     }
@@ -711,7 +730,7 @@ pub(super) fn update_task_locked(
         (Some(crew), None) => Some(format!("{HUMAN_CREW_BYPASS_NOTE} '{crew}'")),
         (None, note) => note,
     };
-    let row = rt.stores().task_records().update_returning_row(
+    let row = rt.stored().stores().task_records().update_returning_row(
         id,
         TaskRecordUpdateParams {
             artifact_owner_run_id: artifact_owner.clone(),
@@ -738,7 +757,7 @@ pub(super) fn update_task_locked(
         // Evidence resume can change the task after the write. The
         // in-memory row would hide that, so the response reads again.
         crate::app::port::TaskReview(rt).resume_review_evidence(id)?;
-        updated = task::get_task(rt, id)?;
+        updated = task::get_task(rt.stored(), id)?;
         row = None;
     }
     Ok(LockedTaskUpdate {
@@ -756,11 +775,7 @@ pub(super) fn update_task_locked(
 /// `source_repair_linked` history entry; request input and actor labels
 /// contribute nothing. A run that is terminal, carries no source-repair
 /// admission for this task, or was never linked by the system is not one.
-fn live_source_repair_owned_by(
-    rt: &OrbitRuntime,
-    task: &Task,
-    owner: &str,
-) -> Result<bool, OrbitError> {
+fn live_source_repair_owned_by(rt: &Run, task: &Task, owner: &str) -> Result<bool, OrbitError> {
     let Some(run) = crate::app::port::TaskJob(rt).stored_job_run(owner)? else {
         return Ok(false);
     };
@@ -780,16 +795,18 @@ fn live_source_repair_owned_by(
     if admission["binding"]["task_id"].as_str() != Some(task.id.as_str()) {
         return Ok(false);
     }
-    Ok(task::get_task_history(rt, &task.id)?.iter().any(|entry| {
-        entry.event == SOURCE_REPAIR_LINKED
-            && entry.by == SYSTEM_ACTOR_LABEL
-            && entry
-                .note
-                .as_deref()
-                .and_then(|note| serde_json::from_str::<Value>(note).ok())
-                .is_some_and(|link| {
-                    link["run_id"].as_str() == Some(owner)
-                        && link["request_key"].as_str() == Some(request_key)
-                })
-    }))
+    Ok(task::get_task_history(rt.stored(), &task.id)?
+        .iter()
+        .any(|entry| {
+            entry.event == SOURCE_REPAIR_LINKED
+                && entry.by == SYSTEM_ACTOR_LABEL
+                && entry
+                    .note
+                    .as_deref()
+                    .and_then(|note| serde_json::from_str::<Value>(note).ok())
+                    .is_some_and(|link| {
+                        link["run_id"].as_str() == Some(owner)
+                            && link["request_key"].as_str() == Some(request_key)
+                    })
+        }))
 }

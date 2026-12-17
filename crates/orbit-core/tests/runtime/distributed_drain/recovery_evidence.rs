@@ -31,22 +31,20 @@ fn final_recovery_handoff_persists_only_its_claimed_tasks_evidence() {
     let other = pair.tasks.iter().find(|id| **id != task).unwrap();
     let record = pair.admission(&leaf);
     let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
-    let bound = pair
-        .follower
-        .clone()
-        .with_worker_invocation(
-            WorkerInvocation {
-                owner_machine_id: OWNER.into(),
-                owner_workspace_id: record.destination.owner_workspace_id.clone(),
-                owner_destination: record.destination.selector.clone(),
-                task_id: task.clone(),
-                claim_id: claim.claim_id,
-                execution: claim.executed_on,
-                bound_run_id: leaf.clone(),
-            },
-            Arc::new(ToOwner(pair.wire.owner.clone())),
-        )
-        .unwrap();
+    let bound = orbit_core::runtime::with_worker_invocation(
+        pair.follower.clone(),
+        WorkerInvocation {
+            owner_machine_id: OWNER.into(),
+            owner_workspace_id: record.destination.owner_workspace_id.clone(),
+            owner_destination: record.destination.selector.clone(),
+            task_id: task.clone(),
+            claim_id: claim.claim_id,
+            execution: claim.executed_on,
+            bound_run_id: leaf.clone(),
+        },
+        Arc::new(ToOwner(pair.wire.owner.clone())),
+    )
+    .unwrap();
     let mut state = PipelineState::new(leaf.clone(), "claimed_task_pipeline".into(), json!({}));
     state.final_recovery = Some(FinalRecoveryCheckpoint {
         fault: Default::default(),
@@ -64,7 +62,7 @@ fn final_recovery_handoff_persists_only_its_claimed_tasks_evidence() {
         decision: None,
         outcome: None,
     });
-    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), &leaf, &state).unwrap();
     let scratch = pair.follower_repo.join(".orbit/tmp");
     std::fs::create_dir_all(&scratch).unwrap();
     std::fs::write(scratch.join("repair.log"), b"verified claimed repair\n").unwrap();
@@ -86,23 +84,25 @@ fn final_recovery_handoff_persists_only_its_claimed_tasks_evidence() {
     persist(&task).expect("host sends bounded evidence through the authenticated claim route");
     let owner = &pair.wire.owner;
     assert_eq!(
-        task::get_task(owner, &task).unwrap().execution_summary,
+        task::get_task(owner.stored(), &task)
+            .unwrap()
+            .execution_summary,
         "Outcome: success\nChanges: repaired claimed candidate."
     );
     assert_eq!(
-        task::get_task_artifact(owner, &task, "recovery/repair.log")
+        task::get_task_artifact(owner.stored(), &task, "recovery/repair.log")
             .unwrap()
             .unwrap()
             .content,
         b"verified claimed repair\n"
     );
     assert!(
-        task::get_task_artifact(owner, other, "recovery/repair.log")
+        task::get_task_artifact(owner.stored(), other, "recovery/repair.log")
             .unwrap()
             .is_none()
     );
     assert!(
-        task::get_task(owner, other)
+        task::get_task(owner.stored(), other)
             .unwrap()
             .execution_summary
             .is_empty()
@@ -113,7 +113,7 @@ fn final_recovery_handoff_persists_only_its_claimed_tasks_evidence() {
             step_id: "implement".into(),
             rationale: "repair complete".into(),
         });
-    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), &leaf, &state).unwrap();
     assert!(
         persist(&task).is_err(),
         "decided recovery has no evidence-write authority"
@@ -147,7 +147,7 @@ impl OwnerCoordinator for RecordingBoundary {
 }
 
 struct ClaimedRecoveryHost {
-    bound: OrbitRuntime,
+    bound: Run,
     worktree_output: Value,
 }
 
@@ -188,7 +188,8 @@ impl_test_host! {
 impl_test_host! {
     impl HostEnvironment for ClaimedRecoveryHost {
         fn required_validation_commands(&self) -> Vec<String> {
-            orbit_core::test_support::EngineHost::new(&self.bound).required_validation_commands()
+            orbit_core::test_support::EngineHost::new(&self.bound)
+                .required_validation_commands()
         }
     }
 }
@@ -206,11 +207,11 @@ impl_test_host! {
 impl_test_host! {
     impl RunLifecycle for ClaimedRecoveryHost {
         fn list_run_tasks(&self, run: &str) -> Result<Vec<orbit_types::task::Task>, OrbitError> {
-            task::list_run_tasks(&self.bound, run)
+            task::list_run_tasks(self.bound.stored(), run)
         }
 
         fn get_task(&self, task: &str) -> Result<orbit_types::task::Task, OrbitError> {
-            task::get_task(&self.bound, task)
+            task::get_task(self.bound.stored(), task)
         }
 
         fn apply_task_automation_update(
@@ -226,7 +227,7 @@ impl_test_host! {
         }
 
         fn read_run_state(&self, run: &str) -> Result<Option<PipelineState>, OrbitError> {
-            orbit_core::app::run::read_run_state(&self.bound, run)
+            orbit_core::app::run::read_run_state(self.bound.stored(), run)
         }
 
         fn get_job_run(
@@ -317,10 +318,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ClaimedRecoveryHost {}
-}
-
 struct ClaimedRecoveryFixture {
     pair: Pair,
     drain: String,
@@ -328,7 +325,7 @@ struct ClaimedRecoveryFixture {
     task: String,
     other: String,
     boundary: Arc<RecordingBoundary>,
-    bound: OrbitRuntime,
+    bound: Run,
     base_sha: String,
     head_sha: String,
 }
@@ -369,22 +366,20 @@ fn setup_claimed_recovery_fixture(refuse_artifact_put: bool) -> ClaimedRecoveryF
         refuse_artifact_put: AtomicBool::new(refuse_artifact_put),
         calls: Mutex::new(Vec::new()),
     });
-    let bound = pair
-        .follower
-        .clone()
-        .with_worker_invocation(
-            WorkerInvocation {
-                owner_machine_id: OWNER.into(),
-                owner_workspace_id: record.destination.owner_workspace_id.clone(),
-                owner_destination: record.destination.selector.clone(),
-                task_id: task.clone(),
-                claim_id: claim.claim_id,
-                execution: claim.executed_on,
-                bound_run_id: leaf.clone(),
-            },
-            boundary.clone(),
-        )
-        .unwrap();
+    let bound = orbit_core::runtime::with_worker_invocation(
+        pair.follower.clone(),
+        WorkerInvocation {
+            owner_machine_id: OWNER.into(),
+            owner_workspace_id: record.destination.owner_workspace_id.clone(),
+            owner_destination: record.destination.selector.clone(),
+            task_id: task.clone(),
+            claim_id: claim.claim_id,
+            execution: claim.executed_on,
+            bound_run_id: leaf.clone(),
+        },
+        boundary.clone(),
+    )
+    .unwrap();
     ClaimedRecoveryFixture {
         pair,
         drain,
@@ -473,7 +468,8 @@ fn run_refused_recovery_commit(fixture: &ClaimedRecoveryFixture, audit_root: &Pa
         })),
         None,
     );
-    orbit_core::app::run::write_run_state(&fixture.pair.follower, &fixture.leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(fixture.pair.follower.stored(), &fixture.leaf, &state)
+        .unwrap();
     let audit = V2AuditWriter::with_disk_sinks(
         audit_root,
         orbit_store::Store::open_in_memory().unwrap(),
@@ -492,7 +488,7 @@ fn run_refused_recovery_commit(fixture: &ClaimedRecoveryFixture, audit_root: &Pa
         outcome.is_err(),
         "refused recovery commit must fail: {outcome:?}"
     );
-    let checkpoint = orbit_core::app::run::read_run_state(&fixture.bound, &fixture.leaf)
+    let checkpoint = orbit_core::app::run::read_run_state(fixture.bound.stored(), &fixture.leaf)
         .unwrap()
         .unwrap()
         .final_recovery
@@ -529,19 +525,18 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
         "accepted transport should name owner task artifact: {diagnosis}"
     );
     let owner = &accepted.pair.wire.owner;
-    let stored = task::get_task_artifact(owner, &accepted.task, &artifact_name)
+    let stored = task::get_task_artifact(owner.stored(), &accepted.task, &artifact_name)
         .unwrap()
         .expect("owner must hold the refused recovery patch artifact");
     let patch_text = String::from_utf8_lossy(&stored.content);
     assert!(patch_text.contains("repaired"), "{patch_text}");
     assert!(patch_text.contains("TOKEN=x"), "{patch_text}");
-    let retrieved = accepted
-        .bound
-        .run_tool(
-            "orbit.task.artifact.get",
-            json!({"id": accepted.task, "path": artifact_name}),
-        )
-        .expect("bound worker can retrieve matching artifact from owner");
+    let retrieved = orbit_core::adapter::tool_execution::run_tool(
+        &accepted.bound,
+        "orbit.task.artifact.get",
+        json!({"id": accepted.task, "path": artifact_name}),
+    )
+    .expect("bound worker can retrieve matching artifact from owner");
     assert_eq!(retrieved["encoding"], "base64", "{retrieved}");
     let decoded = base64::Engine::decode(
         &base64::engine::general_purpose::STANDARD,
@@ -549,18 +544,18 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
     )
     .unwrap();
     assert_eq!(decoded, stored.content);
-    let owner_retrieved = owner
-        .run_tool(
-            "orbit.task.artifact.get",
-            json!({"id": accepted.task, "path": artifact_name}),
-        )
-        .expect("owner can retrieve matching artifact via tool");
+    let owner_retrieved = orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.artifact.get",
+        json!({"id": accepted.task, "path": artifact_name}),
+    )
+    .expect("owner can retrieve matching artifact via tool");
     assert_eq!(
         owner_retrieved["content_base64"],
         retrieved["content_base64"]
     );
     assert!(
-        task::get_task_artifact(owner, &accepted.other, &artifact_name)
+        task::get_task_artifact(owner.stored(), &accepted.other, &artifact_name)
             .unwrap()
             .is_none(),
         "unrelated task must not receive the claimed task's recovery artifact"
@@ -603,42 +598,46 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
         "expected task binding refusal: {foreign_err}"
     );
     assert!(
-        task::get_task_artifact(owner, &accepted.other, "recovery-uncommitted-foreign.patch")
-            .unwrap()
-            .is_none()
+        task::get_task_artifact(
+            owner.stored(),
+            &accepted.other,
+            "recovery-uncommitted-foreign.patch"
+        )
+        .unwrap()
+        .is_none()
     );
     // - Direct artifact payload inside `_worker_update` stays rejected by owner.
     let record = accepted.pair.admission(&accepted.leaf);
     let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
-    let direct_err = owner
-        .execute_owner_coordination(
-            "orbit.task.update",
-            json!({
-                "id": accepted.task,
-                "_worker_update": orbit_store::contract::ClaimWorkerUpdate {
-                    evidence: ClaimEvidence {
-                        artifacts: vec![TaskArtifact::from_text("direct.patch", "diff")],
-                        ..Default::default()
-                    },
+    let direct_err = orbit_core::adapter::tool_execution::execute_owner_coordination(
+        owner,
+        "orbit.task.update",
+        json!({
+            "id": accepted.task,
+            "_worker_update": orbit_store::contract::ClaimWorkerUpdate {
+                evidence: ClaimEvidence {
+                    artifacts: vec![TaskArtifact::from_text("direct.patch", "diff")],
                     ..Default::default()
-                }
-            }),
-            ToolSessionContext {
-                worker_invocation: Some(WorkerInvocation {
-                    owner_machine_id: OWNER.into(),
-                    owner_workspace_id: record.destination.owner_workspace_id,
-                    owner_destination: record.destination.selector,
-                    task_id: accepted.task.clone(),
-                    claim_id: claim.claim_id,
-                    execution: claim.executed_on,
-                    bound_run_id: accepted.leaf.clone(),
-                }),
-                worker_host_call: true,
-                effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+                },
                 ..Default::default()
-            },
-        )
-        .unwrap_err();
+            }
+        }),
+        ToolSessionContext {
+            worker_invocation: Some(WorkerInvocation {
+                owner_machine_id: OWNER.into(),
+                owner_workspace_id: record.destination.owner_workspace_id,
+                owner_destination: record.destination.selector,
+                task_id: accepted.task.clone(),
+                claim_id: claim.claim_id,
+                execution: claim.executed_on,
+                bound_run_id: accepted.leaf.clone(),
+            }),
+            worker_host_call: true,
+            effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
     assert!(
         direct_err
             .to_string()
@@ -665,9 +664,13 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
         "inactive claim must refuse artifact write: {stale_err}"
     );
     assert!(
-        task::get_task_artifact(owner, &accepted.task, "recovery-uncommitted-stale.patch")
-            .unwrap()
-            .is_none()
+        task::get_task_artifact(
+            owner.stored(),
+            &accepted.task,
+            "recovery-uncommitted-stale.patch"
+        )
+        .unwrap()
+        .is_none()
     );
 
     // 2. Refused artifact transport: worker writes the `.orbit/tmp/` fallback
@@ -700,9 +703,13 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
     assert!(fallback_text.contains("repaired"), "{fallback_text}");
     assert!(fallback_text.contains("TOKEN=x"), "{fallback_text}");
     assert!(
-        task::get_task_artifact(&refused.pair.wire.owner, &refused.task, &refused_artifact)
-            .unwrap()
-            .is_none(),
+        task::get_task_artifact(
+            refused.pair.wire.owner.stored(),
+            &refused.task,
+            &refused_artifact
+        )
+        .unwrap()
+        .is_none(),
         "refused transport must leave owner without artifact"
     );
 
@@ -730,7 +737,7 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
     );
     assert!(
         task::get_task_artifact(
-            &double_fail.pair.wire.owner,
+            double_fail.pair.wire.owner.stored(),
             &double_fail.task,
             &double_artifact
         )

@@ -11,12 +11,13 @@ use std::sync::Arc;
 use super::claimed_review::ToOwner;
 use super::*;
 
-fn execute_empty_claim_worker(pair: &Pair, bound: &OrbitRuntime, run_id: &str) {
+fn execute_empty_claim_worker(pair: &Pair, bound: &Run, run_id: &str) {
     // The real worker performs admission and persists the selection. An empty
     // job snapshot isolates that boundary from providers and delivery actions.
-    let mut run = orbit_core::app::run::show_job_run_observed(&pair.follower, run_id).unwrap();
-    std::fs::create_dir_all(&pair.follower.paths().job_runs_dir).unwrap();
-    std::fs::write(pair.follower.paths().job_runs_dir.join(format!("{run_id}.job.yaml")),
+    let mut run =
+        orbit_core::app::run::show_job_run_observed(pair.follower.stored(), run_id).unwrap();
+    std::fs::create_dir_all(&pair.follower.base().paths().job_runs_dir).unwrap();
+    std::fs::write(pair.follower.base().paths().job_runs_dir.join(format!("{run_id}.job.yaml")),
         format!("schemaVersion: 2\nkind: Job\nmetadata:\n  name: {}\nspec:\n  state: enabled\n  steps: []\n", run.job_id)).unwrap();
     run.state = JobRunState::Pending;
     run.started_at = None;
@@ -24,11 +25,12 @@ fn execute_empty_claim_worker(pair: &Pair, bound: &OrbitRuntime, run_id: &str) {
     run.pid = None;
     run.pid_start_time = None;
     pair.follower
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&pair.follower.workspace_id().unwrap(), &run, None)
+                .put(&pair.follower.base().workspace_id().unwrap(), &run, None)
         })
         .unwrap();
     orbit_core::app::run::execute_pipeline_run_worker(bound, run_id).unwrap();
@@ -52,7 +54,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             reason: None,
         };
         let experiment = experiment::create_experiment(
-            owner,
+            owner.stored(),
             "claimed-authority",
             ExperimentDefinitionInput {
                 mode: Some("live".into()),
@@ -79,12 +81,13 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         // exercising the public admission and readout boundaries below.
         for task in &pair.tasks {
             owner
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     orbit_core::app::experiment::assign_experiments(
                         tx,
-                        &owner.workspace_id().unwrap(),
+                        &owner.base().workspace_id().unwrap(),
                         task,
                         orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
                         &|records, _, _| {
@@ -138,7 +141,10 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             )
             .unwrap();
             assert_eq!(
-                task::get_task(owner, task).unwrap().crew.as_deref(),
+                task::get_task(owner.stored(), task)
+                    .unwrap()
+                    .crew
+                    .as_deref(),
                 Some("luna")
             );
         }
@@ -149,22 +155,20 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         let capture = receipt.experiments.clone().unwrap();
         assert!(capture.assignments[0].live);
         let claim = receipt.claim.as_ref().unwrap();
-        let bound = pair
-            .follower
-            .clone()
-            .with_worker_invocation(
-                WorkerInvocation {
-                    owner_machine_id: OWNER.into(),
-                    owner_workspace_id: admission.destination.owner_workspace_id.clone(),
-                    owner_destination: admission.destination.selector.clone(),
-                    task_id: claim.task_id.clone(),
-                    claim_id: claim.claim_id.clone(),
-                    execution: claim.executed_on.clone(),
-                    bound_run_id: first.clone(),
-                },
-                Arc::new(ToOwner(owner.clone())),
-            )
-            .unwrap();
+        let bound = orbit_core::runtime::with_worker_invocation(
+            pair.follower.clone(),
+            WorkerInvocation {
+                owner_machine_id: OWNER.into(),
+                owner_workspace_id: admission.destination.owner_workspace_id.clone(),
+                owner_destination: admission.destination.selector.clone(),
+                task_id: claim.task_id.clone(),
+                claim_id: claim.claim_id.clone(),
+                execution: claim.executed_on.clone(),
+                bound_run_id: first.clone(),
+            },
+            Arc::new(ToOwner(owner.clone())),
+        )
+        .unwrap();
         experiment::change_experiment(owner, &experiment.id, end, actor).unwrap();
         let second = pair.running_leaf(&drain, 2);
         let second_admission = pair.admission(&second);
@@ -176,24 +180,22 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             "fresh claim eligibility and admitted crew use normal routing"
         );
         let second_claim = receipt.claim.as_ref().unwrap();
-        let second_bound = pair
-            .follower
-            .clone()
-            .with_worker_invocation(
-                WorkerInvocation {
-                    owner_machine_id: OWNER.into(),
-                    owner_workspace_id: second_admission.destination.owner_workspace_id.clone(),
-                    owner_destination: second_admission.destination.selector.clone(),
-                    task_id: second_claim.task_id.clone(),
-                    claim_id: second_claim.claim_id.clone(),
-                    execution: second_claim.executed_on.clone(),
-                    bound_run_id: second.clone(),
-                },
-                Arc::new(ToOwner(owner.clone())),
-            )
-            .unwrap();
+        let second_bound = orbit_core::runtime::with_worker_invocation(
+            pair.follower.clone(),
+            WorkerInvocation {
+                owner_machine_id: OWNER.into(),
+                owner_workspace_id: second_admission.destination.owner_workspace_id.clone(),
+                owner_destination: second_admission.destination.selector.clone(),
+                task_id: second_claim.task_id.clone(),
+                claim_id: second_claim.claim_id.clone(),
+                execution: second_claim.executed_on.clone(),
+                bound_run_id: second.clone(),
+            },
+            Arc::new(ToOwner(owner.clone())),
+        )
+        .unwrap();
         execute_empty_claim_worker(&pair, &bound, &first);
-        let selection = orbit_core::app::run::read_run_state(&bound, &first)
+        let selection = orbit_core::app::run::read_run_state(bound.stored(), &first)
             .unwrap()
             .unwrap()
             .crew_selection
@@ -206,7 +208,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         // A restarted worker uses its persisted selection after conclusion.
         execute_empty_claim_worker(&pair, &bound, &first);
         assert_eq!(
-            orbit_core::app::run::read_run_state(&bound, &first)
+            orbit_core::app::run::read_run_state(bound.stored(), &first)
                 .unwrap()
                 .unwrap()
                 .crew_selection,
@@ -269,7 +271,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             "fixture operator".into(),
         )
         .unwrap();
-        let pinned = task::get_task(owner, &claim.task_id).unwrap();
+        let pinned = task::get_task(owner.stored(), &claim.task_id).unwrap();
         assert_eq!(pinned.crew.as_deref(), Some("sol"));
         assert_eq!(
             pinned
@@ -279,7 +281,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
                 .as_deref(),
             Some("explicit")
         );
-        let readout = experiment::experiment_readout(owner, &experiment.id, None).unwrap();
+        let readout = experiment::experiment_readout(owner.stored(), &experiment.id, None).unwrap();
         let treatment = readout
             .arms
             .iter()
@@ -292,7 +294,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             "the fresh suppressed claim cannot borrow its old owner's treatment; the settled original claim retains its actual treatment"
         );
         assert!(
-            experiment::task_experiments(&pair.follower, &claim.task_id)
+            experiment::task_experiments(pair.follower.stored(), &claim.task_id)
                 .unwrap()
                 .is_empty()
         );

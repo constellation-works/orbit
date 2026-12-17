@@ -420,11 +420,4 @@ export function autoDrainForecast(payload, { link = true } = {}) {
   return section;
 }
 
-// The status card reads top to bottom: the live window's figures (if any),
-// the slots it competes for and why nothing more starts, any provider or crew
-// hold, the last admission forecast, the run and Stop, the queued windows, then
-// the backlog forecast summary, which is read last so it moves nothing above it
-// [ORB-31466]. Its deadline sits in the header. Start a window is its own card,
-// hidden in a read-only view.
-
 registerOperationsReset(clearBacklogForecastCache);

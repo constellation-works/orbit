@@ -6,8 +6,10 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
-use crate::application::contracts::PULL_DRAIN_JOB;
+use crate::app::run::PULL_DRAIN_JOB;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::crew_allowlist_names_from_input;
 use crate::unit::admission::PassError;
 
@@ -88,11 +90,9 @@ pub(crate) struct LiveLeafRun {
 /// source, as readiness reports it without `--concurrency`: `run_control`
 /// or `run_input` for the live local drain, `pull_run_control` or
 /// `pull_run_input` for a live pull drain, else `default`.
-pub(crate) fn drain_concurrency_ceiling(
-    rt: &OrbitRuntime,
-) -> Result<(u64, &'static str), OrbitError> {
+pub(crate) fn drain_concurrency_ceiling(rt: &Host) -> Result<(u64, &'static str), OrbitError> {
     let (active, _) = workspace_drains(rt)?;
-    let pull = live_pull_drain(rt)?;
+    let pull = live_pull_drain(rt.stored())?;
     Ok(drain_ceiling(active.as_ref(), pull.as_ref()))
 }
 
@@ -100,7 +100,7 @@ pub(crate) fn drain_concurrency_ceiling(
 /// override, else the host's configured mode) and `live_drain`; with no
 /// live local drain, the configured mode and `configured`.
 pub(crate) fn drain_auto_concurrency_mode(
-    rt: &OrbitRuntime,
+    rt: &Host,
 ) -> Result<(AutoConcurrencyMode, &'static str), OrbitError> {
     let (active, _) = workspace_drains(rt)?;
     Ok(match active {
@@ -125,21 +125,18 @@ pub(super) fn drain_run_id(input: &Value) -> Option<&str> {
 /// it must read. Absent or unreadable state degrades to the submitted ceiling:
 /// a drain that cannot read its own control must keep admitting at the value it
 /// was started with rather than stalling.
-pub(super) fn live_worker_limit(runtime: &OrbitRuntime, input: &Value) -> Option<DrainWorkerLimit> {
+pub(super) fn live_worker_limit(runtime: &Stored, input: &Value) -> Option<DrainWorkerLimit> {
     let run_id = drain_run_id(input)?;
     read_drain_worker_limit(runtime, run_id)
 }
 
-pub(super) fn live_admissions_stop(
-    runtime: &OrbitRuntime,
-    input: &Value,
-) -> Option<DrainAdmissionsStop> {
+pub(super) fn live_admissions_stop(runtime: &Stored, input: &Value) -> Option<DrainAdmissionsStop> {
     live_drain_state(runtime, input).and_then(|state| state.pull_drain.drain_admissions_stop)
 }
 
 /// The executing drain's own run state, read through the engine-injected run
 /// id. Absent or unreadable state reads as no operator control at all.
-pub(super) fn live_drain_state(runtime: &OrbitRuntime, input: &Value) -> Option<PipelineState> {
+pub(super) fn live_drain_state(runtime: &Stored, input: &Value) -> Option<PipelineState> {
     let run_id = drain_run_id(input)?;
     crate::app::run::read_run_state(runtime, run_id)
         .ok()
@@ -178,9 +175,10 @@ pub(super) fn drain_ceiling(
 /// oldest first. The job's active-run limit permits one running drain and
 /// pending successors.
 pub(super) fn workspace_drains(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
 ) -> Result<(Option<ActiveDrain>, Vec<Value>), OrbitError> {
     let mut runs = runtime
+        .stored()
         .stores()
         .jobs()
         .list_pending_or_running_job_runs(DRAIN_JOB_NAME)?;
@@ -188,6 +186,7 @@ pub(super) fn workspace_drains(
     let scheduler_rows = runs.clone();
     runs.extend(
         runtime
+            .stored()
             .stores()
             .jobs()
             .list_job_runs_filtered(&JobRunQuery {
@@ -220,6 +219,7 @@ pub(super) fn workspace_drains(
             .and_then(json_u32)
             .unwrap_or(DEFAULT_MAX_ACTIVE_LEAF_RUNS as u32);
         let state = runtime
+            .stored()
             .stores()
             .jobs()
             .read_run_state(&run.run_id)
@@ -290,7 +290,7 @@ fn queued_wait(
 /// was submitted with, the `execution.env.pass` names its submission did not
 /// hold (names only), and the Claude crews in its window that will start
 /// without a worker credential.
-fn queued_drain(runtime: &OrbitRuntime, run: &JobRun, scheduler_rows: &[JobRun]) -> Value {
+fn queued_drain(runtime: &Host, run: &JobRun, scheduler_rows: &[JobRun]) -> Value {
     let max_active_runs = crate::app::run::resolve_run_definition(runtime, run)
         .ok()
         .map(|(_, spec)| spec.max_active_runs);
@@ -307,6 +307,7 @@ fn queued_drain(runtime: &OrbitRuntime, run: &JobRun, scheduler_rows: &[JobRun])
         .and_then(|input| crew_allowlist_names_from_input(input).ok())
         .unwrap_or_default();
     let env_pass_unset = runtime
+        .stored()
         .stores()
         .jobs()
         .read_run_state(&run.run_id)
@@ -329,7 +330,7 @@ fn queued_drain(runtime: &OrbitRuntime, run: &JobRun, scheduler_rows: &[JobRun])
         "for_seconds": field("for_seconds").and_then(json_u32).unwrap_or(0),
         "submitted_at": run.created_at.to_rfc3339_opts(SecondsFormat::Secs, true),
         "uncredentialed_crews": crate::app::run::claude_crews_without_recorded_credential(
-            runtime, &allowed_crews, &env_pass_unset,
+            runtime.base(), &allowed_crews, &env_pass_unset,
         ),
         "env_pass_unset": env_pass_unset,
     })
@@ -338,7 +339,7 @@ fn queued_drain(runtime: &OrbitRuntime, run: &JobRun, scheduler_rows: &[JobRun])
 /// The running `workspace_pull_pipeline` run, if any. `orbit run auto --stop`
 /// stops its admissions along with the auto coordinator's, so readiness must
 /// show it or a replica's operator cannot tell a live drain from an idle one.
-pub(crate) fn live_pull_drain(runtime: &OrbitRuntime) -> Result<Option<LivePullDrain>, OrbitError> {
+pub(crate) fn live_pull_drain(runtime: &Stored) -> Result<Option<LivePullDrain>, OrbitError> {
     let runs = runtime
         .stores()
         .jobs()
@@ -376,7 +377,7 @@ pub(crate) fn live_pull_drain(runtime: &OrbitRuntime) -> Result<Option<LivePullD
         }))
 }
 
-fn read_drain_worker_limit(runtime: &OrbitRuntime, run_id: &str) -> Option<DrainWorkerLimit> {
+fn read_drain_worker_limit(runtime: &Stored, run_id: &str) -> Option<DrainWorkerLimit> {
     runtime
         .stores()
         .jobs()
@@ -397,10 +398,7 @@ fn json_u32(value: &Value) -> Option<u32> {
     }
 }
 
-pub(super) fn live_leaf_runs(
-    runtime: &OrbitRuntime,
-    action: &str,
-) -> Result<Vec<LiveLeafRun>, PassError> {
+pub(super) fn live_leaf_runs(runtime: &Run, action: &str) -> Result<Vec<LiveLeafRun>, PassError> {
     // Reconcile first, unscoped: occupancy now counts every live leaf
     // definition (`task_pr_pipeline`, `task_local_pipeline`, and the claimed
     // pair), not just wrappers. One orphaned `running` row — a worker killed
@@ -409,7 +407,7 @@ pub(super) fn live_leaf_runs(
     // the kind of thing nobody notices [ORB-12649].
     crate::app::run::reconcile_stale_job_runs(runtime, None)
         .map_err(|error| PassError::store(action, "reconcile stale job runs", error))?;
-    read_live_leaf_runs(runtime)
+    read_live_leaf_runs(runtime.stored())
         .map_err(|error| PassError::store(action, format!("list live {LEAF_JOB_NAME} runs"), error))
 }
 
@@ -420,13 +418,11 @@ pub(super) fn live_leaf_runs(
 /// that has been requested but has no run yet still holds a slot. Counting
 /// those here — from the same store transaction the pull allocator checks — is
 /// what stops the two paths from each admitting a full ceiling.
-pub(super) fn shared_leaf_occupancy(
-    runtime: &OrbitRuntime,
-) -> Result<DrainLeafOccupancy, OrbitError> {
+pub(super) fn shared_leaf_occupancy(runtime: &Stored) -> Result<DrainLeafOccupancy, OrbitError> {
     runtime.stores().jobs().drain_leaf_occupancy()
 }
 
-pub(crate) fn read_live_leaf_runs(runtime: &OrbitRuntime) -> Result<Vec<LiveLeafRun>, OrbitError> {
+pub(crate) fn read_live_leaf_runs(runtime: &Stored) -> Result<Vec<LiveLeafRun>, OrbitError> {
     let runs = runtime
         .stores()
         .jobs()

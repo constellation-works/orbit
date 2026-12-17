@@ -4,6 +4,7 @@ use orbit_common::OrbitError;
 use std::ops::Range;
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git;
 
 struct FileHunk {
@@ -17,7 +18,7 @@ struct FileHunk {
 /// Verify each later version so an edit followed by a restore cannot hide
 /// behind a disjoint net diff.
 pub(super) fn covering_hunks_survive(
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     workspace: &Path,
     covering: &str,
     head: &str,
@@ -133,7 +134,7 @@ pub(super) fn covering_hunks_survive(
 }
 
 fn read_proof_blob(
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     workspace: &Path,
     revision: &str,
     path: &str,
@@ -183,7 +184,7 @@ fn unique_image(text: &str, image: &str) -> bool {
 /// Read the coordinates of one regular file's text patch. A nonempty diff
 /// needs a same-mode index record and at least one parsable hunk.
 fn file_hunks(
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     workspace: &Path,
     before: &str,
     after: &str,

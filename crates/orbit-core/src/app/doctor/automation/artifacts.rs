@@ -4,6 +4,8 @@
 use std::collections::BTreeSet;
 
 use crate::app::doctor::*;
+use crate::runtime::Base;
+use crate::runtime::Host;
 
 /// Task relation/dependency targets that no longer resolve to a registered
 /// task bundle — the "grandfathered" relations that make a generated task
@@ -11,9 +13,7 @@ use crate::app::doctor::*;
 /// from a bundle scan (ORB-10305). Audited from the canonical bundles and
 /// scoped to the current workspace: an edge the generated index lost is the
 /// one blocking its repair, so it is reported (and marked) rather than hidden.
-pub(in crate::app::doctor) fn doctor_check_task_relations(
-    runtime: &OrbitRuntime,
-) -> WorkspaceDoctorResult {
+pub(in crate::app::doctor) fn doctor_check_task_relations(runtime: &Base) -> WorkspaceDoctorResult {
     let workspace_id = match runtime.workspace_id() {
         Ok(id) => id,
         Err(error) => {
@@ -24,17 +24,18 @@ pub(in crate::app::doctor) fn doctor_check_task_relations(
             );
         }
     };
-    let audit = match runtime.audit_dangling_relations(Some(&workspace_id)) {
-        Ok(audit) => audit,
-        Err(error) => {
-            return actionable_check(
-                "task-relations",
-                WorkspaceDoctorStatus::Warning,
-                format!("cannot audit task relations: {error}"),
-                "Resolve the reported audit error, then rerun `orbit doctor`.".to_string(),
-            );
-        }
-    };
+    let audit =
+        match crate::migrate::task_bundle::audit_dangling_relations(runtime, Some(&workspace_id)) {
+            Ok(audit) => audit,
+            Err(error) => {
+                return actionable_check(
+                    "task-relations",
+                    WorkspaceDoctorStatus::Warning,
+                    format!("cannot audit task relations: {error}"),
+                    "Resolve the reported audit error, then rerun `orbit doctor`.".to_string(),
+                );
+            }
+        };
     // A bundle a live writer holds is not audited, so an empty `dangling` is
     // not proof the workspace is clean; say so rather than report `ok`.
     let incomplete = if audit.is_complete() {
@@ -106,7 +107,7 @@ pub(in crate::app::doctor) fn doctor_check_task_relations(
 /// or a primary shipped default that is simply gone — escalates to `Error`.
 /// Everything else warns.
 pub(in crate::app::doctor) fn doctor_check_definition_artifacts(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
 ) -> Vec<WorkspaceDoctorResult> {
     let report = match inspect_definition_artifacts(runtime) {
         Ok(report) => report,

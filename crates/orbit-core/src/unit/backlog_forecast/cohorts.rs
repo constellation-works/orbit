@@ -9,7 +9,7 @@ use super::outcomes::{AwayWait, Episode, EpisodeOutcome, RETURN_HORIZON_HOURS};
 use super::review_modes::ReviewHistory;
 use super::usage::ForecastRun;
 use super::{outcomes, usage};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// How far before the oldest task or forecast the invocation read starts.
 const SPEND_READ_SLACK: Duration = Duration::days(1);
@@ -25,7 +25,7 @@ pub(super) struct ForecastCohorts {
 }
 
 pub(super) fn prepare_forecast_cohorts(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     loaded: &LoadedForecastHistory,
     now: DateTime<Utc>,
 ) -> Result<ForecastCohorts, OrbitError> {
@@ -56,7 +56,7 @@ pub(super) fn prepare_forecast_cohorts(
         .map(|oldest| oldest - SPEND_READ_SLACK);
     let mut runs: HashMap<String, Vec<ForecastRun>> = HashMap::new();
     let spends = if spend_since.is_some() {
-        runtime.invocation_spend(spend_since)?
+        runtime.stored().invocation_spend(spend_since)?
     } else {
         Vec::new()
     };

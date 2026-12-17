@@ -12,8 +12,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 use super::input::{canonicalize_existing_dir, input_string_field};
-use super::vcs::git::gh_environment;
-use crate::context::HostEnvironment;
+use crate::context::{HostEnvironment, VcsEnvironment};
 
 /// A GitHub client was absent or unauthenticated on this host, so no
 /// evidence was gathered. Never a clean bill of health.
@@ -62,14 +61,14 @@ pub(super) fn query_root<H: HostEnvironment + ?Sized>(
 /// are background spenders of the host's GitHub quota: a read the guard
 /// refuses returns its typed throttle and runs nothing.
 pub(super) fn run_gh_process(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     mut request: ExecRequest,
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
     request.current_dir = Some(repo_root.to_string_lossy().into_owned());
-    request.environment_mode = EnvironmentMode::ClearAndSet(gh_environment(process_env));
+    request.environment_mode = EnvironmentMode::ClearAndSet(Vec::new());
     github_quota::run_gh_request(
-        process_env,
+        process_env.command_inputs(),
         github_quota::GithubCaller::Background,
         &request,
     )
@@ -81,17 +80,17 @@ pub(super) fn run_gh_process(
 /// only the timeout budget left after admission; an exhausted budget is the
 /// typed timeout and the read never starts.
 pub(super) fn clear_gh_environment(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     request: &ExecRequest,
     caller: github_quota::GithubCaller,
 ) -> Result<ExecRequest, OrbitError> {
     let mut request = request.clone();
-    request.environment_mode = EnvironmentMode::ClearAndSet(gh_environment(process_env));
-    github_quota::admit_gh_request_within_budget(process_env, caller, &request)
+    request.environment_mode = EnvironmentMode::ClearAndSet(Vec::new());
+    github_quota::admit_gh_request_within_budget(process_env.command_inputs(), caller, &request)
 }
 
 pub(super) fn run_gh(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     request: ExecRequest,
     label: &str,
@@ -104,7 +103,7 @@ pub(super) fn run_gh(
 
 /// Probe host authentication, preserving each sweep's unavailable-detail prefix.
 pub(super) fn auth_status(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     unavailable_prefix: &str,
 ) -> AuthStatus {
@@ -134,10 +133,31 @@ pub(super) fn auth_status(
                 redact_all(result.stderr.trim())
             ),
         },
-        Err(error) => AuthStatus {
-            available: false,
-            authenticated: false,
-            detail: format!("{unavailable_prefix}{}", redact_all(&error.to_string())),
-        },
+        // Only a spawn failure says the CLI is absent. A refused App
+        // credential or a local quota hold leaves an installed CLI, and the
+        // reason stays in the detail; neither retries as a personal login.
+        Err(error) => {
+            let fault = github_cli::classify_probe_error(&error);
+            let message = redact_all(&error.to_string());
+            let detail = match fault {
+                github_cli::AuthProbeFault::CliAbsent => format!("{unavailable_prefix}{message}"),
+                github_cli::AuthProbeFault::CredentialRefused => {
+                    format!(
+                        "GitHub CLI is present but its GitHub App credential was refused: {message}"
+                    )
+                }
+                github_cli::AuthProbeFault::QuotaHold => format!(
+                    "GitHub CLI is present but the local quota guard held the credential check: {message}"
+                ),
+                _ => format!(
+                    "GitHub CLI is present but could not be checked on this host: {message}"
+                ),
+            };
+            AuthStatus {
+                available: fault.available(),
+                authenticated: false,
+                detail,
+            }
+        }
     }
 }

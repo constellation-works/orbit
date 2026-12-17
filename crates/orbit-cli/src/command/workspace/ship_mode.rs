@@ -24,7 +24,14 @@ impl From<CliShipMode> for ShipMode {
 #[derive(Args)]
 #[command(
     about = "Show or rebind how this workspace delivers shipped tasks",
-    after_long_help = "With no MODE, prints the registered mode. With one, rebinds it in the workspace registry\nand reports the previous mode; managed defaults and config files are left untouched.\n\n  pr     open a pull request (needs a Git remote on a forge host)\n  local  merge into the local base branch without a pull request\n\nExamples:\n  orbit workspace ship-mode\n  orbit workspace ship-mode local\n  orbit --workspace <NAME> workspace ship-mode pr --json"
+    after_long_help = concat!(
+        "With no MODE, prints the registered mode. With one, rebinds it in the workspace ",
+        "registry and reports the previous mode; managed defaults and config files are left ",
+        "untouched.\n\n  pr     open a pull request (needs a Git remote on a forge host)\n  ",
+        "local  merge into the local base branch without a pull request\n\nExamples:\n  orbit ",
+        "workspace ship-mode\n  orbit workspace ship-mode local\n  orbit --workspace <NAME> ",
+        "workspace ship-mode pr --json",
+    )
 )]
 pub struct WorkspaceShipModeArgs {
     /// New ship mode. Omit to print the current one.

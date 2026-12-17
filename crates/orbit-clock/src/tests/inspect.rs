@@ -1,7 +1,7 @@
 //! Combinations of systemd recovery settings in installed units.
 
-use super::super::inspect::{ClockUnitVerdict, RunningBinary, inspect_clock_unit_at};
-use super::super::manager::ClockPlatform;
+use crate::inspect::{ClockUnitVerdict, RunningBinary, inspect_clock_unit_at};
+use crate::manager::ClockPlatform;
 
 #[test]
 fn inspection_rejects_missing_unbounded_and_parent_only_recovery_settings() {

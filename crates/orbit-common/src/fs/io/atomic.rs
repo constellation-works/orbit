@@ -31,6 +31,12 @@ thread_local! {
     static DURABILITY_SYNCS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TargetLeafPolicy {
+    AllowSymlink,
+    RejectSymlink,
+}
+
 /// A staged write that can be committed or dropped. Useful when a caller
 /// needs to perform additional validation between staging and commit.
 ///
@@ -50,7 +56,13 @@ impl StagedTextFile {
     }
 
     fn new_internal(target_path: &Path, content: &[u8], durable: bool) -> io::Result<Self> {
-        Self::new_internal_with_permissions(target_path, content, durable, true)
+        Self::new_internal_with_permissions(
+            target_path,
+            content,
+            durable,
+            true,
+            TargetLeafPolicy::AllowSymlink,
+        )
     }
 
     fn new_internal_with_permissions(
@@ -58,11 +70,13 @@ impl StagedTextFile {
         content: &[u8],
         durable: bool,
         preserve_existing_permissions: bool,
+        leaf_policy: TargetLeafPolicy,
     ) -> io::Result<Self> {
         Self::stage_with(
             target_path,
             durable,
             preserve_existing_permissions,
+            leaf_policy,
             |file| file.write_all(content),
         )
     }
@@ -71,6 +85,7 @@ impl StagedTextFile {
         target_path: &Path,
         durable: bool,
         preserve_existing_permissions: bool,
+        leaf_policy: TargetLeafPolicy,
         write: F,
     ) -> io::Result<Self>
     where
@@ -83,7 +98,7 @@ impl StagedTextFile {
             )
         })?;
         create_private_dir_all(parent)?;
-        let canonical_target = validated_atomic_target(target_path)?;
+        let canonical_target = validated_atomic_target_with_policy(target_path, leaf_policy)?;
         let canonical_parent = canonical_target.parent().ok_or_else(|| {
             io::Error::other("validated atomic target is missing its parent directory")
         })?;
@@ -212,11 +227,47 @@ pub fn atomic_write_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
     staged.commit()
 }
 
-/// Atomically write secret-bearing bytes to `path` with private file
-/// permissions, even when replacing an existing file with broader permissions.
-pub(crate) fn atomic_write_private_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
-    let mut staged = StagedTextFile::new_internal_with_permissions(path, content, true, false)?;
+/// Atomically write secret-bearing bytes to `path`. On Unix the file is `0o600`
+/// even when it replaces a broader-mode file. Other platforms run
+/// the same staging, sync, rename and parent-sync sequence but apply no private
+/// mode, so the owner-only guarantee is Unix-specific.
+pub fn atomic_write_private_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
+    let mut staged = StagedTextFile::new_internal_with_permissions(
+        path,
+        content,
+        true,
+        false,
+        TargetLeafPolicy::AllowSymlink,
+    )?;
     staged.commit()
+}
+
+/// Atomically write secret-bearing text to `path`; see [`atomic_write_private_bytes`].
+pub fn atomic_write_private_text(path: &Path, content: &str) -> io::Result<()> {
+    atomic_write_private_bytes(path, content.as_bytes())
+}
+
+/// Atomically write secret-bearing bytes to `path`, refusing a destination
+/// leaf that is already a symlink at staging time.
+///
+/// Behaves like [`atomic_write_private_bytes`] for absent targets and regular
+/// files, and fails before creating a staging sibling when the resolved
+/// destination leaf is a symlink (leaving the link and its referent intact).
+pub fn atomic_write_private_bytes_no_follow(path: &Path, content: &[u8]) -> io::Result<()> {
+    let mut staged = StagedTextFile::new_internal_with_permissions(
+        path,
+        content,
+        true,
+        false,
+        TargetLeafPolicy::RejectSymlink,
+    )?;
+    staged.commit()
+}
+
+/// Atomically write secret-bearing text to `path`, refusing a symlinked
+/// destination leaf at staging time; see [`atomic_write_private_bytes_no_follow`].
+pub fn atomic_write_private_text_no_follow(path: &Path, content: &str) -> io::Result<()> {
+    atomic_write_private_bytes_no_follow(path, content.as_bytes())
 }
 
 /// Atomically save private text beneath a root using a relative directory.
@@ -243,11 +294,7 @@ pub fn write_private_bytes_beneath(
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
 
-    let mut components = Path::new(name).components();
-    if !matches!(
-        (components.next(), components.next()),
-        (Some(std::path::Component::Normal(_)), None)
-    ) {
+    if !crate::fs::path::is_single_path_component(name) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "scratch artifact must be a single file name",
@@ -358,7 +405,7 @@ pub fn write_private_bytes_beneath(
     ))
 }
 
-/// Publish `content` at `path` with private permissions, failing with
+/// Publish `content` at `path`, failing with
 /// [`io::ErrorKind::AlreadyExists`] when it is already there.
 ///
 /// The no-overwrite is the point: a caller that must not replace an existing
@@ -369,6 +416,7 @@ pub fn write_private_bytes_beneath(
 /// `AlreadyExists` reads the complete file, and an interrupted call leaves at
 /// most a stray staging sibling. On Unix the file is `0o600` whatever the
 /// ambient umask is, and parent directories this call creates are `0o700`.
+/// Other platforms apply no private mode.
 pub fn write_new_private_text(path: &Path, content: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         create_private_dir_all(parent)?;
@@ -403,6 +451,13 @@ pub fn atomic_write_text_volatile(path: &Path, content: &str) -> io::Result<()> 
 /// path such as `parent/..` from being interpreted as the parent directory
 /// itself.
 fn validated_atomic_target(path: &Path) -> io::Result<PathBuf> {
+    validated_atomic_target_with_policy(path, TargetLeafPolicy::AllowSymlink)
+}
+
+fn validated_atomic_target_with_policy(
+    path: &Path,
+    leaf_policy: TargetLeafPolicy,
+) -> io::Result<PathBuf> {
     let Some(file_name) = path.file_name() else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -433,6 +488,19 @@ fn validated_atomic_target(path: &Path) -> io::Result<PathBuf> {
             io::ErrorKind::InvalidInput,
             format!("atomic write target escapes its parent: {}", path.display()),
         ));
+    }
+    if leaf_policy == TargetLeafPolicy::RejectSymlink {
+        match fs::symlink_metadata(&canonical_target) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(super::private::private_file_path_refusal_error(
+                    path,
+                    super::private::PrivateFilePathRefusal::Symlink,
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
     }
 
     Ok(canonical_target)
@@ -548,7 +616,7 @@ pub fn sync_file_data(file: &File) -> io::Result<()> {
 /// (`"NORMAL"` or `"FULL"`): `"OFF"` in a relaxed test run, else `durable`.
 ///
 /// Every `synchronous` pragma takes its level from here;
-/// `scripts/check-durability-syncs.py` rejects one that does not.
+/// `scripts/architecture/check-durability-syncs.py` rejects one that does not.
 pub fn sqlite_synchronous(durable: &'static str) -> &'static str {
     if durability_syncs_relaxed() {
         "OFF"

@@ -3,7 +3,7 @@
 use orbit_types::workflow::activity_job::{Provider, requires_native_inspection};
 use serde_json::Value;
 
-use super::super::super::dispatcher::DispatchError;
+use crate::activity_job::dispatcher::DispatchError;
 
 /// The one instruction every provider gets for a native inspection run:
 /// each agent CLI ships its own file-read and shell tools, separate from

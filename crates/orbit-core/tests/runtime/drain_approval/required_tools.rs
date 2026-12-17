@@ -16,7 +16,7 @@ use super::*;
 
 #[test]
 fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "drain_approval::required_tools::approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement",
     ) {
         return;
@@ -37,7 +37,7 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
         panic!("task_pilot must run an agent");
     };
     let pilot_disallow_list = pilot_spec.tool_disallow_list.clone();
-    let registered_tools = workspace.runtime.allowlist_known_tool_names();
+    let registered_tools = workspace.runtime.host().allowlist_known_tool_names();
     let mut permitted_tools: Vec<String> = match &pilot_disallow_list {
         Some(disallow_list) => tools_allowed_by_disallow_list(
             disallow_list,
@@ -115,10 +115,11 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
-    let mut catalog = workspace.runtime.v2_activity_catalog().unwrap();
+    let mut catalog = workspace.runtime.host().v2_activity_catalog().unwrap();
     let guard = load_activity_asset(
         &std::fs::read_to_string(assets.join("activities/pipeline_success_guard.yaml")).unwrap(),
     )
@@ -132,8 +133,8 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
     resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
     let audit = V2AuditWriter::with_disk_sinks(
         &workspace._root.path().join("audit"),
-        workspace.runtime.stores().host_store().clone(),
-        workspace.runtime.workspace_id().unwrap(),
+        workspace.runtime.stored().stores().host_store().clone(),
+        workspace.runtime.base().workspace_id().unwrap(),
         &pilot,
         "codex",
         Some(&workspace.repo),
@@ -157,7 +158,7 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
     assert_eq!(outcome.pipeline["apply"]["status"], "succeeded");
     assert_eq!(workspace.status(&task), TaskStatus::Backlog);
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id)
+        task::get_task(workspace.runtime.stored(), &task.id)
             .unwrap()
             .required_tools,
         expected_required_tools,
@@ -171,13 +172,13 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
             V2AuditEventKind::ToolAllowlistHarnessDelegated {
                 task_ids,
                 requested_tools,
-                effective_tools,
+                tools,
                 omitted_requirement_notes,
                 tool_disallow_list,
                 ..
             } if task_ids == std::slice::from_ref(&task.id) => Some((
                 requested_tools,
-                effective_tools,
+                tools,
                 omitted_requirement_notes,
                 tool_disallow_list,
             )),
@@ -244,8 +245,8 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
         "the omitted pilot requirement is recorded: {notes:?}"
     );
     let jobs = orbit_core::runtime::JobRuns::shared(
-        workspace.runtime.sqlite_store().unwrap(),
-        workspace.runtime.workspace_id().unwrap(),
+        workspace.runtime.stored().sqlite_store().unwrap(),
+        workspace.runtime.base().workspace_id().unwrap(),
     );
     jobs.finalize_job_run(&pilot, JobRunState::Success, Utc::now(), None)
         .unwrap();

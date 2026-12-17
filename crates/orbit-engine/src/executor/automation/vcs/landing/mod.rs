@@ -51,6 +51,7 @@
 mod intent;
 mod local;
 mod observe;
+mod poll_cadence;
 mod pull_request;
 mod record;
 mod review_watch;

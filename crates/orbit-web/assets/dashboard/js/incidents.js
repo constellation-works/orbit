@@ -41,6 +41,9 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 const INCIDENT_PAGE = 50;
 const INCIDENT_PAGE_MAX = 200;
+// Signatures listed before the rest sit behind a control, so the pane stays
+// about two screens tall however many failures the window holds.
+const SIGNATURE_LIST_MAX = 12;
 const RELATED_MAX = 5;
 // How each cause basis reads after "Grouped by", so a wrong merge can be
 // traced to the evidence that made it.
@@ -56,6 +59,7 @@ let windowOverride = null;
 let searchQuery = "";
 let groupMode = "cause";
 let selectedKey = null;
+let signaturesExpanded = false;
 let runsOpen = false;
 let evidenceOpen = false;
 let lastPayload = null;
@@ -541,6 +545,7 @@ export function renderIncidentWindowHeader(visible) {
 
 function selectWindow(value) {
   if (value === getIncidentWindow()) return;
+  signaturesExpanded = false;
   if (DASHBOARD_WINDOWS.includes(value)) {
     windowOverride = null;
     if (value !== getWindow()) {
@@ -612,6 +617,7 @@ function selectClass(key) {
   if (incidentClass === key) return;
   incidentClass = key;
   selectedKey = null;
+  signaturesExpanded = false;
   rerender();
   if (hasCtx(lastCtx, "refreshDiagnostics")) lastCtx.refreshDiagnostics();
 }
@@ -720,6 +726,20 @@ function causeHeadNode(cause, axis, now) {
   return node;
 }
 
+// The signatures the list shows, in the order it draws them: by cause the
+// causes' members in turn, else newest last-seen first. Past the cap the rest
+// wait behind the footer control; the selected one is always listed.
+function listedGroups(groups, visible) {
+  if (signaturesExpanded || visible.length <= SIGNATURE_LIST_MAX) return visible;
+  const shown = new Set(visible.map(group => group.key));
+  const ordered = groupMode === "cause"
+    ? groupCauses(groups).flatMap(cause => cause.groups.filter(group => shown.has(group.key)))
+    : visible;
+  const listed = new Set(ordered.slice(0, SIGNATURE_LIST_MAX).map(group => group.key));
+  if (selectedKey) listed.add(selectedKey);
+  return visible.filter(group => listed.has(group.key));
+}
+
 function listRows(groups, visible, axis, now, cap) {
   if (groupMode !== "cause") return visible.map(group => rowNode(group, axis, now, cap, { flat: true }));
   const shown = new Set(visible.map(group => group.key));
@@ -814,10 +834,36 @@ function emptyNode(text, { clear = false, status = false } = {}) {
   return node;
 }
 
-function footerNodes(payload, cap, ctx) {
-  if (!cap.capped) return [];
+// The control that reveals the signatures past the cap, or folds them again.
+function signatureToggleNode(total, listed) {
+  const hidden = total - listed;
+  if (total <= SIGNATURE_LIST_MAX || (hidden <= 0 && !signaturesExpanded)) return null;
+  const text = signaturesExpanded
+    ? `Show first ${SIGNATURE_LIST_MAX} signatures`
+    : `Show ${hidden} more ${hidden === 1 ? "signature" : "signatures"}`;
+  const button = el("button", {
+    class: "incident-link-button incident-show-more",
+    type: "button",
+    text,
+    "aria-expanded": signaturesExpanded ? "true" : "false",
+  });
+  button.addEventListener("click", () => {
+    signaturesExpanded = !signaturesExpanded;
+    rerender();
+    // The footer row is rebuilt on each render, so hand focus to the new button.
+    if (layout) {
+      const next = layout.footer.querySelector(".incident-show-more");
+      if (next && typeof next.focus === "function") next.focus({ preventScroll: true });
+    }
+  });
+  return button;
+}
+
+function footerNodes(payload, cap, ctx, toggle) {
+  const nodes = toggle ? [toggle] : [];
+  if (!cap.capped) return nodes;
   const label = INCIDENT_CLASS_TITLES[incidentClass].toLowerCase();
-  const nodes = [el("span", { text: `Rows roll up the newest ${number(cap.shown)} of ${number(cap.matching)} ${label}. Sorted by last seen.` })];
+  nodes.push(el("span", { text: `Rows roll up the newest ${number(cap.shown)} of ${number(cap.matching)} ${label}. Sorted by last seen.` }));
   const current = asCount(payload.limit) || INCIDENT_PAGE;
   const next = Math.min(current + INCIDENT_PAGE, INCIDENT_PAGE_MAX);
   if (next > current && hasCtx(ctx, "loadMoreIncidents")) {
@@ -891,7 +937,7 @@ function auditButton(group, text, className) {
   return button;
 }
 
-function runLink(runId, workspaceId, ctx) {
+function runLink(runId, workspaceId) {
   const link = el("a", { class: "mono", text: runId, title: `Open ${runId}` });
   bindRunLink(link, runId, { workspace: workspaceId || getWorkspace() });
   return link;
@@ -913,7 +959,7 @@ function joined(nodes) {
 }
 
 // Each run of the signature keeps its own incident: id, run, tasks, count.
-function runsNode(group, ctx) {
+function runsNode(group) {
   const details = el("details", { class: "incident-disclosure incident-runs" });
   details.open = runsOpen;
   details.addEventListener("toggle", () => { if (details.isConnected !== false) runsOpen = details.open; });
@@ -924,7 +970,7 @@ function runsNode(group, ctx) {
     const runIds = incidentRunIds(incident);
     const tasks = Array.isArray(incident.task_ids) ? incident.task_ids.filter(Boolean) : [];
     const item = el("li", { class: "incident-run" }, [
-      el("span", { class: "incident-run-links" }, runIds.length ? joined(runIds.map(id => runLink(id, workspaceId, ctx))) : ["no run recorded"]),
+      el("span", { class: "incident-run-links" }, runIds.length ? joined(runIds.map(id => runLink(id, workspaceId))) : ["no run recorded"]),
       el("span", { class: "incident-run-meta", text: `${eventCountLabel(incident.event_count)} · ${formatAge(incident.last_ts)} ago`, title: formatDateTime(incident.last_ts) }),
       tasks.length ? el("span", { class: "incident-run-tasks" }, joined(tasks.map(id => taskLink(id, workspaceId)))) : null,
     ]);
@@ -936,7 +982,7 @@ function runsNode(group, ctx) {
   return details;
 }
 
-function evidenceTable(events, ctx) {
+function evidenceTable(events) {
   const table = el("table", { class: "incident-evidence" });
   const headRow = el("tr");
   for (const label of ["event", "execution", "time", "status", "actor", "surface", "tool", "run", "task", "message"]) {
@@ -956,7 +1002,7 @@ function evidenceTable(events, ctx) {
     tr.appendChild(el("td", { text: event.actor || "-" }));
     tr.appendChild(el("td", { class: "mono", text: event.surface || "-" }));
     tr.appendChild(el("td", { class: "mono", text: event.tool || "-" }));
-    tr.appendChild(el("td", { class: "mono" }, [event.run_id ? runLink(event.run_id, workspaceId, ctx) : "-"]));
+    tr.appendChild(el("td", { class: "mono" }, [event.run_id ? runLink(event.run_id, workspaceId) : "-"]));
     tr.appendChild(el("td", { class: "mono" }, [event.task_id ? taskLink(event.task_id, workspaceId) : "-"]));
     const message = el("td", { class: "stderr", text: truncate(event.message || "", 160) });
     message.title = event.message || "";
@@ -971,7 +1017,7 @@ function evidenceTable(events, ctx) {
 // five-row-per-incident audit evidence preview. When events_omitted is
 // positive, the panel shows that count and offers an Open all events action;
 // otherwise it still offers the scoped Events drilldown to the raw records.
-function evidenceNode(group, ctx) {
+function evidenceNode(group) {
   const details = el("details", { class: "incident-disclosure incident-evidence-details" });
   details.open = evidenceOpen;
   details.addEventListener("toggle", () => { if (details.isConnected !== false) evidenceOpen = details.open; });
@@ -1014,7 +1060,7 @@ function evidenceNode(group, ctx) {
     details.appendChild(chain);
   }
   if (events.length > 0) {
-    details.appendChild(el("div", { class: "incident-evidence-wrap" }, [evidenceTable(events, ctx)]));
+    details.appendChild(el("div", { class: "incident-evidence-wrap" }, [evidenceTable(events)]));
   }
   return details;
 }
@@ -1105,7 +1151,7 @@ function clippedMessageNote(message, load, group) {
   return el("p", { class: "incident-message-note" }, ["The feed shows the start of this long message. ", button, "."]);
 }
 
-function detailNode(group, groups, axis, now, ctx) {
+function detailNode(group, groups, axis, now) {
   const live = isLive(group, now);
   const track = trackNode(group, axis, now, "incident-wide-track");
   const message = group.message;
@@ -1145,8 +1191,8 @@ function detailNode(group, groups, axis, now, ctx) {
     el("section", { class: "incident-message", "aria-label": "Message" }, messageChildren),
     sameCauseNode(group, groups),
     relatedNode(group, groups),
-    group.incidents.some(incident => incidentRunIds(incident).length) ? runsNode(group, ctx) : null,
-    evidenceNode(group, ctx),
+    group.incidents.some(incident => incidentRunIds(incident).length) ? runsNode(group) : null,
+    evidenceNode(group),
   ]);
   node.dataset.key = `detail-${group.key}`;
   node.dataset.hash = JSON.stringify([runsOpen, evidenceOpen, live, node.textContent]);
@@ -1208,13 +1254,17 @@ export function renderIncidents(payload, ctx = {}, { interactive = false } = {})
   syncNodes(view.axisHead, [axisHead]);
 
   let rows;
+  let listed = visible;
   if (pending) rows = [emptyNode(`Loading ${label.toLowerCase()} ${windowPhrase(window)}…`, { status: true })];
   else if (groups.length === 0) rows = [emptyNode(`No ${label.toLowerCase()} ${windowPhrase(window)}.`)];
   else if (visible.length === 0) rows = [emptyNode("No incident matches these filters.", { clear: true })];
-  else rows = listRows(groups, visible, axis, now, cap);
+  else {
+    listed = listedGroups(groups, visible);
+    rows = listRows(groups, listed, axis, now, cap);
+  }
   syncNodes(view.rows, rows);
   replaceMarks(view.rows, groups, axis, now);
-  const footer = el("div", { class: "incident-footer-row" }, pending ? [] : footerNodes(payload, cap, ctx));
+  const footer = el("div", { class: "incident-footer-row" }, pending ? [] : footerNodes(payload, cap, ctx, signatureToggleNode(visible.length, listed.length)));
   footer.dataset.key = "incident-footer";
   footer.dataset.hash = JSON.stringify([footer.textContent, pending]);
   syncNodes(view.footer, [footer]);
@@ -1222,7 +1272,7 @@ export function renderIncidents(payload, ctx = {}, { interactive = false } = {})
   const selected = visible.find(group => group.key === selectedKey);
   let detail;
   if (selected) {
-    detail = detailNode(selected, groups, axis, now, ctx);
+    detail = detailNode(selected, groups, axis, now);
   } else {
     detail = el("p", { class: "incident-detail-empty", text: "Select a signature to see its full message, runs and audit events." });
     detail.dataset.key = "detail-empty";

@@ -3,6 +3,7 @@ type: design
 summary: "Spec: the local-shell executor and the local_shell deterministic action"
 tags: ["executors", "activity-job"]
 last_validated: 2026-11-28
+created_date: 2026-09-05
 ---
 
 # Spec: `local-shell`

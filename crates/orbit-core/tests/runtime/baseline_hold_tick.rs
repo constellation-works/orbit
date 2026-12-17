@@ -11,7 +11,7 @@ use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions, SweepOutcome};
 use orbit_core::app::task;
 use orbit_core::app::task::BASELINE_HOLD_REFRESH_JOB;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::workflow::JobRunState;
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
@@ -38,12 +38,12 @@ const RELEASE: &str = "base-check-release";
 
 const RUNS: &str = "base-check-runs.log";
 
-struct SingleWorkspace(OrbitRuntime);
+struct SingleWorkspace(Run);
 
 impl RoutineWorkspaceProvider for SingleWorkspace {
     fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
         let workspace = Workspace {
-            id: self.0.workspace_id()?,
+            id: self.0.base().workspace_id()?,
             name: "hold-workspace".into(),
             retired_names: Vec::new(),
             owner_machine_id: None,
@@ -127,7 +127,7 @@ impl WorkerGuard {
                 workers: std::sync::Mutex::new(Vec::new()),
                 accept_lock: std::sync::Mutex::new(()),
                 root: fixture._root.path().to_path_buf(),
-                repo_root: fixture.runtime.paths().repo_root.clone(),
+                repo_root: fixture.runtime.base().paths().repo_root.clone(),
             }
         }
         #[cfg(not(unix))]
@@ -250,31 +250,6 @@ impl WorkerGuard {
 }
 
 #[cfg(unix)]
-impl Drop for WorkerGuard {
-    fn drop(&mut self) {
-        // Drain any worker that connected but was never owned, then release
-        // every owned worker before the fixture root is deleted.
-        let drain_deadline = Instant::now() + Duration::from_millis(500);
-        while Instant::now() < drain_deadline {
-            if !self.accept_one_best_effort() {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-        let runs: Vec<String> = self
-            .workers
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .filter(|worker| !worker.released)
-            .map(|worker| worker.run.clone())
-            .collect();
-        for run in runs {
-            let _ = self.release_owned(&run);
-        }
-    }
-}
-
-#[cfg(unix)]
 impl WorkerGuard {
     fn accept_one_best_effort(&self) -> bool {
         use std::io::{BufRead, BufReader};
@@ -311,12 +286,37 @@ impl WorkerGuard {
     }
 }
 
+#[cfg(unix)]
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        // Drain any worker that connected but was never owned, then release
+        // every owned worker before the fixture root is deleted.
+        let drain_deadline = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < drain_deadline {
+            if !self.accept_one_best_effort() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let runs: Vec<String> = self
+            .workers
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|worker| !worker.released)
+            .map(|worker| worker.run.clone())
+            .collect();
+        for run in runs {
+            let _ = self.release_owned(&run);
+        }
+    }
+}
+
 /// The shipped refresh job and activity, resolvable from the fixture's
 /// global catalog. Each dispatched run's substitute worker stays alive until
 /// the test has executed the run in process.
 fn install_refresh_job(fixture: &Fixture) -> WorkerGuard {
     let guard = WorkerGuard::install(fixture);
-    let resources = fixture.runtime.paths().global_dir.join("resources");
+    let resources = fixture.runtime.base().paths().global_dir.join("resources");
     std::fs::create_dir_all(resources.join("activities")).unwrap();
     std::fs::create_dir_all(resources.join("jobs")).unwrap();
     std::fs::write(
@@ -334,13 +334,13 @@ fn install_refresh_job(fixture: &Fixture) -> WorkerGuard {
 
 /// An every-minute routine and a one-minute auto-task, the clock's own work.
 fn install_clock_work(fixture: &Fixture) {
-    let resources = fixture.runtime.paths().global_dir.join("resources");
+    let resources = fixture.runtime.base().paths().global_dir.join("resources");
     std::fs::write(
         resources.join("jobs/fixture_pipeline.yaml"),
         "schemaVersion: 2\nkind: Job\nmetadata:\n  name: fixture_pipeline\nspec:\n  state: enabled\n  steps: []\n",
     )
     .unwrap();
-    let routines = fixture.runtime.shared_root().join("routines");
+    let routines = fixture.runtime.base().shared_root().join("routines");
     std::fs::create_dir_all(&routines).unwrap();
     std::fs::write(
         routines.join(format!("{ROUTINE}.yaml")),
@@ -351,7 +351,7 @@ fn install_clock_work(fixture: &Fixture) {
         ),
     )
     .unwrap();
-    let auto_tasks = fixture.runtime.paths().local_dir.join("auto_tasks");
+    let auto_tasks = fixture.runtime.base().paths().local_dir.join("auto_tasks");
     std::fs::create_dir_all(&auto_tasks).unwrap();
     std::fs::write(
         auto_tasks.join(format!("{AUTO_TASK}.yaml")),
@@ -366,7 +366,7 @@ fn install_clock_work(fixture: &Fixture) {
 
 fn tick(fixture: &Fixture, now: DateTime<Utc>) -> SweepOutcome {
     orbit_core::test_support::run_sweep_at(
-        &fixture.runtime.paths().global_dir,
+        &fixture.runtime.base().paths().global_dir,
         SweepOptions::default(),
         RoutineMachineIdentity {
             machine_id: "hold-machine".into(),
@@ -381,8 +381,8 @@ fn tick(fixture: &Fixture, now: DateTime<Utc>) -> SweepOutcome {
 /// Every refresh run, read from the store without reconciling any.
 fn refresh_runs(fixture: &Fixture) -> Vec<String> {
     orbit_core::runtime::JobRuns::shared(
-        fixture.runtime.sqlite_store().unwrap(),
-        fixture.runtime.workspace_id().unwrap(),
+        fixture.runtime.stored().sqlite_store().unwrap(),
+        fixture.runtime.base().workspace_id().unwrap(),
     )
     .list_job_runs_filtered(&JobRunQuery {
         job_id: Some(BASELINE_HOLD_REFRESH_JOB.to_string()),
@@ -397,7 +397,7 @@ fn refresh_runs(fixture: &Fixture) -> Vec<String> {
 
 /// Every verdict recorded on the task since its hold, oldest first.
 fn verdicts(fixture: &Fixture) -> Vec<Value> {
-    task::get_task_history(&fixture.runtime, &fixture.task_id)
+    task::get_task_history(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "baseline_red_hold_verdict")
@@ -541,7 +541,7 @@ fn a_checked_tip_is_judged_from_its_recorded_result_without_another_run() {
     let run_id = first.dispatched.clone().expect("a refresh run");
     assert_eq!(base_check_runs(&fixture), 0, "the tick ran the command");
     execute(&fixture, &workers, &run_id);
-    let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
+    let output = orbit_core::app::run::read_run_state(fixture.runtime.stored(), &run_id)
         .unwrap()
         .unwrap()
         .pipeline["refresh"]

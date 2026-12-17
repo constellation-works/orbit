@@ -81,8 +81,7 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
   `not_before` is held when its instant has no matching recorded override.
   Changing `not_before` to a new instant reinstates the hold. Restoring an
   instant that already has an override keeps it overridden without a second
-  ship, because task updates leave the earlier event in history. The CLI's
-  hidden `--ignore-schedule` flag remains a no-op for compatibility.
+  ship, because task updates leave the earlier event in history.
 - **Precision is "at or after", not "at".** The schedule hold lifts on the
   next admission pass after `not_before`.
   Other admission exclusions still apply, and dispatch requires the remaining

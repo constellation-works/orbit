@@ -7,7 +7,8 @@ use crate::{OrbitBuiltinAction, ToolContext};
 
 /// Authenticate the private path-free payload before ordinary spec parsing.
 pub(super) fn preempt(ctx: &ToolContext, input: &Value) -> Option<Result<Value, OrbitError>> {
-    if let Err(error) = super::super::reject_agent_field(input, "orbit.task.artifact.put") {
+    if let Err(error) = crate::builtin::orbit::reject_agent_field(input, "orbit.task.artifact.put")
+    {
         return Some(Err(error));
     }
     input.get("artifacts")?;
@@ -32,7 +33,7 @@ pub(super) fn preempt(ctx: &ToolContext, input: &Value) -> Option<Result<Value, 
             orbit_common::governance::task::normalize_task_id_alias(object)?;
         }
         reject_unknown_tool_fields(&normalized, &["id", "artifacts", "model"])?;
-        super::super::execute_host_action(
+        crate::builtin::orbit::execute_host_action(
             ctx,
             normalized,
             OrbitBuiltinAction::Task(TaskVerb::ArtifactPut),

@@ -108,6 +108,13 @@ pub fn validate(
     validate_deliveries(batch, &evidence.delivery_examinations, &facts.changed_paths)
         .map_err(invalid)?;
 
+    if batch.coverage == CoverageClass::ScopedSecurityReviewV1
+        || batch.security.is_some()
+        || evidence.security.is_some()
+    {
+        validate_security(batch, &evidence).map_err(invalid)?;
+    }
+
     Ok(AcceptedCoverage {
         batch_id: batch.id.clone(),
         action_id: evidence.action_id,
@@ -182,4 +189,160 @@ fn validate_deliveries(
         }
     }
     Ok(())
+}
+
+/// Validate the structured security coverage attestation for a scoped security
+/// review batch. Skipped, failed, incomplete, stale, unverified-boundary, or
+/// gap-carrying reviews are refused so security coverage never advances.
+fn validate_security(
+    batch: &CoverageBatch,
+    evidence: &CoverageEvidence,
+) -> Result<(), &'static str> {
+    let scope = batch
+        .security
+        .as_ref()
+        .ok_or("missing_batch_security_scope")?;
+    let report = evidence
+        .security
+        .as_ref()
+        .ok_or("missing_security_report")?;
+
+    if report.base != batch.from_exclusive || report.head != batch.through_inclusive {
+        return Err("security_revision_mismatch");
+    }
+
+    if report.affected_boundaries != scope.affected_boundaries {
+        return Err("security_boundaries_mismatch");
+    }
+
+    if !report.decision.advances_coverage() {
+        return Err("security_decision_not_certified");
+    }
+
+    if !report.unresolved_gaps.is_empty() {
+        return Err("security_unresolved_gaps");
+    }
+
+    if report.commit_coverage != scope.commits {
+        return Err("security_commit_coverage_mismatch");
+    }
+
+    let mut by_boundary = BTreeMap::new();
+    for entry in &report.boundary_evidence {
+        if by_boundary.insert(entry.boundary, entry).is_some() {
+            return Err("duplicate_boundary_evidence");
+        }
+    }
+    if by_boundary.len() != scope.affected_boundaries.len() {
+        return Err("security_boundary_evidence_incomplete");
+    }
+
+    for &boundary in &scope.affected_boundaries {
+        let entry = by_boundary
+            .get(&boundary)
+            .ok_or("security_boundary_evidence_incomplete")?;
+        if entry.status == BoundaryCheckStatus::Gap {
+            return Err("security_unresolved_gaps");
+        }
+        if entry.property.trim().is_empty()
+            || entry.supporting_evidence.is_empty()
+            || entry
+                .supporting_evidence
+                .iter()
+                .any(|item| item.trim().is_empty())
+        {
+            return Err("security_boundary_evidence_incomplete");
+        }
+        let expected_paths: BTreeSet<&str> = scope
+            .deliveries
+            .iter()
+            .flat_map(|delivery| {
+                delivery
+                    .boundary_paths
+                    .get(&boundary)
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str)
+            })
+            .collect();
+        let reported_paths: BTreeSet<&str> = entry
+            .examined_paths
+            .iter()
+            .map(|path| path.trim())
+            .filter(|path| !path.is_empty())
+            .collect();
+        if !expected_paths.is_subset(&reported_paths)
+            || reported_paths.len() != entry.examined_paths.len()
+        {
+            return Err("security_boundary_paths_incomplete");
+        }
+    }
+
+    let any_delivery_finding = evidence
+        .delivery_examinations
+        .iter()
+        .any(|exam| matches!(exam.verdict, DeliveryVerdict::Findings(_)));
+    let any_boundary_finding = report
+        .boundary_evidence
+        .iter()
+        .any(|entry| entry.status == BoundaryCheckStatus::FindingFiled);
+
+    match report.decision {
+        SecurityReviewDecision::Clean => {
+            if any_delivery_finding || any_boundary_finding || !evidence.findings.is_empty() {
+                return Err("security_decision_inconsistent");
+            }
+        }
+        SecurityReviewDecision::FindingsRecorded => {
+            if (!any_delivery_finding && !any_boundary_finding)
+                || report.follow_up_owners.is_empty()
+                || report
+                    .follow_up_owners
+                    .iter()
+                    .any(|owner| owner.trim().is_empty())
+            {
+                return Err("security_decision_inconsistent");
+            }
+        }
+        SecurityReviewDecision::Incomplete
+        | SecurityReviewDecision::Skipped
+        | SecurityReviewDecision::Failed => {
+            return Err("security_decision_not_certified");
+        }
+    }
+
+    Ok(())
+}
+
+/// Project a public-CI-safe security status from an accepted coverage receipt.
+///
+/// Returns `Ok(None)` for receipts that carry no security report (ordinary code review).
+/// Never includes finding prose, rationales, gap text, or private task details.
+pub fn public_security_status(
+    receipt: &AcceptedCoverage,
+) -> Result<Option<PublicSecurityStatus>, AutomationError> {
+    let evidence: CoverageEvidence =
+        serde_json::from_slice(&receipt.evidence).map_err(|error| {
+            AutomationError::Evidence(format!("malformed receipt evidence: {error}"))
+        })?;
+    let Some(report) = &evidence.security else {
+        return Ok(None);
+    };
+    let delivery_findings: usize = evidence
+        .delivery_examinations
+        .iter()
+        .map(|exam| match &exam.verdict {
+            DeliveryVerdict::Clean => 0,
+            DeliveryVerdict::Findings(ids) => ids.len(),
+        })
+        .sum();
+    let boundary_findings = report
+        .boundary_evidence
+        .iter()
+        .filter(|entry| entry.status == BoundaryCheckStatus::FindingFiled)
+        .count();
+    let finding_count = delivery_findings
+        .max(boundary_findings)
+        .max(evidence.findings.len());
+    Ok(Some(report.public_status(finding_count, true)))
 }

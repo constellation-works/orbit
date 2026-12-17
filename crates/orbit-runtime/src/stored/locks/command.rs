@@ -22,7 +22,8 @@ use super::index::{
     requested_task_files_indexed, task_lock_conflicts_indexed,
 };
 use super::prepared::PreparedGrant;
-use crate::RuntimeKernel;
+use crate::base::Base;
+use crate::stored::Stored;
 
 /// A reservation's or lease's lifetime when the request names none.
 const DEFAULT_TASK_RESERVATION_TTL_SECONDS: u32 = 1800;
@@ -130,25 +131,28 @@ pub(super) fn parse_ttl_seconds(input: &Value) -> Result<u32, OrbitError> {
     Ok(ttl_seconds)
 }
 
-pub fn list(runtime: &RuntimeKernel) -> Result<Value, OrbitError> {
-    let workspace_id = workspace_task_reservation_id(runtime)?;
+pub fn list(runtime: &Stored) -> Result<Value, OrbitError> {
+    let workspace_id = workspace_task_reservation_id(runtime.base())?;
     let reservation_result = runtime
         .stores()
         .task_reservations()
-        .list_active_task_reservations(&workspace_orbit_dir(runtime), workspace_id.as_deref())?;
+        .list_active_task_reservations(
+            &workspace_orbit_dir(runtime.base()),
+            workspace_id.as_deref(),
+        )?;
     emit_expired_reservation_events(runtime, &reservation_result.expired_reservations)?;
 
     // Expand each task's lock surface once and reuse it for both projections
     // below. The expansion canonicalizes every declared selector, so computing
     // it per projection doubled the work for a listing that has a single
     // answer.
-    let repo_root = runtime.paths().repo_root.as_path();
+    let repo_root = runtime.base().paths().repo_root.as_path();
     let locked_surfaces = TaskLockIndex::load(runtime, &[])?.into_active_lock_surfaces(repo_root);
 
-    let leases = runtime
-        .stores()
-        .task_reservations()
-        .list_active_leases(&workspace_orbit_dir(runtime), workspace_id.as_deref())?;
+    let leases = runtime.stores().task_reservations().list_active_leases(
+        &workspace_orbit_dir(runtime.base()),
+        workspace_id.as_deref(),
+    )?;
     super::audit::emit_expired_lease_events(runtime, "orbit.task.locks", &leases.expired_leases)?;
     let mut listing =
         super::projection::lock_listing_json(&locked_surfaces, &reservation_result.reservations);
@@ -164,7 +168,7 @@ pub fn list(runtime: &RuntimeKernel) -> Result<Value, OrbitError> {
 }
 
 pub fn release(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -179,14 +183,14 @@ pub fn release(
         .stores()
         .task_reservations()
         .release_task_reservation(TaskReservationReleaseParams {
-            workspace_orbit_dir: workspace_orbit_dir(runtime),
-            workspace_id: workspace_task_reservation_id(runtime)?,
+            workspace_orbit_dir: workspace_orbit_dir(runtime.base()),
+            workspace_id: workspace_task_reservation_id(runtime.base())?,
             reservation_id: reservation_id.clone(),
             release_reason: TaskReservationReleaseReason::Explicit,
             release_metadata_json: Some(
                 json!({
                     "released_by": reservation_actor_label(
-                        runtime,
+                        runtime.base(),
                         agent.as_deref(),
                         model.as_deref(),
                     )?,
@@ -217,7 +221,7 @@ pub fn release(
                 "release_reason": TaskReservationReleaseReason::Explicit.as_str(),
                 "released_at": result.released_at,
                 "released_by": reservation_actor_label(
-                    runtime,
+                    runtime.base(),
                     agent.as_deref(),
                     model.as_deref(),
                 )?,
@@ -246,7 +250,7 @@ fn validate_reservation_id_form(reservation_id: &str) -> Result<(), OrbitError> 
 /// Prepare a task-lock reservation for the scope in `input`, loading the task
 /// index it is judged against. Nothing is reserved until the caller grants it.
 pub fn prepare_reserve<'a>(
-    runtime: &'a RuntimeKernel,
+    runtime: &'a Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -277,7 +281,7 @@ pub fn prepare_reserve<'a>(
 /// behavior here gives both callers one canonical implementation while letting
 /// that action avoid reloading every task bundle.
 pub fn prepare_reserve_with_index<'a>(
-    runtime: &'a RuntimeKernel,
+    runtime: &'a Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -299,7 +303,7 @@ pub fn prepare_reserve_with_index<'a>(
 /// The one reservation path: everything up to the conflict judgement runs
 /// here, and the returned grant judges and writes.
 fn prepare_reserve_with<'a>(
-    runtime: &'a RuntimeKernel,
+    runtime: &'a Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -311,9 +315,9 @@ fn prepare_reserve_with<'a>(
     let reservation_scope = parse_task_lock_reservation_scope(&input)?;
     let ttl_seconds = parse_ttl_seconds(&input)?;
 
-    let actor = reservation_actor_label(runtime, agent.as_deref(), model.as_deref())?;
-    let workspace_id = workspace_task_reservation_id(runtime)?;
-    let repo_root = runtime.paths().repo_root.as_path();
+    let actor = reservation_actor_label(runtime.base(), agent.as_deref(), model.as_deref())?;
+    let workspace_id = workspace_task_reservation_id(runtime.base())?;
+    let repo_root = runtime.base().paths().repo_root.as_path();
     let (task_ids, requested_files) = match &reservation_scope {
         TaskLockReservationScope::TaskIds(task_ids) => {
             // Validate every id exists before judging whether the bundle
@@ -361,16 +365,18 @@ fn prepare_reserve_with<'a>(
         Some(requested_files.clone()),
         move || {
             let index = held_index.borrow();
-            let mut conflicts =
-                task_lock_conflicts_indexed(index, &task_ids, &requested_files, repo_root);
+            let exempt = reservation_context_lock_exempt(index, &reservation_scope);
+            let mut conflicts = if exempt {
+                Vec::new()
+            } else {
+                task_lock_conflicts_indexed(index, &task_ids, &requested_files, repo_root)
+            };
             // A `no-diff-expected` scope still checks its original footprint against
-            // persistent holders atomically at the store boundary. The grant holds
+            // explicit reservations atomically at the store boundary. The grant holds
             // no files: `release_locks` keeps a
             // reservation id, and the row cannot block a later overlapping task
             // [ORB-14247].
-            let stored_files = if conflicts.is_empty()
-                && reservation_context_lock_exempt(index, &reservation_scope)
-            {
+            let stored_files = if conflicts.is_empty() && exempt {
                 Vec::new()
             } else {
                 requested_files.clone()
@@ -399,7 +405,7 @@ fn prepare_reserve_with<'a>(
                     .stores()
                     .task_reservations()
                     .reserve_task_reservation(TaskReservationReserveParams {
-                        workspace_orbit_dir: workspace_orbit_dir(runtime),
+                        workspace_orbit_dir: workspace_orbit_dir(runtime.base()),
                         workspace_id: workspace_id.clone(),
                         task_ids: task_ids.clone(),
                         requested_files: requested_files.clone(),
@@ -418,7 +424,7 @@ fn prepare_reserve_with<'a>(
                     .stores()
                     .task_reservations()
                     .check_task_reservation_conflicts(TaskReservationCheckParams {
-                        workspace_orbit_dir: workspace_orbit_dir(runtime),
+                        workspace_orbit_dir: workspace_orbit_dir(runtime.base()),
                         workspace_id: workspace_id.clone(),
                         requested_files: requested_files.clone(),
                     })?;
@@ -503,7 +509,7 @@ fn prepare_reserve_with<'a>(
 /// cannot block an overlapping task. The leaf takes the files itself before
 /// its first agent edit (`acquire_deferred_footprint`).
 pub fn reserve_deferred_footprint(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     input: &Value,
     agent: Option<String>,
     model: Option<String>,
@@ -512,7 +518,7 @@ pub fn reserve_deferred_footprint(
 ) -> Result<ReservationOutcome, OrbitError> {
     let task_ids = parse_task_ids(input)?;
     let ttl_seconds = parse_ttl_seconds(input)?;
-    let actor = reservation_actor_label(runtime, agent.as_deref(), model.as_deref())?;
+    let actor = reservation_actor_label(runtime.base(), agent.as_deref(), model.as_deref())?;
     let owner_run_id = reservation_owner
         .as_ref()
         .map(|owner| owner.owner_run_id.clone());
@@ -520,8 +526,8 @@ pub fn reserve_deferred_footprint(
         .stores()
         .task_reservations()
         .reserve_task_reservation(TaskReservationReserveParams {
-            workspace_orbit_dir: workspace_orbit_dir(runtime),
-            workspace_id: workspace_task_reservation_id(runtime)?,
+            workspace_orbit_dir: workspace_orbit_dir(runtime.base()),
+            workspace_id: workspace_task_reservation_id(runtime.base())?,
             task_ids: task_ids.clone(),
             requested_files: Vec::new(),
             stored_files: Vec::new(),
@@ -562,15 +568,13 @@ pub fn reserve_deferred_footprint(
 }
 
 /// The runs that own an active reservation holding files.
-pub fn runs_holding_file_reservations(
-    runtime: &RuntimeKernel,
-) -> Result<BTreeSet<String>, OrbitError> {
+pub fn runs_holding_file_reservations(runtime: &Stored) -> Result<BTreeSet<String>, OrbitError> {
     let listed = runtime
         .stores()
         .task_reservations()
         .list_active_task_reservations(
-            &workspace_orbit_dir(runtime),
-            workspace_task_reservation_id(runtime)?.as_deref(),
+            &workspace_orbit_dir(runtime.base()),
+            workspace_task_reservation_id(runtime.base())?.as_deref(),
         )?;
     emit_expired_reservation_events(runtime, &listed.expired_reservations)?;
     Ok(listed
@@ -667,13 +671,11 @@ pub(super) fn canonicalize_file_lock_selectors(
         .map(|selectors| selectors.into_iter().collect())
 }
 
-pub fn workspace_orbit_dir(runtime: &RuntimeKernel) -> String {
+pub fn workspace_orbit_dir(runtime: &Base) -> String {
     runtime.paths().orbit_dir.to_string_lossy().into_owned()
 }
 
-pub fn workspace_task_reservation_id(
-    runtime: &RuntimeKernel,
-) -> Result<Option<String>, OrbitError> {
+pub fn workspace_task_reservation_id(runtime: &Base) -> Result<Option<String>, OrbitError> {
     runtime.workspace_id().map(Some)
 }
 
@@ -697,7 +699,7 @@ fn reservation_context_lock_exempt(
 }
 
 pub(super) fn reservation_actor_label(
-    runtime: &RuntimeKernel,
+    runtime: &Base,
     agent: Option<&str>,
     model: Option<&str>,
 ) -> Result<String, OrbitError> {

@@ -1,6 +1,8 @@
 ---
 title: Run an experiment
 description: "Compare agent treatments with orbit experiment: define arms, enroll tasks, read the verdict and conclude."
+reader: "an operator comparing agent treatments before changing workspace defaults"
+question: "how do I define, run, read, and conclude an experiment?"
 ---
 
 Run an experiment when you want evidence before you make a treatment the
@@ -129,19 +131,28 @@ between steps without improving the whole task. Use them in guardrails and with
 The per-line metrics divide an arm's total cost, or total lead time in hours,
 by its total reviewable lines: the lines the task's own commits added and
 deleted, minus pure renames and paths in `workflow.non_reviewable_paths`
-(empty unless you set it). A run with zero reviewable lines, or with no
-recorded line count, is left out and counted on its arm. A per-line primary
-requires a `lines_changed` guardrail, for example `{"lines_changed": "+0"}`.
-You choose the threshold; an arm that breaches it is not named the winner.
+(empty unless you set it).
+
+A run with zero reviewable lines, or with no recorded line count, is left out
+and counted on its arm. A per-line primary requires a `lines_changed` guardrail,
+for example `{"lines_changed": "+0"}`. You choose the threshold; an arm that
+breaches it is not named the winner.
 
 `--guardrails` maps a metric to the threshold its difference from control may
 not pass: a signed number with an optional `pt` or `%` unit, such as `"-5pt"`
 or `"+0"`. For a rate, `pt` means percentage points and `%` means that percent
 of the control's mean.
 
-`--min-sample` is the number of tasks every arm needs before a verdict.
-`--max-days` is the number of days after start at which a verdict is given
-whatever the sample. Set at least one, or the verdict stays `collecting`.
+`--min-sample` is the number of measured primary-metric outcomes every active
+arm needs before the ordinary horizon. `n` counts measured outcomes for mean
+and rate metrics, and included task pairs for per-line ratios.
+`--max-days` is the number of days after start at which the ordinary horizon
+is reached whatever the sample. Set at least one, or a running experiment
+stays `collecting` until you conclude it — though the sample-ratio and
+delivery checks can still withhold the verdict before the horizon. Conclusion
+counts as reaching the horizon for the verdict (the effective horizon): a
+concluded experiment is judged on its collected sample when it reaches
+statistical evaluation, and never reads `collecting`.
 
 ## Start it: shadow and live
 
@@ -230,10 +241,27 @@ enrolled task counts in its arm whatever its outcome. `--metric` reports only
 that metric; the verdict is still read on the primary metric and the
 guardrails.
 
-Per arm and per segment you get `n`, the mean and median with 95% intervals,
-the number of outcomes still open, and the crew mix. Each treatment's
-difference from control is adjusted for complexity, so an arm that drew harder
-tasks is compared on like work.
+Per arm and per segment you get `n`, the estimate for the selected metric,
+the number of outcomes still open, and the crew mix. `n` counts measured
+outcomes for mean and rate metrics, and included task pairs for per-line
+ratios. Mean metrics report a mean and median, each with a 95% task-bootstrap
+interval when at least two outcomes are measured. Rate metrics report the
+rate with a 95% Wilson interval and no median. Ratio (per-line) metrics
+(`cost_per_line`, `lead_time_per_line`) report a ratio of sums with a 95%
+paired task-bootstrap interval when at least two pairs are included, and no
+median.
+
+For mean and rate metrics, each treatment's overall difference from control
+is post-stratified by complexity across cells with measured outcomes in both
+arms; a cell's weight is its share of the included outcomes across those
+shared cells. A complexity cell with outcomes on only one side is omitted
+from that overall difference and listed in `cells_dropped`. Ratio (per-line)
+differences instead subtract the control's pooled ratio of sums from the
+treatment's pooled ratio of sums, using all included task pairs across
+complexity levels. A one-sided complexity cell does not remove its pairs from
+the overall ratio difference, though it is still listed in `cells_dropped`;
+a per-complexity ratio interval needs at least two included pairs on each
+side.
 
 Some tasks are left out of every estimate and counted separately:
 
@@ -242,19 +270,23 @@ Some tasks are left out of every estimate and counted separately:
 | `forced_excluded` | Forced assignments. |
 | `interactive_excluded` | Tasks worked in an interactive session. Only a job applies an overlay, so these were never treated. |
 
-Surface-conflict exclusions are counted too. A complexity level that only one
-side has values in is left out of the overall difference and named in
-`cells_dropped`.
+Surface-conflict exclusions are counted too.
 
 ### The verdict
 
 | Verdict | Meaning |
 |---|---|
-| `collecting` | Not every active arm has reached `min_sample`, and `max_days` has not passed. |
-| `withheld` (shown as `no verdict`) | The sample-ratio check failed, or a treatment did not reach enough of its runs. No winner is named, however the differences look. |
-| `winner <arm>` | The arm's primary-metric interval excludes zero in the better direction, and it breaches no guardrail. When several arms qualify, the largest improvement wins. |
-| `no difference` | Every arm was read and none qualifies. |
-| `inconclusive` | The horizon was reached but something cannot be read: the primary metric is unmeasured, an arm has no interval, or a qualifying arm's guardrail is not `ok`. |
+| `collecting` | Not withheld and not concluded, while the experiment has not started or has not reached the ordinary horizon: not every active arm has measured `min_sample` primary outcomes, and `max_days` has not passed. A concluded experiment is never `collecting`. |
+| `withheld` (shown as `no verdict`) | The sample-ratio check failed, a delivery-checked treatment arm delivered below the `0.9` minimum (either can withhold before the horizon), or, at the effective horizon (the ordinary horizon or conclusion), a delivery-checked treatment arm that itself has assignments has no settled delivery. No winner is named, however the differences look. |
+| `winner <arm>` | At or after the horizon, including conclusion: the arm's primary-metric interval excludes zero in the better direction, and it breaches no guardrail. When several arms qualify, the largest improvement wins. |
+| `no difference` | At or after the horizon, including conclusion: every arm was read and none qualifies. |
+| `inconclusive` | At or after the horizon, including conclusion, but something cannot be read: the primary metric is unmeasured, an arm has no interval, or a qualifying arm's guardrail is not `ok`. |
+
+Concluding before the ordinary horizon still produces a statistical verdict
+(`winner`, `no difference`, or `inconclusive`) on the collected sample when
+the readout reaches statistical evaluation, and those verdicts name the early
+conclusion in their reasons. A `withheld` verdict keeps only its withholding
+reasons, even after conclusion.
 
 An older experiment whose primary metric is a one-step metric also gets
 `no verdict`.
@@ -275,6 +307,7 @@ runs. For an arm whose overlay sets instructions, skills or tools, a task
 counts as delivered when one of its runs dispatched the targeted role with
 the overlay and that step succeeded. The arm's `delivery` reports `assigned`,
 `delivered`, `pending` and `rate`; the CLI shows it in the `DELIVERED` column.
+
 When any arm's rate is below 0.9, the readout adds an `undelivered` warning
 and withholds the verdict. A crew overlay counts as delivered only when the
 run used the experiment's crew draw; an explicit choice of the same crew does
@@ -354,4 +387,4 @@ experiment's status, mode and per-arm progress toward `min_sample`. Open one
 for its readout: the verdict with its reasons, one card per arm, each
 metric's difference from control, and the event timeline. An operator session
 can also create, edit, start and conclude experiments there. See
-[Use the dashboard](/how-to/dashboard/#experiments).
+[Use the dashboard](/how-to/dashboard/analytics/#experiments).

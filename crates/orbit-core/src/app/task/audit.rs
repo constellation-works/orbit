@@ -21,10 +21,16 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
     let detail = write.detail.clone();
     let started = Instant::now();
     Box::new(move |core, result| {
-        let runtime = core.runtime();
+        let runtime = match core.stored() {
+            Ok(stored) => stored,
+            Err(error) => {
+                tracing::error!(%error,"task mutation audit store unavailable");
+                return;
+            }
+        };
         let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
         let role = role.unwrap_or_else(|| {
-            task::resolve_task_mutation_audit_role(runtime, None, model.as_deref())
+            task::resolve_task_mutation_audit_role(runtime.base(), None, model.as_deref())
         });
         let (target_id, status, error_message) = match result {
             Ok(outcome) => (

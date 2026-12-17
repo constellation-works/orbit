@@ -13,9 +13,11 @@ checklist. An injected task snapshot is your starting context.
 
 Start an orchestrator or on-call inspection with `orbit attention --json` or the read-only `orbit.attention` tool.
 
-Task-level kinds cover pilot warnings and holds, human-waiting blocks, open decisions, settled reviews, stalled review deliveries and ready backlog tasks held only by `no-drain`.
+Task-level kinds cover pilot warnings and holds, human-waiting blocks, open decisions, open act requests (`act_open`), settled reviews, stalled review deliveries and ready backlog tasks held only by `no-drain`.
 Runtime kinds report failed or stuck runs, possibly stale claims and stale owner-base deliveries. They require Operator capability or a live resident cycle for its covered workspaces.
 Other kinds cover red base CI, open friction records and unhealthy or unreachable hosts.
+
+A pre-approved act whose run failed is `act_failed`.
 
 Read `degraded` before interpreting an empty result. See [Attention](references/attention-reading.md) for filters, local scopes, suggested actions and the delta cursor.
 
@@ -64,7 +66,7 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Prepare configured agent-filled pull request sections | [`references/task-execution-pr-sections.md`](references/task-execution-pr-sections.md) |
 | Check a UI change in a browser or attach its screenshots | [`references/task-execution-ui-checks.md`](references/task-execution-ui-checks.md) |
 | Read context selectors or listing order; update a task from the human CLI; recover a duplicate | [`references/task-fields-projections.md`](references/task-fields-projections.md) |
-| Read task projections (`fields`) and delivery evidence | [`references/task-fields-delivery.md`](references/task-fields-delivery.md) |
+| Read task projections (`fields`) and delivery evidence, or mark a partial criterion owed to pipeline evidence | [`references/task-fields-delivery.md`](references/task-fields-delivery.md) |
 | Set `context_files`, dependencies, relations, `regression_from` classification or `parent_id`/`source_task_id` | [`references/task-fields-relations.md`](references/task-fields-relations.md) |
 | Set `required_tools` or `granted_tools`, propose a mutation, or grant tools as an operator | [`references/task-fields-tools.md`](references/task-fields-tools.md) |
 | Set `requires_labels`, `not_before`, `origin` or `covered_by`, or read `rule_fingerprint` | [`references/task-fields-placement.md`](references/task-fields-placement.md) |
@@ -87,13 +89,16 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Resolve tool transport, schema shape, store selection, task IDs, host routing or common MCP arguments | [`references/tool-surface-routing.md`](references/tool-surface-routing.md) |
 | Find the MCP tool or CLI command for a need | [`references/tool-surface-capability-map.md`](references/tool-surface-capability-map.md) |
 | Find an operations capability: delivery evidence, routines, decisions, experiments, fleet notices, host commands, distributed drain | [`references/tool-surface-capability-operations.md`](references/tool-surface-capability-operations.md) |
+| Look up CLI flag grants, projections, backfills, initialization and decision details | [`references/cli-flag-details.md`](references/cli-flag-details.md) |
+| Read command help details for rebind, readiness, retention and other commands | [`references/cli-command-help-details.md`](references/cli-command-help-details.md) |
 | Read the CLI form of lock reservations, automation explain, scorecards, CI failures, analytics, lock contention, run job and run ship, or plugins | [`references/cli-command-details.md`](references/cli-command-details.md) |
-| Read GitHub run logs or auth status, resident or experiment tool details, model provenance, or operations with no tool | [`references/tool-surface-registry.md`](references/tool-surface-registry.md) |
+| Read GitHub, resident or experiment tool details, model provenance, or operations with no tool | [`references/tool-surface-registry.md`](references/tool-surface-registry.md) |
 | Read distributed drain, artifact or recovery tool details | [`references/tool-surface-registry-drain.md`](references/tool-surface-registry-drain.md) |
 | Serve MCP or choose its toolsets | [`references/tool-surface-mcp-serve.md`](references/tool-surface-mcp-serve.md) |
 | Read codebase risk analytics or path detail | [`references/tool-surface-codebase.md`](references/tool-surface-codebase.md) |
 | Handle task-pilot dependencies, retries or pilot warnings | [`references/tool-surface-pilot.md`](references/tool-surface-pilot.md) |
 | Raise or read a human decision request | [`references/tool-surface-decisions.md`](references/tool-surface-decisions.md) |
+| Put calls on a decision option | [`references/tool-surface-decisions-acts.md`](references/tool-surface-decisions-acts.md) |
 | Read agent scorecards or CI failures by cause | [`references/tool-surface-scorecards.md`](references/tool-surface-scorecards.md) |
 | Post, read or close a fleet notice | [`references/tool-surface-notices.md`](references/tool-surface-notices.md) |
 | Read attention: scope, filters, envelope, cursor, waiting and fixed values | [`references/attention-reading.md`](references/attention-reading.md) |
@@ -111,6 +116,11 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Read the owner's claim and settlement surface for a distributed drain | [`references/setup/distributed-drain-owner-surface.md`](references/setup/distributed-drain-owner-surface.md) |
 | Recover a claimed attempt or leftover epic and review state | [`references/setup/distributed-drain-recovery.md`](references/setup/distributed-drain-recovery.md) |
 | Open the desktop control center or a task/run through `orbit_ui` | [`references/desktop-navigation.md`](references/desktop-navigation.md) |
+| Model provenance and missing operations | [`references/tool-surface-registry-provenance.md`](references/tool-surface-registry-provenance.md) |
+| Request comment shape and refusal records | [`references/resident-cycle-escalate-requests.md`](references/resident-cycle-escalate-requests.md) |
+| Plugin-raised requests | [`references/tool-surface-decisions-plugins.md`](references/tool-surface-decisions-plugins.md) |
+| Unmet criteria owed to pipeline evidence | [`references/task-fields-delivery-criteria.md`](references/task-fields-delivery-criteria.md) |
+| Landing, jobs, auto-tasks and config | [`references/resident-cycle-authority-operations.md`](references/resident-cycle-authority-operations.md) |
 
 For dispatch, backlog supervision and failed runs, use
 [orbit-orchestrate](../orbit-orchestrate/SKILL.md). For machine, repository,
@@ -118,67 +128,4 @@ MCP, automation or upgrade configuration, use [orbit-setup](../orbit-setup/SKILL
 
 ## Lifecycle essentials
 
-Normal delivery is `proposed → backlog → in-progress → review → done`.
-Moving to `in-progress` requires a plan from every status except `backlog`;
-starting `proposed`, `someday`, or `blocked` work also needs authorization.
-`done` is reachable only from `review` and needs completion evidence.
-
-The
-lifecycle table does not reopen `done` or `archived`; file a regression as a
-new task with a `regression_from` relation. Only an operator's
-`orbit task update <id> --status <status> --force` restores them.
-
-`orbit task archive <id>` and the UI archive action are not table moves:
-they archive a task in any status, including `done` and `rejected`,
-through internal authority. Both refuse to archive a task while a live local
-run owns it. An operator can override the refusal with `orbit task archive
-<id> --force` or the UI force action. Task history records the override as
-`forced`.
-
-The transition table governs `task update
---status` instead, which refuses an off-table move to `archived`.
-`rejected` returns to `backlog` or
-`in-progress`. Follow supported transitions and the assigned workflow; agents
-have no lifecycle force override.
-
-A task assigned to a human crew
-(`[crews.<name>] kind = "human"`) is operator work: the operator's own
-`orbit task update --status` or dashboard status control sets any status from
-`proposed` to `done` with no plan, review, evidence or `--force`, and task
-history records it as a `forced` entry naming the human-crew bypass. Agents and
-MCP stay on the normal lifecycle for that task, and leaving `done` or
-`archived` still needs `--force`.
-
-When you need a person to choose between known options, such as a sign-off, a
-price or a policy fork, raise `orbit.decision` action `raise` on a human-crew task you
-filed instead of writing a free-text human task: a question, two to four options
-(one-line label and consequence, exactly one `recommended`), and a `topic` when
-a corpus rule should be able to match the request exactly.
-
-The operator can answer directly. Precedent can answer an eligible newly raised
-request only when its topic matches the exact qualified rule (`topic/rule`) or a
-unique bare rule ID, the rule is current and operator-approved for auto-answer
-(`auto`), and its answer chooses one of the request's offered options.
-Re-raising an identical open question returns the existing request unchanged.
-
-A manual operator answer or precedent answer is recorded in task history,
-completes the task and unblocks its `blocked_by` dependents. Free text stays for
-open-ended asks. Raw decision history is not authority.
-
-Only a merged `current` rule may be cited, and only while its review date has
-not passed and its `depends_on` digests still match. A stale or superseded
-rule is not cited and does not answer. You cannot set `auto`. An answer that
-changes lasting behaviour or policy must be carried into the doc, config or
-code that owns it, in the PR of the task it unblocks.
-Details: [Tool surface](references/tool-surface-decisions.md#raising-a-decision).
-
-When you work a task directly in an interactive session instead of through a
-drain, set its `context_files` to the files the work will touch as you claim
-it, and keep them current as the change grows. Drains schedule around a
-task's `context_files`, so an interactive claim without them collides with
-queued work.
-
-Set the task's `crew` to the registered crew that actually does the work
-(for example `opus`), replacing whatever filing assigned. Crew analytics
-attribute outcomes by that field.
-Tasks minted for delivery coverage (such as `delivery-code-review`) accept `automation-coverage.json` only from their own Orbit run; dispatch them with `orbit run ship <task-id>` instead of running them by hand.
+See [Lifecycle essentials](references/lifecycle-essentials.md) for transitions, decisions and direct task ownership.

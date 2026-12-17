@@ -2,6 +2,5 @@
 
 pub mod intake;
 pub mod listener;
-
 #[cfg(test)]
 mod tests;

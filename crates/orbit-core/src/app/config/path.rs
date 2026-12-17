@@ -5,7 +5,8 @@ use serde_json::{Value as JsonValue, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::runtime::{CONFIG_TOML_FILE, OrbitRuntime, existing_config_file_path};
+use crate::runtime::Base;
+use crate::runtime::{CONFIG_TOML_FILE, existing_config_file_path};
 
 /// One physical `config.toml` layer: the path a caller sees and whether a
 /// regular file is there.
@@ -35,7 +36,7 @@ impl ConfigLayerFile {
 ///
 /// One authority for both surfaces: the CLI formats these into aligned
 /// columns and the dashboard renders them as a two-column grid.
-pub fn path_rows(runtime: &OrbitRuntime, config_path: Option<&Path>) -> Vec<(String, String)> {
+pub fn path_rows(runtime: &Base, config_path: Option<&Path>) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = vec![
         ("global root".to_string(), path_cell(&runtime.global_root())),
         (
@@ -123,7 +124,7 @@ fn persistence_rows(persistence: &JsonValue) -> Vec<(String, String)> {
     rows
 }
 
-pub(super) fn path_rows_json(runtime: &OrbitRuntime, config_path: Option<&Path>) -> JsonValue {
+pub(super) fn path_rows_json(runtime: &Base, config_path: Option<&Path>) -> JsonValue {
     JsonValue::Array(
         path_rows(runtime, config_path)
             .into_iter()
@@ -132,26 +133,23 @@ pub(super) fn path_rows_json(runtime: &OrbitRuntime, config_path: Option<&Path>)
     )
 }
 
-pub(super) fn config_roots(runtime: &OrbitRuntime) -> ConfigRoots {
+pub(super) fn config_roots(runtime: &Base) -> ConfigRoots {
     ConfigRoots::new(runtime.global_root(), runtime.shared_root())
 }
 
 /// Whether the replace-only security keys have stopped inheriting from
 /// global. A workspace file holding only `[plugin_enablement]` is not a
 /// policy layer, so the exception is not in force for it either.
-pub(super) fn execution_not_inherited(
-    runtime: &OrbitRuntime,
-    workspace_file: &ConfigLayerFile,
-) -> bool {
+pub(super) fn execution_not_inherited(runtime: &Base, workspace_file: &ConfigLayerFile) -> bool {
     runtime.shared_root() != runtime.global_root()
         && orbit_config::workspace_config_sets_policy(&workspace_file.path)
 }
 
-pub(super) fn global_config_path(runtime: &OrbitRuntime) -> PathBuf {
+pub(super) fn global_config_path(runtime: &Base) -> PathBuf {
     runtime.global_root().join(CONFIG_TOML_FILE)
 }
 
-pub(super) fn workspace_config_path(runtime: &OrbitRuntime) -> PathBuf {
+pub(super) fn workspace_config_path(runtime: &Base) -> PathBuf {
     runtime.shared_root().join(CONFIG_TOML_FILE)
 }
 

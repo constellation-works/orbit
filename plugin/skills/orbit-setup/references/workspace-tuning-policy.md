@@ -49,7 +49,7 @@ unattended drain uses every section.
      context files), which drive task types and crew routing.
 4. **Keep scope straight.** Repository policy (validation, paths, types, type
    pools, review) goes in the workspace file. Crew definitions and per-crew
-   `env` are global; `[machine]` is global only.
+   `env` are global; `[machine]` and `[acts]` are global only.
 
    The security keys `execution.codex.sandbox`,
    `execution.codex.approval_policy` and `execution.env.pass` stop inheriting

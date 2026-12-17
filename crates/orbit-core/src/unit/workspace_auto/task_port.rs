@@ -4,12 +4,12 @@ use orbit_common::OrbitError;
 use std::collections::BTreeSet;
 
 use super::drains::read_live_leaf_runs;
-use crate::OrbitRuntime;
 use crate::app::task::TaskWorkspaceAutoPort;
+use crate::runtime::Stored;
 
 /// Adapter binding [`TaskWorkspaceAutoPort`] to workspace auto's live leaf
 /// reads.
-pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct TaskPort<'a>(pub(crate) &'a Stored);
 
 impl TaskWorkspaceAutoPort for TaskPort<'_> {
     fn live_leaf_task_ids(&self) -> Result<BTreeSet<String>, OrbitError> {

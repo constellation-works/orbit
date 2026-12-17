@@ -4,17 +4,17 @@ use orbit_common::OrbitError;
 use serde_json::json;
 
 use super::drains::workspace_drains;
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationBoardPort;
+use crate::runtime::Run;
 use crate::unit::admission::backlog_snapshot_observed;
 use crate::unit::crew_pool;
 
 /// Adapter binding [`AutomationBoardPort`] to workspace auto's board reads.
-pub(crate) struct AutomationPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct AutomationPort<'a>(pub(crate) &'a Run);
 
 impl AutomationBoardPort for AutomationPort<'_> {
     fn eligible_task_ids(&self) -> Result<Vec<String>, OrbitError> {
-        let pools = crew_pool::auto_crew_pools_for_input(self.0, &json!({}))?;
+        let pools = crew_pool::auto_crew_pools_for_input(self.0.host(), &json!({}))?;
         let snapshot = backlog_snapshot_observed(
             self.0,
             "automation_condition",
@@ -29,6 +29,6 @@ impl AutomationBoardPort for AutomationPort<'_> {
     }
 
     fn local_drain_running(&self) -> Result<bool, OrbitError> {
-        Ok(workspace_drains(self.0)?.0.is_some())
+        Ok(workspace_drains(self.0.host())?.0.is_some())
     }
 }

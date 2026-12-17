@@ -225,6 +225,19 @@
   },
   {
     "surface": "dashboard",
+    "operation": "attention.next_run",
+    "required_any": [
+      "operator"
+    ],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "deny",
+      "remote_agent_session": "deny",
+      "replica": "deny"
+    }
+  },
+  {
+    "surface": "dashboard",
     "operation": "auto_drain.approve_proposed",
     "required_any": [
       "operator"
@@ -395,6 +408,32 @@
   {
     "surface": "dashboard",
     "operation": "config.set",
+    "required_any": [
+      "operator"
+    ],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "deny",
+      "remote_agent_session": "deny",
+      "replica": "deny"
+    }
+  },
+  {
+    "surface": "dashboard",
+    "operation": "decision.act_approve",
+    "required_any": [
+      "operator"
+    ],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "deny",
+      "remote_agent_session": "deny",
+      "replica": "deny"
+    }
+  },
+  {
+    "surface": "dashboard",
+    "operation": "doctor.remediation_run",
     "required_any": [
       "operator"
     ],
@@ -680,6 +719,32 @@
   },
   {
     "surface": "dashboard",
+    "operation": "task.close",
+    "required_any": [
+      "operator"
+    ],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "deny",
+      "remote_agent_session": "deny",
+      "replica": "deny"
+    }
+  },
+  {
+    "surface": "dashboard",
+    "operation": "task.next_step_run",
+    "required_any": [
+      "operator"
+    ],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "deny",
+      "remote_agent_session": "deny",
+      "replica": "deny"
+    }
+  },
+  {
+    "surface": "dashboard",
     "operation": "task.pilot_admission",
     "required_any": [
       "operator"
@@ -756,7 +821,40 @@
   },
   {
     "surface": "tool",
+    "operation": "github.pr.delivery",
+    "required_any": [],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "allow",
+      "remote_agent_session": "allow",
+      "replica": "allow"
+    }
+  },
+  {
+    "surface": "tool",
     "operation": "github.pr.list",
+    "required_any": [],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "allow",
+      "remote_agent_session": "allow",
+      "replica": "allow"
+    }
+  },
+  {
+    "surface": "tool",
+    "operation": "github.pr.state",
+    "required_any": [],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "allow",
+      "remote_agent_session": "allow",
+      "replica": "allow"
+    }
+  },
+  {
+    "surface": "tool",
+    "operation": "github.ref.checks",
     "required_any": [],
     "verdicts": {
       "operator_terminal": "allow",
@@ -790,6 +888,17 @@
   {
     "surface": "tool",
     "operation": "github.run.view",
+    "required_any": [],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "allow",
+      "remote_agent_session": "allow",
+      "replica": "allow"
+    }
+  },
+  {
+    "surface": "tool",
+    "operation": "github.tag.list",
     "required_any": [],
     "verdicts": {
       "operator_terminal": "allow",
@@ -1078,6 +1187,17 @@
   {
     "surface": "tool",
     "operation": "orbit.decision.channel_rotate_key",
+    "required_any": [],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "allow",
+      "remote_agent_session": "allow",
+      "replica": "allow"
+    }
+  },
+  {
+    "surface": "tool",
+    "operation": "orbit.decision.council_report",
     "required_any": [],
     "verdicts": {
       "operator_terminal": "allow",

@@ -5,7 +5,8 @@ use orbit_types::task::Task;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::RuntimeKernel;
+use crate::base::Base;
+use crate::host::Host;
 
 /// Runtime crew registry projection for dashboard/API consumers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -103,40 +104,10 @@ impl TaskCrewRead {
     }
 }
 
-impl RuntimeKernel {
-    /// Project the selected runtime's effective crew configuration for clients.
-    ///
-    /// This reads the already-open runtime rather than loading configuration a
-    /// second time in an outer transport adapter.
-    pub fn crew_discovery(
-        &self,
-        workspace_id: &str,
-        owner_machine_id: Option<String>,
-    ) -> Result<CrewDiscoveryV1, OrbitError> {
-        let crews = self
-            .base()
-            .settings()
-            .crews()
-            .values()
-            .map(CrewDiscoveryEntryV1::from_crew)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(CrewDiscoveryV1 {
-            schema_version: CREW_DISCOVERY_SCHEMA_VERSION,
-            workspace_id: workspace_id.to_string(),
-            owner_machine_id,
-            default_crew: self.base().settings().default_crew().map(ToOwned::to_owned),
-            crews,
-        })
-    }
-
+impl Base {
     pub fn configured_crew_registry_projection(&self) -> ConfiguredCrewRegistryProjection {
-        let default_crew = self
-            .base()
-            .settings()
-            .default_crew()
-            .map(ToString::to_string);
+        let default_crew = self.settings().default_crew().map(ToString::to_string);
         let mut crews = self
-            .base()
             .settings()
             .crews()
             .values()
@@ -149,7 +120,6 @@ impl RuntimeKernel {
             .collect::<Vec<_>>();
         crews.sort_by(|left, right| left.name.cmp(&right.name));
         let human_crews = self
-            .base()
             .settings()
             .human_crews()
             .values()
@@ -168,6 +138,32 @@ impl RuntimeKernel {
         }
     }
 
+    /// Project the selected runtime's effective crew configuration for clients.
+    ///
+    /// This reads the already-open runtime rather than loading configuration a
+    /// second time in an outer transport adapter.
+    pub fn crew_discovery(
+        &self,
+        workspace_id: &str,
+        owner_machine_id: Option<String>,
+    ) -> Result<CrewDiscoveryV1, OrbitError> {
+        let crews = self
+            .settings()
+            .crews()
+            .values()
+            .map(CrewDiscoveryEntryV1::from_crew)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(CrewDiscoveryV1 {
+            schema_version: CREW_DISCOVERY_SCHEMA_VERSION,
+            workspace_id: workspace_id.to_string(),
+            owner_machine_id,
+            default_crew: self.settings().default_crew().map(ToOwned::to_owned),
+            crews,
+        })
+    }
+}
+
+impl Host {
     /// Resolve a crew/role-model projection for `orbit.task.show` consumers.
     ///
     /// Selection truth comes first: when the task points at a run record that
@@ -183,9 +179,9 @@ impl RuntimeKernel {
         &self,
         task: &Task,
     ) -> Result<Option<ResolvedCrewProjection>, OrbitError> {
-        if self.task_run_is_local(task)
+        if self.stored().task_run_is_local(task)
             && let Some(run_id) = task.job_run_id.as_deref()
-            && let Some(run) = self.stores().jobs().get_job_run(run_id)?
+            && let Some(run) = self.stored().stores().jobs().get_job_run(run_id)?
             && let (Some(resolved_crew), Some(model)) = (run.resolved_crew, run.crew_model)
         {
             return Ok(Some(ResolvedCrewProjection {
@@ -206,7 +202,7 @@ impl RuntimeKernel {
             .map(Some)
     }
 
-    /// Tolerant counterpart to [`RuntimeKernel::resolved_crew_projection`] for
+    /// Tolerant counterpart to [`Host::resolved_crew_projection`] for
     /// read surfaces (`orbit task show`, `orbit.task.*` tool responses).
     ///
     /// This is the single owner of the "a task stays readable when its crew is

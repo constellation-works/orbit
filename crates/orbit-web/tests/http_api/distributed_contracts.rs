@@ -1,7 +1,7 @@
 use axum::http::StatusCode;
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_store::contract::{
     AdmissionRunContext, ClaimInspection, ExecutionClaim, ExecutionClaimPhase,
 };
@@ -11,11 +11,15 @@ use serde_json::Value;
 use super::support::{Fixture, Server, error_code, isolated};
 
 pub(super) fn owner_state_with_claims(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     claims: impl IntoIterator<Item = (String, String, ExecutionClaimPhase)>,
 ) {
-    let workspace_id = runtime.workspace_id().expect("workspace id");
-    let connection = runtime.sqlite_store().expect("sqlite store").connection();
+    let workspace_id = runtime.base().workspace_id().expect("workspace id");
+    let connection = runtime
+        .stored()
+        .sqlite_store()
+        .expect("sqlite store")
+        .connection();
     let connection = connection.lock().expect("sqlite connection");
     for (claim_id, task_id, phase) in claims {
         let now = Utc::now().to_rfc3339();
@@ -458,7 +462,7 @@ fn operator_handoff_audit_never_contains_unbounded_or_invalid_reason_or_key() {
             }
             for operation in operations {
                 let events = orbit_core::app::audit::list_audit_events_with_kind(
-                    &fixture.runtime,
+                    fixture.runtime.stored(),
                     None,
                     None,
                     Some(operation.to_string()),
@@ -511,7 +515,7 @@ fn operator_handoff_audit_never_contains_unbounded_or_invalid_reason_or_key() {
                 );
             }
             let retry_rows = orbit_core::app::audit::list_audit_events_with_kind(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 None,
                 None,
                 Some("handoff.retry".to_string()),
@@ -584,7 +588,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                         },
                     )
                     .unwrap();
-                let task = task::get_task(runtime, &task.id).unwrap();
+                let task = task::get_task(runtime.stored(), &task.id).unwrap();
                 let request = DecisionRequest::new(
                     task.id.clone(),
                     DecisionGate::AgentRequest,
@@ -594,6 +598,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                         consequence: "Accept".into(),
                         option: None,
                         risk_tier: Default::default(),
+                        acts: Vec::new(),
                     }],
                     DecisionBinding::for_task(&task, None),
                     "agent_request".into(),
@@ -618,7 +623,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                         ExecutionClaimPhase::HandedOff,
                     )],
                 );
-                let workspace = runtime.workspace_id().unwrap();
+                let workspace = runtime.base().workspace_id().unwrap();
                 let candidate = json!({
                     "repository": "owner/repo", "source_branch": "orbit/task",
                     "base_branch": "agent-main", "landing_branch": "agent-main",
@@ -635,7 +640,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                     "execution_summary": "Ready", "validation": []
                 });
                 let now = Utc::now().to_rfc3339();
-                let store = runtime.sqlite_store().unwrap();
+                let store = runtime.stored().sqlite_store().unwrap();
                 {
                     let conn = store.connection();
                     let conn = conn.lock().unwrap();
@@ -709,13 +714,16 @@ fn handoff_approval_respects_open_revision_decisions() {
                     }
                 }
                 let before_task =
-                    serde_json::to_value(task::get_task(runtime, &task.id).unwrap()).unwrap();
-                let before_history =
-                    serde_json::to_value(task::get_task_history(runtime, &task.id).unwrap())
+                    serde_json::to_value(task::get_task(runtime.stored(), &task.id).unwrap())
                         .unwrap();
-                let before_comments =
-                    serde_json::to_value(task::get_task_comments(runtime, &task.id).unwrap())
-                        .unwrap();
+                let before_history = serde_json::to_value(
+                    task::get_task_history(runtime.stored(), &task.id).unwrap(),
+                )
+                .unwrap();
+                let before_comments = serde_json::to_value(
+                    task::get_task_comments(runtime.stored(), &task.id).unwrap(),
+                )
+                .unwrap();
                 let server = fixture.server(true);
                 let uri =
                     "/api/distributed/handoffs/handoff-fixture/approve?workspace=ws_http_fixture";
@@ -743,17 +751,22 @@ fn handoff_approval_respects_open_revision_decisions() {
                     );
                     assert_eq!(
                         before_task,
-                        serde_json::to_value(task::get_task(runtime, &task.id).unwrap()).unwrap()
+                        serde_json::to_value(task::get_task(runtime.stored(), &task.id).unwrap())
+                            .unwrap()
                     );
                     assert_eq!(
                         before_history,
-                        serde_json::to_value(task::get_task_history(runtime, &task.id).unwrap())
-                            .unwrap()
+                        serde_json::to_value(
+                            task::get_task_history(runtime.stored(), &task.id).unwrap()
+                        )
+                        .unwrap()
                     );
                     assert_eq!(
                         before_comments,
-                        serde_json::to_value(task::get_task_comments(runtime, &task.id).unwrap())
-                            .unwrap()
+                        serde_json::to_value(
+                            task::get_task_comments(runtime.stored(), &task.id).unwrap()
+                        )
+                        .unwrap()
                     );
                     assert_eq!(count_authorizations(), 0);
                     continue;
@@ -771,8 +784,12 @@ fn handoff_approval_respects_open_revision_decisions() {
     );
 }
 
-fn coordination_row_count(runtime: &OrbitRuntime) -> i64 {
-    let connection = runtime.sqlite_store().expect("sqlite store").connection();
+fn coordination_row_count(runtime: &Run) -> i64 {
+    let connection = runtime
+        .stored()
+        .sqlite_store()
+        .expect("sqlite store")
+        .connection();
     let connection = connection.lock().expect("sqlite connection");
     connection
         .query_row("SELECT COUNT(*) FROM task_coordination_rows", [], |row| {
@@ -783,8 +800,12 @@ fn coordination_row_count(runtime: &OrbitRuntime) -> i64 {
 
 /// Give a fixture claim's lifecycle row raw-only evidence: a steering
 /// watermark the console never renders.
-fn add_raw_steering_evidence(runtime: &OrbitRuntime, claim_id: &str) {
-    let connection = runtime.sqlite_store().expect("sqlite store").connection();
+fn add_raw_steering_evidence(runtime: &Run, claim_id: &str) {
+    let connection = runtime
+        .stored()
+        .sqlite_store()
+        .expect("sqlite store")
+        .connection();
     let connection = connection.lock().expect("sqlite connection");
     let payload: String = connection
         .query_row(
@@ -839,10 +860,12 @@ fn owner_tool_and_console_project_the_same_claim_inspection() {
             add_raw_steering_evidence(&fixture.runtime, "settled-1");
             let rows_before = coordination_row_count(&fixture.runtime);
 
-            let raw = fixture
-                .runtime
-                .run_tool("orbit.drain.claims", serde_json::json!({}))
-                .expect("owner tool claims");
+            let raw = orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.drain.claims",
+                serde_json::json!({}),
+            )
+            .expect("owner tool claims");
             let raw = raw.as_array().expect("raw claims are an array");
             assert_eq!(raw.len(), 2, "{raw:?}");
             let raw_row = |id: &str| {
@@ -933,14 +956,46 @@ fn owner_tool_and_console_project_the_same_claim_inspection() {
             );
 
             let replica = Fixture::replica_of("hm_fixture_remote");
-            let refused = replica
-                .runtime
-                .run_tool("orbit.drain.claims", serde_json::json!({}))
-                .expect_err("a replica refuses the raw owner read");
+            let refused = orbit_core::adapter::tool_execution::run_tool(
+                &replica.runtime,
+                "orbit.drain.claims",
+                serde_json::json!({}),
+            )
+            .expect_err("a replica refuses the raw owner read");
             assert!(
                 refused.to_string().contains("replica of machine"),
                 "{refused}"
             );
+        },
+    );
+}
+
+#[test]
+fn claim_recovery_reports_missing_task_as_not_found() {
+    isolated(
+        "distributed_contracts::claim_recovery_reports_missing_task_as_not_found",
+        || {
+            let fixture = Fixture::new();
+            owner_state_with_claims(
+                &fixture.runtime,
+                [(
+                    "claim-missing".into(),
+                    "ORB-999999".into(),
+                    ExecutionClaimPhase::Running,
+                )],
+            );
+            let server = fixture.server(true);
+            let response = server.send(
+                "POST",
+                "/api/distributed/claims/claim-missing/recover?workspace=ws_http_fixture",
+                serde_json::json!({
+                    "expected_phase": "running",
+                    "status": "blocked",
+                    "reason": "recover missing task",
+                    "request_id": "recover-missing"
+                }),
+            );
+            assert_eq!(response.status(), 404);
         },
     );
 }

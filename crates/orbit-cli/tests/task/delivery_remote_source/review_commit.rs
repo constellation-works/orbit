@@ -40,7 +40,7 @@ fn clean_worktree(fixture: &Fixture, name: &str) -> PathBuf {
 }
 
 fn git_commit(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     run_id: &str,
     worktree: &Path,
 ) -> Result<Value, orbit_common::OrbitError> {
@@ -65,7 +65,7 @@ fn review_coverage_bound_to_the_batch_is_the_no_diff_evidence() {
     let (runtime, attempt, run_id) = admitted_action(&fixture, 0, REVIEW_CONSUMER);
     let action_id = attempt.action_id.clone().expect("admitted action");
     assert!(
-        task::get_task(&runtime, &action_id)
+        task::get_task(runtime.stored(), &action_id)
             .unwrap()
             .tags
             .iter()
@@ -106,7 +106,7 @@ fn review_coverage_bound_to_the_batch_is_the_no_diff_evidence() {
         put_coverage(&fixture, &runtime, &action_id, &run_id, &evidence);
         refused(git_commit(&runtime, &run_id, &worktree), case);
         assert_eq!(
-            task::get_task(&runtime, &action_id)
+            task::get_task(runtime.stored(), &action_id)
                 .unwrap()
                 .execution_summary,
             "",
@@ -156,7 +156,7 @@ fn review_coverage_bound_to_the_batch_is_the_no_diff_evidence() {
     assert_eq!(output["decision"], "skipped_no_diff_expected", "{output}");
     assert_eq!(output["committed"], false, "{output}");
 
-    let summary = task::get_task(&runtime, &action_id)
+    let summary = task::get_task(runtime.stored(), &action_id)
         .unwrap()
         .execution_summary;
     let range = format!(
@@ -195,7 +195,7 @@ fn a_derived_summary_leaves_the_batch_owed() {
     );
     let worktree = clean_worktree(&fixture, "review");
     git_commit(&runtime, &run_id, &worktree).expect("derived summary commits");
-    let summary = task::get_task(&runtime, &action_id)
+    let summary = task::get_task(runtime.stored(), &action_id)
         .unwrap()
         .execution_summary;
     assert!(
@@ -205,9 +205,10 @@ fn a_derived_summary_leaves_the_batch_owed() {
 
     // An open review may still write its own summary, so nothing settles.
     with_pull_lookup(&fixture, || {
-        let definition = orbit_core::app::auto_task::auto_task_show(&runtime, REVIEW_CONSUMER)
-            .unwrap()
-            .unwrap();
+        let definition =
+            orbit_core::app::auto_task::auto_task_show(runtime.base(), REVIEW_CONSUMER)
+                .unwrap()
+                .unwrap();
         evaluate_auto_task(&runtime, &definition, false, Utc::now())
     })
     .expect("evaluate the open review");
@@ -220,9 +221,10 @@ fn a_derived_summary_leaves_the_batch_owed() {
         "task", "update", &action_id, "--status", "done", "--force", "--json",
     ]);
     with_pull_lookup(&fixture, || {
-        let definition = orbit_core::app::auto_task::auto_task_show(&runtime, REVIEW_CONSUMER)
-            .unwrap()
-            .unwrap();
+        let definition =
+            orbit_core::app::auto_task::auto_task_show(runtime.base(), REVIEW_CONSUMER)
+                .unwrap()
+                .unwrap();
         evaluate_auto_task(&runtime, &definition, false, Utc::now())
     })
     .expect("evaluate the closed review");
@@ -236,6 +238,7 @@ fn a_derived_summary_leaves_the_batch_owed() {
     );
     assert!(
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
@@ -269,7 +272,7 @@ fn an_agent_replacement_of_a_derived_summary_settles_the_batch() {
     let worktree = clean_worktree(&fixture, "review");
     git_commit(&runtime, &run_id, &worktree).expect("derived summary commits");
     assert!(
-        task::get_task(&runtime, &action_id)
+        task::get_task(runtime.stored(), &action_id)
             .unwrap()
             .execution_summary
             .starts_with(orbit_types::task::DERIVED_EXECUTION_SUMMARY_PREFIX),
@@ -288,9 +291,10 @@ fn an_agent_replacement_of_a_derived_summary_settles_the_batch() {
         "task", "update", &action_id, "--status", "done", "--force", "--json",
     ]);
     with_pull_lookup(&fixture, || {
-        let definition = orbit_core::app::auto_task::auto_task_show(&runtime, REVIEW_CONSUMER)
-            .unwrap()
-            .unwrap();
+        let definition =
+            orbit_core::app::auto_task::auto_task_show(runtime.base(), REVIEW_CONSUMER)
+                .unwrap()
+                .unwrap();
         evaluate_auto_task(&runtime, &definition, false, Utc::now())
     })
     .expect("evaluate the closed review");
@@ -299,6 +303,7 @@ fn an_agent_replacement_of_a_derived_summary_settles_the_batch() {
     assert_eq!(state.covered, attempt.batch.through_inclusive, "{state:#?}");
     assert!(state.active.is_none(), "no retry is spent: {state:#?}");
     let receipts = runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .read()
@@ -306,7 +311,7 @@ fn an_agent_replacement_of_a_derived_summary_settles_the_batch() {
         .unwrap();
     assert_eq!(receipts.len(), 1, "{receipts:#?}");
     assert!(
-        task::get_task_history(&runtime, &action_id)
+        task::get_task_history(runtime.stored(), &action_id)
             .unwrap()
             .iter()
             .any(|entry| entry.event == orbit_types::task::EXECUTION_SUMMARY_DERIVED_EVENT),

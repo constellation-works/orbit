@@ -20,6 +20,7 @@ mod git;
 mod mask;
 mod mounts;
 mod probe;
+mod root;
 mod rules;
 mod spawn;
 mod types;
@@ -57,6 +58,11 @@ pub use write_grants::{
     UnsatisfiedWriteGrant, WriteAnchorKind, linux_bwrap_write_grant_diagnostic,
     linux_bwrap_write_grants, prepare_linux_bwrap_write_grants,
 };
+
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub use argv::compile_linux_bwrap_golden_argv;
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub use root::render_test_host_entries;
 
 /// Every existing path matched by any of `rules`: absolute globs in the
 /// profile grammar, resolved canonically from one walk per search root. A

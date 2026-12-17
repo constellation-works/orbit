@@ -11,7 +11,9 @@ use crate::app::agent::score::REVIEW_MIN_SUPPORT;
 pub(super) const MEASURE_COUNT: usize = 6;
 
 pub(super) const ESCAPED_REGRESSIONS: &str = "escaped_regressions";
+
 pub(super) const REVIEW_OUTCOME: &str = "review_outcome";
+
 pub(super) const CREW_REWORK: &str = "crew_rework";
 
 pub(super) const MEASURES: [Measure; MEASURE_COUNT] = [

@@ -41,15 +41,6 @@ impl TagInstructionRole {
     /// Every role, in config and display order.
     pub const ALL: [Self; 3] = [Self::Implement, Self::Review, Self::Recovery];
 
-    /// The config key and audit spelling.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Implement => "implement",
-            Self::Review => "review",
-            Self::Recovery => "recovery",
-        }
-    }
-
     /// The role a config key names.
     pub fn parse(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|role| role.as_str() == key)
@@ -64,6 +55,15 @@ impl TagInstructionRole {
                 Some(Self::Recovery)
             }
             _ => None,
+        }
+    }
+
+    /// The config key and audit spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Implement => "implement",
+            Self::Review => "review",
+            Self::Recovery => "recovery",
         }
     }
 }

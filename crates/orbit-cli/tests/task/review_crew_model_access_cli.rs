@@ -7,7 +7,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::workflow::{
     IMPLEMENT_ONE_STEP_ID, JobRunState, MUSE_MODEL_ACCESS_OUTPUT_KEY, MuseModelAccess,
@@ -37,8 +37,9 @@ provider = "muse"
 "#;
 
 /// The seeded `muse-wonder` model and provider account.
-fn wonder_access(runtime: &OrbitRuntime) -> (String, Option<String>) {
+fn wonder_access(runtime: &Run) -> (String, Option<String>) {
     let crew = runtime
+        .host()
         .resolve_crew_for_task(Some("muse-wonder"), None)
         .expect("muse-wonder resolves");
     (
@@ -72,7 +73,7 @@ fn consumer_with_pool(pool: &str) -> (Fixture, String, Option<String>) {
 /// Record one implementation run's Muse model-access observation, as the
 /// provider completion projection writes it, finished `ago` before now.
 fn seed_access(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     job: &str,
     access: &(String, Option<String>),
     refused: bool,
@@ -96,7 +97,7 @@ fn seed_access(
             .unwrap(),
         },
     });
-    orbit_core::app::run::write_run_state(runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
     orbit_core::test_support::EngineHost::new(runtime)
         .mark_job_run_running(&run.run_id, at, std::process::id())
         .unwrap();
@@ -135,7 +136,10 @@ fn a_verified_refusal_from_another_task_keeps_its_model_out_of_the_next_batch() 
     // Not evidence: a different host's run, a claimed follower's leaf, a
     // success, a refusal past the window, and another provider account.
     seed_access(
-        &open_runtime(&fixture).with_automation_machine_identity(Some("hm_other_host".into())),
+        &orbit_core::runtime::with_automation_machine_identity(
+            open_runtime(&fixture),
+            Some("hm_other_host".into()),
+        ),
         TASK_LOCAL_PIPELINE_JOB,
         &access,
         true,
@@ -198,7 +202,7 @@ fn a_verified_refusal_from_another_task_keeps_its_model_out_of_the_next_batch() 
         true,
         Duration::minutes(5),
     );
-    let consumer = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
     let mut drawn = std::collections::BTreeSet::new();
     for batch in 0..12 {
         let key = format!("automation:fixture-batch-{batch}:1");
@@ -210,6 +214,7 @@ fn a_verified_refusal_from_another_task_keeps_its_model_out_of_the_next_batch() 
         );
         drawn.insert(crew);
         let minted = runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
@@ -218,7 +223,7 @@ fn a_verified_refusal_from_another_task_keeps_its_model_out_of_the_next_batch() 
             .and_then(|state| state.active)
             .and_then(|active| active.action_id)
             .unwrap();
-        task::delete_task(&runtime, &minted).unwrap();
+        task::delete_task(runtime.stored(), &minted).unwrap();
     }
     assert_eq!(
         drawn.len(),
@@ -254,9 +259,10 @@ fn a_pool_whose_every_model_is_refused_holds_the_batch_until_the_refusal_clears(
         None,
         "no review task is minted with a refused model"
     );
-    let held_state = |runtime: &OrbitRuntime| {
-        let consumer = consumer_key(runtime, "auto-task", CONSUMER).unwrap();
+    let held_state = |runtime: &Run| {
+        let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
@@ -300,7 +306,7 @@ fn a_pool_whose_every_model_is_refused_holds_the_batch_until_the_refusal_clears(
     );
 
     // Ticks keep the batch and cursor exactly as they were.
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let held = evaluate_auto_task(&runtime, &definition, false, Utc::now())
@@ -392,6 +398,7 @@ fn an_escalated_model_refusal_hold_names_model_access_not_os_tags() {
 fn pin_executor_host_os(fixture: &Fixture, executor: &str, host: orbit_types::task::HostOs) {
     let runtime = open_runtime(fixture);
     let mut definition = runtime
+        .stored()
         .list_executor_defs()
         .expect("list executors")
         .into_iter()
@@ -399,6 +406,7 @@ fn pin_executor_host_os(fixture: &Fixture, executor: &str, host: orbit_types::ta
         .unwrap_or_else(|| panic!("{executor} seeded"));
     definition.host_os = Some(std::collections::BTreeSet::from([host]));
     runtime
+        .stored()
         .upsert_executor_def(&definition)
         .unwrap_or_else(|error| panic!("pin {executor} host_os: {error}"));
 }
@@ -490,7 +498,7 @@ fn a_linux_tagged_model_refusal_resumes_for_a_crew_that_passes_both_filters() {
         r#"["muse-wonder", "muse-alias", "haiku"]"#,
     );
     let runtime = open_runtime(&fixture);
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let held = evaluate_auto_task(&runtime, &definition, false, Utc::now())

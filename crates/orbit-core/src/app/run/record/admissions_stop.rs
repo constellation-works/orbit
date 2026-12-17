@@ -15,13 +15,15 @@
 
 use orbit_common::OrbitError;
 use orbit_common::observability::audit_id::audit_execution_id;
+use orbit_store::contract::{DrainIntentRecord, DrainIntentState};
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use serde_json::{Value, json};
 
 use super::state_write::{RunStateCreation, terminal_run_error};
-use crate::OrbitRuntime;
 use crate::app::run::{JobDrainPort, JobPullSettlementPort};
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 const STOP_REQUEST_AUDIT: &str = "pipeline.run.admissions_stop.requested";
 
@@ -106,6 +108,21 @@ pub struct DrainAdmissionsStopChange {
     pub unstopped_children: Vec<super::types::UnstoppedChild>,
 }
 
+/// Standing drain intent before and after a stop request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrainAdmissionsStopIntent {
+    /// Intent state before the request; `None` means `off` when known.
+    pub previous: Option<DrainIntentState>,
+    /// Whether the previous state could be read.
+    pub previous_known: bool,
+    /// The intent record after the request; `None` means `off` when known.
+    pub current: Option<DrainIntentRecord>,
+    /// Whether the current state could be confirmed.
+    pub current_known: bool,
+    /// Whether the recorded intent state changed; `None` means it is unknown.
+    pub changed: Option<bool>,
+}
+
 /// Workspace-scoped result of `orbit run auto --stop`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrainAdmissionsStopResult {
@@ -119,10 +136,12 @@ pub struct DrainAdmissionsStopResult {
     /// every owner this replica pulls from: recorded settlements delivered,
     /// and the unlaunched admissions of drains that are no longer running
     /// ended. Empty on a workspace that never pulled.
-    pub pull_settlements: Vec<crate::application::contracts::PullSettlementEntry>,
+    pub pull_settlements: Vec<crate::app::run::PullSettlementEntry>,
     /// The owner machine when this checkout is a replica, so a report can say
     /// "no pull drain" rather than "no auto coordinator" there.
     pub replica_owner_machine_id: Option<String>,
+    /// The standing drain intent and whether this request changed its state.
+    pub drain_intent: DrainAdmissionsStopIntent,
 }
 
 impl DrainAdmissionsStopResult {
@@ -133,8 +152,22 @@ impl DrainAdmissionsStopResult {
     /// only its own envelope keys.
     #[must_use]
     pub fn to_json(&self) -> Value {
+        let mut drain_intent = if self.drain_intent.current_known {
+            super::standing_drain::drain_intent_json(self.drain_intent.current.as_ref())
+        } else {
+            json!({ "intent": "unknown" })
+        };
+        drain_intent["previous_intent"] = json!(if self.drain_intent.previous_known {
+            self.drain_intent
+                .previous
+                .map_or("off", DrainIntentState::as_str)
+        } else {
+            "unknown"
+        });
+        drain_intent["changed"] = json!(self.drain_intent.changed);
         json!({
             "outcome": self.outcome,
+            "drain_intent": drain_intent,
             "pull_settlements": serde_json::to_value(&self.pull_settlements)
                 .unwrap_or_else(|_| Value::Array(Vec::new())),
             "coordinators": self.coordinators.iter().map(|change| json!({
@@ -159,13 +192,23 @@ impl DrainAdmissionsStopResult {
 /// jobs are not inspected. A missing coordinator is success (`idle`). A
 /// repeated stop is success (`unchanged` per coordinator).
 pub fn stop_workspace_auto_admissions(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request: DrainAdmissionsStopRequest<'_>,
 ) -> Result<DrainAdmissionsStopResult, OrbitError> {
-    rt.require_workspace_claim(STOP_OPERATION, request.claim_token)?;
+    rt.stored()
+        .require_workspace_claim(STOP_OPERATION, request.claim_token)?;
+    let (previous_drain_intent_known, previous_drain_intent) =
+        match super::standing_drain::workspace_drain_intent(rt.stored()) {
+            Ok(intent) => (true, intent),
+            Err(error) => {
+                tracing::warn!(%error, "could not read drain intent before admissions stop");
+                (false, None)
+            }
+        };
     let request_id = audit_execution_id("admissions_stop");
     let drain_job_id = orbit_types::workflow::WORKSPACE_AUTO_PIPELINE_JOB;
     let mut coordinators = rt
+        .stored()
         .stores()
         .jobs()
         .list_pending_or_running_job_runs(drain_job_id)?;
@@ -175,16 +218,23 @@ pub fn stop_workspace_auto_admissions(
     // then runs a settle-only pass of its own, so settlements a cancelled
     // drain left behind reach the owner without starting another drain.
     coordinators.extend(
-        rt.stores()
+        rt.stored()
+            .stores()
             .jobs()
-            .list_pending_or_running_job_runs(crate::application::contracts::PULL_DRAIN_JOB)?,
+            .list_pending_or_running_job_runs(crate::app::run::PULL_DRAIN_JOB)?,
     );
 
-    record_stop_request(rt, &request_id, request, drain_job_id, coordinators.len())?;
+    record_stop_request(
+        rt.stored(),
+        &request_id,
+        request,
+        drain_job_id,
+        coordinators.len(),
+    )?;
 
     if coordinators.is_empty() {
         super::audit_record::record_drain_control_completion(
-            rt,
+            rt.stored(),
             STOP_COMPLETION_AUDIT,
             None,
             &request_id,
@@ -192,12 +242,18 @@ pub fn stop_workspace_auto_admissions(
             json!({ "coordinator_count": 0 }),
             None,
         )?;
-        record_stop_drain_intent(rt, request);
+        let drain_intent = record_stop_drain_intent(
+            rt.stored(),
+            request,
+            previous_drain_intent_known,
+            previous_drain_intent,
+        );
         return Ok(DrainAdmissionsStopResult {
             outcome: DrainAdmissionsStopOutcome::Idle,
             coordinators: Vec::new(),
             pull_settlements: crate::app::port::JobPullSettlement(rt).settle_workspace_pulls(),
-            replica_owner_machine_id: rt.role().replica_owner().map(str::to_owned),
+            replica_owner_machine_id: rt.base().role().replica_owner().map(str::to_owned),
+            drain_intent,
         });
     }
 
@@ -206,7 +262,7 @@ pub fn stop_workspace_auto_admissions(
         match apply_stop_to_coordinator(rt, &run, request) {
             Ok(change) => {
                 super::audit_record::record_drain_control_completion(
-                    rt,
+                    rt.stored(),
                     STOP_COMPLETION_AUDIT,
                     Some(&change.run_id),
                     &request_id,
@@ -230,7 +286,7 @@ pub fn stop_workspace_auto_admissions(
             }
             Err(error) => {
                 super::audit_record::record_drain_control_completion(
-                    rt,
+                    rt.stored(),
                     STOP_COMPLETION_AUDIT,
                     Some(&run.run_id),
                     &request_id,
@@ -261,12 +317,18 @@ pub fn stop_workspace_auto_admissions(
     } else {
         DrainAdmissionsStopOutcome::Unchanged
     };
-    record_stop_drain_intent(rt, request);
+    let drain_intent = record_stop_drain_intent(
+        rt.stored(),
+        request,
+        previous_drain_intent_known,
+        previous_drain_intent,
+    );
     Ok(DrainAdmissionsStopResult {
         outcome,
         coordinators: changes,
         pull_settlements: crate::app::port::JobPullSettlement(rt).settle_workspace_pulls(),
-        replica_owner_machine_id: rt.role().replica_owner().map(str::to_owned),
+        replica_owner_machine_id: rt.base().role().replica_owner().map(str::to_owned),
+        drain_intent,
     })
 }
 
@@ -274,17 +336,33 @@ pub fn stop_workspace_auto_admissions(
 /// starts a drain again, whether or not a drain was live to stop. The
 /// request's `actor` names the surface (`cli`, `dashboard`, `mcp`),
 /// the same word a start records.
-fn record_stop_drain_intent(rt: &OrbitRuntime, request: DrainAdmissionsStopRequest<'_>) {
-    super::standing_drain::record_hand_drain_intent(
+fn record_stop_drain_intent(
+    rt: &Stored,
+    request: DrainAdmissionsStopRequest<'_>,
+    previous_known: bool,
+    previous: Option<DrainIntentRecord>,
+) -> DrainAdmissionsStopIntent {
+    let current = super::standing_drain::record_hand_drain_intent(
         rt,
         orbit_store::contract::DrainIntentState::Paused,
         request.actor,
         request.reason,
-    );
+    )
+    .or_else(|| previous.clone());
+    let previous_state = previous.as_ref().map(|record| record.intent);
+    let current_state = current.as_ref().map(|record| record.intent);
+    let current_known = current.is_some() || previous_known;
+    DrainAdmissionsStopIntent {
+        previous: previous_state,
+        previous_known,
+        current,
+        current_known,
+        changed: (previous_known && current_known).then_some(previous_state != current_state),
+    }
 }
 
 /// Whether this run's persisted control forbids further auto admissions.
-pub(crate) fn drain_admissions_stopped(rt: &OrbitRuntime, run_id: &str) -> bool {
+pub(crate) fn drain_admissions_stopped(rt: &Stored, run_id: &str) -> bool {
     super::action::read_run_state(rt, run_id)
         .ok()
         .flatten()
@@ -292,12 +370,12 @@ pub(crate) fn drain_admissions_stopped(rt: &OrbitRuntime, run_id: &str) -> bool 
 }
 
 fn apply_stop_to_coordinator(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     request: DrainAdmissionsStopRequest<'_>,
 ) -> Result<DrainAdmissionsStopChange, OrbitError> {
     if run.state == JobRunState::Pending
-        && super::action::read_run_state(rt, &run.run_id)?.is_none()
+        && super::action::read_run_state(rt.stored(), &run.run_id)?.is_none()
     {
         super::action::cancel_job_run_with_context(rt, &run.run_id, request.actor, request.source)?;
         return Ok(DrainAdmissionsStopChange {
@@ -331,7 +409,7 @@ fn apply_stop_to_coordinator(
     };
 
     super::state_write::update_or_create_run_state(
-        rt,
+        rt.stored(),
         &run.run_id,
         &run.job_id,
         run.input.as_ref(),
@@ -376,10 +454,7 @@ fn apply_stop_to_coordinator(
 /// A local drain's open child dispatches, or the claimed leaves a pull
 /// drain is still carrying (it dispatches none: its leaves are recorded
 /// as pull admissions).
-fn remaining_children(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<Vec<RemainingDrainChild>, OrbitError> {
+fn remaining_children(rt: &Run, run_id: &str) -> Result<Vec<RemainingDrainChild>, OrbitError> {
     let mut remaining = crate::app::port::JobDrain(rt)
         .drain_claimed_leaves(run_id)?
         .into_iter()
@@ -394,11 +469,12 @@ fn remaining_children(
             child_status: Some(leaf.leaf_state),
         })
         .collect::<Vec<_>>();
-    let Some(state) = super::action::read_run_state(rt, run_id)? else {
+    let Some(state) = super::action::read_run_state(rt.stored(), run_id)? else {
         return Ok(remaining);
     };
     for dispatch in state.open_child_dispatches() {
-        let Some(child) = super::query::get_job_run_backend(rt, &dispatch.child_run_id)? else {
+        let Some(child) = super::query::get_job_run_backend(rt.stored(), &dispatch.child_run_id)?
+        else {
             continue;
         };
         if child.state.is_terminal() {
@@ -415,7 +491,7 @@ fn remaining_children(
 }
 
 fn record_stop_request(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     request_id: &str,
     request: DrainAdmissionsStopRequest<'_>,
     drain_job_id: &str,

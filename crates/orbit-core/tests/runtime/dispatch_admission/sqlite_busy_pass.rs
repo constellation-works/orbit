@@ -25,7 +25,7 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
     if !isolated(TEST) {
         return;
     }
-    use orbit_core::runtime::OrbitRuntime;
+
     use orbit_store::contract::RunResourceMinute;
     use rusqlite::functions::FunctionFlags;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -33,12 +33,13 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
 
     let (root, runtime, _repo) = runtime();
     let task = seed(&runtime, Seed::default());
-    let writer = OrbitRuntime::from_roots(
+    let writer = orbit_core::composition::from_roots(
         &root.path().join("home/.orbit"),
         &root.path().join("repo/.orbit"),
     )
     .unwrap();
     writer
+        .stored()
         .sqlite_store()
         .unwrap()
         .connection()
@@ -46,12 +47,13 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
         .unwrap()
         .busy_timeout(Duration::ZERO)
         .unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     assert!(!Arc::ptr_eq(
         &store.connection(),
-        &writer.sqlite_store().unwrap().connection()
+        &writer.stored().sqlite_store().unwrap().connection()
     ));
-    let jobs = orbit_core::runtime::JobRuns::shared(store.clone(), runtime.workspace_id().unwrap());
+    let jobs =
+        orbit_core::runtime::JobRuns::shared(store.clone(), runtime.base().workspace_id().unwrap());
     let at = chrono::Utc::now() - chrono::Duration::days(40);
     let run = jobs
         .insert_job_run("task_auto_pipeline", 1, at, None, None)
@@ -70,7 +72,7 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
     store
         .write(|tx| {
             tx.resource_usage().put_run_minute(&RunResourceMinute {
-                workspace_id: runtime.workspace_id().unwrap(),
+                workspace_id: runtime.base().workspace_id().unwrap(),
                 run_id: run.run_id.clone(),
                 minute_index: 0,
                 minute_started_at: at,
@@ -117,8 +119,8 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
         [&run.run_id],
     ).unwrap();
     let writer_jobs = orbit_core::runtime::JobRuns::shared(
-        writer.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        writer.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let attempted = Arc::new(AtomicUsize::new(0));
     let failures = Arc::new(Mutex::new(Vec::new()));
@@ -175,7 +177,7 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
             Ok(())
         })
         .unwrap();
-    let report = gc::gc_runs(&runtime, true, None).unwrap();
+    let report = gc::gc_runs(runtime.stored(), true, None).unwrap();
     assert!(
         report.resource_minutes[0].rows_removed > 0,
         "GC must exercise its deletion path"
@@ -191,7 +193,7 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
         *failures
     );
     assert_eq!(
-        task::get_task(&writer, &task.id).unwrap().title,
+        task::get_task(writer.stored(), &task.id).unwrap().title,
         format!("updated during GC {}", attempted.load(Ordering::SeqCst))
     );
 }
@@ -209,7 +211,7 @@ fn a_drain_retries_after_its_adoption_checkpoint_hits_a_sqlite_writer() {
     let (_root, runtime, _repo) = runtime();
     seed(&runtime, Seed::default());
     let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     store
         .connection()
         .lock()

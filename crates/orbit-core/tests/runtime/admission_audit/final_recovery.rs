@@ -2,16 +2,27 @@
 //! that keep an agent's proposal from overriding the base branch, the requeue
 //! bound, or a human.
 
+mod wait;
+
 use orbit_core::app::task;
 use orbit_core::app::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
 };
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 use std::path::Path;
 
+use self::wait::{
+    base_wait_uses_only_cached_checks_for_admission,
+    dependency_wait_releases_when_the_blocking_task_is_done,
+    expired_wait_raises_one_reversible_request_with_its_history,
+    provider_wait_holds_on_a_live_host_usage_limit_until_it_clears,
+    provider_wait_releases_once_the_usage_limit_reset_has_passed,
+    provider_wait_reuses_the_named_provider_hold,
+    requested_act_and_code_refusals_record_the_required_authority,
+};
 use super::task_support::test_runtime;
 use crate::git_test_support::run as run_git;
 
@@ -134,7 +145,7 @@ fn fixture_git(path: &Path, args: &[&str]) -> String {
 }
 
 /// An in-progress task, as a failed run leaves it.
-fn failed_task(runtime: &OrbitRuntime, title: &str) -> Task {
+fn failed_task(runtime: &Run, title: &str) -> Task {
     let task = task::add_task(
         runtime,
         TaskAddParams {
@@ -160,7 +171,7 @@ fn failed_task(runtime: &OrbitRuntime, title: &str) -> Task {
 }
 
 fn request(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     repo: &Path,
     completion: FinalRecoveryCompletion,
@@ -168,7 +179,7 @@ fn request(
     FinalRecoveryRequest {
         task_id: task.id.clone(),
         run_id: RUN_ID.to_string(),
-        observed: task::final_recovery_revision(runtime, task).expect("observe task"),
+        observed: task::final_recovery_revision(runtime.stored(), task).expect("observe task"),
         repo_root: repo.to_path_buf(),
         base_ref: "main".to_string(),
         completion,
@@ -176,17 +187,13 @@ fn request(
     }
 }
 
-fn apply(
-    runtime: &OrbitRuntime,
-    request: &FinalRecoveryRequest,
-    output: Value,
-) -> FinalRecoveryOutcome {
+fn apply(runtime: &Run, request: &FinalRecoveryRequest, output: Value) -> FinalRecoveryOutcome {
     task::apply_final_recovery(runtime, request, Some(&output)).expect("apply decision")
 }
 
 /// The one comment the applier wrote for this run's decision.
-fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
-    let comments = task::get_task_comments(runtime, task_id)
+fn decision_comment(runtime: &Run, task_id: &str) -> String {
+    let comments = task::get_task_comments(runtime.stored(), task_id)
         .expect("read comments")
         .into_iter()
         .filter(|comment| comment.message.contains(&format!("run_id={RUN_ID}")))
@@ -197,16 +204,18 @@ fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
 
 /// The persisted task row with its comments and history, read straight from
 /// the store. Two snapshots compare equal only when none of the three changed.
-fn persisted_snapshot(runtime: &OrbitRuntime, task_id: &str) -> Value {
+fn persisted_snapshot(runtime: &Run, task_id: &str) -> Value {
     json!({
-        "task": task::get_task(runtime, task_id).expect("read task"),
-        "comments": task::get_task_comments(runtime, task_id).expect("read comments"),
-        "history": task::get_task_history(runtime, task_id).expect("read history"),
+        "task": task::get_task(runtime.stored(), task_id).expect("read task"),
+        "comments": task::get_task_comments(runtime.stored(), task_id).expect("read comments"),
+        "history": task::get_task_history(runtime.stored(), task_id).expect("read history"),
     })
 }
 
-fn status(runtime: &OrbitRuntime, task_id: &str) -> TaskStatus {
-    task::get_task(runtime, task_id).expect("read task").status
+fn status(runtime: &Run, task_id: &str) -> TaskStatus {
+    task::get_task(runtime.stored(), task_id)
+        .expect("read task")
+        .status
 }
 
 fn complete_no_diff_completes_only_on_a_commit_reachable_from_base() {
@@ -227,7 +236,7 @@ fn complete_no_diff_completes_only_on_a_commit_reachable_from_base() {
             evidence_commit: on_main.clone(),
         }
     );
-    let completed = task::get_task(&runtime, &done.id).expect("read task");
+    let completed = task::get_task(runtime.stored(), &done.id).expect("read task");
     assert_eq!(completed.status, TaskStatus::Done);
     assert!(
         !completed.execution_summary.trim().is_empty(),
@@ -391,8 +400,13 @@ fn requeue_returns_to_backlog_until_the_window_bound_then_escalates() {
     };
     let bound = FinalRecoveryRequeueBound::default().max_requeues;
     for attempt in 1..=bound {
-        let current = task::get_task(&runtime, &task.id).expect("read task");
-        let outcome = apply(&runtime, &run(attempt, &current), requeue.clone());
+        let current = task::get_task(runtime.stored(), &task.id).expect("read task");
+        let output = if attempt == 1 {
+            json!({"decision": "requeue", "reason": "Base is red.", "after": "base_green"})
+        } else {
+            requeue.clone()
+        };
+        let outcome = apply(&runtime, &run(attempt, &current), output);
         assert_eq!(outcome, FinalRecoveryOutcome::Requeued, "requeue {attempt}");
         assert_eq!(status(&runtime, &task.id), TaskStatus::Backlog);
         // The next run takes the task again and fails again.
@@ -409,7 +423,7 @@ fn requeue_returns_to_backlog_until_the_window_bound_then_escalates() {
         .expect("restart task");
     }
 
-    let current = task::get_task(&runtime, &task.id).expect("read task");
+    let current = task::get_task(runtime.stored(), &task.id).expect("read task");
     let outcome = apply(&runtime, &run(bound + 1, &current), requeue);
     let FinalRecoveryOutcome::Escalated {
         reason: Some(reason),
@@ -419,6 +433,18 @@ fn requeue_returns_to_backlog_until_the_window_bound_then_escalates() {
     };
     assert!(reason.contains("requeue refused"), "{reason}");
     assert_eq!(status(&runtime, &task.id), TaskStatus::Blocked);
+    let requests = task::get_task_decision_requests(&runtime, &task.id).unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].act,
+        Some(orbit_types::workflow::FinalRecoveryAct::Reversible)
+    );
+    assert!(
+        requests[0]
+            .wait_history
+            .iter()
+            .any(|entry| entry.contains("Base is red."))
+    );
 }
 
 fn a_task_changed_after_the_failure_or_already_settled_is_refused() {
@@ -461,7 +487,7 @@ fn a_task_changed_after_the_failure_or_already_settled_is_refused() {
         None,
     )
     .expect("archive task");
-    let archived = task::get_task(&runtime, &settled.id).expect("read task");
+    let archived = task::get_task(runtime.stored(), &settled.id).expect("read task");
     let outcome = apply(
         &runtime,
         &request(
@@ -553,4 +579,15 @@ crate::scenario_table!(
     requeue_returns_to_backlog_until_the_window_bound_then_escalates,
     a_task_changed_after_the_failure_or_already_settled_is_refused,
     malformed_output_escalates_and_resume_writes_nothing
+);
+
+crate::scenario_table!(
+    final_recovery_wait_scenarios,
+    dependency_wait_releases_when_the_blocking_task_is_done,
+    provider_wait_holds_on_a_live_host_usage_limit_until_it_clears,
+    provider_wait_releases_once_the_usage_limit_reset_has_passed,
+    provider_wait_reuses_the_named_provider_hold,
+    base_wait_uses_only_cached_checks_for_admission,
+    expired_wait_raises_one_reversible_request_with_its_history,
+    requested_act_and_code_refusals_record_the_required_authority,
 );

@@ -11,7 +11,7 @@
 //! so no test mutates its own process environment.
 #![cfg(unix)]
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::scripts::ScriptGrantOptions;
 use orbit_engine::Dispatch;
 use orbit_engine::{ScriptStepEnd, ScriptStepRequest, ScriptStepRun};
@@ -60,7 +60,7 @@ const PLAIN_CREDENTIAL: &str = "sk-plainkey-9988";
 
 struct Fixture {
     root: tempfile::TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo: PathBuf,
     /// Written by the entry when it runs; must stay absent after a refusal.
     ran_marker: PathBuf,
@@ -109,8 +109,9 @@ fn fixture(requests: &str, args: &str, grant: ScriptGrantOptions) -> Fixture {
         ),
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     runtime
+        .stored()
         .grant_script(
             SCRIPT,
             &ScriptGrantOptions {
@@ -326,6 +327,7 @@ fn granted_variables_alone_reach_the_script_and_their_values_are_redacted_in_chi
     assert!(!pipeline.contains(SECRET), "{pipeline}");
     let view = fixture
         .runtime
+        .stored()
         .collect_run_audit_view(&result.run_id)
         .expect("run audit view");
     let [execution] = view.script_executions.as_slice() else {

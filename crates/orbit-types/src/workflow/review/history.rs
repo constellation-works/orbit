@@ -44,15 +44,6 @@ pub struct ReviewReportHistory {
     pub revisions: Vec<ReviewReportRevision>,
 }
 
-impl Default for ReviewReportHistory {
-    fn default() -> Self {
-        Self {
-            schema_version: REVIEW_REPORT_HISTORY_VERSION,
-            revisions: Vec::new(),
-        }
-    }
-}
-
 impl ReviewReportHistory {
     /// Read a stored history; another version or malformed content is an
     /// error, never an empty history.
@@ -67,6 +58,16 @@ impl ReviewReportHistory {
             });
         }
         Ok(history)
+    }
+
+    /// Revisions recorded for `attempt_id`, oldest first.
+    pub fn for_attempt<'a>(
+        &'a self,
+        attempt_id: &'a str,
+    ) -> impl Iterator<Item = &'a ReviewReportRevision> + 'a {
+        self.revisions
+            .iter()
+            .filter(move |revision| revision.attempt_id == attempt_id)
     }
 
     /// Append `revision`. Re-recording a revision of the same attempt with
@@ -97,14 +98,13 @@ impl ReviewReportHistory {
         self.revisions.push(revision);
         Ok(true)
     }
+}
 
-    /// Revisions recorded for `attempt_id`, oldest first.
-    pub fn for_attempt<'a>(
-        &'a self,
-        attempt_id: &'a str,
-    ) -> impl Iterator<Item = &'a ReviewReportRevision> + 'a {
-        self.revisions
-            .iter()
-            .filter(move |revision| revision.attempt_id == attempt_id)
+impl Default for ReviewReportHistory {
+    fn default() -> Self {
+        Self {
+            schema_version: REVIEW_REPORT_HISTORY_VERSION,
+            revisions: Vec::new(),
+        }
     }
 }

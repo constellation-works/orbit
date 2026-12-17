@@ -13,24 +13,26 @@ use super::{
     Cards, CycleRoutineScope, DashboardWrite, DashboardWritten, ResidentDashboardGrant,
     ResidentDashboardGrantOutcome,
 };
+use crate::Core;
 use crate::app::exec::{DashboardOrigin, DashboardRow, Operation};
 use crate::app::tool_call::{self, Input};
-use crate::{Core, OrbitRuntime};
+use crate::runtime::Run;
 
-pub(super) fn cards(runtime: &OrbitRuntime, include_ended: bool) -> Result<Cards, OrbitError> {
+pub(super) fn cards(runtime: &Run, include_ended: bool) -> Result<Cards, OrbitError> {
     let mandates = list_resident_mandate_cards(runtime, include_ended)?;
-    let crews =
-        serde_json::to_value(runtime.configured_crew_registry_projection()).unwrap_or(Value::Null);
+    let crews = serde_json::to_value(runtime.base().configured_crew_registry_projection())
+        .unwrap_or(Value::Null);
     // The selector is the logical catalog ID the dashboard addressed. The
     // runtime's `workspace_id()` is the persisted partition ID, which an
     // ordinary checkout may name differently.
     let cycle_routine = runtime
+        .base()
         .workspace_runtime_binding()
         .map(|binding| binding.logical_workspace_id.clone())
-        .or_else(|| runtime.workspace_id().ok())
+        .or_else(|| runtime.base().workspace_id().ok())
         .map(|workspace_id| CycleRoutineScope {
             workspace_id,
-            orbit_dir: runtime.paths().orbit_dir.clone(),
+            orbit_dir: runtime.base().paths().orbit_dir.clone(),
         });
     // One seat per workspace. An empty list means this workspace has none.
     let seats = super::seat::ResidentSeats(runtime)
@@ -39,7 +41,7 @@ pub(super) fn cards(runtime: &OrbitRuntime, include_ended: bool) -> Result<Cards
         .map(|seat| json!(seat))
         .collect();
     Ok(Cards {
-        workspace: runtime.workspace_label(),
+        workspace: runtime.base().workspace_label(),
         mandates,
         crews,
         cycle_routine,
@@ -52,7 +54,7 @@ pub(super) fn cards(runtime: &OrbitRuntime, include_ended: bool) -> Result<Cards
 pub(super) fn card(core: &Core, task_id: String, operator: bool) -> Result<Value, OrbitError> {
     let mut fields = Map::new();
     fields.insert("task_id".into(), json!(task_id));
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let mut shown = tool_call::through_tool_entry(
         runtime,
         ResidentVerb::Show,
@@ -121,7 +123,7 @@ pub(super) fn operation(origin: &DashboardOrigin, write: &DashboardWrite) -> Ope
 
 /// Run one admitted write.
 pub(super) fn write(core: &Core, write: DashboardWrite) -> Result<DashboardWritten, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     match write {
         DashboardWrite::Create {
             title,
@@ -189,7 +191,7 @@ fn channel(
     verb: ResidentVerb,
     fields: Map<String, Value>,
 ) -> Result<Value, OrbitError> {
-    tool_call::through_tool_entry(core.runtime(), verb, Input::from_dashboard(fields, true))
+    tool_call::through_tool_entry(core.run()?, verb, Input::from_dashboard(fields, true))
 }
 
 fn target_task(fields: &Map<String, Value>) -> String {

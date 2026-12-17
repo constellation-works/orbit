@@ -21,12 +21,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
-use super::super::map_runtime_error;
 use super::metrics::DiagnosticsRange;
 use super::trend::{
     CohortCell, CohortFilters, CohortSeriesMap, CohortWindowData, MIN_TASKS, available_tags_json,
     average, memoized_trend_response, trimmed_non_empty,
 };
+use crate::api::map_runtime_error;
 use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 

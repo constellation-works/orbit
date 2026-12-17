@@ -1,15 +1,15 @@
 ---
 type: design
 summary: "Spec: a decision request goes to whoever holds what the asker lacks — a wait raises no request, a seat reads what an agent can settle, and only a closed list of kinds reaches the operator — through the one routing table resident consensus already has"
-last_validated: 2026-12-07
+last_validated: 2026-12-10
 title: Spec — Decision routing
 owner: claude
 status: Accepted
 feature: human-decision-channel
 tags: [human-decision-channel, resident-consensus, standing-residents, spec]
 related_features: [resident-consensus, standing-residents, resident-orchestrator, operator-attention, federated-mcp]
-related_artifacts: [ORB-33806]
-last_updated: 2026-12-07
+related_artifacts: [ORB-33806, ORB-34717, ORB-34718]
+created_date: 2026-12-07
 ---
 
 # Spec: Decision routing
@@ -19,8 +19,8 @@ things: a condition that is not yet true, a second reader with the workspace's c
 something only the operator holds. The first raises no request. The second goes to a seat. Only
 the third reaches the operator, and it is a closed list of kinds.
 
-**Status.** The operator approved this design on 2026-12-07 ([ORB-33806]); nothing here is
-built. Code
+**Status.** The operator approved this design on 2026-12-07 ([ORB-33806]). Stage 1 implements
+final-recovery waits and records the kind of act an escalation asks for. Code
 and documents were read at `397e90c18d` (agent-main, 2026-12-07). Figures are measured unless
 marked as an estimate.
 
@@ -74,16 +74,24 @@ answer carries.
 
 | Kind | An answer of this kind | Today |
 |---|---|---|
-| `irreversible` | Deletes, publishes, releases, tags, or archives, rejects or lands a task | Tier, exists |
+| `irreversible` | Deletes, publishes, releases, tags, or archives, rejects or lands a task. Carve-out: a resident holding `archive_superseded` archives a queued task the base branch already resolved (§2) | Tier, exists |
 | `spend` | Spends money or quota past a set budget | Tier, exists |
 | `authority` | Changes who may decide or act: a grant, an allowlist entry, a credential, a sign-in | Tier, exists |
 | `direction` | Sets or changes a design, a breaking change, scope, architecture or security posture | New |
-| `exception` | Waives an acceptance criterion, or deviates from a standard or a rule the operator set | New |
+| `exception` | Waives an acceptance criterion, or deviates from a standard or a rule the operator set. Carve-out: a resident holding `accept_shortfall` waives a partial criterion on a landed task (below) | New |
 | `taste` | Turns on a preference of look, wording or naming that only the operator can state | New |
 | `unknown` | Is not classified | Tier, exists |
 
 The two kinds an agent may settle already exist: `routine` (no effect beyond the task, free to
 undo) and `reversible` (undone at the cost of rework).
+
+**The `accept_shortfall` carve-out.** A resident whose cycle holds the `accept_shortfall` right
+may waive a criterion its implementer reported partial, on a task whose delivery has landed,
+recording a reason and a follow-up for each
+([mandate and authority](../../resident-orchestrator/specs/mandate-and-authority.md)). That
+waiver is not an `exception` for the operator. A criterion reported unmet, a task not landed, a
+task with an excluded tag and any wider waiver stay `exception`. The operator
+approved this exception to the rule on 2026-12-10 ([ORB-34679]); [ORB-34717] built it.
 
 `direction`, `exception` and `taste` are added to the per-answer `risk_tier` field
 (`DecisionRiskTier`, `crates/orbit-types/src/task/decision/request/options.rs`). The field keeps
@@ -97,11 +105,24 @@ can.
 
 | Source | Rule |
 |---|---|
-| The option's action | As today for `block_triage`: `reject` and `land` are `irreversible`, `dismiss` is `routine`, a requeue, a rewrite or `archive` is `reversible` (`DecisionRequest::new`, `request/model.rs`); Stage 2 sets `archive` to `irreversible` |
+| The option's action | As today for `block_triage`: `reject` and `land` are `irreversible`, `dismiss` is `routine`, a requeue, a rewrite or `archive` is `reversible` (`DecisionRequest::new`, `request/model.rs`); Stage 2 sets `archive` to `irreversible`, except a resident's archive under `archive_superseded` with recorded evidence (below) |
 | The gate | As today: `review_approval` is `irreversible`; `proposed_approval`, `pilot_admission`, `resident_authority`, `script_grant`, `plugin_request` and `consensus_call` are `authority` |
 | The task's tags | New. A request on a task tagged `design`, `breaking-change` or `security` is `direction` as a whole, whatever its answers say |
 | The asker | For `agent_request`: one kind per option, as `risk_tier` is declared today. Omitted stays `unknown` |
 | A reader | May raise a request's kind and never lower it (§3.3) |
+
+**The `archive_superseded` carve-out.** Stage 2's `irreversible` archive stays operator-only
+except for one case. A resident whose cycle holds the `archive_superseded` right may archive a
+`proposed`, `backlog` or `blocked` task that no run owns and no open pull request is bound to,
+when it names the superseding evidence (a commit on the workspace's base branch, or a `done`
+task) and a one-line reason, and the task carries no hold, no human crew, none of
+`no-auto-approve`, `breaking-change`, `security` and `design`, and was not created by a human or
+on an operator's request
+([mandate and authority](../../resident-orchestrator/specs/mandate-and-authority.md#archiving-superseded-work)).
+Core verifies the evidence and records it, the reason and the cycle's action key in the archive
+note. That archive is not `irreversible` for the operator. Any other archive, every rejection and
+every landing stay `irreversible`. The operator confirmed this carve-out on 2026-12-10
+([ORB-34679]); [ORB-34718] built it.
 
 An asker that marks a waiver `reversible` is the failure the sample shows seven times. Three
 things stand against it: the raise guidance names the three new kinds with the sampled cases as
@@ -110,8 +131,9 @@ still answers everything, with each reader's verdict recorded beside the operato
 
 ## 3. One routing table
 
-Resident consensus already routes a seat's own decisions by tag through `[consensus.decisions]`,
-four lists from no reader to the operator. This design routes every request through that table.
+Resident consensus ([ORB-32037]) already routes a seat's own decisions by tag through
+`[consensus.decisions]`, four lists from no reader to the operator. This design routes every
+request through that table.
 No second table is added.
 
 ### 3.1 The route
@@ -136,7 +158,7 @@ Shipped defaults for the kinds core defines, which the operator overrides in `[c
 | `no_approval` | `routine` |
 | `leader_approval` (one reader) | `reversible` |
 | `quorum_approval` | none |
-| `operator_only` | `irreversible`, `spend`, `authority`, `direction`, `exception`, `taste`, `unknown` |
+| `operator_only` | `irreversible`, `spend`, `authority`, `direction`, `exception`, `taste`, `unknown`. A partial criterion on a landed task is not `exception` for a resident holding `accept_shortfall` (§1), and an evidenced archive of superseded work is not `irreversible` for a resident holding `archive_superseded` (§2) |
 
 The operator's own tags (`design`, `priority`, `release` and the rest) keep working as they do.
 
@@ -239,7 +261,7 @@ an escalation.
 |---|---|---|
 | `task: <id>` | That task is `done` | The `blocked_by` relation, as today |
 | `base_green` | The base branch's required checks pass | The cached base state the attention projection keeps; no forge call on a tick |
-| `provider: <name>` | The provider hold ends | The provider hold, as today |
+| `provider: <name>` | The provider hold ends and no live gating usage limit holds that provider | The provider hold and the host's live provider-limit gate |
 
 - **A machine names the wait where it can see it.** When the required check that failed on the
   candidate also fails on the base head, the block is `base_green` without asking the recovery
@@ -278,13 +300,13 @@ call comes from it.
 
 | Binding | How Orbit knows the caller | Exists | Strength |
 |---|---|---|---|
-| A resident cycle | The run's broker socket checks kernel peer credentials against the sandbox the host started (`host/plugin/broker/peer.rs`); the run id comes from the host's dispatch record, never from the request | Yes | The caller cannot claim it by setting a value |
+| A resident cycle | The authenticated broker ([ORB-26169]) socket checks kernel peer credentials against the sandbox the host started (`host/plugin/broker/peer.rs`); the run id comes from the host's dispatch record, never from the request | Yes | The caller cannot claim it by setting a value |
 | An MCP session | A session id the server process mints at start and keeps in memory; capabilities fixed by the server's start flags; the client's own name recorded as a claim (`crates/orbit-mcp/src/adapter/`) | Yes | Whoever starts the server chooses its flags. No stored session record exists |
 | The operator override | One environment variable | Yes | An accident guard by its own description, not a boundary |
 
 **An interactive session cannot be bound to a mandate today.** The guard admits a right-gated
 call only from the broker of a live `resident_cycle_pipeline` run
-(`admit_resident_cycle_call`, `app/resident/guard.rs`). A session has no host-started sandbox
+(`admit_resident_cycle_call`, `app/resident/guard/grant.rs`). A session has no host-started sandbox
 and no run.
 
 ### 6.1 The resident shift is the default holder
@@ -426,5 +448,8 @@ override can go once stage 5 is live.
 - [ORB-22808] — removed decision assistance with the configuration simplification.
 - [ORB-32037] — designed standing residents and resident consensus, whose lists this reuses.
 - [ORB-26169] — the authenticated resident broker.
+- [ORB-34717] — carved a resident's `accept_shortfall` of a partial criterion on a landed task out of `exception`.
+- [ORB-34718] — carved a resident's evidenced `archive_superseded` archive of superseded work out of `irreversible`.
+- [ORB-34679] — records the operator's approval of both carve-outs.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

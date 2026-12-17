@@ -26,7 +26,7 @@ use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::Provider;
 
 use super::gate::reading_lifetime;
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 use crate::runtime::run::task_coupling::provider_hold::same_provider;
 
 /// What a surface adds to a reading that undercounts.
@@ -40,12 +40,12 @@ pub(crate) const PARTIAL_NOTE: &str = "partial: some invocations report no cost"
 /// unreadable store does; so does a crew budget naming a crew this host
 /// does not define with `env`.
 pub(crate) fn provider_limit_observations(
-    rt: &OrbitRuntime,
+    rt: &Host,
     now: DateTime<Utc>,
 ) -> Result<Vec<ProviderLimitObservation>, OrbitError> {
-    let mut observations = rt.provider_limits()?;
+    let mut observations = rt.stored().provider_limits()?;
     let policy = rt.provider_limit_policy();
-    let registry = rt.settings().crews();
+    let registry = rt.base().settings().crews();
     for budget in &policy.budgets {
         let (provider, account) = match &budget.target {
             ProviderLimitTarget::Provider(provider) => (provider.as_str(), None),
@@ -69,7 +69,10 @@ pub(crate) fn provider_limit_observations(
             continue;
         }
         let since = now - Duration::hours(budget.window_hours.into());
-        match rt.provider_ledger_entries(&ledger_names(parsed), account, since) {
+        match rt
+            .stored()
+            .provider_ledger_entries(&ledger_names(parsed), account, since)
+        {
             Ok(entries) => observations.push(ledger_observation(
                 budget,
                 (provider, account),

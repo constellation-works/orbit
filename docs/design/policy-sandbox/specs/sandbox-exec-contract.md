@@ -3,7 +3,7 @@ type: design
 summary: "Spec: Sandboxed Exec Contract"
 tags: ["policy-sandbox"]
 last_validated: 2026-10-21
-last_updated: 2026-11-02
+created_date: 2026-04-26
 ---
 
 # Spec: Sandboxed Exec Contract

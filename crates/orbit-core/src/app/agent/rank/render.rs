@@ -2,13 +2,13 @@ use orbit_types::telemetry::AgentExecutionIdentity;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap};
 
-use super::super::{AgentFacts, Owner, WindowBounds};
 use super::board;
 use super::board::ModelRow;
 use super::compute::Scales;
 use super::execution::{ExecutionCounts, execution_json};
 use super::measures::{MEASURE_COUNT, MEASURES, REVIEW_OUTCOME, review_supported, weighted_terms};
 use crate::app::agent::score::REVIEW_MIN_SUPPORT;
+use crate::app::agent::{AgentFacts, Owner, WindowBounds};
 
 pub(super) fn crews_json(row: &ModelRow) -> Vec<Value> {
     row.crews

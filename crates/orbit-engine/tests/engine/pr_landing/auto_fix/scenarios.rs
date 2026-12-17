@@ -988,6 +988,7 @@ fn seed_auto_fix_history_decision(
         .entry(TASK_ID.into())
         .or_default()
         .push(TaskHistoryEntry {
+            actor: None,
             at: Utc::now(),
             by: "system".into(),
             event: event.into(),
@@ -2898,6 +2899,15 @@ fn published_ci_repair_conflict_refresh_keeps_authenticated_head_and_guards() {
                         "conflict recovery retains the owned H1 lease"
                     );
                     assert_eq!(conflict.conflicting_paths, vec![FEATURE.to_string()]);
+                    // [ORB-35410] The review-only watcher spent its conflict
+                    // attempt on exactly the head the stopped rebase holds:
+                    // the record the conflict-recovery leaf's admission
+                    // requires in place of `completion: done`.
+                    let attempt = repair_attempts(&host).pop().unwrap();
+                    assert_eq!(attempt.blocker, PrAutoFixBlocker::Conflict);
+                    assert_eq!(attempt.head_sha, repaired);
+                    assert_eq!(attempt.run_id, RUN_ID);
+                    assert_eq!(input["completion"], "review");
                     let recovered_fx = Fixture {
                         candidate: repaired.clone(),
                         ..fx
@@ -2989,9 +2999,9 @@ fn auto_fix_anchors_emitted_failure_after_printed_commands_and_before_cleanup() 
         "raw raw_timestamp_tabs raw_timestamp_tabbed_error raw_timestamp_tabbed_compiler columns successful_step unclosed orphan truncated incomplete selected wrong_step",
         |case, row| {
             let actual =
-                "step.sh: line 8: scripts/ci-download-verified.sh: No such file or directory";
+                "step.sh: line 8: scripts/ci/ci-download-verified.sh: No such file or directory";
             let signature =
-                "step.sh: line <n>: scripts/ci-download-verified.sh: no such file or directory";
+                "step.sh: line <n>: scripts/ci/ci-download-verified.sh: no such file or directory";
             let display = "##[group]Run preflight\n  emit \"::error title=insufficient runner disk::need more space\"\n  error[E0123]: printed compiler text\n  lost communication with the server\n##[endgroup]\n";
             let (fx, host) = opened_review(row);
             host.script(
@@ -3291,10 +3301,12 @@ fn auto_fix_watches_required_running_beside_optional_failure() {
                 [
                     ("PR status".into(), 15_000),
                     ("PR required checks".into(), 15_000),
-                    // [ORB-24403] The second BLOCKED poll still shows the
-                    // cached required check pending, so it reads no
-                    // required checks; the success poll reads fresh.
-                    ("PR status".into(), 10_000),
+                    // Check-wait polls verify current PR state before reading check runs.
+                    // Concluded checks fall through to the full gate read.
+                    ("PR check-wait identity".into(), 10_000),
+                    ("commit check runs".into(), 10_000),
+                    ("PR check-wait identity".into(), 5_000),
+                    ("commit check runs".into(), 5_000),
                     ("PR status".into(), 5_000),
                     ("PR required checks".into(), 5_000)
                 ],
@@ -4216,10 +4228,12 @@ fn required_test_check(fx: &Fixture, conclusion: &str, failed: &[&str]) -> Value
         "pullRequest":{"headRefOid":fx.candidate,"commits":{"nodes":[{"commit":{
             "oid":fx.candidate,"statusCheckRollup":{"contexts":{
                 "pageInfo":{"hasNextPage":false},"nodes":[{
-                    "name":"test","isRequired":true,"status":"COMPLETED","conclusion":conclusion
+                    "name":"test","isRequired":true,"status":"COMPLETED","conclusion":conclusion,
+                    "checkSuite":{"app":{"databaseId":1},"workflowRun":null}
                 }]
             }},
-            "checkSuites":{"pageInfo":{"hasNextPage":false},"nodes":[{"checkRuns":{
+            "checkSuites":{"pageInfo":{"hasNextPage":false},"nodes":[{
+                "app":{"databaseId":1},"workflowRun":null,"checkRuns":{
                 "pageInfo":{"hasNextPage":false},
                 "nodes":failed.iter().map(|name| json!({"name":name})).collect::<Vec<_>>()
             }}]}
@@ -4966,7 +4980,7 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
 fn failed_check_base_refresh_refuses_before_publication() {
     auto_fix_table(
         "auto_fix::failed_check_base_refresh_refuses_before_publication",
-        "validation_failed base_moved",
+        "validation_failed base_moved merge_moved validation_moved",
         |case, row| {
             let (fx, host) = opened_review(row);
             let shared = "error[E0433]: cannot find module `broken_base`\n";
@@ -4977,7 +4991,7 @@ fn failed_check_base_refresh_refuses_before_publication() {
             let mut input = waited_auto_fix_input(&fx, 30, Some(5));
             input["base_sync"] = json!("remote");
 
-            let expected_error = if case == "base_moved" {
+            let expected_error = if case != "validation_failed" {
                 // Move the remote only after Git returns the diagnosed SHA
                 // for the completion preflight, before publication can start.
                 let remote = fx.forge.join("remote.git");
@@ -4997,22 +5011,42 @@ fn failed_check_base_refresh_refuses_before_publication() {
                         "unexamined base",
                     ],
                 );
+                git(&fx.repo, &["fetch", remote.to_str().unwrap(), &next]);
                 let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
                     .map(|dir| dir.join("git"))
                     .find(|path| path.is_file())
                     .unwrap();
                 let wrapper = row.join("bin/git");
+                let stage = match case {
+                    "merge_moved" => "merge",
+                    "validation_moved" => "validation",
+                    _ => "publish",
+                };
                 fs::write(
                     &wrapper,
                     format!(
                         "#!/bin/sh\nset -eu\n\
                          case \"$*\" in\n\
                          *' rev-parse --verify refs/remotes/origin/{BASE}^{{commit}}')\n\
-                         if [ -f '{forge}/base-reserved' ] && [ ! -f '{forge}/base-moved' ]; then\n\
-                           '{real_git}' \"$@\"\n\
-                           '{real_git}' --git-dir='{remote}' update-ref refs/heads/{BASE} '{next}' '{tip}'\n\
-                           touch '{forge}/base-moved'\n\
-                           exit 0\n\
+                         if [ -f '{forge}/base-reserved' ]; then\n\
+                           if [ ! -f '{forge}/resolved' ]; then\n\
+                             touch '{forge}/resolved'\n\
+                           elif [ ! -f '{forge}/preflight' ]; then\n\
+                             touch '{forge}/preflight'\n\
+                             if [ '{stage}' = merge ]; then\n\
+                               '{real_git}' update-ref refs/remotes/origin/{BASE} '{next}' '{tip}'\n\
+                             fi\n\
+                           elif [ ! -f '{forge}/base-moved' ]; then\n\
+                             if [ '{stage}' = validation ]; then\n\
+                               '{real_git}' update-ref refs/remotes/origin/{BASE} '{next}' '{tip}'\n\
+                             elif [ '{stage}' = publish ]; then\n\
+                               '{real_git}' \"$@\"\n\
+                               '{real_git}' --git-dir='{remote}' update-ref refs/heads/{BASE} '{next}' '{tip}'\n\
+                               touch '{forge}/base-moved'\n\
+                               exit 0\n\
+                             fi\n\
+                             touch '{forge}/base-moved'\n\
+                           fi\n\
                          fi ;;\n\
                          esac\n\
                          exec '{real_git}' \"$@\"\n",
@@ -5031,13 +5065,63 @@ fn failed_check_base_refresh_refuses_before_publication() {
                 "23"
             };
 
-            let result = super::complete_with_logical_clock(&host, &input);
+            let error = if case == "validation_failed" {
+                super::complete_with_logical_clock(&host, &input)
+                    .expect_err(case)
+                    .to_string()
+            } else {
+                let unexpected = ["unexpected_step", "unexpected_final", "unexpected_failure"];
+                arm_unexpected_actions(&host, &unexpected);
+                let mut job = job_asset(json!([{
+                    "id": "complete", "target": "activity:pr_complete",
+                    "recovery_activity": "unexpected_step", "default_input": input,
+                }]));
+                job.final_recovery_activity = Some("unexpected_final".into());
+                job.failure_activity = Some("unexpected_failure".into());
+                let error = run_job(
+                    &host,
+                    job,
+                    &[
+                        ("pr_complete", "pr_complete"),
+                        ("unexpected_step", "unexpected_step"),
+                        ("unexpected_final", "unexpected_final"),
+                        ("unexpected_failure", "unexpected_failure"),
+                    ],
+                    RUN_ID,
+                    json!({}),
+                    None,
+                )
+                .expect_err(case);
+                let refusal = DeliveryRefusal::BaseChaseExhausted;
+                assert!(
+                    matches!(
+                        &error,
+                        DispatchError::DeliveryRefused { refusal: actual, .. } if *actual == refusal
+                    ),
+                    "{case}: {error}"
+                );
+                assert_eq!(
+                    orbit_types::workflow::HeldFailure::of(
+                        Some(error.failure_code()),
+                        Some(&error.to_string())
+                    ),
+                    Some(orbit_types::workflow::HeldFailure::DeliveryRefused(refusal))
+                );
+                assert_no_unexpected_ran(&host, &unexpected, case);
+                assert!(repair_attempts(&host).is_empty(), "{case}");
+                error.to_string()
+            };
             if case == "base_moved" {
                 assert_ne!(fx.remote_tip(BASE), tip);
             }
-            assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}: {result:?}");
-            let error = result.expect_err(case).to_string();
+            assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}: {error}");
             assert!(error.contains(expected_error), "{case}: {error}");
+            if case == "merge_moved" {
+                assert_eq!(fx.head(), fx.candidate, "merge must not start");
+            } else if case != "validation_failed" {
+                assert_ne!(fx.head(), fx.candidate, "local refresh must be merged");
+            }
+            assert_eq!(fx.forge_state("merged"), None, "{case}");
             if case == "validation_failed" {
                 assert_validated_head(&host, &fx.head(), case);
                 // A prior source-repair admission cannot publish the local
@@ -6729,6 +6813,374 @@ fn auto_fix_includes_authenticated_waiter_dependency_failure() {
                 "repair evidence remains bounded: {}",
                 error.len()
             );
+        },
+    );
+}
+
+/// Multi-partition waiter repair evidence lists every failed job in the run,
+/// reports still-running siblings as pending with an incomplete inventory at
+/// deadline, and preserves all authentication and scope rejections.
+#[test]
+fn auto_fix_names_every_failed_sibling_partition_and_preserves_rejections() {
+    auto_fix_table(
+        "auto_fix::auto_fix_names_every_failed_sibling_partition_and_preserves_rejections",
+        "multi_completed single_only multi_large_budget pending_at_deadline foreign_excluded step_fallback_inconclusive forged_multi final_recovery_multi",
+        |case, row| {
+            let (fx, host, _) = super::ci_rerun::fixture(row);
+            let path = fx.forge.join("retry-config.json");
+            let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            config["required"] = json!(["lint"]);
+            config["job_names"] = json!(["test", "lint", "part7", "part11", "passing"]);
+            config["job_steps"] = json!({
+                "test": "Step 6",
+                "lint": "Wait",
+                "part7": "Step 7",
+                "part11": "Step 11",
+                "passing": "Step Pass",
+            });
+            let multi_fail = !matches!(case, "single_only" | "step_fallback_inconclusive");
+            config["conclusions"] = json!({
+                "test": "failure",
+                "lint": "failure",
+                "part7": if multi_fail { "failure" } else { "success" },
+                "part11": if multi_fail { "failure" } else { "success" },
+                "passing": "success",
+            });
+            match case {
+                "multi_completed" => {
+                    // Siblings 7 and 11 are still running during initial snapshots
+                    // and complete as failed on a fresh listing within the deadline.
+                    config["pending_jobs"] = json!({"part7": 4, "part11": 4});
+                }
+                "pending_at_deadline" => {
+                    config["pending_jobs"] = json!({"part7": Value::Null});
+                }
+                "foreign_excluded" => {
+                    // Even if the foreign jobs' logs are 404, repair evidence still
+                    // authenticates the valid run because foreign jobs are excluded.
+                    config["log_404_jobs"] = json!([2001, 2002, 2003]);
+                    let foreign_head = "0".repeat(40);
+                    let foreign_job =
+                        |id: u64, run_id: u64, attempt: u64, sha: &str, name: &str| {
+                            json!({
+                                "id": id,
+                                "run_id": run_id,
+                                "run_attempt": attempt,
+                                "head_sha": sha,
+                                "name": name,
+                                "status": "completed",
+                                "conclusion": "failure",
+                                "started_at": "2026-10-29T10:00:00Z",
+                                "completed_at": "2026-10-29T10:01:00Z",
+                                "steps": [{
+                                    "name": "Foreign Step",
+                                    "number": 1,
+                                    "status": "completed",
+                                    "conclusion": "failure",
+                                }],
+                            })
+                        };
+                    config["extra_commit_runs"] = json!([
+                        {
+                            "run": {
+                                "id": 702,
+                                "workflow_id": 601,
+                                "run_attempt": 1,
+                                "head_sha": fx.candidate,
+                            },
+                            "jobs": [foreign_job(2001, 702, 1, &fx.candidate, "foreign-run")],
+                        },
+                        {
+                            "run": {
+                                "id": 700,
+                                "workflow_id": 600,
+                                "run_attempt": 2,
+                                "head_sha": fx.candidate,
+                            },
+                            "jobs": [foreign_job(2002, 700, 2, &fx.candidate, "foreign-attempt")],
+                        },
+                        {
+                            "run": {
+                                "id": 700,
+                                "workflow_id": 600,
+                                "run_attempt": 1,
+                                "head_sha": foreign_head,
+                            },
+                            "jobs": [foreign_job(2003, 700, 1, &foreign_head, "foreign-head")],
+                        },
+                    ]);
+                }
+                "forged_multi" => {
+                    config["changed_helper"] = json!(true);
+                }
+                _ => {}
+            }
+            fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+
+            let mut part6_log = "test\tStep 6\terror: failure in partition 6\n".to_string();
+            let mut part7_log = "part7\tStep 7\terror: failure in partition 7\n".to_string();
+            let mut part11_log = "part11\tStep 11\terror: failure in partition 11\n".to_string();
+            if case == "multi_large_budget" {
+                part6_log.push_str(&"test\tStep 6\tmore part 6 output\n".repeat(120));
+                part7_log.push_str(&"part7\tStep 7\tmore part 7 output\n".repeat(120));
+                part11_log.push_str(&"part11\tStep 11\tmore part 11 output\n".repeat(120));
+            }
+            fs::write(fx.forge.join("retry-log-1000"), part6_log).unwrap();
+            fs::write(fx.forge.join("retry-log-1002"), part7_log).unwrap();
+            fs::write(fx.forge.join("retry-log-1003"), part11_log).unwrap();
+            if case == "foreign_excluded" {
+                fs::write(
+                    fx.forge.join("retry-log-2001"),
+                    "foreign-run\tForeign Step\terror: foreign run failure\n",
+                )
+                .unwrap();
+                fs::write(
+                    fx.forge.join("retry-log-2002"),
+                    "foreign-attempt\tForeign Step\terror: foreign attempt failure\n",
+                )
+                .unwrap();
+                fs::write(
+                    fx.forge.join("retry-log-2003"),
+                    "foreign-head\tForeign Step\terror: foreign head failure\n",
+                )
+                .unwrap();
+            }
+            if case == "step_fallback_inconclusive" {
+                fs::write(
+                    fx.forge.join("retry-log-1001"),
+                    "lint\tWait\t##[group]Run check\nlint\tWait\t##[endgroup]\nlint\tWait\t##[error]Process completed with exit code 1.\n",
+                )
+                .unwrap();
+                let err = super::complete_with_logical_clock(&host, &auto_fix_input(&fx))
+                    .expect_err("step_fallback log must remain inconclusive");
+                assert!(
+                    matches!(
+                        &err,
+                        OrbitError::DeliveryRefused {
+                            refusal: DeliveryRefusal::CheckEvidenceInconclusive,
+                            message,
+                        } if message.contains("names no emitted diagnostic")
+                    ),
+                    "{case}: expected CheckEvidenceInconclusive, got {err:?}"
+                );
+                assert!(repair_attempts(&host).is_empty(), "{case}");
+                return;
+            }
+            if case == "final_recovery_multi" {
+                let host = DeliveryHost::new(&fx.repo, TaskStatus::Review);
+                host.publish_pr(TASK_ID);
+                seed_spent(&host, 1, PrAutoFixBlocker::FailedChecks, RUN_ID);
+                script_workspace_checkpoint(&fx, &host);
+                host.script(
+                    "test_final_decision",
+                    json!({
+                        "decision": "escalate",
+                        "diagnosis": "inspect all partitions",
+                        "human_action": "repair",
+                    }),
+                );
+                let job = completion_with_final_recovery(&auto_fix_input(&fx), false);
+                let outcome = run_job(
+                    &host,
+                    job,
+                    &[
+                        ("checkpoint", "test_checkpoint"),
+                        ("pr_complete", "pr_complete"),
+                        ("decide", "test_final_decision"),
+                    ],
+                    RUN_ID,
+                    json!({"task_ids": [TASK_ID]}),
+                    None,
+                );
+                assert!(!matches!(&outcome, Ok(outcome) if outcome.success));
+                let recovery = host
+                    .scripted_inputs
+                    .lock()
+                    .unwrap()
+                    .get("test_final_decision")
+                    .cloned()
+                    .expect("final recovery must receive multi-partition evidence");
+                let failures = recovery["required_check_failures"]["failed_checks"]
+                    .as_array()
+                    .unwrap();
+                let evidence = failures
+                    .iter()
+                    .find(|entry| entry["name"] == "lint")
+                    .and_then(|entry| entry["evidence"].as_str())
+                    .expect("lint failure evidence");
+                let (detail, excerpt) = evidence.split_once("log excerpt:\n").unwrap();
+                assert!(
+                    !detail.contains("dependency evidence unavailable"),
+                    "{evidence}"
+                );
+                for expected in [
+                    "CI / test (run 700, job 1000)",
+                    "Step 6",
+                    "failure in partition 6",
+                    "CI / part7 (run 700, job 1002)",
+                    "Step 7",
+                    "failure in partition 7",
+                    "CI / part11 (run 700, job 1003)",
+                    "Step 11",
+                    "failure in partition 11",
+                ] {
+                    assert!(
+                        excerpt.contains(expected),
+                        "missing {expected} in {evidence}"
+                    );
+                }
+                assert!(
+                    !excerpt.contains("CI / lint (run 700, job 1001)"),
+                    "{evidence}"
+                );
+                assert!(excerpt.len() <= 2048, "excerpt length: {}", excerpt.len());
+                return;
+            }
+
+            let input = if matches!(case, "multi_completed" | "pending_at_deadline") {
+                waited_auto_fix_input(&fx, 10, None)
+            } else {
+                auto_fix_input(&fx)
+            };
+            let error = super::complete_with_logical_clock(&host, &input)
+                .unwrap_err()
+                .to_string();
+            assert!(is_check_repair(&error), "{case}: {error}");
+            assert!(fx.forge_lines("retry-sends").is_empty(), "{case}");
+            assert_eq!(repair_attempts(&host).len(), 1, "{case}");
+            let evidence = error
+                .split_once("; CI retry diagnostic:")
+                .map_or(error.as_str(), |(evidence, _)| evidence);
+            let (detail, excerpt) = evidence.split_once("log excerpt:\n").unwrap();
+            assert!(
+                excerpt.len() <= 2048,
+                "{case}: excerpt exceeds the per-job limit: {}",
+                excerpt.len()
+            );
+            assert!(error.len() < 12000, "{case}: error length {}", error.len());
+
+            match case {
+                "multi_completed" | "multi_large_budget" | "foreign_excluded" => {
+                    assert!(
+                        !detail.contains("dependency evidence unavailable"),
+                        "{case}: {error}"
+                    );
+                    for expected in [
+                        "CI / test (run 700, job 1000)",
+                        "Step 6",
+                        "failure in partition 6",
+                        "CI / part7 (run 700, job 1002)",
+                        "Step 7",
+                        "failure in partition 7",
+                        "CI / part11 (run 700, job 1003)",
+                        "Step 11",
+                        "failure in partition 11",
+                    ] {
+                        assert!(
+                            excerpt.contains(expected),
+                            "{case}: missing {expected} in {error}"
+                        );
+                    }
+                    assert!(
+                        !excerpt.contains("CI / passing") && !excerpt.contains("job 1004"),
+                        "{case}: passing sibling must not appear: {error}"
+                    );
+                    assert!(
+                        !excerpt.contains("CI / lint (run 700, job 1001)"),
+                        "{case}: waiter must not be counted as a root failure: {error}"
+                    );
+                    if case == "foreign_excluded" {
+                        for forbidden in [
+                            "foreign-run",
+                            "foreign-attempt",
+                            "foreign-head",
+                            "foreign run failure",
+                            "foreign attempt failure",
+                            "foreign head failure",
+                            "job 2001",
+                            "job 2002",
+                            "job 2003",
+                        ] {
+                            assert!(
+                                !error.contains(forbidden),
+                                "{case}: foreign job leaked ({forbidden}): {error}"
+                            );
+                        }
+                    }
+                }
+                "single_only" => {
+                    assert!(
+                        !detail.contains("dependency evidence unavailable"),
+                        "{case}: {error}"
+                    );
+                    for expected in [
+                        "CI / test (run 700, job 1000)",
+                        "Step 6",
+                        "failure in partition 6",
+                    ] {
+                        assert!(
+                            excerpt.contains(expected),
+                            "{case}: missing {expected} in {error}"
+                        );
+                    }
+                    for forbidden in [
+                        "part7",
+                        "part11",
+                        "passing",
+                        "job 1002",
+                        "job 1003",
+                        "job 1004",
+                        "CI / lint (run 700, job 1001)",
+                    ] {
+                        assert!(
+                            !excerpt.contains(forbidden),
+                            "{case}: unexpected {forbidden} in {error}"
+                        );
+                    }
+                }
+                "pending_at_deadline" => {
+                    assert!(
+                        detail.contains("dependency evidence unavailable"),
+                        "{case}: {error}"
+                    );
+                    assert!(
+                        detail.contains("inventory is incomplete"),
+                        "{case}: must report incomplete inventory: {error}"
+                    );
+                    assert!(
+                        detail.contains("CI / part7")
+                            && detail.contains("job 1002")
+                            && detail.contains("pending: in_progress"),
+                        "{case}: must report in_progress sibling as pending: {error}"
+                    );
+                    assert!(
+                        excerpt.contains("orbit-dependency-evidence")
+                            && !error.contains("failure in partition 6"),
+                        "{case}: must not emit authenticated dependency excerpt: {error}"
+                    );
+                }
+                "forged_multi" => {
+                    assert!(
+                        detail.contains("dependency evidence unavailable"),
+                        "{case}: {error}"
+                    );
+                    assert!(
+                        excerpt.contains("orbit-dependency-evidence"),
+                        "{case}: {error}"
+                    );
+                    for forbidden in [
+                        "failure in partition 6",
+                        "failure in partition 7",
+                        "failure in partition 11",
+                    ] {
+                        assert!(
+                            !error.contains(forbidden),
+                            "{case}: unauthenticated waiter must not leak {forbidden}: {error}"
+                        );
+                    }
+                }
+                _ => unreachable!("unhandled case {case}"),
+            }
         },
     );
 }

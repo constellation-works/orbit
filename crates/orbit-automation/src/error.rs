@@ -1,7 +1,8 @@
 //! Typed failures from deterministic automation rules.
 
 use orbit_common::OrbitError;
-use std::{fmt, sync::Arc};
+use std::fmt;
+use std::sync::Arc;
 
 /// In-process deferral codes. Display preserves the historical diagnostic text.
 ///

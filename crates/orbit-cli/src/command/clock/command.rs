@@ -26,25 +26,6 @@ pub struct ClockCommand {
     pub command: ClockSubcommand,
 }
 
-#[derive(Subcommand)]
-pub enum ClockSubcommand {
-    /// Show configured cadence and native manager state
-    Status,
-    /// Disable scheduled ticks; manual `orbit clock tick` remains available
-    Pause,
-    /// Enable scheduled ticks using the configured cadence
-    Enable,
-    /// Rewrite the installed clock unit when it names a missing, moved, or stale program
-    Repair,
-    /// Persist a whole-minute cadence and reload the installed clock unit
-    Set {
-        #[arg(long)]
-        cadence_seconds: u64,
-    },
-    /// Evaluate due routines and auto-tasks on this host
-    Tick(ClockTickArgs),
-}
-
 impl ClockCommand {
     pub fn execute_without_runtime(
         self,
@@ -129,6 +110,25 @@ impl ClockCommand {
             }
         }
     }
+}
+
+#[derive(Subcommand)]
+pub enum ClockSubcommand {
+    /// Show configured cadence and native manager state
+    Status,
+    /// Disable scheduled ticks; manual `orbit clock tick` remains available
+    Pause,
+    /// Enable scheduled ticks using the configured cadence
+    Enable,
+    /// Rewrite the installed clock unit when it names a missing, moved, or stale program
+    Repair,
+    /// Persist a whole-minute cadence and reload the installed clock unit
+    Set {
+        #[arg(long)]
+        cadence_seconds: u64,
+    },
+    /// Evaluate due routines and auto-tasks on this host
+    Tick(ClockTickArgs),
 }
 
 /// `orbit clock status` as a detail payload: one JSON object under
@@ -231,7 +231,7 @@ fn selected_global_root(
         .is_some_and(|root| !root.trim().is_empty());
     if root_override.is_some() || has_env_override {
         let cwd = std::env::current_dir().map_err(|error| OrbitError::Io(error.to_string()))?;
-        return RegisteredRuntimeFactory::resolve_roots_for_cwd(&cwd, root_override)
+        return RegisteredRuntimeFactory::resolve_roots_for_cwd(env, &cwd, root_override)
             .map(|roots| roots.global_root);
     }
     resolved.global_orbit_dir().map(Path::to_path_buf)

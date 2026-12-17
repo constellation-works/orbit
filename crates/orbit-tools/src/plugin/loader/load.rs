@@ -231,12 +231,16 @@ pub fn resolve_plugin_definitions(
 /// plus a `*` wildcard in its final component. A wildcard whose directory is
 /// absent matches nothing: a manifest may declare the conventional layout for
 /// a kind it ships none of.
+///
+/// Each canonical file appears once, at its first match: overlapping
+/// patterns (a literal and a wildcard, or two wildcards) do not repeat it.
 fn resolve_patterns(
     root: &Path,
     patterns: &[String],
     field: &str,
 ) -> Result<Vec<PathBuf>, PluginLoadError> {
     let mut resolved = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     for (index, pattern) in patterns.iter().enumerate() {
         let field = format!("{field}[{index}]");
         let pattern = pattern.trim();
@@ -253,7 +257,9 @@ fn resolve_patterns(
                 )
                 .into());
             }
-            resolved.push(path);
+            if seen.insert(path.clone()) {
+                resolved.push(path);
+            }
             continue;
         }
         let Ok(entries) = std::fs::read_dir(&directory) else {
@@ -274,9 +280,8 @@ fn resolve_patterns(
             }
         }
         matched.sort();
-        resolved.extend(matched);
+        resolved.extend(matched.into_iter().filter(|path| seen.insert(path.clone())));
     }
-    resolved.dedup();
     Ok(resolved)
 }
 

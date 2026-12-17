@@ -354,6 +354,7 @@ fn task_update_and_add_accept_valid_context_selectors(workspace: &TestWorkspace)
 fn lint_sweep_reports_the_surface_a_restoration_leaves(workspace: &TestWorkspace) {
     let pruned_history = || {
         vec![TaskHistoryEntry {
+            actor: None,
             at: Utc::now(),
             by: "system".into(),
             event: "context_files_pruned".into(),
@@ -1243,7 +1244,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
             shared_root: workspace.work.join(".orbit"),
             local_root: workspace.work.join(".orbit"),
         })
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .expect("open CLI fixture runtime");
 
     let add_with_status = |title: &str, status: TaskStatus| -> String {
@@ -1270,6 +1271,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
     };
     let seed_published_candidate = |id: &str, state: JobRunState, pr_number: Option<&str>| {
         let run = runtime
+            .stored()
             .stores()
             .jobs()
             .insert_job_run(
@@ -1282,6 +1284,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
             .expect("insert run");
         if state == JobRunState::Running {
             runtime
+                .stored()
                 .stores()
                 .jobs()
                 .mark_job_run_running(
@@ -1292,6 +1295,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
                 .expect("mark running run");
         } else {
             runtime
+                .stored()
                 .stores()
                 .jobs()
                 .finalize_job_run(&run.run_id, state, Utc::now(), Some(1))
@@ -1306,7 +1310,8 @@ fn requeue_discard_candidate_shares_operator_admission() {
             "branch": format!("orbit/{id}-aaaa1111"),
             "head_sha": "abc",
         });
-        core_run::write_run_state(&runtime, &run.run_id, &pipeline).expect("write pipeline state");
+        core_run::write_run_state(runtime.stored(), &run.run_id, &pipeline)
+            .expect("write pipeline state");
         if let Some(pr) = pr_number {
             orbit_core::test_support::EngineHost::new(&runtime)
                 .apply_task_automation_update(
@@ -1330,6 +1335,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
     let live_parent_id = add_with_status("Live parent review candidate", TaskStatus::Review);
     seed_published_candidate(&live_parent_id, JobRunState::Interrupted, None);
     let parent = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run(
@@ -1341,6 +1347,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
         )
         .expect("insert parent");
     runtime
+        .stored()
         .stores()
         .jobs()
         .mark_job_run_running(
@@ -1397,7 +1404,7 @@ esac
     let run_cli = |args: &[&str]| -> Output { run_cli_env(args, &[("ORBIT_OPERATOR", "1")]) };
 
     // A non-operator caller stays refused before changing history.
-    let review_history_before = core_task::get_task_history(&runtime, &review_id).unwrap();
+    let review_history_before = core_task::get_task_history(runtime.stored(), &review_id).unwrap();
     let unauth = run_cli_env(
         &[
             "task",
@@ -1416,7 +1423,7 @@ esac
         String::from_utf8_lossy(&unauth.stderr)
     );
     assert_eq!(
-        core_task::get_task_history(&runtime, &review_id)
+        core_task::get_task_history(runtime.stored(), &review_id)
             .unwrap()
             .len(),
         review_history_before.len()
@@ -1439,7 +1446,7 @@ esac
         String::from_utf8_lossy(&blank.stderr)
     );
     assert_eq!(
-        core_task::get_task_history(&runtime, &review_id)
+        core_task::get_task_history(runtime.stored(), &review_id)
             .unwrap()
             .len(),
         review_history_before.len()
@@ -1454,11 +1461,13 @@ esac
         String::from_utf8_lossy(&no_discard.stderr)
     );
     assert_eq!(
-        core_task::get_task(&runtime, &review_id).unwrap().status,
+        core_task::get_task(runtime.stored(), &review_id)
+            .unwrap()
+            .status,
         TaskStatus::Review
     );
     assert_eq!(
-        core_task::get_task_history(&runtime, &review_id)
+        core_task::get_task_history(runtime.stored(), &review_id)
             .unwrap()
             .len(),
         review_history_before.len()
@@ -1495,10 +1504,10 @@ esac
         "{body}"
     );
     assert_eq!(fs::read_to_string(&closed_pr).unwrap().trim(), "17");
-    let task_after = core_task::get_task(&runtime, &review_id).unwrap();
+    let task_after = core_task::get_task(runtime.stored(), &review_id).unwrap();
     assert_eq!(task_after.status, TaskStatus::Backlog);
     assert!(!core_task::task_has_discardable_candidate(&runtime, &task_after).unwrap());
-    let history_after = core_task::get_task_history(&runtime, &review_id).unwrap();
+    let history_after = core_task::get_task_history(runtime.stored(), &review_id).unwrap();
     assert!(
         history_after
             .iter()
@@ -1517,7 +1526,7 @@ esac
             .any(|e| e.event == "pull_request_closed")
     );
     assert!(
-        core_task::get_task_comments(&runtime, &review_id)
+        core_task::get_task_comments(runtime.stored(), &review_id)
             .unwrap()
             .iter()
             .any(|c| c.message.contains("discard stale review from CLI"))
@@ -1541,7 +1550,7 @@ esac
         ),
         (&review_id, TaskStatus::Backlog, "no candidate to discard"),
     ] {
-        let before_history = core_task::get_task_history(&runtime, id).unwrap();
+        let before_history = core_task::get_task_history(runtime.stored(), id).unwrap();
         let refused = run_cli(&[
             "task",
             "requeue",
@@ -1554,11 +1563,13 @@ esac
         let stderr = String::from_utf8_lossy(&refused.stderr);
         assert!(stderr.contains(expected_phrase), "{id}: {stderr}");
         assert_eq!(
-            core_task::get_task(&runtime, id).unwrap().status,
+            core_task::get_task(runtime.stored(), id).unwrap().status,
             expected_status
         );
         assert_eq!(
-            core_task::get_task_history(&runtime, id).unwrap().len(),
+            core_task::get_task_history(runtime.stored(), id)
+                .unwrap()
+                .len(),
             before_history.len()
         );
     }

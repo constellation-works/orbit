@@ -1,14 +1,14 @@
 use std::fs;
 use tempfile::tempdir;
 
-use super::super::install::{install_clock_with, validated_sweep_log_path};
-use super::super::manager::ClockPlatform;
-use super::super::settings::ClockSettings;
 use super::support::{MockRunner, systemd_activation_outputs};
+use crate::install::{install_clock_with, validated_sweep_log_path};
+use crate::manager::ClockPlatform;
+use crate::settings::ClockSettings;
 
 #[test]
 fn installed_systemd_unit_has_recovery_settings_that_pass_inspection() {
-    use super::super::inspect::{ClockUnitVerdict, RunningBinary, inspect_clock_unit_at};
+    use crate::inspect::{ClockUnitVerdict, RunningBinary, inspect_clock_unit_at};
     let root = tempdir().unwrap();
     let home = tempdir().unwrap();
     let program = root.path().join("orbit");

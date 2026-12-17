@@ -33,13 +33,13 @@ pub struct CiBaseSuspectReclassification {
 }
 
 impl CiBaseSuspectReclassification {
-    /// The JSON note this record is written as.
-    pub fn to_history_note(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(self)
-    }
-
     /// Parse a history note; `None` for any other shape.
     pub fn from_history_note(note: Option<&str>) -> Option<Self> {
         serde_json::from_str(note?).ok()
+    }
+
+    /// The JSON note this record is written as.
+    pub fn to_history_note(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
     }
 }

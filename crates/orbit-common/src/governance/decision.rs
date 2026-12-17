@@ -52,6 +52,7 @@ pub const DECISION: NounSpec<DecisionVerb> = NounSpec {
 };
 
 const GATES: &[EnumValue] = &[
+    EnumValue::plain("act_request"),
     EnumValue::plain("agent_request"),
     EnumValue::plain("block_triage"),
     EnumValue::plain("consensus_call"),
@@ -78,7 +79,7 @@ const LIST_FILTER: &[ParamSpec] = &[
     both(
         "state",
         ParamType::EnumList(STATES),
-        "Open by default; include_closed selects all.",
+        "Open by default; all with include_closed.",
         CliArgKind::flag("state"),
         "Only requests in this effective state, repeatable. Default: open, or every state with --all",
     ),
@@ -113,28 +114,28 @@ const LIST_FILTER: &[ParamSpec] = &[
     both(
         "q",
         ParamType::String,
-        "Match every term, case-insensitively.",
+        "Case-insensitive terms to match.",
         CliArgKind::flag("q"),
         "Only requests whose question, topic, answers, note, request id or task id hold every term, case-insensitively",
     ),
     both(
         "projection",
         ParamType::Enum(PROJECTIONS),
-        "Full (default), or one answer row.",
+        "full (default) or summary.",
         CliArgKind::flag("projection"),
         "full returns whole records; summary returns one row per request with its answer",
     ),
     both(
         "limit",
         ParamType::Integer,
-        "1-200; closed defaults to 50, open to all.",
+        "1-200 (default: 50 closed, all open).",
         CliArgKind::flag("limit"),
         "Page size, 1 to 200. Default: 50 when closed requests are listed, else every open request",
     ),
     both(
         "offset",
         ParamType::Integer,
-        "Matching rows to skip.",
+        "Rows to skip.",
         CliArgKind::flag("offset"),
         "Matching requests to skip before the page",
     ),
@@ -155,7 +156,8 @@ const LIST: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[LIST_FILTER],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -179,7 +181,8 @@ const SHOW: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[REQUEST_ID],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a decision request id is workspace-local and carries no host prefix",
@@ -190,38 +193,45 @@ const RAISE_PARAMS: &[ParamSpec] = &[
     mcp_only(
         "gate",
         ParamType::EnumList(GATES),
-        "Choose one gate. Use consensus_decision to raise from a seated resident cycle.",
+        "Gate (consensus_decision for a seated cycle).",
     ),
     mcp_only(
         "tags",
         ParamType::StringList,
-        "Decision tags. An empty list uses leader approval.",
+        "Decision tags ([] = leader).",
     ),
-    required(both(
+    both(
         "task_id",
         ParamType::String,
-        "Human-crew task or calling mandate ID.",
+        "Task ID (optional when raising acts).",
         CliArgKind::flag("task"),
-        "The human-crew task the decision is for",
-    )),
+        "The human-crew task the decision is for (omit when raising acts with no task)",
+    ),
+    both(
+        "host",
+        ParamType::String,
+        "Host name or machine_id.",
+        CliArgKind::flag("host"),
+        "Host where the request lives and its acts run (registered host name or machine_id)",
+    ),
     required(free_text(both(
         "question",
         ParamType::String,
-        "Decision needed in 1-2 plain sentences.",
+        "1-2 plain sentences.",
         CliArgKind::flag("question"),
         "The decision needed, in one or two sentences",
     ))),
     required(both(
         "options",
         ParamType::Array,
-        "2-4 {label, consequence, recommended, risk_tier?} objects (risk_tier: routine|reversible|irreversible|authority|spend).",
+        "JSON options (2-4, or 1 with acts).",
         CliArgKind::flag("options"),
-        "The options as a JSON array of {label, consequence, recommended, risk_tier?} objects\n\nrisk_tier may be routine, reversible, irreversible, authority or spend; omitted means unknown, and any other value is refused.",
+        "JSON options for the decision request (2-4, or 1 with acts).\n\nSee the installed Orbit skill reference `cli-flag-details.md` for details.",
     )),
     both(
         "topic",
         ParamType::String,
-        "Structured topic/rule ID (1-64 chars `[A-Za-z0-9._:/-]`).",
+        "Topic/rule ID (1-64 `[A-Za-z0-9._:/-]`).",
         CliArgKind::flag("topic"),
         "Structured topic or corpus rule id",
     ),
@@ -241,7 +251,8 @@ const RAISE: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[RAISE_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -291,6 +302,7 @@ const ANSWER: OperationSpec<DecisionVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a decision request id is workspace-local and carries no host prefix",
@@ -309,7 +321,8 @@ const REVERSE: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[REQUEST_ID],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a decision request id is workspace-local and carries no host prefix",
@@ -346,7 +359,8 @@ const RULE_AUTO: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[RULE_REF, AUTO_SETTING],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -414,7 +428,8 @@ const SUBMIT: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[REQUEST_ID, SUBMIT_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a decision request id is workspace-local and carries no host prefix",
@@ -440,7 +455,8 @@ const DIGEST: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[DIGEST_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -500,7 +516,8 @@ const PLUGIN_RAISE: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[PLUGIN_RAISE_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -555,7 +572,8 @@ const CHANNEL_REGISTER: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[CHANNEL_NAME, CHANNEL_REGISTER_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -571,7 +589,28 @@ const CHANNEL_LIST: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
+    mcp_scope: None,
+    id_route: McpIdRouteDeclaration::Unspecified,
+};
+
+const COUNCIL_REPORT: OperationSpec<DecisionVerb> = OperationSpec {
+    verb: DecisionVerb::CouncilReport,
+    cli_path: &["council-report"],
+    tool_name: "orbit.decision.council_report",
+    tool_description: "Report how often an act council agreed with the operator on the act \
+        requests both judged: by request, by act kind, and by ballot split on whether the member \
+        shares the raiser's model family. Operator CLI only: this operation has no MCP scope and \
+        is registered inactive as a tool.",
+    cli_about: "Show how often the act council agreed with the operator",
+    cli_help: CliHelp::NONE,
+    effect: Effect::Read,
+    params: &[],
+    at_least_one_of: &[],
+    retired_fields: &[],
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -587,7 +626,8 @@ const CHANNEL_REVOKE: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[CHANNEL_NAME],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -603,7 +643,8 @@ const CHANNEL_ROTATE_KEY: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[CHANNEL_NAME],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -631,7 +672,8 @@ const APPLY_TOOL_ALLOW: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[APPLY_TOOL_NAME],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -651,7 +693,8 @@ const APPLY_TOOL_REVOKE: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[APPLY_TOOL_NAME],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -671,7 +714,8 @@ const APPLY_TOOL_LIST: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -705,6 +749,8 @@ operation_registry! {
         ChannelRegister => CHANNEL_REGISTER,
         /// List this host's decision channels (operator CLI only).
         ChannelList => CHANNEL_LIST,
+        /// Report act council agreement with the operator (operator CLI only).
+        CouncilReport => COUNCIL_REPORT,
         /// Revoke a decision channel on this host (operator CLI only).
         ChannelRevoke => CHANNEL_REVOKE,
         /// Rotate a decision channel's token key (operator CLI only).

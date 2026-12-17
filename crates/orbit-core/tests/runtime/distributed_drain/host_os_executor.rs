@@ -31,7 +31,7 @@ fn a_linux_follower_leaves_a_muse_crew_and_a_macos_follower_claims_it() {
     // shipped muse asset; the follower's launch stand-in must not be what the
     // owner reads.
     declare_muse_macos(&pair.wire.owner);
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Linux));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Linux));
     let (muse, sol) = (pair.tasks[0].clone(), pair.tasks[1].clone());
     assert_eq!(pair.owner_task(&muse)["crew"], "muse-wonder");
 
@@ -49,7 +49,7 @@ fn a_linux_follower_leaves_a_muse_crew_and_a_macos_follower_claims_it() {
     );
     assert_eq!(pair.owner_task(&muse)["crew"], "muse-wonder");
 
-    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let recorded = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -85,7 +85,7 @@ fn a_linux_follower_leaves_a_muse_crew_and_a_macos_follower_claims_it() {
         "{receipt:#?}"
     );
 
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Macos));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Macos));
     let mac_drain = pair.start_drain();
     let mac_leaf = pair.running_leaf(&mac_drain, 1);
     assert_eq!(pair.claimed_task(&mac_leaf), muse);
@@ -114,13 +114,14 @@ provider = "muse"
 fn age_claim_evidence(pair: &Pair) {
     let owner = &pair.wire.owner;
     let old = (Utc::now() - chrono::Duration::days(8)).to_rfc3339();
-    let connection = rusqlite::Connection::open(owner.global_root().join("orbit.db")).unwrap();
+    let connection =
+        rusqlite::Connection::open(owner.base().global_root().join("orbit.db")).unwrap();
     let moved = connection
         .execute(
             "UPDATE task_coordination_rows
              SET payload_json = json_set(payload_json, '$.created_at', ?1, '$.updated_at', ?1)
              WHERE workspace_id = ?2 AND kind = 'distributed-claim-lifecycle-v1'",
-            rusqlite::params![old, owner.workspace_id().unwrap()],
+            rusqlite::params![old, owner.base().workspace_id().unwrap()],
         )
         .unwrap();
     assert!(moved >= 1, "the follower's claim lifecycle record aged");
@@ -137,16 +138,14 @@ fn a_recent_follower_claim_lets_a_linux_owner_draw_the_macos_only_crew() {
     declare_muse_macos(&pair.wire.owner);
     // The owner as task creation on Linux composes it: this host is Linux,
     // and the host registry records the follower and an unrelated Mac.
-    let linux_owner = pair
-        .wire
-        .owner
-        .clone()
-        .with_host_os(Some(HostOs::Linux))
-        .with_registered_host_oses([
+    let linux_owner = orbit_core::runtime::with_registered_host_oses(
+        orbit_core::runtime::with_host_os(pair.wire.owner.clone(), Some(HostOs::Linux)),
+        [
             (FOLLOWER.to_string(), HostOs::Macos),
             ("hm_unrelated".to_string(), HostOs::Macos),
-        ]);
-    let medium = |pair: &Pair, owner: &OrbitRuntime, file: &str| {
+        ],
+    );
+    let medium = |pair: &Pair, owner: &Run, file: &str| {
         backlog_task_with_input(
             owner,
             &pair.owner_repo,
@@ -163,7 +162,7 @@ fn a_recent_follower_claim_lets_a_linux_owner_draw_the_macos_only_crew() {
         "registered Macs with no claim in this workspace change nothing"
     );
 
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Macos));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Macos));
     let drain = pair.start_drain();
     let _leaf = pair.running_leaf(&drain, 1);
     assert!(
@@ -196,8 +195,9 @@ fn a_recent_follower_claim_lets_a_linux_owner_draw_the_macos_only_crew() {
 
 /// An explicitly constrained muse executor, macOS only, installed by this
 /// fixture to exercise the general `host_os` contract.
-fn declare_muse_macos(runtime: &OrbitRuntime) {
+fn declare_muse_macos(runtime: &Run) {
     runtime
+        .stored()
         .upsert_executor_def(&ExecutorDef {
             name: "muse".to_string(),
             executor_type: ExecutorType::DirectAgent,

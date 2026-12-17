@@ -110,58 +110,6 @@ pub enum TaskStatus {
     Someday,
 }
 
-/// Lifecycle states that may be selected when a task is first created.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
-#[serde(rename_all = "snake_case")]
-pub enum TaskCreateStatus {
-    /// Awaiting human approval before entering the backlog.
-    Proposed,
-    /// Approved and queued for work; not yet started.
-    Backlog,
-    /// Future-scoped — wanted but not yet actionable.
-    Someday,
-}
-
-impl From<TaskCreateStatus> for TaskStatus {
-    fn from(value: TaskCreateStatus) -> Self {
-        match value {
-            TaskCreateStatus::Proposed => Self::Proposed,
-            TaskCreateStatus::Backlog => Self::Backlog,
-            TaskCreateStatus::Someday => Self::Someday,
-        }
-    }
-}
-
-impl Display for TaskStatus {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.cli_name())
-    }
-}
-
-impl FromStr for TaskStatus {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "proposed" => Ok(TaskStatus::Proposed),
-            "backlog" => Ok(TaskStatus::Backlog),
-            "in-progress" => Ok(TaskStatus::InProgress),
-            "in_progress" => Ok(TaskStatus::InProgress),
-            "review" => Ok(TaskStatus::Review),
-            "done" => Ok(TaskStatus::Done),
-            "blocked" => Ok(TaskStatus::Blocked),
-            "archived" => Ok(TaskStatus::Archived),
-            "rejected" => Ok(TaskStatus::Rejected),
-            "someday" => Ok(TaskStatus::Someday),
-            other => Err(format!(
-                "unknown task status: {other} (valid statuses: {})",
-                TaskStatus::ALL.map(TaskStatus::cli_name).join(", ")
-            )),
-        }
-    }
-}
-
 impl TaskStatus {
     /// Every status, in declaration order.
     pub const ALL: [TaskStatus; 9] = [
@@ -239,6 +187,58 @@ impl TaskStatus {
     }
 }
 
+impl From<TaskCreateStatus> for TaskStatus {
+    fn from(value: TaskCreateStatus) -> Self {
+        match value {
+            TaskCreateStatus::Proposed => Self::Proposed,
+            TaskCreateStatus::Backlog => Self::Backlog,
+            TaskCreateStatus::Someday => Self::Someday,
+        }
+    }
+}
+
+impl Display for TaskStatus {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.cli_name())
+    }
+}
+
+impl FromStr for TaskStatus {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "proposed" => Ok(TaskStatus::Proposed),
+            "backlog" => Ok(TaskStatus::Backlog),
+            "in-progress" => Ok(TaskStatus::InProgress),
+            "in_progress" => Ok(TaskStatus::InProgress),
+            "review" => Ok(TaskStatus::Review),
+            "done" => Ok(TaskStatus::Done),
+            "blocked" => Ok(TaskStatus::Blocked),
+            "archived" => Ok(TaskStatus::Archived),
+            "rejected" => Ok(TaskStatus::Rejected),
+            "someday" => Ok(TaskStatus::Someday),
+            other => Err(format!(
+                "unknown task status: {other} (valid statuses: {})",
+                TaskStatus::ALL.map(TaskStatus::cli_name).join(", ")
+            )),
+        }
+    }
+}
+
+/// Lifecycle states that may be selected when a task is first created.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
+#[serde(rename_all = "snake_case")]
+pub enum TaskCreateStatus {
+    /// Awaiting human approval before entering the backlog.
+    Proposed,
+    /// Approved and queued for work; not yet started.
+    Backlog,
+    /// Future-scoped — wanted but not yet actionable.
+    Someday,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 #[serde(rename_all = "snake_case")]
@@ -247,6 +247,13 @@ pub enum TaskPriority {
     Medium,
     High,
     Critical,
+}
+
+impl TaskPriority {
+    /// Priority values accepted on task create and update surfaces.
+    pub fn valid_names() -> &'static [&'static str] {
+        &["low", "medium", "high", "critical"]
+    }
 }
 
 impl Display for TaskPriority {
@@ -275,13 +282,6 @@ impl FromStr for TaskPriority {
                 TaskPriority::valid_names().join(", ")
             )),
         }
-    }
-}
-
-impl TaskPriority {
-    /// Priority values accepted on task create and update surfaces.
-    pub fn valid_names() -> &'static [&'static str] {
-        &["low", "medium", "high", "critical"]
     }
 }
 
@@ -314,30 +314,6 @@ pub enum TaskComplexity {
     /// update surfaces so agents cannot dodge an assessment.
     #[cfg_attr(feature = "clap", value(skip))]
     Unassessed,
-}
-
-impl Display for TaskComplexity {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.as_str())
-    }
-}
-
-impl FromStr for TaskComplexity {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "low" => Ok(TaskComplexity::Low),
-            "medium" => Ok(TaskComplexity::Medium),
-            "hard" => Ok(TaskComplexity::Hard),
-            "xhard" => Ok(TaskComplexity::XHard),
-            "unassessed" => Ok(TaskComplexity::Unassessed),
-            other => Err(format!(
-                "unknown task complexity: {other} (valid complexities: {})",
-                TaskComplexity::assessed_names().join(", ")
-            )),
-        }
-    }
 }
 
 impl TaskComplexity {
@@ -373,6 +349,30 @@ impl TaskComplexity {
     }
 }
 
+impl Display for TaskComplexity {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.as_str())
+    }
+}
+
+impl FromStr for TaskComplexity {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "low" => Ok(TaskComplexity::Low),
+            "medium" => Ok(TaskComplexity::Medium),
+            "hard" => Ok(TaskComplexity::Hard),
+            "xhard" => Ok(TaskComplexity::XHard),
+            "unassessed" => Ok(TaskComplexity::Unassessed),
+            other => Err(format!(
+                "unknown task complexity: {other} (valid complexities: {})",
+                TaskComplexity::assessed_names().join(", ")
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 #[serde(rename_all = "snake_case")]
@@ -382,6 +382,12 @@ pub enum TaskType {
     Bug,
     Refactor,
     Chore,
+}
+
+impl TaskType {
+    pub fn valid_names() -> &'static [&'static str] {
+        &["feature", "bug", "refactor", "chore"]
+    }
 }
 
 impl Display for TaskType {
@@ -410,12 +416,6 @@ impl FromStr for TaskType {
                 TaskType::valid_names().join(", ")
             )),
         }
-    }
-}
-
-impl TaskType {
-    pub fn valid_names() -> &'static [&'static str] {
-        &["feature", "bug", "refactor", "chore"]
     }
 }
 

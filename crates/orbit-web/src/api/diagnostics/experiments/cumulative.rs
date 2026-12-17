@@ -9,8 +9,8 @@ use chrono::{DateTime, Utc};
 use orbit_core::app::experiment::ExperimentReadout;
 use serde_json::{Value, json};
 
-use super::super::metrics::DiagnosticsRange;
-use super::super::trend::TrendWindow;
+use crate::api::diagnostics::metrics::DiagnosticsRange;
+use crate::api::diagnostics::trend::TrendWindow;
 
 pub(super) fn primary_cumulative(readout: &ExperimentReadout) -> Value {
     let observations = &readout.primary_observations;

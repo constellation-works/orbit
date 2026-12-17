@@ -9,7 +9,7 @@
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use orbit_core::app::automation::evaluate_routine;
 use orbit_core::app::run::JobRunListParams;
-use orbit_core::application::contracts::PULL_DRAIN_JOB;
+use orbit_core::app::run::PULL_DRAIN_JOB;
 use orbit_engine::Recovery;
 use orbit_types::task::ExecutionLocation;
 use orbit_types::workflow::automation::AutomationDiagnostic;
@@ -27,11 +27,11 @@ const LOW: &str = "workflow.low_complexity_crews";
 fn workspace_with(config: &str) -> Workspace {
     let mut workspace = Workspace::new();
     std::fs::write(workspace.repo.join(".orbit/config.toml"), config).unwrap();
-    let global = workspace.runtime.global_root();
+    let global = workspace.runtime.base().global_root();
     workspace.runtime = runtime_at(&global, &workspace.repo.join(".orbit"));
     workspace.jobs = orbit_core::runtime::JobRuns::shared(
-        workspace.runtime.sqlite_store().unwrap(),
-        workspace.runtime.workspace_id().unwrap(),
+        workspace.runtime.stored().sqlite_store().unwrap(),
+        workspace.runtime.base().workspace_id().unwrap(),
     );
     workspace
 }
@@ -53,11 +53,15 @@ fn other_host() -> ExecutionLocation {
 fn save_run(workspace: &Workspace, run: &JobRun, state: Option<&PipelineState>) {
     workspace
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
-            tx.job_run()
-                .put(&workspace.runtime.workspace_id().unwrap(), run, state)
+            tx.job_run().put(
+                &workspace.runtime.base().workspace_id().unwrap(),
+                run,
+                state,
+            )
         })
         .unwrap();
 }
@@ -86,11 +90,15 @@ fn save_step(
     };
     workspace
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
-            tx.job_run()
-                .put_step(&workspace.runtime.workspace_id().unwrap(), run_id, &step)
+            tx.job_run().put_step(
+                &workspace.runtime.base().workspace_id().unwrap(),
+                run_id,
+                &step,
+            )
         })
         .unwrap();
 }
@@ -255,6 +263,7 @@ fn install_logged_out_codex(workspace: &Workspace) {
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 }
@@ -460,11 +469,15 @@ fn an_old_pipeline_repair_failure_holds_until_its_finish_backoff() {
         };
         workspace
             .runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
-                tx.job_run()
-                    .put_step(&workspace.runtime.workspace_id().unwrap(), run_id, &step)
+                tx.job_run().put_step(
+                    &workspace.runtime.base().workspace_id().unwrap(),
+                    run_id,
+                    &step,
+                )
             })
             .unwrap();
 

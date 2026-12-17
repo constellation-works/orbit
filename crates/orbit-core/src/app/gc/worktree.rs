@@ -11,26 +11,32 @@ use orbit_types::task::{TaskHistoryEntry, TaskStatus, task_id_prefix};
 use orbit_types::workflow::JobRun;
 use serde_json::{Value, json};
 
-use crate::application::contracts::EngineHostPort;
-use crate::{OrbitError, OrbitRuntime};
+use crate::OrbitError;
+use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Inspect declared reclaimable paths without reconciling or writing state.
 /// Used by doctor; every terminal/worker/path gate also applies to estimates.
 /// Only the input keys worktree identity reads are hydrated: every run is
 /// still indexed, without materializing each one's whole input.
-pub fn reclaimable_worktrees(rt: &OrbitRuntime) -> Result<WorktreeGcResult, OrbitError> {
-    let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        include_steps: false,
-        input_keys: Some(WORKTREE_IDENTITY_INPUT_KEYS),
-        ..JobRunQuery::default()
-    })?;
+pub fn reclaimable_worktrees(rt: &Run) -> Result<WorktreeGcResult, OrbitError> {
+    let runs = rt
+        .stored()
+        .stores()
+        .jobs()
+        .list_job_runs_filtered(&JobRunQuery {
+            include_steps: false,
+            input_keys: Some(WORKTREE_IDENTITY_INPUT_KEYS),
+            ..JobRunQuery::default()
+        })?;
     collect_worktrees(
-        &rt.paths().repo_root,
+        &rt.base().paths().repo_root,
         &runs,
         &rt.engine_host(),
         &WorktreeGcOptions {
             target_only: true,
-            reclaim_patterns: Some(rt.settings().worktree_reclaim().to_vec()),
+            reclaim_patterns: Some(rt.base().settings().worktree_reclaim().to_vec()),
             ..WorktreeGcOptions::default()
         },
     )
@@ -38,20 +44,24 @@ pub fn reclaimable_worktrees(rt: &OrbitRuntime) -> Result<WorktreeGcResult, Orbi
 
 /// Best-effort space recovery at admission; active workers are protected
 /// by the collector, including runs sharing a terminal run's path.
-pub(crate) fn reclaim_worktrees_on_admission(rt: &OrbitRuntime) {
-    let Some(threshold) = rt.settings().worktree_reclaim_below_free_mib() else {
+pub(crate) fn reclaim_worktrees_on_admission(rt: &Run) {
+    let Some(threshold) = rt.base().settings().worktree_reclaim_below_free_mib() else {
         return;
     };
-    let state = &rt.paths().state_dir;
+    let state = &rt.base().paths().state_dir;
     let free = || fs2::available_space(state).map(|bytes| bytes / (1024 * 1024));
     if !free().is_ok_and(|mib| mib < threshold) {
         return;
     }
-    let runs = match rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        include_steps: false,
-        input_keys: Some(WORKTREE_IDENTITY_INPUT_KEYS),
-        ..JobRunQuery::default()
-    }) {
+    let runs = match rt
+        .stored()
+        .stores()
+        .jobs()
+        .list_job_runs_filtered(&JobRunQuery {
+            include_steps: false,
+            input_keys: Some(WORKTREE_IDENTITY_INPUT_KEYS),
+            ..JobRunQuery::default()
+        }) {
         Ok(runs) => runs,
         Err(error) => {
             tracing::warn!(%error, "admission could not inventory reclaimable worktrees");
@@ -60,12 +70,12 @@ pub(crate) fn reclaim_worktrees_on_admission(rt: &OrbitRuntime) {
     };
     // Skip empty history before sorting or paying for a full collection's
     // Git queries. Keep all runs in `runs` to protect shared active paths.
-    let patterns = rt.settings().worktree_reclaim();
-    let repo_root = &rt.paths().repo_root;
+    let patterns = rt.base().settings().worktree_reclaim();
+    let repo_root = &rt.base().paths().repo_root;
     let mut oldest = runs
         .iter()
         .filter(|run| run.state.is_terminal())
-        .filter(|run| run_worktree_has_reclaim_output(rt.env(), repo_root, run, patterns))
+        .filter(|run| run_worktree_has_reclaim_output(rt.base().env(), repo_root, run, patterns))
         .collect::<Vec<_>>();
     oldest.sort_by_key(|run| (run.finished_at.unwrap_or(run.created_at), &run.run_id));
     for run in oldest {
@@ -78,7 +88,7 @@ pub(crate) fn reclaim_worktrees_on_admission(rt: &OrbitRuntime) {
                     reports = ?result.reports, "admission reclaimed oldest kept worktree output");
                 if result.bytes_reclaimed > 0
                     && let Err(error) = crate::app::run::record_pipeline_audit(
-                        rt,
+                        rt.stored(),
                         "worktree.reclaim",
                         Some(&run.run_id),
                         None,
@@ -99,24 +109,27 @@ pub(crate) fn reclaim_worktrees_on_admission(rt: &OrbitRuntime) {
 
 /// Every recorded run, without step rows. Worktree GC classifies live
 /// worktrees from non-terminal runs and never reads `agent_response_json`.
-pub(crate) fn list_job_runs_for_worktree_gc(rt: &OrbitRuntime) -> Result<Vec<JobRun>, OrbitError> {
+pub(crate) fn list_job_runs_for_worktree_gc(rt: &Run) -> Result<Vec<JobRun>, OrbitError> {
     crate::app::run::reconcile_stale_job_runs(rt, None)?;
-    rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        include_steps: false,
-        input_keys: Some(WORKTREE_IDENTITY_INPUT_KEYS),
-        ..JobRunQuery::default()
-    })
+    rt.stored()
+        .stores()
+        .jobs()
+        .list_job_runs_filtered(&JobRunQuery {
+            include_steps: false,
+            input_keys: Some(WORKTREE_IDENTITY_INPUT_KEYS),
+            ..JobRunQuery::default()
+        })
 }
 
 /// Delivery jobs own their run worktree until the run is terminal. Reuse
 /// the collector here so delivery and the scheduled GC have identical
 /// task, run, registration, and clean-tree gates.
 pub(crate) fn cleanup_delivered_worktree(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
 ) -> Result<Option<WorktreeGcResult>, OrbitError> {
     let run = crate::app::run::show_job_run(rt, run_id)?;
-    if !crate::app::run::load_v2_job_asset_by_name(rt, &run.job_id)?
+    if !crate::app::run::load_v2_job_asset_by_name(rt.host(), &run.job_id)?
         .1
         .owns_task_worktree
     {
@@ -124,7 +137,7 @@ pub(crate) fn cleanup_delivered_worktree(
     }
 
     collect_worktrees(
-        &rt.paths().repo_root,
+        &rt.base().paths().repo_root,
         // Scope collection to this delivery, but retain every run in the
         // path index so another run sharing its token or fallback protects it.
         &list_job_runs_for_worktree_gc(rt)?,
@@ -135,7 +148,7 @@ pub(crate) fn cleanup_delivered_worktree(
             older_than: None,
             estimate_bytes: false,
             target_only: false,
-            reclaim_patterns: Some(rt.settings().worktree_reclaim().to_vec()),
+            reclaim_patterns: Some(rt.base().settings().worktree_reclaim().to_vec()),
             reclaim_kept: false,
             rescue_dirty: false,
             parked_older_than: None,
@@ -157,21 +170,21 @@ pub(crate) fn cleanup_delivered_worktree(
 /// whether the task exists, and a route this replica does not have is a
 /// configuration gap, not an outage.
 pub(crate) fn worktree_gc_task_lookup(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_id: &str,
 ) -> WorktreeGcTaskLookup {
-    let Some(owner_machine) = rt.role().replica_owner() else {
-        return worktree_gc_local_task_lookup(rt, task_id);
+    let Some(owner_machine) = rt.base().role().replica_owner() else {
+        return worktree_gc_local_task_lookup(rt.stored(), task_id);
     };
     // Uninitialized legacy runtimes allocate under ORB. Registered runtime
     // composition keeps the allocator and machine identity in agreement.
-    let local_prefix = rt.settings().machine_task_prefix();
+    let local_prefix = rt.base().settings().machine_task_prefix();
     let Some(prefix) = task_id_prefix(task_id) else {
         return WorktreeGcTaskLookup::TaskPrefixUnroutable;
     };
     if prefix == local_prefix {
-        return worktree_gc_local_task_lookup(rt, task_id);
+        return worktree_gc_local_task_lookup(rt.stored(), task_id);
     }
     let Some(transport) = rt.drain_owner_transport() else {
         return WorktreeGcTaskLookup::NoOwnerRoute(
@@ -196,7 +209,7 @@ pub(crate) fn worktree_gc_task_lookup(
         "fields": ["status", "pr_status", "updated_at"],
     });
     let (route, answer) = if holder == owner_machine {
-        let Some(selector) = worktree_gc_owner_selector(rt, owner_machine, run_id) else {
+        let Some(selector) = worktree_gc_owner_selector(rt.stored(), owner_machine, run_id) else {
             return WorktreeGcTaskLookup::NoOwnerRoute(
                 "this replica checkout is not a registered workspace and the run holds no \
                  claim naming its owner; register it with `orbit workspace init --role \
@@ -271,7 +284,7 @@ pub(crate) fn worktree_gc_task_lookup(
     }
 }
 
-fn worktree_gc_local_task_lookup(rt: &OrbitRuntime, task_id: &str) -> WorktreeGcTaskLookup {
+fn worktree_gc_local_task_lookup(rt: &Stored, task_id: &str) -> WorktreeGcTaskLookup {
     // Read the store directly: get_task can route through a managed
     // worker's coordinator, which is not the authority for local ids.
     match rt.stores().tasks().get_task(task_id) {
@@ -298,18 +311,14 @@ fn worktree_gc_local_task_lookup(rt: &OrbitRuntime, task_id: &str) -> WorktreeGc
 
 /// Scope for memoizing owner lookups during one worktree GC sweep.
 /// Different claimed leaves can belong to different owner destinations.
-pub(crate) fn worktree_gc_task_lookup_scope(rt: &OrbitRuntime, run_id: &str) -> Option<String> {
-    let Some(owner_machine) = rt.role().replica_owner() else {
+pub(crate) fn worktree_gc_task_lookup_scope(rt: &Stored, run_id: &str) -> Option<String> {
+    let Some(owner_machine) = rt.base().role().replica_owner() else {
         return Some("local".to_string());
     };
     worktree_gc_owner_selector(rt, owner_machine, run_id)
 }
 
-fn worktree_gc_owner_selector(
-    rt: &OrbitRuntime,
-    owner_machine: &str,
-    run_id: &str,
-) -> Option<String> {
+fn worktree_gc_owner_selector(rt: &Stored, owner_machine: &str, run_id: &str) -> Option<String> {
     let claim_selector = match rt.stores().jobs().local_pull_for_run(run_id) {
         Ok(record) => record.map(|record| record.destination.selector),
         Err(error) => {
@@ -323,7 +332,8 @@ fn worktree_gc_owner_selector(
         }
     };
     claim_selector.or_else(|| {
-        rt.workspace_runtime_binding()
+        rt.base()
+            .workspace_runtime_binding()
             .map(|binding| format!("{owner_machine}/{}", binding.logical_workspace_id))
     })
 }
@@ -332,7 +342,7 @@ fn worktree_gc_owner_selector(
 /// [ORB-16385]. The follower may still owe the owner the leaf's delivery,
 /// so a parked task's age does not license removing its worktree. A
 /// claim admission that cannot be read counts as live.
-pub(crate) fn worktree_gc_live_claim(rt: &OrbitRuntime, run_id: &str) -> Option<String> {
+pub(crate) fn worktree_gc_live_claim(rt: &Stored, run_id: &str) -> Option<String> {
     match rt.stores().jobs().local_pull_for_run(run_id) {
         Ok(Some(record))
             if !matches!(
@@ -358,7 +368,7 @@ pub(crate) fn worktree_gc_live_claim(rt: &OrbitRuntime, run_id: &str) -> Option<
 /// obsolete settlement was never accepted; both still need the owner's
 /// task status to decide eligibility. Read without creating the pull
 /// schema, so a workspace that never pulled reads nothing.
-pub(crate) fn worktree_gc_settled_claim(rt: &OrbitRuntime, run_id: &str) -> Option<String> {
+pub(crate) fn worktree_gc_settled_claim(rt: &Stored, run_id: &str) -> Option<String> {
     let record = match rt.stores().jobs().local_pull_for_run(run_id) {
         Ok(record) => record?,
         Err(error) => {
@@ -379,12 +389,12 @@ pub(crate) fn worktree_gc_settled_claim(rt: &OrbitRuntime, run_id: &str) -> Opti
 /// Reclaim declared output of one terminal run, keeping its checkout.
 /// Registration, worker, confinement and Git content gates apply.
 pub(crate) fn reclaim_run_build_output(
-    rt: &OrbitRuntime,
+    rt: &Run,
     runs: &[JobRun],
     run_id: &str,
 ) -> Result<WorktreeGcResult, OrbitError> {
     collect_worktrees(
-        &rt.paths().repo_root,
+        &rt.base().paths().repo_root,
         runs,
         &rt.engine_host(),
         &WorktreeGcOptions {
@@ -393,7 +403,7 @@ pub(crate) fn reclaim_run_build_output(
             older_than: None,
             estimate_bytes: false,
             target_only: true,
-            reclaim_patterns: Some(rt.settings().worktree_reclaim().to_vec()),
+            reclaim_patterns: Some(rt.base().settings().worktree_reclaim().to_vec()),
             reclaim_kept: false,
             rescue_dirty: false,
             parked_older_than: None,
@@ -402,7 +412,7 @@ pub(crate) fn reclaim_run_build_output(
 }
 
 pub fn gc_worktrees(
-    rt: &OrbitRuntime,
+    rt: &Run,
     delete: bool,
     run_id: Option<String>,
     older_than_hours: Option<u64>,
@@ -423,10 +433,10 @@ pub fn gc_worktrees(
         })
         .transpose()?;
     let parked_older_than =
-        worktree_parked_cutoff(rt.settings().worktree_parked_reclaim_after_hours());
+        worktree_parked_cutoff(rt.base().settings().worktree_parked_reclaim_after_hours());
     let runs = list_job_runs_for_worktree_gc(rt)?;
     collect_worktrees(
-        &rt.paths().repo_root,
+        &rt.base().paths().repo_root,
         &runs,
         &rt.engine_host(),
         &WorktreeGcOptions {
@@ -435,7 +445,7 @@ pub fn gc_worktrees(
             older_than,
             estimate_bytes,
             target_only,
-            reclaim_patterns: Some(rt.settings().worktree_reclaim().to_vec()),
+            reclaim_patterns: Some(rt.base().settings().worktree_reclaim().to_vec()),
             reclaim_kept: false,
             rescue_dirty: false,
             parked_older_than,

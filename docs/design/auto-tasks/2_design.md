@@ -350,8 +350,40 @@ partition rule below, and reads in full the **2 modules reviewed least
 recently**. This `code-review` rotation includes source, tests, documentation
 and authored assets, including files at the root; its partition rule is
 separate from the code-only `full-code-review` area rule. A module's ID is its
-selectors; a module that grows past the bound is split, and its children
-inherit its last-reviewed time.
+selectors; a module whose boundaries shift (it grows past the bound and is
+split, or a new file moves a file-set chunk boundary) inherits from the records
+covering its files. A file is covered when it is in the file set of some
+recorded module at that module's own pinned SHA; a module with no covered file
+is never-reviewed. Otherwise the baseline is the covering record with the
+oldest last-reviewed time (the smaller task ID on a tie). Its time and pinned
+SHA are the inherited baseline, and its SHA is the single eligibility cutoff:
+each uncovered file is tested only at that SHA, never at a newer covering
+record's. A file present at the cutoff keeps the module never-reviewed; a file
+absent there was added after the baseline review, does not disqualify, and the
+commit count from the same SHA reaches it, even when it already existed at a
+newer covering record's SHA. The count baseline and the cutoff are therefore
+one SHA.
+
+Worked fixture, reproducible in a scratch repository:
+
+```sh
+git init -q fx && cd fx
+echo a > A && echo e > E && git add A E && git commit -qm s1 && S1=$(git rev-parse HEAD)
+echo c > C && git add C && git commit -qm "add C"          # in no record
+echo b > B && git add B && git commit -qm s2 && S2=$(git rev-parse HEAD)
+echo d > D && git add D && git commit -qm head             # all-new file
+```
+
+Records: R1 (older, pinned `S1`) covered `A` (`E` is in no record); R2 (pinned `S2`) covered `B` in a
+different chunk. Verdicts for the shifted module, with `git cat-file -e
+<cutoff>:<path>` as the existence test and `git rev-list --count
+<cutoff>..HEAD -- <paths>` as the count:
+
+| Current module | Covering records | Baseline, cutoff | Uncovered files at cutoff | Verdict |
+| --- | --- | --- | --- | --- |
+| `A B C` | R1, R2 | R1, `S1` | `C` absent | inherits R1's time and `S1`; count 2: the `add C` and `s2` commits |
+| `A B C E` | R1, R2 | R1, `S1` | `E` present | never-reviewed |
+| `D` | none | none | not applicable | never-reviewed (all new) |
 
 The rotation state is durable and artifact-carried. Each completed run
 attaches `reviewed-modules.json` (`schema_version`, the pinned SHA, and per
@@ -640,7 +672,7 @@ those values as defaults. Body fields newly introduced upstream still arrive
 with the current body, including tags or a previously absent complexity.
 
 After landing changes to bundled defaults, run
-`python3 scripts/update-auto-task-body-history.py` (requires PyYAML) and commit
+`python3 scripts/assets/update-auto-task-body-history.py` (requires PyYAML) and commit
 the resulting history with the next asset change or release preparation.
 The script scans first-parent history, including each parent's first-parent
 history at a merge head, recomputes existing records from their source revisions
@@ -652,7 +684,7 @@ original recorded metadata instead; `substituted.json` identifies those fixtures
 since a literal placeholder can also be part of an intact source. It also
 regenerates the CLI history source fixtures and substitution metadata; commit
 all generated files together. Run
-`python3 scripts/update-auto-task-body-history.py --check` to verify the history
+`python3 scripts/assets/update-auto-task-body-history.py --check` to verify the history
 and fixtures without changing them. Revisions absent from a shallow checkout
 are verified from intact saved source fixtures; available revisions are still
 recomputed from Git history. For substituted fixtures, the original digest cannot
@@ -666,9 +698,9 @@ correctness. If they differ or no snapshot is
 available, the diagnostic names the historical revision to fetch; full history
 is needed to independently verify substituted metadata, including changes already
 committed in the baseline. `make ci-guards` runs this check through
-`scripts/ci-guardrails.sh --static`, so it catches stale history before handoff.
+`scripts/ci/ci-guardrails.sh --static`, so it catches stale history before handoff.
 Hosted CI runs the same check through one of two routes by change scope: the
-`CI guardrails` job runs `scripts/ci-guardrails.sh --guards-core` for code
+`CI guardrails` job runs `scripts/ci/ci-guardrails.sh --guards-core` for code
 changes, and the `Docs guards` job runs `--static` for docs-only changes. Both
 checkouts fetch full history (`fetch-depth: 0`), which lets the check recompute
 all available first-parent revisions. Both routes need PyYAML; the script's

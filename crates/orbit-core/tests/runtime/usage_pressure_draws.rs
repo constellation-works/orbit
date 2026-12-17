@@ -19,7 +19,7 @@ use chrono::{Duration, Utc};
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
@@ -29,14 +29,10 @@ use tempfile::TempDir;
 
 /// A provider reading at the public telemetry boundary. Used by the other
 /// pool-draw regression scenarios as well as task admission.
-pub(crate) fn record_week(
-    runtime: &OrbitRuntime,
-    provider: &str,
-    used_percent: f64,
-    resets_in: Duration,
-) {
-    runtime
-        .record_provider_limit(&ProviderLimitObservation {
+pub(crate) fn record_week(runtime: &Run, provider: &str, used_percent: f64, resets_in: Duration) {
+    orbit_core::runtime::record_provider_limit(
+        runtime.stored(),
+        &ProviderLimitObservation {
             provider: provider.into(),
             account: None,
             model: None,
@@ -52,8 +48,9 @@ pub(crate) fn record_week(
             run_id: None,
             crew: None,
             detail: String::new(),
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 }
 
 /// Configured weights stay observable beside the actual pressure-adjusted
@@ -123,23 +120,25 @@ impl Fixture {
         std::fs::write(self.root.path().join("repo/.orbit/config.toml"), config).unwrap();
     }
 
-    fn runtime(&self) -> OrbitRuntime {
+    fn runtime(&self) -> Run {
         let repo = self.root.path().join("repo");
-        OrbitRuntime::from_roots_with_binding(
-            &self.root.path().join("global"),
-            &repo.join(".orbit"),
-            WorkspaceRuntimeBinding {
-                logical_workspace_id: "ws_usage_pressure".into(),
-                task_partition_id: "ws_usage_pressure".into(),
-                owner_machine_id: None,
-                checkout_role: None,
-                repo_root: repo,
-                ship_mode: ShipMode::Local,
-                base_branch: Some("main".into()),
-            },
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots_with_binding(
+                &self.root.path().join("global"),
+                &repo.join(".orbit"),
+                WorkspaceRuntimeBinding {
+                    logical_workspace_id: "ws_usage_pressure".into(),
+                    task_partition_id: "ws_usage_pressure".into(),
+                    owner_machine_id: None,
+                    checkout_role: None,
+                    repo_root: repo,
+                    ship_mode: ShipMode::Local,
+                    base_branch: Some("main".into()),
+                },
+            )
+            .unwrap(),
+            super::dispatch_admission::PressureProbe::calm(),
         )
-        .unwrap()
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
     }
 
     /// A backlog task of `complexity`, tagged `tags`, on `crew` when one is
@@ -190,8 +189,8 @@ impl Fixture {
         .unwrap();
         let runtime = self.runtime();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         let source = jobs
             .insert_job_run("task_auto_pipeline", 1, Utc::now(), Some(input), None)
@@ -217,7 +216,7 @@ impl Fixture {
 
     /// The task's `crew_redrawn` history notes, oldest first.
     fn redraws(&self, task: &str) -> Vec<String> {
-        task::get_task_history(&self.runtime(), task)
+        task::get_task_history(self.runtime().stored(), task)
             .unwrap()
             .into_iter()
             .filter(|entry| entry.event == "crew_redrawn")
@@ -307,13 +306,13 @@ fn static_selection_draws_and_records_as_before() {
                 "[{extra}] configured weights, no pressure fields: {admitted}"
             );
         }
-        let current = task::get_task(&fx.runtime(), &assigned.id).unwrap();
+        let current = task::get_task(fx.runtime().stored(), &assigned.id).unwrap();
         assert_eq!(
             current.crew, assigned.crew,
             "[{extra}] the record is not rewritten"
         );
         assert_eq!(current.crew_source, assigned.crew_source, "[{extra}]");
-        let current = task::get_task(&fx.runtime(), &unpooled.id).unwrap();
+        let current = task::get_task(fx.runtime().stored(), &unpooled.id).unwrap();
         assert_eq!(current.crew.as_deref(), Some(drawn.as_str()), "[{extra}]");
         assert!(
             current.crew_source == unpooled.crew_source
@@ -381,7 +380,7 @@ fn usage_pressure_weighs_the_admission_draw_and_redraws_a_pool_assignment() {
     );
 
     let drawn = admitted["crew"].as_str().unwrap();
-    let current = task::get_task(&fx.runtime(), &task.id).unwrap();
+    let current = task::get_task(fx.runtime().stored(), &task.id).unwrap();
     assert_eq!(
         current.crew.as_deref(),
         Some(drawn),
@@ -465,7 +464,7 @@ fn a_redraw_keeps_the_automatic_source_and_never_moves_an_explicit_crew() {
         ] {
             let admitted = fx.admit(json!({ "task_ids": [task.id] }));
             assert_eq!(admitted["crew"], "opus", "{admitted}");
-            let current = task::get_task(&fx.runtime(), &task.id).unwrap();
+            let current = task::get_task(fx.runtime().stored(), &task.id).unwrap();
             assert_eq!(current.crew.as_deref(), Some("opus"));
             assert_eq!(
                 current
@@ -505,7 +504,7 @@ fn a_redraw_keeps_the_automatic_source_and_never_moves_an_explicit_crew() {
             );
             assert_eq!(admitted["crew_selection"]["source"], "explicit");
         }
-        let current = task::get_task(&fx.runtime(), &explicit.id).unwrap();
+        let current = task::get_task(fx.runtime().stored(), &explicit.id).unwrap();
         assert_eq!(current.crew.as_deref(), Some("sol"));
         assert_eq!(
             current
@@ -518,7 +517,7 @@ fn a_redraw_keeps_the_automatic_source_and_never_moves_an_explicit_crew() {
         assert!(fx.redraws(&explicit.id).is_empty());
         // The task records the run crew it ran [ORB-19416] under an automatic
         // source, so a later admission draws the pool again.
-        let current = task::get_task(&fx.runtime(), &pooled.id).unwrap();
+        let current = task::get_task(fx.runtime().stored(), &pooled.id).unwrap();
         assert_eq!(current.crew.as_deref(), Some("sol"));
         assert_eq!(
             current
@@ -557,13 +556,13 @@ fn a_complexity_rerate_of_a_pool_task_draws_with_usage_pressure() {
 
         let task = fx.task("rerated.txt", TaskComplexity::Medium, None, &[]);
         assert_eq!(task.crew.as_deref(), Some("sol"));
-        fx.runtime()
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": task.id, "complexity": "hard", "model": "codex"}),
-            )
-            .expect("complexity re-rate");
-        let rerated = task::get_task(&fx.runtime(), &task.id).unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            &fx.runtime(),
+            "orbit.task.update",
+            json!({"id": task.id, "complexity": "hard", "model": "codex"}),
+        )
+        .expect("complexity re-rate");
+        let rerated = task::get_task(fx.runtime().stored(), &task.id).unwrap();
         assert_eq!(
             rerated.crew.as_deref(),
             Some("opus"),

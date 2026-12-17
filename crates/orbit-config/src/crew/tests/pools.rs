@@ -52,9 +52,37 @@ fn malformed_pools_name_the_setting_they_came_from() {
         (vec!["grok:0", "terra:0"], "weight above 0"),
         (vec![":50"], "non-empty crew names"),
         (vec!["missing:50"], "is not defined in [crews.*]"),
+        (vec!["argon:50"], "built-in crew 'argon' was removed"),
+        (vec!["argon"], "neon"),
+        (
+            vec!["gemini-flash"],
+            "built-in crew 'gemini-flash' was removed",
+        ),
+        (vec!["gemini-flash:30"], "neon"),
     ] {
         let error = pool(&entries).expect_err(&format!("{entries:?} must be rejected"));
         assert!(error.contains(SETTING), "{error}");
         assert!(error.contains(expected), "{error}");
     }
+
+    let mut custom = crews();
+    custom.insert(
+        "argon".to_string(),
+        Crew {
+            name: "argon".to_string(),
+            assignment: CrewAssignment {
+                model: "gemini-4-argon-high".to_string(),
+                provider: "antigravity".to_string(),
+                effort: None,
+            },
+            description: None,
+            tags: Vec::new(),
+            env: Vec::new(),
+            enabled: true,
+            vision: true,
+        },
+    );
+    let accepted = canonical_crew_pool(&["argon:50".to_string()], &custom, SETTING)
+        .expect("explicit custom [crews.argon] still works in pools");
+    assert_eq!(accepted.to_setting_value(), vec!["argon:50"]);
 }

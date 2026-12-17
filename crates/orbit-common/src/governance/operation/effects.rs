@@ -32,17 +32,6 @@ pub struct RetiredField {
     pub wording: RetiredWording,
 }
 
-/// The phrasing of a [`RetiredField`] refusal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RetiredWording {
-    /// ``{tool} no longer accepts `{name}`; {replacement}``.
-    NoLongerAccepts,
-    /// `unknown field '{name}' ({tool} does not accept '{name}'; {replacement})`.
-    UnknownField,
-    /// The replacement is the whole refusal.
-    Verbatim,
-}
-
 impl RetiredField {
     /// A field the operation no longer accepts, refused with its replacement.
     pub const fn no_longer_accepts(name: &'static str, replacement: &'static str) -> Self {
@@ -84,6 +73,17 @@ impl RetiredField {
             RetiredWording::Verbatim => replacement.to_string(),
         })
     }
+}
+
+/// The phrasing of a [`RetiredField`] refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetiredWording {
+    /// ``{tool} no longer accepts `{name}`; {replacement}``.
+    NoLongerAccepts,
+    /// `unknown field '{name}' ({tool} does not accept '{name}'; {replacement})`.
+    UnknownField,
+    /// The replacement is the whole refusal.
+    Verbatim,
 }
 
 /// What an operation does with an input field it does not declare.

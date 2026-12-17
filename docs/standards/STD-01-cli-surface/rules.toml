@@ -185,6 +185,14 @@ origin = "incident"
 refs = ["ORB-12195", "ORB-12198", "ORB-12203"]
 check = "local"
 
+[R39]
+state = "live"
+cluster = "Output modes and streams"
+added = { version = 7, date = "2026-12-13" }
+origin = "unrecorded"
+check = "review"
+moved_from = ["STD-08 §R5"]
+
 [R14]
 state = "live"
 cluster = "Tables"
@@ -270,6 +278,15 @@ cluster = "Errors and exit codes"
 added = { version = 1, date = "2026-09-26" }
 origin = "unrecorded"
 check = "review"
+
+[R40]
+state = "live"
+cluster = "Errors and exit codes"
+added = { version = 7, date = "2026-12-13" }
+origin = "incident"
+refs = ["ORB-25050", "ORB-25101", "ORB-29361"]
+check = "review"
+moved_from = ["STD-08 §R10"]
 
 [R22]
 state = "live"

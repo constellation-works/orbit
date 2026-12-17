@@ -9,10 +9,11 @@ use orbit_engine::ci_log_signature::{
     is_run_command_payload, log_payload, normalize_signature,
 };
 use orbit_tools::github_cli::strip_ansi_sequences;
-use serde_json::Value;
+use orbit_types::workflow::{CiEvidenceError, CiEvidenceSnapshot};
 use std::collections::BTreeSet;
 
-use super::fields::{truncate_bytes, value_string};
+use super::evidence::CapturedFailure;
+use super::fields::{scalar_text, truncate_bytes};
 
 pub(super) use orbit_engine::ci_log_signature::{
     classify_log_lines, error_signature, is_libtest_stdout_header, signature_payload,
@@ -228,6 +229,7 @@ fn is_generic_command(tokens: &[&str]) -> bool {
 
 /// Preserve the shipped signature algorithm only for looking up existing
 /// compiler and per-job test tags, including metadata-only test identities.
+// compat-until: 2026-10-24 (107a760958ac)
 pub(super) fn legacy_signature(lines: &[(LineKind, &str)], step: &str) -> String {
     if lines
         .last()
@@ -294,6 +296,7 @@ pub(super) fn legacy_signature(lines: &[(LineKind, &str)], step: &str) -> String
 /// Frozen substring matcher for the persisted compiler-owner key. Retain the
 /// original successful-test/header and assertion-payload exclusions when a
 /// current Content line is restored to its old Marker classification.
+// compat-until: 2026-11-22 (e6ecde60b227)
 fn legacy_marker_line(lowered: &str) -> bool {
     let trimmed = lowered.trim();
     let successful_test = trimmed
@@ -332,15 +335,18 @@ fn compiler_identity(log: &str, include_coordinates: bool) -> Option<String> {
     let lines = classify_log_lines(log);
     let mut causes = BTreeSet::new();
     for (index, (kind, line)) in lines.iter().enumerate() {
-        if *kind != LineKind::CompilerDiagnostic {
+        let payload = strip_ansi_sequences(log_payload(line));
+        let payload = payload.trim();
+        let diagnostic = if *kind == LineKind::CompilerDiagnostic {
+            payload.strip_prefix("##[error]").unwrap_or(payload).trim()
+        } else if matches!(kind, LineKind::Marker | LineKind::Content) {
+            let Some(diagnostic) = wrapped_compiler_error(payload) else {
+                continue;
+            };
+            diagnostic
+        } else {
             continue;
-        }
-        let diagnostic = strip_ansi_sequences(log_payload(line));
-        let diagnostic = diagnostic
-            .trim()
-            .strip_prefix("##[error]")
-            .unwrap_or(diagnostic.trim())
-            .trim();
+        };
         let location = lines
             .get(index + 1)
             .map(|(_, line)| strip_ansi_sequences(log_payload(line)))?;
@@ -359,6 +365,19 @@ fn compiler_identity(log: &str, include_coordinates: bool) -> Option<String> {
         causes.insert(format!("{diagnostic} @ {source}"));
     }
     (!causes.is_empty()).then(|| causes.into_iter().collect::<Vec<_>>().join("; "))
+}
+
+/// Build wrappers can prefix the compiler's first error line with their
+/// command failure. Require the exit-status form and a Rust error code.
+fn wrapped_compiler_error(payload: &str) -> Option<&str> {
+    let (prefix, diagnostic) = payload.split_once("): ")?;
+    let (_, exit_code) = prefix.rsplit_once(" failed (exit ")?;
+    exit_code.parse::<u32>().ok()?;
+    let (code, message) = diagnostic.strip_prefix("error[E")?.split_once("]:")?;
+    (code.len() == 4
+        && code.bytes().all(|byte| byte.is_ascii_digit())
+        && !message.trim().is_empty())
+    .then_some(diagnostic)
 }
 
 /// Lines the description excerpt drops: parameter dumps, group ends, runner
@@ -492,27 +511,25 @@ fn cap_bytes_around_line(
 }
 
 /// `query_errors` entries for this cluster's failed-step log fetch, if any.
-pub(super) fn relevant_log_query_errors<'a>(evidence: &'a Value, runs: &[Value]) -> Vec<&'a Value> {
+pub(super) fn relevant_log_query_errors<'a>(
+    evidence: &'a CiEvidenceSnapshot,
+    runs: &[CapturedFailure],
+) -> Vec<&'a CiEvidenceError> {
     let run_ids: BTreeSet<String> = runs
         .iter()
-        .map(|run| value_string(run, "run_id"))
+        .map(|run| run.row.run.run_id.display())
         .filter(|id| !id.is_empty())
         .collect();
     evidence
-        .get("query_errors")
-        .and_then(Value::as_array)
-        .map(|errors| {
-            errors
-                .iter()
-                .filter(|error| {
-                    let query = value_string(error, "query");
-                    let run_id = value_string(error, "run_id");
-                    matches!(query.as_str(), "run_logs" | "run_logs_all")
-                        && run_ids.contains(&run_id)
-                })
-                .collect()
+        .query_errors
+        .iter()
+        .flatten()
+        .filter(|error| {
+            let query = scalar_text(error.query.as_ref());
+            let run_id = scalar_text(error.run_id.as_ref());
+            matches!(query.as_str(), "run_logs" | "run_logs_all") && run_ids.contains(&run_id)
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// Where the excerpt names a source file in a compiler or test-panic location

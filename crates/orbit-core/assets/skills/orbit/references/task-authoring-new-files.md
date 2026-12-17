@@ -73,7 +73,9 @@ Comments and
 other metadata edits do not repeat the footprint warning; readiness remains
 visible in the task response. Warnings never refuse the write.
 `warnings` is optional write-response metadata: it is absent when empty and is
-returned only on an object response, so omit `fields` on the write to receive it.
+returned only on an object response — including a keyed single-field `fields`
+projection such as `fields: ["id"]` — so omit the singular bare-value `field`
+alias on the write to receive it.
 
 It is not a projection selector, so a request selecting `warnings` is refused
 before persistence; fix the request by dropping that selector rather than
@@ -87,9 +89,17 @@ enabled task pilot to prepare it (`awaiting_footprint`), and otherwise runs only
 alone (`awaiting_exclusive_slot`), unless an operator has tagged it
 `readiness-waived`.
 
-With no enabled preparation routine the footprint rule is waived and the task
-runs beside other editing work with no file lock or whole-tree reservation. A
-single-slot run, an explicit `orbit run ship <id>` and owner pull admission
+The footprint rule is waived only when the pilot is off — clean absence or
+explicit disablement (every routine definition read and parsed, and none an
+enabled preparation routine) — and then the task runs beside other editing work
+with no file lock or whole-tree reservation.
+
+A catalog that cannot be read, listed or parsed is not the pilot off: both
+guards stay, a multi-slot drain still runs the task only alone, and the drain
+reports the configuration problem on its task-pilot warning instead of
+reporting the pilot as off.
+
+A single-slot run, an explicit `orbit run ship <id>` and owner pull admission
 still admit it.
 
 Do not invent paths to satisfy admission,

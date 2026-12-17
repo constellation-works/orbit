@@ -48,7 +48,8 @@ fn seed_candidate(fixture: &Fixture, id: &str, name: &str, state: JobRunState) {
         run.input.clone().unwrap(),
     );
     pipeline.pipeline["push"] = json!({"branch":"orbit/fixture", "head_sha":"abc"});
-    orbit_core::app::run::write_run_state(&fixture.runtime, &run.run_id, &pipeline).unwrap();
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run.run_id, &pipeline)
+        .unwrap();
 }
 
 #[test]
@@ -151,7 +152,7 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
             assert_eq!(denied["operation"], json!("task.requeue"));
             assert_eq!(denied["provenance"], json!("unknown"));
             let denials: Vec<_> = orbit_core::app::audit::list_audit_events_with_kind(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 None,
                 None,
                 Some("task.requeue".into()),
@@ -190,7 +191,8 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
             let no_candidate: Value = operator.get(&detail(&empty)).json().unwrap();
             assert_eq!(no_candidate["published_candidate"], false);
             // Blank reason hits the shared core reason invariant and keeps HTTP 400.
-            let review_history_before = task::get_task_history(&fixture.runtime, &ids[1]).unwrap();
+            let review_history_before =
+                task::get_task_history(fixture.runtime.stored(), &ids[1]).unwrap();
             let blank = error_code(
                 operator.send(
                     "POST",
@@ -205,7 +207,7 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                 json!(orbit_common::REQUEUE_REASON_REQUIRED_MESSAGE)
             );
             assert_eq!(
-                task::get_task_history(&fixture.runtime, &ids[1])
+                task::get_task_history(fixture.runtime.stored(), &ids[1])
                     .unwrap()
                     .len(),
                 review_history_before.len()
@@ -221,11 +223,13 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                 "requeue_refused",
             );
             assert_eq!(
-                task::get_task(&fixture.runtime, &ids[1]).unwrap().status,
+                task::get_task(fixture.runtime.stored(), &ids[1])
+                    .unwrap()
+                    .status,
                 TaskStatus::Review
             );
             assert_eq!(
-                task::get_task_history(&fixture.runtime, &ids[1])
+                task::get_task_history(fixture.runtime.stored(), &ids[1])
                     .unwrap()
                     .len(),
                 review_history_before.len()
@@ -257,7 +261,8 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                 (&empty, TaskStatus::Backlog, "no candidate to discard"),
                 (&empty_review, TaskStatus::Review, "no candidate to discard"),
             ] {
-                let before_history = task::get_task_history(&fixture.runtime, refused_id).unwrap();
+                let before_history =
+                    task::get_task_history(fixture.runtime.stored(), refused_id).unwrap();
                 let payload = error_code(
                     operator.send(
                         "POST",
@@ -275,11 +280,13 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                     "{refused_id}: {payload}"
                 );
                 assert_eq!(
-                    task::get_task(&fixture.runtime, refused_id).unwrap().status,
+                    task::get_task(fixture.runtime.stored(), refused_id)
+                        .unwrap()
+                        .status,
                     expected_status
                 );
                 assert_eq!(
-                    task::get_task_history(&fixture.runtime, refused_id)
+                    task::get_task_history(fixture.runtime.stored(), refused_id)
                         .unwrap()
                         .len(),
                     before_history.len()
@@ -312,9 +319,9 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                         .contains("implements fresh"),
                     "{body}"
                 );
-                let task = task::get_task(&fixture.runtime, id).unwrap();
+                let task = task::get_task(fixture.runtime.stored(), id).unwrap();
                 assert_eq!(task.status, TaskStatus::Backlog);
-                let history = task::get_task_history(&fixture.runtime, id).unwrap();
+                let history = task::get_task_history(fixture.runtime.stored(), id).unwrap();
                 assert!(
                     history
                         .iter()
@@ -324,7 +331,7 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                     && e.event == "operator_requeued"
                     && e.note.as_deref().unwrap_or_default().contains("start over")));
                 assert!(
-                    task::get_task_comments(&fixture.runtime, id)
+                    task::get_task_comments(fixture.runtime.stored(), id)
                         .unwrap()
                         .iter()
                         .any(|c| c.by == "dashboard" && c.message.contains("start over"))
@@ -338,7 +345,8 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                     .state,
                 JobRunState::Held
             );
-            let parent_history = task::get_task_history(&fixture.runtime, &parent_running).unwrap();
+            let parent_history =
+                task::get_task_history(fixture.runtime.stored(), &parent_running).unwrap();
             error_code(
                 operator.send(
                     "POST",
@@ -349,19 +357,19 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                 "requeue_refused",
             );
             assert_eq!(
-                task::get_task(&fixture.runtime, &parent_running)
+                task::get_task(fixture.runtime.stored(), &parent_running)
                     .unwrap()
                     .status,
                 TaskStatus::InProgress
             );
             assert_eq!(
-                task::get_task_history(&fixture.runtime, &parent_running)
+                task::get_task_history(fixture.runtime.stored(), &parent_running)
                     .unwrap()
                     .len(),
                 parent_history.len()
             );
-            let before = task::get_task(&fixture.runtime, &running).unwrap();
-            let history = task::get_task_history(&fixture.runtime, &running).unwrap();
+            let before = task::get_task(fixture.runtime.stored(), &running).unwrap();
+            let history = task::get_task_history(fixture.runtime.stored(), &running).unwrap();
             error_code(
                 operator.send(
                     "POST",
@@ -371,10 +379,10 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                 409,
                 "requeue_refused",
             );
-            let after = task::get_task(&fixture.runtime, &running).unwrap();
+            let after = task::get_task(fixture.runtime.stored(), &running).unwrap();
             assert_eq!(after.status, before.status);
             assert_eq!(
-                task::get_task_history(&fixture.runtime, &running)
+                task::get_task_history(fixture.runtime.stored(), &running)
                     .unwrap()
                     .len(),
                 history.len()
@@ -464,10 +472,12 @@ esac
             assert_eq!(body["discard_closure"], "settled");
             assert_eq!(std::fs::read_to_string(closed).unwrap().trim(), "17");
             assert_eq!(
-                task::get_task(&fixture.runtime, &id).unwrap().status,
+                task::get_task(fixture.runtime.stored(), &id)
+                    .unwrap()
+                    .status,
                 TaskStatus::Backlog
             );
-            let history = task::get_task_history(&fixture.runtime, &id).unwrap();
+            let history = task::get_task_history(fixture.runtime.stored(), &id).unwrap();
             assert!(
                 history
                     .iter()

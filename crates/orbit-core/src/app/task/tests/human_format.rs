@@ -7,7 +7,7 @@ use crate::app::task;
 use crate::app::task::TaskAddParams;
 use crate::app::task::TaskWriteScreen;
 
-fn runtime_with_operator() -> (tempfile::TempDir, crate::OrbitRuntime) {
+fn runtime_with_operator() -> (tempfile::TempDir, crate::runtime::Run) {
     super::task::assert_isolated_child();
     let root = tempfile::tempdir().expect("tempdir");
     let global_root = root.path().join("global");
@@ -31,11 +31,11 @@ description = "Operator work"
 "#,
     )
     .expect("config");
-    let runtime = crate::OrbitRuntime::from_roots(&global_root, &workspace_root).expect("runtime");
+    let runtime = crate::composition::from_roots(&global_root, &workspace_root).expect("runtime");
     (root, runtime)
 }
 
-fn file(runtime: &crate::OrbitRuntime, description: &str) -> Vec<String> {
+fn file(runtime: &crate::runtime::Run, description: &str) -> Vec<String> {
     task::add_task_screened(
         runtime,
         TaskAddParams {

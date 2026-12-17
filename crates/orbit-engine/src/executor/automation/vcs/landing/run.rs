@@ -8,16 +8,14 @@ use std::cell::Cell;
 use std::ops::Deref;
 use std::time::Duration;
 
-use super::super::super::ci::bounded_u64;
-use super::super::super::input::input_string_field;
-use super::super::remote_probe::fixed_wait as sleep;
 use super::intent::{LandingView, reconcile_intent};
 use super::local::{land_already_landed, land_local_candidate, land_no_diff};
 use super::pull_request::land_pull_request;
 use super::record::{hold_pr, record_stop, stop};
-use crate::context::{
-    HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::{HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle};
+use crate::executor::automation::ci::bounded_u64;
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 
 /// Budget for waiting out required checks on a pull request before the attempt
 /// stops. The same shape `pr_complete` uses, so operators tune one thing.
@@ -82,7 +80,7 @@ impl LandingBudget {
             MAX_POLL_INTERVAL_SECONDS,
         )?
         .max(MIN_POLL_INTERVAL_SECONDS);
-        let started_ms = super::super::completion_deadline::now_ms()?;
+        let started_ms = crate::executor::automation::vcs::completion_deadline::now_ms()?;
         let deadline_ms = started_ms.saturating_add(if max_wait_seconds == 0 {
             // Zero disables poll waits; synchronous provider operations still
             // receive a finite recovery deadline.
@@ -103,7 +101,8 @@ impl LandingBudget {
     fn allows(&self, backoff: Duration) -> Result<bool, OrbitError> {
         let backoff_ms = u64::try_from(backoff.as_millis()).unwrap_or(u64::MAX);
         Ok(
-            super::super::completion_deadline::now_ms()?.saturating_add(backoff_ms)
+            crate::executor::automation::vcs::completion_deadline::now_ms()?
+                .saturating_add(backoff_ms)
                 < self.deadline_ms,
         )
     }
@@ -118,6 +117,8 @@ pub(super) struct LandingPass {
     context: HandoffLandingContext,
     /// A stop or completion is recorded: the attempt is settled.
     pub(super) settled: Cell<bool>,
+    /// A retryable hold whose stop could not be recorded due to a store lock.
+    pub(super) hold_without_stop: Cell<bool>,
     /// A merge intent was recorded or a check recovery requested, so an
     /// external write may have happened and the pass is not retried.
     pub(super) wrote: Cell<bool>,
@@ -133,6 +134,7 @@ impl LandingPass {
         Self {
             context,
             settled: Cell::new(false),
+            hold_without_stop: Cell::new(false),
             wrote: Cell::new(false),
             intent_open: Cell::new(intent_open),
             merge_attribution,
@@ -149,9 +151,7 @@ impl Deref for LandingPass {
 }
 
 /// Land a published handoff within its configured polling and retry budget.
-pub fn handoff_land<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub fn handoff_land<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -174,7 +174,7 @@ pub fn handoff_land<
             Ok(landed) => return Ok(landed),
             Err(error) => error,
         };
-        if pass.settled.get() {
+        if pass.settled.get() || pass.hold_without_stop.get() {
             return Err(error);
         }
         if passes < TRANSPORT_PASSES
@@ -377,7 +377,7 @@ fn recorded_stop_recovery(pass: &LandingPass) -> &'static str {
 /// the candidate. The recorded stop carries the typed waiting gate for a pull
 /// request; when that stop cannot be recorded, the hold names the recovery that
 /// actually exists instead.
-fn hold_forge_unavailable<H: ReviewGate + ?Sized>(
+pub(super) fn hold_forge_unavailable<H: ReviewGate + ?Sized>(
     host: &H,
     pass: &LandingPass,
     observation: &Value,
@@ -399,6 +399,7 @@ fn hold_forge_unavailable<H: ReviewGate + ?Sized>(
         // reconciliation: the hold is still the retryable outcome, and the
         // next attempt rechecks the pinned candidate before it may merge.
         Err(refused) if refused.is_lock_busy() && !pass.intent_open.get() => {
+            pass.hold_without_stop.set(true);
             tracing::warn!(
                 %refused,
                 %error,
@@ -425,7 +426,7 @@ fn hold_forge_unavailable<H: ReviewGate + ?Sized>(
     }
 }
 
-fn land<H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn land<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &LandingPass,
     input: &Value,
@@ -434,7 +435,7 @@ fn land<H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvir
     // Every containment judgement below reads the landing ref, so the owner's
     // view of it is refreshed once before any of them run.
     let view = LandingView::refresh(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &context.workspace_path,
         &context.candidate.landing_branch,
         &context.candidate.delivery,
@@ -444,7 +445,7 @@ fn land<H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvir
     // about an external write. Nothing else may happen until real state says
     // what became of it.
     if let Some(intent_id) = context.unresolved_merge_intent.clone()
-        && let Some(landed) = reconcile_intent(host, context, &intent_id, &view)?
+        && let Some(landed) = reconcile_intent(host, context, &intent_id, &view, None)?
     {
         return Ok(landed);
     }

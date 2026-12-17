@@ -43,11 +43,11 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 
-use super::super::scope::ScopeUsage;
 use super::tree::TreeSampler;
-use crate::OrbitRuntime;
 use crate::app::run::WorkerScopeCgroup;
 use crate::app::run::pipeline::worker::class_capture::DeliveryResourceClass;
+use crate::app::run::pipeline::worker::scope::ScopeUsage;
+use crate::runtime::Stored;
 use crate::runtime::host_resource::{
     HostUsageReading, RESOURCE_SAMPLE_INTERVAL as SAMPLE_INTERVAL, read_host_usage,
 };
@@ -485,7 +485,7 @@ impl Drop for ResourceSamplerThread {
 /// samples the worker's process tree. `adopted` marks a worker that took
 /// the run over mid-flight.
 pub(in crate::app::run::pipeline::worker) fn start_resource_sampler(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     adopted: bool,
 ) -> Option<ResourceSamplerThread> {
@@ -508,7 +508,7 @@ pub(in crate::app::run::pipeline::worker) fn start_resource_sampler(
 /// delivery. An unreadable tree skips samples; it does not stop the run.
 #[cfg(target_os = "macos")]
 fn start_process_tree_sampler(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     adopted: bool,
 ) -> Option<ResourceSamplerThread> {
@@ -516,7 +516,7 @@ fn start_process_tree_sampler(
         rt, run, adopted,
     )?;
     let store: Arc<Store> = Arc::new(rt.sqlite_store().ok()?);
-    let workspace_id = rt.workspace_id().ok()?;
+    let workspace_id = rt.base().workspace_id().ok()?;
     ResourceSamplerThread::spawn(
         RunResourceSampler::from_process_tree(
             store,
@@ -535,21 +535,22 @@ fn start_process_tree_sampler(
 }
 
 /// [`start_resource_sampler`] for the scope this worker resolved.
-/// Linux tests inject a fixture scope. A missing scope records nothing,
-/// including on macOS, where production uses the process tree instead.
+/// Linux tests inject a fixture scope. A missing scope, or one generated
+/// for another run, records nothing, including on macOS, where production
+/// uses the process tree instead.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn start_resource_sampler_in(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     scope: Option<WorkerScopeCgroup>,
     run: &JobRun,
     adopted: bool,
 ) -> Option<ResourceSamplerThread> {
-    let scope = scope?;
+    let scope = scope.filter(|scope| scope.belongs_to_run(&run.run_id))?;
     let class = crate::app::run::pipeline::worker::class_capture::delivery_resource_class(
         rt, run, adopted,
     )?;
     let store: Arc<Store> = Arc::new(rt.sqlite_store().ok()?);
-    let workspace_id = rt.workspace_id().ok()?;
+    let workspace_id = rt.base().workspace_id().ok()?;
     ResourceSamplerThread::spawn(
         RunResourceSampler::new(
             store,

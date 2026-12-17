@@ -161,6 +161,16 @@ def artifact_is_available(artifact):
         return False
 
 
+def _split_single_page_response(stdout):
+    """Parse one --include response into its HTTP status, headers and body."""
+    head, _, body = stdout.partition("\n\n")
+    status_line = head.splitlines()[0].split() if head else []
+    http_status = status_line[1] if len(status_line) >= 2 else ""
+    headers = {name.lower(): value.strip() for line in head.splitlines()[1:]
+               for name, separator, value in [line.partition(":")] if separator}
+    return http_status, headers, body
+
+
 class JobListingPoller:
     """Cache only a complete latest-attempt listing, never a partial page."""
 
@@ -289,10 +299,7 @@ class JobListingPoller:
         self._page_rate_wait = None
         self._last_http_status = ""
         self._malformed_rows = False
-        try:
-            result = self._read_job_listing(remaining)
-        except ListingTimeout:
-            raise
+        result = self._read_job_listing(remaining)
         if result is None:
             self._note_failure("job")
         else:
@@ -346,11 +353,7 @@ class JobListingPoller:
         if self.etag:
             arguments += ["--header", f"If-None-Match: {self.etag}"]
         status, stdout = request_job_listing(arguments, remaining)
-        head, _, body = stdout.partition("\n\n")
-        status_line = head.splitlines()[0].split() if head else []
-        http_status = status_line[1] if len(status_line) >= 2 else ""
-        headers = {name.lower(): value.strip() for line in head.splitlines()[1:]
-                   for name, separator, value in [line.partition(":")] if separator}
+        http_status, headers, body = _split_single_page_response(stdout)
         minimum = self._backoff_minimum(headers, http_status)
         self.poll_seconds = max(minimum, self.fallback_seconds)
         if status:
@@ -400,10 +403,7 @@ class JobListingPoller:
     def read_artifact_names(self, remaining):
         self._page_rate_wait = None
         self._last_http_status = ""
-        try:
-            result = self._read_artifact_names(remaining)
-        except ListingTimeout:
-            raise
+        result = self._read_artifact_names(remaining)
         if result is None:
             self._note_failure("artifact")
         else:
@@ -444,11 +444,7 @@ class JobListingPoller:
             status, stdout = request_job_listing(
                 ["--include", endpoint], remaining, kind="artifact listing")
             remaining -= time.monotonic() - started
-            head, _, body = stdout.partition("\n\n")
-            status_line = head.splitlines()[0].split() if head else []
-            http_status = status_line[1] if len(status_line) >= 2 else ""
-            headers = {name.lower(): value.strip() for line in head.splitlines()[1:]
-                       for name, separator, value in [line.partition(":")] if separator}
+            http_status, headers, body = _split_single_page_response(stdout)
             # Fold every page's backoff before judging it: a throttled or
             # failed response still names the wait the next poll must honor.
             # Keep the fallback floor: artifact requests never use the
@@ -486,7 +482,6 @@ class JobListingPoller:
                 return names
             if len(artifacts) < 100:
                 return None
-        return None
 
 
 def elapsed(started, completed):

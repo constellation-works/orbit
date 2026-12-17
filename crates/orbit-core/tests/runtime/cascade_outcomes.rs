@@ -16,7 +16,7 @@ use orbit_core::app::run::{fold_run_incidents, job_run_to_json};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -37,7 +37,7 @@ const JOB: &str = "cascade_fixture";
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo: PathBuf,
     jobs: Arc<JobRuns>,
 }
@@ -77,10 +77,10 @@ impl Fixture {
             .unwrap(),
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         Self {
             _root: root,
@@ -198,22 +198,22 @@ impl Fixture {
 
 /// An operator's read of `run_id` through MCP `orbit.workflow.run.show` and
 /// through its row of `orbit.workflow.run.list`.
-fn mcp_views(runtime: &OrbitRuntime, run_id: &str) -> [(&'static str, Value); 2] {
+fn mcp_views(runtime: &Run, run_id: &str) -> [(&'static str, Value); 2] {
     let call = |tool: &str, input: Value| {
         // MCP names a family action through its family.
         let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
-        runtime
-            .execute_tool_command_with_session_context(
-                &tool,
-                input,
-                None,
-                None,
-                ToolSessionContext {
-                    effective_capabilities: BTreeSet::from([McpCapability::Operator]),
-                    ..Default::default()
-                },
-            )
-            .unwrap_or_else(|error| panic!("{tool}: {error}"))
+        orbit_core::adapter::command::execute_tool_command_with_session_context(
+            runtime,
+            &tool,
+            input,
+            None,
+            None,
+            ToolSessionContext {
+                effective_capabilities: BTreeSet::from([McpCapability::Operator]),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{tool}: {error}"))
     };
     let shown = call("orbit.workflow.run.show", json!({ "id": run_id }));
     let listed = call("orbit.workflow.run.list", json!({}))["items"]
@@ -295,10 +295,12 @@ fn a_leaf_held_on_a_red_base_still_holds_its_task_in_the_backlog() {
 
     assert_eq!(run.state, JobRunState::Held, "{:?}", run.steps);
     assert_eq!(
-        task::get_task(&fixture.runtime, &task).unwrap().status,
+        task::get_task(fixture.runtime.stored(), &task)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
-    let history = task::get_task_history(&fixture.runtime, &task).unwrap();
+    let history = task::get_task_history(fixture.runtime.stored(), &task).unwrap();
     assert!(
         history
             .iter()
@@ -342,6 +344,7 @@ fn a_cancelled_leaf_cancels_the_gate_and_auto_parents_that_wait_on_it() {
         );
         let events = fixture
             .runtime
+            .stored()
             .collect_run_audit_events(&run.run_id)
             .unwrap();
         let finished = events
@@ -531,6 +534,7 @@ fn mcp_shows_a_finished_runs_recorded_steps_with_their_provenance() {
     assert!(
         !fixture
             .runtime
+            .stored()
             .collect_run_audit_steps(&run.run_id)
             .unwrap()
             .is_empty(),
@@ -628,7 +632,9 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&fixture.runtime, &task).unwrap().status,
+        task::get_task(fixture.runtime.stored(), &task)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
 
@@ -642,10 +648,11 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
     assert!(result.unwrap_err().to_string().contains(&leaf.run_id));
 
     let corrupt = fixture.queued(json!({}));
-    let conn = rusqlite::Connection::open(fixture.runtime.global_root().join("orbit.db")).unwrap();
+    let conn =
+        rusqlite::Connection::open(fixture.runtime.base().global_root().join("orbit.db")).unwrap();
     conn.execute(
         "UPDATE job_run_states SET pipeline_state_json = 'invalid-json' WHERE workspace_id = ?1 AND run_id = ?2",
-        rusqlite::params![fixture.runtime.workspace_id().unwrap(), corrupt],
+        rusqlite::params![fixture.runtime.base().workspace_id().unwrap(), corrupt],
     ).unwrap();
     let result = orbit_core::test_support::EngineHost::new(&fixture.runtime).run_deterministic(
         "pipeline_success_guard",
@@ -711,10 +718,12 @@ fn an_owner_signoff_hold_blocks_its_task_outside_the_recovery_backstop() {
     .unwrap();
 
     assert_eq!(
-        task::get_task(&fixture.runtime, &held_task).unwrap().status,
+        task::get_task(fixture.runtime.stored(), &held_task)
+            .unwrap()
+            .status,
         TaskStatus::Blocked
     );
-    let note = task::get_task_history(&fixture.runtime, &held_task)
+    let note = task::get_task_history(fixture.runtime.stored(), &held_task)
         .unwrap()
         .into_iter()
         .rev()
@@ -737,7 +746,7 @@ fn an_owner_signoff_hold_blocks_its_task_outside_the_recovery_backstop() {
         )
         .unwrap();
 
-    let views = task::blocked_recovery_view(&fixture.runtime, Utc::now()).unwrap();
+    let views = task::blocked_recovery_view(fixture.runtime.stored(), Utc::now()).unwrap();
     assert!(
         views.iter().all(|view| view.episode.task_id != held_task),
         "an owner sign-off hold is not a recovery episode: {views:?}"

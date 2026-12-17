@@ -7,7 +7,7 @@ use orbit_common::test_env::{self, FixtureProgress};
 use orbit_core::app::search::{GlobalSearchKind, GlobalSearchParams};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use orbit_store::contract::FrictionAddParams;
 use serde_json::json;
@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tempfile::TempDir;
-use tracing_subscriber::{Layer, layer::Context};
+use tracing_subscriber::Layer;
+use tracing_subscriber::layer::Context;
 
 /// Tasks in the workspace; only [`MATCHING`] of them carry the query term.
 const TASKS: usize = 12;
@@ -43,11 +44,11 @@ fn search_response_serializes_lexical_mode() {
 }
 
 /// Deterministic store order, independent of allocation time or ID ordering.
-fn seed_frictions(runtime: &OrbitRuntime, tags: &[Vec<String>]) -> (FrictionStore, Vec<String>) {
+fn seed_frictions(runtime: &Run, tags: &[Vec<String>]) -> (FrictionStore, Vec<String>) {
     let store = FrictionStore::open(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-        runtime.data_root().join("frictions"),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .unwrap();
     let ids = tags
@@ -56,6 +57,7 @@ fn seed_frictions(runtime: &OrbitRuntime, tags: &[Vec<String>]) -> (FrictionStor
         .map(|(index, tags)| {
             store
                 .add(FrictionAddParams {
+                    actor: None,
                     model: "codex".into(),
                     title: Some(format!("Fixture {index} {TERM}")),
                     body: format!("Friction body {index}"),
@@ -76,13 +78,13 @@ fn seed_frictions(runtime: &OrbitRuntime, tags: &[Vec<String>]) -> (FrictionStor
 
 /// A read beyond the expected pages must fail decoding, rather than silently
 /// passing a result-count assertion while hydrating the entire corpus.
-fn poison_friction(runtime: &OrbitRuntime, id: &str) {
-    let conn = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+fn poison_friction(runtime: &Run, id: &str) {
+    let conn = rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     assert_eq!(
         conn.execute(
             "UPDATE friction_records SET tags_json = '[1]' \
              WHERE workspace_id = ?1 AND friction_id = ?2",
-            rusqlite::params![runtime.workspace_id().unwrap(), id],
+            rusqlite::params![runtime.base().workspace_id().unwrap(), id],
         )
         .unwrap(),
         1
@@ -91,7 +93,7 @@ fn poison_friction(runtime: &OrbitRuntime, id: &str) {
 
 fn friction_search_and_listing_bound_store_reads() {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let runtime = OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &root.path().join("global"),
         &root.path().join("repo/.orbit"),
     )
@@ -151,7 +153,7 @@ fn friction_search_and_listing_bound_store_reads() {
 
 fn friction_tag_pages_fill_limit_and_check_matching_lookahead() {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let runtime = OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &root.path().join("global"),
         &root.path().join("repo/.orbit"),
     )
@@ -226,7 +228,7 @@ fn cold_search_hits_skip_artifact_payloads() {
     std::fs::create_dir_all(&workspace).unwrap();
 
     let mut progress = FixtureProgress::start("cold search");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let scratch = workspace.join("tmp");
     std::fs::create_dir_all(&scratch).unwrap();
     let mut matching_ids = Vec::new();
@@ -251,15 +253,15 @@ fn cold_search_hits_skip_artifact_payloads() {
             matching_ids.push(task.id.clone());
             let source = scratch.join(format!("payload-{index}.bin"));
             std::fs::write(&source, vec![b'a'; ARTIFACT_BYTES]).unwrap();
-            runtime
-                .run_tool(
-                    "orbit.task.artifact.put",
-                    json!({
-                        "id": task.id, "model": "codex",
-                        "path": format!("evidence/payload-{index}.bin"), "source_path": source,
-                    }),
-                )
-                .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &runtime,
+                "orbit.task.artifact.put",
+                json!({
+                    "id": task.id, "model": "codex",
+                    "path": format!("evidence/payload-{index}.bin"), "source_path": source,
+                }),
+            )
+            .unwrap();
         }
         progress.advance();
     }
@@ -280,7 +282,7 @@ fn cold_search_hits_skip_artifact_payloads() {
     }
 
     progress.phase("search", 1);
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let response = orbit_core::app::search::global_search(
         &runtime,
         GlobalSearchParams {
@@ -306,7 +308,7 @@ fn cold_search_hits_skip_artifact_payloads() {
     // Negative control after the cold search: canonical reads still reject
     // these same bytes. If hydration takes that path, the ten-hit assertion
     // above fails, independently of the host's filesystem or CPU speed.
-    let error = task::get_task(&runtime, &matching_ids[0]).unwrap_err();
+    let error = task::get_task(runtime.stored(), &matching_ids[0]).unwrap_err();
     assert!(
         matches!(&error, OrbitError::TaskBundleCorrupt { reason, .. }
             if reason.contains("artifact manifest sha256 mismatch")),
@@ -339,7 +341,7 @@ fn find_payloads(dir: &Path) -> Vec<PathBuf> {
 /// raw tab inside a field is preserved rather than normalized to a space.
 fn covered_search_preserves_unicode_and_raw_whitespace_substrings() {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let runtime = OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &root.path().join("global"),
         &root.path().join("repo/.orbit"),
     )
@@ -380,7 +382,7 @@ fn covered_search_preserves_unicode_and_raw_whitespace_substrings() {
     };
     for phase in ["indexed", "reindexed"] {
         if phase == "reindexed" {
-            orbit_core::app::search::search_reindex(&runtime).unwrap();
+            orbit_core::app::search::search_reindex(runtime.stored()).unwrap();
         }
         assert!(
             found("ÉN").contains(&unicode.id),
@@ -414,7 +416,7 @@ fn full_search_page_skips_any_term_scan() {
     use tracing_subscriber::prelude::*;
 
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let runtime = OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &root.path().join("global"),
         &root.path().join("repo/.orbit"),
     )
@@ -485,7 +487,7 @@ fn rejecting_filter_does_not_page_the_any_term_match_set() {
 
     const COMMON: usize = 60;
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let runtime = OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &root.path().join("global"),
         &root.path().join("repo/.orbit"),
     )
@@ -576,7 +578,7 @@ fn one_search_takes_the_task_commit_lock_once() {
     let root = tempfile::tempdir_in(test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("global");
     let workspace = root.path().join("repo/.orbit");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     for (index, status) in std::iter::repeat_n(orbit_types::task::TaskStatus::Done, 8)
         .chain(std::iter::repeat_n(
             orbit_types::task::TaskStatus::Backlog,
@@ -597,7 +599,7 @@ fn one_search_takes_the_task_commit_lock_once() {
     }
     drop(runtime);
 
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let acquisitions = Arc::new(AtomicU64::new(0));
     let subscriber =
         tracing_subscriber::registry().with(CommitLockAcquisitions(Arc::clone(&acquisitions)));

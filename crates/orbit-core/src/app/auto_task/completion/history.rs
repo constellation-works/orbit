@@ -10,11 +10,11 @@ use orbit_types::workflow::{
 use std::io::Read;
 use std::path::PathBuf;
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Where the latest accepted receipt per definition is kept. Host-local, like
 /// the schedule cursor beside it: the owner is the one host that accepts.
-fn accepted_history_path(runtime: &OrbitRuntime) -> PathBuf {
+fn accepted_history_path(runtime: &Base) -> PathBuf {
     runtime
         .paths()
         .state_dir
@@ -25,7 +25,7 @@ fn accepted_history_path(runtime: &OrbitRuntime) -> PathBuf {
 /// carries a passed result reaches it, so a successful probe outcome, which the
 /// adapter never passes, cannot. Time only moves forward.
 pub(in crate::app::auto_task) fn record_accepted_result(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     definition: &str,
     result: &AutoTaskCompletionReceipt,
 ) -> Result<(), OrbitError> {
@@ -76,7 +76,7 @@ fn read_accepted_history_file(
 /// A definition's latest accepted result. History lives with the owner, so a
 /// replica checkout answers unreadable rather than a misleading missing.
 pub(in crate::app::auto_task) fn accepted_history(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     name: &str,
 ) -> AutoTaskAcceptedHistory {
     if let Some(owner) = runtime.role().replica_owner() {

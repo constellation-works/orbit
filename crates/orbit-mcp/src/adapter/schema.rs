@@ -1,5 +1,9 @@
 use orbit_common::governance::friction::{DEFAULT_FRICTION_TAGS, FRICTION_TITLE_MAX_CHARS};
+use orbit_common::governance::notice::{
+    NOTICE_EVIDENCE_MAX_ITEMS, NOTICE_EVIDENCE_VALUE_MAX_CHARS, NOTICE_TITLE_MAX_CHARS,
+};
 use orbit_common::governance::tool_schema::tool_input_schema_for;
+use orbit_types::record::NoticeEvidence;
 use orbit_types::tool::{
     McpIdRoute, McpInputDecoration, McpToolAnnotations, McpToolDefinition, McpToolScope,
     TOOL_ACTION_FIELD, ToolParam, ToolSchema, tool_family,
@@ -26,9 +30,12 @@ const HAND_AUTHORED_PROPERTY_TOOLS: &[&str] = &[
     "orbit.task.list",
     "orbit.task.show",
 ];
+
 const HAND_AUTHORED_PROPERTY_CAP: usize = 200;
+
 /// Other property descriptions stay short so `tools/list` cannot regrow.
 const ADVERTISED_PROPERTY_CAP: usize = 100;
+
 /// Tool descriptions that tests and the skill link require whole.
 const PRESERVED_TOOL_DESCRIPTIONS: &[&str] = &[
     "orbit.task.add",
@@ -36,6 +43,7 @@ const PRESERVED_TOOL_DESCRIPTIONS: &[&str] = &[
     "orbit.task.list",
     "orbit.task.show",
 ];
+
 const ADVERTISED_TOOL_DESCRIPTION_CAP: usize = 80;
 
 /// Words a complete sentence or clause never ends with.
@@ -234,8 +242,12 @@ fn unrequire_property(schema: &mut JsonObject, property: &str) {
     }
 }
 
-pub(super) fn build_input_schema(tool_name: &str, params: &[ToolParam]) -> JsonObject {
-    tool_input_schema_for(tool_name, params)
+pub(super) fn build_input_schema(
+    tool_name: &str,
+    params: &[ToolParam],
+    additional_properties: bool,
+) -> JsonObject {
+    tool_input_schema_for(tool_name, params, additional_properties)
 }
 
 pub(super) fn apply_input_decoration(
@@ -245,6 +257,9 @@ pub(super) fn apply_input_decoration(
 ) {
     if decoration == McpInputDecoration::Friction {
         decorate_friction_schema(schema, taxonomy);
+    }
+    if decoration == McpInputDecoration::NoticePost {
+        decorate_notice_post_schema(schema);
     }
     if decoration == McpInputDecoration::Search {
         if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
@@ -266,6 +281,38 @@ pub(super) fn apply_input_decoration(
                 { "required": ["tag"] },
                 { "required": ["kind"], "properties": { "kind": { "const": "friction" } } }
             ] }]),
+        );
+    }
+}
+
+/// Declare the post limits a resident otherwise finds only by failing: the
+/// title length, and each evidence entry's accepted `type` set and value length.
+fn decorate_notice_post_schema(schema: &mut JsonObject) {
+    let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if let Some(title) = properties.get_mut("title").and_then(Value::as_object_mut) {
+        title.insert("maxLength".to_string(), json!(NOTICE_TITLE_MAX_CHARS));
+    }
+    if let Some(evidence) = properties
+        .get_mut("evidence")
+        .and_then(Value::as_object_mut)
+    {
+        evidence.insert("maxItems".to_string(), json!(NOTICE_EVIDENCE_MAX_ITEMS));
+        evidence.insert(
+            "items".to_string(),
+            json!({
+                "type": "object",
+                "properties": {
+                    "type": { "type": "string", "enum": NoticeEvidence::TYPES },
+                    "value": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": NOTICE_EVIDENCE_VALUE_MAX_CHARS
+                    }
+                },
+                "required": ["type", "value"]
+            }),
         );
     }
 }
@@ -326,11 +373,11 @@ pub(super) fn slim_advertised_property_descriptions(schema: &mut JsonObject, too
         return;
     };
     let hand_authored = HAND_AUTHORED_PROPERTY_TOOLS.contains(&tool_name);
-    // A family's descriptions are already one sentence each, and its
-    // `action` list names every action's required fields, so neither is cut.
+    // A family's parameter descriptions are already one sentence each; its
+    // `action` field is still bounded like any other family parameter.
     let family = tool_family(tool_name).is_some();
     for (name, property) in properties.iter_mut() {
-        if name == WORKSPACE_SELECTOR_PARAM || (family && name == TOOL_ACTION_FIELD) {
+        if name == WORKSPACE_SELECTOR_PARAM {
             continue;
         }
         let Some(object) = property.as_object_mut() else {
@@ -349,6 +396,9 @@ pub(super) fn slim_advertised_property_descriptions(schema: &mut JsonObject, too
             "Up to 8 {type, value} evidence references.".to_string()
         } else if tool_name == "orbit.codebase" && name == "window" {
             "Time period; defaults depend on the action.".to_string()
+        } else if tool_name == "orbit.task.recover" && name == TOOL_ACTION_FIELD {
+            "Recovery action; per-action fields: Orbit skill `references/tool-surface-registry-drain.md`."
+                .to_string()
         } else if tool_name.starts_with("orbit.agents.") && name == "min_support" {
             "Minimum ranked support (default: 10).".to_string()
         } else if hand_authored || family {

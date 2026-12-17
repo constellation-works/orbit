@@ -28,7 +28,8 @@
 //! draws another crew or defers (see `provider_hold`).
 //!
 //! A run whose agent an Orbit upgrade refused mid-step (`[upgrade_pending]`)
-//! did not judge the work either. Its failure handoff kept the candidate, so
+//! did not judge the work either. Its failure handoff kept the candidate and
+//! an owner-local run ends `held` (`upgrade_pending`), so
 //! its tasks go back to the backlog (`upgrade_pending_requeued`), and the
 //! next run resumes that candidate once the upgrade settles. [ORB-32026] The
 //! owner bounds that loop per task: the third such refusal with no progress
@@ -66,26 +67,31 @@
 //! cleared ones and `orbit task recheck-blocked --confirm` can return them to
 //! backlog. Every other block keeps the human decision described above.
 
-use chrono::Utc;
+use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::OrbitError;
 use orbit_engine::RunLifecycle;
 use orbit_engine::{
     TaskAutomationUpdate, baseline_red_hold_update, blocked_workflow_failure_update,
     blocked_workflow_interruption_update, blocked_workflow_owner_signoff_update,
 };
-use orbit_types::task::{TaskDecision, TaskStatus};
-use orbit_types::workflow::{
-    AgentBlocker, BaselineRedHold, HeldFailure, JobRun, JobRunState, ProviderFailureClass,
-    ReviewGateHistoryEvent, ReviewGateHistoryNote, UPGRADE_PENDING_REQUEUED_EVENT,
-    UPGRADE_READMISSION_EXHAUSTED_EVENT, UPGRADE_READMISSION_LIMIT, UpgradeReadmission,
-    UpgradeReadmissionEpisode, is_baseline_red_failure, is_footprint_unavailable,
-    is_operator_stopped, is_upgrade_pending, upgrade_attempt_token,
+use orbit_types::task::{
+    ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskDecision, TaskHistoryEntry, TaskStatus,
+    names_task_delivery_pull_request,
 };
+use orbit_types::workflow::{
+    AgentBlocker, BaselineRedHold, HeldFailure, JobRun, JobRunState, LandingMethod,
+    LandingObservationStatus, PipelineState, ProviderFailureClass, ReviewGateHistoryEvent,
+    ReviewGateHistoryNote, RunDeliveryObservation, TaskCancellationPolicy,
+    UPGRADE_PENDING_REQUEUED_EVENT, UPGRADE_READMISSION_EXHAUSTED_EVENT, UPGRADE_READMISSION_LIMIT,
+    UpgradeReadmission, UpgradeReadmissionEpisode, is_baseline_red_failure,
+    is_footprint_unavailable, is_operator_stopped, is_upgrade_pending, upgrade_attempt_token,
+};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 use crate::runtime::run::task_coupling::provider_hold::{
     held_by_run, provider_failure_hold_update,
 };
@@ -98,6 +104,63 @@ const WORKFLOW_RUN_CANCELLED_EVENT: &str = "workflow_run_cancelled";
 /// retries the footprint once the holders release it.
 const FOOTPRINT_UNAVAILABLE_REQUEUED_EVENT: &str = "footprint_unavailable_requeued";
 
+/// Landed delivery observed for a task coupled to a cancelled run.
+#[derive(Debug, Clone)]
+enum CancelledTaskLanding {
+    PullRequest {
+        pr_number: u64,
+        url: Option<String>,
+        base_branch: Option<String>,
+        merge_commit: Option<String>,
+        merged_at: Option<DateTime<Utc>>,
+    },
+    LocalFastForward {
+        landed_commit: Option<String>,
+    },
+}
+
+impl CancelledTaskLanding {
+    fn describe(&self) -> String {
+        match self {
+            Self::PullRequest {
+                pr_number,
+                base_branch,
+                merge_commit,
+                merged_at,
+                ..
+            } => {
+                let mut text = format!("pull request #{pr_number}");
+                if let Some(base) = base_branch.as_deref() {
+                    text.push_str(&format!(", merged into {base}"));
+                } else {
+                    text.push_str(", merged");
+                }
+                if let Some(at) = merged_at {
+                    let formatted = at.to_rfc3339_opts(SecondsFormat::AutoSi, true);
+                    text.push_str(&format!(" at {formatted}"));
+                }
+                if let Some(commit) = merge_commit.as_deref() {
+                    text.push_str(&format!(" as {commit}"));
+                }
+                text
+            }
+            Self::LocalFastForward {
+                landed_commit: Some(commit),
+            } => format!("local fast-forward landing as {commit}"),
+            Self::LocalFastForward {
+                landed_commit: None,
+            } => "local fast-forward landing".to_string(),
+        }
+    }
+}
+
+/// A pull request linked to a cancelled run's task.
+struct LinkedPr {
+    number: u64,
+    /// The run's own `pr_open` published it, so it is this task's delivery.
+    opened_by_run: bool,
+}
+
 /// Best-effort variant used from run terminalization: a status-write
 /// failure is logged and swallowed so the run still reaches its terminal
 /// state and releases its reservations/file locks.
@@ -107,7 +170,7 @@ const FOOTPRINT_UNAVAILABLE_REQUEUED_EVENT: &str = "footprint_unavailable_requeu
 /// only after the terminal write wins. Without it the note falls back to
 /// the run's most recent errored step.
 pub(super) fn best_effort_block_tasks_for_terminal_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     state: JobRunState,
     diagnostic: Option<(&str, &str)>,
@@ -122,7 +185,7 @@ pub(super) fn best_effort_block_tasks_for_terminal_run(
 }
 
 fn block_tasks_for_terminal_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     state: JobRunState,
     diagnostic: Option<(&str, &str)>,
@@ -135,7 +198,7 @@ fn block_tasks_for_terminal_run(
     // "Settlement"). A generic blocked update from the worker carries no
     // such evidence and is refused (`failure settlement requires
     // evidence`).
-    if rt.role().claimed_run() == Some(run_id) {
+    if rt.base().role().claimed_run() == Some(run_id) {
         tracing::debug!(
             run_id,
             state = %state,
@@ -143,7 +206,7 @@ fn block_tasks_for_terminal_run(
         );
         return Ok(());
     }
-    let Some(run) = rt.stores().jobs().get_job_run(run_id)? else {
+    let Some(run) = rt.stored().stores().jobs().get_job_run(run_id)? else {
         return Ok(());
     };
     let (error_code, error_message) = match diagnostic {
@@ -152,7 +215,8 @@ fn block_tasks_for_terminal_run(
     };
     // [ORB-15202] A run held on a red base or an awaited decision couples
     // out exactly as the failure it records, as does a local provider
-    // capacity, usage-limit, unavailability or refusal hold. Any other hold
+    // capacity, usage-limit, unavailability or refusal hold, or a local
+    // upgrade-admission refusal (`upgrade_pending`). Any other hold
     // names its own resumption and leaves its tasks alone.
     // [ORB-23967] A run held on owner sign-off is not a failed run: its
     // task is blocked under the held note, which the backstop does not own.
@@ -201,14 +265,15 @@ fn block_tasks_for_terminal_run(
             }
             hold
         });
-    // [ORB-14266] Nor does a run its provider failed; its tasks wait in
-    // the backlog for another crew instead.
-    let provider_failure = (state == JobRunState::Failed && hold.is_none())
-        .then(|| ProviderFailureClass::of(error_code.as_deref(), error_message.as_deref()))
-        .flatten();
     // Nor does a run whose agent an Orbit upgrade refused mid-step.
     let upgrade_pending = state == JobRunState::Failed
+        && hold.is_none()
         && is_upgrade_pending(error_code.as_deref(), error_message.as_deref());
+    // [ORB-14266] Nor does a run its provider failed; its tasks wait in
+    // the backlog for another crew instead.
+    let provider_failure = (state == JobRunState::Failed && hold.is_none() && !upgrade_pending)
+        .then(|| ProviderFailureClass::of(error_code.as_deref(), error_message.as_deref()))
+        .flatten();
     // Nor does a resumed published delivery whose deferred footprint
     // stayed held past its wait: no editor started, so its task returns
     // to the backlog and a later admission retries once locks clear.
@@ -216,15 +281,27 @@ fn block_tasks_for_terminal_run(
     // run-stopped refusal carries none and keeps the failure path.
     let footprint_unavailable = state == JobRunState::Failed
         && is_footprint_unavailable(error_code.as_deref(), error_message.as_deref());
-    let task_cancellation_policy = if state == JobRunState::Cancelled {
-        rt.stores()
-            .jobs()
-            .read_run_state(run_id)?
-            .and_then(|state| state.task_cancellation_policy)
+    let (run_state, task_cancellation_policy) = if state == JobRunState::Cancelled {
+        let run_state = rt.stored().stores().jobs().read_run_state(run_id)?;
+        let policy = run_state
+            .as_ref()
+            .and_then(|state| state.task_cancellation_policy.clone());
+        (run_state, policy)
     } else {
-        None
+        (None, None)
     };
-    let mut tasks: BTreeMap<_, _> = task::list_run_tasks(rt, run_id)?
+    if task_cancellation_policy
+        .as_ref()
+        .and_then(|policy| policy.provenance.as_ref())
+        .is_some_and(|provenance| {
+            provenance.source.as_deref() == Some(super::action::TASK_CLOSE_CANCEL_SOURCE)
+        })
+    {
+        // The closing operator owns the status change, including when one
+        // stop fails. Never requeue, block, or settle a PR from this cancel.
+        return Ok(());
+    }
+    let mut tasks: BTreeMap<_, _> = task::list_run_tasks(rt.stored(), run_id)?
         .into_iter()
         .map(|task| (task.id.clone(), task))
         .collect();
@@ -234,8 +311,36 @@ fn block_tasks_for_terminal_run(
         // Enumerate blockable statuses, then require this run's exact
         // durable coupling under the lock; lineage alone is not ownership.
         for status in [TaskStatus::InProgress, TaskStatus::Backlog] {
-            for task in task::list_tasks_filtered(rt, Some(status), None, None, None, None, None)? {
+            for task in
+                task::list_tasks_filtered(rt.stored(), Some(status), None, None, None, None, None)?
+            {
                 tasks.entry(task.id.clone()).or_insert(task);
+            }
+        }
+    }
+    // Check landed deliveries before acquiring per-task write locks so forge
+    // reads never hold a task lock.
+    let mut cancelled_landings = BTreeMap::new();
+    if state == JobRunState::Cancelled
+        && task_cancellation_policy
+            .as_ref()
+            .is_some_and(|policy| !policy.block)
+    {
+        for task in tasks.values() {
+            if task_coupled_to_run(rt.stored(), &run, task)?.is_some() {
+                let observation =
+                    super::delivery::observe_run_delivery_for_task(rt, &run.run_id, task).ok();
+                let target_branch = task::delivery_target_branch(rt.stored(), task);
+                if let Some(landing) = observe_cancelled_task_landing(
+                    rt.host(),
+                    &target_branch,
+                    &run,
+                    run_state.as_ref(),
+                    task,
+                    observation,
+                ) {
+                    cancelled_landings.insert(task.id.clone(), landing);
+                }
             }
         }
     }
@@ -243,27 +348,12 @@ fn block_tasks_for_terminal_run(
         // Recovery and cleanup serialize the decision with the status
         // write. Re-read the binding too: another run may have admitted
         // this task since list_run_tasks took its snapshot.
-        let result = rt.stores().tasks().with_task_write_lock(&task.id, &mut || {
-            let current = task::get_task(rt, &task.id)?;
-            if !task_is_blockable_on_run_failure(current.status) {
+        let cancelled_landing = cancelled_landings.get(&task.id);
+        let result = rt.stored().stores().tasks().with_task_write_lock(&task.id, &mut || {
+            let current = task::get_task(rt.stored(), &task.id)?;
+            let Some(history) = task_coupled_to_run(rt.stored(), &run, &current)? else {
                 return Ok(());
-            }
-            // Run ids are machine-local, just as in list_run_tasks.
-            if current.job_run_machine.as_ref().is_some_and(|bound| {
-                run.executed_on
-                    .as_ref()
-                    .is_none_or(|local| local.machine_id != bound.machine_id)
-            }) {
-                return Ok(());
-            }
-            let history = task::get_task_history(rt, &task.id)?;
-            let coupled_run = current
-                .job_run_id
-                .as_deref()
-                .map(|owner| resumed_task_run_id(&history, owner).unwrap_or(owner));
-            if coupled_run != Some(run_id) {
-                return Ok(());
-            }
+            };
             // The task event, written with the requeue or the
             // failure handoff's baseline hold, survives even when
             // recording its run-state outcome failed. An older
@@ -410,21 +500,25 @@ fn block_tasks_for_terminal_run(
                     .as_ref()
                     .filter(|policy| !policy.block)
             {
-                TaskAutomationUpdate {
-                    status: Some(TaskStatus::Backlog),
-                    status_event: Some(WORKFLOW_RUN_CANCELLED_EVENT.to_string()),
-                    status_note: Some(format!(
-                        "workflow run cancelled: job={}, run_id={}; returned to backlog; {}",
-                        run.job_id, run_id, policy.note
-                    )),
-                    ..TaskAutomationUpdate::default()
+                if let Some(landing) = cancelled_landing {
+                    cancelled_review_update(&run, &current, policy, landing)?
+                } else {
+                    TaskAutomationUpdate {
+                        status: Some(TaskStatus::Backlog),
+                        status_event: Some(WORKFLOW_RUN_CANCELLED_EVENT.to_string()),
+                        status_note: Some(format!(
+                            "workflow run cancelled: job={}, run_id={}; returned to backlog; {}",
+                            run.job_id, run_id, policy.note
+                        )),
+                        ..TaskAutomationUpdate::default()
+                    }
                 }
             } else {
                 match (&hold, provider_failure) {
                     (Some(hold), _) => baseline_red_hold_update(&run.job_id, hold),
                     (None, Some(class)) => provider_failure_hold_update(
                         &run.job_id,
-                        &rt.provider_failure_hold(
+                        &rt.host().provider_failure_hold(
                             &current,
                             &run,
                             class,
@@ -520,4 +614,241 @@ fn failed_run_error_context(run: &JobRun) -> (Option<String>, Option<String>) {
             )
         })
         .unwrap_or((None, None))
+}
+
+fn task_coupled_to_run(
+    rt: &crate::runtime::Stored,
+    run: &JobRun,
+    task: &Task,
+) -> Result<Option<Vec<TaskHistoryEntry>>, OrbitError> {
+    if !task_is_blockable_on_run_failure(task.status) {
+        return Ok(None);
+    }
+    // Run ids are machine-local, just as in list_run_tasks.
+    if task.job_run_machine.as_ref().is_some_and(|bound| {
+        run.executed_on
+            .as_ref()
+            .is_none_or(|local| local.machine_id != bound.machine_id)
+    }) {
+        return Ok(None);
+    }
+    let history = task::get_task_history(rt, &task.id)?;
+    let coupled_run = task
+        .job_run_id
+        .as_deref()
+        .map(|owner| resumed_task_run_id(&history, owner).unwrap_or(owner));
+    if coupled_run != Some(run.run_id.as_str()) {
+        return Ok(None);
+    }
+    Ok(Some(history))
+}
+
+/// The landed delivery of a cancelled run's task, if any. A pull request
+/// found only through a link counts when it merged into the task's delivery
+/// branch `target_branch` and, unless this run's own `pr_open` published it,
+/// names the task as its delivery and was authored by a delivery identity
+/// (`pr.delivery_authors`), the proof external-merge settlement requires, so
+/// a review task is never one that settlement refuses.
+fn observe_cancelled_task_landing(
+    host: &crate::runtime::Host,
+    target_branch: &str,
+    run: &JobRun,
+    run_state: Option<&PipelineState>,
+    task: &Task,
+    observation: Option<RunDeliveryObservation>,
+) -> Option<CancelledTaskLanding> {
+    let forge = host.task_pr_forge();
+    let repo_root = &host.base().paths().repo_root;
+    if let Some(observation) = observation
+        && observation.landing.status == LandingObservationStatus::Merged
+    {
+        match observation.landing.method {
+            Some(LandingMethod::LocalFastForward) => {
+                return Some(CancelledTaskLanding::LocalFastForward {
+                    landed_commit: observation.landing.landed_commit,
+                });
+            }
+            Some(LandingMethod::PullRequest) => {
+                let pr_number = observation.landing.pr_number.or_else(|| {
+                    task.github_pr_number()
+                        .and_then(|number| number.parse::<u64>().ok())
+                        .filter(|number| *number > 0)
+                });
+                if let Some(pr_number) = pr_number {
+                    let forge_merged = forge
+                        .merged_pull_request(repo_root, pr_number)
+                        .ok()
+                        .flatten();
+                    return Some(CancelledTaskLanding::PullRequest {
+                        pr_number,
+                        url: forge_merged
+                            .as_ref()
+                            .map(|merged| merged.url.clone())
+                            .filter(|url| !url.trim().is_empty()),
+                        base_branch: forge_merged
+                            .as_ref()
+                            .map(|merged| merged.base_branch.clone())
+                            .filter(|base| !base.trim().is_empty()),
+                        merge_commit: observation.landing.landed_commit.or_else(|| {
+                            forge_merged
+                                .as_ref()
+                                .map(|merged| merged.merge_commit.clone())
+                                .filter(|commit| !commit.trim().is_empty())
+                        }),
+                        merged_at: observation
+                            .landing
+                            .observed_at
+                            .or_else(|| forge_merged.map(|merged| merged.merged_at)),
+                    });
+                }
+            }
+            None => {}
+        }
+    }
+
+    let branch_template = &host.base().settings().pr_settings().conventions.branch_name;
+    // Read lazily, once: only a link this run did not publish needs an author.
+    let mut delivery_authors: Option<Vec<String>> = None;
+    for LinkedPr {
+        number: pr_number,
+        opened_by_run,
+    } in linked_pull_requests(run, run_state, task)
+    {
+        match forge.merged_pull_request(repo_root, pr_number) {
+            Ok(Some(merged)) => {
+                if merged.base_branch != target_branch
+                    || (!opened_by_run
+                        && !names_task_delivery_pull_request(
+                            branch_template,
+                            &merged.pull.head_branch,
+                            &merged.pull.body,
+                            task.id.as_str(),
+                        ))
+                {
+                    continue;
+                }
+                if !opened_by_run {
+                    let authors = delivery_authors.get_or_insert_with(|| {
+                        task::delivery_authors(host.base(), forge, repo_root).unwrap_or_else(
+                            |error| {
+                                tracing::warn!(
+                                    run_id = %run.run_id,
+                                    task_id = %task.id,
+                                    %error,
+                                    "could not read the delivery identity during run cancellation; \
+                                     a manually linked pull request cannot count as landed"
+                                );
+                                Vec::new()
+                            },
+                        )
+                    });
+                    if !authors.contains(&merged.pull.author.to_ascii_lowercase()) {
+                        continue;
+                    }
+                }
+                return Some(CancelledTaskLanding::PullRequest {
+                    pr_number: merged.pull.number,
+                    url: (!merged.url.trim().is_empty()).then_some(merged.url),
+                    base_branch: (!merged.base_branch.trim().is_empty())
+                        .then_some(merged.base_branch),
+                    merge_commit: (!merged.merge_commit.trim().is_empty())
+                        .then_some(merged.merge_commit),
+                    merged_at: Some(merged.merged_at),
+                });
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(
+                    run_id = %run.run_id,
+                    task_id = %task.id,
+                    pr_number,
+                    %error,
+                    "failed to check whether linked pull request merged during run cancellation"
+                );
+            }
+        }
+    }
+    None
+}
+
+fn linked_pull_requests(
+    run: &JobRun,
+    run_state: Option<&PipelineState>,
+    task: &Task,
+) -> Vec<LinkedPr> {
+    let mut linked: Vec<LinkedPr> = Vec::new();
+    let mut push_unique = |number: u64, opened_by_run: bool| {
+        if number == 0 {
+            return;
+        }
+        match linked.iter_mut().find(|pr| pr.number == number) {
+            Some(pr) => pr.opened_by_run |= opened_by_run,
+            None => linked.push(LinkedPr {
+                number,
+                opened_by_run,
+            }),
+        }
+    };
+    for reference in task.external_refs.iter().rev() {
+        if reference.system == GITHUB_PR_EXTERNAL_REF_SYSTEM
+            && let Ok(number) = reference.id.parse::<u64>()
+        {
+            push_unique(number, false);
+        }
+    }
+    if let Some(state) = run_state
+        && state.run_id == run.run_id
+        && state.job_id == run.job_id
+        && let Some(pr_number) = state
+            .pipeline
+            .get("pr_open")
+            .and_then(|pr| pr.get("pr_number"))
+    {
+        let parsed = match pr_number {
+            Value::String(raw) => raw.trim().parse::<u64>().ok(),
+            Value::Number(number) => number.as_u64(),
+            _ => None,
+        };
+        if let Some(number) = parsed {
+            push_unique(number, true);
+        }
+    }
+    linked
+}
+
+fn cancelled_review_update(
+    run: &JobRun,
+    current: &Task,
+    policy: &TaskCancellationPolicy,
+    landing: &CancelledTaskLanding,
+) -> Result<TaskAutomationUpdate, OrbitError> {
+    let landed = landing.describe();
+    let external_refs = match landing {
+        CancelledTaskLanding::PullRequest { pr_number, url, .. } => {
+            vec![ExternalRef::github_pr_with_url(
+                pr_number.to_string(),
+                url.as_deref(),
+            )?]
+        }
+        CancelledTaskLanding::LocalFastForward { .. } => Vec::new(),
+    };
+    let execution_summary = current
+        .execution_summary
+        .trim()
+        .is_empty()
+        .then(|| format!("Delivered by {landed}."));
+    Ok(TaskAutomationUpdate {
+        status: Some(TaskStatus::Review),
+        external_refs,
+        execution_summary,
+        status_event: Some(WORKFLOW_RUN_CANCELLED_EVENT.to_string()),
+        status_note: Some(format!(
+            "workflow run cancelled: job={}, run_id={}; moved to review ({landed}); {}",
+            run.job_id, run.run_id, policy.note
+        )),
+        status_decision: Some(TaskDecision::RunTransition {
+            run_id: run.run_id.clone(),
+        }),
+        ..TaskAutomationUpdate::default()
+    })
 }

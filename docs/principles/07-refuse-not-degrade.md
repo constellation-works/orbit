@@ -4,6 +4,7 @@ summary: "Refuse, not degrade: when Orbit cannot verify a fact a step depends on
 last_validated: 2026-11-27
 tags: [principle, refusal, sandbox, providers, admission]
 related_features: [policy-sandbox, executors, activity-job, plugins, auditability]
+created_date: 2026-11-27
 ---
 
 # Refuse, Not Degrade
@@ -16,7 +17,7 @@ Orbit runs provider CLIs inside the operator's repositories, with the operator's
 
 The cost of the alternative was observed. On a host that restricts unprivileged user namespaces, every dispatch failed at spawn with a permission error that read, to anyone above the spawn layer, like an executor defect. The most recent occurrence appears to have been cleared out of band, with no record of what changed. The [sandbox decision](../design/policy-sandbox/4_decisions.md#sandbox-availability-is-a-host-precondition-not-a-runtime-fallback) records both and chose refusal. The alternative it rejected, a best-effort sandbox that falls back to an unsandboxed run, would have kept dispatch running on such hosts. It would also have made the missing sandbox invisible, because the work succeeded.
 
-The code-level split between checks that must refuse and side channels that may continue is [STD-02 §R31](../standards/STD-02-rust-architecture-and-errors/STD-02.md). This page does not restate it.
+The code-level split between checks that must refuse and side channels that may continue is [STD-02 §R31](../standards/STD-02-architecture-and-errors/STD-02.md). This page does not restate it.
 
 ## In practice
 
@@ -29,13 +30,13 @@ The code-level split between checks that must refuse and side channels that may 
 
 - **A declared default.** `local-shell` declares no `sandbox`, so its steps run bare. The working-directory check validates only the child's initial directory. Filesystem access after launch is limited only by an effective OS sandbox or by restrictions the Orbit process inherited. This is the resource's own declaration, not a runtime fallback, and the [local-shell spec](../design/executors/specs/local-shell.md) says how to add one. Checked in the no-sandbox branch of `prepare_sandbox_for_dispatch`.
 
-- **Provider substitution.** Never substituting another provider silently is one case of this rule. An explicit provider that cannot run fails with a stable diagnostic and never falls back to another runtime: an HTTP-only or unsupported provider, or an unknown or retired name. A retired backend selector is refused at config load, not remapped onto the CLI path ([backend resolution](../design/activity-job/specs/backend-resolution.md)). When every member of a crew pool is usage-limited, the task waits rather than drawing the workspace default, which is usually the most expensive crew ([CONFIG: provider usage limits](../config/06-crews.md#provider-usage-limits)). The provider rules are in [CONFIG: no silent fallback](../config/08-providers.md#no-silent-fallback). Checked in `crates/orbit-core/src/adapter/engine_host/actions/cli_executor.rs`, `crates/orbit-types/src/workflow/activity_job/activity_v2.rs`, `crates/orbit-config/src/resolved/config.rs` (`reject_retired_backend_overrides`) and `crates/orbit-core/src/app/task/provider_limit/gate.rs`.
+- **Provider substitution.** Never substituting another provider silently is one case of this rule. An explicit provider that cannot run fails with a stable diagnostic and never falls back to another runtime: an HTTP-only or unsupported provider, or an unknown or retired name. A retired backend selector is refused at config load, not remapped onto the CLI path ([backend resolution](../design/activity-job/specs/backend-resolution.md)). When every member of a crew pool is usage-limited, the task waits rather than drawing the workspace default, which is usually the most expensive crew ([CONFIG: what waits at a usage limit](../config/20-provider-limits.md#what-waits-and-what-is-drawn-again)). The provider rules are in [CONFIG: no silent fallback](../config/08-providers.md#no-silent-fallback). Checked in `crates/orbit-core/src/adapter/engine_host/actions/cli_executor.rs`, `crates/orbit-types/src/workflow/activity_job/activity_v2.rs`, `crates/orbit-config/src/resolved/config.rs` (`reject_retired_backend_overrides`) and `crates/orbit-core/src/app/task/provider_limit/gate.rs`.
 
 - **Credentials.** On macOS, a Claude activity with neither `CLAUDE_CODE_OAUTH_TOKEN` nor `ANTHROPIC_API_KEY` is refused before `claude` starts. It does not fall back to the Claude Desktop login, which the Desktop revokes mid-run ([CONFIG: provider credentials](../config/10-execution.md#provider-credentials)). Checked in `crates/orbit-engine/src/activity_job/cli_runner/orchestrator/environment.rs`.
 
 - **Fail-open cases.** A few failures are logged or reported, and the operation goes on. None of them gates a claim Orbit has verified.
   - A step checkpoint that cannot be written logs a warning, and the run continues without a durable checkpoint for that step, so a later resume cannot skip it ([activity-job design](../design/activity-job/2_design.md#86-persisted-state-for-v2-job-runs)). Checked in `crates/orbit-engine/src/activity_job/job_executor/execute.rs`.
-  - An unreadable, stale or malformed validation-environment warning cache is recomputed, and an unwritable one only logs at debug level ([CONFIG](../config/05-workflow-validation.md#workflowvalidation_env--the-toolchain-required-validation-runs-with)). Checked in `crates/orbit-runtime/src/orbit_runtime/validation_warning.rs`.
+  - An unreadable, stale or malformed validation-environment warning cache is recomputed, and an unwritable one only logs at debug level ([CONFIG](../config/05-workflow-validation.md#workflowvalidation_env--the-toolchain-required-validation-runs-with)). Checked in `crates/orbit-runtime/src/base/validation_warning.rs`.
   - An audit row that cannot be written does not fail a successful call. A read-only result returns with a warning. A mutating call returns success with an `audit_row_unpersisted` warning, because the mutation has already committed ([command audit rows](../design/auditability/2_design.md#2-command-audit-rows)). Checked in `crates/orbit-core/src/adapter/command/dispatch/execute/finalize.rs`.
 
 ## What it costs

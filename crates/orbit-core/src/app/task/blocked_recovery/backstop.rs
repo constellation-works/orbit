@@ -25,10 +25,11 @@ use super::{
     BLOCKED_TASK_RECOVERY_JOB, EPISODE_KEY_FIELD, MAX_ACTIVE_BLOCKED_RECOVERIES,
     MAX_EPISODE_AGE_HOURS, RUN_SCAN_LIMIT, TRIGGER_CONSUMER, TRIGGER_NAME, recovery_checkout_path,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::RetainedCandidate;
+use crate::app::task::RetryKey;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::final_recovery::wait::RecoveryWaitMaintenance;
 use crate::app::task::final_recovery::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
 };
@@ -36,10 +37,12 @@ use crate::app::task::final_recovery::{
     apply_final_recovery, final_recovery_revision, final_recovery_revision_after,
 };
 use crate::app::task::{TaskDispatchPort, TaskPublicationPort, TaskRunReadPort};
-use crate::application::contracts::RetryKey;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Why the backstop does not run on this runtime, if it does not.
-pub fn blocked_task_recovery_disabled_reason(rt: &OrbitRuntime) -> Option<String> {
+pub fn blocked_task_recovery_disabled_reason(rt: &Base) -> Option<String> {
     if rt.role().is_worker() {
         return Some("a claimed worker never recovers tasks; its owner does".to_string());
     }
@@ -57,7 +60,7 @@ pub fn blocked_task_recovery_disabled_reason(rt: &OrbitRuntime) -> Option<String
 /// Every blocked task whose block the backstop owns, with what it does
 /// about each.
 pub fn blocked_recovery_view(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     now: DateTime<Utc>,
 ) -> Result<Vec<BlockedRecoveryView>, OrbitError> {
     let mut views = Vec::new();
@@ -120,7 +123,7 @@ fn view_of(
 /// then dispatch recoveries for eligible episodes, at most
 /// `MAX_ACTIVE_BLOCKED_RECOVERIES` live at once.
 pub fn run_blocked_task_recovery_tick(
-    rt: &OrbitRuntime,
+    rt: &Run,
     now: DateTime<Utc>,
 ) -> Result<BlockedRecoveryTick, OrbitError> {
     run_blocked_task_recovery_tick_with(rt, now, &mut |input| {
@@ -140,7 +143,7 @@ pub fn run_blocked_task_recovery_tick(
 /// [`run_blocked_task_recovery_tick`] with the run submission
 /// injected, so the selection is testable without spawning workers.
 pub(crate) fn run_blocked_task_recovery_tick_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     now: DateTime<Utc>,
     submit: &mut dyn FnMut(Value) -> Result<String, OrbitError>,
 ) -> Result<BlockedRecoveryTick, OrbitError> {
@@ -149,6 +152,9 @@ pub(crate) fn run_blocked_task_recovery_tick_with(
     // backstop itself stands down for an empty pool. It stands down
     // itself off the coordination owner and in a claimed worker.
     if rt.stored().task().writer().is_ok() {
+        if let Err(error) = rt.expire_recovery_waits(now) {
+            tracing::warn!(%error, "could not expire final-recovery waits");
+        }
         match recheck_blocked_tasks(rt) {
             Ok(settled) => tick.rechecked = settled,
             Err(error) => tracing::warn!(
@@ -157,17 +163,21 @@ pub(crate) fn run_blocked_task_recovery_tick_with(
             ),
         }
     }
-    if let Some(reason) = blocked_task_recovery_disabled_reason(rt) {
+    if let Some(reason) = blocked_task_recovery_disabled_reason(rt.base()) {
         tick.skipped = Some(reason);
         return Ok(tick);
     }
-    let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        job_id: Some(BLOCKED_TASK_RECOVERY_JOB.to_string()),
-        created_since: Some(now - Duration::hours(MAX_EPISODE_AGE_HOURS * 2)),
-        limit: Some(RUN_SCAN_LIMIT),
-        include_steps: false,
-        ..JobRunQuery::default()
-    })?;
+    let runs = rt
+        .stored()
+        .stores()
+        .jobs()
+        .list_job_runs_filtered(&JobRunQuery {
+            job_id: Some(BLOCKED_TASK_RECOVERY_JOB.to_string()),
+            created_since: Some(now - Duration::hours(MAX_EPISODE_AGE_HOURS * 2)),
+            limit: Some(RUN_SCAN_LIMIT),
+            include_steps: false,
+            ..JobRunQuery::default()
+        })?;
     for run in &runs {
         match settle_undecided_recovery_run(rt, run, &runs) {
             Ok(true) => tick.settled.push(run_task_id(run).unwrap_or_default()),
@@ -188,7 +198,7 @@ pub(crate) fn run_blocked_task_recovery_tick_with(
     if capacity == 0 {
         return Ok(tick);
     }
-    for view in blocked_recovery_view(rt, now)? {
+    for view in blocked_recovery_view(rt.stored(), now)? {
         if capacity == 0 {
             break;
         }
@@ -202,13 +212,13 @@ pub(crate) fn run_blocked_task_recovery_tick_with(
         {
             continue;
         }
-        let task = task::get_task(rt, &view.episode.task_id)?;
+        let task = task::get_task(rt.stored(), &view.episode.task_id)?;
         let input = BlockedRecoveryInput {
             task_id: task.id.clone(),
             episode_key: key,
             block_source: view.episode.source.as_str().to_string(),
             failed_run_id: view.episode.failed_run_id.clone(),
-            observed: final_recovery_revision(rt, &task)?,
+            observed: final_recovery_revision(rt.stored(), &task)?,
         };
         match submit(input.to_json()) {
             Ok(run_id) => {
@@ -228,7 +238,7 @@ pub(crate) fn run_blocked_task_recovery_tick_with(
 /// Whether `input`'s episode is still the task's current, untouched block.
 /// `Err` names why the recovery must not act.
 pub(crate) fn blocked_recovery_still_current(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     input: &BlockedRecoveryInput,
 ) -> Result<Result<BlockEpisode, String>, OrbitError> {
     let task = task::get_task(rt, &input.task_id)?;
@@ -254,17 +264,17 @@ pub(crate) fn blocked_recovery_still_current(
 /// task's untouched block, gather the failure, resolve the base, and
 /// create the agent's checkout.
 pub(crate) fn prepare_blocked_task_recovery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &BlockedRecoveryInput,
     recovery_run_id: &str,
 ) -> Result<BlockedRecoveryPreparation, OrbitError> {
-    let episode = match blocked_recovery_still_current(rt, input)? {
+    let episode = match blocked_recovery_still_current(rt.stored(), input)? {
         Ok(episode) => episode,
         Err(reason) => return Ok(BlockedRecoveryPreparation::Skip { reason }),
     };
-    let task = task::get_task(rt, &input.task_id)?;
+    let task = task::get_task(rt.stored(), &input.task_id)?;
     let failed_run = match &episode.failed_run_id {
-        Some(run_id) if rt.task_run_is_local(&task) => {
+        Some(run_id) if rt.stored().task_run_is_local(&task) => {
             crate::app::port::TaskJob(rt).stored_job_run(run_id)?
         }
         _ => None,
@@ -288,7 +298,7 @@ pub(crate) fn prepare_blocked_task_recovery(
         .or_else(|| settled_failure.filter(|message| !message.trim().is_empty()))
         .unwrap_or_else(|| episode.note.clone());
     let error_message = match &task.job_run_machine {
-        Some(location) if !rt.task_run_is_local(&task) => format!(
+        Some(location) if !rt.stored().task_run_is_local(&task) => format!(
             "Failed run executed on {} ({}); its run state is on that machine.\n\n{diagnostic}",
             location
                 .machine_name
@@ -304,8 +314,8 @@ pub(crate) fn prepare_blocked_task_recovery(
         episode.failed_run_id.as_deref(),
         failed_run.as_ref(),
     );
-    let (base_ref, base_sha) = recovery_base(rt)?;
-    let checkout = create_recovery_checkout(rt, recovery_run_id, &base_sha)?;
+    let (base_ref, base_sha) = recovery_base(rt.base())?;
+    let checkout = create_recovery_checkout(rt.base(), recovery_run_id, &base_sha)?;
     Ok(BlockedRecoveryPreparation::Ready(Box::new(
         PreparedBlockedRecovery {
             checkout,
@@ -326,8 +336,8 @@ pub(crate) fn prepare_blocked_task_recovery(
 }
 
 /// The retained candidate of `input`'s failed run, read now.
-fn episode_candidate(rt: &OrbitRuntime, input: &BlockedRecoveryInput) -> RetainedCandidate {
-    let task = match task::get_task(rt, &input.task_id) {
+fn episode_candidate(rt: &Run, input: &BlockedRecoveryInput) -> RetainedCandidate {
+    let task = match task::get_task(rt.stored(), &input.task_id) {
         Ok(task) => task,
         Err(error) => {
             return RetainedCandidate::Absent {
@@ -336,7 +346,7 @@ fn episode_candidate(rt: &OrbitRuntime, input: &BlockedRecoveryInput) -> Retaine
         }
     };
     let failed_run = match &input.failed_run_id {
-        Some(run_id) if rt.task_run_is_local(&task) => crate::app::port::TaskJob(rt)
+        Some(run_id) if rt.stored().task_run_is_local(&task) => crate::app::port::TaskJob(rt)
             .stored_job_run(run_id)
             .unwrap_or_default(),
         _ => None,
@@ -353,7 +363,7 @@ fn episode_candidate(rt: &OrbitRuntime, input: &BlockedRecoveryInput) -> Retaine
 /// is checked against: `origin/<base>` when it resolves, else `<base>`.
 /// Nothing is fetched; a lagging ref makes a landed commit unprovable,
 /// which escalates rather than completes.
-fn recovery_base(rt: &OrbitRuntime) -> Result<(String, String), OrbitError> {
+fn recovery_base(rt: &Base) -> Result<(String, String), OrbitError> {
     let branch = rt.workspace_base_branch().trim().to_string();
     if branch.is_empty() || branch.starts_with('-') {
         return Err(OrbitError::InvalidInput(format!(
@@ -386,7 +396,7 @@ fn recovery_base(rt: &OrbitRuntime) -> Result<(String, String), OrbitError> {
 /// `recovery_run_id`. A verified `complete_no_diff` moves the task to
 /// `review`, never `done`.
 pub(crate) fn apply_blocked_task_recovery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &BlockedRecoveryInput,
     recovery_run_id: &str,
     base_ref: &str,
@@ -408,10 +418,12 @@ pub(crate) fn apply_blocked_task_recovery(
             diagnosis,
             human_action,
             summary,
+            act,
         } => FinalRecoveryDecision::Escalate {
             diagnosis,
             human_action: with_line(&human_action, &episode_candidate(rt, input).summary()),
             summary,
+            act,
         },
         decision => decision,
     };
@@ -422,7 +434,7 @@ pub(crate) fn apply_blocked_task_recovery(
         task_id: input.task_id.clone(),
         run_id: recovery_run_id.to_string(),
         observed: input.observed.clone(),
-        repo_root: rt.paths().repo_root.clone(),
+        repo_root: rt.base().paths().repo_root.clone(),
         base_ref: base_ref.to_string(),
         completion: FinalRecoveryCompletion::Review,
         requeue_bound: FinalRecoveryRequeueBound::default(),
@@ -438,7 +450,7 @@ pub(crate) fn apply_blocked_task_recovery(
 /// Keep the task blocked and name the operator route instead. Unpublished
 /// episodes and every other decision keep their existing behaviour.
 fn refuse_unpreservable_backstop_requeue(
-    rt: &OrbitRuntime,
+    rt: &Run,
     decision: FinalRecoveryDecision,
     input: &BlockedRecoveryInput,
     recovery_run_id: &str,
@@ -462,6 +474,7 @@ fn refuse_unpreservable_backstop_requeue(
         ),
     };
     FinalRecoveryDecision::Escalate {
+        act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
         diagnosis: format!(
             "backstop {kind} refused: publishing run {publisher} published a candidate \
              the blocked-task recovery run {recovery_run_id} cannot preserve ({detail}); \
@@ -494,11 +507,11 @@ fn refuse_unpreservable_backstop_requeue(
 /// unknown or missing failure-handoff decision stays fail-closed as a
 /// possibly published candidate.
 fn backstop_unpreservable_publisher(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &BlockedRecoveryInput,
     recovery_run_id: &str,
 ) -> Result<Option<(String, String)>, OrbitError> {
-    let task = task::get_task(rt, &input.task_id)?;
+    let task = task::get_task(rt.stored(), &input.task_id)?;
     let publisher = input
         .failed_run_id
         .clone()
@@ -545,7 +558,7 @@ fn backstop_unpreservable_publisher(
 /// inspects, replacing a leftover from an earlier attempt of the same run.
 /// Prepare its ignored `.orbit` deny root before any sandboxed launch.
 pub(crate) fn create_recovery_checkout(
-    rt: &OrbitRuntime,
+    rt: &Base,
     recovery_run_id: &str,
     base_sha: &str,
 ) -> Result<PathBuf, OrbitError> {
@@ -589,10 +602,7 @@ pub(crate) fn create_recovery_checkout(
 }
 
 /// Remove a recovery run's checkout, if it exists.
-pub(crate) fn remove_recovery_checkout(
-    rt: &OrbitRuntime,
-    recovery_run_id: &str,
-) -> Result<(), OrbitError> {
+pub(crate) fn remove_recovery_checkout(rt: &Base, recovery_run_id: &str) -> Result<(), OrbitError> {
     let path = recovery_checkout_path(&rt.paths().state_dir, recovery_run_id)?;
     if !path.exists() {
         return Ok(());
@@ -621,7 +631,7 @@ pub(crate) fn remove_recovery_checkout(
 /// episode that is still live or succeeded (a resumed attempt) owns the
 /// decision instead, and an episode that already has one is left alone.
 fn settle_undecided_recovery_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     runs: &[JobRun],
 ) -> Result<bool, OrbitError> {
@@ -632,7 +642,7 @@ fn settle_undecided_recovery_run(
         return Ok(false);
     };
     let input = BlockedRecoveryInput::from_json(input).map_err(OrbitError::InvalidInput)?;
-    remove_recovery_checkout(rt, &run.run_id)?;
+    remove_recovery_checkout(rt.base(), &run.run_id)?;
     let sibling_owns_decision = runs.iter().any(|other| {
         other.run_id != run.run_id
             && run_input_field(other, EPISODE_KEY_FIELD) == Some(input.episode_key.as_str())
@@ -642,7 +652,7 @@ fn settle_undecided_recovery_run(
     if sibling_owns_decision {
         return Ok(false);
     }
-    let episode = match blocked_recovery_still_current(rt, &input)? {
+    let episode = match blocked_recovery_still_current(rt.stored(), &input)? {
         Ok(episode) => episode,
         Err(reason) => {
             tracing::debug!(
@@ -655,7 +665,7 @@ fn settle_undecided_recovery_run(
         }
     };
     if FinalRecoveryRecord::newest_since(
-        &task::get_task_history(rt, &input.task_id)?,
+        &task::get_task_history(rt.stored(), &input.task_id)?,
         episode.blocked_at,
     )
     .is_some()
@@ -678,7 +688,7 @@ fn settle_undecided_recovery_run(
             run.run_id, run.state
         ),
     });
-    let base_ref = rt.workspace_base_branch().to_string();
+    let base_ref = rt.base().workspace_base_branch().to_string();
     apply_blocked_task_recovery(rt, &input, &run.run_id, &base_ref, Some(&escalation))?;
     Ok(true)
 }
@@ -717,6 +727,7 @@ fn without_resume(
         None => "Requeue the task once the diagnosis is addressed.".to_string(),
     };
     FinalRecoveryDecision::Escalate {
+        act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
         diagnosis: format!(
             "final recovery proposed resuming from `{step}`, which the blocked-task backstop \
              never does: {}",

@@ -132,6 +132,9 @@ pub struct InvocationAccountingFact {
     pub job_run_id: String,
     pub ts: DateTime<Utc>,
     pub model: Option<String>,
+    /// Provider recorded for this invocation, when known.
+    #[serde(default)]
+    pub provider: Option<String>,
     pub input_tokens: u64,
     pub cache_read_tokens: u64,
     pub cache_create_tokens: u64,
@@ -245,6 +248,7 @@ pub struct AgentExecutionBackfill {
 /// One model-attributed invocation row returned for activity-metrics bucketing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvocationSample {
+    pub total_tokens: u64,
     pub activity_id: String,
     pub agent: String,
     pub model: Option<String>,

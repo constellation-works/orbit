@@ -10,12 +10,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use super::{
-    SOURCE_KIND_TASK,
-    chunker::chunk_text,
-    migration,
-    task_fields::{TaskSidecarSearchText, task_fields_with_sidecars},
-};
+use super::chunker::chunk_text;
+use super::task_fields::{TaskSidecarSearchText, task_fields_with_sidecars};
+use super::{SOURCE_KIND_TASK, migration};
 
 /// Coverage of a task indexed from its [`Task`] fields alone.
 const FIELDS_VERSION_TASK_ONLY: i64 = 1;
@@ -34,12 +31,6 @@ pub struct LexicalStore {
     conn: Arc<Mutex<Connection>>,
     fts_queries: Arc<AtomicU64>,
     read_only: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct SearchIndexStats {
-    pub chunks: usize,
-    pub tasks: usize,
 }
 
 impl LexicalStore {
@@ -356,6 +347,12 @@ impl LexicalStore {
             )
             .map_err(err)
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchIndexStats {
+    pub chunks: usize,
+    pub tasks: usize,
 }
 
 fn err(error: rusqlite::Error) -> OrbitError {

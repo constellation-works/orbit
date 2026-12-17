@@ -24,15 +24,13 @@ pub mod process;
 pub mod protocol;
 pub mod security;
 pub mod storage;
-pub mod text;
-
 pub mod test_env;
+pub mod text;
 
 #[cfg(test)]
 isolate_test_process!();
 
 pub mod test_fixtures;
-
 pub mod test_process;
 
 pub use env::Env;
@@ -43,10 +41,11 @@ pub use error::{
     HostRegistryCode, JSON_RPC_INVALID_PARAMS_CODE, LOCK_BUSY_ERROR_CODE, McpErrorSurface,
     NotFoundKind, NoticeRefusalCode, OrbitError, PrivateVcsFailure, PrivateVcsFailureClass,
     ProviderReadThrottle, REQUEUE_REASON_REQUIRED_MESSAGE, RecoverableVcsConflict, RemoteToolCode,
-    SourceRepairAuthorityRefusal, SourceRepairReaderText, SourceRepairRunStateRefusal,
-    SqliteContention, StorageLayer, TaskPilotRefusalCode, UnknownWorkspaceSelector,
-    UpgradeAdmissionRefusal, UpgradeAdmissionRefusalKind, WorkflowEvidenceUnavailable,
-    WorkspaceClaimHeld, is_lock_busy_message, source_repair_reader_text,
+    ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
+    SourceRepairReaderText, SourceRepairRunStateRefusal, SqliteContention, StorageLayer,
+    TaskPilotRefusalCode, UnknownWorkspaceSelector, UpgradeAdmissionRefusal,
+    UpgradeAdmissionRefusalKind, WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
+    is_lock_busy_message, source_repair_reader_text,
 };
 pub use model::pricing::derive_cost_usd;
 pub use tracing;

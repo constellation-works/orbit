@@ -6,7 +6,7 @@
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
@@ -16,13 +16,13 @@ use serde_json::{Value, json};
 use super::pilot_persist::{Workspace, workspace};
 
 /// A running run of `job`, as the drain and its pilot child are.
-fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
+fn running(runtime: &Run, job: &str, input: Value) -> String {
     let jobs = crate::admission_audit::store_support::jobs(runtime);
     let run = jobs
         .insert_job_run(job, 1, Utc::now(), Some(input), None)
         .expect("insert run");
     orbit_core::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -33,7 +33,7 @@ fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
 }
 
 /// An `--approve-proposed` drain and the detached pilot child it dispatched.
-fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
+fn drain_with_pilot(runtime: &Run, task_id: &str) -> (String, String) {
     let drain = running(
         runtime,
         "workspace_auto_pipeline",
@@ -44,7 +44,7 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
         "task_pilot_pipeline",
         json!({"task_ids": [task_id]}),
     );
-    let mut state = orbit_core::app::run::read_run_state(runtime, &drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .expect("read drain state")
         .expect("drain state");
     state.record_child_dispatch(ChildDispatch::submitted(
@@ -55,11 +55,12 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
         false,
         Utc::now(),
     ));
-    orbit_core::app::run::write_run_state(runtime, &drain, &state).expect("record pilot dispatch");
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state)
+        .expect("record pilot dispatch");
     (drain, pilot)
 }
 
-fn qualifying_task(runtime: &OrbitRuntime) -> Task {
+fn qualifying_task(runtime: &Run) -> Task {
     task::add_task(
         runtime,
         TaskAddParams {
@@ -76,7 +77,7 @@ fn qualifying_task(runtime: &OrbitRuntime) -> Task {
     .expect("add task")
 }
 
-fn action(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
+fn action(runtime: &Run, action: &str, input: Value) -> Value {
     orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(action, &json!({}), &input, ToolContext::default())
         .unwrap_or_else(|error| panic!("{action}: {error}"))
@@ -160,10 +161,12 @@ fn unchanged_task_gets_exactly_one_ordinary_approval() {
     assert_eq!(decision["decision"], "promote", "{decision}");
     assert_eq!(decision["approved"], true, "{decision}");
     assert_eq!(
-        task::get_task(runtime, &task.id).expect("task").status,
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
         TaskStatus::Backlog
     );
-    let history = task::get_task_history(runtime, &task.id).expect("history");
+    let history = task::get_task_history(runtime.stored(), &task.id).expect("history");
     let approvals = history
         .iter()
         .filter(|entry| entry.event == "proposal_approved")

@@ -4,6 +4,7 @@ summary: "Optimistic Merging: Orbit's preferred delivery mode. Merge fast, revie
 last_validated: 2026-11-27
 tags: [delivery, review, throughput, scheduling, philosophy]
 related_features: [review-gate, auto-tasks, routines, activity-job, distributed-drain]
+created_date: 2026-10-10
 ---
 
 # Optimistic Merging

@@ -42,7 +42,7 @@ merged_at=null
 merge_commit=null
 if [ -f "$forge/base-applied" ]; then
     merge_state=CLEAN
-    rollup="$rollup,"'{"__typename":"CheckRun","name":"Protected (rust)","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true}'
+    rollup="$rollup,"'{"__typename":"CheckRun","name":"Protected (rust)","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true,"checkSuite":{"app":{"databaseId":900},"workflowRun":null}}'
     checks="$checks,{\"id\":2,\"name\":\"Protected (rust)\",\"head_sha\":\"$head\",\"app\":{\"id\":900},\"check_suite\":{\"id\":800},\"status\":\"completed\",\"conclusion\":\"success\"}"
 fi
 check_count=$([ -f "$forge/base-applied" ] && echo 2 || echo 1)
@@ -94,7 +94,7 @@ fi
 history=''
 if [ -f "$forge/failed-history" ]; then
     history=$(sed 's/.*/{"name":"&"}/' "$forge/failed-history" | paste -sd, -)
-    history=',"checkSuites":{"pageInfo":{"hasNextPage":false},"nodes":[{"checkRuns":{"pageInfo":{"hasNextPage":false},"nodes":['"$history"']}}]}'
+    history=',"checkSuites":{"pageInfo":{"hasNextPage":false},"nodes":[{"app":{"databaseId":900},"workflowRun":null,"checkRuns":{"pageInfo":{"hasNextPage":false},"nodes":['"$history"']}}]}'
 fi
 if [ -f "$forge/legacy-state" ]; then
     rollup="$rollup,"'{"__typename":"StatusContext","context":"external-ci","state":"SUCCESS","isRequired":true}'
@@ -116,12 +116,19 @@ gql_rollup=$rollup
 if [ -f "$forge/required-pending-unreported" ] || [ -f "$forge/required-failed-unreported" ]; then
     gql_rollup='{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS","isRequired":false}'
 fi
+# `omit-rollup` (or `merged-omit-rollup`, once merged): the view carries no
+# check rollup, as GitHub's does when its executor drops it, so status reads
+# fetch the rollup apart.
+rollup_field="\"statusCheckRollup\":[$rollup],"
+if [ -f "$forge/omit-rollup" ] || { [ -f "$forge/merged-omit-rollup" ] && [ -f "$forge/merged" ]; }; then
+    rollup_field=''
+fi
 case "$1 ${2:-}" in
     'pr view')
         if [ -f "$forge/review-missing" ]; then
-            printf '{"number":42,"state":"%s","mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","statusCheckRollup":[%s],"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$rollup" "$branch" "$head" "$base" "$merge_commit" "$slug"
+            printf '{"number":42,"state":"%s","mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s",%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$rollup_field" "$branch" "$head" "$base" "$merge_commit" "$slug"
         else
-            printf '{"number":42,"state":"%s","mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":%s,"statusCheckRollup":[%s],"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$review_json" "$rollup" "$branch" "$head" "$base" "$merge_commit" "$slug"
+            printf '{"number":42,"state":"%s","mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":%s,%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$review_json" "$rollup_field" "$branch" "$head" "$base" "$merge_commit" "$slug"
         fi ;;
     # [ORB-23812] A check re-trigger closes and reopens the pull request;
     # `checks-on-reopen` makes the reopened head report its required check.

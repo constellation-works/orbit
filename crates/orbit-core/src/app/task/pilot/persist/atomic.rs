@@ -6,18 +6,19 @@ use orbit_store::contract::{AtomicTaskMutationOutcome, AtomicTaskMutationParams}
 use orbit_types::workflow::automation::members::PreparationPolicy;
 use serde_json::{Value, json};
 
-use super::super::apply::admission::{
-    Admission, AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,
-};
-use super::super::auto_effort::PILOT_CREW_FIELD;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
+use crate::app::task::pilot::apply::admission::{
+    Admission, AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,
+};
+use crate::app::task::pilot::auto_effort::PILOT_CREW_FIELD;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 const STORAGE_APPLY_ATTEMPTS: usize = 3;
 
 pub(super) fn apply_atomic_with_retries(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     params: &AtomicTaskMutationParams,
 ) -> Result<AtomicTaskMutationOutcome, OrbitError> {
@@ -44,7 +45,7 @@ pub(super) fn apply_atomic_with_retries(
 }
 
 pub(super) fn resulting_fingerprint(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     snapshot: &PreparedTaskSnapshot,
     policy: &PreparationPolicy,
@@ -52,7 +53,7 @@ pub(super) fn resulting_fingerprint(
     let Some((_, revision)) = &snapshot.material else {
         return Ok(None);
     };
-    let current = task::get_task(runtime, task_id)?;
+    let current = task::get_task(runtime.stored(), task_id)?;
     crate::app::port::TaskAutomation(runtime)
         .task_material_fingerprint(&current, revision, policy)
         .map(Some)
@@ -62,7 +63,7 @@ pub(super) fn resulting_fingerprint(
 /// Read only the output sealed by this operation. A legacy audit without it
 /// cannot authorize approval over a crew redraw or tag change on replay.
 pub(super) fn applied_material(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     operation_id: &str,
 ) -> Result<Option<AppliedTaskMaterial>, OrbitError> {
@@ -70,7 +71,7 @@ pub(super) fn applied_material(
     // the previous selection when two comments share an operation id. A bad
     // id is not rejected here, and an undecodable body fails the read.
     let comments = crate::app::task::pilot::get_task_pilot_comments(runtime, task_id)?;
-    for (_, receipt) in super::super::pilot_receipts(&comments).rev() {
+    for (_, receipt) in crate::app::task::pilot::pilot_receipts(&comments).rev() {
         if receipt.operation_id != operation_id {
             continue;
         }
@@ -88,7 +89,7 @@ pub(super) fn applied_material(
     Ok(None)
 }
 
-pub(in super::super) fn task_operation_id(
+pub(in crate::app::task::pilot) fn task_operation_id(
     prepared: &Value,
     task_id: &str,
     assessment: &Value,
@@ -105,7 +106,7 @@ pub(in super::super) fn task_operation_id(
     sha256_hex(&encoded)
 }
 
-pub(in super::super) fn record_applied_assessment(
+pub(in crate::app::task::pilot) fn record_applied_assessment(
     mut task: ValidatedTask,
     snapshot: &PreparedTaskSnapshot,
     outcome: &str,
@@ -152,8 +153,8 @@ pub(in super::super) fn record_applied_assessment(
     task_results.push(task.assessment);
 }
 
-pub(in super::super) fn with_task_locks(
-    runtime: &OrbitRuntime,
+pub(in crate::app::task::pilot) fn with_task_locks(
+    runtime: &Stored,
     write_task_id: &str,
     task_ids: &[String],
     index: usize,

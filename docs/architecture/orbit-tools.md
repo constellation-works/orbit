@@ -1,8 +1,9 @@
 ---
 type: context
 summary: "Architecture map for orbit-tools: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-29
+last_validated: 2026-12-09
 tags: [architecture, orbit-tools]
+created_date: 2026-11-08
 ---
 
 # orbit-tools
@@ -26,7 +27,8 @@ Shared mechanisms live in crate-root leaf modules:
 
 - `program_policy` provides `enforce_program_allowlist` for `builtin/proc/spawn.rs`, `external` and the plugin backend.
 - `artifact_materialize` owns `prepare_remote_task_artifact_put` and the bounded, confined `prepare_remote_payload` shared with `builtin/orbit/task/operation.rs`. That helper first checks `source_path` via `source_presence_error`. The artifact-put builtin's `preempt` in `builtin/orbit/task/artifact_put.rs` refuses preloaded `artifacts` that carry `source_path`. It accepts preloaded payloads only from an authenticated SSH MCP spoke connector or a worker invocation.
-- `gh_request` provides `gh_exec_request` and the throttle reader `read_throttle` for `builtin/github` and `github_quota`. The GitHub builtins call `github_quota`.
+- `gh_request` provides `gh_exec_request`, the one `gh` request builder (its request starts with a cleared environment), and the throttle reader `read_throttle` for `builtin/github` and `github_quota`. The GitHub builtins call `github_quota`.
+- `github_auth` owns the `gh` child environment: `gh_environment` (the baseline, `GH_ALLOWLIST` and the credential provider's variables) and `bind_gh_environment`, which the `github_quota` chokepoints and `builtin/github` apply at spawn. The engine, runtime and task-source lanes reach `gh` through those chokepoints or compose `gh_environment` themselves. Its `permission` table lists the GitHub permissions Orbit needs for `orbit doctor` and the permission-failure report; `refusal` classifies a `gh` diagnostic as a credential or permission refusal.
 - `github_run_log_cache` provides `GITHUB_RUN_LOG_CACHE_DIR` and `remove_legacy_github_run_log_cache` for the crate-root re-exports. The GitHub log cache and the plugin backend's read mask use the cache path.
 - `task_guarded_selectors` supplies `GUARDED_SELECTOR_KEYS` for the task guarded-write parser and the MCP workspace-echo rules.
 - `timeouts` defines the shared network timeouts used by the GitHub and process builtins, `external` and `plugin`.
@@ -39,10 +41,10 @@ crate-root exports and the documented `github_cli` re-exports. The
 ## Dependencies
 
 - Depends on (internal, production): `orbit-common`, `orbit-exec`, `orbit-policy`, `orbit-types`.
-- Dev-only: itself, so its integration tests enable the `test-support` feature.
+- Dev-only: itself and `orbit-common`, both with the `test-support` feature, so its integration tests enable it.
 - Depended on by: `orbit-cmd`, `orbit-core`, `orbit-engine`, `orbit-mcp`, `orbit-runtime`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 
@@ -61,7 +63,8 @@ Design intent: [docs/design/granted-tools/](../../docs/design/granted-tools/) â€
 - `fs_audit`: Filesystem-call audit events retained for harness plumbing; imports `orbit-common` only (never `builtin`).
 - `gh_request`: Shared `gh` CLI execution request and authenticated throttling parser; imports `orbit-common` and `orbit-exec` only (never `builtin`).
 - `github_cli`: Direct GitHub CLI surface re-exported without wrapping `ToolRegistry`; imports `builtin` and `orbit-exec`.
-- `github_quota`: Host-shared GitHub REST API quota guard and reserve accounting; imports `gh_request`, `orbit-common`, `orbit-exec`, and `orbit-types` (never `builtin`).
+- `github_auth`: GitHub credential provider seam, the `gh` child environment, the required-permissions table and refusal classification; imports `orbit-common` and `orbit-exec` only (never `builtin`).
+- `github_quota`: Host-shared GitHub REST API quota guard and reserve accounting; imports `gh_request`, `github_auth`, `orbit-common`, `orbit-exec`, and `orbit-types` (never `builtin`).
 - `github_run_log_cache`: GitHub run-log cache directory path and legacy unredacted cache cleanup; imports `std` only (never `builtin`).
 - `host`: the `OrbitToolHost`, `OwnerCoordinator` and `DrainOwnerTransport` traits and the `ReservationOwnerContext` they pass: the surface builtins call instead of respawning the CLI; imports `orbit-common`, `orbit-types`, and `serde_json` only (never `builtin`).
 - `mcp`: Canonical MCP annotations, workspace-echo rules, and toolset membership for tools; imports `task_guarded_selectors`, `tool`, `orbit-common`, and `orbit-types` (never `registry` or `builtin`).

@@ -9,9 +9,10 @@ use orbit_types::workflow::ClaimFailureClass;
 use orbit_types::workflow::handoff::{HandoffValidationLog, TaskHandoff};
 
 use super::{refusal, settlement};
-use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
+use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// The code leading the reason a claim ends with when the owner's own base
 /// run contradicts its leaf's known-red report [ORB-15566].
@@ -38,7 +39,7 @@ pub(super) struct OwnerKnownRed {
 /// settlement obsolete. Only the owner's own verdict ends the claim; the
 /// leaf's log is never accepted.
 pub(super) fn release_contradicted_known_red(
-    rt: &OrbitRuntime,
+    rt: &Host,
     claim: &ExecutionClaim,
     context: &ClaimInvocation,
     contradicted: &[String],
@@ -109,7 +110,7 @@ pub(super) fn release_contradicted_known_red(
 /// the follower's reported failures for that OS and keeps the handoff,
 /// including a pull request the leaf opened.
 pub(super) fn observe_known_red(
-    rt: &OrbitRuntime,
+    rt: &Run,
     handoff: &TaskHandoff,
     observation: &HandoffObservation,
     deadline: std::time::Instant,
@@ -119,7 +120,7 @@ pub(super) fn observe_known_red(
         .validation
         .iter()
         .filter_map(|reference| {
-            let artifact = task::get_task_artifact(rt, &handoff.task_id, &reference.path)
+            let artifact = task::get_task_artifact(rt.stored(), &handoff.task_id, &reference.path)
                 .ok()
                 .flatten()
                 .filter(|artifact| sha256_hex(&artifact.content) == reference.sha256)?;
@@ -133,9 +134,9 @@ pub(super) fn observe_known_red(
     }
     // The owner's own base, as admission captured it: never the branch a
     // handoff or its pull request names.
-    let receipt = super::identity::claim_receipt(rt, &handoff.claim_id)?;
+    let receipt = super::identity::claim_receipt(rt.stored(), &handoff.claim_id)?;
     let follower_os = receipt.request.os;
-    let owner_os = rt.host_os();
+    let owner_os = crate::runtime::host_os(rt.base());
     // Both sides known and different: the owner's run is another
     // validation environment. An unrecorded OS stays comparable, which is
     // how a same-host admission that predates the field is still judged.
@@ -164,8 +165,8 @@ pub(super) fn observe_known_red(
             )))
         } else if across_os.is_some() {
             orbit_engine::verify_claimed_known_red_base(
-                rt.env(),
-                &rt.paths().repo_root,
+                rt.base().env(),
+                &rt.base().paths().repo_root,
                 &ship.base_branch,
                 base_sync,
                 base_sha,
@@ -174,7 +175,7 @@ pub(super) fn observe_known_red(
         } else {
             orbit_engine::verify_claimed_known_red(
                 &rt.engine_host(),
-                &rt.paths().repo_root,
+                &rt.base().paths().repo_root,
                 &orbit_engine::ClaimedKnownRed {
                     base_branch: &ship.base_branch,
                     base_sync,

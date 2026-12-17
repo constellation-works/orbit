@@ -322,6 +322,14 @@ pub(super) fn run_step_body(
         {
             run_script_target(step, r, ctx)
         }
+        // A decision act's step loads what it runs from the approved
+        // request at each attempt; its target names no catalog entry.
+        JobV2StepBody::TargetRef(r)
+            if r.target
+                .starts_with(orbit_types::workflow::activity_job::DECISION_ACT_REF_PREFIX) =>
+        {
+            run_script_act_target(step, r, ctx)
+        }
         JobV2StepBody::TargetRef(r) => Err(DispatchError::JobValidation(format!(
             "step `{}`: target ref `{}` was not resolved — caller must run \
              `resolve_job_target_refs` at load time before dispatch",

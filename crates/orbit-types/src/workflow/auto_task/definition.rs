@@ -14,10 +14,10 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::super::automation::ScheduleGuard;
-use super::super::error::WorkflowError;
 use crate::plugin::is_full_commit_id;
 use crate::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
+use crate::workflow::automation::ScheduleGuard;
+use crate::workflow::error::WorkflowError;
 
 /// Auto-task YAML schema version this binary reads and writes.
 pub const AUTO_TASK_SCHEMA_VERSION: u32 = 1;
@@ -103,20 +103,6 @@ pub struct SkipIfUnchanged {
     pub cursor: SweepCursorSelector,
 }
 
-/// How a definition's completed sweeps are recognized. Selection is exactly
-/// the rule the sweep template describes: the newest `done` chore carrying
-/// every tag, `legacy_tags` only when `tags` selects nothing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SweepCursorSelector {
-    /// Tags a completed sweep carries, matched with AND semantics.
-    pub tags: Vec<String>,
-    /// Tags the same sweep carried under a previous name. Consulted only when
-    /// `tags` selects nothing, so a rename does not reset the cursor.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub legacy_tags: Vec<String>,
-}
-
 impl SkipIfUnchanged {
     /// Semantic checks: a resolvable ref and at least one selecting tag.
     pub fn validate(&self, definition_name: &str) -> Result<(), WorkflowError> {
@@ -132,6 +118,20 @@ impl SkipIfUnchanged {
         }
         Ok(())
     }
+}
+
+/// How a definition's completed sweeps are recognized. Selection is exactly
+/// the rule the sweep template describes: the newest `done` chore carrying
+/// every tag, `legacy_tags` only when `tags` selects nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SweepCursorSelector {
+    /// Tags a completed sweep carries, matched with AND semantics.
+    pub tags: Vec<String>,
+    /// Tags the same sweep carried under a previous name. Consulted only when
+    /// `tags` selects nothing, so a rename does not reset the cursor.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub legacy_tags: Vec<String>,
 }
 
 /// A parsed, validated auto-task definition.
@@ -193,6 +193,71 @@ pub struct AutoTaskDefinition {
     pub updated_at: String,
 }
 
+impl AutoTaskDefinition {
+    /// Semantic checks beyond serde shape: name charset, non-empty schedule,
+    /// non-empty template title. Cron parsing itself happens in the scheduler
+    /// (orbit-core), which owns the cron dependency — mirroring routines.
+    pub fn validate(&self) -> Result<(), WorkflowError> {
+        if !is_valid_auto_task_name(&self.name) {
+            return Err(WorkflowError::Invalid(format!(
+                "auto-task name '{}' must be non-empty, lowercase alphanumeric \
+                 with '-' or '_' separators, and start alphanumeric",
+                self.name
+            )));
+        }
+        if let Some(completion) = &self.completion {
+            completion.validate()?;
+        }
+        match &self.schedule {
+            AutoTaskSchedule::Deliveries {
+                deliveries_landed,
+                guard,
+            } => {
+                deliveries_landed.validate()?;
+                guard.validate("schedule", false)?;
+            }
+            AutoTaskSchedule::Condition { condition } => {
+                condition.validate("schedule.condition")?;
+            }
+            AutoTaskSchedule::Cron { cron, .. } if cron.trim().is_empty() => {
+                return Err(WorkflowError::Invalid(format!(
+                    "auto-task '{}' schedule.cron must not be empty",
+                    self.name
+                )));
+            }
+            AutoTaskSchedule::Interval { every_minutes, .. }
+                if *every_minutes == 0 || *every_minutes > MAX_AUTO_TASK_INTERVAL_MINUTES =>
+            {
+                return Err(WorkflowError::Invalid(format!(
+                    "auto-task '{}' schedule.every_minutes must be between 1 and {MAX_AUTO_TASK_INTERVAL_MINUTES}",
+                    self.name
+                )));
+            }
+            _ => {}
+        }
+        if let AutoTaskSchedule::Cron { guard, .. } | AutoTaskSchedule::Interval { guard, .. } =
+            &self.schedule
+        {
+            guard.validate("schedule", true)?;
+        }
+        if self.template.title.trim().is_empty() {
+            return Err(WorkflowError::Invalid(format!(
+                "auto-task '{}' template.title must not be empty",
+                self.name
+            )));
+        }
+        if let Some(precondition) = &self.skip_if_unchanged {
+            precondition.validate(&self.name)?;
+        }
+        if let Some(complexity) = self.template.complexity {
+            complexity.require_assessed().map_err(|error| {
+                WorkflowError::Invalid(format!("auto-task '{}' template.{error}", self.name))
+            })?;
+        }
+        Ok(())
+    }
+}
+
 /// When a definition is due. Exactly one form is present per definition; the
 /// scheduler's due-math (orbit-core) collapses catch-up fires either way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -200,7 +265,7 @@ pub struct AutoTaskDefinition {
 pub enum AutoTaskSchedule {
     /// Verified landings, independent of task completion.
     Deliveries {
-        deliveries_landed: super::super::automation::DeliveryTrigger,
+        deliveries_landed: crate::workflow::automation::DeliveryTrigger,
         /// Optional `when:` guard; a false guard keeps the coverage debt.
         #[serde(flatten)]
         guard: ScheduleGuard,
@@ -221,7 +286,7 @@ pub enum AutoTaskSchedule {
     },
     /// A CEL predicate over workspace state: one mint per subject edge.
     Condition {
-        condition: super::super::automation::ConditionTrigger,
+        condition: crate::workflow::automation::ConditionTrigger,
     },
 }
 
@@ -243,7 +308,7 @@ impl AutoTaskSchedule {
     }
 
     /// A delivery schedule with no guard.
-    pub fn deliveries(deliveries_landed: super::super::automation::DeliveryTrigger) -> Self {
+    pub fn deliveries(deliveries_landed: crate::workflow::automation::DeliveryTrigger) -> Self {
         Self::Deliveries {
             deliveries_landed,
             guard: ScheduleGuard::default(),
@@ -259,19 +324,6 @@ impl AutoTaskSchedule {
             Self::Condition { .. } => None,
         }
     }
-}
-
-/// Wire representation used to preserve field-specific errors while enforcing
-/// the schedule's one-form invariant.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawSchedule {
-    cron: Option<String>,
-    every_minutes: Option<u64>,
-    deliveries_landed: Option<super::super::automation::DeliveryTrigger>,
-    condition: Option<super::super::automation::ConditionTrigger>,
-    when: Option<String>,
-    guard_miss: Option<super::super::automation::ConditionGuardMiss>,
 }
 
 impl<'de> Deserialize<'de> for AutoTaskSchedule {
@@ -330,6 +382,19 @@ impl<'de> Deserialize<'de> for AutoTaskSchedule {
             ))),
         }
     }
+}
+
+/// Wire representation used to preserve field-specific errors while enforcing
+/// the schedule's one-form invariant.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSchedule {
+    cron: Option<String>,
+    every_minutes: Option<u64>,
+    deliveries_landed: Option<crate::workflow::automation::DeliveryTrigger>,
+    condition: Option<crate::workflow::automation::ConditionTrigger>,
+    when: Option<String>,
+    guard_miss: Option<crate::workflow::automation::ConditionGuardMiss>,
 }
 
 /// The task template instantiated on each fire. Provider-neutral: task fields
@@ -417,71 +482,6 @@ impl DedupePolicy {
 impl std::fmt::Display for DedupePolicy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.as_str())
-    }
-}
-
-impl AutoTaskDefinition {
-    /// Semantic checks beyond serde shape: name charset, non-empty schedule,
-    /// non-empty template title. Cron parsing itself happens in the scheduler
-    /// (orbit-core), which owns the cron dependency — mirroring routines.
-    pub fn validate(&self) -> Result<(), WorkflowError> {
-        if !is_valid_auto_task_name(&self.name) {
-            return Err(WorkflowError::Invalid(format!(
-                "auto-task name '{}' must be non-empty, lowercase alphanumeric \
-                 with '-' or '_' separators, and start alphanumeric",
-                self.name
-            )));
-        }
-        if let Some(completion) = &self.completion {
-            completion.validate()?;
-        }
-        match &self.schedule {
-            AutoTaskSchedule::Deliveries {
-                deliveries_landed,
-                guard,
-            } => {
-                deliveries_landed.validate()?;
-                guard.validate("schedule", false)?;
-            }
-            AutoTaskSchedule::Condition { condition } => {
-                condition.validate("schedule.condition")?;
-            }
-            AutoTaskSchedule::Cron { cron, .. } if cron.trim().is_empty() => {
-                return Err(WorkflowError::Invalid(format!(
-                    "auto-task '{}' schedule.cron must not be empty",
-                    self.name
-                )));
-            }
-            AutoTaskSchedule::Interval { every_minutes, .. }
-                if *every_minutes == 0 || *every_minutes > MAX_AUTO_TASK_INTERVAL_MINUTES =>
-            {
-                return Err(WorkflowError::Invalid(format!(
-                    "auto-task '{}' schedule.every_minutes must be between 1 and {MAX_AUTO_TASK_INTERVAL_MINUTES}",
-                    self.name
-                )));
-            }
-            _ => {}
-        }
-        if let AutoTaskSchedule::Cron { guard, .. } | AutoTaskSchedule::Interval { guard, .. } =
-            &self.schedule
-        {
-            guard.validate("schedule", true)?;
-        }
-        if self.template.title.trim().is_empty() {
-            return Err(WorkflowError::Invalid(format!(
-                "auto-task '{}' template.title must not be empty",
-                self.name
-            )));
-        }
-        if let Some(precondition) = &self.skip_if_unchanged {
-            precondition.validate(&self.name)?;
-        }
-        if let Some(complexity) = self.template.complexity {
-            complexity.require_assessed().map_err(|error| {
-                WorkflowError::Invalid(format!("auto-task '{}' template.{error}", self.name))
-            })?;
-        }
-        Ok(())
     }
 }
 

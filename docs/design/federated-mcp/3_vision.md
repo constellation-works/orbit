@@ -8,7 +8,7 @@ status: Draft
 feature: federated-mcp
 doc_role: vision
 type: design
-summary: "Open questions for the proposed federated MCP mux: selector expiry, health freshness, and cloud coordination-store details. Transport authentication is resolved."
+summary: "Open questions for the proposed federated MCP mux: selector expiry, health freshness, and cloud coordination-store details, now that transport authentication is resolved."
 tags: [federated-mcp, mcp, host-registry, multi-host]
 paths: ["crates/orbit-mcp/**", "crates/orbit-registry/**", "crates/orbit-core/**"]
 related_features: [federated-mcp, host-registry, mcp-bridge, remote-access, mcp-session-context]

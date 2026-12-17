@@ -27,6 +27,7 @@ fn admitted_scope_and_complexity_edits_preserve_execution_identity() {
     held_worker.wait_for_reap();
     let crew = workspace
         .runtime
+        .host()
         .resolve_crew_for_task(None, task.crew.as_deref())
         .unwrap();
     workspace
@@ -77,17 +78,23 @@ fn admitted_scope_and_complexity_edits_preserve_execution_identity() {
 
     // Pilot's shared rerating port must respect the same backlog reservation.
     assess(&workspace, &updated, TaskComplexity::Low);
-    let reserved = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let reserved = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     assess(&workspace, &reserved, TaskComplexity::Hard);
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap().crew,
+        task::get_task(workspace.runtime.stored(), &task.id)
+            .unwrap()
+            .crew,
         task.crew
     );
     assert_eq!(redraws(&workspace, &task), 0);
 }
 
 fn install_delivery_job(workspace: &Workspace) {
-    let jobs = workspace.runtime.global_root().join("resources/jobs");
+    let jobs = workspace
+        .runtime
+        .base()
+        .global_root()
+        .join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     std::fs::write(jobs.join("task_local_pipeline.yaml"),
         "schemaVersion: 2\nkind: Job\nmetadata:\n  name: task_local_pipeline\nspec:\n  state: enabled\n  steps: []\n").unwrap();
@@ -120,7 +127,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
         let text = std::fs::read_to_string(&config).unwrap();
         std::fs::write(config, format!("{text}\n[[workflow.task_types]]\nname = \"ui\"\ntags = [\"ui\"]\npaths = [\"ui/**\"]\n[workflow.type_complexity_crews.ui]\nhard = [\"low_lane\"]\n")).unwrap();
         workspace.runtime = runtime_at(
-            &workspace.runtime.global_root(),
+            &workspace.runtime.base().global_root(),
             &workspace.repo.join(".orbit"),
         );
         std::fs::create_dir_all(workspace.repo.join("ui")).unwrap();
@@ -229,7 +236,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
         }
         assert_eq!(redraws(&workspace, &task), redraws_before);
         assert_eq!(
-            task::list_tasks(&workspace.runtime)
+            task::list_tasks(workspace.runtime.stored())
                 .unwrap()
                 .into_iter()
                 .find(|row| row.id == task.id)
@@ -272,13 +279,13 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
         )
         .unwrap();
         let fresh_input =
-            orbit_core::app::run::show_job_run_observed(&workspace.runtime, &fresh.run_id)
+            orbit_core::app::run::show_job_run_observed(workspace.runtime.stored(), &fresh.run_id)
                 .unwrap()
                 .input
                 .unwrap();
         assert_eq!(fresh_input["crew_selection"]["crew"], "low_lane");
         assert_eq!(
-            task::get_task(&workspace.runtime, &task.id)
+            task::get_task(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .crew
                 .as_deref(),
@@ -303,13 +310,13 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
             Some("explicit")
         );
         assert_eq!(
-            orbit_core::app::run::show_job_run_observed(&workspace.runtime, &run.run_id)
+            orbit_core::app::run::show_job_run_observed(workspace.runtime.stored(), &run.run_id)
                 .unwrap()
                 .input,
             historical
         );
         assert!(
-            task::get_task_history(&workspace.runtime, &task.id)
+            task::get_task_history(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .iter()
                 .any(|entry| entry.event == "crew_assigned" && entry.by.starts_with("human:"))
@@ -329,12 +336,12 @@ fn admission_serializes_scope_edits_between_selection_and_insertion() {
     install_delivery_job(&workspace);
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(
-            &workspace.runtime.global_root(),
+            &workspace.runtime.base().global_root(),
         ),
     )
     .unwrap();
     let lock_target = registry
-        .canonical_task_bundle_path(&workspace.runtime.workspace_id().unwrap(), &task.id)
+        .canonical_task_bundle_path(&workspace.runtime.base().workspace_id().unwrap(), &task.id)
         .unwrap()
         .with_extension("bundle");
     let held_worker = hold_delivery_worker();
@@ -391,7 +398,8 @@ fn admission_serializes_scope_edits_between_selection_and_insertion() {
     )
     .unwrap();
     let run =
-        orbit_core::app::run::show_job_run_observed(&workspace.runtime, &admitted.run_id).unwrap();
+        orbit_core::app::run::show_job_run_observed(workspace.runtime.stored(), &admitted.run_id)
+            .unwrap();
     assert_eq!(
         run.input.unwrap()["crew_selection"]["crew"],
         updated.crew.unwrap()

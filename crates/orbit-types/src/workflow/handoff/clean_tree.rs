@@ -103,6 +103,22 @@ impl AlreadyResolved {
     /// Maximum host test executions one already-resolved declaration may request.
     pub const MAX_SELECTORS: usize = 16;
 
+    /// The declaration in an implementer's `output`, if it makes one.
+    pub fn from_output(output: &serde_json::Value) -> Result<Option<Self>, String> {
+        match output.get(ALREADY_RESOLVED_FIELD) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(value) => serde_json::from_value(value.clone())
+                .map(Some)
+                .map_err(|error| {
+                    format!(
+                        "`{ALREADY_RESOLVED_FIELD}` must be `{{\"selectors\": [\"cargo test -p \
+                         <crate> --test <target> [<filter>]\" or \"cargo test -p <crate> --lib \
+                         [<filter>]\", ...]}}`: {error}"
+                    )
+                }),
+        }
+    }
+
     /// Admission refuses a declaration that names no selectors, and every
     /// declaration above the cap; replay enforces only the cap, since replay
     /// with no declaration is an empty list.
@@ -125,22 +141,6 @@ impl AlreadyResolved {
             ));
         }
         Ok(())
-    }
-
-    /// The declaration in an implementer's `output`, if it makes one.
-    pub fn from_output(output: &serde_json::Value) -> Result<Option<Self>, String> {
-        match output.get(ALREADY_RESOLVED_FIELD) {
-            None | Some(serde_json::Value::Null) => Ok(None),
-            Some(value) => serde_json::from_value(value.clone())
-                .map(Some)
-                .map_err(|error| {
-                    format!(
-                        "`{ALREADY_RESOLVED_FIELD}` must be `{{\"selectors\": [\"cargo test -p \
-                         <crate> --test <target> [<filter>]\" or \"cargo test -p <crate> --lib \
-                         [<filter>]\", ...]}}`: {error}"
-                    )
-                }),
-        }
     }
 
     /// Admit at most [`Self::MAX_SELECTORS`] selectors in the closed

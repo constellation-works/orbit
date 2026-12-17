@@ -10,8 +10,9 @@ mod resolve;
 mod runtime_grants;
 #[cfg(target_os = "linux")]
 mod runtime_paths;
-#[cfg(test)]
-mod tests;
 mod worktree;
 
 pub(crate) use resolve::resolve_executor_sandbox;
+
+#[cfg(test)]
+mod tests;

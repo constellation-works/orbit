@@ -8,11 +8,13 @@ use orbit_types::workflow::{
     AutoTaskResultStatus, AutoTaskStepRecord,
 };
 
-use super::super::step_observation::StepContext;
 use super::{binding, trust};
-use crate::OrbitRuntime;
+use crate::app::auto_task::step_observation::StepContext;
 use crate::app::automation::source::Source;
 use crate::app::task;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::scripts::ScriptGrantState;
 
 /// How far a recorded proof is rechecked. Reading records is cheap enough for
@@ -55,12 +57,12 @@ pub(super) fn declared_contract(
 /// resolve, its adapter is not granted, the pinned source moved, or an earlier
 /// proof it relies on no longer stands. `None` for an ordinary step.
 pub(in crate::app::auto_task) fn contract_admission_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     now: DateTime<Utc>,
 ) -> Option<String> {
     let name = &step.checked.auto_task;
-    let definition = match step.minting_definition(runtime, now) {
+    let definition = match step.minting_definition(runtime.base(), now) {
         Ok(Some(definition)) => definition,
         Ok(None) => return Some(format!("auto-task `{name}` did not resolve")),
         Err(error) => return Some(format!("auto-task `{name}`: {error}")),
@@ -71,17 +73,14 @@ pub(in crate::app::auto_task) fn contract_admission_hold(
             Ok(None) => return None,
             Err(hold) => return Some(hold),
         };
-    adapter_grant_hold(runtime, &contract)
-        .or_else(|| source_freshness_hold(runtime, step))
+    adapter_grant_hold(runtime.stored(), &contract)
+        .or_else(|| source_freshness_hold(runtime.base(), step))
         .or_else(|| prior_proof_hold(runtime, step, now, ProofDepth::Records))
 }
 
 /// A read-only check that the contract's adapter would run. Absent or
 /// ungranted means unavailable: nothing is executed or granted to find out.
-fn adapter_grant_hold(
-    runtime: &OrbitRuntime,
-    contract: &AutoTaskCompletionContract,
-) -> Option<String> {
+fn adapter_grant_hold(runtime: &Stored, contract: &AutoTaskCompletionContract) -> Option<String> {
     let adapter = &contract.adapter;
     let unavailable = |why: String| {
         Some(format!(
@@ -102,14 +101,14 @@ fn adapter_grant_hold(
 
 /// Whether the integration branch still sits at the revision this execution
 /// pinned. A branch advance means evidence for the pin no longer describes it.
-fn source_freshness_hold(runtime: &OrbitRuntime, step: &StepContext) -> Option<String> {
+fn source_freshness_hold(runtime: &Base, step: &StepContext) -> Option<String> {
     let Some(pinned) = step.checkpoint.source_revision.as_deref() else {
         return Some("the execution pinned no source revision".to_string());
     };
     let branch = runtime.workflow_base_branch().to_string();
     match Source::new(
         &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        runtime.environment().delivery_environment(),
     )
     .verify_branch(&branch)
     {
@@ -129,7 +128,7 @@ fn source_freshness_hold(runtime: &OrbitRuntime, step: &StepContext) -> Option<S
 /// skipped or otherwise unaccepted contract step is not evidence. A branch of
 /// this step's own parallel block is left to its existing join rule.
 pub(in crate::app::auto_task) fn prior_proof_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     now: DateTime<Utc>,
     depth: ProofDepth,
@@ -157,7 +156,7 @@ pub(in crate::app::auto_task) fn prior_proof_hold(
 }
 
 fn proof_stands(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     other: &CheckedAutoTaskStep,
     now: DateTime<Utc>,
@@ -203,9 +202,9 @@ fn proof_stands(
     if age < Duration::zero() {
         return Err("its result is dated in the future".to_string());
     }
-    let task = task::get_task(runtime, &result.task_id)
+    let task = task::get_task(runtime.stored(), &result.task_id)
         .map_err(|error| format!("task {} is unreadable: {error}", result.task_id))?;
-    let history = task::get_task_history(runtime, &result.task_id)
+    let history = task::get_task_history(runtime.stored(), &result.task_id)
         .map_err(|error| format!("task {} history is unreadable: {error}", result.task_id))?;
     if task.status != TaskStatus::Done
         || trust::trusted_completion_time(&history).as_ref() != Some(&result.completed_at)
@@ -215,7 +214,7 @@ fn proof_stands(
             result.task_id
         ));
     }
-    let manifest = task::get_task_artifact_manifest(runtime, &result.task_id)
+    let manifest = task::get_task_artifact_manifest(runtime.stored(), &result.task_id)
         .map_err(|error| format!("its evidence is unreadable: {error}"))?;
     for evidence in &result.evidence {
         if !manifest
@@ -259,7 +258,7 @@ fn frozen_contract(
 /// settles on, or why the result does not apply, in which case the step
 /// mints fresh evidence.
 pub(in crate::app::auto_task) fn reused_result(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     record: &AutoTaskStepRecord,
     candidate: &AutoTaskCompletionReceipt,
@@ -267,7 +266,7 @@ pub(in crate::app::auto_task) fn reused_result(
 ) -> Result<AutoTaskCompletionReceipt, String> {
     let name = &step.checked.auto_task;
     let definition = step
-        .minting_definition(runtime, now)
+        .minting_definition(runtime.base(), now)
         .map_err(|error| format!("auto-task `{name}`: {error}"))?
         .ok_or_else(|| format!("auto-task `{name}` did not resolve"))?;
     let contract = declared_contract(name, step.checked.require_result.as_deref(), &definition)?
@@ -310,7 +309,7 @@ pub(in crate::app::auto_task) fn reused_result(
     if age < Duration::zero() {
         return Err("the accepted result is dated in the future".to_string());
     }
-    let task = task::get_task(runtime, &candidate.task_id)
+    let task = task::get_task(runtime.stored(), &candidate.task_id)
         .map_err(|error| format!("task {} is unreadable: {error}", candidate.task_id))?;
     let revalidated =
         binding::validate_completion(runtime, step, &step.checked, record, &contract, &task, now)?;

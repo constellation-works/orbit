@@ -5,9 +5,11 @@ use super::{Command, Operation, Outcome};
 use crate::app::run::V2JobRunResult;
 use crate::app::run::run_error_step;
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::{
-    JobRunState, OrbitError, OrbitRuntime, PipelineInvokeResult, PipelineWaitEntry,
-    PipelineWaitStatus, find_workflow,
+    JobRunState, OrbitError, PipelineInvokeResult, PipelineWaitEntry, PipelineWaitStatus,
+    find_workflow,
 };
 
 const TASK_PILOT_WORKFLOW: &str = "task-pilot";
@@ -28,7 +30,7 @@ impl PilotRequest {
     /// The total cap on an explicit selection: `--max-tasks` when given, else
     /// the `max_tasks` default of the job the run executes, so a custom
     /// definition's default applies here as it does at preparation.
-    fn effective_max_tasks(&self, runtime: &OrbitRuntime) -> Result<u64, OrbitError> {
+    fn effective_max_tasks(&self, runtime: &Host) -> Result<u64, OrbitError> {
         if let Some(max_tasks) = self.max_tasks {
             return Ok(u64::from(max_tasks));
         }
@@ -49,7 +51,7 @@ impl PilotRequest {
 impl PilotRequest {
     fn submit(
         self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         timeout_seconds: Option<u64>,
     ) -> Result<Vec<WorkflowDispatchResult>, OrbitError> {
         let input = build_task_pilot_input(
@@ -59,7 +61,7 @@ impl PilotRequest {
             self.max_partition_size,
         )?;
         if let Some(branch) = self.base_branch.as_deref() {
-            crate::app::task::pilot::validate_task_pilot_base_branch(runtime, branch)?;
+            crate::app::task::pilot::validate_task_pilot_base_branch(runtime.base(), branch)?;
         }
         // Refuse the whole explicit selection before submitting a run. Prepare
         // does not refuse on status: a direct pipeline caller, or a status
@@ -70,7 +72,7 @@ impl PilotRequest {
         let mut unsupported = Vec::new();
         let mut by_crew: Vec<(Option<String>, Vec<String>)> = Vec::new();
         for task_id in &self.task_ids {
-            let task = task::get_task(runtime, task_id)?;
+            let task = task::get_task(runtime.stored(), task_id)?;
             if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
                 unsupported.push(format!("{} (status {})", task.id, task.status));
             }
@@ -93,7 +95,7 @@ impl PilotRequest {
             )));
         }
         if !self.task_ids.is_empty() {
-            let max_tasks = self.effective_max_tasks(runtime)?;
+            let max_tasks = self.effective_max_tasks(runtime.host())?;
             if self.task_ids.len() as u64 > max_tasks {
                 return Err(OrbitError::InvalidInput(format!(
                     "explicit task-pilot selection contains {} tasks, exceeding max_tasks {max_tasks}",
@@ -137,7 +139,7 @@ pub struct SubmittedJob {
 
 impl SubmittedJob {
     fn finish(
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         invoke: PipelineInvokeResult,
         timeout: Option<u64>,
     ) -> Result<Outcome<Self>, OrbitError> {
@@ -158,10 +160,14 @@ impl SubmittedJob {
 }
 
 impl<'a> Command<'a, SubmittedJob> {
+    /// Submit a job. `binding` names an owner-declared run binding to issue
+    /// the run; naming one requires the native operator, and the owner config
+    /// must list `operator` among the binding's dispatchers.
     pub fn submit_job(
         entry: JobEntry,
         id: &'a str,
         input: Value,
+        binding: Option<&'a str>,
         timeout: Option<u64>,
         mut warning: impl FnMut(String) + 'a,
     ) -> Self {
@@ -173,10 +179,15 @@ impl<'a> Command<'a, SubmittedJob> {
         Self {
             operation,
             flow: Box::new(move |core| {
-                let runtime = core.runtime();
-                let invoke = crate::app::run::submit_job_run(runtime, id, input, None)?;
+                if binding.is_some() {
+                    crate::app::run::require_operator_dispatch(core)?;
+                }
+                let runtime = core.run()?;
+                let invoke = crate::app::run::submit_job_run_with_binding(
+                    runtime, id, input, None, binding,
+                )?;
                 for message in [
-                    runtime.unset_env_pass_warning(),
+                    runtime.base().unset_env_pass_warning(),
                     crate::app::run::unset_crew_env_warning(runtime),
                 ]
                 .into_iter()
@@ -193,7 +204,7 @@ impl<'a> Command<'a, SubmittedJob> {
         Self {
             operation: job_run_operation("resume", id),
             flow: Box::new(move |core| {
-                let rt = core.runtime();
+                let rt = core.run()?;
                 SubmittedJob::finish(
                     rt,
                     crate::app::run::submit_resume_run(rt, id, None, None)?,
@@ -209,7 +220,7 @@ impl<'a> Command<'a, V2JobRunResult> {
         Self {
             operation: job_run_operation("replay", id),
             flow: Box::new(move |core| {
-                let value = super::replay_job_run_with_claim(core.runtime(), id, claim_token)?;
+                let value = super::replay_job_run_with_claim(core.run()?, id, claim_token)?;
                 let exit_code = i32::from(!value.success);
                 Ok(Outcome {
                     value,
@@ -224,7 +235,7 @@ impl<'a> Command<'a, V2JobRunResult> {
 impl<'a> Command<'a, ()> {
     pub fn pipeline_worker(id: &'a str) -> Self {
         Self::new(job_run_operation("run-pipeline-worker", id), move |core| {
-            crate::app::run::execute_pipeline_run_worker(core.runtime(), id)
+            crate::app::run::execute_pipeline_run_worker(core.run()?, id)
         })
     }
 }
@@ -235,7 +246,7 @@ impl Command<'static, Vec<WorkflowDispatchResult>> {
             operation: Operation::command("run", "task-pilot")
                 .target(Some("workflow"), Some("task-pilot".into())),
             flow: Box::new(move |core| {
-                let runs = request.submit(core.runtime(), timeout)?;
+                let runs = request.submit(core.run()?, timeout)?;
                 let exit_code = i32::from(runs.iter().any(WorkflowDispatchResult::failed));
                 Ok(Outcome {
                     value: runs,
@@ -282,7 +293,7 @@ fn job_run_operation(sub: &'static str, id: &str) -> Operation {
 
 /// Keep the core wait-envelope timeout separate from the durable run state.
 fn wait_for_run(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     timeout_seconds: u64,
 ) -> Result<(PipelineWaitEntry, bool), OrbitError> {
@@ -308,7 +319,7 @@ fn wait_for_run(
 }
 
 fn dispatch_pilot(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     timeout_seconds: Option<u64>,
 ) -> Result<WorkflowDispatchResult, OrbitError> {

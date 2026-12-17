@@ -41,6 +41,7 @@ fn unreadable_run_state_does_not_pin_the_base_to_head() {
     assert_eq!(head.len(), 40, "{head}");
 
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
@@ -51,11 +52,12 @@ fn unreadable_run_state_does_not_pin_the_base_to_head() {
         serde_json::json!({}),
     );
     runtime
+        .stored()
         .stores()
         .jobs()
         .write_run_state(&run.run_id, &state)
         .expect("write state");
-    let database = runtime.global_root().join("orbit.db");
+    let database = runtime.base().global_root().join("orbit.db");
     let connection = rusqlite::Connection::open(&database).expect("open store");
     connection
         .busy_timeout(std::time::Duration::from_secs(5))

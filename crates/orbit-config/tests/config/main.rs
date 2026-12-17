@@ -65,6 +65,10 @@ mod admission {
     }
 }
 
+#[path = "acts_allow.rs"]
+mod acts_allow;
+#[path = "acts_table.rs"]
+mod acts_table;
 #[path = "default_crew/crew_pools.rs"]
 mod crew_pools;
 #[path = "review_layers/deprecated_aliases.rs"]
@@ -75,17 +79,15 @@ mod execution_env;
 mod layering;
 #[path = "review_layers/machine.rs"]
 mod machine;
-
 #[path = "machine_web_setting.rs"]
 mod machine_web_setting;
 #[path = "review_layers/operation.rs"]
 mod operation;
 #[path = "config_paths/plugin_enablement.rs"]
 mod plugin_enablement;
-
 #[path = "regression_layer.rs"]
 mod regression_layer;
-
+mod run_binding;
 #[path = "default_crew/seed.rs"]
 mod seed;
 
@@ -221,10 +223,6 @@ impl Roots {
 
     fn workspace_config(&self) -> PathBuf {
         self.workspace.path().join("config.toml")
-    }
-
-    fn global_config(&self) -> PathBuf {
-        self.global.path().join("config.toml")
     }
 
     fn config_roots(&self) -> ConfigRoots {

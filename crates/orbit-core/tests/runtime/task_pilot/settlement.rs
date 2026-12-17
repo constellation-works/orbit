@@ -36,6 +36,7 @@ fn assert_assessed(workspace: &Workspace, attempt: &MemberAttempt, task: &Task) 
     assert_eq!(members.assessed[&task.id].receipt_id, attempt.id);
     let receipt = workspace
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .read()
@@ -146,6 +147,7 @@ fn a_step_inserted_before_apply_does_not_move_what_settles_a_member() {
     workspace.install_pilot_job();
     let path = workspace
         .runtime
+        .base()
         .global_root()
         .join("resources/jobs/task_pilot_pipeline.yaml");
     let shipped_apply = workspace.pilot_step_index("apply");
@@ -187,7 +189,7 @@ fn a_step_inserted_before_apply_does_not_move_what_settles_a_member() {
             ("inserted_before_apply", &Value::Null),
         ],
     );
-    let state = orbit_core::app::run::read_run_state(&workspace.runtime, &run_id)
+    let state = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &run_id)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -294,7 +296,7 @@ fn a_one_task_apply_rejected_after_repair_is_held_not_failed() {
         "the failed attempt is exhausted, so the task is held for the operator: {members:?}"
     );
     assert!(
-        task::get_task_history(&workspace.runtime, &task.id)
+        task::get_task_history(workspace.runtime.stored(), &task.id)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "task_pilot_applied"),
@@ -445,6 +447,7 @@ fn a_delivery_routine_settles_held_and_timed_out_jobs_without_retrying() {
             created_at: now,
             max_attempts: 2,
             retry_until: now + Duration::hours(1),
+            security: None,
         };
         let mut attempt = BatchAttempt {
             input_digest: input_digest(&batch).unwrap(),
@@ -475,7 +478,7 @@ fn a_delivery_routine_settles_held_and_timed_out_jobs_without_retrying() {
         admitted.pending_commits = vec![after.commit.clone()];
         admitted.pending = vec![delivery];
         admitted.active = Some(attempt.clone());
-        let store = workspace.runtime.sqlite_store().unwrap();
+        let store = workspace.runtime.stored().sqlite_store().unwrap();
         assert!(
             store
                 .write(|tx| orbit_automation::checkpoint::commit_state(tx, &state, &admitted, None))

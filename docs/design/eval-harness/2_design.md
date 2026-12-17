@@ -2,8 +2,8 @@
 title: "Eval Harness — Design"
 owner: claude
 created_date: 2026-11-14
-updated_date: 2026-11-28
-last_validated: 2026-11-15
+updated_date: 2026-12-11
+last_validated: 2026-12-11
 status: Draft
 feature: eval-harness
 doc_role: design
@@ -16,7 +16,7 @@ related_artifacts: [ORB-24839]
 
 # Eval Harness — Design
 
-This document designs the `eval` plugin described in [1_overview.md](./1_overview.md). Nothing in it is built: every "the plugin does" below is a proposal, and every statement about existing behaviour cites the code it was read from at commit `35df669d0`. It follows the eight points of [ORB-24839] and says where it departs from the orchestrator's starting view. It was corrected by [ORB-24885], [ORB-24886], [ORB-24896] and [ORB-24887]. The build order (§13) and the open questions for Daniel (§14) close the document; no implementation task has been filed.
+This document designs the `eval` plugin described in [1_overview.md](./1_overview.md). Nothing in it is built: every "the plugin does" below is a proposal, and every statement about existing behaviour cites the code it was read from at commit `35df669d0`. It follows the eight points of [ORB-24839] and says where it departs from the orchestrator's starting view. It was corrected by [ORB-24885], [ORB-24886], [ORB-24896], [ORB-24887], [ORB-29600] and [ORB-29607]. The build order (§13) and the open questions for Daniel (§14) close the document; no implementation task has been filed.
 
 **Departures from the starting view, in one place:**
 
@@ -111,13 +111,13 @@ The alternative, running replay candidates in the live workspace at `low` priori
 
 ### 3.1 Inputs
 
-`eval.replay-start` takes an eval set (or a list of closed task ids, which it turns into an unnamed set first), a list of arms, a repeat count and a spend cap. An arm is a crew name defined in the evaluation workspace's config, optionally with an effort using the shipped crew-reference syntax (`<crew>@<effort>`, as described in the crew references in [the configuration reference](../../config/06-crews.md#crewsname--which-provider-model-runs-the-task)). A bare model is not accepted: a crew is the only way a run resolves a provider, model and effort, and `orbit config set` cannot create one ([configuration reference](../../config/README.md#inspecting-and-editing)). Defining crews stays an operator edit.
+`eval.replay-start` takes an eval set (or a list of closed task ids, which it turns into an unnamed set first), a list of arms, a repeat count and a spend cap. An arm is a crew name defined in the evaluation workspace's config, optionally with an effort using the shipped crew-reference syntax (`<crew>@<effort>`, as described in the crew references in [the configuration reference](../../config/17-crew-effort.md#name-the-effort-with-the-crew)). A bare model is not accepted: a crew is the only way a run resolves a provider, model and effort, and `orbit config set` cannot create one ([configuration reference](../../config/README.md#inspecting-and-editing)). Defining crews stays an operator edit.
 
 **Source eligibility.** A set and a list of closed task ids meet the same two checks. Each source needs a recoverable snapshot (§3.3) and must pass the OS rule (§1.3), so a task that needs macOS is never a source. A source that fails either check is refused with its reason in `refused[]` of the set build (§11); `eval.replay-start` returns that list when it started from ids. Nothing is dropped silently.
 
 ### 3.2 Base commit
 
-The reference range is the recorded landing range, which takes one of two shapes. Orbit already records both in `landed_diff_stats` (`landed_commit` and `base_commit` per task, `LandedDiffStats`, `crates/orbit-store/src/contract/landed_diff_stats.rs:61-85`):
+The reference range is the recorded landing range, which takes one of two shapes [ORB-29600]. Orbit already records both in `landed_diff_stats` (`landed_commit` and `base_commit` per task, `LandedDiffStats`, `crates/orbit-store/src/contract/landed_diff_stats.rs:61-85`):
 
 - **Local fast-forward.** A local single-task fast-forward records the full `before_commit..after_commit` range the branch moved across (`try_record_direct_landing`, `crates/orbit-core/src/app/codebase/diff_stat.rs:258-324`; the single-task case at `:278-295`, the multi-task split at `:297-304`), and `write_row` stores the provided `before_commit` as the base (`:305-321`, `:432-455`). The replay base for such a row is that recorded `before_commit` as-is: substituting the landed commit's first parent would drop the first commit of a local fast-forward over two commits.
 - **Receipt-derived landing.** A task's transition into done with a landing receipt in its history (a pull request merged by the pipeline, an owner handoff landing, or a pull request merged outside Orbit) diffs the landed commit against its first parent (`record_landing` with no stored base, `crates/orbit-core/src/app/codebase/diff_stat.rs:405-430`; `diff_counts` resolves a missing base to the first parent at `:656-666`). Pull requests land by squash or merge commit, so the first parent is the base they landed on and refreshes merged into the branch are not counted (`crates/orbit-core/src/app/codebase/diff_stat.rs:12-18`). A rebase merge of several commits counts only its last (`:17`).
@@ -253,7 +253,7 @@ One run per task and arm is not enough: the same crew on the same task does not 
 
 - **Repeats: 3 per task and arm** by default. Each task's score for an arm is its pass fraction over the repeats. More than three adds little, because the spread between tasks is larger than the spread between repeats.
 - **Replay comparison: paired by task.** Every arm runs every task, so the difference between two arms is the mean of per-task differences, with a bootstrap interval that resamples tasks, not runs.
-- **Live experiment readout: independent arm resampling.** Its mean-difference intervals compute treatment-minus-control within each complexity stratum, weight the stratum differences by their share of tasks across both arms, then resample control and treatment tasks independently within each stratum. Per-line ratio differences also resample the two arms independently. Within an arm, each task's numerator and reviewable-line denominator stay together as a pair; that pairing is not between the same task across arms. Both readouts use percentile-bootstrap intervals with 2,000 resamples, but their comparison units differ (`crates/orbit-core/src/app/experiment/readout/stats.rs`).
+- **Live experiment readout: independent arm resampling [ORB-29607].** Its mean-difference intervals compute treatment-minus-control within each complexity stratum, weight the stratum differences by their share of tasks across both arms, then resample control and treatment tasks independently within each stratum. Per-line ratio differences also resample the two arms independently. Within an arm, each task's numerator and reviewable-line denominator stay together as a pair; that pairing is not between the same task across arms. Both readouts use percentile-bootstrap intervals with 2,000 resamples, but their comparison units differ (`crates/orbit-core/src/app/experiment/readout/stats.rs`).
 - **What 25 tasks can show.** A rough estimate, not a measurement: with 25 tasks and 3 repeats, a difference in pass rate between two arms has to be around 15 to 20 points before its interval excludes zero. A single arm's pass rate carries an interval of about ±19 points at 25 tasks. Smaller differences need more tasks, not more repeats.
 - **Cost of a replay.** 25 tasks × 3 repeats × n arms: 225 candidate runs for three arms. A first replay with one repeat measures the cost per run before the full one is paid for.
 
@@ -345,7 +345,7 @@ Losing candidates are not a regression record and not an escaped defect. They ar
 
 ## 9. Capacity and spend
 
-**Hosts.** Every candidate task carries exactly one `os:` tag, `os:linux` (§1.3). Admission reads `os:` tags as any-of and intersects them with the crew executor's `host_os`, on local and pull drains alike ([configuration reference](../../config/08-providers.md#executor-host_os)). A candidate's any-of set is therefore exactly `{linux}`, and no candidate is ever admitted on the Mac: the OS rule refuses every source that carries another `os:` tag, so no source can widen the set. The evaluation workspace exists only on a box.
+**Hosts.** Every candidate task carries exactly one `os:` tag, `os:linux` (§1.3). Admission reads `os:` tags as any-of and intersects them with the crew executor's `host_os`, on local and pull drains alike ([configuration reference](../../config/31-provider-capabilities.md#which-operating-systems-can-an-executor-run-on)). A candidate's any-of set is therefore exactly `{linux}`, and no candidate is ever admitted on the Mac: the OS rule refuses every source that carries another `os:` tag, so no source can widen the set. The evaluation workspace exists only on a box.
 
 **Admission.** Candidates are ordinary tasks, so they run only when a drain admits them: there is no separate launcher and no synthetic load.
 
@@ -355,7 +355,7 @@ Losing candidates are not a regression record and not an escaped defect. They ar
 **Priority below delivery.** Within one workspace a `low` task sorts last (`automatic_dispatch_cmp_with_affinity`, `crates/orbit-types/src/task/model/task.rs:848-912`), but no slots are reserved and nothing relates two workspaces' drains. Orbit has no job class or lane below delivery. So for replay, "below delivery" is achieved by three existing limits, and one honest gap:
 
 - the evaluation drain's concurrency is small (default 2) and it runs in an operator-chosen window (`--for`), by default at night;
-- the host resource throttle zeroes free slots under CPU, memory, disk or I/O pressure for every drain on the host ([configuration reference](../../config/03-workflow.md#workflowresource_throttle--host-pressure));
+- the host resource throttle holds admission while the host is under pressure: memory, disk or I/O pressure closes free slots for every drain on the host, while CPU-only pressure still admits eligible CPU-light local-drain leaves — up to 2 `no-diff-expected` auto-tasks that do no build work — within the remaining reserved budget ([configuration reference](../../config/22-workflow-concurrency.md#hold-work-while-the-host-is-busy));
 - builds from both workspaces queue in the one host-wide build budget, which also runs them at low CPU and I/O priority ([build-budget runbook](../../runbooks/RB-02-build-budget.md));
 - **gap:** when both drains want capacity at once, neither yields. If measurement shows replay slowing delivery, the generic fix is a drain option that admits only while the host's other drains have free slots; §14 Q5.
 
@@ -431,7 +431,7 @@ Two earlier mechanisms covered nearby ground and were removed. This design shoul
 | `eval.set-build` | mut | `name`, `source_workspace`, `query?` {`type`, `landed_after`, `min_lines`, `max_lines`}, `task_ids?`, `quota`, `seed?`, `from_bakeoffs?` | `set` {`name`, `revision`, `digest`}, `admitted[]` {`task_id`, `base`, `reference`, `held_out_command`}, `refused[]` {`task_id`, `reason`} |
 | `eval.set-show` | ro | `name`, `revision?` | the set file, without snapshots unless `full` |
 | `eval.set-export` / `eval.set-import` | ro / mut | `name`, `revision?`, `path` | `path`, `digest` |
-| `eval.replay-start` | mut | `set` (`<name>/<revision>`, matching `sets/<name>/<revision>/`; unlike `eval.set-show`, which takes `name` and optional `revision` separately), `arms[]` (crew or `<crew>@<effort>` per the crew references in [the configuration reference](../../config/06-crews.md#crewsname--which-provider-model-runs-the-task)), `repeats`, `max_usd`, `signals[]`, `for_task?` | `replay_id`, `planned_runs`, `first_wave[]` (candidate task ids), `refused[]` {`task_id`, `reason`} (sources refused by the OS rule or the snapshot checks, §3.1) |
+| `eval.replay-start` | mut | `set` (`<name>/<revision>`, matching `sets/<name>/<revision>/`; unlike `eval.set-show`, which takes `name` and optional `revision` separately), `arms[]` (crew or `<crew>@<effort>` per the crew references in [the configuration reference](../../config/17-crew-effort.md#name-the-effort-with-the-crew)), `repeats`, `max_usd`, `signals[]`, `for_task?` | `replay_id`, `planned_runs`, `first_wave[]` (candidate task ids), `refused[]` {`task_id`, `reason`} (sources refused by the OS rule or the snapshot checks, §3.1) |
 | `eval.replay-advance` | mut | `replay_id` | `filed[]`, `state` (`running`, `capped`, `complete`), `spent_usd` |
 | `eval.replay-status` | ro | `replay_id?` | per-arm progress, `spent_usd`, `state` |
 | `eval.replay-readout` | ro | `replay_id`, `format?` | the readout (§7) |
@@ -545,5 +545,7 @@ Not filed. Each line is one implementation task: outcome, then what it depends o
 - [ORB-24896] — corrected completion authorization so a job defaulting `completion: done` cannot grant it to replay runs (§5.1, §8)
 - [ORB-24887] — corrected the OS rule for candidate construction, so a candidate carries exactly `os:linux` and never a copied `os:` tag from another host (§1.3, §3.1, §3.3, §4, §6.1, §8.1, §8.2, §9).
 - [ORB-20006] — implemented the since-removed delivery-quality grader and, with it, the dispatch-time task scope blob in the run audit, the snapshot source in §3.3.
+- [ORB-29600] — documented both the local fast-forward `before_commit` and receipt-derived first-parent landing bases in §3.2.
+- [ORB-29607] — corrected the live experiment bootstrap comparison in §6.3 and §10 to distinguish independent within-stratum arm resampling from replay's task-paired bootstrap.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -29,7 +29,7 @@ fn windows_style_query_paths_match_canonical_selectors() {
 
     for query in [".\\src\\a.rs", "\\src\\a.rs", "src\\a.rs"] {
         let page = task::query_task_rows(
-            &runtime,
+            runtime.host(),
             &TaskListQuery {
                 path: Some(query.into()),
                 ..Default::default()
@@ -44,7 +44,7 @@ fn windows_style_query_paths_match_canonical_selectors() {
 
     // A trailing separator names the directory holding the selector.
     let page = task::query_task_rows(
-        &runtime,
+        runtime.host(),
         &TaskListQuery {
             path: Some("src\\".into()),
             ..Default::default()

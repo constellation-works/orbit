@@ -2,6 +2,7 @@
 type: design
 summary: "Glossary: Mid-Run Operator Steering"
 last_validated: 2026-12-06
+created_date: 2026-10-17
 ---
 
 # Glossary: Mid-Run Operator Steering

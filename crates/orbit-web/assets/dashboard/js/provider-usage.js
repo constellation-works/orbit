@@ -123,6 +123,7 @@ export function describeProviderReading(reading, now = Date.now()) {
     name: scope || sub, sub: scope ? sub : '', label: scope ? `${scope} · ${sub}` : sub,
     order: WINDOW_ORDER[reading.window] ?? 2, used, value,
     fill: used != null ? Math.max(0, Math.min(100, used)) : exhausted ? 100 : 0,
+    grokRefreshMissed: reading.provider === 'grok' && reading.refresh_missed === true,
     severity, stale: age.stale, ageLabel: age.label, gatingOff, noGate: gatingOff || reading.gating === false,
     gate, limit, gated, crews: Array.isArray(reading.crews) ? reading.crews : [],
     until: reading.until || null, observedAt: reading.observed_at || null,
@@ -200,11 +201,24 @@ function pressureFor(provider, pressures) {
   return own && !sharesDefaultLogin(own) ? own : null;
 }
 
+function latestTimestamp(values) {
+  let best = null;
+  let bestMs = -Infinity;
+  for (const value of values) {
+    const at = validDate(value);
+    if (at && at.getTime() > bestMs) {
+      bestMs = at.getTime();
+      best = { iso: value, at };
+    }
+  }
+  return best;
+}
+
 function pillFor(group) {
   const gated = group.items.filter(item => item.gated);
   if (group.items.length === 0) return { tone: 'unknown', text: 'no usage reported' };
   if (gated.length) {
-    const until = gated.map(item => item.until).filter(validDate).sort().at(-1);
+    const until = latestTimestamp(gated.map(item => item.until))?.iso;
     const base = until ? `gated until ${formatDateTime(until)}` : 'gated';
     // A reading can be stale by date while its gate is still active; keep the
     // active gate visible with the age label.
@@ -223,13 +237,11 @@ function pillFor(group) {
 /// "observed 5m ago"; the absolute time stays in the node's title. "" (with
 /// no title) when the group holds no readings.
 function observedText(group, now) {
-  const times = group.items.map(item => item.observedAt).filter(validDate).sort();
-  if (!times.length) return group.items.length ? { text: 'observed at an unknown time', title: '' } : { text: '', title: '' };
-  const latest = times.at(-1);
-  const at = new Date(latest);
+  const latest = latestTimestamp(group.items.map(item => item.observedAt));
+  if (!latest) return group.items.length ? { text: 'observed at an unknown time', title: '' } : { text: '', title: '' };
   return {
-    text: `observed ${spanText(Math.max(0, (now - at.getTime()) / 1000))} ago`,
-    title: formatDateTime(latest),
+    text: `observed ${spanText(Math.max(0, (now - latest.at.getTime()) / 1000))} ago`,
+    title: formatDateTime(latest.iso),
   };
 }
 
@@ -239,12 +251,19 @@ function pressureModel(pressure, now) {
   const resetsAt = validDate(window?.resets_at);
   const resets = resetsAt ? relativeWhen(window.resets_at, now) : '';
   const verb = resetsAt && resetsAt.getTime() < now ? 'reset' : 'resets';
-  const basis = window
+  const staticParts = window
     ? [`${windowName(window.window || 'weekly', window.scope || '')}${window.scope ? ` · ${window.scope}` : ''}`,
-      Number.isFinite(window.used_percent) ? `${Math.round(window.used_percent)}% used` : '',
-      resets ? `${verb} ${resets}` : ''].filter(Boolean).join(' · ')
+      Number.isFinite(window.used_percent) ? `${Math.round(window.used_percent)}% used` : ''].filter(Boolean)
+    : [];
+  const basis = window
+    ? [...staticParts, resets ? `${verb} ${resets}` : ''].filter(Boolean).join(' · ')
     : 'No live weekly usage, so this reads neutral.';
-  return { value: pressureValue(pressure), basis, basisTitle: resetsAt ? formatDateTime(window.resets_at) : '' };
+  return {
+    value: pressureValue(pressure),
+    basis,
+    basisTitle: resetsAt ? formatDateTime(window.resets_at) : '',
+    memoKey: window ? `${staticParts.join(' · ')}|${window.resets_at || ''}` : 'none',
+  };
 }
 
 function rowModel(item, now) {
@@ -273,6 +292,7 @@ function groupModel(group, now) {
   const value = worst?.value ?? '-';
   return {
     key: group.provider, title: group.provider, label: `${group.provider} usage`, pill,
+    refreshMissed: group.items.some(item => item.grokRefreshMissed),
     observed: observedText(group, now), pressure, held, rows: group.items.map(item => rowModel(item, now)),
     chip: {
       name: group.provider, value, fill: worst?.fill ?? 0, severity: group.severity, stale: group.stale,
@@ -288,10 +308,32 @@ function allModel(models) {
     key: ALL_KEY, title: 'Provider usage', label: 'Provider usage, every provider',
     count: `${models.length} provider${models.length === 1 ? '' : 's'}`,
     rows: models.map(model => ({
-      name: model.title, value: model.chip.value, fill: model.chip.fill, severity: model.chip.severity,
+      refreshMissed: model.refreshMissed, name: model.title, value: model.chip.value, fill: model.chip.fill, severity: model.chip.severity,
       window: model.chip.window, flag: model.chip.flag, stale: model.chip.stale, pressure: model.chip.pressure,
     })),
   };
+}
+
+function usageSignature(models, everyone) {
+  // Exclude relative wall-clock strings ("observed Nm ago", reset countdowns,
+  // stale age labels) so unchanged polls leave chips and open dialogs alone.
+  return JSON.stringify([
+    models.map(model => ({
+      key: model.key,
+      title: model.title,
+      label: model.label,
+      refreshMissed: model.refreshMissed,
+      pillTone: model.pill.tone,
+      pillText: model.chip.stale ? model.pill.text.replace(/(?: · |^stale · )\d+[mhd] old$/, '') : model.pill.text,
+      observedAt: model.observed.title,
+      observedText: model.observed.title ? null : model.observed.text,
+      pressure: model.pressure ? { value: model.pressure.value, key: model.pressure.memoKey } : null,
+      held: model.held,
+      rows: model.rows.map(({ reset: _reset, ...rest }) => rest),
+      chip: model.chip,
+    })),
+    everyone,
+  ]);
 }
 
 // ---- Bar chips ------------------------------------------------------------
@@ -378,6 +420,13 @@ function windowRow(row) {
   ]);
 }
 
+function refreshNote(row) {
+  return row.refreshMissed ? [el('p', {
+    class: 'usage-note',
+    text: 'The last refresh returned no new reading. Check /usage in Grok on this host, then allow five minutes for Orbit to refresh.',
+  })] : [];
+}
+
 function providerRow(row) {
   return el('div', { class: `usage-row usage-row-provider ${row.severity}${row.stale ? ' stale' : ''}`, role: 'listitem' }, [
     el('div', { class: 'usage-row-head' }, [
@@ -390,6 +439,7 @@ function providerRow(row) {
       el('span', { class: 'usage-row-reset', text: row.window }),
       ...(row.pressure ? [el('span', { class: 'usage-row-gate', text: `pressure ${row.pressure}` })] : []),
     ]),
+    ...refreshNote(row),
   ]);
 }
 
@@ -422,6 +472,7 @@ function providerDialog(view) {
       el('span', { class: 'pill', 'data-tone': resourcePillTone(view.pill.tone), text: view.pill.text }),
       ...(view.observed.text ? [el('span', { class: 'usage-observed', text: view.observed.text, title: view.observed.title || null })] : []),
     ]),
+    ...refreshNote(view),
     ...(view.pressure ? [el('section', { class: 'usage-section usage-pressure' }, [
       el('div', { class: 'usage-section-head' }, [
         el('h3', { class: 'usage-section-title', text: 'Weekly pressure' }, [pressureExplainer()]),
@@ -631,7 +682,9 @@ function bindOnce() {
     }
   });
   on(document, 'keydown', event => {
-    if (event.key === 'Escape' && ui.key) closeUsage({ restoreFocus: true });
+    if (event.key !== 'Escape' || event.defaultPrevented || !ui.key) return;
+    event.preventDefault?.();
+    closeUsage({ restoreFocus: true });
   });
   on(document, 'click', event => {
     if (ui.key && !insideUsage(event.target)) closeUsage();
@@ -696,8 +749,11 @@ export function renderProviderUsage(payload, host = document.getElementById('pro
   const groups = providerGroups(described, pressures);
   const models = groups.map(group => groupModel(group, now));
   const everyone = allModel(models);
-  const signature = JSON.stringify([models, everyone]);
-  if (ui.host === host && ui.signature === signature) return;
+  const signature = usageSignature(models, everyone);
+  if (ui.host === host && ui.signature === signature) {
+    if (!ui.key) ui.views = new Map([...models, everyone].map(model => [model.key, model]));
+    return;
+  }
 
   const refocus = document.activeElement?.dataset?.usageKey;
   // Changed readings rebuild the open dialog, and with it the focused control.

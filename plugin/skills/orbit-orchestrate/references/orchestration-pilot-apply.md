@@ -100,13 +100,32 @@ Each partition in the durable apply output has one outcome:
 - `failed`: no task applied and at least one did not resolve, or the partition
   was malformed.
 
-The run succeeds when every partition is `applied` or `superseded`; any `failed`,
-`partial` or `skipped_stale` partition fails it. The durable apply output lists each
-partition's outcome, its task outcomes and the exact task IDs applied, so
-`orbit run show <run_id>` is the recovery source of truth.
+Partition labels are not the final run result. When some tasks applied and others
+remain unresolved, the final guard passes the run as held and counts it in
+`held_count`. That count is the guard's decision about the run, not a hold on any
+task: the guard itself writes no task history.
+
+The durable per-task hold is the `pilot_unresolved` entry (`task_pilot_unresolved`)
+that an apply or drain records for a task its pilot left undecided. A partition with
+no assessment because its provider or inspection crew was unavailable records no
+entry, so its unresolved tasks stay eligible for a later pilot even though the run is
+held.
+
+After targeted repair, the guard likewise passes an apply whose unresolved tasks are
+all invalid assessments, even when none applied; the history check below applies to
+them too.
+
+Other failures remain failures: for example, no applied tasks with stale unresolved
+work, a malformed apply envelope, or no unresolved tasks to justify the hold.
+
+Before deciding on recovery, read the durable outcome with `orbit run show <run_id>`:
+each partition's and task's outcome, the applied IDs, and whether the task's history
+holds a `task_pilot_unresolved` entry. An applied sibling stays applied even when its
+run is held. Retry only the tasks the run left unresolved that have no such entry; a
+task with the entry waits for the operator's edit or approval.
 
 Resuming the failed run reuses its successful prepare, pilot and apply checkpoints
-without rerunning those agents; start a fresh zero-input pilot only for tasks still
-empty after reviewing the recorded outcomes. A superseded task was not written, so a
-fresh pilot assesses it against current state if it still lacks selectors. Do not
-re-pilot the whole backlog for it.
+without rerunning those agents. Review recorded outcomes before requesting a fresh
+pilot for unresolved work. Zero-input discovery can also select eligible stale
+assessments with existing selectors; see [pilot admission](orchestration-pilot-admission.md).
+A superseded task was not written. Do not re-pilot the whole backlog for it.

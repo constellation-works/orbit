@@ -3,19 +3,21 @@
 use orbit_common::OrbitError;
 use orbit_types::task::Task;
 use orbit_types::workflow::{
-    JobRun, SOURCE_REPAIR_RETAINED_PATCH_APPLIED, SourceRepairAdmission,
-    source_repair_authorizations,
+    FailureHandoffDecision, JobRun, JobRunState, RunCompletion,
+    SOURCE_REPAIR_RETAINED_PATCH_APPLIED, SourceRepairAdmission, SourceRepairBinding,
+    TASK_PR_PIPELINE_JOB, is_claimed_run, run_completion, source_repair_authorizations,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::super::git::git_output;
-use super::super::pr_answers::read_pr_status;
-use super::adopt::{Adoption, adopt_published_branch};
+use super::adopt::{Adoption, adopt_published_branch, adopt_published_branch_with_conflict_tips};
 use super::apply::{Applied, apply, output, record};
 use super::retained_patch::{RetainedApplied, apply_retained_patch};
 use super::{Candidate, Outcome};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
+use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::pr_answers::read_pr_status;
 
 /// The admitted repair run and the retained edits its admission binds.
 struct RetainedTarget<'a> {
@@ -25,9 +27,7 @@ struct RetainedTarget<'a> {
     bound: &'a orbit_types::workflow::SourceRepairRetainedPatch,
 }
 
-pub(super) fn continue_source<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn continue_source<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     run: &JobRun,
     task: &Task,
@@ -43,10 +43,9 @@ pub(super) fn continue_source<
     if run.retry_source_run_id.as_deref() != Some(binding.source_run_id.as_str())
         || task.id != binding.task_id
         || task.job_run_id.as_deref() != Some(run.run_id.as_str())
-        || run
-            .input
-            .as_ref()
-            .is_none_or(|input| input["completion"] != "review" || input["auto_fix"] != false)
+        || run.input.as_ref().is_none_or(|input| {
+            run_completion(input) != Some(RunCompletion::Review) || input["auto_fix"] != false
+        })
         || host.local_machine_id().as_deref() != Some(binding.machine_id.as_str())
     {
         return Err(refused("run/task/scope/authority binding changed"));
@@ -59,7 +58,7 @@ pub(super) fn continue_source<
         return Err(refused("durable operator reservation missing"));
     }
     let origin = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &["config", "--get", "remote.origin.url"],
     )?;
@@ -67,7 +66,7 @@ pub(super) fn continue_source<
         return Err(refused("repository remote changed"));
     }
     let remote = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &[
             "ls-remote",
@@ -111,13 +110,15 @@ pub(super) fn continue_source<
         landing_stop: None,
         evidence_findings: None,
     };
+    let conflict_tips = authenticated_conflict_tips(host, &task.id, binding)?;
     // A refusal never falls back to a new branch/PR or a fresh implementation.
-    match adopt_published_branch(
-        &host.process_env(),
+    match adopt_published_branch_with_conflict_tips(
+        &host.run_settings().execution.delivery,
         workspace,
         &task.id,
         &candidate,
         &binding.head_sha,
+        &conflict_tips,
     )? {
         Adoption::Adopted => {}
         Adoption::Refused(reason) => return Err(refused(&reason)),
@@ -126,7 +127,7 @@ pub(super) fn continue_source<
     if admission.resident_repair_deadline().is_some() {
         repair["failed_step_id"] = json!("resident_source_repair");
     }
-    let process_env = host.process_env();
+    let process_env = host.run_settings().execution.delivery.clone();
     match apply(
         &process_env,
         &candidate,
@@ -164,11 +165,9 @@ pub(super) fn continue_source<
 /// Carry the operator-adopted final-recovery edits onto the adopted candidate
 /// and tell the implementer they are there. A conflicting candidate cannot
 /// take them: the exact bytes would land over conflict markers.
-fn apply_bound_retained_patch<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn apply_bound_retained_patch<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     target: &RetainedTarget<'_>,
     workspace: &Path,
     repair: &mut Value,
@@ -269,9 +268,7 @@ fn apply_bound_retained_patch<
 
 /// A host-authenticated completed owner candidate skips implementation after a
 /// clean apply. All later validation, review and completion gates run afresh.
-pub(super) fn continue_published_owner<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn continue_published_owner<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     run_id: &str,
     task: &Task,
@@ -295,14 +292,14 @@ pub(super) fn continue_published_owner<
         || run
             .input
             .as_ref()
-            .is_none_or(|input| input["claimed"] == true || input["task_ids"] != json!([task.id]))
+            .is_none_or(|input| is_claimed_run(input) || input["task_ids"] != json!([task.id]))
         || !matches!(task.status, orbit_types::task::TaskStatus::InProgress)
         || !matches!(run.state, orbit_types::workflow::JobRunState::Running)
     {
         return Err(refused("admitting execution binding changed"));
     }
     if git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &["config", "--get", "remote.origin.url"],
     )? != binding.remote_url
@@ -332,7 +329,7 @@ pub(super) fn continue_published_owner<
         evidence_findings: None,
     };
     let outcome = match apply(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &candidate,
         &candidate.head_sha,
         workspace,
@@ -350,7 +347,7 @@ pub(super) fn continue_published_owner<
         Applied::Refused(reason) => return Err(refused(&reason)),
     };
     match adopt_published_branch(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &task.id,
         &candidate,
@@ -407,7 +404,7 @@ pub(in crate::executor::automation::vcs) fn publication_admission<
         )
         || run.retry_source_run_id.as_deref() != Some(admission.binding.source_run_id.as_str())
         || host.local_machine_id().as_deref() != Some(admission.binding.machine_id.as_str())
-        || input["completion"] != "review"
+        || run_completion(input) != Some(RunCompletion::Review)
         || input["auto_fix"] != false
     {
         return Err(OrbitError::Execution(
@@ -521,8 +518,91 @@ pub(in crate::executor::automation::vcs) fn published_in_run<H: RunLifecycle + ?
 
 pub(in crate::executor::automation::vcs) fn exact_open_pr(
     binding: &orbit_types::workflow::SourceRepairBinding,
-    pr: &super::super::pr_answers::PullRequestStatus,
+    pr: &crate::executor::automation::vcs::pr_answers::PullRequestStatus,
     expected_head: &str,
 ) -> bool {
-    super::super::pr_answers::identity::mismatches(binding, pr, expected_head).is_empty()
+    crate::executor::automation::vcs::pr_answers::identity::mismatches(binding, pr, expected_head)
+        .is_empty()
+}
+
+/// Worktree base tips recorded by stopped `blocked_adoption_conflict` runs
+/// whose admission was already verified by `host.validate_source_repair`.
+/// Those runs renamed the published branch onto their base commit and left
+/// conflict markers uncommitted without advancing `origin`.
+fn authenticated_conflict_tips<H: RunLifecycle + HostEnvironment + ?Sized>(
+    host: &H,
+    task_id: &str,
+    binding: &SourceRepairBinding,
+) -> Result<Vec<String>, OrbitError> {
+    let mut run_ids = BTreeSet::new();
+    run_ids.insert(binding.source_run_id.clone());
+    if let Some(superseded) = &binding.superseded {
+        run_ids.insert(superseded.run_id.clone());
+    }
+    if let Ok(runs) = host.list_job_runs_for_gc() {
+        for run in runs {
+            if run.job_id == TASK_PR_PIPELINE_JOB
+                && run.state == JobRunState::Failed
+                && run
+                    .input
+                    .as_ref()
+                    .and_then(|input| input.get("task_ids"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|ids| ids.len() == 1 && ids[0].as_str() == Some(task_id))
+            {
+                run_ids.insert(run.run_id);
+            }
+        }
+    }
+    let mut tips = Vec::new();
+    for id in run_ids {
+        let Some(run) = host.get_job_run(&id)? else {
+            continue;
+        };
+        if run.state != JobRunState::Failed || run.finished_at.is_none() {
+            continue;
+        }
+        let Some(state) = host.read_run_state(&id)? else {
+            continue;
+        };
+        let Some(checkpoint) = state.failure_activity_checkpoint.as_ref() else {
+            continue;
+        };
+        let output = &checkpoint.output;
+        if checkpoint.activity_name != "pr_failure_handoff"
+            || FailureHandoffDecision::from_output(output)
+                != Some(FailureHandoffDecision::BlockedAdoptionConflict)
+            || output.get("task_id").and_then(Value::as_str) != Some(task_id)
+            || output.get("handoff_run_id").and_then(Value::as_str) != Some(id.as_str())
+            || output.get("branch").and_then(Value::as_str) != Some(binding.branch.as_str())
+            || output.get("published").and_then(Value::as_bool) != Some(false)
+        {
+            continue;
+        }
+        let Some(base_sha) = state
+            .pipeline
+            .get("worktree")
+            .and_then(|w| w.get("base_sha"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let Some(head_sha) = output.get("head_sha").and_then(Value::as_str) else {
+            continue;
+        };
+        if head_sha != base_sha {
+            continue;
+        }
+        let Some(resumed) = state.pipeline.get("resume_candidate") else {
+            continue;
+        };
+        if resumed.get("reused_branch").and_then(Value::as_str) == Some(binding.branch.as_str())
+            && resumed.get("reused_head_sha").and_then(Value::as_str)
+                == Some(binding.head_sha.as_str())
+            && !tips.iter().any(|existing| existing == head_sha)
+        {
+            tips.push(head_sha.to_string());
+        }
+    }
+    Ok(tips)
 }

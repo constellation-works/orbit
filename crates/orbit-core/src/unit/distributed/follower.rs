@@ -54,9 +54,11 @@ use std::time::Instant;
 
 use super::pull_waiting::{OwnerAnswer, PullWaiting};
 use super::{ensure_distributed_mutation_available, probe_pull_contract};
-use crate::OrbitRuntime;
+use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::PipelineInvokeResult;
-use crate::application::contracts::PULL_DRAIN_JOB;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// The drain run-input key holding the owner's validation gates as its probe
 /// reported them at submission, or `null` when an older owner reported none.
@@ -233,7 +235,7 @@ pub(crate) struct PullPassRecord<'a> {
 /// counters in the same write, with every reason an idle answer gave for
 /// a task it kept off this host.
 pub(crate) fn record_pull_pass(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     pass: PullPassRecord<'_>,
 ) -> Result<DrainAdmissionPass, OrbitError> {
@@ -339,7 +341,7 @@ pub(crate) fn record_pull_pass(
 /// is an error: the caller must not admit without the record. Retry runs
 /// are never fresh authorizations, including legacy zero-window runs
 /// whose checkpoint predates `pull_single_pass`.
-pub(crate) fn take_pull_single_pass(rt: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
+pub(crate) fn take_pull_single_pass(rt: &Stored, run_id: &str) -> Result<bool, OrbitError> {
     // Resume and replay links are immutable run metadata. Check them
     // before the state transaction so a legacy checkpoint with no marker
     // cannot be mistaken for a newly submitted zero-window drain.
@@ -375,14 +377,14 @@ pub(crate) fn take_pull_single_pass(rt: &OrbitRuntime, run_id: &str) -> Result<b
 /// Verify this replica against its owner and submit its pull drain.
 /// Windows over 24 hours are refused before contacting the owner.
 pub fn submit_workspace_pull_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request: WorkspacePullRequest<'_>,
     trigger: JobRunTrigger,
 ) -> Result<PipelineInvokeResult, OrbitError> {
     ensure_distributed_mutation_available("orbit.workflow.auto --pull")?;
     // Operator input that needs no owner is checked before the probe, so a
     // typo costs no network round trip.
-    crate::application::workflow::validate_drain_window(request.for_seconds)?;
+    crate::app::run::validate_drain_window(request.for_seconds)?;
     if request.max_active_leaf_runs == Some(0) {
         return Err(OrbitError::InvalidInput(
             "--concurrency must be at least 1".into(),
@@ -392,10 +394,10 @@ pub fn submit_workspace_pull_run(
     // run exists; canonical names are what every pass reads back.
     let allowed_crews = crate::app::run::drain_crews_runnable_here(
         rt,
-        crate::app::run::canonical_allowed_crews(rt, request.allowed_crews)?,
+        crate::app::run::canonical_allowed_crews(rt.host(), request.allowed_crews)?,
     )?;
     // A host that would refuse every leaf claims nothing: no run exists yet.
-    super::entry::preflight_git_protection(rt)?;
+    super::entry::preflight_git_protection(rt.stored())?;
     let (destination, owner_gates) = resolve_pull_destination(rt, request.selector, None)?;
     let mut input = json!({
         "for_seconds": request.for_seconds.unwrap_or(0),
@@ -409,7 +411,7 @@ pub fn submit_workspace_pull_run(
     if !allowed_crews.is_empty() {
         input[crate::runtime::engine::crew::ALLOWED_CREWS_INPUT_KEY] = json!(allowed_crews);
     }
-    let drift = gate_drift(rt, input.get(OWNER_GATES_INPUT_KEY));
+    let drift = gate_drift(rt.base(), input.get(OWNER_GATES_INPUT_KEY));
     let start_trigger = trigger.kind;
     let submitted = crate::app::run::submit_pipeline_run_with_trigger(
         rt,
@@ -420,7 +422,7 @@ pub fn submit_workspace_pull_run(
         trigger,
     )?;
     // [ORB-25965] A hand start of a pull drain lifts this replica's pause.
-    crate::app::run::record_drain_start_intent(rt, start_trigger);
+    crate::app::run::record_drain_start_intent(rt.stored(), start_trigger);
     if let Some(drift) = drift {
         tracing::warn!("pull drain {}: {drift}", submitted.run_id);
     }
@@ -430,7 +432,7 @@ pub fn submit_workspace_pull_run(
 /// Why this checkout cannot start a pull drain at all, before any owner is
 /// contacted: an owner checkout drains with plain `orbit run auto`. `None`
 /// on a replica. Surfaces that offer `--pull` show it before submission.
-pub fn pull_drain_checkout_refusal(rt: &OrbitRuntime) -> Option<OrbitError> {
+pub fn pull_drain_checkout_refusal(rt: &Base) -> Option<OrbitError> {
     (!rt.role().is_replica()).then(pull_on_owner_refusal)
 }
 
@@ -439,15 +441,15 @@ pub fn pull_drain_checkout_refusal(rt: &OrbitRuntime) -> Option<OrbitError> {
 /// drain `run_id` recorded them from the owner's probe at submission.
 /// `None` when they match, or when the drain predates the record. `orbit
 /// run auto --pull` and `orbit doctor` report it as a warning.
-pub fn pull_gate_drift(rt: &OrbitRuntime, run_id: &str) -> Result<Option<String>, OrbitError> {
+pub fn pull_gate_drift(rt: &Stored, run_id: &str) -> Result<Option<String>, OrbitError> {
     Ok(rt
         .stores()
         .jobs()
         .get_job_run(run_id)?
-        .and_then(|run| gate_drift(rt, run.input.as_ref()?.get(OWNER_GATES_INPUT_KEY))))
+        .and_then(|run| gate_drift(rt.base(), run.input.as_ref()?.get(OWNER_GATES_INPUT_KEY))))
 }
 
-fn gate_drift(rt: &OrbitRuntime, recorded: Option<&Value>) -> Option<String> {
+fn gate_drift(rt: &Base, recorded: Option<&Value>) -> Option<String> {
     const REMEDY: &str = "copy the owner's values into this replica's `.orbit/config.toml`";
     let owner = match recorded? {
         Value::Null => {
@@ -476,12 +478,13 @@ fn gate_drift(rt: &OrbitRuntime, recorded: Option<&Value>) -> Option<String> {
 /// that answer reported (`None` from an older owner). Submits nothing; the
 /// replica readiness report calls it with a deadline for its `owner-probe` row.
 pub(crate) fn resolve_pull_destination(
-    rt: &OrbitRuntime,
+    rt: &Run,
     selector: &str,
     deadline: Option<Instant>,
 ) -> Result<(PullDestination, Option<ValidationGates>), OrbitError> {
     let selector = selector.trim();
     let owner_machine = rt
+        .base()
         .role()
         .replica_owner()
         .ok_or_else(pull_on_owner_refusal)?;
@@ -498,6 +501,7 @@ pub(crate) fn resolve_pull_destination(
         )));
     }
     let logical = rt
+        .base()
         .workspace_runtime_binding()
         .map(|binding| binding.logical_workspace_id.as_str())
         .ok_or_else(|| {
@@ -510,6 +514,7 @@ pub(crate) fn resolve_pull_destination(
         )));
     }
     let execution_machine = rt
+        .stored()
         .automation_machine_identity()
         .ok_or_else(|| {
             OrbitError::InvalidInput(
@@ -527,7 +532,7 @@ pub(crate) fn resolve_pull_destination(
     let report = probe_pull_contract(
         transport.as_ref(),
         selector,
-        super::contract::local_review_before_pr(rt),
+        super::contract::local_review_before_pr(rt.base()),
         deadline,
     )
     .map_err(|error| match error {
@@ -572,7 +577,7 @@ pub(crate) fn resolve_pull_destination(
         .get("ship")
         .cloned()
         .and_then(|ship| serde_json::from_value(ship).ok())
-        && let Some(refusal) = super::contract::claimed_review_refusal(rt, &ship)
+        && let Some(refusal) = super::contract::claimed_review_refusal(rt.host(), &ship)
     {
         return Err(OrbitError::CapabilityRefused(format!(
             "this executor cannot run the owner's before-PR review: {refusal}"

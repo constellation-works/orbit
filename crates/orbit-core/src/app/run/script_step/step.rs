@@ -34,17 +34,15 @@ use orbit_types::workflow::activity_job::{
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-use super::execution::{
-    RunPlan, ScriptScratch, run_in_scratch, script_launcher_env, script_passed_env,
-};
+use super::execution::{RunPlan, ScriptScratch, run_in_scratch, script_passed_env};
 use super::input::{ScriptInputSources, admit_script_inputs};
 use super::output::keep_declared_outputs;
-use crate::OrbitRuntime;
 use crate::app::run::{ScriptScopeLauncher, script_containment_is_strict, script_scope_launcher};
+use crate::runtime::{Base, Run};
 
 /// Why `machine.worker_containment = strict` refuses a script step on macOS.
-const MACOS_STRICT_REFUSAL: &str = "machine.worker_containment is strict, and macOS gives a \
-     script step no kernel containment (no memory or task limits), so strict refuses every \
+pub(super) const MACOS_STRICT_REFUSAL: &str = "machine.worker_containment is strict, and macOS \
+     gives a script step no kernel containment (no memory or task limits), so strict refuses every \
      script step on macOS; set machine.worker_containment to warn to run it under the profile \
      alone";
 
@@ -62,8 +60,8 @@ pub struct ScriptSandboxReport {
 }
 
 pub(super) struct Refusal {
-    code: &'static str,
-    message: String,
+    pub(super) code: &'static str,
+    pub(super) message: String,
     /// Whether an operator's grant would clear this refusal, so it raises a
     /// `script_grant` decision request (a missing, expired, stale or
     /// insufficient grant; never a witness failure or a sandbox gap).
@@ -71,14 +69,14 @@ pub(super) struct Refusal {
 }
 
 /// Probe the script profile the way a step does before spawn.
-pub fn script_sandbox_report(rt: &OrbitRuntime) -> ScriptSandboxReport {
+pub fn script_sandbox_report(rt: &Base) -> ScriptSandboxReport {
     let macos = cfg!(target_os = "macos");
     ScriptSandboxReport {
         profile: orbit_exec::probe_script_sandbox(),
         gaps: macos.then_some(orbit_exec::SCRIPT_MACOS_PROFILE_GAPS),
         strict_refuses: macos
             && script_containment_is_strict(
-                rt.execution_env_policy().process_env(),
+                rt.environment().script_sandbox_environment(),
                 rt.settings().worker_containment(),
             ),
     }
@@ -101,10 +99,7 @@ fn refuse_for_grant(code: &'static str, message: impl Into<String>) -> Refusal {
 }
 
 /// Run one attempt, or refuse it before spawning anything.
-pub(crate) fn run_script_step(
-    runtime: &OrbitRuntime,
-    request: &ScriptStepRequest,
-) -> ScriptStepRun {
+pub(crate) fn run_script_step(runtime: &Run, request: &ScriptStepRequest) -> ScriptStepRun {
     let mut record = ScriptExecutionRecord {
         script: request.script.clone(),
         ..ScriptExecutionRecord::default()
@@ -134,7 +129,7 @@ pub(crate) fn run_script_step(
 /// raise that cannot be recorded (a replica checkout, a store error) leaves
 /// the refusal exactly as it was.
 fn with_grant_request(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &ScriptStepRequest,
     snapshot: &ScriptSnapshot,
     code: &'static str,
@@ -175,13 +170,13 @@ fn with_grant_request(
 }
 
 fn prepare_and_run(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &ScriptStepRequest,
     record: &mut ScriptExecutionRecord,
     loaded: &mut Option<ScriptSnapshot>,
 ) -> Result<ScriptStepRan, Refusal> {
     record.platform = Some(std::env::consts::OS.to_string());
-    let (cwd, cwd_writable) = script_cwd(runtime, request.workspace_path.as_deref())?;
+    let (cwd, cwd_writable) = script_cwd(runtime.base(), request.workspace_path.as_deref())?;
     record.cwd = Some(cwd.clone());
     record.cwd_mode = Some(
         if cwd_writable {
@@ -225,11 +220,8 @@ fn prepare_and_run(
     record.write_roots = grant.write_roots.clone();
     // Which granted names pass is known before anything can refuse for the
     // host, so every record after the grant check names them.
-    let env = runtime.execution_env_policy().process_env();
-    let parent: Vec<(String, String)> = env
-        .vars()
-        .filter_map(|(name, value)| Some((name.to_str()?.to_owned(), value.to_str()?.to_owned())))
-        .collect();
+    let env = runtime.base().environment().script_sandbox_environment();
+    let parent = runtime.base().script_grant_environment(&grant.env_pass);
     let passed = script_passed_env(&grant, &parent);
     record.env_pass = passed.names();
     record.env_pass_unset = passed.unset.clone();
@@ -241,9 +233,9 @@ fn prepare_and_run(
     // Declared inputs resolve after the grant checks, so a refusal records
     // the grant, and before the profile probe and anything created or
     // spawned, so the refusal names the input on any host.
-    let masked = script_masked_trees(runtime, &cwd);
+    let masked = script_masked_trees(runtime.base(), &cwd);
     let admitted = admit_script_inputs(
-        runtime.env(),
+        env,
         &asset.spec.files.inputs,
         &request.input,
         &ScriptInputSources {
@@ -261,7 +253,7 @@ fn prepare_and_run(
     // limits), so strict containment refuses every script step there. It is
     // a host policy, decided before the profile is probed.
     if cfg!(target_os = "macos")
-        && script_containment_is_strict(env, runtime.settings().worker_containment())
+        && script_containment_is_strict(env, runtime.base().settings().worker_containment())
     {
         return Err(refuse(
             script_refusal::SANDBOX_UNAVAILABLE,
@@ -293,12 +285,15 @@ fn prepare_and_run(
     // One environment for both the availability probe and the launch, so
     // the probe answers for the environment `systemd-run` will actually
     // get [ORB-20661].
-    let mut launcher_env = script_launcher_env(env);
+    let mut launcher_env = runtime
+        .base()
+        .environment()
+        .script_launcher_environment(true);
     let scope = script_scope_launcher(
         env,
         &request.run_id,
         &request.step_id,
-        runtime.settings().worker_containment(),
+        runtime.base().settings().worker_containment(),
         &grant.limits,
         &launcher_env,
     )
@@ -326,16 +321,15 @@ fn prepare_and_run(
             );
             // No `systemd-run` runs, so the bus locators have no consumer:
             // the wrapper keeps the plain allowlisted environment.
-            launcher_env = orbit_common::security::child_env::allowlisted_child_env(
-                runtime.execution_env_policy().process_env(),
-                &[],
-                &[],
-            );
+            launcher_env = runtime
+                .base()
+                .environment()
+                .script_launcher_environment(false);
             Vec::new()
         }
     };
 
-    let scratch = ScriptScratch::create(runtime, request)?;
+    let scratch = ScriptScratch::create(runtime.base(), &request.run_id, &request.step_id)?;
     let mut result = run_in_scratch(RunPlan {
         env,
         request,
@@ -358,7 +352,7 @@ fn prepare_and_run(
     // Keep declared outputs while `out/` still exists.
     if let Ok(ran) = result.as_mut() {
         keep_declared_outputs(
-            runtime,
+            runtime.base(),
             &asset.spec.files.outputs,
             &grant,
             request,
@@ -370,10 +364,27 @@ fn prepare_and_run(
     result
 }
 
+/// The snapshot of `script` from the workspace root, where a step of a job
+/// with no worktree, and so a `script` act, takes it. `script` must already
+/// be a name in the catalogue.
+pub(super) fn workspace_script_snapshot(
+    runtime: &Base,
+    script: &str,
+) -> Result<ScriptSnapshot, Refusal> {
+    let (cwd, _) = script_cwd(runtime, None)?;
+    let manifest_path = cwd
+        .join(".orbit")
+        .join("resources")
+        .join("scripts")
+        .join(format!("{script}.yaml"));
+    load_script_snapshot(&manifest_path, &cwd)
+        .map_err(|error| refuse(script_refusal::MANIFEST_INVALID, error.to_string()))
+}
+
 /// The cwd tree and whether it is writable: the run's own worktree, or the
 /// workspace root read-only when the job has none.
-fn script_cwd(
-    runtime: &OrbitRuntime,
+pub(super) fn script_cwd(
+    runtime: &Base,
     workspace_path: Option<&str>,
 ) -> Result<(PathBuf, bool), Refusal> {
     let Some(path) = workspace_path else {
@@ -415,7 +426,7 @@ fn script_cwd(
 
 /// The trees a script must not see: the cwd's `.orbit/`, the global root
 /// and the workspace's own `.orbit/`.
-fn script_masked_trees(runtime: &OrbitRuntime, cwd: &Path) -> Vec<PathBuf> {
+pub(super) fn script_masked_trees(runtime: &Base, cwd: &Path) -> Vec<PathBuf> {
     let mut masked = vec![cwd.join(".orbit"), runtime.global_root()];
     if let Ok(orbit_dir) = runtime.paths().orbit_dir.canonicalize() {
         masked.push(orbit_dir);
@@ -456,11 +467,12 @@ fn probe_granted_roots(
 
 /// The verified grant for `script`, admitted for this host's role.
 fn admitted_grant(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     script: &str,
     record: &mut ScriptExecutionRecord,
 ) -> Result<ScriptGrant, Refusal> {
     let grant = runtime
+        .stored()
         .verified_script_grant(script)
         .map_err(|error| {
             refuse(
@@ -508,17 +520,14 @@ fn admitted_grant(
 }
 
 /// A replica checkout, or a worker bound to a claim another machine owns.
-fn runs_as_follower(runtime: &OrbitRuntime) -> bool {
-    runtime.replica_owner_machine().is_some()
-        || runtime
-            .run()
-            .claim_owner()
-            .is_some_and(|owner| owner.is_remote())
+fn runs_as_follower(runtime: &Run) -> bool {
+    runtime.base().replica_owner_machine().is_some()
+        || runtime.claim_owner().is_some_and(|owner| owner.is_remote())
 }
 
-/// The launcher argv the grant recorded, as long as it still names the same
-/// program. The caller's `PATH` never decides what runs.
-fn admitted_interpreter(
+/// Recheck the recorded direct interpreter before use. The caller's `PATH`
+/// never decides what runs.
+pub(super) fn admitted_interpreter(
     snapshot: &ScriptSnapshot,
     grant: &ScriptGrant,
 ) -> Result<Vec<String>, Refusal> {
@@ -542,7 +551,17 @@ fn admitted_interpreter(
         return Err(changed("no longer matches the grant".to_string()));
     }
     match program.canonicalize() {
-        Ok(current) if current == *program && current.is_file() => {}
+        Ok(current) if current == *program => {
+            if grant.interpreter_paths.len() != 1
+                || !orbit_engine::activity_job::script_catalog::direct_script_interpreter(&current)
+                || !orbit_engine::activity_job::script_catalog::trusted_script_interpreter(&current)
+            {
+                return Err(changed(format!(
+                    "{} requires a single protected direct interpreter without launcher arguments",
+                    current.display()
+                )));
+            }
+        }
         Ok(current) => {
             return Err(changed(format!(
                 "{} now resolves to {}",
@@ -563,7 +582,7 @@ fn admitted_interpreter(
 
 /// A manifest request beyond the grant refuses the step before anything
 /// is spawned.
-fn check_requests_within_grant(
+pub(super) fn check_requests_within_grant(
     snapshot: &ScriptSnapshot,
     grant: &ScriptGrant,
 ) -> Result<(), Refusal> {
@@ -640,7 +659,7 @@ fn network_rank(network: ScriptNetwork) -> u8 {
 }
 
 /// The step input validated against `input_schema_json`, as stdin text.
-fn admitted_input(snapshot: &ScriptSnapshot, input: &Value) -> Result<String, Refusal> {
+pub(super) fn admitted_input(snapshot: &ScriptSnapshot, input: &Value) -> Result<String, Refusal> {
     let invalid = |detail: String| {
         refuse(
             script_refusal::INPUT_INVALID,

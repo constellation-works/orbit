@@ -8,14 +8,14 @@ use std::process::Command;
 use std::time::Duration;
 use tempfile::TempDir;
 
-use super::super::archive::write_archive;
 use crate::driver::file::task_bundle::PENDING_WRITE_FILE_NAME;
+use crate::migrate::task::archive::write_archive;
 
 thread_local! {
     static AFTER_MANIFEST: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
 }
 
-pub(in super::super) fn after_manifest() {
+pub(in crate::migrate::task) fn after_manifest() {
     let hook = AFTER_MANIFEST.with(|slot| slot.borrow_mut().take());
     if let Some(hook) = hook {
         hook();

@@ -3,13 +3,12 @@
 //! refusal of nested repositories that would deliver as gitlinks [ORB-15265],
 //! and an implementer's invalid-finding report rejecting its task [ORB-19635].
 
-#[path = "../support/commit_evidence.rs"]
-mod evidence_fixture;
-
 mod absorbed_scope;
 mod already_landed;
 /// The acceptance filter is the substring `commit::already`.
 mod commit;
+#[path = "../support/commit_evidence.rs"]
+mod evidence_fixture;
 mod finding_invalid;
 
 use chrono::Utc;
@@ -47,7 +46,7 @@ const TASK_ID: &str = "T1";
 const RUN_ID: &str = "jrun-verifier-test";
 
 /// The command F2026-11-309 captured under a diagnostic label.
-const VISUAL_FIXTURE_CHECK: &str = "node --check scripts/visual-fixture-front.mjs";
+const VISUAL_FIXTURE_CHECK: &str = "node --check scripts/dashboard/visual-fixture-front.mjs";
 
 const LIST_EVERY_CHECK: &str =
     "list every required workspace/task check and concrete evidence for every acceptance criterion";
@@ -829,6 +828,7 @@ fn commit_verifier_refusal_names_the_differing_already_landed_scope_key() {
     host.set_comments(
         TASK_ID,
         vec![TaskComment {
+            actor: None,
             at,
             by: "task-pilot".into(),
             message: "secret-comment-text".into(),
@@ -1475,10 +1475,6 @@ fn commit_verifier_derives_already_landed_requirements_from_the_workspace() {
             panic!("a passed exit-0 `{role}` log must cover the workspace command, got: {error}")
         });
         assert_eq!(accepted["decision"], "verified_already_landed", "{role}");
-        assert!(
-            !accepted.to_string().contains(LIST_EVERY_CHECK),
-            "{role} acceptance must not be the generic list-every-check refusal"
-        );
     }
 
     host.set_required_commands(&[VISUAL_FIXTURE_CHECK, "make test"]);

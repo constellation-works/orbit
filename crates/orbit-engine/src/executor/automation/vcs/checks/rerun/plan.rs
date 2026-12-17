@@ -2,19 +2,9 @@
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::{CiBaseSuspectLegacy, CiRerunRoot, PrAutoFixBaseRed};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
-use super::super::super::pr_answers::PullRequestStatus;
-use super::super::rerun_diagnostic::{self, CiRerunDiagnostic, CiRerunStage};
-use super::super::{
-    classify::{BaseComparison, LoggedJobClassification, classify_logged_job},
-    failure::CheckFailureClass,
-    jobs::{answers, commit_jobs, handoff_step_set, job_label, unsuccessful},
-    log::job_log,
-};
 use super::conclusion::try_conclusion_transient;
 use super::send::{RerunPurpose, admit_rerun, infrastructure_backoff};
 use super::step::CiRerunStep;
@@ -22,10 +12,22 @@ use super::unreadable_log::{
     UNREADABLE_LOG_RERUN_PENDING, UnreadableLogRetry, retry_unreadable_log,
     unreadable_log_rerun_pending,
 };
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+use crate::executor::automation::vcs::checks::classify::{
+    BaseComparison, LoggedJobClassification, classify_logged_job,
+};
+use crate::executor::automation::vcs::checks::failure::CheckFailureClass;
+use crate::executor::automation::vcs::checks::jobs::{
+    answers, commit_jobs, handoff_step_set, job_label, unsuccessful,
+};
+use crate::executor::automation::vcs::checks::log::job_log;
+use crate::executor::automation::vcs::checks::rerun_diagnostic::{
+    self, CiRerunDiagnostic, CiRerunStage,
+};
 use crate::executor::automation::vcs::checks::rerun_request::{
     PlanError, RerunPlanRequest, authenticated_plan,
 };
+use crate::executor::automation::vcs::pr_answers::PullRequestStatus;
 
 /// What one unchanged-head retry plan reads: the owner tasks or handoff,
 /// the pull status and its failed checks, the candidate's base, the base
@@ -47,7 +49,7 @@ pub(in crate::executor::automation::vcs) struct CiRerunPlanInputs<'a> {
 }
 
 pub(in crate::executor::automation::vcs) fn plan_ci_rerun<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     inputs: CiRerunPlanInputs<'_>,
@@ -76,9 +78,7 @@ pub(in crate::executor::automation::vcs) fn plan_ci_rerun<
     result
 }
 
-fn plan_ci_rerun_observed<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn plan_ci_rerun_observed<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     inputs: CiRerunPlanInputs<'_>,
     diagnostic: &mut CiRerunDiagnostic,
@@ -226,7 +226,7 @@ fn plan_ci_rerun_observed<
             if !unsuccessful(job) {
                 continue;
             }
-            if super::super::jobs::concluded_stopped(job).is_some() {
+            if crate::executor::automation::vcs::checks::jobs::concluded_stopped(job).is_some() {
                 // Beside a real failure, a cancelled or timed-out job is not a
                 // transient root, and a missing log must not hide that failure.
                 continue;
@@ -260,10 +260,10 @@ fn plan_ci_rerun_observed<
             };
             diagnostic.stage = CiRerunStage::Classification;
             let emitted_record =
-                super::super::super::super::ci::log_signature::classify_log_lines(&log)
+                crate::executor::automation::ci::log_signature::classify_log_lines(&log)
                     .into_iter()
                     .any(|(kind, line)| {
-                        use super::super::super::super::ci::log_signature::{
+                        use crate::executor::automation::ci::log_signature::{
                             LineKind, log_payload,
                         };
                         !matches!(
@@ -275,8 +275,8 @@ fn plan_ci_rerun_observed<
                         ) && log_payload(line).starts_with("orbit-dependency-evidence:")
                     });
             if emitted_record
-                && !super::super::suspect::cites_changed_candidate(
-                    &host.process_env(),
+                && !crate::executor::automation::vcs::checks::suspect::cites_changed_candidate(
+                    &host.run_settings().execution.delivery,
                     workspace,
                     head,
                     base,
@@ -317,7 +317,7 @@ fn plan_ci_rerun_observed<
                 return Ok(CiRerunStep::NotEligible);
             }
             if class == CheckFailureClass::Flaky
-                && super::super::suspect::has_matching_candidate_rerun(
+                && crate::executor::automation::vcs::checks::suspect::has_matching_candidate_rerun(
                     host,
                     tasks,
                     head,

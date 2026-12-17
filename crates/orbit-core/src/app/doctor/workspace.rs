@@ -4,6 +4,10 @@ use std::fs;
 use super::system::human_bytes;
 use super::*;
 use crate::app::gc;
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Store file size above which `orbit doctor` warns without store GC: 1 GiB.
 /// A host store past this with store GC disabled is worth a warning; a normal
@@ -17,9 +21,9 @@ struct StoreGcRoutine {
     name: Option<String>,
 }
 
-pub(super) fn doctor_check_worktree_reclaim(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_worktree_reclaim(runtime: &Run) -> WorkspaceDoctorResult {
     const CHECK: &str = "worktree-reclaim";
-    if !runtime.paths().repo_root.join(".git").exists() {
+    if !runtime.base().paths().repo_root.join(".git").exists() {
         return check(
             CHECK,
             WorkspaceDoctorStatus::Skipped,
@@ -42,7 +46,7 @@ pub(super) fn doctor_check_worktree_reclaim(runtime: &OrbitRuntime) -> Workspace
 /// The plugin section's source-built rows: each plugin this host built from
 /// source at install time, with its command, consent, profile and artifact
 /// digest, and any drift `orbit plugin doctor` finds in those builds.
-pub(super) fn doctor_check_plugin_builds(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_plugin_builds(runtime: &Host) -> WorkspaceDoctorResult {
     let rows = match crate::app::plugin::plugin_build_doctor(runtime) {
         Ok(rows) => rows,
         Err(error) => {
@@ -81,7 +85,7 @@ pub(super) fn doctor_check_plugin_builds(runtime: &OrbitRuntime) -> WorkspaceDoc
 /// A workspace registered for PR delivery whose Git remotes name no network
 /// host would fail every shipped task at `pr_open`; admission refuses those
 /// tasks with the same verdict this row reports.
-pub(super) fn doctor_check_forge_remote(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_forge_remote(runtime: &Base) -> WorkspaceDoctorResult {
     const CHECK: &str = "forge-remote";
     if runtime.automatic_delivery_ship_mode() != crate::ShipMode::Pr {
         return check(
@@ -110,7 +114,7 @@ pub(super) fn doctor_check_forge_remote(runtime: &OrbitRuntime) -> WorkspaceDoct
 
 /// Warn when git still tracks files under `.orbit/`. Sync rewrites the
 /// managed ignore block but never runs git; the operator untracks once.
-pub(super) fn doctor_check_tracked_orbit_files(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_tracked_orbit_files(runtime: &Base) -> WorkspaceDoctorResult {
     let repo_root = &runtime.paths().repo_root;
     if !repo_root.join(".git").exists() {
         return check(
@@ -179,7 +183,7 @@ pub(super) fn doctor_check_tracked_orbit_files(runtime: &OrbitRuntime) -> Worksp
 /// The resolved `workflow.mid_run_steering.*` settings, reported whatever
 /// their value so an operator can see whether runs record steering
 /// watermarks here.
-pub(super) fn doctor_check_mid_run_steering(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_mid_run_steering(runtime: &Host) -> WorkspaceDoctorResult {
     let steering = runtime.mid_run_steering();
     check(
         "mid-run-steering",
@@ -198,7 +202,7 @@ pub(super) fn doctor_check_mid_run_steering(runtime: &OrbitRuntime) -> Workspace
 }
 
 /// Parse + validate the effective (workspace-over-global) `config.toml`.
-pub(super) fn doctor_check_config(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
+pub(super) fn doctor_check_config(runtime: &Base) -> Vec<WorkspaceDoctorResult> {
     let path = match runtime.config_path() {
         Ok(path) => path,
         Err(error) => {
@@ -210,8 +214,8 @@ pub(super) fn doctor_check_config(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctor
         }
     };
     match orbit_config::ResolvedConfig::load(
-        &crate::composition::composition_env(),
-        &orbit_config::ConfigRoots::new(runtime.global_root(), runtime.data_root()),
+        runtime.env(),
+        &orbit_config::ConfigRoots::new(runtime.global_root(), crate::runtime::data_root(runtime)),
     ) {
         Ok(config) => {
             let ignored = config.ignored_crew_properties.iter().map(|ignored| {
@@ -256,7 +260,7 @@ pub(super) fn doctor_check_config(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctor
 /// Probes the configured database path with a fresh read-only handle, not the
 /// runtime's cached one: diagnostics must observe a missing or replaced file
 /// and must not repair or migrate it as a side effect.
-pub(super) fn doctor_check_database(runtime: &OrbitRuntime, deep: bool) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_database(runtime: &Base, deep: bool) -> WorkspaceDoctorResult {
     let store =
         match crate::composition::store_opener().open_read_only(&runtime.persistence().audit_db) {
             Ok(store) => store,
@@ -311,13 +315,13 @@ pub(super) fn doctor_check_database(runtime: &OrbitRuntime, deep: bool) -> Works
 }
 
 /// Free space on the volume holding the workspace `.orbit` directory.
-pub(super) fn doctor_check_disk_space(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_disk_space(runtime: &Base) -> WorkspaceDoctorResult {
     let root = runtime.local_root();
     disk_space_check(&root)
 }
 
 /// Compare lexical index coverage with the workspace's local search corpus.
-pub(super) fn doctor_check_search_index(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_search_index(runtime: &Stored) -> WorkspaceDoctorResult {
     match crate::app::search::search_index_coverage(runtime) {
         Err(error) => check(
             "search-index",
@@ -343,7 +347,7 @@ pub(super) fn doctor_check_search_index(runtime: &OrbitRuntime) -> WorkspaceDoct
     }
 }
 
-pub(super) fn doctor_check_stale_locks(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_stale_locks(runtime: &Base) -> WorkspaceDoctorResult {
     let lock_files = collect_lock_files(runtime.paths());
     let mut stale = Vec::new();
     for path in &lock_files {
@@ -383,7 +387,7 @@ pub(super) fn doctor_check_stale_locks(runtime: &OrbitRuntime) -> WorkspaceDocto
 /// Active task reservations are diagnosed separately from filesystem lock
 /// files. The runtime classifier deliberately ignores fresh/live/ambiguous
 /// reservations and reports only owner/task states that prove inactivity.
-pub(super) fn doctor_check_task_reservations(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_task_reservations(runtime: &Stored) -> WorkspaceDoctorResult {
     let stale = match crate::app::run::list_stale_task_reservations(runtime) {
         Ok(stale) => stale,
         Err(error) => {
@@ -432,13 +436,8 @@ pub(super) fn doctor_check_task_reservations(runtime: &OrbitRuntime) -> Workspac
     )
 }
 
-/// What store retention could reclaim now under `retention.audit_days` and
-/// `retention.runs_days`. Measured without the blob reference scan, so the
-/// blob figure is an upper bound; `orbit gc audit` reports the exact one.
-///
-/// Warns when the store file is larger than [`STORE_WARN_BYTES`] and this
-/// workspace has no enabled routine targeting `store_gc_pipeline`.
-pub(super) fn doctor_check_store_retention(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+/// Report host-wide store accounting separately from workspace retention.
+pub(super) fn doctor_check_store_retention(runtime: &Stored) -> WorkspaceDoctorResult {
     const CHECK: &str = "store-retention";
     let overview = match gc::store_retention_overview(runtime) {
         Ok(overview) => overview,
@@ -450,23 +449,7 @@ pub(super) fn doctor_check_store_retention(runtime: &OrbitRuntime) -> WorkspaceD
             );
         }
     };
-    let message = format!(
-        "reclaimable: audit {} rows ({}) older than {} days; run state of {} terminal runs \
-         ({}) older than {} days; up to {} of {} audit blobs; store file {} with {} free. \
-         Plan with `orbit gc audit` and `orbit gc runs`, apply with `--apply`",
-        overview.audit_rows,
-        human_bytes(overview.audit_bytes),
-        overview.audit_days,
-        overview.run_states,
-        human_bytes(overview.run_state_bytes),
-        overview.runs_days,
-        human_bytes(overview.blob_bytes_past_cutoff),
-        human_bytes(overview.blob_bytes),
-        human_bytes(overview.store.file_bytes),
-        human_bytes(overview.store.freelist_bytes),
-    );
-    let threshold = STORE_WARN_BYTES;
-    let routine = match store_gc_routine(runtime) {
+    let routine = match store_gc_routine(runtime.base()) {
         Ok(routine) => routine,
         Err(error) => {
             return check(
@@ -476,30 +459,79 @@ pub(super) fn doctor_check_store_retention(runtime: &OrbitRuntime) -> WorkspaceD
             );
         }
     };
-    if overview.store.file_bytes > threshold && !routine.enabled {
-        return actionable_check(
+    let holders = overview
+        .largest_objects
+        .iter()
+        .map(|(name, bytes)| format!("{name} {}", human_bytes(*bytes)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let candidate_and_free = overview
+        .host_candidate_bytes
+        .saturating_add(overview.store.freelist_bytes);
+    let characterization = if candidate_and_free > overview.store.file_bytes / 2 {
+        "candidate payload and free pages exceed half of the host store"
+    } else if overview.host_recent_payload_bytes > overview.store.file_bytes / 2 {
+        "recent retained payload exceeds half of the host store"
+    } else {
+        "neither candidate payload plus free pages nor recent payload accounts for half of the store; the reclaimable share of other pages is unknown"
+    };
+    let message = format!(
+        "host store {} ({} free); host-wide older candidate payload {}, using this workspace's windows (excludes indexes); {characterization}; largest tables/indexes: {holders}. \
+         Current workspace selected audit/run/journal payload {} (lower bound, excludes indexes and other tables); store-gc {}. \
+         Reclaimable payload: host command audit and run audit for this workspace and unregistered partitions {} rows ({}) older than {} days; terminal run state for this workspace and unregistered partitions {} runs ({}) older than {} days; journal for this workspace and unregistered partitions {} rows ({}) older than {} days. \
+         Workspace audit blobs: up to {} of {} may be reclaimable. Plan with `orbit gc audit`, `orbit gc runs`, and `orbit gc journal`.",
+        human_bytes(overview.store.file_bytes),
+        human_bytes(overview.store.freelist_bytes),
+        human_bytes(overview.host_candidate_bytes),
+        human_bytes(overview.workspace_payload_bytes),
+        if routine.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        },
+        overview.audit_rows,
+        human_bytes(overview.audit_bytes),
+        overview.audit_days,
+        overview.run_states,
+        human_bytes(overview.run_state_bytes),
+        overview.runs_days,
+        overview.journal_rows,
+        human_bytes(overview.journal_bytes),
+        overview.journal_days,
+        human_bytes(overview.blob_bytes_past_cutoff),
+        human_bytes(overview.blob_bytes),
+    );
+    if overview.store.file_bytes > STORE_WARN_BYTES {
+        if routine.enabled {
+            return actionable_check(
+                CHECK,
+                WorkspaceDoctorStatus::Warning,
+                message,
+                "Review all three GC plans before applying; VACUUM only returns free pages, \
+                 not retained data."
+                    .to_string(),
+            );
+        }
+        let (remediation, call) = store_gc_remediation(runtime.base(), routine.name.as_deref());
+        let row = actionable_check(
             CHECK,
             WorkspaceDoctorStatus::Warning,
+            message,
             format!(
-                "store file {} exceeds the {} store-size warning threshold. No store-gc routine is \
-                 enabled. {message} On a large store, set retention.runs_days to 30 to reclaim \
-                 more terminal run state than the 60-day default while preserving 30-day reliability \
-                 and forecast-accuracy evidence. Audit pruning removes older Health Events, Incidents, \
-                 Denials, orbit audit and diagnostics friction history. Run archival discards older raw \
-                 pipeline checkpoints; contention and committed-duration analytics stay. \
-                 VACUUM returns freed pages.",
-                human_bytes(overview.store.file_bytes),
-                human_bytes(threshold),
+                "{remediation} Review retention effects first; VACUUM only returns free pages, not retained data."
             ),
-            store_gc_remediation(runtime, routine.name.as_deref()),
         );
+        return match call {
+            Some(call) => row.with_call(call),
+            None => row,
+        };
     }
     check(CHECK, WorkspaceDoctorStatus::Ok, message)
 }
 
 /// An enabled routine is one whose definition says `enabled: true`. A pause
 /// is temporary and does not count as disabled.
-fn store_gc_routine(runtime: &OrbitRuntime) -> Result<StoreGcRoutine, OrbitError> {
+fn store_gc_routine(runtime: &Base) -> Result<StoreGcRoutine, OrbitError> {
     let dir = runtime.paths().orbit_dir.join("routines");
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -542,8 +574,10 @@ fn store_gc_routine(runtime: &OrbitRuntime) -> Result<StoreGcRoutine, OrbitError
     Ok(found)
 }
 
-fn store_gc_remediation(runtime: &OrbitRuntime, name: Option<&str>) -> String {
-    let name = name.unwrap_or("store-gc");
+/// The remediation for a disabled store GC routine, and its call when the
+/// routine exists: the toggle its text names, bound to the state observed.
+fn store_gc_remediation(runtime: &Base, found: Option<&str>) -> (String, Option<RemediationCall>) {
+    let name = found.unwrap_or("store-gc");
     let input = serde_json::json!({
         "workspace": runtime.paths().repo_root.display().to_string(),
         "action": "toggle",
@@ -552,9 +586,15 @@ fn store_gc_remediation(runtime: &OrbitRuntime, name: Option<&str>) -> String {
         "enabled": true,
         "target": "job:store_gc_pipeline",
     });
-    format!(
-        "Review `orbit gc audit` and `orbit gc runs`, then set `enabled: true` in \
-         `.orbit/routines/store_gc.yaml` (`{name}`), or run \
-         `orbit tool run orbit.routine.control --input '{input}'`."
-    )
+    let command = format!("orbit tool run orbit.routine.control --input '{input}'");
+    let remediation = format!(
+        "If the plans show this workspace needs regular cleanup, set `enabled: true` in \
+         `.orbit/routines/store_gc.yaml` (`{name}`), or run `{command}`."
+    );
+    let call = found.map(|_| RemediationCall {
+        command,
+        tool: "orbit.routine.control".to_string(),
+        input,
+    });
+    (remediation, call)
 }

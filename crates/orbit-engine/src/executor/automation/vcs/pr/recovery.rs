@@ -1,19 +1,26 @@
 //! Fresh required-check evidence for job-level completion recovery.
 
+use orbit_types::workflow::{MAX_DECISION_TEXT_CHARS, PrAutoFixBaseRed};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::{
-    HeadCheckEvidence, HeadCheckRead, head_check_evidence,
+    HeadCheckEvidence, HeadCheckRead, dependency_base, head_check_evidence,
 };
-use crate::executor::automation::vcs::pr_answers::answers::{CheckState, read_required_checks};
+use crate::executor::automation::vcs::pr_answers::answer::{
+    CheckState, RequiredChecks, read_pr_status, read_required_checks,
+    read_required_checks_with_base,
+};
 
 /// Whether current checks authorize a complete recovery diagnosis.
 pub(crate) enum CompletionRecoveryChecks {
     Ready(Value),
     /// Re-observe in a later run without dispatching a repair agent.
     Wait(String),
+    /// A required check failed on the pull request and on the current base tip.
+    BaseRed(String),
 }
 
 /// Observe every required failure on the current head, independently of the
@@ -21,14 +28,14 @@ pub(crate) enum CompletionRecoveryChecks {
 /// diagnosis. Completion already spent its bounded watch waiting for settlement;
 /// recovery must not start a new watch budget after that deadline.
 pub(crate) fn completion_recovery_checks<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     workspace: &Path,
     input: &Value,
     task_id: &str,
 ) -> Result<CompletionRecoveryChecks, String> {
-    let pr = super::super::super::input::input_string_field(input, "pr_number")
+    let pr = crate::executor::automation::input::input_string_field(input, "pr_number")
         .or_else(|| {
             host.get_task(task_id)
                 .ok()
@@ -36,9 +43,18 @@ pub(crate) fn completion_recovery_checks<
         })
         .ok_or("completion recovery has no pull request identity")?;
     let pr = pr.as_str();
-    let required = read_required_checks(host, workspace, pr).map_err(|e| e.to_string())?;
+    let required =
+        read_required_checks_with_base(host, workspace, pr).map_err(|e| e.to_string())?;
     if required.reported_head_sha.as_deref() != Some(required.head_sha.as_str()) {
         return Err("completion recovery required checks do not identify the current head".into());
+    }
+    let inherited = inherited_failures(host, task_id, &required);
+    if !inherited.is_empty() {
+        let names = inherited.into_iter().collect::<Vec<_>>().join(", ");
+        let reason = format!("Required checks failed on both the candidate and the base: {names}.");
+        return Ok(CompletionRecoveryChecks::BaseRed(
+            reason.chars().take(MAX_DECISION_TEXT_CHARS).collect(),
+        ));
     }
     if required
         .checks
@@ -49,12 +65,31 @@ pub(crate) fn completion_recovery_checks<
             "completion recovery required checks have not all concluded; wait for a complete failure diagnosis".into(),
         ));
     }
-    let mut failures = Vec::new();
-    for check in required
+    let failed_checks: Vec<_> = required
         .checks
         .iter()
         .filter(|check| check.state == Some(CheckState::Failed))
+        .collect();
+    let mut base_branch = input
+        .get("base_branch")
+        .or_else(|| input.get("base"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let mut head_branch = None;
+    if !failed_checks.is_empty()
+        && let Ok(status) = read_pr_status(host, workspace, pr)
+        && status.head_sha.as_deref() == Some(required.head_sha.as_str())
     {
+        head_branch = status.head_branch;
+        if base_branch.is_none() {
+            base_branch = status.base_branch;
+        }
+    }
+    let accepted_base =
+        dependency_base(host, workspace, &required.head_sha, base_branch.as_deref());
+    let dependency_context = head_branch.as_deref().zip(accepted_base.as_deref());
+    let mut failures = Vec::new();
+    for check in failed_checks {
         let name = check
             .name
             .as_deref()
@@ -67,15 +102,12 @@ pub(crate) fn completion_recovery_checks<
                 tasks: &[task_id.to_string()],
                 pr,
                 head: &required.head_sha,
-                base_branch: input
-                    .get("base_branch")
-                    .or_else(|| input.get("base"))
-                    .and_then(Value::as_str),
+                base_branch: base_branch.as_deref(),
                 failed: &[failed],
                 required: &required,
                 allow_suspect_repair: false,
                 deadline_ms: None,
-                dependency_context: None,
+                dependency_context,
             },
         ) {
             HeadCheckEvidence::Repair { evidence, .. } => evidence,
@@ -102,4 +134,59 @@ pub(crate) fn completion_recovery_checks<
     Ok(CompletionRecoveryChecks::Ready(
         json!({"head_sha":required.head_sha,"failed_checks":failures}),
     ))
+}
+
+/// Prefer the current rollup. If GitHub could not supply the base rollup,
+/// retain the auto-fix hold only when its recorded base and candidate are
+/// still current and its check is still failing on the candidate.
+fn inherited_failures<'a>(
+    host: &(impl RunLifecycle + ?Sized),
+    task_id: &str,
+    required: &'a RequiredChecks,
+) -> BTreeSet<&'a str> {
+    let failed = required
+        .checks
+        .iter()
+        .filter(|check| check.state == Some(CheckState::Failed));
+    if let Some(base_failures) = &required.base_failures {
+        return failed
+            .filter(|check| {
+                base_failures.iter().any(|base| {
+                    base.name == check.name && base.workflow_name == check.workflow_name
+                })
+            })
+            .filter_map(|check| check.name.as_deref())
+            .collect();
+    }
+    let Some(base_sha) = &required.base_sha else {
+        return BTreeSet::new();
+    };
+    let Ok(history) = host.get_task_history(task_id) else {
+        return BTreeSet::new();
+    };
+    let record = history
+        .iter()
+        .rev()
+        .filter_map(PrAutoFixBaseRed::from_entry)
+        .find(|record| {
+            record.failed_head == required.head_sha
+                && record.landed_base.as_ref() == Some(base_sha)
+                && record.path.as_deref() == Some("known_red_base")
+        });
+    let Some(record) = record else {
+        return BTreeSet::new();
+    };
+    let checks = record.failing_check_names();
+    failed
+        .filter_map(|check| check.name.as_deref())
+        .filter(|name| {
+            checks.contains(name)
+                && required
+                    .checks
+                    .iter()
+                    .filter(|check| check.name.as_deref() == Some(*name))
+                    .count()
+                    == 1
+        })
+        .collect()
 }

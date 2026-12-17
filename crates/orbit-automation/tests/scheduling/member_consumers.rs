@@ -9,10 +9,10 @@ use orbit_automation::members::{
 };
 use orbit_automation::{AutomationError, DeferredReason};
 use orbit_store::Store;
-use orbit_types::workflow::automation::{
-    AutomationDiagnostic, SourceRevision,
-    members::{MemberAttempt, StateMember, StateTrigger, StateTriggerKind},
+use orbit_types::workflow::automation::members::{
+    MemberAttempt, StateMember, StateTrigger, StateTriggerKind,
 };
+use orbit_types::workflow::automation::{AutomationDiagnostic, SourceRevision};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 

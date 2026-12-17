@@ -1,12 +1,13 @@
 //! Stable response tokens for cancellation and drain controls.
 
+use orbit_core::app::run::PullSettlementOutcome;
 use orbit_core::app::run::{
     DrainAdmissionsStopOutcome, DrainWindowExtensionOutcome, DrainWorkerLimitOutcome,
     JobRunCancelOutcome,
 };
-use orbit_core::application::contracts::PullSettlementOutcome;
 use orbit_core::unit::distributed::AdmissionReceiptLookupOutcome;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 fn check_tokens<T>(cases: &[(&str, T)])
 where

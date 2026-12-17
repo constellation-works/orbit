@@ -10,7 +10,7 @@ use orbit_types::workflow::handoff::{
     TaskHandoff,
 };
 
-use super::super::provider::handoff_tasks;
+use crate::app::automation::provider::handoff_tasks;
 
 fn handoff(
     task_id: &str,
@@ -49,6 +49,7 @@ fn handoff(
             validation: vec![],
             footprint_widening: vec![],
             owed_criteria: vec![],
+            unmet_criteria: Some(vec![]),
             regression_from: vec![],
             visual: None,
         },

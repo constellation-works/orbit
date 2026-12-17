@@ -2,7 +2,7 @@
 
 use orbit_common::security::redaction::argv_redactor;
 
-use super::super::stdout_preview::{bounded_redacted_text, stdout_text_preview};
+use crate::activity_job::cli_runner::stdout_preview::{bounded_redacted_text, stdout_text_preview};
 
 #[test]
 fn stdout_text_preview_redacts_a_secret_that_straddles_the_64kib_cut() {

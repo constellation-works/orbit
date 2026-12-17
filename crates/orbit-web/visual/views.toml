@@ -1,7 +1,7 @@
 schema_version = 1
 
 [app.dashboard]
-setup = ["scripts/visual-fixture-server.sh", "{fixture}"]
+setup = ["scripts/dashboard/visual-fixture-server.sh", "{fixture}"]
 setup_timeout_s = 180
 themes = ["dark", "light"]
 # 1000px sits between 768 and 1440 on the dashboard's own `@media (max-width: 1000px)`
@@ -21,6 +21,17 @@ fixture = "busy-workspace"
 ready = "#tasks-main"
 responsive = true
 states = ["default", "empty", "loading", "error"]
+mask = []
+
+[[view]]
+id = "attention"
+app = "dashboard"
+title = "Attention"
+route = "#attention"
+fixture = "busy-workspace"
+ready = "#attention-panel"
+responsive = true
+states = ["default"]
 mask = []
 
 [[view]]
@@ -95,8 +106,9 @@ app = "dashboard"
 title = "Analytics implementer detail"
 route = "#analytics/agents/implementers"
 fixture = "implementers-scorecard"
-ready = "#agents-detail"
-clip = "#agents-detail .agents-stats"
+activate = ".agents-ranking .agents-row-select"
+ready = ".agents-detail:visible"
+clip = ".agents-detail:visible .agents-stats"
 responsive = true
 states = ["default"]
 mask = []

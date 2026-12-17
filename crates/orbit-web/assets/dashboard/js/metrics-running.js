@@ -223,7 +223,7 @@ export function trendSource({ path, params, accepts, missingText, notYetText }) 
       (payload) => (accepts(payload)
         ? { ...payload, query: requested, trendFence: fence }
         : { query: requested, unavailable: missingText, trendFence: fence }),
-      (error) => ({ query: requested, unavailable: error.status === 404 ? notYetText : error.message, trendFence: fence }),
+      (error) => ({ query: requested, unavailable: error.routeMissing ? notYetText : error.message, trendFence: fence }),
     );
   };
   /// True only when `payload` is the newest request and its visit, window and

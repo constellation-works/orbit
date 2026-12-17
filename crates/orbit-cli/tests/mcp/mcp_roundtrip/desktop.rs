@@ -18,12 +18,28 @@ fn desktop_writes_reconcile_after_restart_and_reject_stale_or_implicit_destinati
     let replay = client.call_tool_ok("orbit_task_add", create.clone());
     assert_eq!(replay["replayed"], true);
     assert_eq!(replay["snapshot"]["task"]["id"], id);
-    let mut changed = create;
+    let mut changed = create.clone();
     changed["title"] = json!("Changed retry");
     assert_eq!(
         client.call_tool_ok("orbit_task_add", changed)["mutation_applied"],
         false
     );
+    for bad_id in ["/unsafe", &"x".repeat(129)] {
+        let mut invalid = create.clone();
+        invalid["request_id"] = json!(bad_id);
+        let refused = client.call_tool_ok("orbit_task_add", invalid);
+        assert_eq!(refused["mutation_applied"], false, "{bad_id}: {refused}");
+        assert_eq!(
+            refused["refusal"]["code"], "desktop_validation_refused",
+            "{bad_id}: {refused}"
+        );
+        assert!(
+            refused["refusal"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("request_id must contain 1 to 128")),
+            "{bad_id}: {refused}"
+        );
+    }
     let comment = json!({"workspace":selector,"model":"codex","request_id":"desktop-comment-proof","id":id,"expected_revision":replay["snapshot"]["revision"],"comment":"Recorded once"});
     let first = client.call_tool_ok("orbit_task_update", comment.clone());
     drop(client);
@@ -567,6 +583,17 @@ fn replica_routine_control_enables_only_worktree_gc_and_names_the_owner_for_the_
             "orbit_task_add",
             json!({"workspace":selector,"title":"must not fork","description":"replica","complexity":"low","model":"codex"}),
         ),
+        (
+            "orbit_task_add",
+            json!({
+                "workspace": selector,
+                "request_id": "replica-guarded-create",
+                "title": "must not fork",
+                "description": "replica",
+                "acceptance_criteria": ["Refused on replica"],
+                "model": "codex",
+            }),
+        ),
     ] {
         let refused = client.call_tool_err(tool, input);
         assert_eq!(refused["code"], "capability_refused", "{tool}: {refused}");
@@ -1029,14 +1056,14 @@ fn bounded_run_detail_reads_a_fixed_audit_budget_beyond_a_long_history() {
     const INVOCATIONS: usize = 600;
     let secret = format!("ghp_{}", "E".repeat(36));
     let workspace = McpWorkspace::init();
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )
     .expect("fixture runtime");
-    let workspace_id = runtime.workspace_id().expect("workspace identity");
+    let workspace_id = runtime.base().workspace_id().expect("workspace identity");
     let blobs = orbit_common::storage::blob_store::BlobStore::new(
-        runtime.data_root().join("state/audit/blobs"),
+        orbit_core::runtime::data_root(runtime.base()).join("state/audit/blobs"),
     );
     let long_stdout = blobs
         .write(format!("token {secret}\n{}\n", "x".repeat(8192)).as_bytes())
@@ -1258,12 +1285,12 @@ fn bounded_run_detail_reads_a_fixed_audit_budget_beyond_a_long_history() {
 fn full_run_show_signals_incomplete_progress_past_the_lifecycle_window() {
     const RUN_ID: &str = "jrun-20261011-0000-lc";
     let workspace = McpWorkspace::init();
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )
     .expect("fixture runtime");
-    let workspace_id = runtime.workspace_id().expect("workspace identity");
+    let workspace_id = runtime.base().workspace_id().expect("workspace identity");
 
     let mut rows = vec![
         json!({"event_id":"start-prepare","body_kind":"step_started","step_id":"prepare"}),

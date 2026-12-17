@@ -137,11 +137,12 @@ writes nothing.
 ## Scheduling and claims
 
 Cron routines have no machine pin: every host with a registered owner checkout
-and an enabled clock evaluates them against its own store. These two seeded
+and an enabled clock evaluates them against its own store. These three seeded
 state routines declare `trigger.state.owner_machine` and `trigger.state.branch`:
 
 - `task-pilot`
 - `resident-cycle`
+- `act-council`
 
 The pins come from the seeding host's stable machine id and the registered base
 branch, and only that machine evaluates their state triggers; copy those
@@ -173,7 +174,7 @@ selectors and reservations.
 
 Before enabling work there, check machine identity, source remote, workspace
 role/owner, tool capabilities, routine pins and the actual executable/version.
-`orbit sweep --dry-run` and `orbit doctor` give local evidence. From a client,
+`orbit clock tick --dry-run` and `orbit doctor` give local evidence. From a client,
 discover through the authoritative MCP connection and use the returned
 workspace selector, keeping federation's host qualification. See
 [remote-access-mcp.md](remote-access-mcp.md).

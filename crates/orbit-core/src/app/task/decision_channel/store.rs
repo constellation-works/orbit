@@ -1,7 +1,8 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
-    FileLockOptions, ReportScopedFileLockGuard, acquire_exclusive_file_lock_with_report_scope,
-    create_private_dir_all, open_read_only_no_follow, sync_parent_dir, write_new_private_text,
+    FileLockOptions, PrivateFilePathRefusal, ReportScopedFileLockGuard,
+    acquire_exclusive_file_lock_with_report_scope, atomic_write_private_text_no_follow,
+    create_private_dir_all, open_read_only_no_follow, private_file_path_refusal,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -9,14 +10,16 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::registration::ChannelRegistration;
-use super::token;
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::plugin::paths::decision_channel_store_dir;
 use crate::runtime::plugin::sandbox_mask::{decision_channel_store_masked, not_visible};
 
 const STORE_FILE: &str = "channels.json";
 
 const STORE_SCHEMA_VERSION: u32 = 1;
+
+#[cfg(feature = "test-support")]
+type StoreWriteHook = std::cell::RefCell<Option<Box<dyn FnOnce(&Path)>>>;
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct ChannelStoreFile {
@@ -25,7 +28,12 @@ pub(super) struct ChannelStoreFile {
     pub(super) channels: BTreeMap<String, ChannelRegistration>,
 }
 
-pub(super) fn decision_channel_store(rt: &OrbitRuntime) -> Result<ChannelStoreFile, OrbitError> {
+#[cfg(feature = "test-support")]
+thread_local! {
+    static STORE_WRITE_HOOK: StoreWriteHook = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn decision_channel_store(rt: &Base) -> Result<ChannelStoreFile, OrbitError> {
     let Some((path, body)) = read_store_file(&rt.global_root(), STORE_FILE)? else {
         return Ok(empty_store());
     };
@@ -38,7 +46,7 @@ pub(super) fn decision_channel_store(rt: &OrbitRuntime) -> Result<ChannelStoreFi
 }
 
 pub(super) fn lock_decision_channel_store(
-    rt: &OrbitRuntime,
+    rt: &Base,
 ) -> Result<ReportScopedFileLockGuard, OrbitError> {
     lock_store_file(&rt.global_root(), "channels.lock", "decision channels")
 }
@@ -46,7 +54,7 @@ pub(super) fn lock_decision_channel_store(
 /// Callers hold `lock_decision_channel_store` across their whole
 /// read-modify-write; this writer does not take it again.
 pub(super) fn write_decision_channel_store(
-    rt: &OrbitRuntime,
+    rt: &Base,
     store: &ChannelStoreFile,
 ) -> Result<(), OrbitError> {
     let body = serde_json::to_string(store)
@@ -99,8 +107,9 @@ pub(super) fn lock_store_file(
 }
 
 /// Replace one file of the private store directory atomically and durably:
-/// stage an owner-only file beside it, rename it over, then sync the
-/// directory. Callers hold the file's lock across their read-modify-write.
+/// stage an owner-only file beside it (refusing a symlinked destination leaf),
+/// rename it over, then sync the directory. Callers hold the file's lock
+/// across their read-modify-write.
 pub(super) fn write_store_file(
     global_root: &Path,
     file: &str,
@@ -110,15 +119,43 @@ pub(super) fn write_store_file(
     create_private_dir_all(&dir)
         .map_err(|error| OrbitError::Io(format!("create {}: {error}", dir.display())))?;
     let path = dir.join(file);
-    let staged = dir.join(format!(".{file}.{}.tmp", token::fresh_key_hex()?));
-    let result = write_new_private_text(&staged, body)
-        .and_then(|()| std::fs::rename(&staged, &path))
-        .and_then(|()| sync_parent_dir(&std::fs::File::open(&dir)?));
-    if let Err(error) = result {
-        let _ = std::fs::remove_file(&staged);
-        return Err(OrbitError::Io(format!("write {}: {error}", path.display())));
+    #[cfg(feature = "test-support")]
+    run_store_write_hook(&path);
+    atomic_write_private_text_no_follow(&path, body)
+        .map_err(|error| map_store_write_error(&path, error))
+}
+
+fn map_store_write_error(path: &Path, error: std::io::Error) -> OrbitError {
+    if private_file_path_refusal(&error) == Some(PrivateFilePathRefusal::Symlink) {
+        return unsafe_store(path, "is a symlink");
     }
-    Ok(())
+    OrbitError::Io(format!("write {}: {error}", path.display()))
+}
+
+#[cfg(feature = "test-support")]
+fn run_store_write_hook(path: &Path) {
+    let hook = STORE_WRITE_HOOK.with(|slot| slot.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook(path);
+    }
+}
+
+/// Run `operation` with `hook` invoked once, on this thread, immediately
+/// before staging a decision-channel store file write.
+#[cfg(feature = "test-support")]
+pub fn with_decision_channel_store_write_hook<T>(
+    hook: impl FnOnce(&Path) + 'static,
+    operation: impl FnOnce() -> T,
+) -> T {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            STORE_WRITE_HOOK.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+    STORE_WRITE_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    let _clear = Clear;
+    operation()
 }
 
 /// Inside an agent sandbox the store is masked; reading the sentinel as an

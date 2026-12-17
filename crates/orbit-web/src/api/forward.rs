@@ -21,6 +21,7 @@ use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::response::{IntoResponse, Json, Response};
 use futures_core::Stream;
 use hyper_util::rt::TokioIo;
+use orbit_common::HostRegistryCode;
 use orbit_common::governance::authorization::DASHBOARD_HOST_FORWARD;
 use orbit_registry::hosts::ResolvedHost;
 use orbit_types::task::inline_safe_artifact_media_type;
@@ -34,14 +35,14 @@ use std::time::Duration;
 use tower::ServiceExt;
 
 use super::audit::AUDIT_NEXT_BEFORE_HEADER;
-use super::host::status_for;
 use super::routines::{action_capability, authorization_denied, authorized_caller};
 #[cfg(unix)]
 use super::write_caller::FORWARDED_SESSION_HEADER;
+#[cfg(unix)]
+use crate::host_tunnels::PrivateWrite;
 use crate::host_tunnels::{ForwardError, HostTarget, Lease, RemoteIdentity};
 use crate::ssh_tunnel::TunnelOrigin;
-use crate::state::DashboardState;
-use crate::state::host_error_code;
+use crate::state::{DashboardState, HostApiErrorCode};
 
 /// Bound on one forwarded request: the response head, and for anything but
 /// an event stream, the whole body. A slow host holds only its own request.
@@ -183,6 +184,14 @@ enum Addressed {
     Remote(HostTarget),
 }
 
+enum ForwardSendError {
+    Refused {
+        code: HostApiErrorCode,
+        message: String,
+    },
+    Transport(String),
+}
+
 /// `GET|POST|PUT|PATCH|DELETE /api/on/:host/*rest`.
 pub(super) async fn forward(
     State(state): State<DashboardState>,
@@ -195,10 +204,14 @@ pub(super) async fn forward(
         return authorization_denied(denial);
     }
     if let Err(message) = validate_rest(&rest) {
-        return failure(&host, "invalid_input", message);
+        return failure(&host, HostApiErrorCode::InvalidInput, message);
     }
     let Some(raw_rest) = raw_rest(request.uri().path()) else {
-        return failure(&host, "invalid_input", "missing forwarded path".to_string());
+        return failure(
+            &host,
+            HostApiErrorCode::InvalidInput,
+            "missing forwarded path".to_string(),
+        );
     };
     let query = request
         .uri()
@@ -215,7 +228,7 @@ pub(super) async fn forward(
             return answer_locally(state, request, &name, &raw_rest, &query).await;
         }
         Ok(Addressed::Remote(target)) => target,
-        Err(error) => return failure(&host, &error.code, error.message),
+        Err(error) => return failure(&host, error.code, error.message),
     };
     // A page document is never relayed: the remote gives its parts as data
     // and this dashboard writes the document (plugin-pages design §5).
@@ -234,11 +247,11 @@ pub(super) async fn forward(
     };
     let lease = match leased {
         Ok(Ok(lease)) => lease,
-        Ok(Err(error)) => return failure(&target.name, &error.code, error.message),
+        Ok(Err(error)) => return failure(&target.name, error.code, error.message),
         Err(join) => {
             return failure(
                 &target.name,
-                "internal_error",
+                HostApiErrorCode::InternalError,
                 format!("host tunnel establish panicked: {join}"),
             );
         }
@@ -253,7 +266,7 @@ pub(super) async fn forward(
     };
     let upstream = match upstream_request(request, &raw_rest, &query, remote_port) {
         Ok(upstream) => upstream,
-        Err(message) => return failure(&target.name, "invalid_input", message),
+        Err(message) => return failure(&target.name, HostApiErrorCode::InvalidInput, message),
     };
     let started = tokio::time::Instant::now();
     let response = match tokio::time::timeout(
@@ -263,17 +276,20 @@ pub(super) async fn forward(
     .await
     {
         Ok(Ok(response)) => response,
-        Ok(Err(error)) => {
+        Ok(Err(ForwardSendError::Refused { code, message })) => {
+            return failure(&target.name, code, message);
+        }
+        Ok(Err(ForwardSendError::Transport(error))) => {
             return failure(
                 &target.name,
-                "unreachable_destination",
+                HostApiErrorCode::UnreachableDestination,
                 format!("the forward to host '{}' failed: {error}", target.name),
             );
         }
         Err(_) => {
             return failure(
                 &target.name,
-                "process_timeout",
+                HostApiErrorCode::ProcessTimeout,
                 format!(
                     "host '{}' did not answer within {}s",
                     target.name,
@@ -354,7 +370,7 @@ async fn remote_page_document(
         Err(_) => {
             return failure(
                 host,
-                "process_timeout",
+                HostApiErrorCode::ProcessTimeout,
                 format!(
                     "host '{host}' did not finish sending its page parts within {}s",
                     UPSTREAM_TIMEOUT.as_secs()
@@ -403,7 +419,7 @@ pub(super) async fn connection(
     let forward_writes = action_capability(&DASHBOARD_HOST_FORWARD, state.operator_session());
     let addressed = match resolve(&state, &host).await {
         Ok(addressed) => addressed,
-        Err(error) => return failure(&host, &error.code, error.message),
+        Err(error) => return failure(&host, error.code, error.message),
     };
     let global_root = state.global_root().to_path_buf();
     let tunnels = std::sync::Arc::clone(state.host_tunnels());
@@ -415,6 +431,8 @@ pub(super) async fn connection(
             protocol_fingerprint: local.protocol_fingerprint,
             #[cfg(unix)]
             write_socket: None,
+            #[cfg(unix)]
+            rejected_write_socket: false,
         };
         match addressed {
             Addressed::Local { name, machine_id } => ConnectionState::reached(
@@ -447,7 +465,7 @@ pub(super) async fn connection(
         }
         Err(join) => failure(
             &host,
-            "internal_error",
+            HostApiErrorCode::InternalError,
             format!("host connection report panicked: {join}"),
         ),
     }
@@ -516,7 +534,7 @@ async fn resolve_selector(
             let (code, message) = pinned.load_error.map_or_else(
                 || {
                     (
-                        "internal_error".to_string(),
+                        HostApiErrorCode::InternalError,
                         "host file not loaded".to_string(),
                     )
                 },
@@ -540,15 +558,17 @@ async fn resolve_selector(
                 })
                 .ok_or_else(|| {
                     (
-                        "unknown_host".to_string(),
+                        HostApiErrorCode::Registry(HostRegistryCode::UnknownHost),
                         format!("no host has machine_id '{host}'"),
                     )
                 })
         } else {
-            snapshot
-                .registry
-                .resolve(&host)
-                .map_err(|error| (host_error_code(&error).to_string(), error.to_string()))
+            snapshot.registry.resolve(&host).map_err(|error| {
+                (
+                    HostApiErrorCode::from_orbit_error(&error),
+                    error.to_string(),
+                )
+            })
         };
         match resolved {
             Ok(ResolvedHost::Local(identity)) => Ok(Addressed::Local {
@@ -568,7 +588,7 @@ async fn resolve_selector(
         Ok(Ok(addressed)) => Ok(addressed),
         Ok(Err((code, message))) => Err(ForwardError { code, message }),
         Err(join) => Err(ForwardError {
-            code: "internal_error".to_string(),
+            code: HostApiErrorCode::InternalError,
             message: format!("host resolution panicked: {join}"),
         }),
     }
@@ -596,7 +616,11 @@ async fn answer_locally(
     match format!("/{raw_rest}{query}").parse() {
         Ok(uri) => parts.uri = uri,
         Err(error) => {
-            return failure(host, "invalid_input", format!("invalid path: {error}"));
+            return failure(
+                host,
+                HostApiErrorCode::InvalidInput,
+                format!("invalid path: {error}"),
+            );
         }
     }
     let request = Request::from_parts(parts, body);
@@ -642,25 +666,80 @@ async fn send_forwarded(
     lease: &Lease,
     request: Request,
     unsafe_method: bool,
-) -> Result<axum::http::Response<hyper::body::Incoming>, String> {
+) -> Result<axum::http::Response<hyper::body::Incoming>, ForwardSendError> {
+    if !unsafe_method {
+        return send(lease.local_port, request)
+            .await
+            .map_err(ForwardSendError::Transport);
+    }
     #[cfg(unix)]
-    if unsafe_method
-        && let Some(caller) = state.operator_session_id()
-        && let Some((stream, tunnel)) = state.host_tunnels().private_write(target, lease).await?
     {
+        let Some(caller) = state.operator_session_id() else {
+            return Err(ForwardSendError::Refused {
+                code: HostApiErrorCode::ForwardSocketUnavailable,
+                message: format!(
+                    "refusing to forward a write to host '{}': this dashboard has no operator \
+                     session",
+                    target.name
+                ),
+            });
+        };
+        let (stream, tunnel) = match state
+            .host_tunnels()
+            .private_write(state.env(), target, lease)
+            .await
+            .map_err(ForwardSendError::Transport)?
+        {
+            PrivateWrite::Connected(stream, tunnel) => (stream, tunnel),
+            PrivateWrite::Unavailable => {
+                return Err(ForwardSendError::Refused {
+                    code: HostApiErrorCode::ForwardSocketUnavailable,
+                    message: format!(
+                        "refusing to forward a write to host '{}': its dashboard advertises no \
+                         private forward socket (start it with `orbit web serve --operator` on a \
+                         current build; if it is already running as an operator, check its logs for a \
+                         private socket path error and restart it with a shorter HOME)",
+                        target.name
+                    ),
+                });
+            }
+            PrivateWrite::LegacyOrInvalidSocket => {
+                return Err(ForwardSendError::Refused {
+                    code: HostApiErrorCode::ForwardSocketUnavailable,
+                    message: format!(
+                        "refusing to forward a write to host '{}': its dashboard advertises no \
+                         `~/.orbit/run` forward socket (upgrade Orbit on that host and restart \
+                         `orbit web serve --operator`)",
+                        target.name
+                    ),
+                });
+            }
+        };
         let mut request = request;
         request.headers_mut().insert(
             FORWARDED_SESSION_HEADER,
-            HeaderValue::from_str(caller).map_err(|error| error.to_string())?,
+            HeaderValue::from_str(caller)
+                .map_err(|error| ForwardSendError::Transport(error.to_string()))?,
         );
         request
             .headers_mut()
             .insert(header::CONNECTION, HeaderValue::from_static("close"));
-        return exchange(stream, request, tunnel).await;
+        exchange(stream, request, tunnel)
+            .await
+            .map_err(ForwardSendError::Transport)
     }
     #[cfg(not(unix))]
-    let _ = (state, target, unsafe_method);
-    send(lease.local_port, request).await
+    {
+        let _ = (state, lease, request);
+        Err(ForwardSendError::Refused {
+            code: HostApiErrorCode::ForwardSocketUnavailable,
+            message: format!(
+                "refusing to forward a write to host '{}': private forward sockets require a \
+                 Unix host",
+                target.name
+            ),
+        })
+    }
 }
 
 /// One HTTP/1.1 exchange over a fresh loopback connection to the forward.
@@ -709,7 +788,7 @@ fn forwarded_response(
         .headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.starts_with("text/event-stream"));
+        .is_some_and(is_event_stream);
     let body = ForwardedBody {
         inner: Body::new(incoming).into_data_stream(),
         deadline: (!event_stream).then(|| Box::pin(tokio::time::sleep_until(deadline))),
@@ -730,6 +809,15 @@ fn forwarded_response(
     }
     apply_local_response_policy(forwarded.headers_mut(), &parts.headers);
     forwarded
+}
+
+fn is_event_stream(value: &str) -> bool {
+    value
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .eq_ignore_ascii_case("text/event-stream")
 }
 
 /// Whether a forwarded response of this `Content-Type` may be rendered inline:
@@ -790,10 +878,10 @@ fn apply_local_response_policy(
 }
 
 /// `{error, code, host}` with the status the host registry gives `code`.
-fn failure(host: &str, code: &str, message: String) -> Response {
+fn failure(host: &str, code: HostApiErrorCode, message: String) -> Response {
     (
-        status_for(code),
-        Json(json!({ "error": message, "code": code, "host": host })),
+        code.http_status(),
+        Json(json!({ "error": message, "code": code.as_str(), "host": host })),
     )
         .into_response()
 }

@@ -1,26 +1,22 @@
 //! Task-level adapters over the existing authoritative predicates.
 
 mod held_ready;
-
 mod item;
-
+mod merge_settlement;
+mod parked_lock;
 mod provider_limit_wait;
-
 mod read;
-
 mod stalled_review;
-
 mod subject;
 
 use chrono::{DateTime, Utc};
 use orbit_common::governance::attention::filter::AttentionFilter;
-use orbit_types::{
-    task::Task,
-    tool::{AttentionDegraded, AttentionHost, AttentionItem, AttentionWorkspace},
-};
-use std::{cell::OnceCell, collections::BTreeMap};
+use orbit_types::task::Task;
+use orbit_types::tool::{AttentionDegraded, AttentionHost, AttentionItem, AttentionWorkspace};
+use std::cell::OnceCell;
+use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 pub(super) use item::{
     attention_reason, attention_task, finalize_attention_item, workspace_degraded,
@@ -39,7 +35,7 @@ pub(super) enum ProviderRead {
 
 /// Shared inputs for sources that inspect one workspace in an attention query.
 pub(super) struct AttentionSourceContext<'a> {
-    pub(super) runtime: &'a OrbitRuntime,
+    pub(super) runtime: &'a Run,
     pub(super) workspace: &'a AttentionWorkspace,
     pub(super) host: &'a AttentionHost,
     pub(super) filter: &'a AttentionFilter,

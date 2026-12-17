@@ -3,8 +3,8 @@
 use axum::extract::{Path, Query, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use orbit_core::app::run::JobRunCancelResultProfile;
 use orbit_core::app::run::{Command, admit_dashboard_replay, exec};
+use orbit_core::app::run::{JobRunCancelResultProfile, PipelineSubmissionProfile};
 use serde_json::json;
 
 use super::locate::{RunLookupFailure, requested_workspace, with_run};
@@ -150,11 +150,9 @@ pub(in crate::api) async fn replay_run_action(
     })
     .await
     {
-        Ok(Ok(result)) => Json(json!({
-            "run_id": result.run_id,
-            "state": if result.queued { "queued" } else { "submitted" },
-        }))
-        .into_response(),
+        Ok(Ok(result)) => {
+            Json(result.receipt(PipelineSubmissionProfile::Compact).fields()).into_response()
+        }
         Ok(Err(failure)) => failure.into_response(),
         Err(response) => *response,
     }

@@ -429,6 +429,8 @@ revocations and refused verifications itself. The execution-environment check re
 and mode bits, accepts a sticky directory above the checked path, and does not read ACLs. Setup
 is in the orbit-setup skill's remote-access reference.
 
+> **Removed (2026-12-09).** The execution-environment check was deleted with the uncalled standalone listener startup (ORB-29414), its last caller. Nothing runs it now.
+
 ### 7.2 The intake socket
 
 The listener user cannot open the operator's Orbit store, so it hands authenticated lease
@@ -612,6 +614,8 @@ revoked and expired tokens and missing ones are 401 `unauthorized`; a missing ve
 over the intake socket, one connection per operation; intake codes map to HTTP (`scope_refused`
 403, `lease_not_held` and `unknown_workspace` 404, `invalid_input` 400,
 `operation_failed` 500 with the detail logged, an unreachable socket 503).
+
+> **Removed (2026-12-09).** The execution-environment check named above was deleted with the uncalled standalone listener startup (ORB-29414), its last caller. Nothing runs it now.
 
 The listener now applies the complete limits slice. `orbit_auth::limiter::KeyedLimiter`
 provides bounded fixed windows, configurable IPv6 prefix keys, separate token read/write

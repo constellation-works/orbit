@@ -4,9 +4,11 @@
 
 Held work that waits for human judgment rather than a retry gets a
 **decision request** on the task: a task-history entry naming its gate
-(`block_triage`, `pilot_admission`, `proposed_approval` or `review_approval`),
+(`block_triage`, `pilot_admission`, `proposed_approval`, `review_approval` or
+`act_request`),
 the allowed answers and each one's consequence, the binding it was raised
-against, and an expiry.
+against, and an expiry. Open `act_request` items appear in `orbit attention` as
+`act_open` across every registered host, linking to `orbit decision show <id>`.
 
 Its effective state is one of:
 
@@ -41,7 +43,9 @@ Agent sessions read them through the read-only tools `orbit.decision` action
 
 The dashboard's **Why stuck** card links each blocked or held task to the run or
 finding that stopped it, with one-click requeue, settle-merged and
-pilot-admission actions; answer the request as below.
+pilot-admission actions; answer the request as below. When a blocked task's
+delivery history cannot be read, the card says its run evidence is unavailable
+and why, instead of disappearing.
 
 ### Answer requests (operator only)
 
@@ -63,9 +67,10 @@ answer one: `orbit.decision.answer` is registered inactive, so only the operator
 CLI and the dashboard answer.
 
 The one exception is a resident cycle granted `answer_triage`: it may answer a
-final-recovery triage request with its recommended answer when every answer is
-low risk and reversible and none needs a human action; its answer names the
-resident. Nor may an agent submit one: `orbit.decision.submit` is governed and
+final-recovery triage request with its recommended answer when the request and
+its recommended answer are low risk and reversible, the recommended answer
+archives, rejects or lands nothing, and none needs a human action; its answer
+names the resident. Nor may an agent submit one: `orbit.decision.submit` is governed and
 never callable from an agent session.
 
 Submissions come from a registered decision channel's plugin presenting a

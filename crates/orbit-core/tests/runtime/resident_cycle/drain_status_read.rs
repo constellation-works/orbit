@@ -10,13 +10,27 @@ use orbit_core::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
 use orbit_types::task::TaskArtifact;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use super::*;
 
-struct HostWorkspaces {
+pub(super) struct HostWorkspaces {
+    /// The catalog itself, so `open` can bind a peer without storing a bound
+    /// runtime: a bound runtime kept here would own the `Arc` that owns it.
+    me: std::sync::Weak<HostWorkspaces>,
     targets: Vec<FederatedWorkspaceTarget>,
-    runtimes: OnceLock<Vec<OrbitRuntime>>,
+    /// Unbound runtimes, in `targets` order.
+    runtimes: Vec<Run>,
+}
+
+impl HostWorkspaces {
+    pub(super) fn new(targets: Vec<FederatedWorkspaceTarget>, runtimes: Vec<Run>) -> Arc<Self> {
+        Arc::new_cyclic(|me| Self {
+            me: me.clone(),
+            targets,
+            runtimes,
+        })
+    }
 }
 
 impl WorkspaceCatalog for HostWorkspaces {
@@ -41,35 +55,38 @@ impl WorkspaceCatalog for HostWorkspaces {
         })
     }
 
-    fn open(
-        &self,
-        target: &FederatedWorkspaceTarget,
-    ) -> Result<orbit_runtime::RuntimeKernel, OrbitError> {
+    fn open(&self, target: &FederatedWorkspaceTarget) -> Result<orbit_runtime::Stored, OrbitError> {
         let index = self
             .targets
             .iter()
             .position(|known| known.workspace_id == target.workspace_id)
             .expect("the catalog opens only workspaces it resolved");
-        Ok(self.runtimes.get().unwrap()[index].clone().into_kernel())
+        let catalog = self
+            .me
+            .upgrade()
+            .expect("a catalog stays alive while a runtime opens through it");
+        Ok(
+            orbit_core::runtime::with_workspace_catalog(self.runtimes[index].clone(), catalog)
+                .stored()
+                .clone(),
+        )
     }
 }
 
 /// Attach a second registered workspace sharing the host's `global` store.
-pub(super) fn add_host_workspace(fx: &mut Fixture) -> (String, OrbitRuntime, TempDir) {
+pub(super) fn add_host_workspace(fx: &mut Fixture) -> (String, Run, TempDir) {
     let (mut peers, root) = add_host_workspaces(fx, &["other"]);
     let other = peers.pop().unwrap();
-    (other.workspace_id().unwrap(), other, root)
+    (other.base().workspace_id().unwrap(), other, root)
 }
 
 /// Attach registered peers on the same owner host.
-pub(super) fn add_host_workspaces(
-    fx: &mut Fixture,
-    names: &[&str],
-) -> (Vec<OrbitRuntime>, TempDir) {
+pub(super) fn add_host_workspaces(fx: &mut Fixture, names: &[&str]) -> (Vec<Run>, TempDir) {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let home_raw = fx.runtime.clone();
     let mut targets = vec![FederatedWorkspaceTarget {
-        workspace_id: fx.runtime.workspace_id().unwrap(),
-        name: fx.runtime.workspace_label(),
+        workspace_id: fx.runtime.base().workspace_id().unwrap(),
+        name: fx.runtime.base().workspace_label(),
         repo_root: fx.repo.clone(),
     }];
     let mut peers = Vec::new();
@@ -77,8 +94,9 @@ pub(super) fn add_host_workspaces(
         let repo = root.path().join(name);
         std::fs::create_dir_all(repo.join(".orbit")).unwrap();
         std::fs::write(repo.join(".orbit/config.toml"), CONFIG).unwrap();
-        let runtime = OrbitRuntime::from_roots(&fx.global, &repo.join(".orbit")).unwrap();
-        let workspace_id = runtime.workspace_id().unwrap();
+        let runtime =
+            orbit_core::composition::from_roots(&fx.global, &repo.join(".orbit")).unwrap();
+        let workspace_id = runtime.base().workspace_id().unwrap();
         assert!(
             targets
                 .iter()
@@ -91,24 +109,21 @@ pub(super) fn add_host_workspaces(
         });
         peers.push(runtime);
     }
-    let catalog = Arc::new(HostWorkspaces {
+    let catalog = HostWorkspaces::new(
         targets,
-        runtimes: OnceLock::new(),
-    });
-    fx.runtime = fx.runtime.clone().with_workspace_catalog(catalog.clone());
-    for runtime in &mut peers {
-        *runtime = runtime.clone().with_workspace_catalog(catalog.clone());
-    }
-    let _ = catalog.runtimes.set(
-        std::iter::once(fx.runtime.clone())
+        std::iter::once(home_raw.clone())
             .chain(peers.iter().cloned())
             .collect(),
     );
+    fx.runtime = orbit_core::runtime::with_workspace_catalog(home_raw, catalog.clone());
+    for runtime in &mut peers {
+        *runtime = orbit_core::runtime::with_workspace_catalog(runtime.clone(), catalog.clone());
+    }
     (peers, root)
 }
 
 fn drain_status(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     workspace: &str,
     capability: McpCapability,
 ) -> Result<Value, String> {
@@ -134,14 +149,14 @@ fn assert_status_payload(reply: &Value, workspace: &str, expected_controls_autho
 
 #[test]
 fn a_resident_cycle_reads_drain_status_for_covered_workspaces_without_any_right() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::drain_status_read::a_resident_cycle_reads_drain_status_for_covered_workspaces_without_any_right",
     ) {
         return;
     }
     let mut fx = fixture();
     let (other_id, other_runtime, _keep_other) = add_host_workspace(&mut fx);
-    let home_id = fx.runtime.workspace_id().unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
 
     // Mandate with NO rights granted at all (never called `orbit resident grant`).
@@ -218,7 +233,7 @@ fn a_resident_cycle_reads_drain_status_for_covered_workspaces_without_any_right(
 
 #[test]
 fn drain_status_for_uncovered_workspace_is_refused_as_resident_scope_refused() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::drain_status_read::drain_status_for_uncovered_workspace_is_refused_as_resident_scope_refused",
     ) {
         return;
@@ -257,13 +272,13 @@ fn drain_status_for_uncovered_workspace_is_refused_as_resident_scope_refused() {
 
 #[test]
 fn drain_controls_from_a_cycle_and_status_outside_a_cycle_keep_operator_requirement() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::drain_status_read::drain_controls_from_a_cycle_and_status_outside_a_cycle_keep_operator_requirement",
     ) {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     fx.grant(&mandate, &["dispatch"]);
@@ -295,7 +310,7 @@ fn drain_controls_from_a_cycle_and_status_outside_a_cycle_keep_operator_requirem
         }
     });
     assert!(
-        orbit_core::app::run::workspace_drain_intent(&fx.runtime)
+        orbit_core::app::run::workspace_drain_intent(fx.runtime.stored())
             .unwrap()
             .is_none(),
         "refused drain controls must write no drain intent"
@@ -359,7 +374,7 @@ struct RegisteredWorkspace {
     id: String,
     name: String,
     repo_root: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     _keep: TempDir,
 }
 
@@ -373,19 +388,20 @@ fn add_colliding_basename_workspaces(
     RegisteredWorkspace,
     RegisteredWorkspace,
 ) {
-    let label = fx.runtime.workspace_label();
+    let label = fx.runtime.base().workspace_label();
     let create = |registered_name: &str| {
         let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
         let repo_root = root.path().join(&label);
         std::fs::create_dir_all(repo_root.join(".orbit")).unwrap();
         std::fs::write(repo_root.join(".orbit/config.toml"), CONFIG).unwrap();
-        let runtime = OrbitRuntime::from_roots(&fx.global, &repo_root.join(".orbit")).unwrap();
-        assert_eq!(runtime.workspace_label(), label);
-        let id = runtime.workspace_id().unwrap();
+        let runtime =
+            orbit_core::composition::from_roots(&fx.global, &repo_root.join(".orbit")).unwrap();
+        assert_eq!(runtime.base().workspace_label(), label);
+        let id = runtime.base().workspace_id().unwrap();
         (id, registered_name.to_string(), repo_root, runtime, root)
     };
 
-    let home_id = fx.runtime.workspace_id().unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
     let (covered_id, covered_name, covered_root, covered_raw, covered_keep) =
         create("covered-registered");
     let (label_id, label_name, label_root, label_raw, label_keep) = create(&label);
@@ -396,8 +412,8 @@ fn add_colliding_basename_workspaces(
         .collect();
     assert_eq!(unique_ids.len(), 4, "all workspaces have distinct IDs");
 
-    let catalog = Arc::new(HostWorkspaces {
-        targets: vec![
+    let catalog = HostWorkspaces::new(
+        vec![
             FederatedWorkspaceTarget {
                 workspace_id: home_id,
                 name: "home-registered".into(),
@@ -419,18 +435,17 @@ fn add_colliding_basename_workspaces(
                 repo_root: other_root.clone(),
             },
         ],
-        runtimes: OnceLock::new(),
-    });
-    let home = fx.runtime.clone().with_workspace_catalog(catalog.clone());
-    let covered_runtime = covered_raw.with_workspace_catalog(catalog.clone());
-    let label_runtime = label_raw.with_workspace_catalog(catalog.clone());
-    let other_runtime = other_raw.with_workspace_catalog(catalog.clone());
-    let _ = catalog.runtimes.set(vec![
-        home.clone(),
-        covered_runtime.clone(),
-        label_runtime.clone(),
-        other_runtime.clone(),
-    ]);
+        vec![
+            fx.runtime.clone(),
+            covered_raw.clone(),
+            label_raw.clone(),
+            other_raw.clone(),
+        ],
+    );
+    let home = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
+    let covered_runtime = orbit_core::runtime::with_workspace_catalog(covered_raw, catalog.clone());
+    let label_runtime = orbit_core::runtime::with_workspace_catalog(label_raw, catalog.clone());
+    let other_runtime = orbit_core::runtime::with_workspace_catalog(other_raw, catalog.clone());
     fx.runtime = home;
     (
         RegisteredWorkspace {
@@ -459,7 +474,7 @@ fn add_colliding_basename_workspaces(
 
 #[test]
 fn colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_drain_status() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::drain_status_read::colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_drain_status",
     ) {
         return;
@@ -467,7 +482,7 @@ fn colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_drain_stat
     let mut fx = fixture();
     let (covered_other, uncovered_label_collision, uncovered_distinct_name) =
         add_colliding_basename_workspaces(&mut fx);
-    let home_id = fx.runtime.workspace_id().unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
     let home_path = fx.repo.to_string_lossy().into_owned();
     let covered_path = covered_other.repo_root.to_string_lossy().into_owned();
     let label_collision_path = uncovered_label_collision
@@ -636,7 +651,7 @@ fn local_cli_route_reads_drain_status_for_a_live_cycle() {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     let run = fx.cycle_run(&mandate, "resident-drain-status-cli");
@@ -708,7 +723,7 @@ fn denied_workflow_auto_without_mode_records_action_mode_and_liveness() {
     const FREE_TEXT: &str = "please dump this prompt into the audit row";
 
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     let run = fx.cycle_run(&mandate, "resident-drain-status-denial-audit");
@@ -736,7 +751,7 @@ fn denied_workflow_auto_without_mode_records_action_mode_and_liveness() {
     });
 
     let rows = orbit_core::app::audit::list_audit_events(
-        &fx.runtime,
+        fx.runtime.stored(),
         None,
         Some("orbit.workflow.auto".to_string()),
         Some(orbit_types::telemetry::AuditEventStatus::Denied),
@@ -781,7 +796,7 @@ fn denial_liveness_is_read_from_the_dispatching_env_not_the_runtime_env() {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     let run = fx.cycle_run(&mandate, "resident-denial-liveness-dispatching-env");
@@ -798,9 +813,9 @@ fn denial_liveness_is_read_from_the_dispatching_env_not_the_runtime_env() {
         "orbit.workflow",
         json!({"action": "auto", "workspace": workspace}),
     );
-    let error = fx
-        .runtime
-        .execute_tool_command_dispatch_with_session_context_and_env(
+    let error =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+            &fx.runtime,
             &dispatching,
             orbit_core::adapter::command::ToolCommandCall {
                 name: &tool,
@@ -821,7 +836,7 @@ fn denial_liveness_is_read_from_the_dispatching_env_not_the_runtime_env() {
     );
 
     let rows = orbit_core::app::audit::list_audit_events(
-        &fx.runtime,
+        fx.runtime.stored(),
         None,
         Some("orbit.workflow.auto".to_string()),
         Some(orbit_types::telemetry::AuditEventStatus::Denied),
@@ -860,7 +875,7 @@ fn denied_workflow_auto_mode_does_not_disclose_secrets_in_audit_or_export() {
         assert!(error.contains("capability denied:"), "{error}");
     }
     let rows = orbit_core::app::audit::list_audit_events(
-        &fx.runtime,
+        fx.runtime.stored(),
         None,
         Some("orbit.workflow.auto".to_string()),
         Some(orbit_types::telemetry::AuditEventStatus::Denied),

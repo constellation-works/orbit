@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 use tempfile::tempdir;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::blocked_recovery::ATTRIBUTION_SLACK_MS;
 use crate::app::task::blocked_recovery::MAX_ACTIVE_BLOCKED_RECOVERIES;
 use crate::app::task::blocked_recovery::backstop::{
@@ -35,14 +35,14 @@ use crate::app::task::{
     EpisodeDisposition, FinalRecoveryOutcome, FinalRecoveryRecord,
 };
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
-use crate::application::contracts::EngineHostPort;
 use crate::git_test_support::run as run_git;
+use crate::runtime::Run;
 
 const EDITED_PLAN: &str = "1) fix the fixture by hand 2) requeue";
 
 /// A runtime whose repository has one commit on `main` and whose
 /// `workflow.purpose_crews.final_recovery` is `pool`.
-fn recovery_runtime(pool: &str) -> (tempfile::TempDir, OrbitRuntime) {
+fn recovery_runtime(pool: &str) -> (tempfile::TempDir, Run) {
     assert_isolated_child();
     let root = tempdir().expect("create tempdir");
     let global_root = root.path().join("global");
@@ -70,7 +70,7 @@ backend = "cli"
     .expect("write crew config");
     commit_on_main(&repo_root);
     let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+        crate::composition::from_roots(&global_root, &workspace_root).expect("build test runtime");
     (root, runtime)
 }
 
@@ -94,7 +94,7 @@ fn commit_on_main(repo: &Path) {
     }
 }
 
-fn in_progress_task(runtime: &OrbitRuntime, title: &str) -> Task {
+fn in_progress_task(runtime: &Run, title: &str) -> Task {
     let task = task::add_task(
         runtime,
         TaskAddParams {
@@ -119,8 +119,8 @@ fn in_progress_task(runtime: &OrbitRuntime, title: &str) -> Task {
 
 /// Block `task` the way run finalization does: a coupled `task_pr_pipeline`
 /// run records a failing step and terminalizes as failed.
-fn block_by_failed_run(runtime: &OrbitRuntime, task: &Task) -> String {
-    let jobs = runtime.stores().jobs();
+fn block_by_failed_run(runtime: &Run, task: &Task) -> String {
+    let jobs = runtime.stored().stores().jobs();
     let run = jobs
         .insert_job_run(
             "task_pr_pipeline",
@@ -165,7 +165,7 @@ fn block_by_failed_run(runtime: &OrbitRuntime, task: &Task) -> String {
     run.run_id
 }
 
-fn block_with(runtime: &OrbitRuntime, task: &Task, update: TaskAutomationUpdate) {
+fn block_with(runtime: &Run, task: &Task, update: TaskAutomationUpdate) {
     runtime
         .engine_host()
         .apply_task_automation_update(&task.id, update)
@@ -181,8 +181,8 @@ fn claim_failed_update() -> TaskAutomationUpdate {
     }
 }
 
-fn finish_run(runtime: &OrbitRuntime, run_id: &str, state: JobRunState) {
-    let jobs = runtime.stores().jobs();
+fn finish_run(runtime: &Run, run_id: &str, state: JobRunState) {
+    let jobs = runtime.stored().stores().jobs();
     if jobs
         .get_job_run(run_id)
         .expect("read run")
@@ -204,11 +204,12 @@ fn finish_run(runtime: &OrbitRuntime, run_id: &str, state: JobRunState) {
 
 /// One tick whose submissions are recorded as queued recovery runs instead of
 /// spawning workers. Returns the submitted run inputs by run id.
-fn tick(runtime: &OrbitRuntime) -> (BlockedRecoveryTick, Vec<Value>) {
+fn tick(runtime: &Run) -> (BlockedRecoveryTick, Vec<Value>) {
     let mut inputs = Vec::new();
     let tick = run_blocked_task_recovery_tick_with(runtime, Utc::now(), &mut |input| {
         inputs.push(input.clone());
         runtime
+            .stored()
             .stores()
             .jobs()
             .insert_job_run(BLOCKED_TASK_RECOVERY_JOB, 1, Utc::now(), Some(input), None)
@@ -223,8 +224,8 @@ fn source_of(input: &Value) -> &str {
 }
 
 /// The typed final-recovery decisions recorded on the task.
-fn recovery_decisions(runtime: &OrbitRuntime, task_id: &str) -> Vec<TaskHistoryEntry> {
-    task::get_task_history(runtime, task_id)
+fn recovery_decisions(runtime: &Run, task_id: &str) -> Vec<TaskHistoryEntry> {
+    task::get_task_history(runtime.stored(), task_id)
         .expect("read history")
         .into_iter()
         .filter(|entry| matches!(entry.decision, Some(TaskDecision::FinalRecovery { .. })))
@@ -232,8 +233,8 @@ fn recovery_decisions(runtime: &OrbitRuntime, task_id: &str) -> Vec<TaskHistoryE
 }
 
 /// The human-readable comments recording those decisions.
-fn recovery_comments(runtime: &OrbitRuntime, task_id: &str) -> Vec<TaskComment> {
-    task::get_task_comments(runtime, task_id)
+fn recovery_comments(runtime: &Run, task_id: &str) -> Vec<TaskComment> {
+    task::get_task_comments(runtime.stored(), task_id)
         .expect("read comments")
         .into_iter()
         .filter(|comment| comment.message.starts_with("final_recovery run_id="))
@@ -382,6 +383,7 @@ fn activity_by_a_human_after_the_block_suppresses_recovery() {
         &automated,
         TaskAutomationUpdate {
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "claude".to_string(),
                 message: "agent note".to_string(),
@@ -401,7 +403,7 @@ fn activity_by_a_human_after_the_block_suppresses_recovery() {
     .expect("human comment after the block");
 
     let now = Utc::now();
-    let views = blocked_recovery_view(&runtime, now).expect("view");
+    let views = blocked_recovery_view(runtime.stored(), now).expect("view");
     assert_eq!(
         blocked_recovery_views(
             &runtime
@@ -452,8 +454,8 @@ fn a_human_field_edit_after_the_block_is_never_overridden() {
         return;
     }
     field_edit_after_the_block_is_never_overridden(|runtime, task| {
-        let history = task::get_task_history(runtime, &task.id).expect("history");
-        let comments = task::get_task_comments(runtime, &task.id).expect("comments");
+        let history = task::get_task_history(runtime.stored(), &task.id).expect("history");
+        let comments = task::get_task_comments(runtime.stored(), &task.id).expect("comments");
         task::update_task_as_human(
             runtime,
             &task.id,
@@ -464,7 +466,8 @@ fn a_human_field_edit_after_the_block_is_never_overridden() {
             "human:recovery-operator".to_string(),
         )
         .expect("human edits the plan");
-        let updated_history = task::get_task_history(runtime, &task.id).expect("durable history");
+        let updated_history =
+            task::get_task_history(runtime.stored(), &task.id).expect("durable history");
         assert_eq!(updated_history.len(), history.len() + 1);
         assert_eq!(&updated_history[..history.len()], history.as_slice());
         let event = updated_history.last().expect("semantic update event");
@@ -472,7 +475,7 @@ fn a_human_field_edit_after_the_block_is_never_overridden() {
         assert_eq!(event.by, "human:recovery-operator");
         assert!(event.at > history.last().expect("block history").at);
         assert_eq!(
-            task::get_task_comments(runtime, &task.id).expect("comments"),
+            task::get_task_comments(runtime.stored(), &task.id).expect("comments"),
             comments
         );
         EpisodeDisposition::HumanIntervened {
@@ -493,13 +496,17 @@ fn a_legacy_unattributed_field_edit_after_the_block_is_never_overridden() {
     }
     field_edit_after_the_block_is_never_overridden(|runtime, task| {
         assert_isolated_child();
-        let history = task::get_task_history(runtime, &task.id).expect("history");
-        let comments = task::get_task_comments(runtime, &task.id).expect("comments");
-        let artifacts = task::get_task_artifact_manifest(runtime, &task.id).expect("artifacts");
-        let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root()))
+        let history = task::get_task_history(runtime.stored(), &task.id).expect("history");
+        let comments = task::get_task_comments(runtime.stored(), &task.id).expect("comments");
+        let artifacts =
+            task::get_task_artifact_manifest(runtime.stored(), &task.id).expect("artifacts");
+        let registry = TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root()))
             .expect("isolated task registry");
         let bundle = registry
-            .canonical_task_bundle_path(&runtime.workspace_id().expect("workspace"), &task.id)
+            .canonical_task_bundle_path(
+                &runtime.base().workspace_id().expect("workspace"),
+                &task.id,
+            )
             .expect("isolated bundle");
         let envelope_path = bundle.join(TASK_ENVELOPE_FILE_NAME);
         let mut envelope: TaskEnvelopeV2 =
@@ -522,11 +529,11 @@ fn a_legacy_unattributed_field_edit_after_the_block_is_never_overridden() {
         )
         .expect("legacy timestamp write");
         assert_eq!(
-            task::get_task_history(runtime, &task.id).expect("history"),
+            task::get_task_history(runtime.stored(), &task.id).expect("history"),
             history
         );
         assert_eq!(
-            task::get_task_comments(runtime, &task.id).expect("comments"),
+            task::get_task_comments(runtime.stored(), &task.id).expect("comments"),
             comments
         );
         EpisodeDisposition::UnexplainedChange {
@@ -538,7 +545,7 @@ fn a_legacy_unattributed_field_edit_after_the_block_is_never_overridden() {
 /// Deterministically interleave a field edit on each side of dispatch and
 /// exercise both recovery steps against the changed durable task revision.
 fn field_edit_after_the_block_is_never_overridden(
-    edit_plan: impl Fn(&OrbitRuntime, &Task) -> EpisodeDisposition,
+    edit_plan: impl Fn(&Run, &Task) -> EpisodeDisposition,
 ) {
     let (_root, runtime) = recovery_runtime(r#"["implementer"]"#);
     let edited = in_progress_task(&runtime, "Operator rewrote the plan before dispatch");
@@ -546,7 +553,7 @@ fn field_edit_after_the_block_is_never_overridden(
     block_by_failed_run(&runtime, &edited);
     block_with(&runtime, &dispatched, claim_failed_update());
     let disposition = |task: &Task| {
-        blocked_recovery_view(&runtime, Utc::now())
+        blocked_recovery_view(runtime.stored(), Utc::now())
             .expect("view")
             .into_iter()
             .find(|view| view.episode.task_id == task.id)
@@ -596,7 +603,7 @@ fn field_edit_after_the_block_is_never_overridden(
         "{outcome:?}"
     );
     for task in [&edited, &dispatched] {
-        let task = task::get_task(&runtime, &task.id).expect("task");
+        let task = task::get_task(runtime.stored(), &task.id).expect("task");
         assert_eq!(task.status, TaskStatus::Blocked);
         assert_eq!(task.plan, EDITED_PLAN);
     }
@@ -673,7 +680,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
         } else {
             ExecutorSandboxKind::MacosSandboxExec
         };
-        crate::application::test_support::seed_executor(&runtime, "claude", Some(kind));
+        crate::composition::tests::fixture::seed_executor(&runtime, "claude", Some(kind));
         let sandbox = runtime
             .engine_host()
             .resolve_executor_sandbox("claude", None, Some(&prepared.checkout))
@@ -826,10 +833,12 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
     )
     .expect("apply");
     assert_eq!(outcome, FinalRecoveryOutcome::Requeued);
-    remove_recovery_checkout(&runtime, &run_id).expect("remove checkout");
+    remove_recovery_checkout(runtime.base(), &run_id).expect("remove checkout");
     assert!(!prepared.checkout.exists());
     assert_eq!(
-        task::get_task(&runtime, &requeued.id).expect("task").status,
+        task::get_task(runtime.stored(), &requeued.id)
+            .expect("task")
+            .status,
         TaskStatus::Backlog
     );
     let record = FinalRecoveryRecord::last(&recovery_decisions(&runtime, &requeued.id))
@@ -861,7 +870,9 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
         "{outcome:?}"
     );
     assert_eq!(
-        task::get_task(&runtime, &resumed.id).expect("task").status,
+        task::get_task(runtime.stored(), &resumed.id)
+            .expect("task")
+            .status,
         TaskStatus::Blocked
     );
     for (_, run_id) in &tick_result.dispatched {
@@ -908,13 +919,16 @@ fn a_recovery_run_that_ends_without_a_decision_is_escalated_once() {
     let run_id = first.dispatched[0].1.clone();
     finish_run(&runtime, &run_id, JobRunState::Failed);
     assert_eq!(
-        task::get_task(&runtime, &task.id).expect("task").status,
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
         TaskStatus::Blocked,
         "a failed recovery run does not open a new block episode"
     );
 
     // A resumed attempt of the same episode owns the decision while it runs.
     let resumed = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run(
@@ -960,7 +974,11 @@ fn requeues_share_the_final_recovery_bound_across_episodes() {
     let task = in_progress_task(&runtime, "Keeps failing");
     let mut outcomes = Vec::new();
     for _ in 0..3 {
-        if task::get_task(&runtime, &task.id).expect("task").status != TaskStatus::InProgress {
+        if task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status
+            != TaskStatus::InProgress
+        {
             task::update_task(
                 &runtime,
                 &task.id,
@@ -1023,7 +1041,7 @@ fn an_empty_crew_pool_turns_the_backstop_off() {
     .expect("tick");
     assert!(tick.skipped.is_some());
     assert!(tick.dispatched.is_empty());
-    assert!(blocked_task_recovery_disabled_reason(&runtime).is_some());
+    assert!(blocked_task_recovery_disabled_reason(runtime.base()).is_some());
 }
 
 #[test]
@@ -1035,23 +1053,24 @@ fn a_recovery_checkout_never_resolves_outside_its_directory() {
         return;
     }
     let (_root, runtime) = recovery_runtime(r#"["implementer"]"#);
-    let state_dir = runtime.paths().state_dir.clone();
+    let state_dir = runtime.base().paths().state_dir.clone();
     let outside = state_dir.join("outside");
     std::fs::create_dir_all(outside.join("keep")).expect("create outside dir");
-    let head = run_git(&runtime.paths().repo_root, &["rev-parse", "HEAD"]).expect("rev-parse");
+    let head =
+        run_git(&runtime.base().paths().repo_root, &["rev-parse", "HEAD"]).expect("rev-parse");
     let head = head.stdout.trim().to_string();
 
     for hostile in ["../outside", "..", "a/../../outside", "/tmp", ""] {
         assert!(
             matches!(
-                remove_recovery_checkout(&runtime, hostile),
+                remove_recovery_checkout(runtime.base(), hostile),
                 Err(OrbitError::InvalidInput(_))
             ),
             "removal must refuse run id {hostile:?}"
         );
         assert!(
             matches!(
-                create_recovery_checkout(&runtime, hostile, &head),
+                create_recovery_checkout(runtime.base(), hostile, &head),
                 Err(OrbitError::InvalidInput(_))
             ),
             "creation must refuse run id {hostile:?}"
@@ -1063,13 +1082,13 @@ fn a_recovery_checkout_never_resolves_outside_its_directory() {
     );
 
     let checkout =
-        create_recovery_checkout(&runtime, "jrun-legit_1", &head).expect("create checkout");
+        create_recovery_checkout(runtime.base(), "jrun-legit_1", &head).expect("create checkout");
     let checkouts = state_dir
         .join("recovery-checkouts")
         .canonicalize()
         .expect("checkouts dir");
     assert_eq!(checkout.parent(), Some(checkouts.as_path()));
-    remove_recovery_checkout(&runtime, "jrun-legit_1").expect("remove checkout");
+    remove_recovery_checkout(runtime.base(), "jrun-legit_1").expect("remove checkout");
     assert!(!checkout.exists());
 }
 
@@ -1086,8 +1105,8 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
     use orbit_types::workflow::ExecutorSandboxKind;
 
     use crate::app::task::BACKSTOP_DECISIONS;
-    use crate::application::test_support::seed_executor;
     use crate::bootstrap::init::{InitOptions, init_workspace_at_root};
+    use crate::composition::tests::fixture::seed_executor;
 
     if !enter_isolated_child(
         module_path!(),
@@ -1097,7 +1116,8 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
     }
     let (root, runtime) = recovery_runtime(r#"["implementer"]"#);
     init_workspace_at_root(
-        &runtime.global_root(),
+        &orbit_common::Env::capture(),
+        &runtime.base().global_root(),
         InitOptions {
             refresh_defaults: true,
             global_only: true,
@@ -1105,18 +1125,18 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
         },
     )
     .expect("seed the shipped recovery job and activities");
-    let runtime = OrbitRuntime::from_roots(
-        &runtime.global_root(),
-        &runtime.paths().repo_root.join(".orbit"),
+    let runtime = crate::composition::from_roots(
+        &runtime.base().global_root(),
+        &runtime.base().paths().repo_root.join(".orbit"),
     )
     .expect("reopen with the shipped catalog");
-    let repo = runtime.paths().repo_root.clone();
+    let repo = runtime.base().paths().repo_root.clone();
 
     // The failed run's worktree, where it was created, holding two
     // uncommitted files.
     let task = in_progress_task(&runtime, "Worker lost mid-implementation");
     let failed_run_id = block_by_failed_run(&runtime, &task);
-    let failed_run = crate::app::run::get_job_run_backend(&runtime, &failed_run_id)
+    let failed_run = crate::app::run::get_job_run_backend(runtime.stored(), &failed_run_id)
         .expect("read failed run")
         .expect("failed run");
     let worktree =
@@ -1154,18 +1174,20 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
         .expect("make provider executable");
     seed_executor(&runtime, "codex", Some(ExecutorSandboxKind::Off));
     let mut executor = runtime
+        .stored()
         .get_executor_def("codex")
         .expect("read executor")
         .expect("executor");
     executor.command = Some(provider.to_string_lossy().to_string());
     executor.args = Vec::new();
     runtime
+        .stored()
         .upsert_executor_def(&executor)
         .expect("point executor at the provider");
 
     let (_, inputs) = tick(&runtime);
     assert_eq!(inputs.len(), 1);
-    let job = crate::app::run::show_job_catalog_entry(&runtime, BLOCKED_TASK_RECOVERY_JOB)
+    let job = crate::app::run::show_job_catalog_entry(runtime.host(), BLOCKED_TASK_RECOVERY_JOB)
         .expect("shipped recovery job");
     let recovery = crate::app::run::run_job_v2_from_yaml(&runtime, &job.path, inputs[0].clone())
         .expect("run the recovery pipeline");
@@ -1210,7 +1232,9 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
     // retained candidate, which is left exactly as it was.
     assert_eq!(recovery.pipeline["apply"]["outcome"], "escalated");
     assert_eq!(
-        task::get_task(&runtime, &task.id).expect("task").status,
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
         TaskStatus::Blocked
     );
     let comments = recovery_comments(&runtime, &task.id);
@@ -1261,7 +1285,7 @@ fn complete_no_diff_needs_a_covering_commit_on_the_base() {
         return;
     }
     let (_root, runtime) = recovery_runtime(r#"["implementer"]"#);
-    let repo = runtime.paths().repo_root.clone();
+    let repo = runtime.base().paths().repo_root.clone();
     let unreachable = in_progress_task(&runtime, "Claims an unlanded commit");
     let covered = in_progress_task(&runtime, "Already landed");
     block_by_failed_run(&runtime, &unreachable);
@@ -1314,7 +1338,7 @@ fn complete_no_diff_needs_a_covering_commit_on_the_base() {
             })),
         )
         .expect("apply");
-        remove_recovery_checkout(&runtime, run_id).expect("remove checkout");
+        remove_recovery_checkout(runtime.base(), run_id).expect("remove checkout");
         (prepared, outcome)
     };
 
@@ -1332,7 +1356,7 @@ fn complete_no_diff_needs_a_covering_commit_on_the_base() {
         "a commit off the base never completes the task: {outcome:?}"
     );
     assert_eq!(
-        task::get_task(&runtime, &unreachable.id)
+        task::get_task(runtime.stored(), &unreachable.id)
             .expect("task")
             .status,
         TaskStatus::Blocked

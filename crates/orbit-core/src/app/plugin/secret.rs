@@ -14,7 +14,8 @@ use std::path::Path;
 
 use super::inspect::{PluginDoctorResult, PluginSummary};
 use super::lifecycle::{installed_plugin, verified_install_path};
-use crate::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::plugin::grants::verify_install_path;
 use crate::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
 
@@ -33,15 +34,15 @@ pub struct PluginSecretStatus {
 }
 
 /// The installed plugin whose `spec.secrets` decide what may be set.
-fn installed_manifest(runtime: &OrbitRuntime, name: &str) -> Result<LoadedPlugin, OrbitError> {
-    let install_path = verified_install_path(runtime, &installed_plugin(runtime, name)?)?;
+fn installed_manifest(runtime: &Stored, name: &str) -> Result<LoadedPlugin, OrbitError> {
+    let install_path = verified_install_path(runtime.base(), &installed_plugin(runtime, name)?)?;
     Ok(load_plugin_dir(&install_path)?)
 }
 
 /// Store `value` as `plugin`'s secret `name`. Only a name the installed
 /// manifest declares is accepted.
 pub fn set_plugin_secret(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     plugin: &str,
     name: &str,
     value: &PluginSecretValue,
@@ -56,14 +57,14 @@ pub fn set_plugin_secret(
     else {
         return Err(undeclared_secret(&loaded, name));
     };
-    PluginSecretStore::new(&runtime.global_root()).put(plugin, name, value)?;
+    PluginSecretStore::new(&runtime.base().global_root()).put(plugin, name, value)?;
     tracing::info!(
         target: "orbit.core.plugin",
         plugin = %plugin,
         secret = %name,
         "plugin secret set",
     );
-    let stored = PluginSecretStore::new(&runtime.global_root())
+    let stored = PluginSecretStore::new(&runtime.base().global_root())
         .list(plugin)?
         .into_iter()
         .find(|entry| entry.name == name);
@@ -99,15 +100,16 @@ fn undeclared_secret(loaded: &LoadedPlugin, name: &str) -> OrbitError {
 /// Every declared secret with its set state, then any stored secret the
 /// manifest no longer declares.
 pub fn list_plugin_secrets(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     plugin: &str,
 ) -> Result<Vec<PluginSecretStatus>, OrbitError> {
     let loaded = installed_manifest(runtime, plugin)?;
-    let mut stored: BTreeMap<String, String> = PluginSecretStore::new(&runtime.global_root())
-        .list(plugin)?
-        .into_iter()
-        .map(|entry| (entry.name, entry.updated_at))
-        .collect();
+    let mut stored: BTreeMap<String, String> =
+        PluginSecretStore::new(&runtime.base().global_root())
+            .list(plugin)?
+            .into_iter()
+            .map(|entry| (entry.name, entry.updated_at))
+            .collect();
     let mut rows: Vec<PluginSecretStatus> = loaded
         .manifest
         .spec
@@ -145,11 +147,7 @@ pub fn list_plugin_secrets(
 /// Needs no installed manifest: clearing a secret the manifest stopped
 /// declaring, or one left by a `--record-only` removal, is exactly when an
 /// operator reaches for this.
-pub fn remove_plugin_secret(
-    runtime: &OrbitRuntime,
-    plugin: &str,
-    name: &str,
-) -> Result<bool, OrbitError> {
+pub fn remove_plugin_secret(runtime: &Base, plugin: &str, name: &str) -> Result<bool, OrbitError> {
     if !is_valid_namespace(plugin) {
         return Err(OrbitError::InvalidInput(format!(
             "'{plugin}' is not a valid plugin namespace"
@@ -249,10 +247,10 @@ pub(super) fn delete_plugin_secrets(global_root: &Path, name: &str) -> Result<()
 
 /// One `doctor` row per declared secret that has no value on this host.
 pub(super) fn unset_secret_rows(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     summaries: &[PluginSummary],
 ) -> Result<Vec<PluginDoctorResult>, OrbitError> {
-    let global_root = runtime.global_root();
+    let global_root = runtime.base().global_root();
     let status: BTreeMap<&str, PluginStatus> = summaries
         .iter()
         .map(|summary| (summary.name.as_str(), summary.status))

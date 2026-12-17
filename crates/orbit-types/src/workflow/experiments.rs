@@ -49,17 +49,10 @@ pub struct ExperimentSkillBundle {
     pub digest: String,
 }
 
-/// A regular repository file, including its executable bit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExperimentSkillFile {
-    pub bytes: Vec<u8>,
-    pub executable: bool,
-}
-
 impl ExperimentSkillBundle {
     /// Maximum raw bytes in one bundle; the whole claim also has a wire cap.
     pub const MAX_BYTES: usize = 64 * 1024;
+
     /// Maximum regular files in one bundle.
     pub const MAX_FILES: usize = 256;
 
@@ -122,6 +115,14 @@ impl ExperimentSkillBundle {
         }
         Ok(())
     }
+}
+
+/// A regular repository file, including its executable bit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentSkillFile {
+    pub bytes: Vec<u8>,
+    pub executable: bool,
 }
 
 /// One role's instruction a live arm resolved at the claim base: the admitted

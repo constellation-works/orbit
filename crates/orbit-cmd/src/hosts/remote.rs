@@ -12,15 +12,24 @@ use orbit_types::workspace::Workspace;
 
 use super::probe::{self, LiveHost, error_class, error_detail};
 
-pub(super) fn remote_row(target: &HostEntry, caller_machine_id: &str, probe: bool) -> HostRow {
+pub(super) fn remote_row(
+    env: &orbit_common::Env,
+    target: &HostEntry,
+    caller_machine_id: &str,
+    probe: bool,
+) -> HostRow {
     remote_row_with_probe(target, probe, || {
-        probe::probe_ssh(&target.ssh, caller_machine_id)
+        probe::probe_ssh(env, &target.ssh, caller_machine_id)
     })
 }
 
-pub(super) fn doctor_row(target: &HostEntry, caller_machine_id: &str) -> HostRow {
+pub(super) fn doctor_row(
+    env: &orbit_common::Env,
+    target: &HostEntry,
+    caller_machine_id: &str,
+) -> HostRow {
     remote_row_with_probe(target, true, || {
-        probe::doctor_probe_ssh(&target.ssh, caller_machine_id)
+        probe::doctor_probe_ssh(env, &target.ssh, caller_machine_id)
     })
 }
 
@@ -40,6 +49,8 @@ fn remote_row_with_probe(
             row.skew_fields = skew_fields(&live.facts);
             row.skew = !row.skew_fields.is_empty();
             row.binary_version = live.facts.binary_version;
+            row.source_commit = live.facts.source_commit;
+            row.build_dirty = live.facts.build_dirty;
             row.protocol_fingerprint = live.facts.protocol_fingerprint;
             if let Some(os) = live.facts.host_os {
                 row.host_os = Some(os.as_str().to_string());

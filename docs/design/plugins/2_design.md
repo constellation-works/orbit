@@ -2,8 +2,8 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-11-28
-last_validated: 2026-11-28
+updated_date: 2026-12-12
+last_validated: 2026-12-09
 status: Accepted
 feature: plugins
 doc_role: design
@@ -304,13 +304,16 @@ operator supplies values; a value never enters argv, the environment, logs, audi
   plus any stored name the manifest no longer declares (`undeclared`); `rm <ns> <name>` deletes
   one. No `secret` verb is a callback entry point, so a plugin backend running any of them is
   refused `policy_denied` before stdin or the store is touched (§4.3).
-- **Storage.** One JSON file per plugin at `<global_root>/state/plugin-secrets/<ns>.json`, mode
-  `0600` in a `0700` directory, replaced by rename and written under a per-plugin lock file. Each
+- **Storage.** On Unix, one JSON file per plugin at
+  `<global_root>/state/plugin-secrets/<ns>.json` has mode `0600` in a `0700` directory; it is
+  replaced by rename and written under a per-plugin lock file. Each
   write stamps a fresh random `version`; the store offers a versioned get for per-call delivery
   and a compare-and-swap put (applied only against the expected version, or only when unset)
   for backend rotation. There is no OS keychain backend: one file
   format keeps the semantics identical on every host and lets compare-and-swap sit under a
-  single lock.
+  single lock. The global root must already be provisioned before a mutation; each write syncs
+  the directory chain through that root so concurrent initialization cannot leave an acknowledged
+  secret unreachable after a crash. Ancestors above the global root are not opened.
 - **Unreadable to plugins.** `state/plugin-secrets/` is on the plugin sandbox's unreadable list
   with nothing granted back, not even a plugin's own file (§4.3); the host reads a value and
   hands it over. Agent sandboxes cannot read or write it either: every sandboxed agent run
@@ -639,7 +642,7 @@ an environment token as a callback credential. `ORBIT_PLUGIN_CALLBACK` carries o
 non-secret marker: without a valid descriptor it causes refusal, including after an
 unsandboxed descendant detaches from its original process tree. It grants no authority.
 
-stdin:  `{"schema_version":1,"tool":"graph.recommend","input":{…},"context":{"workspace_root":…,"agent":…,"model":…,"config":{…},"task_id":…,"job_run_id":…,"secrets":{"<name>":{"value":…,"version":…}}}}`
+stdin:  `{"schema_version":1,"tool":"graph.recommend","input":{…},"context":{"workspace_root":…,"agent":…,"model":…,"config":{…},"task_id":…,"job_run_id":…,"binding":…,"secrets":{"<name>":{"value":…,"version":…}}}}`
 
 `context.secrets` is present only for a plugin that declares `spec.secrets` and holds the ones
 that are set (§3, "Plugin secrets").
@@ -694,6 +697,90 @@ No routine or auto-task id is sent. The run's trigger records the routine host-s
 neither the dispatcher's activity context nor the managed-run envelope carries it, so Orbit has
 no attested value to pass. A backend must not accept one from tool input instead.
 
+**Run bindings.** `context.binding` (the same key in `_meta.orbit`) is the owner-issued run
+binding of the run the call serves, or `null`. A run binding is a named set of opaque strings —
+`subject`, `role` and `mandate` — that the owner's global `config.toml` declares under
+`[run_bindings.<name>]` with a `ttl`, the one workspace it may be issued in, the one plugin
+namespace allowed to read it, and the dispatchers allowed to issue it (`operator`,
+`routine:<name>`, `job:<name>`). Orbit interprets none of the strings. Role semantics stay in the
+plugin's protected owner-side config, `[roles.<role>]` in `~/.orbit/protected/<ns>/roles.toml`. Orbit
+only digests the role definition. The binding's `revision` is `sha256:<hex>` of the canonical
+entry plus that role definition. A workspace `config.toml` cannot set `[run_bindings]`, nor
+`[plugins.<ns>.roles]` for a plugin a global binding names; both are refused at load
+([config reference](../../config/14-extensions.md#declare-run-bindings)).
+
+- **Scoped calls.** Optional `tools` narrows the existing activity policy. An empty list denies all.
+  Only the owner may serve the call. Check the run, resolved actor, expiry, revision and exact
+  operation before dispatch, including broker shortcuts. Intersect callback permissions with
+  the same list. Process one external effect per newly authorized invocation. A backend must
+  return a failed publication and obtain a new call for a retry, since a prior snapshot
+  cannot authorize another effect. Never cache results or replay a prior authorization.
+- **Role snapshot.** Read each protected file once per resolution. Issue and revalidate
+  against the SHA-256 of the selected role. Send only its compact JSON string as
+  `role_json` and its lowercase digest as `role_revision` to the intended namespace.
+  Sort keys recursively by UTF-8 bytes and retain array order. Reject datetimes and
+  non-finite numbers. Never persist the role body in the run or audit.
+  [Generic bytes](fixtures/role.json) hash to `520b0ee7767811bf81fa87cae9405d2918f1206a5a1cacf695a90817f7f7f861`.
+  [Advisory bytes](fixtures/advisory.json) hash to `ab0ef915eb8e0268fd7e69ed2a8d2de38553cc4851a481dac06b5cf479586110`.
+  Both omit a trailing newline.
+- **Issue.** Only an authorized dispatch issues a binding: the operator's own
+  `orbit run job --binding <name>`, a run the named routine fires with `binding` in its job
+  input, or a child a parent run of the named job dispatches with `binding` in its input. The
+  submission path every surface funnels through resolves it against the owner config and
+  removes the `binding` key from the input, so the stored input, a resume, a replay and a child
+  never carry it. Any other dispatch that names a binding is refused with
+  `run_binding_dispatch_unauthorized`, including MCP `orbit.pipeline.invoke`, an agent's nested
+  `orbit run job` and a foreground run. Other refusals are `run_binding_unknown`,
+  `run_binding_missing` (no role definition) and `run_binding_workspace_mismatch`.
+- **Record.** The issued binding is written beside the run, in the run's insert transaction, and
+  never updated: `id`, `revision`, `workspace`, `plugin`, `subject`, `role`, `mandate`,
+  `issued_at` and `expires_at` (`issued_at` + `ttl`). The `actor` (`crew`, `model` and
+  `provider` of the run's resolved crew) is stamped once that crew resolves, and is `null` before
+  and for a run that dispatches no agent. `orbit run show` prints it with its state, and
+  `orbit run show --json` carries it as `run.binding` with `state` set to `active`, `expired`,
+  `revision_changed`, `missing` or `run_ended`.
+- **Deliver.** A plugin call receives the record only when the call reaches Orbit with a
+  host-attested activity — a dispatcher's `plugin.tool_call` step, or a nested agent call its run
+  broker executes — and only when the plugin's namespace is the binding's. Every other plugin, an
+  interactive call, a call whose run identity came from the environment, a callback through a
+  backend's host callback session and an unbound run get `null`. Tool input, environment
+  variables and the checkout cannot supply, alter or widen it: the host discards any value on the
+  call context and reads the record by the host-attested run id.
+- **Deny without fallback.** Before each delivery the host re-reads the record and the owner
+  config. A bound run's call to the binding's plugin is refused with `run_binding_expired` after
+  `expires_at`, `run_binding_revision_changed` when the entry or its role definition changed,
+  `run_binding_missing` when either was removed or the record cannot be read, and
+  `run_binding_run_ended` after the run ended. It never proceeds as an unbound call.
+- **Pre-commit recheck.** `context.binding` (and `_meta.orbit.binding` for `mcp`) is a tool-entry
+  snapshot carrying a fresh host-minted `invocation_id`. A plugin staging an external effect may
+  re-evaluate live owner authorization immediately before commit over the existing authenticated
+  host route (`fd 4`, `PLUGIN_HOST_ROUTE_FD`), opened automatically for bound invocations with no
+  `orbit_tools` or other additional grant. The backend sends one end of a fresh `UnixStream` pair
+  via `SCM_RIGHTS` over fd 4, writes a 4-byte big-endian length-prefixed JSON frame
+  `{"schema_version":1,"tool":"orbit.run_binding.recheck","input":{"invocation_id":"<id>"}}`, and
+  reads a 4-byte big-endian length-prefixed reply frame whose `output` carries only the current
+  verdict and typed reason: `{"verdict":"allow"|"refuse","reason":"current"|"changed"|"expired"|"revoked"|"replayed"|"ended"|"unreachable"}`.
+  `orbit.run_binding.recheck` is not an agent tool and rejects any caller-supplied run, binding,
+  actor, workspace, role or operation fields. The host binds the check strictly to the original
+  invocation, actor, run, plugin, operation, workspace, binding, role and plugin manifest; consumes
+  the invocation's single-use recheck slot atomically (refusing second or prior-invocation checks
+  as `replayed`, post-call checks as `ended`, and unauthenticated/unbound routes as `revoked`);
+  and re-evaluates the original operation on its issuing owner (never a replica or worker). A
+  long-lived `mcp` session isolates bound runs by `(run_id, binding_id)` and arms its slot only
+  while `tools/call` is in flight. Any missing route, socket error, timeout, unanswered refusal or
+  malformed reply fails closed as `refuse` / `unreachable`, and only `verdict: "allow"` paired
+  with `reason: "current"` permits commit.
+- **Remaining check-to-commit race.** The pre-commit recheck narrows the window between staging
+  and commit, but does not eliminate the residual time-of-check-to-time-of-use (TOCTOU) race
+  between the owner emitting `allow` and the external target completing its commit. A binding can
+  still expire, change, be revoked, or belong to a run that ends in that interval, and the host
+  cannot participate in an external target's transaction. Backends targeting external systems that
+  need stronger commit safety must combine this recheck with target-side conditional writes,
+  compare-and-swap fences, or idempotency guards.
+
+A backend that acts for an office checks `context.binding` and treats `null` as no office. This
+standard configures no binding.
+
 An error requires non-empty string `code` and `message`. `retryable` is a boolean and defaults
 to `false` when omitted; it says whether repeating the identical call can succeed. `detail` is
 optional JSON for actionable facts. Orbit retains it only when its serialized JSON is at most
@@ -730,7 +817,7 @@ the only client; the plugin never listens on a socket.
   ```
   {"name":"recommend","arguments":{…},
    "_meta":{"orbit":{"workspace_root":…,"agent":…,"model":…,"config":{…},"task_id":…,
-                     "job_run_id":…,"tool":"graph.recommend","secrets":{…}}}}
+                     "job_run_id":…,"binding":…,"tool":"graph.recommend","secrets":{…}}}}
   ```
 
   The plugin's declared secrets ride here too, read for each call and never placed in the
@@ -774,8 +861,13 @@ allowlist or deny policy inside the audit boundary. A global call needs no works
 it carries the trusted activity policy into its execution context and records policy refusals
 in the global audit store. The backend's callback ceiling intersects its manifest permissions
 with that same allowlist and removes tools the activity denies, including wildcard matches.
+The intersection is taken per action: a manifest family that the caller, the run binding or
+the deny list admits only partly contributes just the `family:action` names admitted (a
+manifest `orbit.run` against a caller allowing only `orbit.run:show` yields
+`orbit.run:show`), and a family survives whole only when every action does. The child's
+`ORBIT_ALLOWED_TOOLS`, the minted ceiling and the `mcp` session key all read that one list.
 Every callback is decided by **recorded allowlist ∩ session ceiling**, both consulted per
-call, neither read from the child's environment:
+call and intersected per action the same way, neither read from the child's environment:
 
 - The *recorded* half (row `enabled`, grants, `permissions.orbit_tools` from the install tree)
   is re-read on every callback, so revoking a grant, disabling or narrowing the manifest stops
@@ -783,14 +875,21 @@ call, neither read from the child's environment:
 - The *session* half is fixed at mint and never rewritten, so nothing done to the row
   afterwards (re-grant, widening upgrade, a backend rewriting its tree) widens a live child.
 
-**Session record schema.** Current records use `schema_version: 5`: version 5 adds the
-application-invocation evidence (entry bindings, text digests, the predicate it was admitted
-on) and the pin slot, version 4 bound the application scope, version 3 gave records their own
-token, and the tool ceiling dates to version 2. The reader still accepts the previous schema
-4, whose invocations read with the newer fields defaulted. A record with no ceiling or a
-schema this host cannot read is refused and counted stale: `orbit plugin doctor` reports it
-and the next session mint's sweep removes it [ORB-12879]. Incomplete JSON is left alone,
-since a record is briefly empty between open and its single write.
+**Session record schema.** Current records use `schema_version: 5` and serialize the plugin's
+name, version and manifest digest; the tool ceiling fixed at mint; the record's own token,
+which names its file; the child's pid and start time (zero until bound); the sandbox workspace
+root and whether the child ran unconfined; and, when known, the spawning caller's workspace id,
+writer label and decision-apply provenance, which are provenance only. The ceiling dates to
+version 2 and the token to version 3. The reader accepts schemas 5 and 4, the numbers of the
+retired application-consent records: a member of that era the current record does not declare
+(an application invocation or pin) is ignored and grants nothing, so such a record authorizes
+exactly its ceiling. A record with no ceiling or a schema this host cannot read is refused and
+counted stale: `orbit plugin doctor` reports it and the next session mint's sweep removes it
+[ORB-12879]. Incomplete JSON is left alone, since a record is briefly empty between open and
+its single write. A record may take at most 8 KiB: mint and every in-place rewrite measure it
+with the widest possible pid and start time and refuse one that could outgrow the bound once
+bound, before it is published, and both the descriptor and the ancestry readers refuse a
+longer record.
 
 **Every other CLI command is refused.** The CLI resolves the callback session once, before it
 pins a generation or opens a runtime. A recognized plugin child may run only `orbit tool run
@@ -847,13 +946,16 @@ open. `ORBIT_PLUGIN_CALLBACK_FD` selects the descriptor number, defaulting to 3.
 
 **Host-routed callbacks.** `orbit.decision.digest` and `orbit.decision.submit` read core's
 decision-channel store, which no plugin child can read (§4.3). When a session's ceiling admits
-either, the host also hands the backend one end of a datagram socket pair on fd 4 and keeps a
-server on the other for the session's life. A nested `orbit` that holds a valid fd-3 credential
-and finds that socket passes one of those two calls back over it instead of running it, and
-the host answers it for the session it minted: same dispatch, ceiling, governed row and audit
-row as any identified callback, with only the spawning caller's workspace and worker
-invocation carried over. The host refuses any other tool on the route before dispatch, so the
-socket grants nothing the descriptor does not already authorize.
+either — or when the call carries a host-attested run binding needing a pre-commit recheck — the
+host hands the backend one end of a datagram socket pair on fd 4 and keeps a server on the other
+for the session's life. A nested `orbit` that holds a valid fd-3 credential and finds that socket
+passes decision callbacks back over it instead of running them, and the host answers them for the
+session it minted: same dispatch, ceiling, governed row and audit row as any identified callback,
+with only the spawning caller's workspace and worker invocation carried over. Decision callbacks
+are still gated on the session's `effective_tools` ceiling before dispatch, so opening fd 4 for a
+bound plugin's `orbit.run_binding.recheck` never admits decision callbacks or grants `orbit_tools`.
+The host refuses any other tool on the route before dispatch, so the socket grants nothing the
+session did not already authorize.
 
 The retired environment token and process ancestry never authorize a callback. A caller
 presenting only the old token, or matching a live backend session without a valid descriptor,
@@ -911,8 +1013,10 @@ the consenting operator's `PATH`:
   path is no longer granted gets no link and adds
   nothing to the child's `PATH`. Absolute declared entries run as written and get no link.
 - A recorded path is granted only while it still names that executable: it exists, is an
-  executable regular file, is still its own canonical path (a link retargeted after consent
-  stops matching), and lies outside the unreadable trees below. A path for a name the manifest
+  executable regular file, is still its own canonical path (a recorded target replaced by a
+  link stops matching), and lies outside the unreadable trees below. Retargeting the `PATH`
+  alias that resolved to it is different: a pinned grant keeps running the recorded file, and
+  only operator-approved follow consent (below) carries a grant to the alias's new target. A path for a name the manifest
   no longer declares grants nothing.
 - A changed resolution is a re-consent event: re-running `orbit plugin enable <ns>` records the
   new path and warns with the old and new one. Enable warns when a program cannot resolve or when a
@@ -1038,8 +1142,13 @@ can probe the denied `state/plugins/` parent on macOS.
 - A granted root outside those prefixes is never created, even with consent; it must already
   exist or the call is refused with a diagnostic telling the operator to create it
   (`the_host_materializes_its_own_write_roots_and_never_a_manifest_path_outside_them`).
-- Named write *files* are never created (they belong to SQLite and the generation protocol);
-  an absent file yields no grant. The spawning host has already opened the store.
+- Named write *files* are never created by the materializer (they belong to SQLite and the
+  generation protocol); an absent file yields no grant. While the host is still unconfined, it
+  pins `orbit.db` and `semantic.db` for the child's life: that open creates missing WAL and
+  shared-memory sidecars, and the session holds the connection so last-close cleanup cannot
+  replace the inodes the rule binds. Store connections set `PRAGMA temp_store=MEMORY`, so a
+  statement journal or temporary table does not need a writable temp directory or a new file
+  under the host root.
 
 **Landlock carve-outs.** Landlock has no deny rule, so the unreadable trees are compiled by
 granting no ancestor of a denied path and granting each allowed sibling in its own right
@@ -1067,6 +1176,11 @@ granting no ancestor of a denied path and granting each allowed sibling in its o
 - A call whose backend returned `secret_updates` records each name and outcome in
   `plugin_secret_updates` (a JSON object of name to `applied` or `refused`), again without a
   value.
+- A bound run's call to its binding's plugin records the binding's `id` and `revision` in
+  `plugin_binding`, whether the call was served or refused (§4.2, "Run bindings").
+- A bound plugin's pre-commit recheck records a `plugin.run_binding_recheck` audit row with the
+  verdict, typed reason, binding `id` and `revision`, plugin and operation (never the role body);
+  an audit write failure on an allowing verdict fails closed as `unreachable`.
 - Tasks minted by a plugin auto-task carry `plugin:<ns>` beside `auto-task:<name>`; seeded
   definitions carry the provenance header. Removing a plugin never rewrites task history.
 
@@ -1273,7 +1387,7 @@ Typed definition hashes retain their existing struct field order.
   tool the page declares, with schema-checked input, through the same audited dispatch.
   `GET /api/plugins/<ns>/pages/<page>/parts` returns the same page's markup, scripts,
   styles and kit version as JSON, from which another host's dashboard writes the document
-  under its own policy. All sit behind the unchanged origin guard; the
+  under its own policy [ORB-29538]. All sit behind the unchanged origin guard; the
   [plugin-pages design](../plugin-pages/2_design.md) §2–§3 and §5 hold the contract.
 - A page's `actions` name mutating tools of its own plugin; `validate_structure` refuses
   any other name, a `read_only` tool there and a mutating tool under `tools`. An enabling
@@ -1322,7 +1436,7 @@ Typed definition hashes retain their existing struct field order.
 
 - `requires.host_api` must equal the host's `PLUGIN_HOST_API` or be one major behind it; one
   behind still registers, and `doctor` prints a deprecation. Anything else refuses
-  (`unmet_requirement` in `orbit-runtime/src/plugin/requirements.rs`).
+  (`unmet_requirement` in `orbit-runtime/src/host/plugin/requirements.rs`).
 - `requires.orbit` is checked on `enable` and again at runtime build; a mismatch after an
   upgrade flips the plugin Inactive with a diagnostic rather than failing the runtime.
 - v1 `*.orbit-tool.yaml` sidecars and `orbit tool add` keep working;

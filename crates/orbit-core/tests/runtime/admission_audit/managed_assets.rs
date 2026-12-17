@@ -9,6 +9,7 @@ mod artifacts {
         let workspace_root = root.join("repo/.orbit");
         init_global(&global_root);
         init_workspace_at_root(
+            &orbit_common::Env::capture(),
             &workspace_root,
             InitOptions {
                 refresh_defaults: true,
@@ -60,9 +61,9 @@ mod artifacts {
         )
         .expect("write traversing manifest");
 
-        let runtime =
-            OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build runtime");
-        let error = remove_stale_definition_artifacts(&runtime)
+        let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+            .expect("build runtime");
+        let error = remove_stale_definition_artifacts(runtime.base())
             .expect_err("a traversing manifest key must be refused");
         assert!(
             error.to_string().contains("not a safe managed asset path"),
@@ -99,10 +100,10 @@ mod artifacts {
             std::os::unix::fs::symlink(&outside, &link).expect("create symlinked artifact");
             add_managed_manifest_entry(&auto_tasks_dir, "linked-auto-task", "outside content\n");
 
-            let runtime =
-                OrbitRuntime::from_roots(&global_root, &workspace_root).expect("rebuild runtime");
+            let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+                .expect("rebuild runtime");
             assert_eq!(
-                remove_stale_definition_artifacts(&runtime).expect("retire pass"),
+                remove_stale_definition_artifacts(runtime.base()).expect("retire pass"),
                 0,
                 "a symlinked artifact is not removed"
             );
@@ -119,7 +120,6 @@ use orbit_config::ConfigSeed;
 use orbit_core::app::doctor::{inspect_definition_artifacts, remove_stale_definition_artifacts};
 use orbit_core::app::routine::RoutineSeedIdentity;
 use orbit_core::bootstrap::init::{InitOptions, InitResult, init_workspace_at_root};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_types::identity::lower_hex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -130,6 +130,7 @@ const MANAGED_ASSET_MANIFEST_FILE: &str = ".orbit-managed-assets.json";
 
 fn init_global(root: &Path) -> InitResult {
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         root,
         InitOptions {
             global_only: true,
@@ -249,8 +250,8 @@ fn runtime_open_refreshes_and_retires_legacy_workspace_catalog_copies() {
 
     // The global stamp is already current: workspace convergence must not
     // depend on this open also upgrading the host-global catalogs.
-    let runtime =
-        OrbitRuntime::from_roots(&global, &workspace).expect("automatic upgrade on runtime open");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace)
+        .expect("automatic upgrade on runtime open");
     for (directory, name, edited_name) in [
         ("activities", "task_pilot", "agent_implement"),
         ("jobs", "task_pilot_pipeline", "task_pr_pipeline"),
@@ -377,7 +378,8 @@ fn runtime_open_refreshes_and_retires_legacy_workspace_catalog_copies() {
         std::fs::write(job_catalog.join(format!("{name}.yaml")), content).unwrap();
         add_managed_manifest_entry(&job_catalog, name, &retired_job);
     }
-    let health = inspect_definition_artifacts(&runtime).expect("doctor diagnoses legacy copies");
+    let health =
+        inspect_definition_artifacts(runtime.host()).expect("doctor diagnoses legacy copies");
     let preview = reconcile_workspace_managed_artifacts(&global, &workspace, None, "main", true)
         .expect("preview local copy refresh");
     for (directory, name) in [
@@ -608,7 +610,7 @@ fn runtime_open_refreshes_and_retires_legacy_workspace_catalog_copies() {
         std::fs::create_dir_all(&blocked_dest_target).unwrap();
         symlink(&blocked_dest_target, &retired_activities_dir).unwrap();
 
-        let edge_health = inspect_definition_artifacts(&runtime)
+        let edge_health = inspect_definition_artifacts(runtime.host())
             .expect("doctor diagnoses unsafe legacy workspace paths");
         let shipped_findings: Vec<_> = edge_health
             .iter()

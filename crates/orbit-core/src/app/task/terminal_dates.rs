@@ -15,8 +15,8 @@ use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// A terminal task and the time its history recorded it entering `task.status`.
 #[derive(Debug, Clone)]
@@ -146,11 +146,11 @@ impl TerminalEntryMemo {
 /// A candidate whose logs are unchanged since an earlier clean read
 /// reuses that read's answer (`TerminalEntryMemo`).
 pub fn task_terminal_dates(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: Option<DateTime<Utc>>,
 ) -> Result<TerminalTaskDates, OrbitError> {
     let candidates = task::task_terminal_transitions(rt, since)?;
-    let workspace = rt.workspace_id().ok();
+    let workspace = rt.base().workspace_id().ok();
     // Stamps are taken before any read they label.
     let stamps = match &workspace {
         Some(_) => {

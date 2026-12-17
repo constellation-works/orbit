@@ -11,19 +11,6 @@ pub(in crate::app::agent) struct AgentInvocationFacts {
     by_run: HashMap<String, Vec<usize>>,
 }
 
-impl From<Vec<InvocationAccountingFact>> for AgentInvocationFacts {
-    fn from(records: Vec<InvocationAccountingFact>) -> Self {
-        let mut by_run: HashMap<String, Vec<usize>> = HashMap::new();
-        for (index, record) in records.iter().enumerate() {
-            by_run
-                .entry(record.job_run_id.clone())
-                .or_default()
-                .push(index);
-        }
-        Self { records, by_run }
-    }
-}
-
 impl AgentInvocationFacts {
     /// All records in the order returned by the store.
     pub(in crate::app::agent) fn iter_invocations(
@@ -43,5 +30,18 @@ impl AgentInvocationFacts {
             .into_iter()
             .flatten()
             .map(|&index| &self.records[index])
+    }
+}
+
+impl From<Vec<InvocationAccountingFact>> for AgentInvocationFacts {
+    fn from(records: Vec<InvocationAccountingFact>) -> Self {
+        let mut by_run: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, record) in records.iter().enumerate() {
+            by_run
+                .entry(record.job_run_id.clone())
+                .or_default()
+                .push(index);
+        }
+        Self { records, by_run }
     }
 }

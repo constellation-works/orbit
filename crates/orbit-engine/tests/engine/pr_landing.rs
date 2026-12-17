@@ -8,6 +8,8 @@
 
 mod absent_check_runs;
 mod absent_context;
+#[path = "pr_landing_fixture/accepted_landing.rs"]
+mod accepted_landing;
 #[path = "pr_landing/auto_fix/scenarios.rs"]
 mod auto_fix;
 mod check_annotations;
@@ -29,6 +31,8 @@ mod mentions;
 mod merge_conflict;
 mod merge_in_progress;
 mod merge_quota;
+mod owed_evidence;
+mod owed_hosted_check;
 mod review_watch;
 #[cfg(target_os = "linux")]
 mod stable_build_mount;
@@ -36,10 +40,8 @@ mod stable_build_mount;
 mod validation;
 
 use chrono::Utc;
-use orbit_common::{
-    OrbitError, PrivateVcsFailureClass, RecoverableVcsConflict, process::run_bounded_capped,
-    test_env,
-};
+use orbit_common::process::run_bounded_capped;
+use orbit_common::{OrbitError, PrivateVcsFailureClass, RecoverableVcsConflict, test_env};
 use orbit_engine::activity_job::{V2ActivityCatalog, load_activity_asset, load_job_asset};
 use orbit_engine::{
     BaseSyncMode, BaselineHoldStatus, ClaimedKnownRed, DispatchError, KnownRedUnconfirmed,
@@ -159,6 +161,10 @@ const MINIMAL_PATH: &str = "/usr/bin:/bin";
 const PROFILE_TOOL: &str = "orbit-profile-lint-13987";
 
 const GATE_SUMMARY: &str = ".orbit/tmp/gate-summary.json";
+
+/// A conflicted file as `candidate_resume` leaves it after a squash merge.
+const ADOPTION_CONFLICT: &str =
+    "base\n<<<<<<< HEAD\nbase side\n=======\ncandidate side\n>>>>>>> 0123abc\n";
 
 // A red base and network flakes [ORB-14258]
 const RED_LINT: &str = "make ci-lint";
@@ -635,9 +641,9 @@ fn pr_open_recovers_a_transient_create_and_reuses_an_ambiguously_created_pr(sand
 }
 
 fn pr_open_refuses_a_reused_pr_targeting_another_base(sandbox: &Path) {
-    for (case, live_base, omit_base) in rows_by_name! {
-        "retargeted" => (Some("other-base"), false);
-        "unknown" => (None, true)
+    for (case, live_base) in rows_by_name! {
+        "retargeted" => (Some("other-base"));
+        "unknown" => (None)
     } {
         let (fx, host) = fx_host(sandbox);
         fx.write_forge("pr-head", format!("{BRANCH}\n"));
@@ -647,7 +653,6 @@ fn pr_open_refuses_a_reused_pr_targeting_another_base(sandbox: &Path) {
             fx.write_forge("pr-base", format!("{BASE}\n"));
             fx.write_forge("omit-pr-base", "");
         }
-        let _ = omit_base;
         let error = action_err(
             &host,
             "pr_open",
@@ -782,14 +787,39 @@ fn pr_open_retries_http_499_pr_views_and_stops_at_the_existing_attempt_ceiling(s
 fn pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens(sandbox: &Path) {
     let fx = Fixture::new(sandbox);
     let input = json!({"pr": "42", "workspace_path": path_str(&fx.repo)});
-    for message in "HTTP 400: Bad Request;HTTP 401: Unauthorized;HTTP 403: Forbidden;HTTP 404: Not Found;HTTP 409: Conflict;HTTP 410: Gone;HTTP 422: Unprocessable Entity;HTTP 429: Too Many Requests;bad credentials;permission denied;not accessible by integration;authentication required;SAML authorization required;rate limit exceeded;HTTP 418: I'm a teapot;HTTP 4990: Not a 499 status token;https://api.github.com/graphql?status=499;Head sha can't be blank".split(';') {
+    for message in [
+        "HTTP 400: Bad Request",
+        "HTTP 401: Unauthorized",
+        "HTTP 403: Forbidden",
+        "HTTP 404: Not Found",
+        "HTTP 409: Conflict",
+        "HTTP 410: Gone",
+        "HTTP 422: Unprocessable Entity",
+        "HTTP 429: Too Many Requests",
+        "bad credentials",
+        "permission denied",
+        "not accessible by integration",
+        "authentication required",
+        "SAML authorization required",
+        "rate limit exceeded",
+        "HTTP 418: I'm a teapot",
+        "HTTP 403: Resource not accessible by integration",
+        "HTTP 4990: Not a 499 status token",
+        "https://api.github.com/graphql?status=499",
+        "Head sha can't be blank",
+    ] {
         fx.script_pr_views(&[message]);
         let error = run_private_vcs_operation(&orbit_common::Env::capture(), "pr.status", &input)
             .unwrap_err();
-        let failure = error
-            .private_vcs_failure()
-            .unwrap();
-        assert_eq!(failure.class, PrivateVcsFailureClass::Other);
+        let failure = error.private_vcs_failure().unwrap();
+        let expected = if message.starts_with("HTTP 401") || message == "bad credentials" {
+            PrivateVcsFailureClass::Credential
+        } else if message.contains("Resource not accessible") {
+            PrivateVcsFailureClass::Permission
+        } else {
+            PrivateVcsFailureClass::Other
+        };
+        assert_eq!(failure.class, expected, "{message}");
         assert_eq!(fx.pr_view_reads(), 1, "{message}: no retry");
     }
     fx.script_pr_views(&["HTTP 499: Bad credentials"]);
@@ -870,7 +900,22 @@ fn pr_open_permanent_create_failures_never_retry_or_look_up_again(sandbox: &Path
         );
         assert_eq!(fx.forge_calls(), ["pr list", "pr create"], "{outcome}");
         assert!(fx.forge_lines("created-prs").is_empty(), "{outcome}");
-        assert_create_failure(&host, &error, diagnostic);
+        // A permission refusal is typed and names the permissions Orbit needs.
+        let reported = if outcome == "auth" {
+            format!(
+                "{}: {diagnostic}",
+                orbit_tools::github_auth::permission::permission_failure_hint()
+            )
+        } else {
+            diagnostic.to_string()
+        };
+        assert_create_failure(&host, &error, &reported);
+        if outcome == "auth" {
+            assert_eq!(
+                error.private_vcs_failure().map(|failure| failure.class),
+                Some(PrivateVcsFailureClass::Permission)
+            );
+        }
     }
 }
 
@@ -932,8 +977,9 @@ fn failure_comments_keep_diagnostics_in_the_run(sandbox: &Path) {
 
 fn conflict_handoff_keeps_structured_conflict_details(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
-    let candidate = fx.commit("shared.txt", "candidate\n");
-    fx.commit_on_base("shared.txt", "base\n");
+    let path = " 東京.rs ";
+    let candidate = fx.commit(path, "candidate\n");
+    fx.commit_on_base(path, "base\n");
     let base = fx.git(&["rev-parse", BASE]);
     let rebase = crate::git_test_support::command()
         .current_dir(&fx.repo)
@@ -941,22 +987,17 @@ fn conflict_handoff_keeps_structured_conflict_details(sandbox: &Path) {
         .output()
         .unwrap();
     assert!(!rebase.status.success());
-    let mut input = failure_input(
-        &fx,
-        "sync_base",
-        "pipeline_step_failed",
-        "conflicting paths: shared.txt",
-    );
+    let mut input = failure_input(&fx, "sync_base", "pipeline_step_failed", "rebase stopped");
     input["job_input"]["base_branch"] = json!(BASE);
     input["job_input"]["base_sync"] = json!("local");
     input["pipeline"]["prepare_branch"] =
         json!({"head": BRANCH, "head_sha": candidate, "base_sha": base});
     let output = action_ok(&host, "pr_failure_handoff", &input);
-    assert_eq!(output["conflicting_paths"], json!(["shared.txt"]));
+    assert_eq!(output["conflicting_paths"], json!([path]));
     assert_eq!(output["failed_step_id"], "sync_base");
     assert_eq!(output["handoff_run_id"], RUN_ID);
     let (_, _, note, decision) = locked(&host.status_events).last().cloned().unwrap();
-    assert!(note.unwrap().contains("shared.txt"));
+    assert!(note.unwrap().contains(path));
     assert_eq!(
         decision,
         Some(orbit_types::task::TaskDecision::RunTransition {
@@ -1227,10 +1268,15 @@ fn run_shipped_landing_push(
 ) -> Result<(), String> {
     host.script_all(&rows_by_name! {
         "test_stub_worktree" => (json!({"job_run_id": RUN_ID, "workspace_path": fx.repo, "base_sha": fx.base_sha}));
-        "test_stub_sync_base" => (json!({"head": BRANCH, "base": BASE, "base_ref": BASE, "base_sha": fx.base_sha}));
+        "test_stub_sync_base" => (json!({
+            "head": BRANCH, "base": BASE, "base_ref": BASE,
+            "base_sha": fx.base_sha, "rewritten": false,
+        }));
         "test_stub_push" => (json!({"branch": BRANCH, "local_sha": fx.candidate, "phase": "push", "decision": "reused_current"}));
         "test_stub_pr_open" => (json!({"pr_number": PR_NUMBER}));
-        "test_stub_landing_review_gate_settle" => (json!({"reviewer_fixed": true}));
+        "test_stub_landing_review_gate_settle" => (json!({
+            "reviewer_fixed": true, "owed_hosted_checks": [],
+        }));
         "test_stub_implement_one" => (json!({"summary": "implemented"}))
     });
     let shipped = shipped_job(pipeline);
@@ -1476,6 +1522,55 @@ fn a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check(sandbox:
     assert_eq!(host.status(TASK_ID), TaskStatus::Review);
 }
 
+/// A batch merge keeps a task in review that owes a post-deploy criterion and
+/// carries an unmet-criteria report, recording the hold once.
+fn a_pr_merge_batch_records_the_unmet_hold_beside_an_owed_criterion(sandbox: &Path) {
+    use orbit_types::workflow::{UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_REPORTED_EVENT};
+    let (fx, host) = fx_host(sandbox);
+    approve_batch(&fx, &host);
+    locked(&host.owed_criteria).insert(TASK_ID.to_string(), vec![0]);
+    locked(&host.history)
+        .entry(TASK_ID.to_string())
+        .or_default()
+        .push(
+            TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_REPORTED_EVENT).with_note(
+                Some(
+                    concat!(
+                        r#"{"run_id":"impl-run","criteria":"#,
+                        r#"[{"criterion":2,"status":"partial","reason":"two hosts unread"}]}"#,
+                    )
+                    .to_string(),
+                ),
+            ),
+        );
+    let merged = action_ok(&host, "git_merge", &batch_merge_input(&fx));
+    assert_eq!(merged, json!({"merged": true, "strategy": "squash"}));
+    assert_ne!(fx.remote_tip(BASE), fx.base_sha, "the remote base advanced");
+    assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+    let held: Vec<_> = host
+        .history(TASK_ID)
+        .into_iter()
+        .filter(|entry| entry.event == UNMET_CRITERIA_HELD_EVENT)
+        .collect();
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert!(
+        held[0]
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("criterion 2 partial")
+    );
+    let comments = host.comments(TASK_ID);
+    assert_eq!(
+        comments
+            .iter()
+            .filter(|comment| comment.message.contains("criterion 2 partial"))
+            .count(),
+        1,
+        "{comments:?}"
+    );
+}
+
 /// Opens the fixture's candidate and hands it to review, returning how many `gh` calls publication made so completion's own calls can be isolated.
 fn open_for_completion(fx: &Fixture, host: &DeliveryHost) -> usize {
     action_ok(host, "pr_open", &fx.open_input(&fx.candidate, &fx.base_sha));
@@ -1536,18 +1631,31 @@ fn a_base_modified_merge_refusal_retries_the_same_candidate_on_fresh_evidence(sa
         );
         // Every read after the refusal, up to the one that permits the retry.
         let fresh_reads = checks.len().max(2) - 1;
-        let mut expected = vec![
+        let check_runs_call = format!(
+            "api repos/{{owner}}/{{repo}}/commits/{}/check-runs?filter=latest&per_page=100",
+            fx.candidate
+        );
+        let mut expected: Vec<&str> = vec![
             "pr view",
             "api graphql",
             "repo view",
             "api graphql",
             MERGE_CALL,
         ];
+        let mut pending_armed = false;
         for check in checks.iter().skip(1) {
+            if pending_armed {
+                expected.push("pr view");
+                expected.push(check_runs_call.as_str());
+                if *check == "pending" {
+                    continue;
+                }
+                pending_armed = false;
+            }
             expected.push("pr view");
-            // [ORB-24403] A BLOCKED poll whose rollup still shows the
-            // cached required check pending re-reads no required checks.
-            if *check != "pending" {
+            if *check == "pending" {
+                pending_armed = true;
+            } else {
                 expected.push("api graphql");
             }
         }
@@ -2794,7 +2902,9 @@ fn a_failing_guard_quoting_control_plane_markers_stays_a_candidate_failure(sandb
             "workspace_path": fx.repo,
             "base_sha": fx.base_sha
         }));
-        "test_stub_sync_base" => (json!({"base_sha": fx.base_sha, "base_ref": BASE}));
+        "test_stub_sync_base" => (json!({
+            "base_sha": fx.base_sha, "base_ref": BASE, "rewritten": false,
+        }));
         "test_stub_recovery" => (json!({"recovered": false}))
     });
     let mut job = job_asset(json!([
@@ -3605,7 +3715,9 @@ fn run_shipped_implementation(
         "test_stub_resume_candidate" => (json!({"implement": implemented, "repair": null}));
         "test_stub_implement" => (implementation.unwrap_or(Value::Null));
         "test_stub_commit" => (json!({"skipped_no_diff_expected": false}));
-        "test_stub_sync_base" => (json!({"base_sha": fx.base_sha, "base_ref": BASE}))
+        "test_stub_sync_base" => (json!({
+            "base_sha": fx.base_sha, "base_ref": BASE, "rewritten": false,
+        }))
     });
     let shipped = shipped_job(pipeline);
     let step = |id: &str| {
@@ -3718,6 +3830,117 @@ fn an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr(sandbox: &Path)
     assert!(comments.last().unwrap().message.contains("blocker"));
 }
 
+/// The adoption checkpoint `candidate_resume` leaves when its squash merge conflicted.
+fn adopted_conflict_input(fx: &Fixture, step: &str, paths: &[&str]) -> Value {
+    let mut input = failure_input(fx, step, "pipeline_step_failed", "no credential source");
+    input["job_input"]["base_branch"] = json!(BASE);
+    input["job_input"]["base_sync"] = json!("local");
+    input["pipeline"]["sync_base"] =
+        json!({"head": BRANCH, "base": BASE, "base_ref": BASE, "base_sha": fx.base_sha});
+    input["pipeline"]["resume_candidate"] = json!({
+        "phase": "candidate_resume",
+        "outcome": "resumed_repaired",
+        "implement": true,
+        "repair": {"trigger": "conflict", "conflicting_paths": paths, "output": "CONFLICT"},
+    });
+    input
+}
+
+fn an_unresolved_adoption_conflict_is_kept_out_of_the_open_pull_request(sandbox: &Path) {
+    let (fx, host) = fx_host(sandbox);
+    host.publish_pr(TASK_ID);
+    let published = host.task(TASK_ID).external_refs;
+    let head_before = fx.head();
+    let remote_before = fx.remote_tip(BRANCH);
+    fx.write_repo("README.md", ADOPTION_CONFLICT);
+    let handoff = action_ok(
+        &host,
+        "pr_failure_handoff",
+        &adopted_conflict_input(&fx, "implement_one", &["README.md"]),
+    );
+    assert_eq!(
+        handoff["decision"], "blocked_adoption_conflict",
+        "{handoff}"
+    );
+    assert_eq!(handoff["conflicting_paths"], json!(["README.md"]));
+    assert_eq!(handoff["worktree"], fx.repo.to_string_lossy().as_ref());
+    assert_eq!(handoff["pull_request"], PR_NUMBER);
+    assert_eq!(handoff["published"], false);
+    assert_held_without_pr(&fx, &handoff, &remote_before, "adoption conflict");
+    assert_eq!(
+        fx.head(),
+        head_before,
+        "the conflict bytes are not committed"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.repo.join("README.md")).unwrap(),
+        ADOPTION_CONFLICT,
+        "the conflict worktree is kept exactly as found"
+    );
+    assert_eq!(host.task(TASK_ID).external_refs, published);
+    assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
+    let (_, event, note, _) = locked(&host.status_events).last().cloned().unwrap();
+    assert_eq!(event.as_deref(), Some("pr_failure_handoff"));
+    let note = note.unwrap();
+    assert!(note.ends_with("conflicts=README.md"), "{note}");
+    assert!(note.contains(&format!("#{PR_NUMBER}")), "{note}");
+    let patch = handoff["retained_patch"].as_str().unwrap();
+    let artifact = format!("adoption-conflict-{RUN_ID}.patch");
+    assert!(patch.contains(&artifact), "{patch}");
+    let saved =
+        String::from_utf8(locked(&host.artifacts)[&(TASK_ID.to_string(), artifact)].clone())
+            .unwrap();
+    assert!(saved.contains("<<<<<<< HEAD"), "{saved}");
+    let comment = host.comments(TASK_ID).last().unwrap().message.clone();
+    assert!(comment.contains("`README.md`") && comment.contains("nothing was committed"));
+    // A partly resolved file that still holds the markers is not published either.
+    let (fx, host) = fx_host(sandbox);
+    fx.write_repo("README.md", format!("edited\n{ADOPTION_CONFLICT}"));
+    let partial = action_ok(
+        &host,
+        "pr_failure_handoff",
+        &adopted_conflict_input(&fx, "validate", &["README.md"]),
+    );
+    assert_eq!(
+        partial["decision"], "blocked_adoption_conflict",
+        "{partial}"
+    );
+}
+
+fn a_resolved_or_reviewed_adoption_conflict_still_publishes_normally(sandbox: &Path) {
+    // The worker resolved the conflict: no marker is left to publish.
+    let (fx, host) = fx_host(sandbox);
+    let remote_before = fx.remote_tip(BRANCH);
+    fx.write_repo("README.md", "resolved\n");
+    let handoff = action_ok(
+        &host,
+        "pr_failure_handoff",
+        &adopted_conflict_input(&fx, "validate", &["README.md"]),
+    );
+    assert_eq!(handoff["decision"], "blocked_failure_pr", "{handoff}");
+    assert_eq!(handoff["pr_created"], true);
+    assert_ne!(fx.remote_tip(BRANCH), remote_before);
+    // Marker text committed as ordinary source is not an adoption conflict, so
+    // a repair that leaves it unchanged and edits around it still publishes.
+    let (fx, host) = fx_host(sandbox);
+    fx.commit("README.md", ADOPTION_CONFLICT);
+    fx.write_repo(
+        "README.md",
+        format!("{ADOPTION_CONFLICT}reviewed addition\n"),
+    );
+    let handoff = action_ok(
+        &host,
+        "pr_failure_handoff",
+        &adopted_conflict_input(&fx, "validate", &["README.md"]),
+    );
+    assert_eq!(handoff["decision"], "blocked_failure_pr", "{handoff}");
+    assert_eq!(handoff["pr_created"], true);
+    assert_eq!(
+        fx.git(&["show", &format!("{BRANCH}:README.md")]),
+        format!("{ADOPTION_CONFLICT}reviewed addition")
+    );
+}
+
 /// Unjudged dirty candidates are committed to a durable ref without publishing
 /// a PR or changing task status. Classification remains specific to each row.
 fn implementation_handoff_contracts(sandbox: &Path) {
@@ -3725,6 +3948,16 @@ fn implementation_handoff_contracts(sandbox: &Path) {
         sandbox,
         "an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr",
         an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr,
+    );
+    run_named_row(
+        sandbox,
+        "an_unresolved_adoption_conflict_is_kept_out_of_the_open_pull_request",
+        an_unresolved_adoption_conflict_is_kept_out_of_the_open_pull_request,
+    );
+    run_named_row(
+        sandbox,
+        "a_resolved_or_reviewed_adoption_conflict_still_publishes_normally",
+        a_resolved_or_reviewed_adoption_conflict_still_publishes_normally,
     );
     for (name, step, code, contents, decision, detail) in rows_by_name! {
         "a_provider_failure_commits_the_candidate_without_a_pr_or_a_status_write" => ("implement_one", "provider_refusal", "half written\n", "held_provider_failure", Some(("provider_failure", "provider_refusal")));
@@ -5093,7 +5326,14 @@ fn required_validation_without_commands_is_a_no_op(sandbox: &Path) {
     fx.write_repo("untracked.txt", "left behind\n");
     let validated = validate_ok(&fx, &host);
     assert_eq!(validated["decision"], "skipped_no_required_commands");
+    assert_eq!(validated["commands"], json!([]));
     assert_eq!(validated["validation"], json!([]));
+    // The skip still names the candidate it observed, for a later reader to
+    // bind; nothing claims a command ran on it.
+    assert_eq!(validated["tested_head"], fx.candidate.as_str());
+    assert_eq!(validated["branch"], BRANCH);
+    assert_eq!(validated["base_sha"], fx.base_sha.as_str());
+    assert!(validated.get("tested_tree").is_none(), "{validated}");
     assert!(locked(&host.artifacts).is_empty());
 }
 
@@ -5437,6 +5677,7 @@ fn a_failed_review_revalidation_rejects_and_preserves_both_commits(sandbox: &Pat
         "the typed event and its escalation comment count once"
     );
     let legacy = TaskComment {
+        actor: None,
         at: comment.at,
         by: "system".to_string(),
         message: concat!(
@@ -5961,7 +6202,12 @@ test_groups! {
     review_fix_revalidation => [a_before_landing_fix_lands_under_its_lease_and_an_unreviewed_head_never_merges, a_failed_review_revalidation_rejects_and_preserves_both_commits, a_red_base_during_pr_revalidation_holds_the_task],
     review_repair_leases => [a_merged_lease_preserves_the_review_repair_and_any_other_move_loses_the_lease, a_conflicting_reviewed_pr_is_rebased_for_re_review_then_completes],
     claimed_validation_failures => [identityless_diagnostics_hold_only_for_matching_completed_runs, a_claimed_candidate_on_a_red_base_fails_typed_with_both_logs, a_claimed_candidate_that_cannot_reach_the_network_fails_transient, a_required_command_red_on_the_base_holds_the_task_without_a_pr],
-    claimed_publication_and_merge_pins => [a_pr_claim_validates_before_publication_and_pins_after_it, a_pr_merge_batch_lands_the_checked_head_at_its_pin, a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check],
+    claimed_publication_and_merge_pins => [
+        a_pr_claim_validates_before_publication_and_pins_after_it,
+        a_pr_merge_batch_lands_the_checked_head_at_its_pin,
+        a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check,
+        a_pr_merge_batch_records_the_unmet_hold_beside_an_owed_criterion,
+    ],
     supervisor_and_truncated_failures => [supervisor_stops_are_environment_failures_and_never_poison_the_base_cache, a_failure_only_the_truncated_middle_names_still_requires_candidate_repair],
     network_retry_and_cached_base => [
         a_network_flake_is_rerun_before_the_candidate_is_judged,
@@ -6060,8 +6306,10 @@ fn known_red_validation_and_subset() {
 #[test]
 fn merge_in_progress_contracts() {
     isolated("merge_in_progress_contracts", |sandbox| {
+        merge_in_progress::merge_throttle_scenarios(sandbox);
         merge_in_progress::merge_in_progress_completion_scenarios(sandbox);
         merge_in_progress::merge_in_progress_refusal_scenarios(sandbox);
+        merge_in_progress::merge_in_progress_batch_scenarios(sandbox);
     });
 }
 

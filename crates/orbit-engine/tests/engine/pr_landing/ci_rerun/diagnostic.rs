@@ -1,7 +1,8 @@
 //! Reproduced loss of a planner refusal before completion's deadline hold.
 
 use orbit_types::workflow::DeliveryRefusal;
-use std::{cell::Cell, rc::Rc};
+use std::cell::Cell;
+use std::rc::Rc;
 
 use super::*;
 

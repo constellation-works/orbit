@@ -1,11 +1,11 @@
 use orbit_common::OrbitError;
 use orbit_config::{
     ConfigRoots, ConfigScope, ConfigSnapshot, ConfigStore, EffectiveConfigValue, admit_config_key,
-    load_effective_config,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+use crate::runtime::Base;
 use crate::{Core, ShipMode};
 
 /// Which layer view a read command inspects.
@@ -103,29 +103,30 @@ pub enum ConfigShowData {
     },
 }
 
-pub(super) fn config_path(core: &Core, global: bool) -> Result<PathBuf, OrbitError> {
-    let runtime = core.runtime();
+pub(super) fn config_path(base: &Base, global: bool) -> Result<PathBuf, OrbitError> {
     if global {
-        Ok(runtime.global_root().join("config.toml"))
+        Ok(base.global_root().join("config.toml"))
     } else {
-        runtime.config_path()
+        base.config_path()
     }
 }
 
 pub(super) fn get(
-    core: &Core,
+    base: &Base,
     key: &str,
     scope: ConfigReadScope,
 ) -> Result<ConfigGetResult, OrbitError> {
-    let runtime = core.runtime();
     if scope == ConfigReadScope::Effective {
         admit_config_key(key)?;
-        let effective = load_effective_config(runtime.env(), &config_roots(core))?;
+        let effective = base
+            .environment()
+            .config()
+            .effective_config(&config_roots(base))?;
         let value = effective.value_for(key).unwrap_or(Value::Null);
         return Ok(ConfigGetResult::Effective { value });
     }
 
-    let store = open_store_for_scope(core, scope)?;
+    let store = open_store_for_scope(base, scope)?;
     admit_config_key(key)?;
     let file_exists = store.exists_on_disk();
     let value = store.effective_value(key)?;
@@ -140,17 +141,21 @@ pub(super) fn get(
 }
 
 pub(super) fn show(core: &Core, scope: ConfigReadScope) -> Result<ConfigShowData, OrbitError> {
-    let runtime = core.runtime();
     if scope == ConfigReadScope::Effective {
-        let effective = load_effective_config(runtime.env(), &config_roots(core))?;
+        let effective = core
+            .base()
+            .environment()
+            .config()
+            .effective_config(&config_roots(core.base()))?;
         let values = effective.values().to_vec();
         let review = crate::app::review::review_switches_view(
-            runtime,
-            runtime.operation_policy(),
+            core.run()?,
+            core.base().operation_policy(),
             chrono::Utc::now(),
         );
         let crew_purposes = super::purpose::crew_purposes_view(&values);
-        let review_skip_tags = runtime
+        let review_skip_tags = core
+            .base()
             .review_skip_settings()
             .entries()
             .map(|(tag, profile)| {
@@ -161,7 +166,7 @@ pub(super) fn show(core: &Core, scope: ConfigReadScope) -> Result<ConfigShowData
                 )
             })
             .collect();
-        let roots = show_roots(core, None);
+        let roots = show_roots(core.base(), None);
         return Ok(ConfigShowData::Effective {
             values,
             review,
@@ -171,9 +176,13 @@ pub(super) fn show(core: &Core, scope: ConfigReadScope) -> Result<ConfigShowData
         });
     }
 
-    let store = open_store_for_scope(core, scope)?;
-    let snapshot = Box::new(store.snapshot_with_global(&runtime.global_root())?);
-    let roots = show_roots(core, Some(store.path()));
+    scoped_show(core.base(), scope)
+}
+
+fn scoped_show(base: &Base, scope: ConfigReadScope) -> Result<ConfigShowData, OrbitError> {
+    let store = open_store_for_scope(base, scope)?;
+    let snapshot = Box::new(store.snapshot_with_global(&base.global_root())?);
+    let roots = show_roots(base, Some(store.path()));
     Ok(ConfigShowData::Scoped {
         store,
         snapshot,
@@ -181,34 +190,33 @@ pub(super) fn show(core: &Core, scope: ConfigReadScope) -> Result<ConfigShowData
     })
 }
 
-fn config_roots(core: &Core) -> ConfigRoots {
-    let runtime = core.runtime();
-    ConfigRoots::new(runtime.global_root(), runtime.shared_root())
+fn config_roots(base: &Base) -> ConfigRoots {
+    ConfigRoots::new(base.global_root(), base.shared_root())
 }
 
-fn open_store_for_scope(core: &Core, scope: ConfigReadScope) -> Result<ConfigStore, OrbitError> {
-    let runtime = core.runtime();
-    let global_path = runtime.global_root().join("config.toml");
-    let workspace_path = runtime.shared_root().join("config.toml");
+fn open_store_for_scope(base: &Base, scope: ConfigReadScope) -> Result<ConfigStore, OrbitError> {
+    let global_path = base.global_root().join("config.toml");
+    let workspace_path = base.shared_root().join("config.toml");
     let (resolved_scope, path) = match scope {
         ConfigReadScope::Global => (ConfigScope::Global, global_path),
         ConfigReadScope::Workspace => (ConfigScope::Workspace, workspace_path),
         ConfigReadScope::Effective => {
-            if workspace_path.exists() && config_roots(core).has_workspace_layer() {
+            if workspace_path.exists() && config_roots(base).has_workspace_layer() {
                 (ConfigScope::Workspace, workspace_path)
             } else {
                 (ConfigScope::Global, global_path)
             }
         }
     };
-    ConfigStore::open(runtime.env(), resolved_scope, path)
+    base.environment()
+        .config()
+        .open_config(resolved_scope, path)
 }
 
-fn show_roots(core: &Core, config_path: Option<&Path>) -> ConfigShowRoots {
-    let runtime = core.runtime();
-    let global_root = runtime.global_root();
-    let shared_root = runtime.shared_root();
-    let has_workspace_layer = config_roots(core).has_workspace_layer();
+fn show_roots(base: &Base, config_path: Option<&Path>) -> ConfigShowRoots {
+    let global_root = base.global_root();
+    let shared_root = base.shared_root();
+    let has_workspace_layer = config_roots(base).has_workspace_layer();
     let workspace_path = shared_root.join("config.toml");
     let workspace_exists = has_workspace_layer && workspace_path.exists();
     let global_exists = global_root.join("config.toml").exists();
@@ -217,20 +225,20 @@ fn show_roots(core: &Core, config_path: Option<&Path>) -> ConfigShowRoots {
     ConfigShowRoots {
         global_root,
         shared_root,
-        local_root: runtime.local_root(),
+        local_root: base.local_root(),
         has_workspace_layer,
         global_exists,
         workspace_exists,
         workspace_sets_policy,
         store_exists: config_path.is_some_and(Path::exists),
-        workspace_binding: runtime.workspace_runtime_binding().map(|binding| {
+        workspace_binding: base.workspace_runtime_binding().map(|binding| {
             ConfigShowWorkspaceBinding {
                 base_branch: binding.base_branch.clone(),
                 ship_mode: binding.ship_mode,
                 repo_root: binding.repo_root.clone(),
             }
         }),
-        persistence: runtime.persistence_config_json(),
-        path_rows: super::path::path_rows(runtime, config_path),
+        persistence: base.persistence_config_json(),
+        path_rows: super::path::path_rows(base, config_path),
     }
 }

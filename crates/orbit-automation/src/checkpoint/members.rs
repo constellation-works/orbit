@@ -3,10 +3,10 @@
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::workflow::automation;
-use orbit_types::workflow::automation::{
-    AcceptedCoverage, AutomationState,
-    members::{MEMBER_CAPACITY, MemberAttempt, MemberBatchEvidence, MemberState},
+use orbit_types::workflow::automation::members::{
+    MEMBER_CAPACITY, MemberAttempt, MemberBatchEvidence, MemberState,
 };
+use orbit_types::workflow::automation::{AcceptedCoverage, AutomationState};
 use std::collections::BTreeSet;
 
 pub(super) fn validate(
@@ -27,6 +27,7 @@ pub(super) fn validate(
         || previous.pending != next.pending
         || previous.pending_commits != next.pending_commits
         || previous.waived != next.waived
+        || previous.security_lookahead != next.security_lookahead
         || new.retained() > MEMBER_CAPACITY
         || new.failed.len() > MEMBER_CAPACITY
     {

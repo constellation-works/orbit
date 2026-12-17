@@ -13,7 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::draw::auto_task_id;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// How long a verified Muse model refusal excludes that model on the host and
 /// provider account that observed it (for automatic implementation draws and
@@ -103,7 +103,7 @@ impl Drop for AdmissionModelAccessPass {
 /// pool, because the exclusion itself prevents the success that would
 /// clear it.
 pub(super) fn claimed_leaf_muse_model_refusals(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     now: DateTime<Utc>,
 ) -> Result<MuseModelRefusals, OrbitError> {
@@ -139,7 +139,7 @@ pub(super) fn claimed_leaf_muse_model_refusals(
 /// Workspace-wide recent Muse model refusals, cached lazily for the active
 /// [`AdmissionModelAccessPass`] so backlog snapshots query run history once.
 pub(crate) fn pass_workspace_muse_model_refusals(
-    rt: &OrbitRuntime,
+    rt: &Stored,
 ) -> Result<MuseModelRefusals, OrbitError> {
     let in_pass = MODEL_ACCESS_PASS_DEPTH.with(|depth| depth.get()) > 0;
     if in_pass && let Some(cached) = MODEL_ACCESS_PASS.with(|state| state.borrow().clone()) {
@@ -159,7 +159,7 @@ pub(crate) fn pass_workspace_muse_model_refusals(
 /// runtime has none) count, so a follower's claimed leaf, another host and
 /// another provider account cannot exclude a model here.
 pub(crate) fn workspace_muse_model_refusals(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     now: DateTime<Utc>,
 ) -> Result<MuseModelRefusals, OrbitError> {
     let machine = rt.automation_machine_identity();
@@ -197,7 +197,7 @@ pub(crate) fn workspace_muse_model_refusals(
 /// refusal of each model and account, unless a success of it is newer.
 /// With `since`, evidence that finished earlier is ignored.
 fn muse_model_refusals_in_runs(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_ids: &[String],
     since: Option<DateTime<Utc>>,
 ) -> Result<MuseModelRefusals, OrbitError> {

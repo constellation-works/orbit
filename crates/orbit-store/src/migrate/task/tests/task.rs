@@ -64,6 +64,7 @@ pub(super) fn make_bundle(id: &str, title: &str, relations: Vec<TaskRelation>) -
         plan: "plan".to_string(),
         execution_summary: String::new(),
         events: vec![TaskEventRowV2 {
+            actor: None,
             schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
             event_id: "EV-0001".to_string(),
             at: now,

@@ -7,7 +7,7 @@ use orbit_core::app::task::TaskAddParams;
 use orbit_core::app::task::{
     self, CorpusDigest, citable_decision_rules, corpus_content_digest, parse_decision_rules,
 };
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::{DecisionRequestState, TaskRelation, TaskRelationType};
 use orbit_types::task::{TaskComplexity, TaskStatus};
@@ -29,7 +29,7 @@ struct Fixture {
     _root: TempDir,
     global: PathBuf,
     repo: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl Fixture {
@@ -60,7 +60,7 @@ impl Fixture {
                 .unwrap();
             assert!(status.success(), "git {args:?}");
         }
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         Self {
             _root: root,
             global,
@@ -69,10 +69,11 @@ impl Fixture {
         }
     }
 
-    fn operator(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-            .unwrap()
-            .with_actor(ActorIdentity::human("human:operator"))
+    fn operator(&self) -> Run {
+        orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human("human:operator"),
+        )
     }
 
     fn task(&self, title: &str) -> String {
@@ -102,7 +103,7 @@ impl Fixture {
     fn raise_as(&self, model: &str, input: Value) -> Result<Value, OrbitError> {
         let mut input = input;
         input["model"] = json!(model);
-        self.runtime.run_tool("orbit.decision.raise", input)
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.decision.raise", input)
     }
 
     fn raise(&self, input: Value) -> Result<Value, OrbitError> {
@@ -216,17 +217,19 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
     assert_eq!(open["state"], "open", "{open}");
     assert!(open.get("resolution").is_none(), "{open}");
 
-    let agent_set = task::set_decision_rule_auto(&fx.runtime, "pricing/sign-off", true, "claude")
-        .expect_err("an agent cannot set auto");
+    let agent_set =
+        task::set_decision_rule_auto(fx.runtime.base(), "pricing/sign-off", true, "claude")
+            .expect_err("an agent cannot set auto");
     assert!(agent_set.to_string().contains("operator"), "{agent_set}");
     let precedent_set =
-        task::set_decision_rule_auto(&fx.runtime, "pricing/sign-off", true, "precedent")
+        task::set_decision_rule_auto(fx.runtime.base(), "pricing/sign-off", true, "precedent")
             .expect_err("precedent cannot set auto");
     assert!(
         precedent_set.to_string().contains("operator"),
         "{precedent_set}"
     );
-    let tool_set = fx.runtime.run_tool(
+    let tool_set = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
         "orbit.decision.rule_auto",
         json!({"rule": "pricing/sign-off", "auto": true}),
     );
@@ -253,8 +256,13 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
     assert_eq!(duplicate["deduplicated"], true, "{duplicate}");
     assert_eq!(duplicate["state"], "open", "{duplicate}");
 
-    task::set_decision_rule_auto(&fx.operator(), "pricing/sign-off", true, "human:operator")
-        .unwrap();
+    task::set_decision_rule_auto(
+        fx.operator().base(),
+        "pricing/sign-off",
+        true,
+        "human:operator",
+    )
+    .unwrap();
     let armed = parse_decision_rules(&String::from_utf8(fx.rule_bytes()).unwrap());
     let armed_rule = armed.iter().find(|rule| rule.id == "sign-off").unwrap();
     assert!(armed_rule.auto);
@@ -315,10 +323,12 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
     );
     let request_id = raised["id"].as_str().unwrap();
     assert_eq!(
-        task::get_task(&fx.runtime, &decision).unwrap().status,
+        task::get_task(fx.runtime.stored(), &decision)
+            .unwrap()
+            .status,
         TaskStatus::Done
     );
-    let comments = task::get_task_comments(&fx.runtime, &decision).unwrap();
+    let comments = task::get_task_comments(fx.runtime.stored(), &decision).unwrap();
     let notice = comments
         .iter()
         .find(|comment| comment.by == "precedent")
@@ -333,9 +343,9 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
         notice.message
     );
     assert!(notice.message.contains("T-1"), "{}", notice.message);
-    let blocker = task::get_task(&fx.runtime, &dependent).unwrap();
+    let blocker = task::get_task(fx.runtime.stored(), &dependent).unwrap();
     assert_eq!(
-        task::dependency_status_index(&fx.runtime, [&blocker])
+        task::dependency_status_index(fx.runtime.stored(), [&blocker])
             .unwrap()
             .get(&decision)
             .copied(),
@@ -348,15 +358,19 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
         agent_reverse.to_string().contains("operator"),
         "{agent_reverse}"
     );
-    let tool_reverse = fx
-        .runtime
-        .run_tool("orbit.decision.reverse", json!({"id": request_id}));
+    let tool_reverse = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.reverse",
+        json!({"id": request_id}),
+    );
     assert!(
         matches!(&tool_reverse, Err(OrbitError::PolicyDenied(message)) if message.contains("operator")),
         "reverse is refused to agents as an operator-only verb: {tool_reverse:?}"
     );
     assert_eq!(
-        task::get_task(&fx.runtime, &decision).unwrap().status,
+        task::get_task(fx.runtime.stored(), &decision)
+            .unwrap()
+            .status,
         TaskStatus::Done
     );
 
@@ -365,12 +379,14 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
     assert_eq!(reopened.state, DecisionRequestState::Open);
     assert!(reopened.resolution.is_none());
     assert_eq!(
-        task::get_task(&fx.runtime, &decision).unwrap().status,
+        task::get_task(fx.runtime.stored(), &decision)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
-    let blocker = task::get_task(&fx.runtime, &dependent).unwrap();
+    let blocker = task::get_task(fx.runtime.stored(), &dependent).unwrap();
     assert_eq!(
-        task::dependency_status_index(&fx.runtime, [&blocker])
+        task::dependency_status_index(fx.runtime.stored(), [&blocker])
             .unwrap()
             .get(&decision)
             .copied(),
@@ -482,7 +498,7 @@ fn non_auto_stale_and_ambiguous_rules_do_not_answer() {
         assert_eq!(raised["state"], "open", "{label}: {raised}");
         assert!(raised.get("resolution").is_none(), "{label}: {raised}");
         assert_eq!(
-            task::get_task(&fx.runtime, &task).unwrap().status,
+            task::get_task(fx.runtime.stored(), &task).unwrap().status,
             TaskStatus::Backlog
         );
     }
@@ -506,7 +522,7 @@ fn non_auto_stale_and_ambiguous_rules_do_not_answer() {
         .unwrap();
     assert_eq!(raised["state"], "open", "{raised}");
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Backlog
     );
     let unique = fx.task("unique rule id");
@@ -534,7 +550,9 @@ fn uncommitted_auto_rule_and_dependency_do_not_answer() {
     assert_eq!(raised["state"], "open", "{raised}");
     assert!(raised.get("resolution").is_none(), "{raised}");
     assert_eq!(
-        task::get_task(&fx.runtime, &uncommitted).unwrap().status,
+        task::get_task(fx.runtime.stored(), &uncommitted)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
 
@@ -588,7 +606,9 @@ fn bare_file_stem_topic_does_not_auto_answer() {
     assert_eq!(raised["state"], "open", "{raised}");
     assert!(raised.get("resolution").is_none(), "{raised}");
     assert_eq!(
-        task::get_task(&fx.runtime, &by_stem).unwrap().status,
+        task::get_task(fx.runtime.stored(), &by_stem)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
 
@@ -633,7 +653,9 @@ fn bare_rule_id_in_two_files_does_not_auto_answer() {
         .unwrap();
     assert_eq!(raised["state"], "open", "{raised}");
     assert_eq!(
-        task::get_task(&fx.runtime, &both_auto).unwrap().status,
+        task::get_task(fx.runtime.stored(), &both_auto)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
 
@@ -651,7 +673,7 @@ fn bare_rule_id_in_two_files_does_not_auto_answer() {
         .unwrap();
     assert_eq!(raised["state"], "open", "{raised}");
     assert_eq!(
-        task::get_task(&fx.runtime, &auto_and_manual)
+        task::get_task(fx.runtime.stored(), &auto_and_manual)
             .unwrap()
             .status,
         TaskStatus::Backlog
@@ -679,15 +701,25 @@ fn rule_edits_preserve_unparsed_content_and_crlf() {
     )
     .replace('\n', "\r\n");
     fx.write_rules(&original);
-    task::set_decision_rule_auto(&fx.operator(), "pricing/sign-off", true, "human:operator")
-        .unwrap();
+    task::set_decision_rule_auto(
+        fx.operator().base(),
+        "pricing/sign-off",
+        true,
+        "human:operator",
+    )
+    .unwrap();
     let expected = original.replace(
         "auto: false\r\n",
         "auto: true\r\nauto_set_by: \"operator\"\r\n",
     );
     assert_eq!(String::from_utf8(fx.rule_bytes()).unwrap(), expected);
-    task::set_decision_rule_auto(&fx.operator(), "pricing/sign-off", false, "human:operator")
-        .unwrap();
+    task::set_decision_rule_auto(
+        fx.operator().base(),
+        "pricing/sign-off",
+        false,
+        "human:operator",
+    )
+    .unwrap();
     assert_eq!(String::from_utf8(fx.rule_bytes()).unwrap(), original);
 }
 
@@ -704,8 +736,13 @@ fn unclosed_final_rule_fence_stays_parseable_after_edits() {
     // Rule-auto agrees with the reader about the EOF-terminated rule.
     let fx = Fixture::new();
     fx.write_rules(&unclosed);
-    task::set_decision_rule_auto(&fx.operator(), "pricing/sign-off", true, "human:operator")
-        .unwrap();
+    task::set_decision_rule_auto(
+        fx.operator().base(),
+        "pricing/sign-off",
+        true,
+        "human:operator",
+    )
+    .unwrap();
     let rewritten = String::from_utf8(fx.rule_bytes()).unwrap();
     let expected = unclosed.replace(
         "auto: false\n",
@@ -720,8 +757,13 @@ fn unclosed_final_rule_fence_stays_parseable_after_edits() {
     // The CRLF variant inserts the new lines and closing fence with CRLF.
     let unclosed_crlf = unclosed.replace('\n', "\r\n");
     fx.write_rules(&unclosed_crlf);
-    task::set_decision_rule_auto(&fx.operator(), "pricing/sign-off", true, "human:operator")
-        .unwrap();
+    task::set_decision_rule_auto(
+        fx.operator().base(),
+        "pricing/sign-off",
+        true,
+        "human:operator",
+    )
+    .unwrap();
     let rewritten_crlf = String::from_utf8(fx.rule_bytes()).unwrap();
     assert_eq!(
         rewritten_crlf,

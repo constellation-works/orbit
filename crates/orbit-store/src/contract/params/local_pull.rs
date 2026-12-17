@@ -92,6 +92,18 @@ pub struct LocalPullAdmission {
     pub build_output_reclaim_complete: bool,
 }
 
+impl LocalPullAdmission {
+    /// Whether this admission still holds a drain slot: it is neither an
+    /// idle poll, a refused request, nor a settled claim.
+    #[must_use]
+    pub fn holds_capacity(&self) -> bool {
+        !matches!(
+            self.phase,
+            LocalPullPhase::Idle | LocalPullPhase::Settled | LocalPullPhase::Refused
+        )
+    }
+}
+
 /// The settled claims that make up a pull drain's failure-breaker streak
 /// [ORB-15639]: how many of its most recent claims failed in a row, and their
 /// failure classes, newest first.
@@ -127,18 +139,6 @@ pub struct SettlementRefusal {
     pub last_refused_at: DateTime<Utc>,
     /// No automatic pass delivers before this.
     pub retry_after: DateTime<Utc>,
-}
-
-impl LocalPullAdmission {
-    /// Whether this admission still holds a drain slot: it is neither an
-    /// idle poll, a refused request, nor a settled claim.
-    #[must_use]
-    pub fn holds_capacity(&self) -> bool {
-        !matches!(
-            self.phase,
-            LocalPullPhase::Idle | LocalPullPhase::Settled | LocalPullPhase::Refused
-        )
-    }
 }
 
 /// Each transition commits before the next network or process side effect.

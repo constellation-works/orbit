@@ -17,34 +17,6 @@ const RUN_ENV: &str = "ORBIT_TEST_WORKER_WAIT_RUN";
 
 const IDENTITY_GATE_ENV: &str = "ORBIT_TEST_WORKER_IDENTITY_GATE";
 
-pub(super) fn install(path: &Path, mode: &str) {
-    install_with_control(path, mode, "", "");
-}
-
-/// Gate marker observation until the audit fixture releases its owned worker.
-/// Other callers retain the original three modes and their polling contracts.
-#[cfg(unix)]
-pub(super) fn install_owned(path: &Path) -> std::net::TcpListener {
-    install_owned_with_identity_gate(path, "")
-}
-
-/// Hold identity preparation behind a real socket for the audit regression.
-#[cfg(unix)]
-pub(super) fn install_owned_with_identity_gate(
-    path: &Path,
-    identity_gate: &str,
-) -> std::net::TcpListener {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    install_with_control(
-        path,
-        "created",
-        &listener.local_addr().unwrap().to_string(),
-        identity_gate,
-    );
-    listener
-}
-
 /// Owned substitute workers for a fixture that spawns an unknown number of
 /// child runs. A background acceptor records each worker's `(run, pid)`
 /// identity from the owned handshake; teardown writes the release marker,
@@ -72,103 +44,6 @@ pub(super) struct OwnedWorkers {
     before_install: Vec<(String, u32)>,
     // This guard's share of the workspace root, kept when teardown fails.
     root: Option<std::sync::Arc<tempfile::TempDir>>,
-}
-
-#[cfg(unix)]
-struct OwnedWorker {
-    run: String,
-    pid: u32,
-    process: Option<orbit_common::process::signal::BoundProcess>,
-    control: std::net::TcpStream,
-    released: bool,
-    kill_at: Option<Instant>,
-}
-
-#[cfg(unix)]
-fn reaped(pid: u32) -> bool {
-    // SAFETY: signal zero neither mutates memory nor delivers a signal.
-    let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    result == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-}
-
-#[cfg(unix)]
-pub(super) fn install_owned_workers(path: &Path, repo: std::path::PathBuf) -> OwnedWorkers {
-    install_owned_workers_with_identity_gate(path, repo, "")
-}
-
-/// As [`install_owned_workers`], with each substitute held at `identity_gate`
-/// before its identity line (see [`install_owned_with_identity_gate`]).
-#[cfg(unix)]
-pub(super) fn install_owned_workers_with_identity_gate(
-    path: &Path,
-    repo: std::path::PathBuf,
-    identity_gate: &str,
-) -> OwnedWorkers {
-    use std::io::BufRead;
-    use std::sync::atomic::Ordering;
-    let listener = install_owned_with_identity_gate(path, identity_gate);
-    let before_install = orbit_core::test_support::pipeline_workers_spawned(&repo);
-    let workers: std::sync::Arc<std::sync::Mutex<Vec<OwnedWorker>>> =
-        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let acceptor = {
-        let workers = workers.clone();
-        let stop = stop.clone();
-        std::thread::spawn(move || {
-            while !stop.load(Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((control, _)) => {
-                        let _ = control.set_nonblocking(false);
-                        let _ = control.set_read_timeout(Some(Duration::from_secs(10)));
-                        let _ = control.set_write_timeout(Some(Duration::from_secs(10)));
-                        let mut reader = std::io::BufReader::new(control);
-                        let mut identity = String::new();
-                        if reader.read_line(&mut identity).is_err() {
-                            continue;
-                        }
-                        let Some((run, pid)) = identity.trim().split_once(' ') else {
-                            continue;
-                        };
-                        let Ok(pid) = pid.parse::<u32>() else {
-                            continue;
-                        };
-                        let process = orbit_common::process::signal::BoundProcess::bind(pid, None)
-                            .ok()
-                            .flatten();
-                        let _ =
-                            writeln!(std::io::stderr(), "owned substitute: run={run} pid={pid}");
-                        workers
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .push(OwnedWorker {
-                                run: run.to_string(),
-                                pid,
-                                process,
-                                control: reader.into_inner(),
-                                released: false,
-                                kill_at: None,
-                            });
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                    Err(_) => break,
-                }
-            }
-        })
-    };
-    OwnedWorkers {
-        marker: path.to_path_buf(),
-        repo,
-        workers,
-        stop,
-        acceptor: Some(acceptor),
-        cleaned: false,
-        before_kill_signal: None,
-        after_kill_deadline: None,
-        before_install,
-        root: None,
-    }
 }
 
 #[cfg(unix)]
@@ -337,6 +212,17 @@ impl OwnedWorkers {
     }
 }
 
+#[cfg(not(unix))]
+impl OwnedWorkers {
+    pub(super) fn release_and_wait(&mut self, _expected: &[String]) {
+        std::fs::write(&self.marker, "").unwrap();
+    }
+
+    /// No launch record exists here to confirm an exit, so the root is not
+    /// retained: the non-Unix contract stays marker-only.
+    pub(super) fn retain_workspace(&mut self, _root: std::sync::Arc<tempfile::TempDir>) {}
+}
+
 #[cfg(unix)]
 impl Drop for OwnedWorkers {
     fn drop(&mut self) {
@@ -349,6 +235,131 @@ impl Drop for OwnedWorkers {
                 panic!("owned worker cleanup failed: {error}");
             }
         }
+    }
+}
+
+pub(super) fn install(path: &Path, mode: &str) {
+    install_with_control(path, mode, "", "");
+}
+
+/// Gate marker observation until the audit fixture releases its owned worker.
+/// Other callers retain the original three modes and their polling contracts.
+#[cfg(unix)]
+pub(super) fn install_owned(path: &Path) -> std::net::TcpListener {
+    install_owned_with_identity_gate(path, "")
+}
+
+/// Hold identity preparation behind a real socket for the audit regression.
+#[cfg(unix)]
+pub(super) fn install_owned_with_identity_gate(
+    path: &Path,
+    identity_gate: &str,
+) -> std::net::TcpListener {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    install_with_control(
+        path,
+        "created",
+        &listener.local_addr().unwrap().to_string(),
+        identity_gate,
+    );
+    listener
+}
+
+#[cfg(unix)]
+struct OwnedWorker {
+    run: String,
+    pid: u32,
+    process: Option<orbit_common::process::signal::BoundProcess>,
+    control: std::net::TcpStream,
+    released: bool,
+    kill_at: Option<Instant>,
+}
+
+#[cfg(unix)]
+fn reaped(pid: u32) -> bool {
+    // SAFETY: signal zero neither mutates memory nor delivers a signal.
+    let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    result == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+#[cfg(unix)]
+pub(super) fn install_owned_workers(path: &Path, repo: std::path::PathBuf) -> OwnedWorkers {
+    install_owned_workers_with_identity_gate(path, repo, "")
+}
+
+/// As [`install_owned_workers`], with each substitute held at `identity_gate`
+/// before its identity line (see [`install_owned_with_identity_gate`]).
+#[cfg(unix)]
+pub(super) fn install_owned_workers_with_identity_gate(
+    path: &Path,
+    repo: std::path::PathBuf,
+    identity_gate: &str,
+) -> OwnedWorkers {
+    use std::io::BufRead;
+    use std::sync::atomic::Ordering;
+    let listener = install_owned_with_identity_gate(path, identity_gate);
+    let before_install = orbit_core::test_support::pipeline_workers_spawned(&repo);
+    let workers: std::sync::Arc<std::sync::Mutex<Vec<OwnedWorker>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let acceptor = {
+        let workers = workers.clone();
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((control, _)) => {
+                        let _ = control.set_nonblocking(false);
+                        let _ = control.set_read_timeout(Some(Duration::from_secs(10)));
+                        let _ = control.set_write_timeout(Some(Duration::from_secs(10)));
+                        let mut reader = std::io::BufReader::new(control);
+                        let mut identity = String::new();
+                        if reader.read_line(&mut identity).is_err() {
+                            continue;
+                        }
+                        let Some((run, pid)) = identity.trim().split_once(' ') else {
+                            continue;
+                        };
+                        let Ok(pid) = pid.parse::<u32>() else {
+                            continue;
+                        };
+                        let process = orbit_common::process::signal::BoundProcess::bind(pid, None)
+                            .ok()
+                            .flatten();
+                        let _ =
+                            writeln!(std::io::stderr(), "owned substitute: run={run} pid={pid}");
+                        workers
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(OwnedWorker {
+                                run: run.to_string(),
+                                pid,
+                                process,
+                                control: reader.into_inner(),
+                                released: false,
+                                kill_at: None,
+                            });
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        })
+    };
+    OwnedWorkers {
+        marker: path.to_path_buf(),
+        repo,
+        workers,
+        stop,
+        acceptor: Some(acceptor),
+        cleaned: false,
+        before_kill_signal: None,
+        after_kill_deadline: None,
+        before_install,
+        root: None,
     }
 }
 
@@ -391,9 +402,10 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
             "schemaVersion: 2\nkind: Job\nmetadata:\n  name: delayed_reap\nspec:\n  state: enabled\n  steps:\n    - id: nap\n      spec:\n        type: deterministic\n        action: sleep\n        config: {}\n",
         )
         .unwrap();
-        let runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-            .unwrap()
-            .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+            crate::dispatch_admission::PressureProbe::calm(),
+        );
         let marker = root.path().join("worker-release");
         let mut owned = install_owned_workers(&marker, repo.clone());
         // Control the marker separately so the second case can stay live
@@ -434,8 +446,8 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
         // The in-process executor has already settled this run, as in the
         // drain tests. Only substitute/observer teardown remains.
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         jobs.mark_job_run_running(&run, chrono::Utc::now(), std::process::id())
             .unwrap();
@@ -479,7 +491,6 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
 #[cfg(unix)]
 #[test]
 fn a_held_pre_handshake_worker_keeps_its_workspace_through_an_assertion_unwind() {
-    use orbit_core::runtime::OrbitRuntime;
     use orbit_core::test_support::{pipeline_worker_observer_completed, pipeline_workers_spawned};
     use std::sync::Arc;
 
@@ -513,9 +524,10 @@ fn a_held_pre_handshake_worker_keeps_its_workspace_through_an_assertion_unwind()
     gate.set_nonblocking(true).unwrap();
     let gate_addr = gate.local_addr().unwrap().to_string();
     let marker = root_path.join("worker-release");
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-        .unwrap()
-        .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+        crate::dispatch_admission::PressureProbe::calm(),
+    );
 
     let mut held = None;
     let mut launched = None;
@@ -585,7 +597,6 @@ fn a_held_pre_handshake_worker_keeps_its_workspace_through_an_assertion_unwind()
 #[cfg(unix)]
 #[test]
 fn an_unwritable_release_marker_still_settles_and_keeps_the_workspace() {
-    use orbit_core::runtime::OrbitRuntime;
     use orbit_core::test_support::{pipeline_worker_observer_completed, pipeline_workers_spawned};
     use std::sync::Arc;
 
@@ -621,9 +632,10 @@ fn an_unwritable_release_marker_still_settles_and_keeps_the_workspace() {
     // A directory at the marker path makes the marker write fail with EISDIR.
     let marker = root_path.join("worker-release");
     std::fs::create_dir(&marker).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-        .unwrap()
-        .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+        crate::dispatch_admission::PressureProbe::calm(),
+    );
 
     let mut owned = install_owned_workers_with_identity_gate(&marker, repo.clone(), &gate_addr);
     owned.retain_workspace(root.clone());
@@ -692,7 +704,7 @@ fn an_unwritable_release_marker_still_settles_and_keeps_the_workspace() {
 struct CallerWorkspace {
     root: std::sync::Arc<tempfile::TempDir>,
     repo: std::path::PathBuf,
-    runtime: orbit_core::runtime::OrbitRuntime,
+    runtime: orbit_core::runtime::Run,
 }
 
 #[cfg(unix)]
@@ -713,9 +725,10 @@ impl CallerWorkspace {
             ),
         )
         .unwrap();
-        let runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-            .unwrap()
-            .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+            crate::dispatch_admission::PressureProbe::calm(),
+        );
         Self {
             root,
             repo,
@@ -839,8 +852,8 @@ fn ordinary_teardown_releases_a_fixture_owned_root() {
     // The in-process executor would settle the run; only substitute and
     // observer teardown remain.
     let jobs = orbit_core::runtime::JobRuns::shared(
-        fixture.runtime.sqlite_store().unwrap(),
-        fixture.runtime.workspace_id().unwrap(),
+        fixture.runtime.stored().sqlite_store().unwrap(),
+        fixture.runtime.base().workspace_id().unwrap(),
     );
     jobs.mark_job_run_running(&run, chrono::Utc::now(), std::process::id())
         .unwrap();
@@ -877,17 +890,6 @@ pub(super) fn install_owned_workers(path: &Path, _repo: std::path::PathBuf) -> O
     OwnedWorkers {
         marker: path.to_path_buf(),
     }
-}
-
-#[cfg(not(unix))]
-impl OwnedWorkers {
-    pub(super) fn release_and_wait(&mut self, _expected: &[String]) {
-        std::fs::write(&self.marker, "").unwrap();
-    }
-
-    /// No launch record exists here to confirm an exit, so the root is not
-    /// retained: the non-Unix contract stays marker-only.
-    pub(super) fn retain_workspace(&mut self, _root: std::sync::Arc<tempfile::TempDir>) {}
 }
 
 fn install_with_control(path: &Path, mode: &str, control: &str, identity_gate: &str) {

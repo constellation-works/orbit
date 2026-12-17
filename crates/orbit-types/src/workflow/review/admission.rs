@@ -61,7 +61,7 @@ const PREFLIGHT_PASSED_DECISION: &str = "preflight_passed";
 /// `before-pr` is deprecated but preserved byte-for-byte for already-admitted
 /// runs, claims, resumes, and evidence; new admissions prefer `none` or
 /// `before-landing`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ReviewTiming {
     /// The run delivers without a before-PR review.
@@ -111,6 +111,28 @@ pub enum ReviewLayer {
 }
 
 impl ReviewLayer {
+    /// The layer a captured timing is, if it is one before landing.
+    pub fn from_timing(timing: ReviewTiming) -> Option<Self> {
+        match timing {
+            ReviewTiming::BeforePr => Some(ReviewLayer::BeforePr),
+            ReviewTiming::BeforeLanding => Some(ReviewLayer::BeforeLanding),
+            ReviewTiming::None | ReviewTiming::AfterLanding => None,
+        }
+    }
+
+    /// Read the layer a run input requests under [`REVIEW_REQUEST_KEY`]. A
+    /// present value that names no layer is an error, never ignored.
+    pub fn from_run_input(input: &Value) -> Result<Option<Self>, ReviewAdmissionError> {
+        match input.get(REVIEW_REQUEST_KEY) {
+            None | Some(Value::Null) => Ok(None),
+            Some(raw) => serde_json::from_value(raw.clone()).map(Some).map_err(|_| {
+                ReviewAdmissionError::MalformedRequest {
+                    found: raw.to_string(),
+                }
+            }),
+        }
+    }
+
     /// Whether this run-request layer is deprecated but still honoured.
     pub fn is_deprecated(self) -> bool {
         matches!(self, ReviewLayer::BeforePr)
@@ -129,33 +151,11 @@ impl ReviewLayer {
         }
     }
 
-    /// The layer a captured timing is, if it is one before landing.
-    pub fn from_timing(timing: ReviewTiming) -> Option<Self> {
-        match timing {
-            ReviewTiming::BeforePr => Some(ReviewLayer::BeforePr),
-            ReviewTiming::BeforeLanding => Some(ReviewLayer::BeforeLanding),
-            ReviewTiming::None | ReviewTiming::AfterLanding => None,
-        }
-    }
-
     /// The workspace setting that applies this layer, as `key = value`.
     pub fn config_setting(self) -> &'static str {
         match self {
             ReviewLayer::BeforePr => "review.timing = before_pr",
             ReviewLayer::BeforeLanding => "review.timing = before_landing",
-        }
-    }
-
-    /// Read the layer a run input requests under [`REVIEW_REQUEST_KEY`]. A
-    /// present value that names no layer is an error, never ignored.
-    pub fn from_run_input(input: &Value) -> Result<Option<Self>, ReviewAdmissionError> {
-        match input.get(REVIEW_REQUEST_KEY) {
-            None | Some(Value::Null) => Ok(None),
-            Some(raw) => serde_json::from_value(raw.clone()).map(Some).map_err(|_| {
-                ReviewAdmissionError::MalformedRequest {
-                    found: raw.to_string(),
-                }
-            }),
         }
     }
 }
@@ -244,7 +244,7 @@ pub struct ReviewAdmission {
     /// The workspace's `review.host_evidence` rules: checks a claimed leaf's
     /// host owes for the paths it changed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub host_evidence: Vec<super::super::HostEvidenceRule>,
+    pub host_evidence: Vec<crate::workflow::HostEvidenceRule>,
     /// [ORB-22808] The selective before-landing policy an earlier build
     /// captured. Selective review was removed: nothing produces or reads it,
     /// and it stays until 2026-12-08 so those runs' snapshots still load.
@@ -352,6 +352,82 @@ impl ReviewGateAdmissionOutput {
             Self::PreflightPassed { .. } => Some(PREFLIGHT_PASSED_DECISION),
             Self::NotApplicable(_) => None,
         }
+    }
+}
+
+impl Serialize for ReviewGateAdmissionOutput {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        /// `applies` first, then the case's own fields in order.
+        #[derive(Serialize)]
+        struct Tagged<'a, T> {
+            applies: bool,
+            #[serde(flatten)]
+            body: &'a T,
+        }
+        #[derive(Serialize)]
+        struct Preflight<'a> {
+            decision: &'static str,
+            lineage_key: &'a str,
+        }
+        match self {
+            Self::Admitted(admitted) => Tagged {
+                applies: true,
+                body: admitted.as_ref(),
+            }
+            .serialize(serializer),
+            Self::PreflightPassed { lineage_key } => Tagged {
+                applies: true,
+                body: &Preflight {
+                    decision: PREFLIGHT_PASSED_DECISION,
+                    lineage_key,
+                },
+            }
+            .serialize(serializer),
+            Self::NotApplicable(not_applicable) => Tagged {
+                applies: false,
+                body: not_applicable,
+            }
+            .serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ReviewGateAdmissionOutput {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// The fields that choose the case.
+        #[derive(Deserialize)]
+        struct Head {
+            applies: bool,
+            #[serde(default)]
+            decision: Option<HeadDecision>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum HeadDecision {
+            PreflightPassed,
+            #[serde(other)]
+            Review,
+        }
+        #[derive(Deserialize)]
+        struct Preflight {
+            lineage_key: String,
+        }
+        let value = Value::deserialize(deserializer)?;
+        let head = Head::deserialize(&value).map_err(D::Error::custom)?;
+        let output = match (head.applies, head.decision) {
+            (false, _) => Self::NotApplicable(
+                ReviewGateNotApplicable::deserialize(&value).map_err(D::Error::custom)?,
+            ),
+            (true, Some(HeadDecision::PreflightPassed)) => Self::PreflightPassed {
+                lineage_key: Preflight::deserialize(&value)
+                    .map_err(D::Error::custom)?
+                    .lineage_key,
+            },
+            (true, _) => Self::Admitted(Box::new(
+                ReviewGateAdmitted::deserialize(&value).map_err(D::Error::custom)?,
+            )),
+        };
+        Ok(output)
     }
 }
 
@@ -515,82 +591,6 @@ impl ReviewGateNotApplicable {
             timing_source: admission.map(|admission| admission.timing_source.clone()),
             selective_receipt: None,
         }
-    }
-}
-
-impl Serialize for ReviewGateAdmissionOutput {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        /// `applies` first, then the case's own fields in order.
-        #[derive(Serialize)]
-        struct Tagged<'a, T> {
-            applies: bool,
-            #[serde(flatten)]
-            body: &'a T,
-        }
-        #[derive(Serialize)]
-        struct Preflight<'a> {
-            decision: &'static str,
-            lineage_key: &'a str,
-        }
-        match self {
-            Self::Admitted(admitted) => Tagged {
-                applies: true,
-                body: admitted.as_ref(),
-            }
-            .serialize(serializer),
-            Self::PreflightPassed { lineage_key } => Tagged {
-                applies: true,
-                body: &Preflight {
-                    decision: PREFLIGHT_PASSED_DECISION,
-                    lineage_key,
-                },
-            }
-            .serialize(serializer),
-            Self::NotApplicable(not_applicable) => Tagged {
-                applies: false,
-                body: not_applicable,
-            }
-            .serialize(serializer),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for ReviewGateAdmissionOutput {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        /// The fields that choose the case.
-        #[derive(Deserialize)]
-        struct Head {
-            applies: bool,
-            #[serde(default)]
-            decision: Option<HeadDecision>,
-        }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "snake_case")]
-        enum HeadDecision {
-            PreflightPassed,
-            #[serde(other)]
-            Review,
-        }
-        #[derive(Deserialize)]
-        struct Preflight {
-            lineage_key: String,
-        }
-        let value = Value::deserialize(deserializer)?;
-        let head = Head::deserialize(&value).map_err(D::Error::custom)?;
-        let output = match (head.applies, head.decision) {
-            (false, _) => Self::NotApplicable(
-                ReviewGateNotApplicable::deserialize(&value).map_err(D::Error::custom)?,
-            ),
-            (true, Some(HeadDecision::PreflightPassed)) => Self::PreflightPassed {
-                lineage_key: Preflight::deserialize(&value)
-                    .map_err(D::Error::custom)?
-                    .lineage_key,
-            },
-            (true, _) => Self::Admitted(Box::new(
-                ReviewGateAdmitted::deserialize(&value).map_err(D::Error::custom)?,
-            )),
-        };
-        Ok(output)
     }
 }
 

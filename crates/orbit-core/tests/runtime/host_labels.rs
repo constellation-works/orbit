@@ -9,7 +9,7 @@ use orbit_common::OrbitError;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::HostOs;
@@ -20,26 +20,31 @@ use tempfile::TempDir;
 
 /// A workspace runtime admitting tasks as a host running `os` with
 /// `machine.labels` set to `labels` (already normalized) would.
-fn runtime_on(os: HostOs, labels: &[&str]) -> (TempDir, OrbitRuntime) {
+fn runtime_on(os: HostOs, labels: &[&str]) -> (TempDir, Run) {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .expect("build runtime")
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
-        .with_host_os(Some(os))
-        .with_machine_labels(labels.iter().map(ToString::to_string).collect());
+    let runtime = orbit_core::runtime::with_machine_labels(
+        orbit_core::runtime::with_host_os(
+            orbit_core::runtime::with_host_resource_probe(
+                orbit_core::composition::from_roots(&global, &workspace).expect("build runtime"),
+                super::dispatch_admission::PressureProbe::calm(),
+            ),
+            Some(os),
+        ),
+        labels.iter().map(ToString::to_string).collect(),
+    );
     (root, runtime)
 }
 
-fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], labels: &[&str]) -> Task {
+fn task(runtime: &Run, title: &str, tags: &[&str], labels: &[&str]) -> Task {
     let file = format!(
         "fixture-{}.txt",
-        task::list_task_metadata(runtime).unwrap().len()
+        task::list_task_metadata(runtime.stored()).unwrap().len()
     );
-    std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
+    std::fs::write(runtime.base().paths().repo_root.join(&file), "fixture\n").unwrap();
     task::add_task(
         runtime,
         TaskAddParams {
@@ -58,7 +63,7 @@ fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], labels: &[&str]) -> 
     .expect("seed task")
 }
 
-fn backlog(runtime: &OrbitRuntime) -> Value {
+fn backlog(runtime: &Run) -> Value {
     orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "list_backlog_tasks",
@@ -86,9 +91,8 @@ fn excluded<'a>(output: &'a Value, task: &str) -> Option<&'a Value> {
         .find(|entry| entry["id"] == task)
 }
 
-fn show(runtime: &OrbitRuntime, task: &str) -> Value {
-    runtime
-        .run_tool("orbit.task.show", json!({"id": task}))
+fn show(runtime: &Run, task: &str) -> Value {
+    orbit_core::adapter::tool_execution::run_tool(runtime, "orbit.task.show", json!({"id": task}))
         .expect("show task")
 }
 
@@ -118,7 +122,7 @@ fn a_host_without_the_labels_withholds_the_task_and_names_the_wait() {
     assert_eq!(shown["requires_labels"], json!(["gpu"]), "{shown}");
     assert!(shown.get("placement_wait").is_none(), "{shown}");
 
-    let plain = gpu.clone().with_machine_labels(Vec::new());
+    let plain = orbit_core::runtime::with_machine_labels(gpu.clone(), Vec::new());
     let wait = "waits for a host labelled `gpu` (requires_labels); this host lacks `gpu`";
     let discovered = backlog(&plain);
     assert_eq!(
@@ -148,9 +152,12 @@ fn a_host_without_the_labels_withholds_the_task_and_names_the_wait() {
 
     let shown = show(&plain, &labelled.id);
     assert_eq!(shown["placement_wait"], placement, "{shown}");
-    let listed = plain
-        .run_tool("orbit.task.list", json!({"status": "backlog"}))
-        .expect("list tasks");
+    let listed = orbit_core::adapter::tool_execution::run_tool(
+        &plain,
+        "orbit.task.list",
+        json!({"status": "backlog"}),
+    )
+    .expect("list tasks");
     let row = listed["tasks"]
         .as_array()
         .unwrap()
@@ -179,7 +186,7 @@ fn a_host_without_the_labels_withholds_the_task_and_names_the_wait() {
         "{refused}"
     );
 
-    let mac = plain.clone().with_host_os(Some(HostOs::Macos));
+    let mac = orbit_core::runtime::with_host_os(plain.clone(), Some(HostOs::Macos));
     let on_mac = backlog(&mac);
     assert_eq!(admitted(&on_mac), vec![anywhere.id], "{on_mac}");
     assert_eq!(
@@ -196,16 +203,16 @@ fn a_host_without_the_labels_withholds_the_task_and_names_the_wait() {
 fn an_unservable_label_requirement_is_refused_on_add_and_update() {
     let (root, runtime) = runtime_on(HostOs::Linux, &["xcode-cli"]);
     let workspace = root.path().join("repo").to_string_lossy().into_owned();
-    let add = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "Needs a GPU", "description": "Fixture.", "requires_labels": "gpu,cuda",
-                "acceptance_criteria": ["Observable."], "complexity": "low", "model": "codex",
-                "workspace": workspace,
-            }),
-        )
-        .expect_err("no host carries gpu");
+    let add = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "title": "Needs a GPU", "description": "Fixture.", "requires_labels": "gpu,cuda",
+            "acceptance_criteria": ["Observable."], "complexity": "low", "model": "codex",
+            "workspace": workspace,
+        }),
+    )
+    .expect_err("no host carries gpu");
     assert!(
         matches!(&add, OrbitError::InvalidInput(message)
             if message.contains("no host carries `cuda`, `gpu`")
@@ -213,40 +220,40 @@ fn an_unservable_label_requirement_is_refused_on_add_and_update() {
                 && message.contains("machine.labels")),
         "{add}"
     );
-    let combined = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "Xcode on a Mac", "description": "Fixture.", "tags": ["os:macos"],
-                "requires_labels": ["xcode-cli"], "acceptance_criteria": ["Observable."],
-                "complexity": "low", "model": "codex", "workspace": workspace,
-            }),
-        )
-        .expect_err("the only xcode-cli host runs Linux");
+    let combined = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "title": "Xcode on a Mac", "description": "Fixture.", "tags": ["os:macos"],
+            "requires_labels": ["xcode-cli"], "acceptance_criteria": ["Observable."],
+            "complexity": "low", "model": "codex", "workspace": workspace,
+        }),
+    )
+    .expect_err("the only xcode-cli host runs Linux");
     assert!(
         matches!(&combined, OrbitError::InvalidInput(message)
             if message.contains("no single host carries all of them")),
         "{combined}"
     );
     assert!(
-        task::list_tasks(&runtime).unwrap().is_empty(),
+        task::list_tasks(runtime.stored()).unwrap().is_empty(),
         "nothing was created"
     );
 
     let valid = task(&runtime, "valid", &[], &[]);
-    let update = runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": valid.id, "requires_labels": ["gpu"], "model": "codex",
+    let update = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": valid.id, "requires_labels": ["gpu"], "model": "codex",
                 "workspace": workspace}),
-        )
-        .expect_err("no host carries gpu");
+    )
+    .expect_err("no host carries gpu");
     assert!(
         matches!(&update, OrbitError::InvalidInput(message) if message.contains("`gpu`")),
         "{update}"
     );
     assert!(
-        task::get_task(&runtime, &valid.id)
+        task::get_task(runtime.stored(), &valid.id)
             .unwrap()
             .requires_labels
             .is_empty()
@@ -256,15 +263,17 @@ fn an_unservable_label_requirement_is_refused_on_add_and_update() {
         (json!(["Xcode-CLI"]), vec!["xcode-cli"]),
         (json!([]), vec![]),
     ] {
-        runtime
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": valid.id, "requires_labels": labels, "model": "codex",
+        orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.task.update",
+            json!({"id": valid.id, "requires_labels": labels, "model": "codex",
                     "workspace": workspace}),
-            )
-            .expect("a servable requirement is stored");
+        )
+        .expect("a servable requirement is stored");
         assert_eq!(
-            task::get_task(&runtime, &valid.id).unwrap().requires_labels,
+            task::get_task(runtime.stored(), &valid.id)
+                .unwrap()
+                .requires_labels,
             stored
         );
     }
@@ -281,59 +290,60 @@ fn a_tags_only_update_rechecks_the_stored_label_requirement() {
     let workspace = root.path().join("repo").to_string_lossy().into_owned();
     let labelled = task(&runtime, "labelled", &["os:linux"], &["gpu"]);
 
-    let retagged = runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": labelled.id, "tags": ["os:macos"], "model": "codex",
+    let retagged = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": labelled.id, "tags": ["os:macos"], "model": "codex",
                 "workspace": workspace}),
-        )
-        .expect_err("no host carries gpu with os:macos");
+    )
+    .expect_err("no host carries gpu with os:macos");
     assert!(
         matches!(&retagged, OrbitError::InvalidInput(message)
             if message.contains("no single host carries all of them together")),
         "{retagged}"
     );
-    let stored = task::get_task(&runtime, &labelled.id).unwrap();
+    let stored = task::get_task(runtime.stored(), &labelled.id).unwrap();
     assert_eq!(stored.tags, vec!["os:linux".to_string()]);
     assert_eq!(stored.requires_labels, vec!["gpu".to_string()]);
 
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": labelled.id, "tags": ["os:linux", "triage"], "model": "codex",
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": labelled.id, "tags": ["os:linux", "triage"], "model": "codex",
                 "workspace": workspace}),
-        )
-        .expect("a tags edit the requirement survives is stored");
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": labelled.id, "tags": ["os:linux"], "requires_labels": ["GPU"],
+    )
+    .expect("a tags edit the requirement survives is stored");
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": labelled.id, "tags": ["os:linux"], "requires_labels": ["GPU"],
                 "model": "codex", "workspace": workspace}),
-        )
-        .expect("a combined edit that stays servable is stored");
+    )
+    .expect("a combined edit that stays servable is stored");
     assert_eq!(
-        task::get_task(&runtime, &labelled.id)
+        task::get_task(runtime.stored(), &labelled.id)
             .unwrap()
             .requires_labels,
         vec!["gpu".to_string()]
     );
 
-    let mac = runtime.clone().with_host_os(Some(HostOs::Macos));
-    mac.run_tool(
+    let mac = orbit_core::runtime::with_host_os(runtime.clone(), Some(HostOs::Macos));
+    orbit_core::adapter::tool_execution::run_tool(
+        &mac,
         "orbit.task.update",
         json!({"id": labelled.id, "title": "renamed", "model": "codex",
             "workspace": workspace}),
     )
     .expect("bookkeeping does not re-check the fleet");
 
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": labelled.id, "tags": ["os:macos"], "requires_labels": [],
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": labelled.id, "tags": ["os:macos"], "requires_labels": [],
                 "model": "codex", "workspace": workspace}),
-        )
-        .expect("clearing the requirement with the retag is stored");
-    let cleared = task::get_task(&runtime, &labelled.id).unwrap();
+    )
+    .expect("clearing the requirement with the retag is stored");
+    let cleared = task::get_task(runtime.stored(), &labelled.id).unwrap();
     assert!(cleared.requires_labels.is_empty());
     assert_eq!(cleared.tags, vec!["os:macos".to_string()]);
 }

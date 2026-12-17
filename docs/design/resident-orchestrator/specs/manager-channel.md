@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, spec, mcp]
 related_features: [resident-orchestrator, operator-attention, fleet-notices, human-decision-channel]
 related_artifacts: [ORB-21229, ORB-21242, ORB-21245]
-last_updated: 2026-11-28
+created_date: 2026-11-01
 ---
 
 # Spec: Manager channel

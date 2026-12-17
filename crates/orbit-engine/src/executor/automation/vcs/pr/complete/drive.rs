@@ -4,14 +4,11 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::CompletionHold;
 use serde_json::Value;
 
-use super::poll_state::{
+use super::poll::state::{
     CandidateHold, CheckRecovery, DriveScope, MergeState, PollDriver, RefreshState, WaitBudget,
 };
 use super::reviewed::reviewed_head_sha;
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment,
-};
+use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::completion_hold::CompletionHoldCheck;
@@ -20,6 +17,7 @@ use crate::executor::automation::vcs::pr::auto_fix::{
 };
 use crate::executor::automation::vcs::pr::head_lag::HeadLag;
 use crate::executor::automation::vcs::pr_answers::{DeliveryEvidence, DeliveryPin};
+use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
 /// Default budget for waiting out required checks before giving up.
 const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;
@@ -37,6 +35,7 @@ const MAX_POLL_INTERVAL_SECONDS: u64 = 10 * 60;
 pub(super) struct DeliveredMerge {
     pub(super) outcome: Value,
     pub(super) evidence: DeliveryEvidence,
+    pub(super) preflight_bubblewrap: Option<PreflightBubblewrap>,
 }
 
 /// How driving the PR ended without an error.
@@ -77,7 +76,7 @@ pub(super) fn drive_pr_to_merged<H>(
     drive: CompletionDrive<'_>,
 ) -> Result<Delivery, OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let mut diagnostic = None;
     let auto_fix = drive.auto_fix;
@@ -107,7 +106,7 @@ fn drive_pr_to_merged_observed<H>(
     >,
 ) -> Result<Delivery, OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let CompletionDrive {
         input,
@@ -161,26 +160,32 @@ where
     // through authenticated repair publications, or when bounded conflict
     // repair rewrites and lease-pushes the same branch.
     let mut pin = DeliveryPin::from_input(input);
+    let operator_merge_url = match task_ids {
+        [task_id] => host.pending_operator_merge(task_id, pr_number)?,
+        _ => None,
+    };
     if let Some(auto_fix) = auto_fix {
         // An earlier round of this run may have published a repaired head,
         // and the executor may have committed a check repair since.
         adopt_published_repairs(host, auto_fix, pr_number, &mut pin)?;
-        match publish_local_repair(
-            host,
-            input,
-            auto_fix,
-            workspace_path,
-            pr_number,
-            &pin,
-            reviewed_head_sha.is_some(),
-        )? {
-            LocalRepair::None => {}
-            LocalRepair::Published(head) => pin.adopt_refreshed_candidate(Some(&head)),
-            LocalRepair::ForReview(rebased) => {
-                return Ok(Delivery::RebasedForReview {
-                    rebased,
-                    reason: "auto_fix_repaired_reviewed_head",
-                });
+        if operator_merge_url.is_none() {
+            match publish_local_repair(
+                host,
+                input,
+                auto_fix,
+                workspace_path,
+                pr_number,
+                &pin,
+                reviewed_head_sha.is_some(),
+            )? {
+                LocalRepair::None => {}
+                LocalRepair::Published(head) => pin.adopt_refreshed_candidate(Some(&head)),
+                LocalRepair::ForReview(rebased) => {
+                    return Ok(Delivery::RebasedForReview {
+                        rebased,
+                        reason: "auto_fix_repaired_reviewed_head",
+                    });
+                }
             }
         }
     }
@@ -209,11 +214,15 @@ where
         pin,
         refresh: RefreshState::default(),
         checks: CheckRecovery::new(HeadLag::new(
-            host.process_env(),
+            host.run_settings().execution.delivery.clone(),
             max_wait_seconds,
             poll_interval_seconds,
         )),
-        merge: MergeState::default(),
+        merge: MergeState {
+            operator_merge_pending: operator_merge_url.is_some(),
+            waited_pr_url: operator_merge_url,
+            ..MergeState::default()
+        },
         hold: CandidateHold {
             check: hold_check.cloned(),
             cleared: None,

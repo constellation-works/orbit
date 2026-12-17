@@ -13,10 +13,10 @@
 //! crew or registry.
 //!
 //! The `[machine]` table — this machine's generated `id`, operator-chosen
-//! `name`, and immutable `task_prefix` — is global-only. A workspace file that
-//! supplies it is refused at load, and `orbit config set` refuses it without
-//! `--global`. `machine.id` and `machine.task_prefix` are never settable:
-//! `orbit init` writes them once.
+//! `name`, and immutable `task_prefix` — and the `[acts]` table are
+//! global-only. A workspace file that supplies either is refused at load, and
+//! `orbit config set` refuses their keys without `--global`. `machine.id` and
+//! `machine.task_prefix` are never settable: `orbit init` writes them once.
 //!
 //! Three security-sensitive settings are replace-only when a workspace file
 //! exists: `execution.codex.sandbox`, `execution.codex.approval_policy`, and
@@ -83,6 +83,8 @@
 //! - `experiment_keys` — typed workflow keys admitted for task-local experiments.
 //! - `review_skip_tags` — the `[workflow.review_skip_tags.<tag>]` review-skip mapping.
 //! - `completion_hold` — admission of the `[[completion.hold]]` rules.
+//! - `act_allow` — the `[[acts.allow]]` pre-approved command lines, the word
+//!   reader and the matcher (operator acts §5.1).
 //! - `store` — comment-preserving [`ConfigStore`] edits, the per-file write lock
 //!   and an atomic save that refuses to replace a file changed since the store
 //!   read it.
@@ -93,6 +95,7 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+mod act_allow;
 mod alias;
 mod completion_hold;
 mod consensus_policy;
@@ -106,18 +109,18 @@ mod lock_modes;
 mod memory_limit;
 mod operation;
 mod persistence;
-
 mod pilot_note;
-
 mod plugin_enablement;
 mod plugins;
 mod provider_limit;
 mod raw;
+mod reader;
 mod registry;
 mod regression_layers;
 mod resolved;
 mod review_skip_tags;
 mod roots;
+mod run_binding;
 mod seed;
 mod seeding;
 mod store;
@@ -130,6 +133,10 @@ use std::path::{Path, PathBuf};
 use crew::{auto_effort as crew_auto_effort, pools as crew_pools, task_type as crew_task_type};
 use document::{io as config_io, parse as config_toml, paths as config_document};
 
+pub use act_allow::{
+    ACTS_ALLOW_KEY, ActAllowCheck, ActAllowEntry, ActAllowList, ActAllowMiss, AllowApproval,
+    AllowBy, NotPlain, read_plain_words, read_shell_words,
+};
 pub use alias::{WorkerContainmentMode, deprecated_key_rewrites};
 pub use consensus_policy::{CONSENSUS_KEY, ConsensusQuorum, ConsensusSettings};
 pub use crew_auto_effort::{AUTO_EFFORT_BANDS_KEY, AutoEffortBand, AutoEffortPolicy};
@@ -170,13 +177,14 @@ pub use provider_limit::{
     ProviderLimitExplicitCrews, ProviderLimitPolicy, ProviderLimitTarget, ProviderLimitThreshold,
     USAGE_PRESSURE_CAP, USAGE_PRESSURE_STRENGTH, UsagePressurePolicy,
 };
+pub use reader::ConfigReader;
 pub use registry::{
     AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT, AUTO_CONCURRENCY_HEAD_MAX_WAIT_MINUTES,
     AUTO_CONCURRENCY_HEAD_STUCK_PASSES, AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,
-    AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, CONFIG_KEY_REGISTRY,
+    AUTO_CONCURRENCY_PROFILE_WINDOW, ActsSettings, AutoConcurrencySettings, CONFIG_KEY_REGISTRY,
     ConfigAllowedValues, ConfigKeyDescriptor, ConfigKeyTier, ConfigSection, ConfigSnapshot,
-    ExperimentSettings, MachineSettings, MachineWebSettings, MidRunSteeringSettings,
-    ResidentSeatSettings, ResourceThrottleSettings, StandingDrainSettings,
+    CouncilCeiling, ExperimentSettings, MachineSettings, MachineWebSettings,
+    MidRunSteeringSettings, ResidentSeatSettings, ResourceThrottleSettings, StandingDrainSettings,
     WorkerContainmentSettings, admit_config_key, admit_settable_config_key, config_key_options,
     describe as describe_config_key, immutable_key_note, is_global_only_key,
     parse_resident_shift_start,
@@ -184,12 +192,14 @@ pub use registry::{
 pub use regression_layers::RegressionLayerDefinition;
 pub use resolved::{
     CodexExecutionPolicy, CompatibilityConfigKey, CompatibilityConfigKeyDisposition,
-    ExecutionEnvPolicy, PrSettings, RETIRED_SYSTEM_CREW, RETIRED_SYSTEM_CREW_WARNING,
-    ResolvedConfig, compatibility_config_keys_at, compatibility_config_keys_present,
-    disabled_crew_message, executor_host_os, names_retired_system_crew,
+    ExecutionEnvPolicy, OwnerJobOrigin, PrSettings, RETIRED_SYSTEM_CREW,
+    RETIRED_SYSTEM_CREW_WARNING, ResolvedConfig, compatibility_config_keys_at,
+    compatibility_config_keys_present, disabled_crew_message, executor_host_os,
+    is_disabled_crew_message, is_retired_builtin_crew_message, names_retired_system_crew,
 };
 pub use review_skip_tags::ReviewSkipSettings;
 pub use roots::ConfigRoots;
+pub use run_binding::{RUN_BINDINGS_KEY, RunBindings, load_run_bindings};
 pub use seed::{ConfigSeed, seed_default_config, seed_new_machine_defaults, seed_workspace_review};
 pub use seeding::{
     DEMOTED_DEFAULT_AUTO_TASKS, RETIRED_DEFAULT_AUTO_TASKS, RETIRED_DEFAULT_ROUTINES,

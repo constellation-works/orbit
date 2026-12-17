@@ -32,6 +32,14 @@ impl ReviewGateRefusal {
         Self::Blocked,
     ];
 
+    /// The refusal a step `error_code` names, if it names one.
+    #[must_use]
+    pub fn from_error_code(code: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|refusal| refusal.error_code() == code)
+    }
+
     /// The step `error_code` this refusal is recorded under.
     #[must_use]
     pub const fn error_code(self) -> &'static str {
@@ -41,13 +49,5 @@ impl ReviewGateRefusal {
             Self::Abandoned => "review_abandoned",
             Self::Blocked => "review_gate_blocked",
         }
-    }
-
-    /// The refusal a step `error_code` names, if it names one.
-    #[must_use]
-    pub fn from_error_code(code: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|refusal| refusal.error_code() == code)
     }
 }

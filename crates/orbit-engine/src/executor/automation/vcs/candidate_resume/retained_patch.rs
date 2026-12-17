@@ -13,6 +13,7 @@ use orbit_types::workflow::SourceRepairRetainedPatch;
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
     git_output, git_output_bytes, git_output_bytes_with_env, git_output_with_env, git_path,
     git_run_bytes, git_success, git_timeout_error, timeout_recovery_error,
@@ -57,7 +58,7 @@ type UnmergedStages = [Option<String>; 3];
 
 /// Apply `bytes`, which must be exactly the `bound` patch, in `workspace`.
 pub(super) fn apply_retained_patch(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     bound: &SourceRepairRetainedPatch,
     bytes: &[u8],
@@ -181,7 +182,7 @@ pub(super) fn apply_retained_patch(
     })
 }
 
-fn reset_index(process_env: &orbit_common::Env, workspace: &Path) -> Result<(), OrbitError> {
+fn reset_index(process_env: &dyn VcsEnvironment, workspace: &Path) -> Result<(), OrbitError> {
     git_success(process_env, workspace, &["reset", "--quiet"])
 }
 
@@ -199,7 +200,7 @@ fn list_paths<'a>(paths: impl Iterator<Item = &'a String>) -> String {
 
 /// Unstage the candidate after an apply that never reported a result, but only
 /// when no unmerged entry is left to lose. Returns the index state to report.
-fn release_index(process_env: &orbit_common::Env, workspace: &Path) -> String {
+fn release_index(process_env: &dyn VcsEnvironment, workspace: &Path) -> String {
     match read_unmerged_stages(process_env, workspace) {
         Ok(unmerged) if unmerged.is_empty() => match reset_index(process_env, workspace) {
             Ok(()) => "The staged candidate was unstaged; the successor index matches HEAD.".into(),
@@ -221,7 +222,7 @@ fn release_index(process_env: &orbit_common::Env, workspace: &Path) -> String {
 }
 
 fn read_unmerged_stages(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
 ) -> Result<BTreeMap<String, UnmergedStages>, OrbitError> {
     let raw = git_output_bytes(process_env, workspace, &["ls-files", "--unmerged", "-z"])?;
@@ -263,7 +264,7 @@ fn read_unmerged_stages(
 /// Save the sides of every unmarked conflict, recording each durable file in
 /// `written` so a failure can still name what survives.
 fn preserve_unmarked_conflict_sides(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     patch_sha256: &str,
     pre_apply_tree: &str,
@@ -290,7 +291,7 @@ fn preserve_unmarked_conflict_sides(
 }
 
 fn preserve_path(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     conflict_root: &str,
     pre_apply_tree: &str,
@@ -358,7 +359,7 @@ fn preserve_path(
 /// before `git apply --3way` writes patch edits) using Git's signed 32-bit
 /// `int` range so out-of-range values fall back to the default marker width.
 fn configured_conflict_marker_size(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     pre_apply_tree: &str,
     path: &str,
@@ -396,7 +397,7 @@ fn configured_conflict_marker_size(
 }
 
 fn configured_conflict_marker_size_from_scratch_index(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     pre_apply_tree: &str,
     path: &str,

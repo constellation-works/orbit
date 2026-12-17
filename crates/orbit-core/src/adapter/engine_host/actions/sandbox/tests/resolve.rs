@@ -14,7 +14,7 @@ use crate::adapter::engine_host::actions::sandbox::resolve::{
     deny_registered_checkout_host_stores, resolve_fs_profile_absolute,
 };
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use crate::application::test_support::{
+use crate::composition::tests::fixture::{
     runtime_with_workspace_config, runtime_with_workspace_layout, seed_executor,
 };
 
@@ -33,10 +33,10 @@ struct CodexSideRootFixture {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl CodexSideRootFixture {
-    fn new(runtime: &crate::OrbitRuntime) -> Self {
+    fn new(runtime: &crate::runtime::Run) -> Self {
         let canonical = |path: &std::path::Path| path.canonicalize().expect("canonical root");
-        let orbit = canonical(&runtime.paths().orbit_dir);
-        let global = canonical(&runtime.paths().global_dir);
+        let orbit = canonical(&runtime.base().paths().orbit_dir);
+        let global = canonical(&runtime.base().paths().global_dir);
         let file = |path: std::path::PathBuf| {
             std::fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
             std::fs::write(&path, "host").expect("write fixture file");
@@ -77,7 +77,12 @@ impl CodexSideRootFixture {
             global.join("cache/artifact"),
         ];
         let root = orbit_common::fs::physical::physical_with_missing_tail(
-            runtime.paths().repo_root.parent().expect("fixture root"),
+            runtime
+                .base()
+                .paths()
+                .repo_root
+                .parent()
+                .expect("fixture root"),
         );
         Self {
             root,
@@ -166,15 +171,16 @@ fn sbpl_regex(quoted: &str) -> regex::Regex {
 fn macos_child_profile_denies_registered_auto_task_definitions() {
     let (_root, runtime, _repo_root) = runtime_with_workspace_layout();
     let (mut resolved, _) =
-        resolve_fs_profile_absolute(&runtime, None, None).expect("resolve profile");
-    append_orbit_child_runtime_write_roots(&runtime, true, &mut resolved);
-    deny_registered_checkout_host_stores(&runtime, &mut resolved);
+        resolve_fs_profile_absolute(runtime.base(), None, None).expect("resolve profile");
+    append_orbit_child_runtime_write_roots(runtime.base(), true, &mut resolved);
+    deny_registered_checkout_host_stores(runtime.base(), &mut resolved);
 
     let workspace_orbit = runtime
+        .base()
         .paths()
         .orbit_dir
         .canonicalize()
-        .unwrap_or_else(|_| runtime.paths().orbit_dir.clone())
+        .unwrap_or_else(|_| runtime.base().paths().orbit_dir.clone())
         .display()
         .to_string();
     assert!(
@@ -188,6 +194,7 @@ fn macos_child_profile_denies_registered_auto_task_definitions() {
     #[cfg(target_os = "linux")]
     {
         let auto_task = runtime
+            .base()
             .paths()
             .orbit_dir
             .join("auto_tasks/scheduled-job.yaml");
@@ -197,7 +204,11 @@ fn macos_child_profile_denies_registered_auto_task_definitions() {
                 .is_some(),
             "registered scheduler definitions must remain unwritable"
         );
-        let task_store = runtime.paths().orbit_dir.join("tasks/ORB-00001.yaml");
+        let task_store = runtime
+            .base()
+            .paths()
+            .orbit_dir
+            .join("tasks/ORB-00001.yaml");
         assert!(
             linux_bwrap_write_grant_diagnostic(&resolved, &task_store)
                 .expect("diagnose admitted task-store write")
@@ -213,7 +224,7 @@ fn macos_child_profile_denies_registered_auto_task_definitions() {
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_worktree_sandbox_preparation_revalidates_disappearing_git_entries() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &linux_worktree_sandbox_preparation_revalidates_disappearing_git_entries,
     )) {
         return;
@@ -338,7 +349,7 @@ fn linux_worktree_sandbox_preparation_revalidates_disappearing_git_entries() {
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_worktree_sandbox_preparation_refuses_git_aliases_when_scan_workers_cannot_start() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &linux_worktree_sandbox_preparation_refuses_git_aliases_when_scan_workers_cannot_start,
     )) {
         return;
@@ -378,9 +389,9 @@ fn linux_worktree_sandbox_preparation_refuses_git_aliases_when_scan_workers_cann
 
 /// Seed Orbit's shipped executors as `orbit init` would on `target_os`.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn seed_shipped_executors(runtime: &crate::OrbitRuntime, target_os: &str) {
-    crate::application::executor::seed_default_executors_for_platform(
-        runtime.stores().executors(),
+fn seed_shipped_executors(runtime: &crate::runtime::Run, target_os: &str) {
+    crate::unit::executor::seed_default_executors_for_platform(
+        runtime.stored().stores().executors(),
         false,
         target_os,
     )
@@ -404,9 +415,14 @@ fn shipped_agent_executor_without_a_host_backend_is_refused_with_remedies() {
     seed_shipped_executors(&runtime, "windows");
 
     for provider in ["claude", "codex"] {
-        let error =
-            resolve_executor_sandbox_on(&runtime, provider, Some("implementer"), None, "windows")
-                .expect_err("an unavailable declared sandbox must not resolve to a bare spawn");
+        let error = resolve_executor_sandbox_on(
+            runtime.stored(),
+            provider,
+            Some("implementer"),
+            None,
+            "windows",
+        )
+        .expect_err("an unavailable declared sandbox must not resolve to a bare spawn");
         let DispatchError::CliInvocationPermanent(message) = error else {
             panic!("refusal must be permanent so retries do not re-attempt it: {error:?}");
         };
@@ -438,10 +454,15 @@ fn explicit_off_still_resolves_on_a_host_without_a_backend() {
     seed_executor(&runtime, "claude", Some(ExecutorSandboxKind::Off));
     seed_shipped_executors(&runtime, "windows");
 
-    let resolved =
-        resolve_executor_sandbox_on(&runtime, "claude", Some("implementer"), None, "windows")
-            .expect("explicit off resolves")
-            .expect("explicit off is carried to the runner for auditing");
+    let resolved = resolve_executor_sandbox_on(
+        runtime.stored(),
+        "claude",
+        Some("implementer"),
+        None,
+        "windows",
+    )
+    .expect("explicit off resolves")
+    .expect("explicit off is carried to the runner for auditing");
     assert_eq!(resolved.kind, ExecutorSandboxKind::Off);
     assert_eq!(
         resolved.fs_profile.name,
@@ -464,10 +485,11 @@ fn undeclared_sandbox_still_resolves_to_none_on_every_os() {
         seed_shipped_executors(&runtime, target_os);
 
         for provider in ["local-shell", "custom-agent"] {
-            let resolved = resolve_executor_sandbox_on(&runtime, provider, None, None, target_os)
-                .unwrap_or_else(|error| {
-                    panic!("{provider} on {target_os} must keep resolving: {error}")
-                });
+            let resolved =
+                resolve_executor_sandbox_on(runtime.stored(), provider, None, None, target_os)
+                    .unwrap_or_else(|error| {
+                        panic!("{provider} on {target_os} must keep resolving: {error}")
+                    });
             assert!(
                 resolved.is_none(),
                 "{provider} on {target_os} declared no sandbox: {resolved:?}"
@@ -478,7 +500,7 @@ fn undeclared_sandbox_still_resolves_to_none_on_every_os() {
 
 /// The side roots must be in play, or the reachability assertions are vacuous.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn assert_codex_side_roots_configured(runtime: &crate::OrbitRuntime) {
+fn assert_codex_side_roots_configured(runtime: &crate::runtime::Run) {
     let config = HostEnvironment::agent_provider_config(&EngineHost::new(runtime));
     let dirs: Vec<String> = serde_json::from_str(
         config
@@ -502,8 +524,9 @@ fn codex_side_roots_compile_to_store_subpaths_only() {
     let fixture = CodexSideRootFixture::new(&runtime);
     assert_codex_side_roots_configured(&runtime);
     let (mut resolved, scope) =
-        resolve_fs_profile_absolute(&runtime, None, Some(&fixture.worktree)).expect("profile");
-    append_codex_side_write_roots(&runtime, "codex", &mut resolved).expect("side roots");
+        resolve_fs_profile_absolute(runtime.base(), None, Some(&fixture.worktree))
+            .expect("profile");
+    append_codex_side_write_roots(runtime.base(), "codex", &mut resolved).expect("side roots");
 
     let sbpl = orbit_exec::compile_macos_scoped_sandbox_profile(
         &orbit_common::Env::capture(),

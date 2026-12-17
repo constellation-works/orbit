@@ -2,6 +2,7 @@
 //! its unpublished candidate, and any outcome but an approve keeps that PR
 //! open and unmerged with the task in review [ORB-14849].
 
+mod required_check;
 mod security_state;
 
 use chrono::Utc;
@@ -20,8 +21,81 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use self::required_check::{
+    a_hosted_ci_gap_no_pending_required_check_answers_still_stops_the_review,
+    a_required_check_queued_past_the_review_lands_its_reviewed_head_once_it_passes,
+    a_second_hosted_check_that_is_unmatched_or_failed_still_stops_the_review,
+    a_skipped_or_neutral_owed_check_keeps_the_reviewed_head_unmerged_until_it_succeeds,
+    an_unrun_record_no_hosted_job_covers_keeps_the_review_incomplete,
+    two_required_hosted_checks_running_one_command_are_both_deferred,
+};
 use self::security_state::security_state_review_is_required_at_the_captured_delivery_layer;
 use super::review_gate_audit::Fixture;
+
+/// A before-landing run whose candidate is published to a bare `origin`, whose
+/// reviewer left an edit that settlement committed, and whose settlement was
+/// then refused with `verdict`. The reviewer commit is local only.
+struct Stranded {
+    fixture: Fixture,
+    bare: PathBuf,
+    published: String,
+    refused: String,
+}
+
+impl Stranded {
+    fn handoff(&self) -> Value {
+        failure_handoff_after(
+            &self.fixture,
+            "landing_review_gate_settle",
+            &self.refused,
+            &json!({
+                "sync_base": {"head": "candidate"},
+                "push": {"local_sha": self.published},
+            }),
+        )
+    }
+
+    fn remote(&self, reference: &str) -> String {
+        git(&self.bare, &["rev-parse", reference])
+    }
+}
+
+/// A forge on which the reviewed PR #42 already merged as [`EXTERNAL_MERGE`].
+struct MergedForge;
+
+impl TaskPrForge for MergedForge {
+    fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
+        Ok(Vec::new())
+    }
+
+    fn merged_pull_request(
+        &self,
+        _: &Path,
+        number: u64,
+    ) -> Result<Option<MergedPullRequest>, OrbitError> {
+        Ok((number == 42).then(|| MergedPullRequest {
+            pull: ForgePullRequest {
+                number,
+                head_branch: "candidate".into(),
+                body: String::new(),
+                author: "orbit-bot".into(),
+            },
+            url: "https://github.com/owner/repo/pull/42".into(),
+            base_branch: "main".into(),
+            head_sha: "0123456789abcdef0123456789abcdef01234567".into(),
+            merge_commit: EXTERNAL_MERGE.into(),
+            merged_at: Utc::now(),
+        }))
+    }
+
+    fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
+        Ok("orbit-bot".into())
+    }
+
+    fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
+        Ok(())
+    }
+}
 
 fn an_owner_before_landing_review_keeps_the_durable_task_summary() {
     let mut fixture = Fixture::before_landing();
@@ -38,7 +112,7 @@ fn an_owner_before_landing_review_keeps_the_durable_task_summary() {
         None,
     )
     .unwrap();
-    let durable = task::get_task(&fixture.runtime, &fixture.task_id)
+    let durable = task::get_task(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .execution_summary;
     let run_id = fixture.input["job_run_id"].as_str().unwrap();
@@ -59,7 +133,7 @@ fn an_owner_before_landing_review_keeps_the_durable_task_summary() {
     fixture.admit();
     let manifest: orbit_types::workflow::ReviewManifest = serde_json::from_slice(
         &task::get_task_artifact(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             &fixture.task_id,
             orbit_types::workflow::REVIEW_MANIFEST_ARTIFACT,
         )
@@ -191,7 +265,7 @@ pub(super) fn published(fixture: &Fixture) {
 }
 
 fn status(fixture: &Fixture) -> TaskStatus {
-    task::get_task(&fixture.runtime, &fixture.task_id)
+    task::get_task(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .status
 }
@@ -199,7 +273,7 @@ fn status(fixture: &Fixture) -> TaskStatus {
 fn landing_handoff_comment_count(fixture: &Fixture, prefix: &str) -> usize {
     let run_id = fixture.input["job_run_id"].as_str().unwrap();
     let run_command = format!("orbit run show {run_id} --json");
-    task::get_task_comments(&fixture.runtime, &fixture.task_id)
+    task::get_task_comments(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .into_iter()
         .filter(|comment| comment.message.starts_with(prefix))
@@ -253,12 +327,13 @@ fn failure_handoff_after(
 fn candidate_reviewed(fixture: &Fixture) -> (orbit_types::workflow::ReviewLedger, bool) {
     let ledger = fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .read()
         .and_then(|snapshot| {
             snapshot.review().ledger(
-                &fixture.runtime.workspace_id().unwrap(),
+                &fixture.runtime.base().workspace_id().unwrap(),
                 fixture.input["admission"]["lineage_key"].as_str().unwrap(),
             )
         })
@@ -316,7 +391,7 @@ fn a_reviewer_that_leaves_only_its_initial_report_does_not_spend_the_review() {
     );
     assert!(
         task::get_task_artifact(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             &fixture.task_id,
             orbit_types::workflow::REVIEW_GATE_ARTIFACT
         )
@@ -348,7 +423,7 @@ fn a_reviewer_that_leaves_only_its_initial_report_does_not_spend_the_review() {
         candidate_reviewed(&fixture).1,
         "the resumed attempt's own verdict is the candidate's review"
     );
-    let comments = task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap();
+    let comments = task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap();
     let verdict = comments
         .iter()
         .rfind(|comment| {
@@ -418,54 +493,7 @@ fn git(cwd: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
-/// A before-landing run whose candidate is published to a bare `origin`, whose
-/// reviewer left an edit that settlement committed, and whose settlement was
-/// then refused with `verdict`. The reviewer commit is local only.
-struct Stranded {
-    fixture: Fixture,
-    bare: PathBuf,
-    published: String,
-    refused: String,
-}
-
-/// A forge on which the reviewed PR #42 already merged as [`EXTERNAL_MERGE`].
-struct MergedForge;
-
 const EXTERNAL_MERGE: &str = "94016e8238aa0cb5e1b3c9e4d2f7a6b8c0d1e2f3";
-
-impl TaskPrForge for MergedForge {
-    fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
-        Ok(Vec::new())
-    }
-
-    fn merged_pull_request(
-        &self,
-        _: &Path,
-        number: u64,
-    ) -> Result<Option<MergedPullRequest>, OrbitError> {
-        Ok((number == 42).then(|| MergedPullRequest {
-            pull: ForgePullRequest {
-                number,
-                head_branch: "candidate".into(),
-                body: String::new(),
-                author: "orbit-bot".into(),
-            },
-            url: "https://github.com/owner/repo/pull/42".into(),
-            base_branch: "main".into(),
-            head_sha: "0123456789abcdef0123456789abcdef01234567".into(),
-            merge_commit: EXTERNAL_MERGE.into(),
-            merged_at: Utc::now(),
-        }))
-    }
-
-    fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
-        Ok("orbit-bot".into())
-    }
-
-    fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
-        Ok(())
-    }
-}
 
 fn stranded(verdict: &str) -> Stranded {
     stranded_on(verdict, Fixture::before_landing())
@@ -525,24 +553,6 @@ fn stranded_on(verdict: &str, mut fixture: Fixture) -> Stranded {
     }
 }
 
-impl Stranded {
-    fn handoff(&self) -> Value {
-        failure_handoff_after(
-            &self.fixture,
-            "landing_review_gate_settle",
-            &self.refused,
-            &json!({
-                "sync_base": {"head": "candidate"},
-                "push": {"local_sha": self.published},
-            }),
-        )
-    }
-
-    fn remote(&self, reference: &str) -> String {
-        git(&self.bare, &["rev-parse", reference])
-    }
-}
-
 /// The reviewer's fix commit settled `incomplete` is not left in the run's
 /// worktree: the failure handoff pushes it onto the published head under a
 /// lease, and the PR stays unmerged with the task in review [ORB-15329].
@@ -587,10 +597,8 @@ fn an_incomplete_before_landing_review_pushes_its_reviewer_commit_and_merges_not
 /// decision; the failure handoff pushes nothing.
 fn a_before_landing_review_of_a_pr_merged_outside_orbit_says_so_and_names_the_stranded_commit() {
     let mut fixture = Fixture::before_landing();
-    fixture.runtime = fixture
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(MergedForge));
+    fixture.runtime =
+        orbit_core::runtime::with_task_pr_forge(fixture.runtime.clone(), Arc::new(MergedForge));
     let stranded = stranded_on("incomplete", fixture);
     let reviewer_commit = git(&stranded.fixture.repo, &["rev-parse", "HEAD"]);
 
@@ -602,7 +610,8 @@ fn a_before_landing_review_of_a_pr_merged_outside_orbit_says_so_and_names_the_st
         stranded.refused
     );
     let comments =
-        task::get_task_comments(&stranded.fixture.runtime, &stranded.fixture.task_id).unwrap();
+        task::get_task_comments(stranded.fixture.runtime.stored(), &stranded.fixture.task_id)
+            .unwrap();
     let verdict = comments
         .iter()
         .rfind(|comment| {
@@ -644,10 +653,8 @@ fn a_before_landing_review_of_a_pr_merged_outside_orbit_says_so_and_names_the_st
 /// settle comment must not call it worktree-only or decision-free.
 fn an_accepted_reviewer_fix_on_a_pr_merged_outside_orbit_defers_to_the_push_step() {
     let mut fixture = Fixture::before_landing();
-    fixture.runtime = fixture
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(MergedForge));
+    fixture.runtime =
+        orbit_core::runtime::with_task_pr_forge(fixture.runtime.clone(), Arc::new(MergedForge));
     fixture.input["before_landing"] = json!(true);
     published(&fixture);
     fixture.admit();
@@ -665,7 +672,7 @@ fn an_accepted_reviewer_fix_on_a_pr_merged_outside_orbit_defers_to_the_push_step
     }));
     fixture.settle().expect("an accepted review settles");
 
-    let comments = task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap();
+    let comments = task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap();
     let verdict = comments
         .iter()
         .rfind(|comment| {
@@ -751,6 +758,147 @@ fn a_reviewer_commit_is_not_pushed_over_a_pr_branch_that_moved() {
     assert_eq!(
         landing_handoff_comment_count(&stranded.fixture, "Before-landing review stopped"),
         1
+    );
+}
+
+/// Record the `push` step's output on the run, as the pipeline's checkpoint
+/// holds it once the PR is published at `published`.
+fn record_published_head(fixture: &Fixture, published: &str) {
+    let run_id = fixture.input["job_run_id"].as_str().unwrap();
+    let mut state = orbit_types::workflow::PipelineState::new(
+        run_id.into(),
+        "task_pr_pipeline".into(),
+        json!({}),
+    );
+    state.record_pipeline_output("push", json!({"local_sha": published}));
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), run_id, &state).unwrap();
+}
+
+/// A first landing review commits a fix and settles incomplete; a second one
+/// starts from that commit, adds none, and accepts. Settlement still marks the
+/// head unpublished and measures ownership from the published head, so the
+/// pipeline revalidates and pushes it before completion pins it.
+fn a_second_landing_review_accepting_the_first_ones_commit_asks_for_its_publication() {
+    let mut stranded = stranded("incomplete");
+    let reviewer_commit = git(&stranded.fixture.repo, &["rev-parse", "HEAD"]);
+    record_published_head(&stranded.fixture, &stranded.published);
+
+    stranded.fixture.admit();
+    stranded.fixture.report("accept");
+    let settled = stranded
+        .fixture
+        .settle()
+        .expect("the second review accepts the first one's commit");
+
+    assert_eq!(settled["gate"], "passed", "{settled}");
+    assert_eq!(settled["reviewed_head_sha"], reviewer_commit, "{settled}");
+    assert_eq!(settled["repair_commits"], json!([]), "{settled}");
+    assert_eq!(
+        settled["reviewer_fixed"], true,
+        "a head the PR does not publish is validated and pushed whoever committed it: {settled}"
+    );
+    assert_eq!(
+        settled["implementation_head_sha"], stranded.published,
+        "ownership is measured from the published head: {settled}"
+    );
+    assert_eq!(stranded.remote("refs/heads/candidate"), stranded.published);
+}
+
+/// A before-landing run whose PR was published at the returned head, whose
+/// base then moved: completion rebased the head onto the new base, recorded
+/// `re_review_required`, and the re-review is admitted over the rebased head.
+/// Returns the fixture, the published head and the rebased head.
+fn completion_re_review_after_rebase(verdict: &str) -> (Fixture, String, String) {
+    let mut fixture = Fixture::before_landing();
+    published(&fixture);
+    let pushed = git(&fixture.repo, &["rev-parse", "HEAD"]);
+    record_published_head(&fixture, &pushed);
+
+    git(&fixture.repo, &["checkout", "--quiet", "main"]);
+    std::fs::write(fixture.repo.join("later.txt"), "base moved\n").unwrap();
+    git(&fixture.repo, &["add", "later.txt"]);
+    git(
+        &fixture.repo,
+        &["commit", "--quiet", "-m", "the base moves"],
+    );
+    let new_base = git(&fixture.repo, &["rev-parse", "HEAD"]);
+    git(
+        &fixture.repo,
+        &["checkout", "--quiet", "-B", "candidate", &pushed],
+    );
+    git(&fixture.repo, &["rebase", "--quiet", "main"]);
+    let rebased = git(&fixture.repo, &["rev-parse", "HEAD"]);
+    assert_ne!(rebased, pushed);
+
+    let run_id = fixture.input["job_run_id"].as_str().unwrap().to_string();
+    let mut state = orbit_core::app::run::read_run_state(fixture.runtime.stored(), &run_id)
+        .unwrap()
+        .unwrap();
+    state.pipeline["complete_pr"] = json!({
+        "re_review_required": true,
+        "rebased": {"head_sha": rebased, "base_sha": new_base},
+    });
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run_id, &state).unwrap();
+    fixture.input["re_review_after"] = json!("complete_pr");
+    fixture.input["completion"] = json!("done");
+    fixture.admit();
+    fixture.report(verdict);
+    (fixture, pushed, rebased)
+}
+
+/// A completion re-review that accepts the rebased head without a commit of
+/// its own owns the rebased head, not the head pushed on the old base: nothing
+/// is unpublished by the reviewer, and ownership is measured from the
+/// reviewed head instead of widening over the target branch's own changes.
+fn an_accepted_completion_re_review_on_a_rebased_head_owns_the_rebased_head() {
+    let (fixture, pushed, rebased) = completion_re_review_after_rebase("accept");
+
+    let settled = fixture.settle().expect("the re-review accepts");
+
+    assert_eq!(settled["gate"], "passed", "{settled}");
+    assert_eq!(settled["reviewed_head_sha"], rebased, "{settled}");
+    assert_eq!(settled["repair_commits"], json!([]), "{settled}");
+    assert_eq!(settled["reviewer_fixed"], false, "{settled}");
+    assert_eq!(settled["implementation_head_sha"], rebased, "{settled}");
+    assert_ne!(settled["implementation_head_sha"], pushed, "{settled}");
+}
+
+/// A completion re-review that commits a repair on the rebased head measures
+/// ownership from the rebased head the repair started from.
+fn an_accepted_completion_re_review_that_repairs_the_rebased_head_owns_from_that_head() {
+    let (fixture, pushed, rebased) = completion_re_review_after_rebase("accept_with_fixes");
+    std::fs::write(fixture.repo.join("candidate.txt"), "reviewed\n").unwrap();
+
+    let settled = fixture.settle().expect("the re-review accepts its repair");
+
+    assert_eq!(settled["gate"], "passed", "{settled}");
+    assert_eq!(settled["reviewer_fixed"], true, "{settled}");
+    assert_eq!(
+        settled["repair_commits"].as_array().map(Vec::len),
+        Some(1),
+        "{settled}"
+    );
+    assert_eq!(settled["implementation_head_sha"], rebased, "{settled}");
+    assert_ne!(settled["implementation_head_sha"], pushed, "{settled}");
+    assert_ne!(settled["reviewed_head_sha"], rebased, "{settled}");
+}
+
+/// An accepted head that is the published head asks for nothing to be
+/// revalidated or pushed.
+fn a_landing_review_accepting_the_published_head_asks_for_no_publication() {
+    let mut fixture = Fixture::before_landing();
+    published(&fixture);
+    fixture.input["before_landing"] = json!(true);
+    record_published_head(&fixture, &git(&fixture.repo, &["rev-parse", "HEAD"]));
+    fixture.admit();
+    fixture.report("accept");
+
+    let settled = fixture.settle().expect("an unchanged head is accepted");
+
+    assert_eq!(settled["reviewer_fixed"], false, "{settled}");
+    assert_eq!(
+        settled["implementation_head_sha"], settled["reviewed_head_sha"],
+        "{settled}"
     );
 }
 
@@ -943,9 +1091,13 @@ fn a_timed_out_before_landing_review_saves_uncommittable_diff_as_artifact_and_na
         published_head
     );
 
-    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &expected_artifact)
-        .unwrap()
-        .expect("uncommitted diff artifact is saved on the task");
+    let artifact = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &fixture.task_id,
+        &expected_artifact,
+    )
+    .unwrap()
+    .expect("uncommitted diff artifact is saved on the task");
     let diff_text = String::from_utf8_lossy(&artifact.content);
     assert!(diff_text.contains("resolved locally"), "{diff_text}");
     assert!(
@@ -1015,9 +1167,10 @@ fn failed_reviewer_commit_preservation_excludes_protected_changes_and_deletions(
         handoff["reviewer_preservation"]["diff_artifact"], artifact_path,
         "{handoff}"
     );
-    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &artifact_path)
-        .unwrap()
-        .unwrap();
+    let artifact =
+        task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, &artifact_path)
+            .unwrap()
+            .unwrap();
     let diff = String::from_utf8_lossy(&artifact.content);
     assert!(
         diff.contains("eligible repair") && diff.contains("[REDACTED_SECRET]"),
@@ -1055,9 +1208,10 @@ fn failed_preservation_patch(fixture: &Fixture, published_head: &str) -> String 
         handoff["reviewer_preservation"]["diff_artifact"], artifact_path,
         "{handoff}"
     );
-    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &artifact_path)
-        .unwrap()
-        .unwrap();
+    let artifact =
+        task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, &artifact_path)
+            .unwrap()
+            .unwrap();
     String::from_utf8_lossy(&artifact.content).into_owned()
 }
 
@@ -1233,9 +1387,13 @@ fn refused_reviewer_commit_patch_reproduces_tracked_binary_and_final_whitespace(
         "{handoff}"
     );
 
-    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &expected_artifact)
-        .unwrap()
-        .expect("uncommitted diff artifact is saved on the task");
+    let artifact = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &fixture.task_id,
+        &expected_artifact,
+    )
+    .unwrap()
+    .expect("uncommitted diff artifact is saved on the task");
     let applied_root = apply_patch_in_fresh_checkout(&bare, &published_head, &artifact.content);
     let applied = applied_root.path().join("checkout");
     assert_eq!(
@@ -1324,9 +1482,10 @@ fn refused_durable_push_patch_reproduces_saved_commit_binary_changes() {
         "{handoff}"
     );
 
-    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &artifact_path)
-        .unwrap()
-        .unwrap();
+    let artifact =
+        task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, &artifact_path)
+            .unwrap()
+            .unwrap();
     let applied_root =
         apply_patch_in_fresh_checkout(&fixture.repo, &published_head, &artifact.content);
     let applied = applied_root.path().join("checkout");
@@ -1354,6 +1513,10 @@ crate::scenario_table!(
     a_before_landing_review_of_a_pr_merged_outside_orbit_says_so_and_names_the_stranded_commit,
     an_accepted_reviewer_fix_on_a_pr_merged_outside_orbit_defers_to_the_push_step,
     a_rejected_before_landing_review_pushes_nothing,
+    a_second_landing_review_accepting_the_first_ones_commit_asks_for_its_publication,
+    a_landing_review_accepting_the_published_head_asks_for_no_publication,
+    an_accepted_completion_re_review_on_a_rebased_head_owns_the_rebased_head,
+    an_accepted_completion_re_review_that_repairs_the_rebased_head_owns_from_that_head,
     a_timed_out_before_landing_review_preserves_uncommitted_repairs_on_a_durable_ref,
     a_timed_out_before_landing_review_saves_uncommittable_diff_as_artifact_and_names_refusal,
     failed_reviewer_commit_preservation_excludes_protected_changes_and_deletions,
@@ -1361,5 +1524,11 @@ crate::scenario_table!(
     failed_reviewer_commit_preservation_excludes_protected_descendants_when_a_directory_replaces_a_file,
     refused_reviewer_commit_patch_reproduces_tracked_binary_and_final_whitespace,
     refused_durable_push_patch_reproduces_saved_commit_binary_changes,
-    security_state_review_is_required_at_the_captured_delivery_layer
+    security_state_review_is_required_at_the_captured_delivery_layer,
+    a_required_check_queued_past_the_review_lands_its_reviewed_head_once_it_passes,
+    a_hosted_ci_gap_no_pending_required_check_answers_still_stops_the_review,
+    two_required_hosted_checks_running_one_command_are_both_deferred,
+    a_second_hosted_check_that_is_unmatched_or_failed_still_stops_the_review,
+    an_unrun_record_no_hosted_job_covers_keeps_the_review_incomplete,
+    a_skipped_or_neutral_owed_check_keeps_the_reviewed_head_unmerged_until_it_succeeds
 );

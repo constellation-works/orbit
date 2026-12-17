@@ -4,12 +4,10 @@
 //! reports what it would reclaim; with it, the command reaps, and only then is
 //! the caller held to the class's `gc <class>` governance row.
 //!
-//! Tier: composing. Names: run.
+//! Tier: composing. Names: task, run.
 
 mod deployment;
-
 mod scratch;
-
 mod store;
 
 #[cfg(feature = "test-support")]
@@ -20,7 +18,6 @@ pub mod test_support {
 }
 
 mod tmp;
-
 mod worktree;
 
 use orbit_engine::WorktreeGcResult;
@@ -28,7 +25,6 @@ use orbit_engine::WorktreeGcResult;
 use super::exec::{self, App, Operation};
 use crate::Core;
 use deployment::gc_deployments;
-use store::gc_journal;
 use tmp::gc_tmp;
 use worktree::gc_worktrees;
 
@@ -38,11 +34,12 @@ pub use deployment::{
 };
 pub(crate) use scratch::gc_scratch_by_age;
 pub use store::{
-    AuditGcReport, BatchReport, BlobSweepReport, JournalGcReport, RESOURCE_MINUTES_RETENTION_DAYS,
-    ResourceMinutesRetentionReport, RetentionTableReport, RunGcReport, StoreRetentionOverview,
-    StoreSpaceReport,
+    AuditGcReport, BACKLOG_FORECAST_KEPT_NEWEST, BACKLOG_FORECAST_RETENTION_DAYS,
+    BacklogForecastRetentionReport, BatchReport, BlobSweepReport, JournalGcReport,
+    RESOURCE_MINUTES_RETENTION_DAYS, ResourceMinutesRetentionReport, RetentionTableReport,
+    RunGcReport, StoreRetentionOverview, StoreSpaceReport,
 };
-pub(crate) use store::{gc_audit, gc_runs, store_retention_overview};
+pub(crate) use store::{gc_audit, gc_journal, gc_runs, store_retention_overview};
 pub use tmp::{TmpGcReport, TmpGcResult};
 pub(crate) use worktree::{
     cleanup_delivered_worktree, list_job_runs_for_worktree_gc, reclaim_run_build_output,
@@ -145,7 +142,9 @@ struct GcApp;
 
 impl App for GcApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
@@ -161,7 +160,6 @@ impl App for GcApp {
     }
 
     fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
             Command::Worktrees {
                 confirm,
@@ -170,29 +168,29 @@ impl App for GcApp {
                 estimate_bytes,
                 reclaim,
             } => Outcome::Worktrees(gc_worktrees(
-                runtime,
+                core.run()?,
                 confirm,
                 run,
                 older_than_hours,
                 estimate_bytes,
                 reclaim,
             )?),
-            Command::Tmp { confirm } => Outcome::Tmp(gc_tmp(runtime, confirm)?),
+            Command::Tmp { confirm } => Outcome::Tmp(gc_tmp(core.stored()?, confirm)?),
             Command::Deployments { confirm, keep } => {
-                Outcome::Deployments(gc_deployments(runtime, confirm, keep)?)
+                Outcome::Deployments(gc_deployments(core.base(), confirm, keep)?)
             }
             Command::Audit {
                 confirm,
                 older_than_days,
-            } => Outcome::Audit(gc_audit(runtime, confirm, older_than_days)?),
+            } => Outcome::Audit(gc_audit(core.stored()?, confirm, older_than_days)?),
             Command::Runs {
                 confirm,
                 older_than_days,
-            } => Outcome::Runs(gc_runs(runtime, confirm, older_than_days)?),
+            } => Outcome::Runs(gc_runs(core.stored()?, confirm, older_than_days)?),
             Command::Journal {
                 confirm,
                 older_than_days,
-            } => Outcome::Journal(gc_journal(runtime, confirm, older_than_days)?),
+            } => Outcome::Journal(gc_journal(core.stored()?, confirm, older_than_days)?),
         })
     }
 }

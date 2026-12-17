@@ -30,8 +30,8 @@ use super::write_operations::{ADD, UPDATE};
 use crate::OrbitError;
 use crate::governance::operation::{
     CliArgKind, CliGroup, CliHelp, Description, Effect, EnumValue, NounSpec, OperationSpec,
-    ParamSpec, ParamType, RETIRED_AGENT_FIELD, ToolOnlyRegistration, UnknownFields, aliased, both,
-    cli_only, defaulted, mcp_only, operation_registry, preserve_empty,
+    ParamSpec, ParamType, RETIRED_AGENT_FIELD, RetiredField, ToolOnlyRegistration, UnknownFields,
+    aliased, both, cli_only, defaulted, mcp_only, operation_registry, preserve_empty,
 };
 use crate::protocol::tool_input::required_string;
 
@@ -148,7 +148,7 @@ pub const TASK_HOST_HELP: &str = "Host that `--workspace` names (`orbit host lis
 const BOUNDED_VIEW_PARAM: ParamSpec = mcp_only(
     "view",
     ParamType::String,
-    "Bounded view; requires `workspace`, rejects `fields`, `field`, `run_id`, `snapshot`. The only accepted value is `bounded`.",
+    "Requires `workspace`, rejects `fields`, `field`, `run_id`, `snapshot`. The only accepted value is `bounded`.",
 );
 
 const LIST: TaskOperation = TaskOperation {
@@ -254,7 +254,7 @@ const LIST: TaskOperation = TaskOperation {
             ParamType::Enum(TASK_ORIGIN_VALUES),
             "Origin.",
             CliArgKind::flag("origin"),
-            "Filter by task origin (operator_request, orchestrator_initiative, automation); tasks without a recorded origin never match",
+            "Filter by task origin; tasks without a recorded origin never match\n\nOrigins: operator_request, orchestrator_initiative, automation",
         ),
         both(
             "job_run_id",
@@ -289,7 +289,7 @@ const LIST: TaskOperation = TaskOperation {
             ]),
             "Host OS.",
             CliArgKind::flag("runs-on"),
-            "Filter by effective host OS: tags intersected with the stored crew executor; unrestricted tasks match, unresolved crews and conflicts do not",
+            "Filter by effective host OS; unrestricted tasks match\n\nThe effective OS is the tags intersected with the stored crew executor; unresolved crews and conflicts do not match",
         ),
         both(
             "pilot_warnings",
@@ -325,7 +325,7 @@ const LIST: TaskOperation = TaskOperation {
         mcp_only(
             "fields",
             ParamType::StringList,
-            "Name fields, or fetch one task with `orbit.task.show`; compact rows match `orbit tool run orbit.task.list`.",
+            "Name fields, or fetch one task with `orbit.task.show`; rows match `orbit tool run orbit.task.list`.",
         ),
         mcp_only(
             "view",
@@ -375,8 +375,15 @@ const LIST: TaskOperation = TaskOperation {
         ),
     ]],
     at_least_one_of: &[],
-    retired_fields: &[RETIRED_AGENT_FIELD],
+    retired_fields: &[
+        RETIRED_AGENT_FIELD,
+        RetiredField::unknown_field(
+            "all",
+            "omit `status` to list every status, or use `orbit.search` with `all: true`",
+        ),
+    ],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -441,6 +448,7 @@ const ELIGIBLE: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -551,6 +559,7 @@ const SHOW: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Task,
 };
@@ -605,6 +614,7 @@ const LINT: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };

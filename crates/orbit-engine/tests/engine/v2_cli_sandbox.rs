@@ -135,10 +135,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for RecordingHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for RecordingHost {}
-}
-
 struct MissingWrapperHost {
     command: PathBuf,
     allow_fallback: bool,
@@ -232,10 +228,6 @@ impl_test_host! {
 }
 
 impl_test_host! { impl ReviewGate for MissingWrapperHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for MissingWrapperHost {}
-}
 
 /// The grandchild a fake provider published. Dropping it kills the grandchild
 /// if an assertion failed before the test saw it end, so no sleep outlives the
@@ -344,10 +336,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ProbeHost {}
-}
-
 /// A host that has not opted into executing deferral probes.
 struct UnsupportedProbeHost;
 
@@ -369,10 +357,6 @@ impl_test_host! {
             ))
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for UnsupportedProbeHost {}
 }
 
 /// A pipeline step's id is not its activity: `task_claimed_pr_pipeline` step

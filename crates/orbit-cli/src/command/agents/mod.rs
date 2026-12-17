@@ -20,3 +20,6 @@ mod support;
 mod vision_probe;
 
 pub use command::{AgentsCommand, AgentsSubcommand};
+
+#[cfg(test)]
+mod tests;

@@ -10,9 +10,12 @@ use crate::app::resident::ResidentConfigCalls;
 
 /// Set the key in the workspace's own file once the old value still holds.
 pub(super) fn set(core: &Core, input: &Value) -> Result<Value, OrbitError> {
-    let call = ResidentConfigCalls(core.runtime()).validate(input)?;
+    let call = ResidentConfigCalls(core.base()).validate(input)?;
     #[cfg(feature = "test-support")]
-    super::write::write_gate::wait(core.runtime().env(), "resident-after-validation");
+    super::write::write_gate::wait(
+        core.base().environment().config_write_gate.as_deref(),
+        "resident-after-validation",
+    );
     let outcome = set_key_bound_for_caller(
         core,
         &caller_for_core(core),
@@ -22,10 +25,14 @@ pub(super) fn set(core: &Core, input: &Value) -> Result<Value, OrbitError> {
         ConfigWriteInit::RequireExisting,
         Some(&call.old_value),
     )?;
-    Ok(json!({
+    let mut response = json!({
         "key": call.key,
         "scope": outcome.scope,
         "old_value": outcome.old_value,
         "new_value": outcome.new_value,
-    }))
+    });
+    if !outcome.warnings.is_empty() {
+        response["warnings"] = json!(outcome.warnings);
+    }
+    Ok(response)
 }

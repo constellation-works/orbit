@@ -53,7 +53,7 @@ fn replica_gates() -> ValidationGates {
 
 /// The commands `host`'s implementer envelope for `task` leaves to final
 /// validation, with or without the pipeline's `final_validation` input.
-fn final_validation_commands(host: &OrbitRuntime, task: &str, final_validation: bool) -> Value {
+fn final_validation_commands(host: &Run, task: &str, final_validation: bool) -> Value {
     let input = json!({"task_id": task, "final_validation": final_validation});
     Dispatch::task_context_for_agent_input(
         &orbit_core::test_support::EngineHost::new(host),
@@ -158,11 +158,13 @@ fn a_claimed_leaf_applies_the_owners_captured_gates_over_its_own() {
         json!(["make owner-check"]),
         "an owner's implementer leaves its own configured commands to `candidate_validate`"
     );
-    let no_diff = leaf.pair.wire.owner.run_tool("orbit.task.add", json!({
+    let owner = &leaf.pair.wire.owner;
+    let no_diff = orbit_core::adapter::tool_execution::run_tool(
+        owner, "orbit.task.add", json!({
         "title": "Read-only envelope fixture", "description": "Inspect without a candidate change.",
         "acceptance_criteria": ["Inspection recorded"], "type": "chore", "tags": ["no-diff-expected"],
         "complexity": "low", "model": "codex",
-        "workspace": leaf.pair.wire.owner.paths().repo_root,
+        "workspace": leaf.pair.wire.owner.base().paths().repo_root,
     })).unwrap();
     assert_eq!(
         final_validation_commands(&leaf.pair.wire.owner, no_diff["id"].as_str().unwrap(), true),
@@ -358,7 +360,7 @@ fn every_pipeline_that_hands_over_its_gates_validates_after_implementing() {
 fn a_pull_drain_reports_how_the_replicas_gates_differ_from_the_owners() {
     let drifted = Pair::with_configs(OWNER_GATES, REPLICA_GATES, &[]);
     let drain = run_windowless_drain(&drifted, 1, &[]);
-    let drift = orbit_core::unit::distributed::pull_gate_drift(&drifted.follower, &drain)
+    let drift = orbit_core::unit::distributed::pull_gate_drift(drifted.follower.stored(), &drain)
         .unwrap()
         .unwrap();
     for expected in [
@@ -373,14 +375,14 @@ fn a_pull_drain_reports_how_the_replicas_gates_differ_from_the_owners() {
     let matched = Pair::with_configs(OWNER_GATES, OWNER_GATES, &[]);
     let drain = run_windowless_drain(&matched, 1, &[]);
     assert_eq!(
-        orbit_core::unit::distributed::pull_gate_drift(&matched.follower, &drain).unwrap(),
+        orbit_core::unit::distributed::pull_gate_drift(matched.follower.stored(), &drain).unwrap(),
         None
     );
 
     let older = Pair::with_configs(OWNER_GATES, OWNER_GATES, &[]);
     *older.wire.gateless.lock().unwrap() = true;
     let drain = run_windowless_drain(&older, 1, &[]);
-    let drift = orbit_core::unit::distributed::pull_gate_drift(&older.follower, &drain)
+    let drift = orbit_core::unit::distributed::pull_gate_drift(older.follower.stored(), &drain)
         .unwrap()
         .unwrap();
     assert!(drift.contains("reported no validation gates"), "{drift}");

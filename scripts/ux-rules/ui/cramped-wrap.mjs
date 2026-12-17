@@ -125,6 +125,7 @@ export async function check(ctx) {
       // stamped, so no handle exists for a row beyond the result cap.
       // screenshotFor removes every handle after framing; the fingerprint
       // never carries it.
+      if (index >= 20) return row;
       const handle = `ui.cramped-wrap-${index}`;
       rowElements[rows.indexOf(row)]?.setAttribute("data-ux-evidence-target", handle);
       return { ...row, evidence_selector: `[data-ux-evidence-target="${handle}"]` };

@@ -27,9 +27,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::Path;
 
-use super::super::super::operations;
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
-use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 
 /// How long a published head may report no run of any required check
 /// before completion re-requests its checks.
@@ -62,26 +62,6 @@ pub(super) struct AbsentCheckRuns {
     outcome: Option<String>,
 }
 
-/// One poll's absent-check-run observation.
-pub(super) struct AbsentCheckRunPoll<'a> {
-    pub(super) task_ids: &'a [String],
-    pub(super) run_id: Option<&'a str>,
-    pub(super) workspace_path: &'a str,
-    pub(super) pr_number: &'a str,
-    pub(super) status: &'a PullRequestStatus,
-    /// The head this run published, or `None` when it recorded no push.
-    pub(super) published_head: Option<&'a str>,
-    /// Whether this poll observed no run of any required check.
-    pub(super) absent: bool,
-    /// Whether the forge adapter reported a workflow run for this head.
-    /// Any state counts as checks still pending, not a dropped event.
-    pub(super) workflow_run_present: bool,
-    /// The required checks the head has not reported, for messages.
-    pub(super) missing_note: String,
-    pub(super) waited_seconds: u64,
-    pub(super) last_poll: bool,
-}
-
 impl AbsentCheckRuns {
     /// Re-trigger once, or hold, when the published head has had no workflow
     /// run and no run of any required check for long enough. A present
@@ -111,7 +91,7 @@ impl AbsentCheckRuns {
                 poll.waited_seconds
             }
         };
-        let now_ms = super::super::super::completion_deadline::now_ms()?;
+        let now_ms = crate::executor::automation::vcs::completion_deadline::now_ms()?;
         if let Some(record) = recorded_retrigger(host, poll.task_ids, poll.pr_number, head)? {
             let waited_ms = now_ms.saturating_sub(record.requested_at_ms);
             if waited_ms >= RETRIGGER_WAIT_SECONDS * 1000 || poll.last_poll {
@@ -174,6 +154,26 @@ impl AbsentCheckRuns {
             ),
         }
     }
+}
+
+/// One poll's absent-check-run observation.
+pub(super) struct AbsentCheckRunPoll<'a> {
+    pub(super) task_ids: &'a [String],
+    pub(super) run_id: Option<&'a str>,
+    pub(super) workspace_path: &'a str,
+    pub(super) pr_number: &'a str,
+    pub(super) status: &'a PullRequestStatus,
+    /// The head this run published, or `None` when it recorded no push.
+    pub(super) published_head: Option<&'a str>,
+    /// Whether this poll observed no run of any required check.
+    pub(super) absent: bool,
+    /// Whether the forge adapter reported a workflow run for this head.
+    /// Any state counts as checks still pending, not a dropped event.
+    pub(super) workflow_run_present: bool,
+    /// The required checks the head has not reported, for messages.
+    pub(super) missing_note: String,
+    pub(super) waited_seconds: u64,
+    pub(super) last_poll: bool,
 }
 
 /// The re-trigger already recorded for `head` of pull request `pr` on any

@@ -603,3 +603,423 @@ fn forty_thousand_row_journal_selects_once_and_deletes_in_short_batches() {
             .is_empty()
     );
 }
+
+fn insert_backlog_forecast(store: &Store, workspace_id: &str, at: DateTime<Utc>) {
+    insert_versioned_forecast(store, workspace_id, at, 8);
+}
+
+fn insert_versioned_forecast(
+    store: &Store,
+    workspace_id: &str,
+    at: DateTime<Utc>,
+    model_version: u32,
+) {
+    store
+        .write(|tx| {
+            tx.backlog_forecast()
+                .put(&orbit_store::contract::StoredBacklogForecast {
+                    workspace_id: workspace_id.to_string(),
+                    forecast_at: at,
+                    model_version,
+                    inputs_json: format!("{{\"pad\":\"{}\"}}", "x".repeat(64)),
+                    result_json: "{\"p50\":1}".to_string(),
+                    tasks_json: "[]".to_string(),
+                })
+        })
+        .unwrap();
+}
+
+/// Delete `keys` through the writer, `batch` rows per transaction.
+fn delete_in_batches(store: &Store, keys: &[(String, String)], batch: usize) -> usize {
+    keys.chunks(batch)
+        .map(|chunk| {
+            store
+                .write(|tx| tx.retention().delete_backlog_forecast_rows(chunk))
+                .unwrap()
+        })
+        .sum()
+}
+
+/// Backlog forecast retention selects rows past the cutoff in batches but
+/// never a workspace's newest rows, and never another workspace's rows.
+/// Rows of a model version below the mature cohorts' first have no cohort.
+#[test]
+fn backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff() {
+    const TEST: &str = "backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff";
+    let Some(root) = store_retention_isolated(TEST, Duration::from_secs(60)) else {
+        return;
+    };
+    let store = Store::open(&root.join("orbit.db")).unwrap();
+    let cutoff = Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap();
+    let keep = BacklogForecastKeep {
+        newest: 60,
+        mature_per_version: 60,
+    };
+    // `ws_a` holds 100 hourly rows ending one day past the cutoff: 75 are
+    // older than the cutoff, but the newest 60 stay whatever their age, so
+    // only 40 are candidates.
+    let newest_a = cutoff + TimeDelta::days(1);
+    for i in 0..100 {
+        insert_backlog_forecast(&store, "ws_a", newest_a - TimeDelta::hours(i));
+    }
+    // `ws_b` is older than the cutoff throughout: its newest 60 stay, so
+    // only its oldest 10 are candidates.
+    let newest_b = cutoff - TimeDelta::days(1);
+    for i in 0..70 {
+        insert_backlog_forecast(&store, "ws_b", newest_b - TimeDelta::hours(i));
+    }
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .retention()
+            .workspace_ids(RetentionIdSource::BacklogForecast)
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let plan = store
+        .read()
+        .unwrap()
+        .retention()
+        .backlog_forecast_candidates(workspace_only("ws_a"), cutoff, keep)
+        .unwrap();
+    assert_eq!(plan.keys.len(), 40);
+    assert!(plan.bytes > 40 * 64, "bytes cover the stored documents");
+    assert_eq!(
+        count(&store, "SELECT COUNT(*) FROM backlog_forecasts"),
+        170,
+        "planning wrote nothing"
+    );
+
+    let legacy = vec!["ws_b".to_string()];
+    let scope = RetentionWorkspaceScope {
+        workspace_id: "ws_a",
+        legacy_ids: Some(&legacy),
+    };
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .retention()
+            .backlog_forecast_candidates(scope, cutoff, keep)
+            .unwrap()
+            .keys
+            .len(),
+        50,
+        "a named legacy partition is pruned like this one"
+    );
+
+    let removed = delete_in_batches(&store, &plan.keys, 15);
+    assert_eq!(removed, 40);
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM backlog_forecasts WHERE workspace_id = 'ws_a'"
+        ),
+        60
+    );
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM backlog_forecasts WHERE workspace_id = 'ws_b'"
+        ),
+        70,
+        "another workspace is out of scope"
+    );
+    assert_eq!(
+        store
+            .connection()
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT MIN(forecast_at) FROM backlog_forecasts WHERE workspace_id = 'ws_a'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap(),
+        (newest_a - TimeDelta::hours(59)).to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+        "the newest 60 rows stay"
+    );
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .retention()
+            .backlog_forecast_candidates(workspace_only("ws_a"), cutoff, keep)
+            .unwrap(),
+        BacklogForecastCandidates::default()
+    );
+}
+
+#[test]
+fn blob_scan_reads_compressed_terminal_pipeline() {
+    const TEST: &str = "blob_scan_reads_compressed_terminal_pipeline";
+    let Some(root) = store_retention_isolated(TEST, Duration::from_secs(60)) else {
+        return;
+    };
+    let store = Store::open(&root.join("references.db")).unwrap();
+    let mut state = orbit_types::workflow::PipelineState::new(
+        "jrun-compressed".into(),
+        "job".into(),
+        serde_json::json!({}),
+    );
+    state.pipeline = serde_json::json!({"collect": {"output_ref": "blob:unique-reference"}});
+    state.compact_for_terminal(orbit_types::workflow::JobRunState::Success);
+    let raw = serde_json::to_string(&state).unwrap();
+    {
+        let db = store.connection();
+        let db = db.lock().unwrap();
+        db.execute(
+            "INSERT INTO job_runs (workspace_id, run_id, job_id, attempt, state, scheduled_at, created_at) VALUES ('ws', 'jrun-compressed', 'job', 1, 'success', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        ).unwrap();
+        db.execute(
+            "INSERT INTO job_run_states (workspace_id, run_id, pipeline_state_json) VALUES ('ws', 'jrun-compressed', ?1)",
+            [raw],
+        ).unwrap();
+    }
+    let mut texts = Vec::new();
+    orbit_store::visit_blob_reference_text(&store, None, &mut |text| texts.push(text.to_string()))
+        .unwrap();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("blob:unique-reference"))
+    );
+    store
+        .connection()
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE job_run_states SET pipeline_state_json = ?1 WHERE run_id = 'jrun-compressed'",
+            [r#"{"terminal_pipeline_compressed":true,"#],
+        )
+        .unwrap();
+    assert!(orbit_store::visit_blob_reference_text(&store, None, &mut |_| {}).is_err());
+}
+
+/// Pruning keeps each model version's newest mature rows beside the newest
+/// rows overall, so calibration's per-version mature read survives a sweep
+/// that finds more than 60 younger rows; another workspace stays untouched.
+/// A row exactly at the cutoff is mature, so it takes a version-25 slot: the
+/// mature boundary is inclusive.
+#[test]
+fn backlog_forecast_retention_keeps_mature_cohort_per_version() {
+    const TEST: &str = "backlog_forecast_retention_keeps_mature_cohort_per_version";
+    let Some(root) = store_retention_isolated(TEST, Duration::from_secs(60)) else {
+        return;
+    };
+    let store = Store::open(&root.join("orbit.db")).unwrap();
+    let cutoff = Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap();
+    let keep = BacklogForecastKeep {
+        newest: 60,
+        mature_per_version: 60,
+    };
+    // 60 young rows, then 122 older ones split over versions 24 and 25
+    // (61 each), one row of version 8 and one of version 25 exactly at the
+    // cutoff. The cutoff row is past the newest-60 protection and never a
+    // candidate (candidates are strictly older than the cutoff), but it
+    // counts toward version 25's mature rank.
+    for i in 1..=60 {
+        insert_versioned_forecast(&store, "ws_a", cutoff + TimeDelta::hours(i), 25);
+    }
+    insert_versioned_forecast(&store, "ws_a", cutoff, 25);
+    for i in 1..=61 {
+        insert_versioned_forecast(&store, "ws_a", cutoff - TimeDelta::hours(2 * i), 25);
+        insert_versioned_forecast(&store, "ws_a", cutoff - TimeDelta::hours(2 * i + 1), 24);
+    }
+    insert_versioned_forecast(&store, "ws_a", cutoff - TimeDelta::days(200), 8);
+    insert_versioned_forecast(&store, "ws_b", cutoff - TimeDelta::days(200), 25);
+    let mature_per_version = |version: u32| {
+        count(
+            &store,
+            &format!(
+                "SELECT COUNT(*) FROM backlog_forecasts WHERE workspace_id = 'ws_a' \
+                 AND model_version = {version} AND forecast_at <= '{}'",
+                cutoff.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+            ),
+        )
+    };
+
+    // Version-25 mature rows: the cutoff row, then 61 older ones. Keeping 60
+    // leaves the two oldest to plan. Version 24 has 61 and no cutoff row, so
+    // its oldest is planned. Version 8 has no cohort and is planned whole.
+    let mature_v25 = || {
+        store
+            .read()
+            .unwrap()
+            .backlog_forecast()
+            .list_mature(
+                "ws_a",
+                cutoff,
+                orbit_store::contract::MATURE_MIN_MODEL_VERSION,
+                60,
+            )
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.model_version == 25)
+            .map(|row| row.forecast_at)
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        mature_v25().contains(&cutoff),
+        "the cutoff row is in version 25's mature cohort"
+    );
+
+    let plan = store
+        .read()
+        .unwrap()
+        .retention()
+        .backlog_forecast_candidates(workspace_only("ws_a"), cutoff, keep)
+        .unwrap();
+    let micros = |at: DateTime<Utc>| at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let mut planned = plan.keys.clone();
+    planned.sort();
+    let mut expected = vec![
+        ("ws_a".to_string(), micros(cutoff - TimeDelta::days(200))),
+        ("ws_a".to_string(), micros(cutoff - TimeDelta::hours(123))),
+        ("ws_a".to_string(), micros(cutoff - TimeDelta::hours(122))),
+        ("ws_a".to_string(), micros(cutoff - TimeDelta::hours(120))),
+    ];
+    expected.sort();
+    assert_eq!(
+        planned, expected,
+        "the cutoff row takes a version-25 slot, so two version-25 rows are planned"
+    );
+    // Every fixture row is the same size: the 64-byte pad inside inputs_json
+    // with its JSON (74), then result_json (9) and tasks_json (2).
+    const ROW_BYTES: u64 = 74 + 9 + 2;
+    assert_eq!(plan.bytes, 4 * ROW_BYTES, "bytes cover the planned rows");
+
+    let removed = delete_in_batches(&store, &plan.keys, 2);
+    assert_eq!(removed, 4, "apply removes what the dry run planned");
+    assert!(
+        mature_v25().contains(&cutoff),
+        "the cutoff row survives in its cohort"
+    );
+    assert_eq!(mature_per_version(25), 60);
+    assert_eq!(mature_per_version(24), 60);
+    assert_eq!(mature_per_version(8), 0);
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM backlog_forecasts WHERE workspace_id = 'ws_b'"
+        ),
+        1
+    );
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .retention()
+            .backlog_forecast_candidates(workspace_only("ws_a"), cutoff, keep)
+            .unwrap(),
+        BacklogForecastCandidates::default()
+    );
+}
+
+/// The forecast delete runs under the shared writer, so it must do no
+/// ranking or sorting there: it executes one primary-key statement per row,
+/// whose plan is a single-row search with no temporary B-tree, and removes
+/// exactly the rows the read-side dry run named, bytes included.
+#[test]
+fn backlog_forecast_delete_ranks_nothing_under_the_writer() {
+    const TEST: &str = "backlog_forecast_delete_ranks_nothing_under_the_writer";
+    let Some(root) = store_retention_isolated(TEST, Duration::from_secs(60)) else {
+        return;
+    };
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::sync::Mutex;
+
+    let store = Store::open(&root.join("orbit.db")).unwrap();
+    let cutoff = Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap();
+    let keep = BacklogForecastKeep {
+        newest: 5,
+        mature_per_version: 5,
+    };
+    for i in 0..40 {
+        insert_backlog_forecast(&store, "ws_a", cutoff - TimeDelta::hours(i));
+    }
+    insert_backlog_forecast(&store, "ws_other", cutoff - TimeDelta::days(300));
+    let plan = store
+        .read()
+        .unwrap()
+        .retention()
+        .backlog_forecast_candidates(workspace_only("ws_a"), cutoff, keep)
+        .unwrap();
+    // The newest 5 stay; version 8 has no mature cohort, so the other 35
+    // are candidates.
+    assert_eq!(plan.keys.len(), 35);
+
+    let statements = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = statements.clone();
+    store
+        .connection()
+        .lock()
+        .unwrap()
+        .trace_v2(
+            TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(move |event: TraceEvent<'_>| {
+                if let TraceEvent::Stmt(statement, _) = event {
+                    seen.lock().unwrap().push(statement.sql().to_string());
+                }
+            }),
+        )
+        .unwrap();
+    let removed = delete_in_batches(&store, &plan.keys, 10);
+    store
+        .connection()
+        .lock()
+        .unwrap()
+        .trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
+        .unwrap();
+    assert_eq!(removed, 35, "apply removes what the dry run planned");
+    let statements = statements.lock().unwrap().clone();
+    let deletes: Vec<&String> = statements
+        .iter()
+        .filter(|sql| sql.contains("backlog_forecasts"))
+        .collect();
+    assert!(!deletes.is_empty(), "the delete was observed");
+    for sql in deletes {
+        let upper = sql.to_ascii_uppercase();
+        assert!(
+            !upper.contains("ROW_NUMBER") && !upper.contains("OVER (") && !upper.contains("SELECT"),
+            "no ranking or subquery runs under the writer: {sql}"
+        );
+        let plan = {
+            let db = store.connection();
+            let db = db.lock().unwrap();
+            let mut stmt = db
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            stmt.query_map(rusqlite::params!["ws_a", "x"], |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert!(
+            plan.iter().all(|line| !line.contains("TEMP B-TREE")
+                && !line.contains("SCAN")
+                && !line.contains("CO-ROUTINE")),
+            "the delete is a primary-key search with no temporary sort: {plan:?}"
+        );
+    }
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM backlog_forecasts WHERE workspace_id = 'ws_a'"
+        ),
+        5,
+        "both newest protections stay"
+    );
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM backlog_forecasts WHERE workspace_id = 'ws_other'"
+        ),
+        1,
+        "another workspace is out of scope"
+    );
+}

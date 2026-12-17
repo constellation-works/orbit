@@ -9,7 +9,7 @@ feature: fleet-notices
 tags: [fleet-notices, spec, security]
 related_features: [fleet-notices, mid-run-steering, operator-attention, user-interface]
 related_artifacts: [ORB-21207, ORB-21164, ORB-29992]
-last_updated: 2026-11-28
+created_date: 2026-11-01
 ---
 
 # Spec: Notice delivery

@@ -17,6 +17,7 @@
 //! run it resumes, and only while the producer record equals it and every
 //! file still hashes to its recorded digest.
 
+use orbit_common::fs::io::open_read_only_no_follow;
 use orbit_engine::activity_job::script_stdout_output;
 use orbit_engine::{ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest};
 use orbit_types::workflow::activity_job::{
@@ -29,10 +30,13 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Stored;
 
 const PRODUCER_RECORD: &str = "producer.json";
+
 const FILES_DIR: &str = "files";
+
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 
 /// How many `retry_source_run_id` hops a lineage check walks up from the
@@ -87,11 +91,11 @@ struct AdmittedEntry {
 }
 
 /// Where every output set of this workspace lives.
-fn outputs_root(runtime: &OrbitRuntime) -> PathBuf {
+fn outputs_root(runtime: &Base) -> PathBuf {
     runtime.paths().state_dir.join("scripts").join("outputs")
 }
 
-fn run_dir(runtime: &OrbitRuntime, run_id: &str) -> PathBuf {
+fn run_dir(runtime: &Base, run_id: &str) -> PathBuf {
     outputs_root(runtime).join(super::execution::path_segment(run_id))
 }
 
@@ -109,7 +113,7 @@ fn is_set_id(set_id: &str) -> bool {
 /// output check), keeps anything; every other attempt leaves
 /// [`ScriptStepOutputs::None`] and its `out/` is discarded with the scratch.
 pub(crate) fn keep_declared_outputs(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     declared: &ScriptFileOutputs,
     grant: &ScriptGrant,
     request: &ScriptStepRequest,
@@ -136,7 +140,7 @@ pub(crate) fn keep_declared_outputs(
 
 /// Keep the files of `out_dir` as one output set, or reject the whole set.
 fn keep_script_outputs(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     out_dir: &Path,
     producer: &ScriptOutputProducer<'_>,
     caps: ScriptOutputCaps,
@@ -349,7 +353,7 @@ fn copy_entry(
     let source_path = out_dir.join(&entry.name);
     let unreadable =
         |error: std::io::Error| unavailable(format!("read out/{}: {error}", entry.name));
-    let mut source = open_no_follow(&source_path).map_err(unreadable)?;
+    let mut source = open_read_only_no_follow(&source_path).map_err(unreadable)?;
     let metadata = source.metadata().map_err(unreadable)?;
     #[cfg(unix)]
     {
@@ -399,20 +403,6 @@ fn copy_entry(
     Ok((copied, orbit_types::identity::lower_hex(hasher.finalize())))
 }
 
-#[cfg(unix)]
-fn open_no_follow(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-}
-
-#[cfg(not(unix))]
-fn open_no_follow(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new().read(true).open(path)
-}
-
 fn create_private_file(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -440,11 +430,12 @@ fn remove_tree(path: &Path) {
 /// record for it equals it, and every file still has its recorded size and
 /// digest.
 pub(crate) fn verify_script_output_set(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     consumer_run_id: &str,
     set: &ScriptOutputSet,
 ) -> Result<(), String> {
     let workspace_id = runtime
+        .base()
         .workspace_id()
         .map_err(|error| format!("cannot be checked: {error}"))?;
     if set.workspace_id != workspace_id {
@@ -463,14 +454,14 @@ pub(crate) fn verify_script_output_set(
             set.run_id
         ));
     }
-    let dir = run_dir(runtime, &set.run_id).join(&set.set_id);
+    let dir = run_dir(runtime.base(), &set.run_id).join(&set.set_id);
     verify_stored_set(&dir, set)
 }
 
 /// Whether `producer_run_id` is `consumer_run_id` or one of its
 /// `retry_source_run_id` ancestors.
 fn run_in_lineage(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     consumer_run_id: &str,
     producer_run_id: &str,
 ) -> Result<bool, String> {
@@ -528,7 +519,7 @@ fn verify_stored_set(dir: &Path, set: &ScriptOutputSet) -> Result<(), String> {
 }
 
 fn hash_stored_file(path: &Path) -> std::io::Result<(u64, String)> {
-    let mut file = open_no_follow(path)?;
+    let mut file = open_read_only_no_follow(path)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));
     }
@@ -551,7 +542,7 @@ fn hash_stored_file(path: &Path) -> std::io::Result<(u64, String)> {
 /// and checked against the recorded size and SHA-256. `Err` names the file
 /// when it is gone, over `max_bytes`, or no longer matches its digest.
 pub(crate) fn read_verified_script_output(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     set: &ScriptOutputSet,
     file: &ScriptOutputFile,
     max_bytes: u64,
@@ -573,7 +564,7 @@ pub(crate) fn read_verified_script_output(
         ));
     }
     let read = || -> std::io::Result<Vec<u8>> {
-        let file = open_no_follow(&expected)?;
+        let file = open_read_only_no_follow(&expected)?;
         if !file.metadata()?.is_file() {
             return Err(std::io::Error::other("not a regular file"));
         }

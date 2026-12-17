@@ -315,10 +315,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for RecoveryHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for RecoveryHost {}
-}
-
 pub(super) struct Run {
     pub(super) result: Result<JobOutcome, DispatchError>,
     /// `(outcome, decision)` of every `job.final_recovery_attempted` event.

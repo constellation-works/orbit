@@ -1,12 +1,14 @@
 ---
 title: Write an activity
 description: "Create an activity file for agent or deterministic execution and run it from a job."
+reader: "an operator adding a custom agent or deterministic step to a job"
+question: "how do I write an activity and run it from a job?"
 ---
 
-An activity is one step a job runs: an agent loop or a registered
-deterministic action. Write it as YAML, save it in your checkout, and
-reference it from a job. [Activity and Job YAML](/reference/activity-job-yaml/)
-lists every field.
+Write an activity in YAML, save it in your checkout, and reference it from a
+job. An [activity](/concepts/activities-jobs/) is one step a job runs: an agent
+loop or a registered deterministic action.
+[Activity YAML](/reference/activity-yaml/) and [Job YAML](/reference/job-yaml/) list every field.
 
 ## 1. Write the file
 
@@ -26,9 +28,9 @@ spec:
     - orbit.search
 ```
 
-It names no provider. The crew the run draws picks the provider, model and
-effort, and overrides an inline `provider` or `model`. The retired `backend:`
-key is covered in
+It names no provider. The [crew](/concepts/agents/) the run draws picks the
+provider, model and effort, and overrides an inline `provider` or `model`. The
+retired `backend:` key is covered in
 [Retired backend selection](/reference/config/#retired-backend-selection).
 
 A `deterministic` activity names a registered `action` and passes it optional
@@ -70,7 +72,7 @@ subprocess and authentication checks.
 Save the activity under `.orbit/resources/activities/` in your checkout. Give
 it a name Orbit doesn't ship: a workspace file named like a shipped activity
 is ignored. Reference it from a step in a
-[job](/reference/activity-job-yaml/#job-envelope), and save the job under
+[job](/reference/job-yaml/#job-envelope), and save the job under
 `.orbit/resources/jobs/`, also with its own name:
 
 ```yaml
@@ -87,5 +89,5 @@ orbit run job <job> --wait                 # waits; nonzero unless the run succe
 ```
 
 `orbit run show <run-id>` names the catalog layer that supplied each job and
-activity (`workspace`, `shipped` or `plugin:<ns>`), so you can confirm your
-file was used. Shipped references appear only with `--verbose`.
+activity (`workspace`, `shipped` or `plugin:<ns>`). Use it to confirm Orbit
+loaded your file. Shipped references appear only with `--verbose`.

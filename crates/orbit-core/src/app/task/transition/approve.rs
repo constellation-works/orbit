@@ -1,6 +1,8 @@
 use super::*;
 use crate::app::task;
 use crate::app::task::TaskNoticePort;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// What an approval or a decision-answered rejection runs on other records
 /// once its task lock is released.
@@ -41,17 +43,21 @@ struct ApprovalRequest {
 /// The outer lock keeps the dispatch decision and the selected transition
 /// body on one task snapshot.
 pub(crate) fn transition_task_to_backlog_with_identity(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     note: Option<String>,
     comment: Option<String>,
     agent: Option<String>,
     model: Option<String>,
 ) -> Result<Task, OrbitError> {
-    task::with_task_write_locked(rt, id, || {
-        let task = task::get_task(rt, id)?;
+    task::with_task_write_locked(rt.stored(), id, || {
+        let task = task::get_task(rt.stored(), id)?;
         if task.status == TaskStatus::Proposed {
-            ensure_status_change_not_run_owned(rt, id, RunOwnershipRecovery::WaitOrAskOperator)?;
+            ensure_status_change_not_run_owned(
+                rt.stored(),
+                id,
+                RunOwnershipRecovery::WaitOrAskOperator,
+            )?;
             approve_task_with_identity(rt, id, note, comment, agent, model)
         } else {
             if note.is_some() {
@@ -83,7 +89,7 @@ pub(crate) fn transition_task_to_backlog_with_identity(
 /// guard. Operator surfaces use the guarded approval path.
 #[cfg(feature = "test-support")]
 pub fn approve_task(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     note: Option<String>,
     comment: Option<String>,
@@ -92,7 +98,7 @@ pub fn approve_task(
 }
 
 pub fn approve_task_with_identity(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     note: Option<String>,
     comment: Option<String>,
@@ -119,7 +125,7 @@ pub fn approve_task_with_identity(
 /// whose approval later readers attribute (a drain's
 /// [`TaskDecision::DrainApproved`]).
 pub(crate) fn approve_task_with_decision(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     note: Option<String>,
     decision: Option<TaskDecision>,
@@ -145,7 +151,7 @@ pub(crate) fn approve_task_with_decision(
 /// history write. A non-terminal local run whose `input.task_ids` lists
 /// the task refuses both `proposed → backlog` and `review → done`.
 pub(crate) fn approve_task_guarding_run_ownership(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     note: Option<String>,
     comment: Option<String>,
@@ -169,7 +175,7 @@ pub(crate) fn approve_task_guarding_run_ownership(
 
 /// Dashboard approval refuses to supersede a current revision-bound decision.
 pub(crate) fn approve_task_for_dashboard(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     note: Option<String>,
     comment: Option<String>,
@@ -192,17 +198,14 @@ pub(crate) fn approve_task_for_dashboard(
 }
 
 /// Refuse approval while a decision bound to the current task revision is open.
-pub(crate) fn guard_open_approval_decision(
-    rt: &OrbitRuntime,
-    task: &Task,
-) -> Result<(), OrbitError> {
+pub(crate) fn guard_open_approval_decision(rt: &Run, task: &Task) -> Result<(), OrbitError> {
     use orbit_types::task::{DecisionBinding, DecisionRequestState};
     if matches!(task.status, TaskStatus::Proposed | TaskStatus::Review)
         && let Some(request) = task::task_decision_requests_in(
             rt,
             task,
-            &task::get_task_history(rt, &task.id)?,
-            &task::get_task_comments(rt, &task.id)?,
+            &task::get_task_history(rt.stored(), &task.id)?,
+            &task::get_task_comments(rt.stored(), &task.id)?,
             chrono::Utc::now(),
         )?
         .into_iter()
@@ -219,11 +222,7 @@ pub(crate) fn guard_open_approval_decision(
     Ok(())
 }
 
-fn approve_task_locked(
-    rt: &OrbitRuntime,
-    id: &str,
-    request: ApprovalRequest,
-) -> Result<Task, OrbitError> {
+fn approve_task_locked(rt: &Run, id: &str, request: ApprovalRequest) -> Result<Task, OrbitError> {
     let (result, effects) = approve_task_deferring_effects(rt, id, request)?;
     run_deferred_approval_effects(rt, effects);
     Ok(result)
@@ -235,7 +234,7 @@ fn approve_task_locked(
 /// releases that lock (a decision answer). Cascading resolution touches
 /// other tasks and frictions, so it never runs under this task's lock.
 pub(crate) fn approve_task_guarded_deferring_effects(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     note: Option<String>,
     comment: Option<String>,
@@ -258,7 +257,7 @@ pub(crate) fn approve_task_guarded_deferring_effects(
 /// Run the effects a transition deferred until its caller released the
 /// task lock: resolves bookkeeping and PR closure for a review approval,
 /// PR closure for a rejection.
-pub(crate) fn run_deferred_approval_effects(rt: &OrbitRuntime, effects: DeferredApprovalEffects) {
+pub(crate) fn run_deferred_approval_effects(rt: &Run, effects: DeferredApprovalEffects) {
     let DeferredApprovalEffects {
         previous,
         task,
@@ -267,19 +266,19 @@ pub(crate) fn run_deferred_approval_effects(rt: &OrbitRuntime, effects: Deferred
     match task.status {
         TaskStatus::Done => {
             task::record_resolves_side_effects(rt, previous, &task);
-            task::close_task_prs_after_transition(rt, previous, &task, note.as_deref());
+            task::close_task_prs_after_transition(rt.host(), previous, &task, note.as_deref());
         }
         TaskStatus::Rejected => {
-            crate::app::port::TaskNotice(rt)
+            crate::app::port::TaskNotice(rt.stored())
                 .close_resident_status_line_for_ended_mandate(task.id.as_str());
-            task::close_task_prs_after_transition(rt, previous, &task, note.as_deref());
+            task::close_task_prs_after_transition(rt.host(), previous, &task, note.as_deref());
         }
         _ => {}
     }
 }
 
 fn approve_task_deferring_effects(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     request: ApprovalRequest,
 ) -> Result<(Task, DeferredApprovalEffects), OrbitError> {
@@ -292,7 +291,7 @@ fn approve_task_deferring_effects(
         guard_run_ownership,
         guard_open_decision,
     } = request;
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let note = note.map(|value| redact_all(&value));
     if comment
         .as_deref()
@@ -305,40 +304,41 @@ fn approve_task_deferring_effects(
         ));
     }
     let comment = comment.map(|value| redact_all(&value));
-    let (canonical_agent, canonical_model) =
-        rt.try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
-    let actor = rt.actor().clone();
+    let (canonical_agent, canonical_model) = rt
+        .base()
+        .try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
+    let actor = rt.base().actor().clone();
     let effective_label = effective_actor_label(
         &actor.label,
         canonical_agent.as_deref(),
         canonical_model.as_deref(),
     )?;
     let append_comments = build_task_comments(comment, effective_label.as_str())?;
-    let result = task::with_task_write_locked(rt, id, || {
-        let task = task::get_task(rt, id)?;
+    let result = task::with_task_write_locked(rt.stored(), id, || {
+        let task = task::get_task(rt.stored(), id)?;
         #[cfg(test)]
-        super::reject::apply_transition_read_hook(rt, id)?;
+        super::reject::apply_transition_read_hook(rt.stored(), id)?;
         if guard_open_decision {
             guard_open_approval_decision(rt, &task)?;
         }
         if guard_run_ownership && matches!(task.status, TaskStatus::Proposed | TaskStatus::Review) {
             let recovery = run_ownership_recovery_for_identity(
-                rt.actor().kind,
+                rt.base().actor().kind,
                 canonical_agent.as_deref(),
                 canonical_model.as_deref(),
-                effective_label.as_str(),
+                actor.label.as_str(),
             );
-            ensure_status_change_not_run_owned(rt, id, recovery)?;
+            ensure_status_change_not_run_owned(rt.stored(), id, recovery)?;
         }
         let implemented_by =
             implementation_label(&task, effective_label.as_str(), canonical_model.as_deref());
         if task.status == TaskStatus::Review {
-            super::ensure_completion_gates(rt, &task)?;
+            super::ensure_completion_gates(rt.stored(), &task)?;
             super::ensure_completion_run_stopped(rt, &task, None, None)?;
         }
 
         match task.status {
-            TaskStatus::Proposed => rt.stores().task_records().update(
+            TaskStatus::Proposed => rt.stored().stores().task_records().update(
                 id,
                 StoreTaskUpdateParams {
                     actor: effective_label.clone(),
@@ -353,7 +353,7 @@ fn approve_task_deferring_effects(
                     })
                 },
             ),
-            TaskStatus::Review => rt.stores().task_records().update(
+            TaskStatus::Review => rt.stored().stores().task_records().update(
                 id,
                 StoreTaskUpdateParams {
                     actor: effective_label.clone(),
@@ -389,13 +389,13 @@ fn approve_task_deferring_effects(
 /// Same-workspace targets and IDs that cannot be shown to belong
 /// elsewhere stay on the existing auto-resolve / dangling path.
 pub(crate) fn ensure_resolves_are_workspace_local(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<(), OrbitError> {
     let Ok(frictions) = crate::runtime::stored::friction::store_for(rt) else {
         return Ok(());
     };
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     ensure_resolves_targets_are_workspace_local(&frictions, &workspace_id, task)
 }
 

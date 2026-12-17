@@ -6,6 +6,7 @@
 use orbit_core::app::task;
 use orbit_core::app::task::TaskWriteScreen;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
+use orbit_engine::Dispatch;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
@@ -113,7 +114,7 @@ impl Workspace {
     }
 
     fn scope(&self, task_id: &str) -> Vec<String> {
-        task::get_task(&self.runtime, task_id)
+        task::get_task(self.runtime.stored(), task_id)
             .unwrap()
             .context_files
     }
@@ -229,7 +230,10 @@ fn root_assessments_preserve_pinned_path_confinement_and_kind_checks() {
             "invalid",
             "{selector}: {applied}"
         );
-        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+        assert_eq!(
+            task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+            task
+        );
     }
     let applied = workspace.assess(
         &prepared,
@@ -339,12 +343,12 @@ fn verified_read_only_evidence_can_leave_the_lock_while_change_targets_remain() 
             .is_none()
     );
     assert_eq!(applied["tasks"][0]["context_evidence_dropped"], drops);
-    let current = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let current = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     assert_eq!(
         current.description, task.description,
         "evidence remains in the finding description"
     );
-    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["assessment"]["context_evidence_dropped"], drops,
@@ -373,7 +377,10 @@ fn invalid_evidence_drop_records_cannot_narrow_the_scope() {
     ] {
         let applied = workspace.assess_with_drops(&prepared, &NARROWED, "medium", drops);
         assert_eq!(outcome(&applied)["outcome"], "invalid", "{applied}");
-        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+        assert_eq!(
+            task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+            task
+        );
     }
 }
 
@@ -428,7 +435,10 @@ fn verified_no_diff_accepts_evidence_drops_on_initial_and_targeted_repair_apply(
                 ),
             );
             assert_eq!(first["repair_count"], 1, "{first}");
-            assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+            assert_eq!(
+                task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+                task
+            );
             let mut input = no_diff_input(&workspace, &first["repair_prepared"], drops.clone());
             input["prior_applied_count"] = first["applied_count"].clone();
             input["carried_task_outcomes"] = first["non_repairable_outcomes"].clone();
@@ -451,14 +461,16 @@ fn verified_no_diff_accepts_evidence_drops_on_initial_and_targeted_repair_apply(
         );
         assert!(workspace.scope(&task.id).is_empty());
         assert_eq!(
-            task::get_task(&workspace.runtime, &task.id).unwrap().status,
+            task::get_task(workspace.runtime.stored(), &task.id)
+                .unwrap()
+                .status,
             TaskStatus::Proposed
         );
         assert_eq!(
             workspace.action("pipeline_success_guard", json!({"result": applied}))["succeeded"],
             true
         );
-        let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
+        let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
         let audit: Value =
             super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
         assert_eq!(audit["assessment"]["context_evidence_dropped"], drops);
@@ -475,7 +487,7 @@ fn verified_no_diff_accepts_evidence_drops_on_initial_and_targeted_repair_apply(
             "{replayed}"
         );
         assert_eq!(
-            task::get_task_comments(&workspace.runtime, &task.id)
+            task::get_task_comments(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .len(),
             comments.len()
@@ -538,7 +550,9 @@ fn verified_no_diff_drop_records_preserve_covering_proof_for_closure() {
         );
         assert_eq!(decision["closed"], proved, "{applied}");
         assert_eq!(
-            task::get_task(&workspace.runtime, &task.id).unwrap().status,
+            task::get_task(workspace.runtime.stored(), &task.id)
+                .unwrap()
+                .status,
             if proved {
                 TaskStatus::Archived
             } else {
@@ -554,6 +568,82 @@ fn verified_no_diff_drop_records_preserve_covering_proof_for_closure() {
                     .unwrap()
                     .contains("not a commit"),
                 "{applied}"
+            );
+            let before = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
+            let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
+            let mut excluded = prepared.clone();
+            excluded["task_count"] = json!(0);
+            excluded["task_ids"] = json!([]);
+            excluded["tasks"] = json!([]);
+            excluded["partitions"] = json!([]);
+            excluded["excluded"] =
+                json!([{"task_id": task.id, "reason": "pilot_verified_no_diff"}]);
+            let replay = json!({
+                "workspace_path": workspace.repo, "prepared": excluded, "results": [],
+                "ci_sweep_filing": {
+                    "task_id": task.id, "failure_key": "fixture-key", "tested_commit": "0123abcd",
+                    "workflow": "ci", "job": "test", "step": "cargo test",
+                    "run_urls": ["https://github.com/example/repo/actions/runs/1"]
+                }, "promotion_authorized": true
+            });
+            for _ in 0..2 {
+                let output = workspace.action("apply_task_pilot_results", replay.clone());
+                assert_eq!(output["status"], "succeeded", "{output}");
+                assert_eq!(
+                    output["task_outcomes"][0]["reason"],
+                    "pilot_verified_no_diff"
+                );
+                assert_eq!(output["applied_count"], 0);
+                assert_eq!(
+                    task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+                    before
+                );
+                assert_eq!(
+                    task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap(),
+                    comments
+                );
+            }
+            for (field, value) in [
+                ("excluded", json!([])),
+                (
+                    "excluded",
+                    json!([{"task_id": "ORB-other", "reason": "pilot_verified_no_diff"}]),
+                ),
+                ("excluded", json!([{"task_id": task.id, "reason": "other"}])),
+                (
+                    "excluded",
+                    json!([
+                        {"task_id": task.id, "reason": "pilot_verified_no_diff"},
+                        {"task_id": task.id, "reason": "pilot_verified_no_diff"}
+                    ]),
+                ),
+                ("task_count", json!(1)),
+                ("task_ids", json!([task.id])),
+                ("partitions", json!([{}])),
+            ] {
+                let mut invalid = replay.clone();
+                invalid["prepared"][field] = value;
+                let result = orbit_core::test_support::EngineHost::new(&workspace.runtime)
+                    .run_deterministic(
+                        "apply_task_pilot_results",
+                        &json!({}),
+                        &invalid,
+                        orbit_tools::ToolContext::default(),
+                    );
+                assert!(result.is_err(), "accepted {field}: {result:?}");
+            }
+            let mut wrong_identity = replay.clone();
+            wrong_identity["ci_sweep_filing"]["failure_key"] = json!("wrong");
+            let result = orbit_core::test_support::EngineHost::new(&workspace.runtime)
+                .run_deterministic(
+                    "apply_task_pilot_results",
+                    &json!({}),
+                    &wrong_identity,
+                    orbit_tools::ToolContext::default(),
+                );
+            assert!(
+                result.is_err(),
+                "accepted a different filing identity: {result:?}"
             );
         }
         assert_eq!(applied["tasks"][0]["context_evidence_dropped"], drops);
@@ -599,22 +689,25 @@ fn verified_no_diff_drop_records_cannot_bypass_scope_or_inspection_proof() {
     target["results"][0]["tasks"][0]["disposition"] = json!("selectors");
     target["results"][0]["tasks"][0]["context_files_after"] = json!([DUPLICATES]);
     inputs.push(target);
-    let history = task::get_task_history(&workspace.runtime, &task.id)
+    let history = task::get_task_history(workspace.runtime.stored(), &task.id)
         .unwrap()
         .len();
     for input in inputs {
         let applied = workspace.action("apply_task_pilot_results", input);
         assert_eq!(applied["applied_count"], 0, "{applied}");
         assert_eq!(applied["repair_count"], 1, "{applied}");
-        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
         assert_eq!(
-            task::get_task_history(&workspace.runtime, &task.id)
+            task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+            task
+        );
+        assert_eq!(
+            task::get_task_history(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .len(),
             history
         );
         assert!(
-            task::get_task_comments(&workspace.runtime, &task.id)
+            task::get_task_comments(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .is_empty()
         );
@@ -647,7 +740,7 @@ fn verified_no_diff_drop_records_cannot_revoke_creation_grants() {
             workspace.commit_files(&[creation]);
         }
         let prepared = workspace.prepare(&[&task.id]);
-        let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
+        let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
         let applied = workspace.action(
             "apply_task_pilot_results",
             no_diff_input(
@@ -657,9 +750,12 @@ fn verified_no_diff_drop_records_cannot_revoke_creation_grants() {
             ),
         );
         assert_eq!(outcome(&applied)["outcome"], "invalid", "{applied}");
-        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
         assert_eq!(
-            task::get_task_history(&workspace.runtime, &task.id).unwrap(),
+            task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+            task
+        );
+        assert_eq!(
+            task::get_task_history(workspace.runtime.stored(), &task.id).unwrap(),
             history
         );
     }

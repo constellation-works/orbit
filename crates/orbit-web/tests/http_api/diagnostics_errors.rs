@@ -15,6 +15,7 @@ const LIST_MESSAGE_MAX_BYTES: usize = 2048;
 fn fill_stderr_audit_budget(fixture: &Fixture, count: usize, ts: DateTime<Utc>) {
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -51,7 +52,10 @@ fn stderr_audit_budget_discloses_truncation_and_distinguishes_exact_exhaustion()
                 let since: DateTime<Utc> = "2026-09-01T00:00:00Z".parse().unwrap();
                 let boundary = since + Duration::days(2);
                 let invoked_at = since + Duration::days(7);
-                let blobs = BlobStore::new(fixture.runtime.data_root().join("state/audit/blobs"));
+                let blobs = BlobStore::new(
+                    orbit_core::runtime::data_root(fixture.runtime.base())
+                        .join("state/audit/blobs"),
+                );
                 let old_blob = blobs
                     .write(b"ERROR fixture: older excluded error\n")
                     .unwrap();
@@ -73,7 +77,7 @@ fn stderr_audit_budget_discloses_truncation_and_distinguishes_exact_exhaustion()
                         boundary,
                         json!({"body_kind":"heartbeat"}),
                     );
-                    fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
+                    fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
                         tx.connection().execute(
                             "UPDATE v2_audit_events SET payload_json = '[' WHERE event_id = 'boundary'",
                             [],
@@ -170,8 +174,9 @@ fn insert(fixture: &Fixture, id: &str, run: &str, ts: DateTime<Utc>, mut body: V
     body["run_id"] = json!(run);
     fixture
         .runtime
+        .stored()
         .insert_v2_audit_event(&V2AuditEventInsertParams {
-            workspace_id: fixture.runtime.workspace_id().unwrap(),
+            workspace_id: fixture.runtime.base().workspace_id().unwrap(),
             event_id: id.into(),
             source: "v2_envelope".into(),
             schema_version: 1,
@@ -255,7 +260,11 @@ fn resumed_step_errors_keep_each_attempts_reason_and_mark_run_recovery() {
                         body,
                     );
                 }
-                let final_steps = fixture.runtime.collect_run_audit_steps(run).unwrap();
+                let final_steps = fixture
+                    .runtime
+                    .stored()
+                    .collect_run_audit_steps(run)
+                    .unwrap();
                 assert_eq!(final_steps.len(), 1);
                 assert!(matches!(
                     final_steps[0].outcome,
@@ -510,7 +519,9 @@ fn historical_month_errors_share_inclusive_endpoints_across_sources() {
                 ("after", until + Duration::nanoseconds(1)),
             ];
             write_process_rows(&fixture, &instants.map(|(id, ts)| process(None, id, ts)));
-            let blobs = BlobStore::new(fixture.runtime.data_root().join("state/audit/blobs"));
+            let blobs = BlobStore::new(
+                orbit_core::runtime::data_root(fixture.runtime.base()).join("state/audit/blobs"),
+            );
             // One invocation at the endpoint also carries lines outside the
             // month, exercising line filtering as well as invocation filtering.
             let stderr = instants

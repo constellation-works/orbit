@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use super::claim::{carries_implementer_output, implementer_summary};
 use super::conventions::meaningful_execution_summary;
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string, required_job_run_id,
 };
@@ -185,7 +186,7 @@ pub(super) fn claimed_attempt_summary<H: RunLifecycle + ?Sized>(
     input: &Value,
     task: &Task,
 ) -> Option<Option<String>> {
-    let binding = host.worker_invocation()?;
+    let binding = host.worker_claim()?;
     if binding.task_id != task.id || !carries_implementer_output(input) {
         return None;
     }
@@ -280,7 +281,7 @@ pub(super) fn completed_task_ids_from_input(input: &Value) -> Option<Vec<String>
     (!ids.is_empty()).then_some(ids)
 }
 
-pub(super) fn record_failed_handoff<H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized>(
+pub(super) fn record_failed_handoff<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     context: &HandoffContext,
     input: &Value,
@@ -323,7 +324,7 @@ pub(super) fn record_failed_handoff<H: RunLifecycle + RuntimeHostProcessEnvironm
     // a summary, settles the claim, and the leaf's later Candidate-class Fail
     // then finds the claim already finished. The comment is enough: the owner
     // blocks the task; the failed step retains the error and recovery recipe.
-    let block = repair.is_some() && host.worker_invocation().is_none();
+    let block = repair.is_some() && host.worker_claim().is_none();
 
     let (operation_id, legacy_prefix) = match repair.as_deref().and_then(review_repair_comment_key)
     {
@@ -348,6 +349,7 @@ pub(super) fn record_failed_handoff<H: RunLifecycle + RuntimeHostProcessEnvironm
                         .to_string()
                 }),
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: Utc::now(),
                     by: FAILED_HANDOFF_ACTOR.to_string(),
                     message: message.clone(),
@@ -377,7 +379,7 @@ fn review_repair_prefix(body: &str) -> Option<&str> {
 }
 
 pub(super) fn rebase_in_progress(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<bool, OrbitError> {
     for state_dir in ["rebase-merge", "rebase-apply"] {

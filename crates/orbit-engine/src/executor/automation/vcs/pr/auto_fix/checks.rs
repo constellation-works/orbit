@@ -6,16 +6,17 @@ use orbit_types::workflow::{
 use serde_json::Value;
 use std::path::Path;
 
-use super::super::super::super::input::input_string_field;
-use super::super::super::checks::{
-    BaseComparison, BaseTipOutcome, CheckReadGap, DeferredLogRead, HeadCheckEvidence,
-    HeadCheckRead, head_check_evidence, unmoved_red_base,
-};
 use super::{admission, ledger, verdict};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
+use crate::executor::automation::vcs::checks::{
+    BaseComparison, BaseTipOutcome, CheckReadGap, DeferredLogRead, HeadCheckEvidence,
+    HeadCheckRead, dependency_base, head_check_evidence, unmoved_red_base,
+};
 use crate::executor::automation::vcs::freshness::{PrBase, PrBaseError, resolve_pr_base};
-use crate::executor::automation::vcs::git::git_output;
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     CheckState, PullRequestStatus, RequiredChecks, read_required_checks,
 };
 
@@ -113,7 +114,7 @@ impl RequiredFailuresStop {
 /// recorded this head's failure as inherited (`pr_auto_fix_base_red`): a
 /// read gap must not turn that recorded inheritance into a repair.
 pub(in crate::executor::automation::vcs::pr) fn red_base_wait<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + HostEnvironment + ?Sized,
 >(
     host: &H,
     pull: AutoFixPull<'_>,
@@ -179,7 +180,7 @@ pub(in crate::executor::automation::vcs::pr) fn red_base_wait<
 /// [`red_base_wait`]'s reading: `Ok(Some)` holds, `Ok(None)` does not, and
 /// `Err` names what could not be read.
 // Same immutable observation context as red_base_wait; no new budget is inferred.
-fn evaluate_red_base<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn evaluate_red_base<H: HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     workspace_path: &str,
@@ -219,13 +220,13 @@ fn evaluate_red_base<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized
 
 /// Recover CI through the same durable retry planner as claimed landing.
 pub(in crate::executor::automation::vcs::pr) fn recover_ci_rerun<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     pull: AutoFixPull<'_>,
     deadline_ms: u64,
     allow_unreadable_log_rerun: bool,
-    observation: &mut Option<super::super::super::checks::rerun_diagnostic::CiRerunDiagnostic>,
+    observation: &mut Option<CiRerunDiagnostic>,
 ) -> Result<CiRerunRecovery, OrbitError> {
     let AutoFixPull {
         auto_fix,
@@ -245,7 +246,7 @@ pub(in crate::executor::automation::vcs::pr) fn recover_ci_rerun<
     if status.head_branch.is_none() {
         return Ok(CiRerunRecovery::NotEligible);
     }
-    let failed = super::super::super::checks::failed_checks(status);
+    let failed = crate::executor::automation::vcs::checks::failed_checks(status);
     if failed.is_empty() {
         return Ok(CiRerunRecovery::NotEligible);
     }
@@ -267,7 +268,7 @@ pub(in crate::executor::automation::vcs::pr) fn recover_ci_rerun<
     // ambiguous send reply) and stops only on a later authenticated failed
     // attempt.
     if no_edit_repair_recorded(host, auto_fix, pr_number, head) {
-        match super::super::super::checks::request_no_edit_repair_rerun(
+        match crate::executor::automation::vcs::checks::request_no_edit_repair_rerun(
             host,
             crate::executor::automation::vcs::checks::RerunLanding {
                 workspace,
@@ -311,7 +312,7 @@ pub(in crate::executor::automation::vcs::pr) fn recover_ci_rerun<
             crate::executor::automation::vcs::checks::CiRerunStep::NotEligible => {}
         }
     }
-    match super::super::super::checks::plan_ci_rerun(
+    match crate::executor::automation::vcs::checks::plan_ci_rerun(
         host,
         crate::executor::automation::vcs::checks::CiRerunPlanInputs {
             workspace,
@@ -365,7 +366,7 @@ pub(in crate::executor::automation::vcs::pr) fn recover_ci_rerun<
 /// or has not yet produced a later authenticated failed attempt, or whose
 /// evidence cannot be read, is `None` and keeps the ordinary conflict route.
 pub(in crate::executor::automation::vcs::pr) fn failed_no_edit_rerun<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     auto_fix: &admission::AutoFix,
@@ -381,7 +382,7 @@ pub(in crate::executor::automation::vcs::pr) fn failed_no_edit_rerun<
     if !no_edit_repair_recorded(host, auto_fix, pr_number, head) {
         return None;
     }
-    let failed = super::super::super::checks::failed_checks(status);
+    let failed = crate::executor::automation::vcs::checks::failed_checks(status);
     if failed.is_empty() {
         return None;
     }
@@ -392,7 +393,7 @@ pub(in crate::executor::automation::vcs::pr) fn failed_no_edit_rerun<
         branch,
         ..
     } = resolve_base(host, workspace, input, &base_name, Some(head)).ok()?;
-    match super::super::super::checks::request_no_edit_repair_rerun(
+    match crate::executor::automation::vcs::checks::request_no_edit_repair_rerun(
         host,
         crate::executor::automation::vcs::checks::RerunLanding {
             workspace,
@@ -453,7 +454,7 @@ fn recorded_base_red<H: RunLifecycle + ?Sized>(
 /// Read the failed checks on the pinned head and admit their repair.
 /// `deadline_ms` bounds the log reads by the completion's absolute deadline.
 pub(in crate::executor::automation::vcs::pr) fn repair_failed_checks<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     auto_fix: &admission::AutoFix,
@@ -474,22 +475,13 @@ pub(in crate::executor::automation::vcs::pr) fn repair_failed_checks<
             Ok(found) => found,
             Err(stop) => return CheckRepair::Ended(stop.into_error(pr_number)),
         };
-    let dependency_base = status.base_branch.as_deref().and_then(|base| {
-        git_output(
-            &host.process_env(),
-            Path::new(workspace_path),
-            &[
-                "merge-base",
-                head_sha,
-                &format!("refs/remotes/origin/{base}"),
-            ],
-        )
-        .ok()
-    });
-    let dependency_context = status
-        .head_branch
-        .as_deref()
-        .zip(dependency_base.as_deref());
+    let accepted_base = dependency_base(
+        host,
+        Path::new(workspace_path),
+        head_sha,
+        status.base_branch.as_deref(),
+    );
+    let dependency_context = status.head_branch.as_deref().zip(accepted_base.as_deref());
     let (evidence, annotations, failures) = match head_check_evidence(
         host,
         HeadCheckRead {
@@ -572,22 +564,24 @@ pub(in crate::executor::automation::vcs::pr) fn repair_failed_checks<
 }
 
 /// Resolve the current base for a hold or base-check observation.
-pub(in crate::executor::automation::vcs::pr) fn resolve_base<
-    H: RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation::vcs::pr) fn resolve_base<H: RuntimeHostRunSettings + ?Sized>(
     host: &H,
     workspace: &Path,
     input: &Value,
     base: &str,
     head: Option<&str>,
 ) -> Result<PrBase, PrBaseError> {
-    resolve_pr_base(&host.process_env(), workspace, input, base, head)
+    resolve_pr_base(
+        &host.run_settings().execution.delivery,
+        workspace,
+        input,
+        base,
+        head,
+    )
 }
 
 /// Compare required failures with the current base tip before repair admission.
-pub(in crate::executor::automation::vcs::pr) fn base_tip_checks<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation::vcs::pr) fn base_tip_checks<H: HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     workspace_path: &str,
@@ -608,7 +602,7 @@ pub(in crate::executor::automation::vcs::pr) fn base_tip_checks<
     let Ok(PrBase { branch, tip, .. }) = resolve_base(host, workspace, input, &base, None) else {
         return Ok(None);
     };
-    super::super::super::checks::base_tip_check_evidence(
+    crate::executor::automation::vcs::checks::base_tip_check_evidence(
         host,
         workspace,
         head,

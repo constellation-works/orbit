@@ -1,5 +1,7 @@
 use orbit_common::OrbitError;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use crate::context::VcsEnvironment;
 
 const SHARED_WORKTREE_NAME_PREFIX: &str = "parallel-batch";
 
@@ -54,7 +56,7 @@ pub(super) fn reject_unsafe_branch_prefix(prefix: &str) -> Result<(), OrbitError
 }
 
 pub fn resolve_worktree_path_from_prefix(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     prefix: &str,
     run_id: &str,
@@ -65,7 +67,7 @@ pub fn resolve_worktree_path_from_prefix(
 }
 
 pub fn resolve_shared_worktree_path(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     run_id: &str,
 ) -> Result<PathBuf, OrbitError> {
@@ -78,11 +80,11 @@ pub fn resolve_shared_worktree_path(
 /// protection scan refuses any symlink under the common directory, and a
 /// checkout of a repository with symlinked files is not Git metadata.
 pub(crate) fn scratch_checkout_path(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo: &Path,
     dir_name: &str,
 ) -> Result<PathBuf, OrbitError> {
-    let common = orbit_common::fs::git::git_common_dir(process_env, repo)?;
+    let common = process_env.git_common_dir(repo)?;
     let primary = common
         .parent()
         .filter(|_| common.file_name().is_some_and(|name| name == ".git"))
@@ -99,7 +101,7 @@ pub(crate) fn scratch_checkout_path(
 /// single normal component, or a join that does not stay under that root,
 /// is rejected.
 fn worktree_directory(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     dir_name: &str,
 ) -> Result<PathBuf, OrbitError> {
@@ -125,18 +127,14 @@ fn worktree_directory(
 }
 
 fn is_single_worktree_component(dir_name: &str) -> bool {
-    let mut components = Path::new(dir_name).components();
-    match (components.next(), components.next()) {
-        (Some(Component::Normal(name)), None) => {
-            let name = name.to_string_lossy();
-            !name.is_empty() && !name.starts_with('-') && !name.starts_with('.')
-        }
-        _ => false,
-    }
+    orbit_common::fs::path::is_single_path_component(dir_name)
+        && !dir_name.starts_with('-')
+        && !dir_name.starts_with('.')
 }
 
-fn worktree_root(process_env: &orbit_common::Env) -> Option<PathBuf> {
+fn worktree_root(process_env: &dyn VcsEnvironment) -> Option<PathBuf> {
     process_env
+        .command_inputs()
         .orbit_worktree_root()
         .and_then(std::ffi::OsStr::to_str)
         .map(|value| value.trim().to_string())

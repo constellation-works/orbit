@@ -12,6 +12,7 @@ use std::io::Read;
 use std::path::Path;
 
 use super::*;
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::RecoveryCommitRefusal;
 use crate::executor::automation::vcs::git::{git_output, git_output_paths};
 
@@ -94,7 +95,7 @@ fn refused(detail: impl std::fmt::Display) -> RecoveryCommitRefusal {
 /// a one-character path. A rename or copy record carries its source as
 /// the following NUL field; both sides count as delivery paths.
 fn worktree_has_delivery_edit(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
 ) -> Result<bool, RecoveryCommitRefusal> {
     let fields = git_output_paths(
@@ -145,7 +146,7 @@ fn bind_preflight<'a>(
             .unwrap_or_default(),
     );
     let head = git_output(
-        &ctx.host.process_env(),
+        &ctx.host.run_settings().execution.delivery,
         root,
         &["rev-parse", "--verify", "HEAD^{commit}"],
     )
@@ -226,7 +227,7 @@ pub(super) fn bind_no_edit_only(
 ) -> Result<bool, RecoveryCommitRefusal> {
     let preflight = bind_preflight(ctx, step, failure, bound)?;
     if scope_record_presence(preflight.root, &preflight.relative)?
-        || worktree_has_delivery_edit(&ctx.host.process_env(), preflight.root)?
+        || worktree_has_delivery_edit(&ctx.host.run_settings().execution.delivery, preflight.root)?
     {
         return Ok(false);
     }
@@ -266,7 +267,7 @@ pub(super) fn bind(
     // An absent record is a repair outcome, not an OS error: with no edit
     // it hands the head to the one rerun; with edits it refuses in words.
     if !scope_record_presence(root, &relative)? {
-        if worktree_has_delivery_edit(&ctx.host.process_env(), root)? {
+        if worktree_has_delivery_edit(&ctx.host.run_settings().execution.delivery, root)? {
             return Err(refused(
                 "the CI repair changed files but wrote no scope record; \
                  no scope record was written, so no edit is explained",

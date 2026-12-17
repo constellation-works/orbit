@@ -56,6 +56,20 @@ pub struct AgentDecisionOptionInput {
     /// Whether the agent recommends this option. Exactly one option does.
     #[serde(default)]
     pub recommended: bool,
+    /// The calls Orbit makes when the operator approves this option, as the
+    /// raiser proposes them. The raise checks each one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<serde_json::Value>,
+}
+
+/// The proposed options in answer order: the recommended one first, the
+/// rest as given.
+pub fn agent_decision_options_in_answer_order(
+    options: &[AgentDecisionOptionInput],
+) -> Vec<&AgentDecisionOptionInput> {
+    let mut ordered: Vec<&AgentDecisionOptionInput> = options.iter().collect();
+    ordered.sort_by_key(|option| !option.recommended);
+    ordered
 }
 
 /// Validate a proposed option set and render it as answers `1`, `2`, ...
@@ -71,9 +85,7 @@ pub fn agent_decision_answers(
     if recommended != 1 {
         return Err(AgentDecisionRequestError::RecommendedCount(recommended));
     }
-    let mut ordered: Vec<&AgentDecisionOptionInput> = options.iter().collect();
-    ordered.sort_by_key(|option| !option.recommended);
-    let answers = ordered
+    let answers = agent_decision_options_in_answer_order(options)
         .iter()
         .enumerate()
         .map(|(index, option)| {

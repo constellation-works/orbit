@@ -10,8 +10,9 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
 
-use crate::RuntimeKernel;
+use crate::host::Host;
 use crate::run::run_input::{non_empty, singular_task_id_from_input};
+use crate::stored::Stored;
 
 /// The shipped task-pilot job. Its recorded run crew is the agent that
 /// assesses tasks, not the crew a task is assigned to.
@@ -22,7 +23,7 @@ pub const TASK_PILOT_JOB: &str = "task_pilot_pipeline";
 /// (`orbit-store` `LocalPullMutation::CreateLeaf`) from the claim receipt.
 const CLAIMED_TASK_INPUT_KEY: &str = "claimed_task";
 
-impl RuntimeKernel {
+impl Host {
     /// Whether the job at `yaml_path` can dispatch an agent. A definition that
     /// does not load or resolve counts as agent-bearing: the run's own load
     /// reports that failure, and the crew is recorded as before.
@@ -36,7 +37,9 @@ impl RuntimeKernel {
         })();
         resolved.is_none_or(|job| job_dispatches_agent(&job))
     }
+}
 
+impl Stored {
     pub fn implementer_identity_for_activity_input(
         &self,
         input: &Value,
@@ -153,7 +156,7 @@ pub enum BundleCrews {
 }
 
 /// Collect `task_id` / `task.id` / `task_ids` entries. Generic `id` is left to
-/// `RuntimeKernel::task_id_from_run_input` so a non-task `id` cannot pollute
+/// `Run::task_id_from_run_input` so a non-task `id` cannot pollute
 /// mixed-crew detection.
 pub fn task_ids_for_crew_resolution(input: &Value) -> Vec<String> {
     let mut ids = Vec::new();

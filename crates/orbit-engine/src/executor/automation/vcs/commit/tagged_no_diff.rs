@@ -11,10 +11,12 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
+use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::git::git_output;
+use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::git::git_output;
 
 /// The owner's tag-skip decision, which the claimed checkpoint shares.
 pub(in crate::executor::automation::vcs) const DECISION: &str = "skipped_no_diff_expected";
@@ -46,19 +48,22 @@ pub(super) fn diff_refused(
     } else {
         format!("{paths} changed path(s) in the worktree")
     };
-    OrbitError::Execution(format!(
-        "no_diff_expected_changed: task '{task_id}' is tagged no-diff-expected and ran as a claim, \
+    OrbitError::DeliveryRefused {
+        refusal: DeliveryRefusal::NoDiffExpectedChanged,
+        message: format!(
+            "no_diff_expected_changed: task '{task_id}' is tagged no-diff-expected and ran as a claim, \
          which hands off NoDiff and never delivers code; observed {observed} in '{}'. Orbit did \
          not stage or commit them. Revert the change, or remove the tag so the task ships as a \
          pull request",
-        workspace.display()
-    ))
+            workspace.display()
+        ),
+    }
 }
 
 /// Recheck the checkpoint on the leaf's live worktree: the task still carries
 /// the tag, HEAD is the pinned base, and nothing is pending.
 pub(super) fn verify_handoff(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     task: &Task,
     workspace: &Path,
     checkpoint: &Value,

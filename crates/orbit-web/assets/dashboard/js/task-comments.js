@@ -1,8 +1,9 @@
 // Orbit dashboard task comment thread: expansion, raw/rendered toggle and thread order.
 
-import { el, makeDisclosure, copyWithFeedback, clockStamp, formatDateTime, runHref, taskHref } from './common.js';
+import { recordActorDetails, recordActorName } from './record-actor.js';
+import { el, isAggregateView, makeDisclosure, copyWithFeedback, clockStamp, formatDateTime, runHref, taskHref } from './common.js';
 import { taskState, absTimeNode, taskDispatchIdentity } from './task-shared.js';
-import { explicitCrewValue, isConfiguredCrewValue } from './task-crew.js';
+import { aggregateCrewPayload, explicitCrewValue, crewReferenceBase } from './task-crew.js';
 import * as taskFields from './task-fields.js';
 
 // ORB-12645: which comments show their Markdown source instead of the rendered
@@ -220,8 +221,12 @@ function commentInitial(name) {
 function isAgentComment(name, task) {
   const value = String(name ?? "").trim();
   if (!value) return false;
+  const crews = isAggregateView() ? aggregateCrewPayload(task) : taskState.lastCrewPayload;
+  const humanCrews = crews.human_crews || [];
+  if (humanCrews.some(crew => crew.name === value) || task?.human_crew?.name === value) return false;
   if (AGENT_COMMENT_AUTHORS.has(value.toLowerCase())) return true;
-  if (isConfiguredCrewValue(value)) return true;
+  const agentCrews = crews.crews || [];
+  if (agentCrews.some(crew => crew.name === crewReferenceBase(value))) return true;
   const resolved = task && task.resolved_crew ? String(task.resolved_crew) : "";
   return value === explicitCrewValue(task) || value === resolved;
 }
@@ -352,7 +357,7 @@ function buildCommentCard(task, comment, index) {
     el("span", { class: "comment-initial", text: commentInitial(writer) }),
     el("span", {
       class: isAgentComment(writer, task) ? "comment-by agent" : "comment-by",
-      text: writer,
+      text: recordActorName(comment?.actor, writer),
     }),
     isAgentComment(writer, task) ? el("span", { class: "badge", "data-tone": "accent", text: "agent" }) : null,
     absTimeNode(comment && comment.at, { class: "comment-at" }),
@@ -364,6 +369,9 @@ function buildCommentCard(task, comment, index) {
     size,
     actions,
   ]);
+
+  const actorDetails = recordActorDetails(comment?.actor);
+  if (actorDetails) head.append(el("span", { class: "comment-attribution", text: actorDetails }));
 
   let view;
   if (pilotLine && notes.length > 0) {

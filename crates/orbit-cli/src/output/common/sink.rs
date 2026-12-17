@@ -4,7 +4,7 @@
 //! global `--format` argument, per `docs/design/terminal-interface/specs/output-modes.md`
 //! §1–§2 ([ADR-0306]). Nothing downstream re-derives these answers: this module
 //! is the only place in the crate that queries terminal state, a property
-//! enforced by `scripts/check-terminal-state-guard.sh`.
+//! enforced by `scripts/architecture/check-terminal-state-guard.sh`.
 //!
 //! `main` resolves the sink, calls [`OutputSink::apply_color_policy`], and
 //! hands the sink to `output::common::render`, which is the only consumer. Commands

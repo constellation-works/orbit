@@ -19,6 +19,7 @@ use super::git_ops::{
 };
 use super::message::recovery_commit_message;
 use super::scope::{NewPathPolicy, irregular_candidate_paths, task_candidate_paths};
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::git_output;
 
 /// The recovered step and what the run already decided about its candidate.
@@ -126,7 +127,7 @@ impl From<RecoveryCommitRefusal> for OrbitError {
 /// Commit what recovery left in the worktree as a new candidate head with
 /// recovery provenance, or refuse it before any Git mutation.
 pub(crate) fn commit_recovery_repair(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     request: &RecoveryCommitRequest<'_>,
 ) -> Result<RecoveryCommit, RecoveryCommitRefusal> {
     let uncommittable =

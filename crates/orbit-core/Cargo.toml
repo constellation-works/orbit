@@ -26,6 +26,7 @@ test-support = [
 ]
 
 [dependencies]
+once_cell.workspace = true
 getrandom.workspace = true
 git2.workspace = true
 orbit-automation = { path = "../orbit-automation" }

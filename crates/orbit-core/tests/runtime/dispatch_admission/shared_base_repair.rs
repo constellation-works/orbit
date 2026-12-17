@@ -15,7 +15,7 @@ use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::AgentDecisionRaise;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::{
@@ -44,7 +44,7 @@ const BASE: &str = "1ac571c307e5cd70a83573a9260a89970a1bdc37";
 const RECOVERY_RUN: &str = "jrun-20261117-0951-c3";
 
 /// A CI-failure sweep repair whose creation recorded `signature`.
-fn sweep_repair(runtime: &OrbitRuntime, title: &str, signature: &str) -> Task {
+fn sweep_repair(runtime: &Run, title: &str, signature: &str) -> Task {
     task::add_task(
         runtime,
         TaskAddParams {
@@ -61,6 +61,7 @@ fn sweep_repair(runtime: &OrbitRuntime, title: &str, signature: &str) -> Task {
                 failure_key: format!("key-{title}"),
                 compiler_cause_digest: None,
                 open_compiler_set: None,
+                checks: Vec::new(),
                 signature: Some(signature.into()),
                 excerpt_signature: None,
                 tested_commit: BASE.into(),
@@ -88,7 +89,7 @@ enum Proof {
 /// The PR task in review. Auto-fix admitted a check repair of `HEAD` (and
 /// recorded the failure it handed over), and that repair's recovery widened
 /// the task to `Cargo.lock`.
-fn red_pr(runtime: &OrbitRuntime, proof: Proof) -> Task {
+fn red_pr(runtime: &Run, proof: Proof) -> Task {
     let pr = seed(
         runtime,
         Seed::named("red pr")
@@ -151,11 +152,11 @@ fn red_pr(runtime: &OrbitRuntime, proof: Proof) -> Task {
         )
         .unwrap();
     assert_eq!(added, vec!["file:Cargo.lock".to_string()]);
-    task::get_task(runtime, &pr.id).unwrap()
+    task::get_task(runtime.stored(), &pr.id).unwrap()
 }
 
 /// A runtime whose configuration names one human crew, `dk`.
-fn runtime_with_human_crew() -> (TempDir, OrbitRuntime, std::path::PathBuf) {
+fn runtime_with_human_crew() -> (TempDir, Run, std::path::PathBuf) {
     crate::scenarios::require_isolated_mutable_fixture("shared_base_repair::runtime");
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
@@ -168,19 +169,14 @@ fn runtime_with_human_crew() -> (TempDir, OrbitRuntime, std::path::PathBuf) {
         "[crews.dk]\nkind = \"human\"\ndescription = \"The operator\"\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .expect("build runtime")
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).expect("build runtime"),
+        PressureProbe::calm(),
+    );
     (root, runtime, repo)
 }
 
-fn append(
-    runtime: &OrbitRuntime,
-    task: &str,
-    event: &str,
-    note: &str,
-    decision: Option<TaskDecision>,
-) {
+fn append(runtime: &Run, task: &str, event: &str, note: &str, decision: Option<TaskDecision>) {
     orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(
             task,
@@ -197,8 +193,8 @@ fn append(
 }
 
 /// The `shared_base_repair_wait` entries recorded on `task`.
-fn recorded_waits(runtime: &OrbitRuntime, task: &str) -> usize {
-    task::get_task_history(runtime, task)
+fn recorded_waits(runtime: &Run, task: &str) -> usize {
+    task::get_task_history(runtime.stored(), task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == "shared_base_repair_wait")
@@ -206,7 +202,7 @@ fn recorded_waits(runtime: &OrbitRuntime, task: &str) -> usize {
 }
 
 /// Every open agent-raised decision request in the workspace.
-fn open_requests(runtime: &OrbitRuntime) -> Vec<DecisionRequest> {
+fn open_requests(runtime: &Run) -> Vec<DecisionRequest> {
     task::list_decision_requests(runtime, Some(DecisionGate::AgentRequest), None, false)
         .unwrap()
         .into_iter()
@@ -295,7 +291,7 @@ fn a_red_pr_and_its_shared_base_repair_name_their_cycle_once() {
                 "the request names {needle}: {question}"
             );
         }
-        let holder = task::get_task(&runtime, &request.task_id).unwrap();
+        let holder = task::get_task(runtime.stored(), &request.task_id).unwrap();
         assert_eq!(
             holder.crew.as_deref(),
             Some("dk"),
@@ -310,7 +306,7 @@ fn a_red_pr_and_its_shared_base_repair_name_their_cycle_once() {
     assert_eq!(recorded_waits(&runtime, &ordinary.id), 0);
     assert_eq!(recorded_waits(&runtime, &pr.id), 0);
 
-    let after = task::get_task(&runtime, &pr.id).unwrap();
+    let after = task::get_task(runtime.stored(), &pr.id).unwrap();
     assert_eq!(
         after.status,
         TaskStatus::Review,
@@ -356,7 +352,7 @@ fn a_known_red_base_proves_the_cycle_and_no_human_crew_files_nothing() {
     write_files(&repo, &["Cargo.lock", "src/feature.rs"]);
     let pr = red_pr(&runtime, Proof::KnownRedBase);
     let repair = sweep_repair(&runtime, "shared repair", SIGNATURE);
-    let tasks_before = task::list_tasks(&runtime).unwrap().len();
+    let tasks_before = task::list_tasks(runtime.stored()).unwrap().len();
     for _ in 0..2 {
         let output = list_backlog_tasks(&runtime, json!({}));
         assert!(!admitted(&output).contains(&repair.id), "{output}");
@@ -374,7 +370,10 @@ fn a_known_red_base_proves_the_cycle_and_no_human_crew_files_nothing() {
     }
     assert_eq!(recorded_waits(&runtime, &repair.id), 0);
     assert!(open_requests(&runtime).is_empty());
-    assert_eq!(task::list_tasks(&runtime).unwrap().len(), tasks_before);
+    assert_eq!(
+        task::list_tasks(runtime.stored()).unwrap().len(),
+        tasks_before
+    );
 }
 
 /// A later poll on the same head and base proves a second red check. The
@@ -429,7 +428,7 @@ fn a_later_proven_check_on_the_same_base_proves_its_own_cycle() {
 /// repair reads as an ordinary conflict; once the PR leaves review its lock
 /// frees and the repair is admitted normally.
 fn the_cycle_ends_with_a_new_head_and_the_repair_admits_once_the_lock_frees() {
-    let (_root, runtime, repo) = runtime();
+    let (_root, runtime, repo) = runtime_with_human_crew();
     write_files(&repo, &["Cargo.lock", "src/feature.rs"]);
     let pr = red_pr(&runtime, Proof::HeadFailure);
     let repair = sweep_repair(&runtime, "shared repair", SIGNATURE);
@@ -438,6 +437,8 @@ fn the_cycle_ends_with_a_new_head_and_the_repair_admits_once_the_lock_frees() {
         excluded_entry(&output, &repair.id)["detail"].is_string(),
         "{output}"
     );
+
+    let request = open_requests(&runtime).pop().expect("arbitration request");
 
     append(
         &runtime,
@@ -454,11 +455,24 @@ fn the_cycle_ends_with_a_new_head_and_the_repair_admits_once_the_lock_frees() {
         "a moved head proves no shared failure: {entry}"
     );
 
+    assert_eq!(open_requests(&runtime).len(), 1);
+
     release(&runtime, &pr.id);
     let output = list_backlog_tasks(&runtime, json!({}));
     assert!(
         admitted(&output).contains(&repair.id),
         "the freed lock admits the repair: {output}"
+    );
+    assert!(open_requests(&runtime).is_empty());
+    assert_eq!(
+        task::get_task_decision_requests(&runtime, &request.task_id).unwrap()[0].state,
+        DecisionRequestState::Superseded,
+    );
+    assert_eq!(
+        task::get_task(runtime.stored(), &request.task_id)
+            .unwrap()
+            .status,
+        TaskStatus::Archived,
     );
 }
 
@@ -493,12 +507,14 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
                         consequence: "No change.".into(),
                         risk_tier: None,
                         recommended: false,
+                        acts: Vec::new(),
                     },
                     AgentDecisionOptionInput {
                         label: "Ship the slice".into(),
                         consequence: "The slice ships.".into(),
                         risk_tier: None,
                         recommended: true,
+                        acts: Vec::new(),
                     },
                 ],
                 topic: None,
@@ -507,7 +523,7 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
         )
         .unwrap();
     }
-    let tasks_before = task::list_tasks(&runtime).unwrap().len();
+    let tasks_before = task::list_tasks(runtime.stored()).unwrap().len();
     for pass in 0..3 {
         let output = list_backlog_tasks(&runtime, json!({}));
         assert_eq!(
@@ -516,7 +532,7 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
             "pass {pass}: the capped filer raises nothing more"
         );
         assert_eq!(
-            task::list_tasks(&runtime).unwrap().len(),
+            task::list_tasks(runtime.stored()).unwrap().len(),
             tasks_before + 1,
             "pass {pass}: one decision task is filed, not one per pass"
         );
@@ -552,7 +568,7 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
         "the freed slot holds the wait's request: {output}"
     );
     assert_eq!(
-        task::list_tasks(&runtime).unwrap().len(),
+        task::list_tasks(runtime.stored()).unwrap().len(),
         tasks_before + 1,
         "the later pass reuses the filed task"
     );
@@ -574,7 +590,7 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
         "a replay raises nothing more"
     );
     assert_eq!(
-        task::list_tasks(&runtime).unwrap().len(),
+        task::list_tasks(runtime.stored()).unwrap().len(),
         tasks_before + 1,
         "a replay files nothing more"
     );

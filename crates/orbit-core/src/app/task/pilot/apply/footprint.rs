@@ -3,7 +3,9 @@
 use orbit_types::task::TaskComplexity;
 use serde_json::{Value, json};
 
-use super::super::promotion::{FOOTPRINT_UNRESOLVED, text_declares_unresolved_footprint};
+use crate::app::task::pilot::promotion::{
+    FOOTPRINT_UNRESOLVED, text_declares_unresolved_footprint,
+};
 
 /// Hold a task whose pilot could not establish its lock footprint, so the hold
 /// is independent of its tier and selectors [ORB-22153]. An `unassessed`

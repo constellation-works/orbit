@@ -8,7 +8,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Recovery;
 use orbit_types::task::TaskComplexity;
 use orbit_types::task::TaskPriority;
@@ -80,31 +80,8 @@ model = "fixture-recover-codex"
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
-}
-
-fn fixture() -> Fixture {
-    fixture_with(CONFIG)
-}
-
-fn fixture_with(config: &str) -> Fixture {
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("global");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-    );
-    Fixture {
-        _root: root,
-        runtime,
-        jobs,
-    }
 }
 
 impl Fixture {
@@ -173,6 +150,29 @@ impl Fixture {
     }
 }
 
+fn fixture() -> Fixture {
+    fixture_with(CONFIG)
+}
+
+fn fixture_with(config: &str) -> Fixture {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+    );
+    Fixture {
+        _root: root,
+        runtime,
+        jobs,
+    }
+}
+
 fn auto_task_templates_without_a_crew_draw_the_pool_for_their_complexity() {
     let fx = fixture();
 
@@ -236,8 +236,9 @@ fn an_activity_pool_draw_is_frozen_per_run_and_skips_disabled_and_limited_crews(
 
     // A crew at a provider limit is skipped while another member is left,
     // and the recorded draw says so.
-    fx.runtime
-        .record_provider_limit(&ProviderLimitObservation {
+    orbit_core::runtime::record_provider_limit(
+        fx.runtime.stored(),
+        &ProviderLimitObservation {
             provider: "claude".into(),
             account: None,
             model: None,
@@ -253,8 +254,9 @@ fn an_activity_pool_draw_is_frozen_per_run_and_skips_disabled_and_limited_crews(
             run_id: None,
             crew: None,
             detail: String::new(),
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let limited = fx.run("task_pilot_pipeline");
     assert_eq!(
         fx.model_for(json!({"job_run_id": limited, "crew_config_key": LOW})),
@@ -449,6 +451,20 @@ fn an_inspecting_draw_falls_through_to_the_next_tier_then_the_default_then_fails
         error.to_string().contains("inspection_crew_unavailable"),
         "{error}"
     );
+    // The refusal stays typed across the engine-host boundary, so the failed
+    // step records its code rather than leaving the token to the message.
+    assert!(
+        matches!(
+            error,
+            orbit_engine::DispatchError::InspectionCrewUnavailable(_)
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.step_failure_code(),
+        Some(orbit_types::workflow::StepFailureCode::InspectionCrewUnavailable)
+    );
+    assert_eq!(error.failure_code(), "inspection_crew_unavailable");
     assert!(fx.draws(&run).is_empty());
 }
 
@@ -505,8 +521,9 @@ fn activity_draws_record_pressure_without_changing_filters_or_frozen_choices() {
 
 /// Puts `provider` at its five-hour limit on this host.
 fn exhaust(fx: &Fixture, provider: &str) {
-    fx.runtime
-        .record_provider_limit(&ProviderLimitObservation {
+    orbit_core::runtime::record_provider_limit(
+        fx.runtime.stored(),
+        &ProviderLimitObservation {
             provider: provider.into(),
             account: None,
             model: None,
@@ -522,8 +539,9 @@ fn exhaust(fx: &Fixture, provider: &str) {
             run_id: None,
             crew: None,
             detail: String::new(),
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 }
 
 fn a_final_recovery_draw_skips_a_crew_at_a_provider_limit_and_keeps_its_frozen_draw() {

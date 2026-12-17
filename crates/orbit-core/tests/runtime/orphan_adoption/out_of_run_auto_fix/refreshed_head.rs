@@ -163,13 +163,14 @@ fn out_of_run_resume_completes_a_green_audited_refresh() {
     state.record_pipeline_output("push", push);
     fx.jobs.write_run_state(&leaf.run, &state).unwrap();
     fx.report_required_checks(&leaf, &published, "orbit-bot", &[], &["Test"]);
-    let refresh_runtime = fx
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(RefreshForge(fx.forge.clone())));
+    let refresh_runtime = orbit_core::runtime::with_task_pr_forge(
+        fx.runtime.clone(),
+        Arc::new(RefreshForge(fx.forge.clone())),
+    );
     // The public refresh operation writes the same audit rows as the resident tool.
     let refreshed =
-        task::refresh_task_pull_request(&refresh_runtime, &leaf.task, Some("resident")).unwrap();
+        task::refresh_task_pull_request(refresh_runtime.host(), &leaf.task, Some("resident"))
+            .unwrap();
     assert_eq!(refreshed.previous_head, published);
     assert!(refreshed.checks_started);
     fx.report_required_checks(&leaf, &refreshed.head_sha, "orbit-bot", &["Test"], &[]);
@@ -294,7 +295,9 @@ esac
     );
     assert_eq!(output["completed_task_ids"], json!([leaf.task]));
     assert_eq!(
-        task::get_task(&fx.runtime, &leaf.task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &leaf.task)
+            .unwrap()
+            .status,
         TaskStatus::Done
     );
     let request = std::fs::read_to_string(bin.join("merge-request")).unwrap();

@@ -8,7 +8,7 @@
 //! `orbit-exec` compiler. [ORB-16577]
 #![cfg(target_os = "linux")]
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
@@ -53,7 +53,7 @@ fn only_the_muse_lane_may_write_muse_state_roots() {
     let workspace = home.join("repo/.orbit");
     std::fs::create_dir_all(&global).expect("global root");
     std::fs::create_dir_all(&workspace).expect("workspace root");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("runtime");
     let worktree = workspace.join("state/worktrees/orbit-jrun-muse-grant");
     std::fs::create_dir_all(&worktree).expect("managed fixture checkout");
 
@@ -158,7 +158,7 @@ fn only_the_muse_lane_may_write_muse_state_roots() {
                 Some(composed_data.to_str().expect("utf-8")),
             ),
         ]);
-        OrbitRuntime::from_roots(&global, &workspace).expect("runtime with composed XDG")
+        orbit_core::composition::from_roots(&global, &workspace).expect("runtime with composed XDG")
     };
     let child_environment = orbit_core::test_support::EngineHost::new(&composed_runtime)
         .agent_subprocess_environment(&[]);
@@ -207,7 +207,7 @@ fn only_the_muse_lane_may_write_muse_state_roots() {
     }
 }
 
-fn resolved_modify(runtime: &OrbitRuntime, provider: &str, worktree: &Path) -> Vec<String> {
+fn resolved_modify(runtime: &Run, provider: &str, worktree: &Path) -> Vec<String> {
     seed_executor(runtime, provider);
     orbit_core::test_support::EngineHost::new(runtime)
         .resolve_executor_sandbox(provider, None, Some(worktree))
@@ -217,8 +217,9 @@ fn resolved_modify(runtime: &OrbitRuntime, provider: &str, worktree: &Path) -> V
         .modify
 }
 
-fn seed_executor(runtime: &OrbitRuntime, provider: &str) {
+fn seed_executor(runtime: &Run, provider: &str) {
     runtime
+        .stored()
         .upsert_executor_def(&ExecutorDef {
             name: provider.to_string(),
             executor_type: ExecutorType::DirectAgent,

@@ -1,12 +1,15 @@
 //! An unchanged published candidate continues its native completion prefix.
 
+#[path = "completion/base_wait.rs"]
+pub(super) mod base_wait;
 #[path = "completion/mutation.rs"]
 pub(super) mod mutation;
 #[path = "completion/policy.rs"]
 pub(super) mod policy;
+#[path = "completion/post_sync.rs"]
+pub(super) mod post_sync;
 #[path = "completion/prerequisite.rs"]
 pub(super) mod prerequisite;
-
 #[path = "completion/quota.rs"]
 pub(super) mod quota;
 
@@ -93,12 +96,13 @@ fn fixture_with_timing(
     .unwrap();
     std::fs::write(global.join("resources/activities/completion_refused.yaml"),
         "schemaVersion: 2\nkind: Activity\nmetadata:\n  name: completion_refused\nspec:\n  type: deterministic\n  description: A refused fast path must stop this fixture\n  action: candidate_validate\n  config: {}\n").unwrap();
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &f.repo.join(".orbit"))
-        .unwrap()
-        .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
+    f.runtime = orbit_core::runtime::with_automation_execution_location(
+        orbit_core::composition::from_roots(&global, &f.repo.join(".orbit")).unwrap(),
+        Some(orbit_types::task::ExecutionLocation {
             machine_id: "hm_fixture".into(),
             machine_name: None,
-        }));
+        }),
+    );
     use std::os::unix::fs::PermissionsExt;
     let hook = f._root.path().join("origin.git/hooks/post-receive");
     std::fs::write(
@@ -217,7 +221,7 @@ fn run_tail_expect(
         .spec;
     orbit_engine::resolve_job_catalog_refs_for_execution(
         &mut job,
-        &f.runtime.v2_activity_catalog().unwrap(),
+        &f.runtime.host().v2_activity_catalog().unwrap(),
     )
     .unwrap();
     // The recovery activity must never run: the host authenticates the prefix.
@@ -233,7 +237,7 @@ fn run_tail_expect(
         .unwrap()
         .spec,
     );
-    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     let audit = V2AuditWriter::with_disk_sinks(
@@ -282,7 +286,7 @@ fn run_tail_expect(
 }
 
 fn insert_refreshed_preparation(f: &Fixture) {
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     let initial = state.rebase_recovery_checkpoints["prepare_branch"].clone();
@@ -304,12 +308,12 @@ fn insert_refreshed_preparation(f: &Fixture) {
             "recovery_attempt": 1,
         }),
     );
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
 }
 
 fn insert_managed_sync_recovery(f: &Fixture) {
     use orbit_core::runtime::recovery_authority::RecoveryAuthority;
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     state.pipeline["sync_base"]["decision"] = json!("reused_recovery");
@@ -323,7 +327,7 @@ fn insert_managed_sync_recovery(f: &Fixture) {
         .unwrap();
     let before = sync["head_sha_before"].as_str().unwrap();
     let base = sync["base_sha"].as_str().unwrap();
-    let authority = RecoveryAuthority::open(&f.runtime.global_root()).unwrap();
+    let authority = RecoveryAuthority::open(&f.runtime.base().global_root()).unwrap();
     let attempt = authority
         .begin_attempt(
             &f.source.run_id,
@@ -346,14 +350,14 @@ fn insert_managed_sync_recovery(f: &Fixture) {
     state
         .rebase_recovery_checkpoints
         .insert("sync_base".into(), checkpoint);
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
 }
 
 pub(super) fn recovered_prepared_base_requires_certified_sync() {
     use orbit_core::runtime::recovery_authority::RecoveryAuthority;
     let (mut f, _) = fixture();
     admit(&f);
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     let prepared_base = state.pipeline["worktree"]["base_sha"].clone();
@@ -370,7 +374,7 @@ pub(super) fn recovered_prepared_base_requires_certified_sync() {
     let workspace = state.pipeline["worktree"]["workspace_path"]
         .as_str()
         .unwrap();
-    let authority = RecoveryAuthority::open(&f.runtime.global_root()).unwrap();
+    let authority = RecoveryAuthority::open(&f.runtime.base().global_root()).unwrap();
     let attempt = authority
         .begin_attempt(
             &f.source.run_id,
@@ -392,7 +396,7 @@ pub(super) fn recovered_prepared_base_requires_certified_sync() {
         .issue(&f.source.run_id, "sync_base", &recovery)
         .unwrap();
     let check = |state: &orbit_types::workflow::PipelineState| {
-        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, state).unwrap();
         orbit_core::test_support::EngineHost::new(&f.runtime).authenticate_completion_tail(
             &f.source.run_id,
             &f.task,
@@ -434,7 +438,7 @@ pub(super) fn recovered_prepared_base_requires_certified_sync() {
         .step_outputs
         .insert(7, changed.pipeline["pr_open"].clone());
     assert!(check(&changed).is_err(), "foreign PR base must refuse");
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     published_owner::requeue(&mut f);
     let (run, setup) = published_owner::next(&f);
     let resumed = f.action(
@@ -456,7 +460,7 @@ pub(super) fn managed_sync_recovery_refuses_unproven_or_changed_evidence() {
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .unwrap()
     );
-    let original = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let original = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     for key in [
@@ -478,7 +482,8 @@ pub(super) fn managed_sync_recovery_refuses_unproven_or_changed_evidence() {
         } else {
             json!("foreign")
         };
-        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &changed)
+            .unwrap();
         assert!(
             orbit_core::test_support::EngineHost::new(&f.runtime)
                 .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
@@ -494,13 +499,13 @@ pub(super) fn managed_sync_recovery_refuses_unproven_or_changed_evidence() {
     changed
         .rebase_recovery_checkpoints
         .insert("complete_pr".into(), checkpoint);
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &changed).unwrap();
     assert!(
         orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .is_err()
     );
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &original).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &original).unwrap();
 }
 
 /// A published candidate whose only preparation history is the host's
@@ -517,7 +522,7 @@ pub(super) fn refreshed_preparation_retry_admits_unchanged_and_refuses_drift() {
     let outcome = outcome.unwrap_or_else(|error| {
         panic!(
             "{error}; recovery: {:?}",
-            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
                 .unwrap()
                 .unwrap()
                 .final_recovery
@@ -525,7 +530,7 @@ pub(super) fn refreshed_preparation_retry_admits_unchanged_and_refuses_drift() {
     });
     assert!(outcome.success, "{outcome:?}");
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
     assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), f.head);
@@ -566,15 +571,14 @@ pub(super) fn refreshed_preparation_retry_admits_unchanged_and_refuses_drift() {
         "required_validation_commands = [\"false\"]",
     );
     std::fs::write(path, config).unwrap();
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-        &f._root.path().join("global"),
-        &f.repo.join(".orbit"),
-    )
-    .unwrap()
-    .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
-        machine_id: "hm_fixture".into(),
-        machine_name: None,
-    }));
+    f.runtime = orbit_core::runtime::with_automation_execution_location(
+        orbit_core::composition::from_roots(&f._root.path().join("global"), &f.repo.join(".orbit"))
+            .unwrap(),
+        Some(orbit_types::task::ExecutionLocation {
+            machine_id: "hm_fixture".into(),
+            machine_name: None,
+        }),
+    );
     let refusal = orbit_core::test_support::EngineHost::new(&f.runtime)
         .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
         .unwrap_err();
@@ -599,7 +603,7 @@ fn unchanged_publication_tail(auto_fix: bool, review: bool) {
         configure_review(&mut f, &checkout);
     }
     let calls = tail_forge(&f, "lost_read");
-    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     let preparation = &state.rebase_recovery_checkpoints["prepare_branch"];
@@ -608,12 +612,12 @@ fn unchanged_publication_tail(auto_fix: bool, review: bool) {
     assert_eq!(preparation["commits_behind"], 1);
     assert_ne!(state.pipeline["sync_base"]["head_sha_before"], f.head);
     let prefix = state.step_outputs.clone();
-    let artifacts = task::get_task_artifact_manifest(&f.runtime, &f.task).unwrap();
+    let artifacts = task::get_task_artifact_manifest(f.runtime.stored(), &f.task).unwrap();
     let (outcome, _) = run_tail(&f);
     let outcome = outcome.unwrap_or_else(|error| {
         panic!(
             "{error}; recovery: {:?}",
-            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
                 .unwrap()
                 .unwrap()
                 .final_recovery
@@ -631,10 +635,10 @@ fn unchanged_publication_tail(auto_fix: bool, review: bool) {
         Some(f.head.as_str())
     );
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
-    let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let after = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     for (index, output) in prefix {
@@ -648,7 +652,7 @@ fn unchanged_publication_tail(auto_fix: bool, review: bool) {
         a.path.starts_with("validation/") || a.path == orbit_types::workflow::REVIEW_GATE_ARTIFACT
     }) {
         assert!(
-            task::get_task_artifact_manifest(&f.runtime, &f.task)
+            task::get_task_artifact_manifest(f.runtime.stored(), &f.task)
                 .unwrap()
                 .iter()
                 .any(|a| a.path == artifact.path && a.sha256 == artifact.sha256)
@@ -711,7 +715,7 @@ pub(super) fn moved_base_and_empty_requirements_retry_unchanged_completion() {
         let outcome = outcome.unwrap_or_else(|error| {
             panic!(
                 "required commands {required_commands}: {error}; recovery: {:?}",
-                orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+                orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
                     .unwrap()
                     .unwrap()
                     .final_recovery
@@ -719,7 +723,7 @@ pub(super) fn moved_base_and_empty_requirements_retry_unchanged_completion() {
         });
         assert!(outcome.success, "{outcome:?}");
         assert_eq!(
-            task::get_task(&f.runtime, &f.task).unwrap().status,
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
             TaskStatus::Done
         );
         assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), f.head);
@@ -763,15 +767,14 @@ pub(super) fn empty_requirements_still_bind_completion_policy() {
         format!("{config}[crews.added]\nprovider = \"codex\"\nmodel = \"other-model\"\nbackend = \"cli\"\n"),
     )
     .unwrap();
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-        &f._root.path().join("global"),
-        &f.repo.join(".orbit"),
-    )
-    .unwrap()
-    .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
-        machine_id: "hm_fixture".into(),
-        machine_name: None,
-    }));
+    f.runtime = orbit_core::runtime::with_automation_execution_location(
+        orbit_core::composition::from_roots(&f._root.path().join("global"), &f.repo.join(".orbit"))
+            .unwrap(),
+        Some(orbit_types::task::ExecutionLocation {
+            machine_id: "hm_fixture".into(),
+            machine_name: None,
+        }),
+    );
     let refusal = orbit_core::test_support::EngineHost::new(&f.runtime)
         .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
         .unwrap_err();
@@ -800,7 +803,7 @@ pub(super) fn repeated_observation_failure_holds_after_one_retry() {
         ),
         "{outcome:?}"
     );
-    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     assert!(
@@ -812,11 +815,11 @@ pub(super) fn repeated_observation_failure_holds_after_one_retry() {
         state.final_recovery
     );
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Review
     );
     assert!(
-        !task::get_task_comments(&f.runtime, &f.task)
+        !task::get_task_comments(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .any(|c| c.message.starts_with("Pull request completion stopped")),
@@ -860,7 +863,7 @@ pub(super) fn completion_reuse_refuses_drift() {
                 .unwrap(),
             "control"
         );
-        let before = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        let before = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
             .unwrap()
             .unwrap();
         match case {
@@ -884,17 +887,17 @@ pub(super) fn completion_reuse_refuses_drift() {
                     "required_validation_commands = [\"false\"]",
                 );
                 std::fs::write(path, config).unwrap();
-                f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-                    &f._root.path().join("global"),
-                    &f.repo.join(".orbit"),
-                )
-                .unwrap()
-                .with_automation_execution_location(Some(
-                    orbit_types::task::ExecutionLocation {
+                f.runtime = orbit_core::runtime::with_automation_execution_location(
+                    orbit_core::composition::from_roots(
+                        &f._root.path().join("global"),
+                        &f.repo.join(".orbit"),
+                    )
+                    .unwrap(),
+                    Some(orbit_types::task::ExecutionLocation {
                         machine_id: "hm_fixture".into(),
                         machine_name: None,
-                    },
-                ));
+                    }),
+                );
             }
             "head" => {
                 std::fs::write(checkout.join("source.txt"), "changed").unwrap();
@@ -939,7 +942,7 @@ pub(super) fn completion_reuse_refuses_drift() {
                 } else {
                     state.pipeline["review_gate_settle"]["reviewer_fixed"] = json!(true);
                 }
-                orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state)
+                orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state)
                     .unwrap();
             }
             "prior_recovery" | "invalid_preparation" | "unknown_preparation" => {
@@ -953,7 +956,7 @@ pub(super) fn completion_reuse_refuses_drift() {
                 state
                     .rebase_recovery_checkpoints
                     .insert(step.into(), json!({"kind":kind,"head_sha":f.head}));
-                orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state)
+                orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state)
                     .unwrap();
             }
             "failure_activity" => {
@@ -964,7 +967,7 @@ pub(super) fn completion_reuse_refuses_drift() {
                         failed_step_id: "complete_pr".into(),
                         output: json!({}),
                     });
-                orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state)
+                orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state)
                     .unwrap();
             }
             "retry_ancestor" => {
@@ -977,6 +980,7 @@ pub(super) fn completion_reuse_refuses_drift() {
             }
             "foreign" => {
                 f.runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .with_transaction(|tx| {
@@ -1016,7 +1020,7 @@ pub(super) fn completion_reuse_refuses_drift() {
             }
             _ => unreachable!(),
         }
-        let expected = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        let expected = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
             .unwrap()
             .unwrap();
         let refusal = orbit_core::test_support::EngineHost::new(&f.runtime)
@@ -1034,7 +1038,7 @@ pub(super) fn completion_reuse_refuses_drift() {
             assert!(refusal.to_string().contains(condition), "{case}: {refusal}");
         }
         assert_eq!(
-            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
                 .unwrap()
                 .unwrap(),
             expected,
@@ -1106,7 +1110,7 @@ pub(super) fn changed_base_gets_fresh_native_validation() {
     assert_eq!(validated["decision"], "passed");
     assert_eq!(validated["tested_head"], head);
     assert!(
-        task::get_task_artifact_manifest(&f.runtime, &f.task)
+        task::get_task_artifact_manifest(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .any(|a| a.path.contains("/attempts/")),
@@ -1157,7 +1161,7 @@ pub(super) fn concurrent_and_lost_admission_keep_one_completion_budget() {
         deadline,
         "lost replies never renew the deadline"
     );
-    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     assert!(
@@ -1193,7 +1197,7 @@ pub(super) fn concurrent_and_lost_admission_keep_one_completion_budget() {
             orbit_engine::FinalRecoveryApplied::Resume
         ));
     }
-    let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let after = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     assert_eq!(after.completion_deadlines, state.completion_deadlines);
@@ -1239,7 +1243,7 @@ pub(super) fn unknown_merge_reply_is_reconciled_without_republication() {
             .contains("completion_observation_unavailable:"),
         "a lost mutation reply is never read-only authority"
     );
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     assert!(
         history
             .iter()
@@ -1277,7 +1281,7 @@ pub(super) fn unknown_merge_reply_is_reconciled_without_republication() {
     let result = f.action("pr_complete", input);
     assert_eq!(result["phase"], "complete");
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
     assert_eq!(
@@ -1311,15 +1315,14 @@ pub(super) fn configured_review_requires_unchanged_host_certificate() {
     );
     // A caller's replacement artifact cannot stand in for the host certificate.
     std::fs::write(&source, "{}").unwrap();
-    let refused = f
-        .runtime
-        .run_tool(
-            "orbit.task.artifact.put",
-            json!({"id":f.task,"model":"codex","path":REVIEW_GATE_ARTIFACT,"source_path":source}),
-        )
-        .unwrap_err();
+    let refused = orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.artifact.put",
+        json!({"id":f.task,"model":"codex","path":REVIEW_GATE_ARTIFACT,"source_path":source}),
+    )
+    .unwrap_err();
     assert!(refused.to_string().contains("reserved"));
-    let mut changed = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let mut changed = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap()
         .pipeline["review_gate_settle"]
@@ -1350,7 +1353,7 @@ pub(super) fn refused_receipts_stop_before_agent_or_republication() {
         started.iter().all(|step_id| step_id == "complete_pr"),
         "a refused receipt must not start an agent, commit, validation, or publication step: {started:?}"
     );
-    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     assert!(
@@ -1380,16 +1383,15 @@ fn configure_review(f: &mut Fixture, checkout: &std::path::Path) -> PathBuf {
             .replace("before_pr = false", "before_pr = true"),
     )
     .unwrap();
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-        &f._root.path().join("global"),
-        &f.repo.join(".orbit"),
-    )
-    .unwrap()
-    .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
-        machine_id: "hm_fixture".into(),
-        machine_name: None,
-    }));
-    let policy = f.runtime.operation_policy();
+    f.runtime = orbit_core::runtime::with_automation_execution_location(
+        orbit_core::composition::from_roots(&f._root.path().join("global"), &f.repo.join(".orbit"))
+            .unwrap(),
+        Some(orbit_types::task::ExecutionLocation {
+            machine_id: "hm_fixture".into(),
+            machine_name: None,
+        }),
+    );
+    let policy = f.runtime.base().operation_policy();
     let admission = ReviewAdmission {
         contract_version: REVIEW_CONTRACT_VERSION,
         policy_version: policy.version,
@@ -1400,9 +1402,12 @@ fn configure_review(f: &mut Fixture, checkout: &std::path::Path) -> PathBuf {
         crew_source: policy.review_crew.source.label().into(),
         budget: policy.review_budget(),
         required_validation_commands: Some(
-            f.runtime.workflow_required_validation_commands().to_vec(),
+            f.runtime
+                .base()
+                .workflow_required_validation_commands()
+                .to_vec(),
         ),
-        baseline_commands: f.runtime.review_baseline_commands().to_vec(),
+        baseline_commands: orbit_core::runtime::review_baseline_commands(f.runtime.base()).to_vec(),
         host_evidence: policy.review_host_evidence.value.clone(),
         selective_before_landing: None,
         captured_at: Utc::now(),
@@ -1418,12 +1423,12 @@ fn configure_review(f: &mut Fixture, checkout: &std::path::Path) -> PathBuf {
     let source = f.repo.join(".orbit/tmp/completion-review.json");
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(&source, report.to_string()).unwrap();
-    f.runtime
-        .run_tool(
-            "orbit.task.artifact.put",
-            json!({"id":f.task,"model":"codex","path":REVIEW_REPORT_ARTIFACT,"source_path":source}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.artifact.put",
+        json!({"id":f.task,"model":"codex","path":REVIEW_REPORT_ARTIFACT,"source_path":source}),
+    )
+    .unwrap();
     let mut settle_input = input;
     settle_input["admission"] = review;
     let settled = f.action("review_gate_settle", settle_input);
@@ -1438,7 +1443,7 @@ fn configure_review(f: &mut Fixture, checkout: &std::path::Path) -> PathBuf {
 pub(super) fn timing_alias_rewrites_preserve_published_completion_authentication() {
     let (mut f, _) = fixture_with_timing(true, true, false, Some("none"));
     admit(&f);
-    let original = f.runtime.operation_policy().clone();
+    let original = f.runtime.base().operation_policy().clone();
     let config = f.repo.join(".orbit/config.toml");
     for spelling in ["after_landing", "after-landing", "none", "off"] {
         let mut document: toml::Value =
@@ -1457,19 +1462,19 @@ pub(super) fn timing_alias_rewrites_preserve_published_completion_authentication
                 store.validate().unwrap();
                 store.save().unwrap();
             }
-            f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-                &f._root.path().join("global"),
-                &f.repo.join(".orbit"),
-            )
-            .unwrap()
-            .with_automation_execution_location(Some(
-                orbit_types::task::ExecutionLocation {
+            f.runtime = orbit_core::runtime::with_automation_execution_location(
+                orbit_core::composition::from_roots(
+                    &f._root.path().join("global"),
+                    &f.repo.join(".orbit"),
+                )
+                .unwrap(),
+                Some(orbit_types::task::ExecutionLocation {
                     machine_id: "hm_fixture".into(),
                     machine_name: None,
-                },
-            ));
+                }),
+            );
             assert_eq!(
-                f.runtime.operation_policy(),
+                f.runtime.base().operation_policy(),
                 &original,
                 "{spelling}, saved={save}"
             );

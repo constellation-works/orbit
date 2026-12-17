@@ -57,6 +57,13 @@ pub enum StateTriggerKind {
     /// or a corroboration does not notify again. The member settles when
     /// the notice leaves open or its notification is assessed.
     NoticeStanding,
+    /// An open act request a council may approve under the host's `[acts]`
+    /// table: one member per request, admitted one at a time, keyed by the
+    /// task that holds it and fingerprinted by the request. Inert while
+    /// `acts.machine_approval` is `off`. The member settles when the
+    /// request leaves `open`, its council approved it or its council handed
+    /// it to the operator.
+    ActRequested,
 }
 
 impl StateTriggerKind {
@@ -83,6 +90,7 @@ impl StateTriggerKind {
             // later slice.
             StateTriggerKind::NoticeStanding => "notice_standing_pipeline",
             StateTriggerKind::ResidentDue => "resident_cycle_pipeline",
+            StateTriggerKind::ActRequested => crate::task::ACT_COUNCIL_JOB,
         }
     }
 }
@@ -116,6 +124,86 @@ pub struct StateTrigger {
     pub freshness: FreshnessOverride,
 }
 
+impl StateTrigger {
+    pub fn validate(&self) -> Result<(), crate::workflow::error::WorkflowError> {
+        if self.kind == StateTriggerKind::PreparationEligible {
+            self.eligibility.validate()?;
+            self.freshness.validate()?;
+        } else if !self.eligibility.is_default() {
+            return Err(crate::workflow::error::WorkflowError::Invalid(
+                "state trigger eligibility applies to kind preparation_eligible only".into(),
+            ));
+        } else if !self.freshness.is_empty() {
+            return Err(crate::workflow::error::WorkflowError::Invalid(
+                "state trigger freshness applies to kind preparation_eligible only".into(),
+            ));
+        }
+        if self.kind == StateTriggerKind::ResidentDue
+            && self.batch_size.is_some_and(|size| size != 1)
+        {
+            return Err(crate::workflow::error::WorkflowError::Invalid(
+                "state trigger kind resident_due runs one mandate per cycle: batch_size must be 1"
+                    .into(),
+            ));
+        }
+        if self.kind == StateTriggerKind::ActRequested
+            && self.batch_size.is_some_and(|size| size != 1)
+        {
+            return Err(crate::workflow::error::WorkflowError::Invalid(
+                "state trigger kind act_requested runs one council per request: batch_size must be 1"
+                    .into(),
+            ));
+        }
+        if self
+            .batch_size
+            .is_some_and(|size| !(1..=MAX_BATCH_SIZE.min(self.max_items)).contains(&size))
+        {
+            return Err(crate::workflow::error::WorkflowError::Invalid(
+                "state trigger batch_size must be between 1 and the smaller of 50 and max_items"
+                    .into(),
+            ));
+        }
+        if self.owner_machine.trim().is_empty()
+            || self.branch.is_empty()
+            || self.branch.starts_with('-')
+            || self.branch.chars().any(char::is_whitespace)
+            || self.debounce_minutes == 0
+            || self.max_wait_minutes < self.debounce_minutes
+            || !(1..=50).contains(&self.max_items)
+            || self.retries > 5
+            || self.deadline_minutes == 0
+            || self.deadline_minutes > 1440
+        {
+            return Err(crate::workflow::error::WorkflowError::Invalid(
+                "state trigger requires owner, branch, positive debounce <= max wait, 1..50 members, retries <= 5 and deadline 1..1440 minutes".into(),
+            ));
+        }
+
+        Ok(())
+    }
+
+    /// Members one admission batches into a single attempt: the configured
+    /// size, or the default, never above `max_items`.
+    pub fn effective_batch_size(&self) -> usize {
+        if matches!(
+            self.kind,
+            StateTriggerKind::ResidentDue | StateTriggerKind::ActRequested
+        ) {
+            return 1;
+        }
+        self.batch_size
+            .unwrap_or(DEFAULT_BATCH_SIZE)
+            .min(self.max_items)
+            .max(1)
+    }
+
+    /// The job a definition of this kind must target; see
+    /// [`StateTriggerKind::job_name`].
+    pub fn job_name(&self) -> &'static str {
+        self.kind.job_name()
+    }
+}
+
 /// The task predicate a `preparation_eligible` consumer evaluates. Every
 /// field defaults to the previously hard-coded rule: unstarted work
 /// (`proposed` or `backlog`) that an excluded tag has not opted out.
@@ -137,21 +225,6 @@ pub struct PreparationEligibility {
     pub task_types: Vec<TaskType>,
 }
 
-impl Default for PreparationEligibility {
-    fn default() -> Self {
-        Self {
-            statuses: vec![TaskStatus::Proposed, TaskStatus::Backlog],
-            exclude_tags: vec![
-                "no-diff-expected".into(),
-                "no-diff-needed".into(),
-                "no-pilot".into(),
-            ],
-            require_tags: Vec::new(),
-            task_types: Vec::new(),
-        }
-    }
-}
-
 impl PreparationEligibility {
     /// Whether this is the predicate a definition without an `eligibility`
     /// block resolves to, however its lists were ordered.
@@ -159,9 +232,9 @@ impl PreparationEligibility {
         self.normalized() == Self::default().normalized()
     }
 
-    pub fn validate(&self) -> Result<(), super::super::error::WorkflowError> {
+    pub fn validate(&self) -> Result<(), crate::workflow::error::WorkflowError> {
         let invalid = |detail: &str| {
-            Err(super::super::error::WorkflowError::Invalid(format!(
+            Err(crate::workflow::error::WorkflowError::Invalid(format!(
                 "state trigger eligibility {detail}"
             )))
         };
@@ -222,6 +295,21 @@ impl PreparationEligibility {
             exclude_tags,
             require_tags,
             task_types,
+        }
+    }
+}
+
+impl Default for PreparationEligibility {
+    fn default() -> Self {
+        Self {
+            statuses: vec![TaskStatus::Proposed, TaskStatus::Backlog],
+            exclude_tags: vec![
+                "no-diff-expected".into(),
+                "no-diff-needed".into(),
+                "no-pilot".into(),
+            ],
+            require_tags: Vec::new(),
+            task_types: Vec::new(),
         }
     }
 }
@@ -327,13 +415,13 @@ impl FreshnessOverride {
         self.material_fields.is_none() && self.source_sensitivity.is_none()
     }
 
-    pub fn validate(&self) -> Result<(), super::super::error::WorkflowError> {
+    pub fn validate(&self) -> Result<(), crate::workflow::error::WorkflowError> {
         if self
             .material_fields
             .as_ref()
             .is_some_and(|fields| fields.is_empty())
         {
-            return Err(super::super::error::WorkflowError::Invalid(
+            return Err(crate::workflow::error::WorkflowError::Invalid(
                 "state trigger freshness material_fields requires at least one field".into(),
             ));
         }
@@ -347,15 +435,6 @@ impl FreshnessOverride {
 pub struct PreparationFreshness {
     pub material_fields: Vec<MaterialField>,
     pub source_sensitivity: SourceSensitivity,
-}
-
-impl Default for PreparationFreshness {
-    fn default() -> Self {
-        Self {
-            material_fields: MaterialField::DEFAULT.to_vec(),
-            source_sensitivity: SourceSensitivity::Ignore,
-        }
-    }
 }
 
 impl PreparationFreshness {
@@ -391,6 +470,15 @@ impl PreparationFreshness {
     }
 }
 
+impl Default for PreparationFreshness {
+    fn default() -> Self {
+        Self {
+            material_fields: MaterialField::DEFAULT.to_vec(),
+            source_sensitivity: SourceSensitivity::Ignore,
+        }
+    }
+}
+
 /// Everything one `preparation_eligible` consumer resolves once and applies
 /// at every check of an assessment: observation, admission, prepare/apply
 /// and promotion.
@@ -398,75 +486,6 @@ impl PreparationFreshness {
 pub struct PreparationPolicy {
     pub eligibility: PreparationEligibility,
     pub freshness: PreparationFreshness,
-}
-
-impl StateTrigger {
-    pub fn validate(&self) -> Result<(), super::super::error::WorkflowError> {
-        if self.kind == StateTriggerKind::PreparationEligible {
-            self.eligibility.validate()?;
-            self.freshness.validate()?;
-        } else if !self.eligibility.is_default() {
-            return Err(super::super::error::WorkflowError::Invalid(
-                "state trigger eligibility applies to kind preparation_eligible only".into(),
-            ));
-        } else if !self.freshness.is_empty() {
-            return Err(super::super::error::WorkflowError::Invalid(
-                "state trigger freshness applies to kind preparation_eligible only".into(),
-            ));
-        }
-        if self.kind == StateTriggerKind::ResidentDue
-            && self.batch_size.is_some_and(|size| size != 1)
-        {
-            return Err(super::super::error::WorkflowError::Invalid(
-                "state trigger kind resident_due runs one mandate per cycle: batch_size must be 1"
-                    .into(),
-            ));
-        }
-        if self
-            .batch_size
-            .is_some_and(|size| !(1..=MAX_BATCH_SIZE.min(self.max_items)).contains(&size))
-        {
-            return Err(super::super::error::WorkflowError::Invalid(
-                "state trigger batch_size must be between 1 and the smaller of 50 and max_items"
-                    .into(),
-            ));
-        }
-        if self.owner_machine.trim().is_empty()
-            || self.branch.is_empty()
-            || self.branch.starts_with('-')
-            || self.branch.chars().any(char::is_whitespace)
-            || self.debounce_minutes == 0
-            || self.max_wait_minutes < self.debounce_minutes
-            || !(1..=50).contains(&self.max_items)
-            || self.retries > 5
-            || self.deadline_minutes == 0
-            || self.deadline_minutes > 1440
-        {
-            return Err(super::super::error::WorkflowError::Invalid(
-                "state trigger requires owner, branch, positive debounce <= max wait, 1..50 members, retries <= 5 and deadline 1..1440 minutes".into(),
-            ));
-        }
-
-        Ok(())
-    }
-
-    /// Members one admission batches into a single attempt: the configured
-    /// size, or the default, never above `max_items`.
-    pub fn effective_batch_size(&self) -> usize {
-        if self.kind == StateTriggerKind::ResidentDue {
-            return 1;
-        }
-        self.batch_size
-            .unwrap_or(DEFAULT_BATCH_SIZE)
-            .min(self.max_items)
-            .max(1)
-    }
-
-    /// The job a definition of this kind must target; see
-    /// [`StateTriggerKind::job_name`].
-    pub fn job_name(&self) -> &'static str {
-        self.kind.job_name()
-    }
 }
 
 /// Exact material input or causal incident; source facts are supplied by Core.

@@ -1,32 +1,34 @@
-use chrono::{DateTime, Utc};
-use orbit_common::governance::attention::filter::AttentionFilter;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
-    DecisionGate, DecisionRequest, DecisionRequestState, NO_DRAIN_TAG, Task, TaskComment,
-    TaskHistoryEntry, TaskStatus,
+    DecisionActState, DecisionGate, DecisionRequest, DecisionRequestState, NO_DRAIN_TAG, Task,
+    TaskComment, TaskHistoryEntry, TaskStatus,
 };
-use orbit_types::tool::{AttentionHost, AttentionKind, AttentionWorkspace};
+use orbit_types::tool::{AttentionKind, ToolSessionContext};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use super::held_ready::{DependencyReadiness, held_ready_item};
+use super::merge_settlement::merge_settlement_refused_item;
+use super::parked_lock::read_parked_locks;
 use super::provider_limit_wait::read_provider_limit_waits;
 use super::stalled_review::read_stalled_reviews;
 use super::subject::{self, Subject};
 use super::{AttentionCandidates, AttentionSourceContext, ProviderRead, SharedOpenTasks, item};
-use crate::OrbitRuntime;
 use crate::app::attention::ATTENTION_SOURCE_TIMEOUT_SECONDS;
 use crate::app::attention::notice_source::{
     friction_attention_items, notice_attention_items, resident_stalled_items,
 };
 use crate::app::task;
+use crate::runtime::Stored;
 
 struct PreparedTaskCandidates<'a> {
     tasks: &'a [Task],
     dependencies: Option<DependencyReadiness>,
     wants_decisions: bool,
+    wants_acts: bool,
+    wants_act_failures: bool,
 }
 
 struct HydratedTaskSubject {
@@ -37,7 +39,7 @@ struct HydratedTaskSubject {
 }
 
 impl SharedOpenTasks {
-    pub(in super::super) fn get(&self, runtime: &OrbitRuntime) -> Result<&[Task], OrbitError> {
+    pub(in crate::app::attention) fn get(&self, runtime: &Stored) -> Result<&[Task], OrbitError> {
         match self
             .cell
             .get_or_init(|| task::observe_open_task_metadata(runtime).map_err(|e| e.to_string()))
@@ -53,8 +55,8 @@ impl SharedOpenTasks {
 /// artifacts) settle a pending commit as a side effect, so an
 /// observational attention read must degrade rather than reach them while
 /// a commit awaits an ordinary operational read.
-pub(in super::super) fn pending_commit_message(runtime: &OrbitRuntime) -> Option<String> {
-    if !runtime.stored().task().reads_visible() {
+pub(in crate::app::attention) fn pending_commit_message(runtime: &Stored) -> Option<String> {
+    if !runtime.task().reads_visible() {
         return None;
     }
     match task::inspect_live_execution_claims(runtime) {
@@ -63,13 +65,12 @@ pub(in super::super) fn pending_commit_message(runtime: &OrbitRuntime) -> Option
     }
 }
 
-pub(in super::super) fn read_attention_sources(
-    runtime: &OrbitRuntime,
-    workspace: &AttentionWorkspace,
-    host: &AttentionHost,
-    filter: &AttentionFilter,
-    now: DateTime<Utc>,
+/// Read every task-level and record source of `context`'s workspace.
+/// `session` is the caller's, under which a live provider read runs.
+pub(in crate::app::attention) fn read_attention_sources(
+    context: &AttentionSourceContext<'_>,
     open_tasks: &SharedOpenTasks,
+    session: &ToolSessionContext,
     provider_read: ProviderRead,
 ) -> Result<AttentionCandidates, OrbitError> {
     let mut result = AttentionCandidates {
@@ -77,28 +78,15 @@ pub(in super::super) fn read_attention_sources(
         degraded: vec![],
         timings: BTreeMap::new(),
     };
-    let context = AttentionSourceContext {
-        runtime,
-        workspace,
-        host,
-        filter,
-        now,
-    };
-    if read_non_task_and_guard_sources(&context, open_tasks, &mut result).is_break() {
+    if read_non_task_and_guard_sources(context, open_tasks, &mut result).is_break() {
         return Ok(result);
     }
     let Some(candidates) =
-        prepare_task_candidates(&context, open_tasks, provider_read, &mut result)?
+        prepare_task_candidates(context, open_tasks, session, provider_read, &mut result)?
     else {
         return Ok(result);
     };
-    derive_task_attention_items(
-        &context,
-        candidates.tasks,
-        candidates.dependencies.as_ref(),
-        candidates.wants_decisions,
-        &mut result,
-    );
+    derive_task_attention_items(context, &candidates, &mut result);
     Ok(result)
 }
 
@@ -135,7 +123,10 @@ fn read_non_task_and_guard_sources(
     if filter.selected(K::RoutineTripped) {
         let started = Instant::now();
         match crate::app::attention::routine_source::routine_tripped_items(
-            runtime, workspace, host, now,
+            runtime.stored(),
+            workspace,
+            host,
+            now,
         ) {
             Ok(items) => result.items.extend(items),
             Err(error) => result.degraded.push(item::workspace_degraded(
@@ -156,7 +147,7 @@ fn read_non_task_and_guard_sources(
     // Friction is the exception: its workspace-partitioned store reads no
     // task records, so it is read (or degraded on error) before returning
     // rather than silently omitted behind the pending guard.
-    if let Some(message) = pending_commit_message(runtime) {
+    if let Some(message) = pending_commit_message(runtime.stored()) {
         for kind in filter.kinds.iter().copied().filter(|kind| {
             *kind == K::NoticeOpen
                 || *kind == K::ResidentStalled
@@ -179,7 +170,7 @@ fn read_non_task_and_guard_sources(
     if filter.selected(K::NoticeOpen) {
         let started = Instant::now();
         if runtime.stored().task().reads_visible() {
-            match notice_attention_items(runtime, workspace, host, now) {
+            match notice_attention_items(runtime.stored(), workspace, host, now) {
                 Ok(items) => result.items.extend(items),
                 Err(error) => result.degraded.push(item::workspace_degraded(
                     workspace,
@@ -236,7 +227,7 @@ fn read_non_task_and_guard_sources(
     if keeper_kinds.0 || keeper_kinds.1 {
         let started = Instant::now();
         match crate::app::attention::drain_keeper_source::drain_keeper_items(
-            runtime,
+            runtime.host(),
             workspace,
             host,
             keeper_kinds,
@@ -279,7 +270,7 @@ fn read_friction_untriaged(context: &AttentionSourceContext<'_>, result: &mut At
     }
     let started = Instant::now();
     if runtime.stored().task().reads_visible() {
-        match friction_attention_items(runtime, workspace, host, now) {
+        match friction_attention_items(runtime.stored(), workspace, host, now) {
             Ok(items) => result.items.extend(items),
             Err(error) => result.degraded.push(item::workspace_degraded(
                 workspace,
@@ -304,6 +295,7 @@ fn read_friction_untriaged(context: &AttentionSourceContext<'_>, result: &mut At
 fn prepare_task_candidates<'a>(
     context: &AttentionSourceContext<'_>,
     open_tasks: &'a SharedOpenTasks,
+    session: &ToolSessionContext,
     provider_read: ProviderRead,
     result: &mut AttentionCandidates,
 ) -> Result<Option<PreparedTaskCandidates<'a>>, OrbitError> {
@@ -340,20 +332,27 @@ fn prepare_task_candidates<'a>(
         return Ok(None);
     }
     let started = Instant::now();
-    let tasks: &[Task] = open_tasks.get(runtime)?;
+    let tasks: &[Task] = open_tasks.get(runtime.stored())?;
     result
         .timings
         .insert("task_index".into(), started.elapsed().as_micros());
     if filter.selected(K::ReviewDeliveryStalled) {
-        read_stalled_reviews(context, tasks, provider_read, result);
+        read_stalled_reviews(context, tasks, session, provider_read, result);
     }
     if filter.selected(K::ProviderLimitWait) {
         read_provider_limit_waits(context, tasks, result);
     }
+    if filter.selected(K::ParkedLock) {
+        read_parked_locks(context, tasks, result);
+    }
     let wants_decisions = filter.selected(K::DecisionOpen);
+    let wants_acts = filter.selected(K::ActOpen);
+    let wants_act_failures = filter.selected(K::ActFailed);
     // `held_ready` reads the dependency projection admission reads, once.
     let dependencies = if filter.selected(K::HeldReady) {
-        match task::observe_dependency_status_index(runtime, tasks).map(DependencyReadiness::new) {
+        match task::observe_dependency_status_index(runtime.stored(), tasks)
+            .map(DependencyReadiness::new)
+        {
             Ok(dependencies) => Some(dependencies),
             Err(error) => {
                 result.degraded.push(item::workspace_degraded(
@@ -372,17 +371,26 @@ fn prepare_task_candidates<'a>(
         tasks,
         dependencies,
         wants_decisions,
+        wants_acts,
+        wants_act_failures,
     }))
 }
 
 fn derive_task_attention_items(
     context: &AttentionSourceContext<'_>,
-    tasks: &[Task],
-    dependencies: Option<&DependencyReadiness>,
-    wants_decisions: bool,
+    candidates: &PreparedTaskCandidates<'_>,
     result: &mut AttentionCandidates,
 ) {
     use AttentionKind as K;
+    let PreparedTaskCandidates {
+        tasks,
+        ref dependencies,
+        wants_decisions,
+        wants_acts,
+        wants_act_failures,
+    } = *candidates;
+    let dependencies = dependencies.as_ref();
+    let wants_any_decision = wants_decisions || wants_acts || wants_act_failures;
     let AttentionSourceContext {
         runtime,
         workspace,
@@ -398,26 +406,39 @@ fn derive_task_attention_items(
         let held = dependencies.is_some() && metadata.tags.iter().any(|tag| tag == NO_DRAIN_TAG);
         let candidate_kind = match metadata.status {
             TaskStatus::Proposed => vec![K::PilotWarning, K::PilotHold],
-            TaskStatus::Backlog if held => vec![K::PilotHold, K::HeldReady],
-            TaskStatus::Backlog => vec![K::PilotHold],
+            TaskStatus::Backlog if held => vec![K::PilotHold, K::HeldReady, K::FinalRecoveryWait],
+            TaskStatus::Backlog => vec![K::PilotHold, K::FinalRecoveryWait],
             TaskStatus::Blocked => vec![K::Blocked],
-            TaskStatus::Review => vec![K::ReviewWaiting],
+            TaskStatus::Review => vec![K::ReviewWaiting, K::MergeSettlementRefused],
             _ => vec![],
         };
-        if !wants_decisions && !candidate_kind.iter().any(|kind| filter.selected(*kind)) {
+        if !wants_any_decision && !candidate_kind.iter().any(|kind| filter.selected(*kind)) {
             continue;
         }
         let selected = candidate_kind
             .into_iter()
             .filter(|kind| {
                 filter.selected(*kind)
-                    || (wants_decisions && !matches!(kind, K::PilotWarning | K::HeldReady))
+                    || (wants_decisions
+                        && !matches!(
+                            kind,
+                            K::PilotWarning
+                                | K::HeldReady
+                                | K::FinalRecoveryWait
+                                | K::MergeSettlementRefused
+                        ))
             })
             .collect::<Vec<_>>();
-        let needs_decisions = wants_decisions
-            || selected
-                .iter()
-                .any(|kind| !matches!(kind, K::PilotWarning | K::HeldReady));
+        let needs_decisions = wants_any_decision
+            || selected.iter().any(|kind| {
+                !matches!(
+                    kind,
+                    K::PilotWarning
+                        | K::HeldReady
+                        | K::FinalRecoveryWait
+                        | K::MergeSettlementRefused
+                )
+            });
         let HydratedTaskSubject {
             task,
             comments,
@@ -430,6 +451,8 @@ fn derive_task_attention_items(
                     .iter()
                     .copied()
                     .chain(wants_decisions.then_some(K::DecisionOpen))
+                    .chain(wants_acts.then_some(K::ActOpen))
+                    .chain(wants_act_failures.then_some(K::ActFailed))
                 {
                     result.degraded.push(item::workspace_degraded(
                         workspace,
@@ -492,6 +515,8 @@ fn derive_task_attention_items(
                         }),
                     )
                 }
+                (K::FinalRecoveryWait, _) => final_recovery_wait_item(&subject, &history),
+                (K::MergeSettlementRefused, _) => merge_settlement_refused_item(&subject, &history),
                 _ => subject::derive_subject_kind(
                     &subject, kind, &comments, &history, request, tasks,
                 ),
@@ -517,10 +542,11 @@ fn derive_task_attention_items(
         }
         if wants_decisions {
             let started = Instant::now();
-            for request in requests
-                .iter()
-                .filter(|request| request.awaits_operator() && !folded.contains(&request.id))
-            {
+            for request in requests.iter().filter(|request| {
+                request.gate != DecisionGate::ActRequest
+                    && request.awaits_operator()
+                    && !folded.contains(&request.id)
+            }) {
                 let item = subject.item_for(
                     K::DecisionOpen,
                     &json!(request.id),
@@ -539,12 +565,115 @@ fn derive_task_attention_items(
             }
             *elapsed.entry("decision_open".into()).or_default() += started.elapsed();
         }
+        if wants_acts {
+            let started = Instant::now();
+            for request in requests.iter().filter(|request| {
+                request.gate == DecisionGate::ActRequest && request.awaits_operator()
+            }) {
+                let act_count: usize = request.answers.iter().map(|answer| answer.acts.len()).sum();
+                let mut detail = json!({
+                    "gate": request.gate,
+                    "act_count": act_count,
+                });
+                if let Some(filer) = &request.filer {
+                    detail["filer"] = json!(filer);
+                }
+                let item = subject.item_for(
+                    K::ActOpen,
+                    &json!(request.id),
+                    request.raised_at,
+                    request.summary.as_deref().unwrap_or(&task.title),
+                    detail,
+                    subject.show_next(),
+                );
+                result.items.push(item::finalize_attention_item(
+                    item,
+                    json!({"request_id": request.id}),
+                    Some(request),
+                    &subject,
+                    false,
+                ));
+            }
+            *elapsed.entry("act_open".into()).or_default() += started.elapsed();
+        }
+        if wants_act_failures {
+            let started = Instant::now();
+            for request in requests
+                .iter()
+                .filter(|request| request.allowed_run_failed())
+            {
+                let Some(resolution) = request.resolution.as_ref() else {
+                    continue;
+                };
+                let mut detail = json!({"gate": request.gate});
+                if let Some(allowed) = &resolution.allowed {
+                    detail["entry"] = json!(allowed.entry);
+                    detail["words"] = json!(allowed.words);
+                }
+                if let Some(row) = resolution.act_apply.as_ref().and_then(|apply| {
+                    apply.rows.iter().find(|row| {
+                        matches!(
+                            row.state,
+                            DecisionActState::Failed | DecisionActState::Unknown
+                        )
+                    })
+                }) {
+                    detail["state"] = json!(row.state.as_str());
+                    if let Some(run_id) = &row.run_id {
+                        detail["run_id"] = json!(run_id);
+                    }
+                    if let Some(code) = &row.code {
+                        detail["code"] = json!(code);
+                    }
+                }
+                if let Some(filer) = &request.filer {
+                    detail["filer"] = json!(filer);
+                }
+                let item = subject.item_for(
+                    K::ActFailed,
+                    &json!(request.id),
+                    resolution.answered_at,
+                    request.summary.as_deref().unwrap_or(&task.title),
+                    detail,
+                    subject.show_next(),
+                );
+                result.items.push(item::finalize_attention_item(
+                    item,
+                    json!({"request_id": request.id}),
+                    Some(request),
+                    &subject,
+                    false,
+                ));
+            }
+            *elapsed.entry("act_failed".into()).or_default() += started.elapsed();
+        }
     }
     result.timings.extend(
         elapsed
             .into_iter()
             .map(|(kind, elapsed)| (kind, elapsed.as_micros())),
     );
+}
+
+fn final_recovery_wait_item(
+    subject: &Subject<'_>,
+    history: &[TaskHistoryEntry],
+) -> Result<Option<orbit_types::tool::AttentionItem>, OrbitError> {
+    let Some(wait) = task::recovery_wait_in(subject.runtime, subject.task, history, subject.now)?
+    else {
+        return Ok(None);
+    };
+    let detail = json!({"after": wait.after, "reason": wait.reason, "expires_at": wait.expires_at});
+    let item = subject.item(
+        AttentionKind::FinalRecoveryWait,
+        wait.since,
+        &wait.detail(),
+        detail.clone(),
+        subject.show_next(),
+    );
+    Ok(Some(item::finalize_attention_item(
+        item, detail, None, subject, false,
+    )))
 }
 
 fn hydrate_task_subject(
@@ -560,7 +689,7 @@ fn hydrate_task_subject(
     // replacing the former canonical `get_task` + pilot-comments +
     // history reads. A missing settled row degrades exactly as the
     // former `get_task` not-found did.
-    let row = task::observe_listed_task_row(context.runtime, &metadata.id)?
+    let row = task::observe_listed_task_row(context.runtime.stored(), &metadata.id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, metadata.id.clone()))?;
     let crate::app::task::TaskRow {
         task,
@@ -569,7 +698,7 @@ fn hydrate_task_subject(
         ..
     } = row;
     let comments = crate::app::task::pilot::observe_task_pilot_comments(
-        context.runtime,
+        context.runtime.stored(),
         &metadata.id,
         &raw_comments,
     )?;
@@ -582,12 +711,18 @@ fn hydrate_task_subject(
             context.now,
         )?
         .into_iter()
-        .filter(|request| request.state == DecisionRequestState::Open)
+        .filter(|request| {
+            request.state == DecisionRequestState::Open || request.allowed_run_failed()
+        })
         .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
-    let history = if needs_decisions || selected.contains(&AttentionKind::HeldReady) {
+    let history = if needs_decisions
+        || selected.contains(&AttentionKind::HeldReady)
+        || selected.contains(&AttentionKind::FinalRecoveryWait)
+        || selected.contains(&AttentionKind::MergeSettlementRefused)
+    {
         row_history
     } else {
         Vec::new()

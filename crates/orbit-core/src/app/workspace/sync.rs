@@ -20,16 +20,17 @@ use crate::app::auto_task::{
 };
 use crate::app::routine::RoutineSeedIdentity;
 use crate::app::routine::reconcile_default_routines_for_policy;
+use crate::app::routine::seeded_defaults;
 use crate::app::run::DEFAULT_JOB_FILES;
 use crate::app::skill::{DEFAULT_SKILL_FILES, inject_skill_template_tokens};
-use crate::application::seeding_policy::{seeded_defaults, workspace_seeding_policies};
-use crate::application::tool_name_migration::heal_workspace_sync_auto_task_catalog;
+use crate::migrate::tool_name::heal_workspace_sync_auto_task_catalog;
 use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
 use crate::unit::managed_asset::{
     ManagedAssetAction, ManagedAssetCatalog, ManagedAssetLayout, ManagedAssetOutcome,
     ManagedAssetReconcileMode, ManagedAssetReconciliation, reconcile_managed_assets_in_mode,
     reconcile_managed_assets_left_out,
 };
+use crate::unit::seeding_policy::workspace_seeding_policies;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

@@ -6,11 +6,6 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::drains::{
-    DEFAULT_MAX_ACTIVE_LEAF_RUNS, drain_run_id, live_admissions_stop, live_leaf_runs,
-    live_worker_limit,
-};
-use super::super::wave::{AdmissionWave, AdmissionWaveInput, unreserved_admission_slots};
 use super::forecast::{record_admission_forecast, record_last_pass};
 use super::gap_fit::{
     GAP_FIT_REASON, GapFitPass, gap_fit_selection, release_refused_reservations,
@@ -22,8 +17,8 @@ use super::pool::{
     DEFAULT_IDLE_SLEEP_SECONDS, DEFAULT_POLL_SLEEP_SECONDS, candidate_pool_limit, templated_u64,
 };
 use super::waiting::{admit_through_section, waiting_excluded, waiting_reason};
-use crate::OrbitRuntime;
 use crate::app::gc;
+use crate::runtime::Run;
 use crate::runtime::host_signal::HOST_SHUTDOWN_SCHEDULED;
 use crate::unit::admission::{
     ClaimHolders, DeferralReason, GapFit, GapFitMode, PassError, ResourceGate,
@@ -31,6 +26,13 @@ use crate::unit::admission::{
 };
 use crate::unit::crew_pool;
 use crate::unit::distributed::OwnerRepairDrain;
+use crate::unit::workspace_auto::drains::{
+    DEFAULT_MAX_ACTIVE_LEAF_RUNS, drain_run_id, live_admissions_stop, live_leaf_runs,
+    live_worker_limit,
+};
+use crate::unit::workspace_auto::wave::{
+    AdmissionWave, AdmissionWaveInput, unreserved_admission_slots,
+};
 
 /// What decided a local pass's outcome, for its drain's pass counters.
 struct LocalPass<'a> {
@@ -48,7 +50,7 @@ struct LocalPass<'a> {
 }
 
 impl LocalPass<'_> {
-    /// The pass's one outcome, in [`DrainPassOutcome`]'s precedence.
+    /// The local pass's one outcome under local admission precedence rules.
     fn observe(self) -> DrainPassObservation {
         let mut observation = DrainPassObservation {
             waiting_reasons: self.waiting_reasons,
@@ -111,7 +113,7 @@ impl LocalPass<'_> {
 /// A pass that loses only to a busy task-store lock (`lock_busy`) is deferred
 /// rather than failed: see [`super::lock_busy::defer_lock_busy_pass`].
 pub(crate) fn classify_workspace_auto_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -119,22 +121,24 @@ pub(crate) fn classify_workspace_auto_tasks(
     let runtime = &snapshot;
     match admission_pass(runtime, action, input) {
         Ok(output) => Ok(output),
-        Err(error) if error.is_lock_busy() => defer_lock_busy_pass(runtime, action, input, error),
+        Err(error) if error.is_lock_busy() => {
+            defer_lock_busy_pass(runtime.stored(), action, input, error)
+        }
         Err(error) => Err(error.into()),
     }
 }
 
-fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result<Value, PassError> {
+fn admission_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, PassError> {
     // Before any other work, so a later pass error still leaves a finished
     // leaf's dispatch recorded. The next iteration retries a write that lost.
-    if let Some(run_id) = super::super::drains::drain_run_id(input) {
-        super::leaf_settlement::settle_terminal_leaf_dispatches(runtime, run_id);
+    if let Some(run_id) = crate::unit::workspace_auto::drains::drain_run_id(input) {
+        super::leaf_settlement::settle_terminal_leaf_dispatches(runtime.stored(), run_id);
     }
-    let mode = super::super::mode::effective_mode(runtime, input)
+    let mode = crate::unit::workspace_auto::mode::effective_mode(runtime.host(), input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // Before settlement and the snapshot, so a busy task-commit lock stops
     // the pass here, and so the snapshot can reuse these rows.
-    let prepared_rows = crate::app::task::pilot::load_backlog_handoff_rows(runtime)
+    let prepared_rows = crate::app::task::pilot::load_backlog_handoff_rows(runtime.host())
         .map_err(|error| PassError::store(action, "record pilot operator handoffs", error))?;
 
     let submitted_max_active_leaf_runs = templated_u64(
@@ -146,7 +150,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // [ORB-11253] The submitted ceiling is a snapshot; the run's own control is
     // the live one. Reading it here, per iteration, is what makes an adjustment
     // take effect on the next admission without replacing the coordinator.
-    let worker_limit = live_worker_limit(runtime, input);
+    let worker_limit = live_worker_limit(runtime.stored(), input);
     let max_active_leaf_runs = worker_limit
         .as_ref()
         .map_or(submitted_max_active_leaf_runs, |limit| {
@@ -182,15 +186,15 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
         .iter()
         .flat_map(|run| run.task_ids.iter().cloned())
         .collect();
-    let admissions_stop = live_admissions_stop(runtime, input);
+    let admissions_stop = live_admissions_stop(runtime.stored(), input);
     let admissions_stopped = admissions_stop.is_some();
     // [ORB-12968] A host shutdown inside the hold horizon would kill anything
     // started now, so the wave admits nothing while one is that close. A
     // later schedule is reported and does not hold the wave. Live children
     // are not touched, and the next iteration after the horizon lifts admits
     // again.
-    let host_shutdown = runtime.scheduled_host_shutdown();
-    let host_shutdown_holding = runtime.host_shutdown_admission_hold();
+    let host_shutdown = runtime.host().scheduled_host_shutdown();
+    let host_shutdown_holding = runtime.host().host_shutdown_admission_hold();
     if let Some(shutdown) = host_shutdown_holding.as_ref() {
         tracing::warn!(
             target: "orbit.core.host_signal",
@@ -205,14 +209,14 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // touched, and unknown telemetry admits. [ORB-14624] CPU pressure alone
     // still admits CPU-light leaves within their reserved budget, below.
     gc::reclaim_worktrees_on_admission(runtime);
-    let resource = runtime.resource_admission();
+    let resource = runtime.host().resource_admission();
 
     // [ORB-12617] Slots are shared with pull-mode admission, so the occupancy
     // that decides this wave is the store's one reading of both paths — live
     // wrappers, every leaf definition they or a claim bind, and pending
     // admissions no run represents yet — not this classifier's own wrapper
     // count.
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let occupancy = drain_run_id(input)
         .map_or_else(
             || jobs.drain_leaf_occupancy(),
@@ -231,12 +235,12 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
             .saturating_sub(occupancy.occupied)
     };
 
-    let pools = crew_pool::auto_crew_pools_for_input(runtime, input)
+    let pools = crew_pool::auto_crew_pools_for_input(runtime.host(), input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
-    let allowlist = allowlist_from_input(runtime, action, input)?;
+    let allowlist = allowlist_from_input(runtime.host(), action, input)?;
     // The same snapshot readiness reads, so the two cannot disagree about the
     // eligible population before they even reach the selection rule.
-    let review = crate::app::review::input_run_review_admission(runtime, input)
+    let review = crate::app::review::input_run_review_admission(runtime.stored(), input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // [ORB-17304] The owner declares its census row on each pass of its
     // local drain, before the snapshot orders against it.
@@ -254,7 +258,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // A live leaf may carry a task that has since closed; its claim and its
     // light slot still count.
     snapshot
-        .include_tasks(runtime, &claimed, false)
+        .include_tasks(runtime.stored(), &claimed, false)
         .map_err(|error| PassError::store(action, "read claimed tasks", error))?;
     // [ORB-22892] A leaf of this drain that failed at job load (no activity
     // step started, which the audit trail records) holds its task for the
@@ -263,7 +267,8 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // failure again. The hold lifts when the task changes after the failure;
     // a new drain starts fresh, and a leaf whose audit shows a started step
     // is not held (see `load_failure`).
-    let mut leaf_load_holds = leaf_load_failure_holds(runtime, action, drain_run_id(input))?;
+    let mut leaf_load_holds =
+        leaf_load_failure_holds(runtime.stored(), action, drain_run_id(input))?;
     retain_leaf_load_failure_holds(
         &mut leaf_load_holds,
         &snapshot.admissible_leaves,
@@ -317,9 +322,9 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
         candidate_pool_limit: candidate_pool_limit(action, input)?,
         max_active_leaf_runs,
         occupied: occupancy.occupied,
-        workspace_root: runtime.paths().repo_root.as_path(),
-        unlocked: runtime.unlocked_context_paths(),
-        lock_modes: runtime.footprint_lock_modes(),
+        workspace_root: runtime.base().paths().repo_root.as_path(),
+        unlocked: runtime.base().unlocked_context_paths(),
+        lock_modes: runtime.base().footprint_lock_modes(),
     });
     let pending = &wave.pending;
     let examined = &wave.examined;
@@ -346,29 +351,105 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
         },
         Some(mode) => {
             let can_admit = free_slots > 0 && !examined.is_empty();
-            gap_fit_selection(runtime, action, input, mode, pending, can_admit, &select)?
+            gap_fit_selection(
+                runtime.host(),
+                action,
+                input,
+                mode,
+                pending,
+                can_admit,
+                &select,
+            )?
         }
     };
+    #[cfg(feature = "test-support")]
+    super::release_failure_hook::after_forecast(&reserved);
     // [ORB-16376] `enforce` has already committed this wave's reservations.
     // A pass that stops here admits nothing, so it gives them back: a pass
     // deferred on a busy lock is retried, and every retry would otherwise
     // stack another copy of the same reservations onto the host's forecast.
     if let Err(error) = admit_through_section(
-        runtime,
+        runtime.stored(),
         action,
         drain_run_id(input),
         &mut selection,
         &snapshot,
     ) {
-        return Err(release_unadmitted_reservations(runtime, &reserved, error));
+        return Err(release_unadmitted_reservations(
+            runtime.stored(),
+            &reserved,
+            error,
+        ));
     }
     // A candidate the section then refused starts no run, and gap fit would
     // reserve it again on the next pass: give back every reservation of the
     // wave that the section did not admit.
-    release_refused_reservations(runtime, &reserved, &selection.selected);
+    release_refused_reservations(runtime.stored(), &reserved, &selection.selected);
+    let audit_result = (|| -> Result<(), orbit_common::OrbitError> {
+        use orbit_store::contract::V2AuditEventInsertParams;
+        use orbit_types::workflow::{
+            AUDIT_ENVELOPE_SCHEMA_VERSION, V2AuditEnvelope, V2AuditEvent, V2AuditEventKind,
+        };
+
+        let Some(run_id) = drain_run_id(input) else {
+            return Ok(());
+        };
+        let workspace_id = runtime.base().workspace_id()?;
+        for task_id in &selection.selected {
+            let (checked, selectors) = selection
+                .footprint_checks
+                .get(task_id)
+                .map(|(checked, selectors)| (*checked, selectors.clone()))
+                .unwrap_or((false, Vec::new()));
+            let ts = chrono::Utc::now();
+            let event_id = format!(
+                "footprint-{run_id}-{task_id}-{}",
+                ts.timestamp_nanos_opt().unwrap_or_default()
+            );
+            let kind = V2AuditEventKind::FootprintAdmission {
+                task_id: task_id.clone(),
+                check: if checked { "checked" } else { "skipped" }.to_string(),
+                selectors,
+            };
+            let workspace_path = Some(runtime.base().paths().repo_root.display().to_string());
+            let event = V2AuditEvent {
+                envelope: V2AuditEnvelope {
+                    schema_version: AUDIT_ENVELOPE_SCHEMA_VERSION,
+                    event_type: kind.event_type().to_string(),
+                    event_id: event_id.clone(),
+                    ts,
+                    run_id: run_id.to_string(),
+                    agent_identity: "system".to_string(),
+                    parent_event_id: None,
+                    workspace_path: workspace_path.clone(),
+                },
+                kind,
+            };
+            runtime
+                .stored()
+                .insert_v2_audit_event(&V2AuditEventInsertParams {
+                    workspace_id: workspace_id.clone(),
+                    event_id,
+                    source: "v2_envelope".to_string(),
+                    schema_version: AUDIT_ENVELOPE_SCHEMA_VERSION,
+                    event_type: event.envelope.event_type.clone(),
+                    ts,
+                    run_id: run_id.to_string(),
+                    agent_identity: "system".to_string(),
+                    parent_event_id: None,
+                    workspace_path,
+                    payload_json: serde_json::to_string(&event)
+                        .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?,
+                })?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = audit_result {
+        tracing::warn!(%error, "drain could not record footprint admission audit");
+    }
     if let (Some(forecast), Some(record)) = (forecast, admission_forecast.as_ref()) {
         record_admission_forecast(
-            runtime,
+            runtime.stored(),
             input,
             forecast,
             record,
@@ -396,7 +477,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
         })
         .unwrap_or_default();
     // [ORB-15514] A lock wait whose blocker a follower's claim holds says so.
-    let claim_holders = ClaimHolders::read(runtime);
+    let claim_holders = ClaimHolders::read(runtime.stored());
     let candidate_pool_truncated = wave.candidate_pool_truncated(selection.selected.len());
     let admitted = &selection.selected;
     let loose_task_dispatches: Vec<Value> = admitted
@@ -459,7 +540,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
         consecutive_idle_passes: 0,
         resource_throttle: resource.throttle.clone(),
         task_pilot_warning: crate::app::automation::task_pilot_warning(
-            runtime,
+            runtime.stored(),
             &snapshot.footprint_pilots,
         ),
         admission_refusal: None,
@@ -501,7 +582,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // Persist the stall's identity before its external friction effect. At
     // threshold one, a first protected pass or a progress reset creates the
     // identity now; losing it after filing would give a retry a different key.
-    let pass_recorded = record_last_pass(runtime, input, pass.clone(), Some(observation));
+    let pass_recorded = record_last_pass(runtime.stored(), input, pass.clone(), Some(observation));
     if pass_recorded && let Some(run_id) = drain_run_id(input) {
         crate::unit::pull_drain::record_pool_crew_health(
             runtime,
@@ -529,7 +610,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
             .stall
             .as_ref()
             .is_some_and(|stall| stall.friction_id.is_none());
-        report_stuck_head(runtime, run_id, head, title);
+        report_stuck_head(runtime.host(), run_id, head, title);
         unreported
             && head
                 .stall
@@ -541,7 +622,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     if friction_recorded {
         // Best effort: even if this id write fails, the durable stall start
         // makes the next pass reuse the friction that was just filed.
-        record_last_pass(runtime, input, pass.clone(), None);
+        record_last_pass(runtime.stored(), input, pass.clone(), None);
     }
 
     Ok(json!({

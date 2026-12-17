@@ -7,17 +7,17 @@ use orbit_store::contract::{LeaseReleaseParams, LeaseRenewParams, TaskReservatio
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
 
-use super::super::audit::{emit_expired_lease_events, record_lease_audit_event};
-use super::super::command::{
-    parse_ttl_seconds, reservation_actor_label, workspace_orbit_dir, workspace_task_reservation_id,
-};
-use super::super::index::TaskLockIndex;
 use super::admission::{LeaseTokenGrant, ensure_token_covers_lease};
 use super::holder::{PathHolders, selector_covers};
 use super::input::{parse_selectors, required_lease_id, validate_lease_id_form};
 use super::queue;
 use super::response::{ResponseBudget, lease_active, lease_json};
-use crate::RuntimeKernel;
+use crate::stored::Stored;
+use crate::stored::locks::audit::{emit_expired_lease_events, record_lease_audit_event};
+use crate::stored::locks::command::{
+    parse_ttl_seconds, reservation_actor_label, workspace_orbit_dir, workspace_task_reservation_id,
+};
+use crate::stored::locks::index::TaskLockIndex;
 
 const RENEW_TOOL: &str = "orbit.lease.renew";
 
@@ -29,16 +29,16 @@ const LIST_TOOL: &str = "orbit.lease.list";
 
 /// Move an active lease's `expires_at` to `ttl_seconds` (reservation
 /// bounds) from now.
-pub fn renew(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitError> {
-    runtime.lease_policy().ensure_enabled()?;
+pub fn renew(runtime: &Stored, input: Value) -> Result<Value, OrbitError> {
+    runtime.base().lease_policy().ensure_enabled()?;
     let lease_id = required_lease_id(&input)?;
     let ttl_seconds = parse_ttl_seconds(&input)?;
     let result = runtime
         .stores()
         .task_reservations()
         .renew_lease(LeaseRenewParams {
-            workspace_orbit_dir: workspace_orbit_dir(runtime),
-            workspace_id: workspace_task_reservation_id(runtime)?,
+            workspace_orbit_dir: workspace_orbit_dir(runtime.base()),
+            workspace_id: workspace_task_reservation_id(runtime.base())?,
             lease_id: lease_id.clone(),
             ttl_seconds,
         })?;
@@ -70,7 +70,7 @@ pub fn renew(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitError>
 /// Renew only when the lease fits the calling token and its class policy.
 /// An out-of-scope lease is left unchanged; operators may still renew it.
 pub fn renew_with_token(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     input: Value,
     grant: &LeaseTokenGrant,
 ) -> Result<Value, OrbitError> {
@@ -81,20 +81,20 @@ pub fn renew_with_token(
 /// End an active lease. `released` is false when it was unknown or had
 /// already ended.
 pub fn release(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
 ) -> Result<Value, OrbitError> {
-    runtime.lease_policy().ensure_enabled()?;
+    runtime.base().lease_policy().ensure_enabled()?;
     let lease_id = required_lease_id(&input)?;
-    let released_by = reservation_actor_label(runtime, agent.as_deref(), model.as_deref())?;
+    let released_by = reservation_actor_label(runtime.base(), agent.as_deref(), model.as_deref())?;
     let result = runtime
         .stores()
         .task_reservations()
         .release_lease(LeaseReleaseParams {
-            workspace_orbit_dir: workspace_orbit_dir(runtime),
-            workspace_id: workspace_task_reservation_id(runtime)?,
+            workspace_orbit_dir: workspace_orbit_dir(runtime.base()),
+            workspace_id: workspace_task_reservation_id(runtime.base())?,
             lease_id,
             release_reason: TaskReservationReleaseReason::Explicit,
             release_metadata_json: Some(json!({"released_by": released_by}).to_string()),
@@ -125,11 +125,11 @@ pub fn release(
 
 /// One lease in any state. Leases past their TTL are ended first, so an
 /// expired lease reads as `expired` rather than `granted`.
-pub fn show(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitError> {
-    runtime.lease_policy().ensure_enabled()?;
+pub fn show(runtime: &Stored, input: Value) -> Result<Value, OrbitError> {
+    runtime.base().lease_policy().ensure_enabled()?;
     let lease_id = required_lease_id(&input)?;
-    let orbit_dir = workspace_orbit_dir(runtime);
-    let workspace_id = workspace_task_reservation_id(runtime)?;
+    let orbit_dir = workspace_orbit_dir(runtime.base());
+    let workspace_id = workspace_task_reservation_id(runtime.base())?;
     let leases = runtime.stores().task_reservations();
     let listed = leases.list_active_leases(&orbit_dir, workspace_id.as_deref())?;
     emit_expired_lease_events(runtime, SHOW_TOOL, &listed.expired_leases)?;
@@ -145,11 +145,11 @@ pub fn show(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitError> 
 }
 
 /// The workspace's active leases, advisory, hard and queued, oldest first.
-pub fn list(runtime: &RuntimeKernel) -> Result<Value, OrbitError> {
-    runtime.lease_policy().ensure_enabled()?;
+pub fn list(runtime: &Stored) -> Result<Value, OrbitError> {
+    runtime.base().lease_policy().ensure_enabled()?;
     let store = runtime.stores().task_reservations();
-    let orbit_dir = workspace_orbit_dir(runtime);
-    let workspace_id = workspace_task_reservation_id(runtime)?;
+    let orbit_dir = workspace_orbit_dir(runtime.base());
+    let workspace_id = workspace_task_reservation_id(runtime.base())?;
     let mut listed = store.list_active_leases(&orbit_dir, workspace_id.as_deref())?;
     emit_expired_lease_events(runtime, LIST_TOOL, &listed.expired_leases)?;
     if !listed.expired_leases.is_empty() && !queue::grant_queued(runtime, LIST_TOOL)?.is_empty() {
@@ -162,9 +162,9 @@ pub fn list(runtime: &RuntimeKernel) -> Result<Value, OrbitError> {
 
 /// Read one bounded page of durable notices strictly after `after`. The cursor
 /// is the last returned event, so concurrent appends cannot be skipped.
-pub fn notices(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitError> {
+pub fn notices(runtime: &Stored, input: Value) -> Result<Value, OrbitError> {
     runtime.ensure_coordination_task_write_permitted()?;
-    runtime.lease_policy().ensure_enabled()?;
+    runtime.base().lease_policy().ensure_enabled()?;
     let integer = |field: &str, default: u64| -> Result<u64, OrbitError> {
         match input.get(field) {
             None => Ok(default),
@@ -191,8 +191,8 @@ pub fn notices(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitErro
         validate_lease_id_form(id)?;
     }
     let notices = runtime.stores().host_store().read()?.lease_notice().list(
-        &workspace_orbit_dir(runtime),
-        workspace_task_reservation_id(runtime)?.as_deref(),
+        &workspace_orbit_dir(runtime.base()),
+        workspace_task_reservation_id(runtime.base())?.as_deref(),
         lease_id.as_deref(),
         after,
         limit as u32,
@@ -205,9 +205,9 @@ pub fn notices(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitErro
 /// it matches `workflow.unlocked_context_paths`, and which other holders
 /// (task context locks, task reservations and leases) overlap it. A read: it
 /// expires, releases and audits nothing.
-pub fn check(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitError> {
-    runtime.lease_policy().ensure_enabled()?;
-    let repo_root = runtime.paths().repo_root.as_path();
+pub fn check(runtime: &Stored, input: Value) -> Result<Value, OrbitError> {
+    runtime.base().lease_policy().ensure_enabled()?;
+    let repo_root = runtime.base().paths().repo_root.as_path();
     let paths = parse_selectors(&input, &["paths", "selectors", "files"], "paths", repo_root)?;
     let lease_id = optional_string_alias(&input, &["lease_id", "leaseId", "lease-id"])?;
     if let Some(lease_id) = lease_id.as_deref() {
@@ -218,8 +218,8 @@ pub fn check(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitError>
             .stores()
             .task_reservations()
             .get_lease(
-                &workspace_orbit_dir(runtime),
-                workspace_task_reservation_id(runtime)?.as_deref(),
+                &workspace_orbit_dir(runtime.base()),
+                workspace_task_reservation_id(runtime.base())?.as_deref(),
                 lease_id,
             )?
             .filter(lease_active),
@@ -227,7 +227,7 @@ pub fn check(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitError>
     };
     let index = TaskLockIndex::load(runtime, &[])?;
     let holders = PathHolders::load(runtime, &index, lease_id.as_deref())?;
-    let unlocked = runtime.unlocked_context_paths();
+    let unlocked = runtime.base().unlocked_context_paths();
     let checked = paths
         .iter()
         .map(|path| {

@@ -9,12 +9,13 @@ use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Recovery;
 use orbit_types::task::TaskComplexity;
 use orbit_types::task::TaskPriority;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::TaskType;
+use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
 use orbit_types::workflow::{
     ActivityCrewDraw, AutoTaskSchedule, AutoTaskTemplate, DedupePolicy, PipelineState,
 };
@@ -82,31 +83,8 @@ baseline_red_repair = ["purpose_claude"]
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
-}
-
-fn fixture(workflow: &str) -> Fixture {
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("global");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    std::fs::write(
-        repo.join(".orbit/config.toml"),
-        format!("{workflow}{CREWS}"),
-    )
-    .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-    );
-    Fixture {
-        _root: root,
-        runtime,
-        jobs,
-    }
 }
 
 impl Fixture {
@@ -184,6 +162,29 @@ impl Fixture {
         )
         .unwrap();
         orbit_core::app::auto_task::auto_task_mint(&self.runtime, name).unwrap()
+    }
+}
+
+fn fixture(workflow: &str) -> Fixture {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    std::fs::write(
+        repo.join(".orbit/config.toml"),
+        format!("{workflow}{CREWS}"),
+    )
+    .unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+    );
+    Fixture {
+        _root: root,
+        runtime,
+        jobs,
     }
 }
 
@@ -373,6 +374,146 @@ fn the_config_view_names_each_configured_purpose_pool_and_its_source() {
     assert_eq!(recovery["source"], "workspace");
 }
 
+fn required_provider_binds_the_resolved_crew_to_one_provider() {
+    let fx = fixture(PURPOSES);
+
+    // A matching provider launches exactly as before.
+    let run = fx.run("task_pilot_pipeline");
+    assert_eq!(
+        fx.model_for(json!({"run_id": run, "crew": "pinned", "required_provider": "claude"})),
+        "fixture-pinned"
+    );
+
+    // The run-crew fallback is checked too: the default crew runs on codex.
+    let run = fx.run("task_pilot_pipeline");
+    assert_eq!(
+        fx.model_for(json!({"run_id": run, "required_provider": "codex"})),
+        "fixture-fallback"
+    );
+    let run = fx.run("task_pilot_pipeline");
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .agent_crew_config_for_input(&json!({"run_id": run, "required_provider": "claude"}))
+        .expect_err("the run crew runs on codex, not claude");
+    let message = error.to_string();
+    assert!(message.contains("claude"), "{message}");
+    assert!(message.contains("codex"), "{message}");
+
+    // A mismatch refuses before launch and names both providers.
+    let run = fx.run("task_pilot_pipeline");
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .agent_crew_config_for_input(&json!({
+            "run_id": run, "crew": "pinned", "required_provider": "codex",
+        }))
+        .expect_err("a claude crew must not launch for a codex-only activity");
+    let message = error.to_string();
+    assert!(message.contains("codex"), "{message}");
+    assert!(message.contains("claude"), "{message}");
+    assert!(message.contains("pinned"), "{message}");
+
+    // The same plain mismatch in the other direction: a codex crew bound to
+    // a claude-only activity refuses and names the crew and both providers.
+    let run = fx.run("task_pilot_pipeline");
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .agent_crew_config_for_input(&json!({
+            "run_id": run, "crew": "purpose_codex", "required_provider": "claude",
+        }))
+        .expect_err("a codex crew must not launch for a claude-only activity");
+    let message = error.to_string();
+    assert!(message.contains("purpose_codex"), "{message}");
+    assert!(message.contains("codex"), "{message}");
+    assert!(message.contains("claude"), "{message}");
+
+    // An empty crew with a required provider refuses instead of falling back
+    // to the run's crew, even when the run's crew would match.
+    let run = fx.run("task_pilot_pipeline");
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .agent_crew_config_for_input(&json!({
+            "run_id": run, "crew": "", "required_provider": "codex",
+        }))
+        .expect_err("an empty crew must not fall back to the run's crew");
+    let message = error.to_string();
+    assert!(message.contains("empty"), "{message}");
+    assert!(message.contains("codex"), "{message}");
+}
+
+/// Resolve one activity through the engine's shared crew resolver, which
+/// dispatch and recovery both call, with distinct activity and run inputs.
+fn engine_resolved_provider(
+    fx: &Fixture,
+    activity_input: Value,
+    run_input: Value,
+) -> Result<Option<Provider>, orbit_engine::DispatchError> {
+    let inline = AgentLoopSpec::for_provider("Do the work.".to_string(), Provider::Codex, 60);
+    orbit_engine::resolve_crew_settings(
+        &orbit_core::test_support::EngineHost::new(&fx.runtime),
+        &inline,
+        &activity_input,
+        &run_input,
+    )
+    .map(|resolved| resolved.map(|settings| settings.provider))
+}
+
+fn engine_resolver_keeps_an_activity_provider_requirement_on_the_run_crew() {
+    let fx = fixture(PURPOSES);
+
+    // The activity only restricts the provider, so it inherits the run crew
+    // (codex); the mismatch refuses and names both providers.
+    let run = fx.run("task_pilot_pipeline");
+    let error = engine_resolved_provider(
+        &fx,
+        json!({"required_provider": "claude"}),
+        json!({"run_id": run}),
+    )
+    .expect_err("the inherited codex crew must not launch for a claude-only activity");
+    let message = error.to_string();
+    assert!(message.contains("claude"), "{message}");
+    assert!(message.contains("codex"), "{message}");
+
+    // A matching inherited provider still dispatches.
+    assert_eq!(
+        engine_resolved_provider(
+            &fx,
+            json!({"required_provider": "codex"}),
+            json!({"run_id": run}),
+        )
+        .unwrap(),
+        Some(Provider::Codex)
+    );
+
+    // A blank requirement places no restriction.
+    assert_eq!(
+        engine_resolved_provider(
+            &fx,
+            json!({"required_provider": "  "}),
+            json!({"run_id": run}),
+        )
+        .unwrap(),
+        Some(Provider::Codex)
+    );
+
+    // An explicitly empty crew with a requirement refuses even though the
+    // inherited crew matches and no pool key is present.
+    let error = engine_resolved_provider(
+        &fx,
+        json!({"crew": "", "required_provider": "codex"}),
+        json!({"run_id": run}),
+    )
+    .expect_err("an empty crew must not fall back to the inherited crew");
+    let message = error.to_string();
+    assert!(message.contains("empty"), "{message}");
+    assert!(message.contains("codex"), "{message}");
+
+    // A nonempty explicit crew keeps the requirement as before.
+    assert!(
+        engine_resolved_provider(
+            &fx,
+            json!({"crew": "pinned", "required_provider": "codex"}),
+            json!({"run_id": run}),
+        )
+        .is_err()
+    );
+}
+
 fn allowed_crews_restricts_a_purpose_draw() {
     let fx = fixture(PURPOSES);
     // The allowlist leaves only the lighter member of the recovery pool.
@@ -424,5 +565,7 @@ crate::scenario_table!(
     a_purpose_pool_beats_the_complexity_pool,
     an_unset_purpose_resolves_as_it_did_before_purposes,
     the_config_view_names_each_configured_purpose_pool_and_its_source,
-    allowed_crews_restricts_a_purpose_draw
+    allowed_crews_restricts_a_purpose_draw,
+    required_provider_binds_the_resolved_crew_to_one_provider,
+    engine_resolver_keeps_an_activity_provider_requirement_on_the_run_crew
 );

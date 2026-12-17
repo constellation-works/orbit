@@ -2,24 +2,24 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{SECURITY_STATE_REVIEW_TAG, requires_security_state_review};
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::workflow::{DeliveryRefusal, RunCompletion, run_completion};
 use serde_json::{Value, json};
 
-use super::super::super::super::input::input_string_field;
-use super::super::super::super::task_update::{authorization_note, complete_tasks};
-use super::super::super::completion_hold::{
-    ChangedPaths, CompletionHoldCheck, evaluate_completion_hold, pull_request_changed_paths,
-    record_completion_hold,
-};
-use super::super::super::handoff::load_handoff_context;
-use super::super::auto_fix::AutoFix;
 use super::drive::{CompletionDrive, Delivery, drive_pr_to_merged};
 use super::merge_quota::check_merge_quota_resume;
 use super::mutation::{ensure_all_tasks_no_diff_expected, resolve_pr_number};
 use super::reviewed::reviewed_head_sha;
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, ReviewLandingRequest, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment,
+use crate::context::{HostEnvironment, Recovery, ReviewGate, ReviewLandingRequest, RunLifecycle};
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::task_update::{authorization_note, complete_tasks};
+use crate::executor::automation::vcs::completion_hold::{
+    ChangedPaths, CompletionHoldCheck, evaluate_completion_hold, pull_request_changed_paths,
+    record_completion_hold,
+};
+use crate::executor::automation::vcs::handoff::load_handoff_context;
+use crate::executor::automation::vcs::pr::auto_fix::AutoFix;
+use crate::executor::automation::vcs::unmet_criteria::{
+    completion_preflight_bubblewrap, landed_pull_request_evidence,
 };
 
 pub(in crate::executor::automation) fn pr_complete<H>(
@@ -27,7 +27,7 @@ pub(in crate::executor::automation) fn pr_complete<H>(
     input: &Value,
 ) -> Result<Value, OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let pinned = landing_review_pins(input);
     let input = pinned.as_ref().unwrap_or(input);
@@ -52,16 +52,19 @@ where
         .collect::<Vec<_>>();
     // [ORB-23322] `completion.hold` only ever lowers a granted `done`; a
     // watch-only auto-fix run has no completion to hold.
-    let hold_rules = if input.get("completion").and_then(Value::as_str) == Some("done") {
+    let hold_rules = if run_completion(input) == Some(RunCompletion::Done) {
         host.run_settings().completion_hold_rules.clone()
     } else {
         Vec::new()
     };
     let mut delivery_fragment = None;
+    // Post-handoff evidence this completion observed on the landed head.
+    let mut observed = Vec::new();
     let merge_outcome = if no_diff_expected {
-        if let Some(checkpoint) = super::super::super::commit::verified_clean_tree_checkpoint(input)
+        if let Some(checkpoint) =
+            crate::executor::automation::vcs::commit::verified_clean_tree_checkpoint(input)
         {
-            super::super::super::commit::verify_clean_tree_handoff(
+            crate::executor::automation::vcs::commit::verify_clean_tree_handoff(
                 host,
                 &context.tasks,
                 &context.workspace_path,
@@ -116,7 +119,7 @@ where
         }
         let workspace_path = context.workspace_path.to_string_lossy().into_owned();
         let pr_number = resolve_pr_number(input, &context.tasks)?;
-        let process_env = host.process_env();
+        let process_env = host.run_settings().execution.delivery.clone();
         // [ORB-23322] Decide a hold on the files the pull request changes
         // before anything merges, so a held change waits for a person.
         if !hold_rules.is_empty() {
@@ -229,6 +232,21 @@ where
             })?;
         }
         delivery_fragment = Some(delivered.evidence.authorization_fragment());
+        let preflight_bubblewrap = delivered.preflight_bubblewrap.or_else(|| {
+            completion_preflight_bubblewrap(
+                host,
+                &task_ids,
+                delivered.evidence.pr_number(),
+                delivered.evidence.head_sha(),
+            )
+        });
+        observed = landed_pull_request_evidence(
+            host,
+            &context.workspace_path,
+            &delivered.evidence,
+            &task_ids,
+            preflight_bubblewrap.as_ref(),
+        );
         delivered.outcome
     };
 
@@ -263,7 +281,13 @@ where
         ),
         None => authorization_note(input, &context.batch_id),
     };
-    let completion = complete_tasks(host, &context.batch_id, &task_ids, &authorization)?;
+    let completion = complete_tasks(
+        host,
+        &context.batch_id,
+        &task_ids,
+        &authorization,
+        &observed,
+    )?;
 
     Ok(json!({
         "phase": "complete",
@@ -273,6 +297,7 @@ where
         "completed_task_ids": completion["completed_task_ids"],
         "skipped_task_ids": completion["skipped_task_ids"],
         "unmet_criteria_task_ids": completion["unmet_criteria_task_ids"],
+        "criteria_met_by_pipeline_task_ids": completion["criteria_met_by_pipeline_task_ids"],
         "authorization": completion["authorization"],
     }))
 }
@@ -291,7 +316,7 @@ fn held_without_merge<H>(
     hold: &orbit_types::workflow::CompletionHold,
 ) -> Result<Value, OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let unmerged = json!({
         "merged": false,

@@ -20,6 +20,12 @@ fn reviewer_publication_preserves_the_pr(landing: bool) {
         "before-pr"
     });
     f.publish_review(landing);
+    repair_reviewed_publication(f, landing);
+}
+
+/// Inspect and submit source repair of `f`'s published reviewer correction,
+/// then resume it on the same pull request at the reviewed head.
+fn repair_reviewed_publication(f: Fixture, landing: bool) {
     let binding = f.inspect();
     assert_eq!(binding["head_sha"], f.head);
     assert_eq!(binding["pull_request"], "17");
@@ -32,14 +38,16 @@ fn reviewer_publication_preserves_the_pr(landing: bool) {
         )
         .is_err()
     );
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding))
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.submit(binding),
+    )
+    .unwrap();
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task)
+        task::get_task(f.runtime.stored(), &f.task)
             .unwrap()
             .github_pr_number(),
         Some("17")
@@ -59,7 +67,7 @@ fn reviewer_publication_preserves_the_pr(landing: bool) {
         "review_gate_settle"
     };
     changed.pipeline[settle]["reviewed_head_sha"] = json!(f.base);
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &changed).unwrap();
     let error = execute_deterministic_action(
         &orbit_core::test_support::EngineHost::new(&f.runtime),
         "candidate_resume",
@@ -77,7 +85,7 @@ fn reviewer_publication_preserves_the_pr(landing: bool) {
         std::fs::read_to_string(checkout.join("source.txt")).unwrap(),
         "base\n"
     );
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &f.state).unwrap();
     let resumed = f.action("candidate_resume", json!({"job_run_id":id,"task_ids":[f.task],"workspace_path":checkout,"base_sha":setup["base_sha"]}));
     assert_eq!(resumed["reused_head_sha"], f.head);
     assert_eq!(resumed["reused_branch"], f.branch);
@@ -97,6 +105,130 @@ crate::scenario_table!(
 crate::scenario_table!(
     before_landing_reviewer_source,
     before_landing_reviewer_publication_preserves_the_pr
+);
+
+/// [ORB-35393] A before-landing reviewer correction in a workspace that
+/// requires no local command. The host's revalidation runs nothing, so it
+/// claims no pass, but it records the head, branch and reviewer attribution it
+/// observed. Source repair binds that native record, and the historical record
+/// that named neither head nor branch, to the settled correction, its
+/// publication and its pull request, and refuses every disagreement.
+fn unvalidated_landing_correction_is_repaired_on_its_pr() {
+    let mut f = Fixture::with_policy("before-landing");
+    f.require_commands("[]");
+    f.publish_review(true);
+    let native = &f.state.pipeline["landing_review_validate"];
+    assert_eq!(native["decision"], "skipped_no_required_commands");
+    assert_eq!(native["commands"], json!([]));
+    assert_eq!(native["validation"], json!([]));
+    assert_eq!(native["tested_head"], f.head);
+    assert_eq!(native["branch"], f.branch);
+    assert_eq!(native["base_sha"], f.base);
+    assert_eq!(native["owned_paths"], json!(["review.txt"]));
+    let clean = f.state.clone();
+    let clean_answer = std::fs::read_to_string(&f.answer).unwrap();
+    let historical = |state: &mut orbit_types::workflow::PipelineState| {
+        for key in ["tested_head", "branch", "base_sha"] {
+            state.pipeline["landing_review_validate"]
+                .as_object_mut()
+                .unwrap()
+                .remove(key);
+        }
+    };
+    for shape in ["native", "historical"] {
+        f.state = clean.clone();
+        if shape == "historical" {
+            historical(&mut f.state);
+        }
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &f.state)
+            .unwrap();
+        let binding = f.inspect();
+        assert_eq!(binding["head_sha"], f.head, "{shape}");
+        assert_eq!(binding["branch"], f.branch, "{shape}");
+        assert_eq!(binding["pull_request"], "17", "{shape}");
+    }
+    for case in [
+        "owed_validation",
+        "commands",
+        "receipts",
+        "head",
+        "branch",
+        "head_without_branch",
+        "base",
+        "no_attribution",
+        "attribution",
+        "historical_owed_validation",
+        "historical_attribution",
+        "historical_publication_head",
+        "historical_publication_branch",
+        "historical_pr_identity",
+    ] {
+        f.state = clean.clone();
+        let case_name = case;
+        let case = match case.strip_prefix("historical_") {
+            Some(rest) => {
+                historical(&mut f.state);
+                rest
+            }
+            None => case,
+        };
+        let validation = &mut f.state.pipeline["landing_review_validate"];
+        match case {
+            "owed_validation" => f.require_commands("[\"true\"]"),
+            "commands" => validation["commands"] = json!(["true"]),
+            "receipts" => {
+                validation["validation"] =
+                    json!([{"path":"validation/x/0.json","sha256":"0".repeat(64)}]);
+            }
+            "head" => validation["tested_head"] = json!(f.base),
+            "branch" => validation["branch"] = json!("foreign"),
+            "head_without_branch" => {
+                validation.as_object_mut().unwrap().remove("branch");
+            }
+            "base" => validation["base_sha"] = json!(f.head),
+            "no_attribution" => {
+                validation.as_object_mut().unwrap().remove("owned_paths");
+            }
+            "attribution" => validation["owned_paths"] = json!(["source.txt"]),
+            "publication_head" => f.state.pipeline["landing_push"]["local_sha"] = json!(f.base),
+            "publication_branch" => f.state.pipeline["landing_push"]["branch"] = json!("foreign"),
+            "pr_identity" => {
+                let mut answer: Value = serde_json::from_str(&clean_answer).unwrap();
+                answer["number"] = json!(18);
+                std::fs::write(&f.answer, answer.to_string()).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &f.state)
+            .unwrap();
+        let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            f.request("inspect"),
+        )
+        .expect_err(case_name)
+        .to_string();
+        assert!(
+            error.contains("source repair refused"),
+            "{case_name}: {error}"
+        );
+        if !case.starts_with("publication_") && case != "pr_identity" {
+            assert!(error.contains("ran no command"), "{case_name}: {error}");
+            assert!(!error.contains("passed"), "{case_name}: {error}");
+        }
+        if case == "owed_validation" {
+            f.require_commands("[]");
+        }
+        std::fs::write(&f.answer, &clean_answer).unwrap();
+    }
+    f.state = clean;
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &f.state).unwrap();
+    repair_reviewed_publication(f, true);
+}
+
+crate::scenario_table!(
+    unvalidated_landing_reviewer_source,
+    unvalidated_landing_correction_is_repaired_on_its_pr
 );
 
 fn tampered_reviewer_publications_refuse_before_reservation() {
@@ -214,30 +346,33 @@ fn tampered_reviewer_publications_refuse_before_reservation() {
             } else {
                 f.state.pipeline[step][key] = value;
             }
-            orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state).unwrap();
+            orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &f.state)
+                .unwrap();
             std::fs::write(&job_path, serde_yaml::to_string(&job).unwrap()).unwrap();
             for (action, input) in [
                 ("inspect", f.request("inspect")),
                 ("submit", f.submit(binding.clone())),
             ] {
-                let error = f
-                    .runtime
-                    .run_tool_as_human("orbit.workflow.run.resume", input)
-                    .expect_err(&format!("landing={landing}, {case}, action={action}"));
+                let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+                    &f.runtime,
+                    "orbit.workflow.run.resume",
+                    input,
+                )
+                .expect_err(&format!("landing={landing}, {case}, action={action}"));
                 assert!(
                     error.to_string().contains("source repair refused"),
                     "landing={landing}, {case}, action={action}: {error}"
                 );
             }
             assert!(
-                !task::get_task_history(&f.runtime, &f.task)
+                !task::get_task_history(f.runtime.stored(), &f.task)
                     .unwrap()
                     .iter()
                     .any(|entry| entry.event == "source_repair_reserved"),
                 "{case} must not reserve authority"
             );
             assert_eq!(
-                task::get_task(&f.runtime, &f.task).unwrap().status,
+                task::get_task(f.runtime.stored(), &f.task).unwrap().status,
                 TaskStatus::Review
             );
             assert_eq!(git(&f.repo, &["rev-parse", &f.branch]), f.head);
@@ -310,7 +445,7 @@ fn unreviewed_pushed_head_holds_the_owner_resume() {
         .iter()
         .position(|step| step["id"] == "push")
         .unwrap() as u32;
-    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     let implementation = state.pipeline["review_gate_settle"]["implementation_head_sha"]

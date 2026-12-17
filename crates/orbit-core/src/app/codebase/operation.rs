@@ -9,12 +9,13 @@ use serde_json::Value;
 use super::{
     CodebaseQuery, RegressionFilter, RelatedQuery, scan_analytics, scan_path_detail, scan_related,
 };
-use crate::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// Run one codebase verb. The tool entry checked `input` against the verb's
 /// spec.
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     verb: CodebaseVerb,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
@@ -32,10 +33,12 @@ pub(super) fn dispatch(
                 selection.top(),
             )
         }
-        CodebaseVerb::Analytics => scan_analytics(runtime, &analytics_query(runtime, input)?),
+        CodebaseVerb::Analytics => {
+            scan_analytics(runtime, &analytics_query(runtime.base(), input)?)
+        }
         CodebaseVerb::Show => scan_path_detail(
             runtime,
-            &analytics_query(runtime, input)?,
+            &analytics_query(runtime.base(), input)?,
             &input.required_string("path")?,
         ),
     }
@@ -45,10 +48,7 @@ pub(super) fn dispatch(
 /// path detail; a layer is checked against the workspace's
 /// `workflow.regression_layers`. Related does not use this: those fields are
 /// not its parameters.
-fn analytics_query(
-    runtime: &OrbitRuntime,
-    input: &OperationInput,
-) -> Result<CodebaseQuery, OrbitError> {
+fn analytics_query(runtime: &Base, input: &OperationInput) -> Result<CodebaseQuery, OrbitError> {
     Ok(CodebaseQuery::parse(
         input.optional_string("window")?.as_deref(),
         input.optional_count("min_support")?,

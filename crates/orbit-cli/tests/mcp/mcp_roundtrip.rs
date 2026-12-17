@@ -1,37 +1,32 @@
 //! Production MCP round trips over real stdio and TCP transports, through
-//! workspace resolution, OrbitRuntime and persistent stores in private roots.
+//! workspace resolution, Run and persistent stores in private roots.
 //! The tools/list snapshot guards the breaking agent schema (RELEASING.md).
 #![allow(missing_docs)]
 // tests use unwrap/expect to keep fixture setup readable.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-mod task_show_write_lock;
-mod upgrade;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-mod workspace_authority;
-
-mod plugins;
-mod repilot;
-mod serving_hosts;
-
 mod desktop;
-#[cfg(unix)]
-mod routine_outputs;
-mod workflow_ship_mode;
-
+mod internal_drain;
+mod permalink_url;
+mod plugins;
+mod provenance;
+mod repilot;
+mod resident_control;
 mod roles;
 mod root_selection;
-mod transport_operations;
-
-mod internal_drain;
-mod tool_input_hints;
-
+#[cfg(unix)]
+mod routine_outputs;
 mod search;
+mod serving_hosts;
+mod task_show_write_lock;
+mod tool_input_hints;
+mod transport_operations;
+mod upgrade;
 #[cfg(unix)]
 mod worker_routing;
-
-mod permalink_url;
-
+mod workflow_ship_mode;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod workspace_authority;
 mod workspace_listing;
 
 use orbit_common::test_env;
@@ -1232,25 +1227,29 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
     }
 
     use orbit_core::adapter::command::ToolEntryPoint;
-    use orbit_core::runtime::OrbitRuntime;
+
     use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 
-    let runtime = OrbitRuntime::in_memory().expect("isolated runtime");
-    let task = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "workspace": "fixture", "title": "Deletion guard", "description": "Keep history",
-                "complexity": "low", "model": "codex",
-            }),
-        )
-        .expect("seed a disposable task");
+    let runtime = orbit_core::composition::in_memory().expect("isolated runtime");
+    let task = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "workspace": "fixture", "title": "Deletion guard", "description": "Keep history",
+            "complexity": "low", "model": "codex",
+        }),
+    )
+    .expect("seed a disposable task");
     let task_id = task["id"].as_str().expect("created task id");
     let input = json!({"id": task_id, "force": true});
     let delete = "orbit.task.delete";
-    let as_human = runtime.run_tool_as_human(delete, input.clone());
+    let as_human =
+        orbit_core::adapter::tool_execution::run_tool_as_human(&runtime, delete, input.clone());
     for (path, result) in [
-        ("runtime", runtime.run_tool(delete, input.clone())),
+        (
+            "runtime",
+            orbit_core::adapter::tool_execution::run_tool(&runtime, delete, input.clone()),
+        ),
         ("human", as_human),
     ] {
         assert!(
@@ -1258,29 +1257,31 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
             "agent deletion must be capability-denied through {path}: {result:?}"
         );
         assert!(
-            task::get_task(&runtime, task_id).is_ok(),
+            task::get_task(runtime.stored(), task_id).is_ok(),
             "{path} deleted the task"
         );
     }
     for entry in [ToolEntryPoint::Cli, ToolEntryPoint::Mcp] {
         for transport in [McpTransport::Local, McpTransport::SshMcp] {
-            let result = runtime.execute_tool_command_dispatch_with_session_context(
-                "orbit.task.delete",
-                input.clone(),
-                None,
-                Some("codex".into()),
-                entry,
-                ToolSessionContext {
-                    effective_capabilities: BTreeSet::from([McpCapability::Agent]),
-                    transport: Some(transport),
-                    caller_machine_id: Some("agent-origin".into()),
-                    ..ToolSessionContext::default()
-                },
-            );
+            let result =
+                orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+                    &runtime,
+                    "orbit.task.delete",
+                    input.clone(),
+                    None,
+                    Some("codex".into()),
+                    entry,
+                    ToolSessionContext {
+                        effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+                        transport: Some(transport),
+                        caller_machine_id: Some("agent-origin".into()),
+                        ..ToolSessionContext::default()
+                    },
+                );
             let path = format!("{entry:?}/{transport:?}");
             assert!(result.is_err(), "agent deletion reached {path}: {result:?}");
             assert!(
-                task::get_task(&runtime, task_id).is_ok(),
+                task::get_task(runtime.stored(), task_id).is_ok(),
                 "{path} deleted the task"
             );
         }
@@ -1292,11 +1293,17 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
         let _operator =
             test_env::scoped([("ORBIT_OPERATOR", Some("1")), ("ORBIT_AGENT_MODEL", None)]);
         // The runtime resolves the caller from the Env it is built with.
-        orbit_core::test_support::with_runtime_env(runtime.clone(), orbit_common::Env::capture())
-            .run_tool("orbit.task.delete", input)
-            .expect("operator reaches task deletion");
+        orbit_core::adapter::tool_execution::run_tool(
+            &orbit_core::test_support::with_runtime_env(
+                runtime.clone(),
+                orbit_common::Env::capture(),
+            ),
+            "orbit.task.delete",
+            input,
+        )
+        .expect("operator reaches task deletion");
         assert!(
-            task::get_task(&runtime, task_id).is_err(),
+            task::get_task(runtime.stored(), task_id).is_err(),
             "operator deletion must persist"
         );
     }
@@ -1311,6 +1318,38 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
             let shown = client.show_task(&real_task_id);
             assert_eq!(shown["id"], real_task_id, "MCP deletion destroyed the task");
         }
+    }
+}
+
+#[test]
+fn attention_reserved_input_is_hidden_on_default_and_all_toolsets() {
+    let workspace = McpWorkspace::init();
+    for args in [&[][..], &["--toolset", "all"][..]] {
+        let mut client = workspace.serve_with_args(args);
+        let tools = client.listed_tools();
+        let attention = tools
+            .iter()
+            .find(|tool| tool["name"] == "orbit_attention")
+            .expect("attention listed");
+        assert!(
+            attention["inputSchema"]["properties"]
+                .get("candidate_read")
+                .is_none()
+        );
+        assert!(
+            attention["inputSchema"]["properties"]
+                .get("wait_grant")
+                .is_some()
+        );
+        let refusal = client.assert_tool_error(
+            "orbit_attention",
+            json!({"candidate_read": true}),
+            "candidate_read_not_permitted",
+        );
+        assert!(
+            refusal.to_string().contains("Omit candidate_read"),
+            "{refusal}"
+        );
     }
 }
 
@@ -1356,6 +1395,22 @@ fn mcp_serve_tools_list_matches_production_snapshot() {
          BREAKING (see RELEASING.md). If the change is intentional, regenerate the snapshot \
          with `ORBIT_MCP_UPDATE_SNAPSHOT=1 cargo test -p orbit-cli --test mcp mcp_roundtrip::` and \
          call the release breaking."
+    );
+    // The snapshot pins the text; this pins the guidance an agent needs before it
+    // calls artifact get: the bytes come back inline, and the CLI save route names
+    // `orbit task artifact get --out`.
+    let artifact = tools_array(&response)
+        .iter()
+        .find(|tool| tool["name"] == "orbit_task_artifact")
+        .expect("orbit_task_artifact is advertised");
+    let description = artifact["description"]
+        .as_str()
+        .expect("artifact description");
+    assert!(
+        description.contains("`get` returns bytes inline")
+            && description.contains("orbit task artifact get")
+            && description.contains("--out"),
+        "advertised artifact guidance lost the inline or --out route: {description}"
     );
 }
 
@@ -1500,8 +1555,9 @@ fn mcp_repeated_field_metadata_stays_within_context_budget() {
 #[test]
 fn operator_tools_list_stays_within_byte_budget() {
     // ORB-24434 requires the guarded request_id description to name its
-    // modes' fields; that minimal wording measured 4532 (ORB-24608).
-    const TASK_UPDATE_BUDGET: usize = 4_600;
+    // modes' fields; that minimal wording measured 4532 (ORB-24608). The
+    // resident `archive_superseded` evidence field brought it to 4685.
+    const TASK_UPDATE_BUDGET: usize = 4_700;
     const TASK_ADD_BUDGET: usize = 3_500;
     const TASK_LIST_BUDGET: usize = 2_500;
     const OPERATOR_LIST_BUDGET: usize = 50_000;
@@ -1538,25 +1594,33 @@ fn operator_tools_list_stays_within_byte_budget() {
     );
 }
 
-/// Bound the serialized tools/list response for non-default discovery surfaces.
+/// Bound the serialized tools/list response and per-field descriptions across
+/// discovery profiles, and check experiment `primary_metric` enum + refusal.
 #[test]
 fn role_tools_list_descriptions_and_byte_budgets() {
+    const MAX_ADVERTISED_FIELD_DESCRIPTION_CHARS: usize = 200;
+
     let workspace = McpWorkspace::init();
     for (name, args, budget) in [
-        ("agent", &["--role", "agent"][..], 32_000),
-        ("manager", &["--role", "manager"][..], 29_000),
+        ("default", &[][..], None),
+        ("agent", &["--role", "agent"][..], Some(32_000)),
+        ("manager", &["--role", "manager"][..], Some(29_000)),
+        ("resident", &["--role", "resident"][..], None),
+        ("operator", &["--operator"][..], None),
         (
             "all operator",
             &["--toolset", "all", "--operator"][..],
-            80_000,
+            Some(80_000),
         ),
     ] {
         let mut client = workspace.serve_with_args(args);
         let response = client.tools_list();
-        let size = serde_json::to_vec(&response)
-            .expect("serialize response")
-            .len();
-        assert!(size <= budget, "{name}: {size} > {budget}");
+        if let Some(budget) = budget {
+            let size = serde_json::to_vec(&response)
+                .expect("serialize response")
+                .len();
+            assert!(size <= budget, "{name}: {size} > {budget}");
+        }
         for tool in response["result"]["tools"].as_array().expect("tools") {
             if let Some(properties) = tool["inputSchema"]["properties"].as_object() {
                 for (field, property) in properties {
@@ -1566,9 +1630,72 @@ fn role_tools_list_descriptions_and_byte_budgets() {
                             "{name}: {}.{field}: {description}",
                             tool["name"]
                         );
+                        if field != "workspace" {
+                            let chars = description.chars().count();
+                            assert!(
+                                chars <= MAX_ADVERTISED_FIELD_DESCRIPTION_CHARS,
+                                "{name}: {}.{field} is {chars} chars (> {MAX_ADVERTISED_FIELD_DESCRIPTION_CHARS}): {description}",
+                                tool["name"]
+                            );
+                        }
                     }
                 }
             }
+        }
+        if name == "all operator" {
+            let step_local: BTreeSet<&str> =
+                orbit_core::app::experiment::step_local_metric_names().collect();
+            let expected_metrics: Vec<Value> =
+                orbit_core::app::experiment::experiment_metric_names()
+                    .filter(|metric| !step_local.contains(metric))
+                    .map(|metric| json!(metric))
+                    .collect();
+            let tools = response["result"]["tools"].as_array().expect("tools");
+            for tool_name in ["orbit_experiment_create", "orbit_experiment_update"] {
+                let tool = find_tool(tools, tool_name);
+                assert_eq!(
+                    tool["inputSchema"]["properties"]["primary_metric"]["enum"],
+                    Value::Array(expected_metrics.clone()),
+                    "{tool_name}.primary_metric enum must match whole-task experiment metrics"
+                );
+            }
+            let create_bad = client.assert_tool_error(
+                "orbit_experiment_create",
+                json!({ "name": "bad-metric", "primary_metric": "not_a_metric" }),
+                "invalid_input",
+            );
+            assert!(
+                create_bad["message"]
+                    .as_str()
+                    .is_some_and(|msg| msg.contains("unknown metric `not_a_metric`")),
+                "{create_bad}"
+            );
+            client.call_tool_ok(
+                "orbit_experiment_create",
+                json!({ "name": "enum-check", "primary_metric": "total_tokens" }),
+            );
+            let update_bad = client.assert_tool_error(
+                "orbit_experiment_update",
+                json!({ "id": "enum-check", "primary_metric": "not_a_metric" }),
+                "invalid_input",
+            );
+            assert!(
+                update_bad["message"]
+                    .as_str()
+                    .is_some_and(|msg| msg.contains("unknown metric `not_a_metric`")),
+                "{update_bad}"
+            );
+            let update_step_local = client.assert_tool_error(
+                "orbit_experiment_update",
+                json!({ "id": "enum-check", "primary_metric": "implement_duration" }),
+                "invalid_input",
+            );
+            assert!(
+                update_step_local["message"]
+                    .as_str()
+                    .is_some_and(|msg| msg.contains("step-local")),
+                "{update_step_local}"
+            );
         }
     }
 }
@@ -2117,12 +2244,12 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
 
     // The run row and its checkpoints, written against the fixture's own
     // disposable roots exactly as the host's pipeline worker leaves them.
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )
     .expect("fixture runtime");
-    let workspace_id = runtime.workspace_id().expect("workspace identity");
+    let workspace_id = runtime.base().workspace_id().expect("workspace identity");
     workspace
         .store()
         .execute(
@@ -2163,7 +2290,8 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         state.record_step(index, JobRunState::Success, Some(output.clone()), None);
         state.record_pipeline_output(step_id, output);
     }
-    orbit_core::app::run::write_run_state(&runtime, RUN_ID, &state).expect("write run checkpoints");
+    orbit_core::app::run::write_run_state(runtime.stored(), RUN_ID, &state)
+        .expect("write run checkpoints");
 
     let delivery = |client: &mut McpClient, run_id: Option<&str>| {
         let mut input = json!({ "id": task_id, "field": "delivery" });
@@ -2250,8 +2378,8 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
     client.update_task(&task_id, json!({ "plan": plan, "model": "codex" }));
     client.update_task(&task_id, json!({ "status": "backlog", "model": "codex" }));
     drop(client);
-    let store = runtime.sqlite_store().unwrap();
-    let mut source = orbit_core::app::run::show_job_run_observed(&runtime, RUN_ID).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
+    let mut source = orbit_core::app::run::show_job_run_observed(runtime.stored(), RUN_ID).unwrap();
     source.state = JobRunState::Failed;
     store
         .write(|tx| tx.job_run().put(&workspace_id, &source, None))
@@ -2264,7 +2392,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         .as_object_mut()
         .unwrap()
         .remove("complete_pr");
-    orbit_core::app::run::write_run_state(&runtime, RUN_ID, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), RUN_ID, &state).unwrap();
     let record = |run_id: &str, index: u32, id: &str, at| {
         store
             .write(|tx| {
@@ -2303,8 +2431,8 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
     orbit_core::app::run::wait_pipeline_runs(&runtime, resumed_ids, 10, 1, Some("fixture"))
         .unwrap();
     let mut resumed =
-        orbit_core::app::run::show_job_run_observed(&runtime, &submitted.run_id).unwrap();
-    let mut inherited = orbit_core::app::run::read_run_state(&runtime, &resumed.run_id)
+        orbit_core::app::run::show_job_run_observed(runtime.stored(), &submitted.run_id).unwrap();
+    let mut inherited = orbit_core::app::run::read_run_state(runtime.stored(), &resumed.run_id)
         .unwrap()
         .unwrap();
     let completed = json!({"phase":"complete", "merge":{"merged":true,
@@ -2321,7 +2449,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         json!({"head_before":HEAD, "head_after":"4".repeat(40)}),
     );
     inherited.compact_for_terminal(JobRunState::Success);
-    orbit_core::app::run::write_run_state(&runtime, &resumed.run_id, &inherited).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &resumed.run_id, &inherited).unwrap();
     // This is the first executed step of the resumed tail, not logical step 0.
     record(&resumed.run_id, 0, "complete_pr", resumed.created_at);
     resumed.state = JobRunState::Success;
@@ -2349,7 +2477,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         ],
     );
     assert_eq!(
-        orbit_core::app::run::read_run_state(&runtime, RUN_ID)
+        orbit_core::app::run::read_run_state(runtime.stored(), RUN_ID)
             .unwrap()
             .unwrap(),
         state
@@ -3991,6 +4119,88 @@ fn federated_client(workspace: &McpWorkspace) -> McpClient {
     handshake(&mut command, "federated-roundtrip", None)
 }
 
+#[test]
+fn federated_taskless_act_uses_host_workspace_from_replica_and_owner_binding() {
+    let workspace = McpWorkspace::init_replica_of("hm_remote_owner");
+    let owned = workspace.scratch("owned-checkout");
+    init_checkout(&workspace.home, &owned, "act-owner");
+    let other = workspace.scratch("other-checkout");
+    init_checkout(&workspace.home, &other, "other-owner");
+    let mut discovery = federated_client(&workspace);
+    let listing = discovery.call_tool_ok("orbit_workspace_list", json!({}));
+    let rows = listing["workspaces"].as_array().expect("workspace list");
+    let selector = |name: &str| -> String {
+        rows.iter()
+            .find(|row| row["name"] == name)
+            .expect("workspace row")["selector"]
+            .as_str()
+            .expect("selector")
+            .to_string()
+    };
+    let replica = selector("mcp-roundtrip");
+    let owner = selector("act-owner");
+    let other_owner = selector("other-owner");
+    let owner_id = owner.split('/').next_back().expect("workspace id");
+    drop(discovery);
+
+    let input = json!({
+        "action": "raise", "model": "codex", "question": "Post maintenance notice?",
+        "options": [{
+            "label": "Post notice", "consequence": "Notice is posted.",
+            "acts": [{
+                "kind": "orbit", "tool": "orbit.notice.post",
+                "input": {"kind": "info", "title": "Maintenance", "expires_in_hours": 1},
+                "reason": "Inform agents."
+            }]
+        }]
+    });
+    let connect = |selector: &str| {
+        let mut command = workspace.cmd();
+        command.args(argv("mcp serve --mode federated --operator"));
+        handshake(&mut command, "federated-act-test", Some(selector))
+    };
+    let mut missing = connect(&replica);
+    let error = missing.call_tool_err("orbit_decision", input.clone());
+    assert!(error.to_string().contains("acts.host_workspace"), "{error}");
+    drop(missing);
+
+    workspace.run_ok(&["config", "set", "--global", "acts.host_workspace", owner_id]);
+    let mut replica_client = connect(&replica);
+    let raised = replica_client.call_tool_ok("orbit_decision", input.clone());
+    assert_eq!(raised["gate"], "act_request", "{raised}");
+    let holder = raised["task_id"].as_str().expect("holder id");
+    let shown =
+        replica_client.call_tool_ok("orbit_task_show", json!({"id":holder, "workspace":owner}));
+    assert!(
+        shown["tags"]
+            .as_array()
+            .expect("tags")
+            .iter()
+            .any(|tag| tag == "act-request"),
+        "{shown}"
+    );
+    drop(replica_client);
+
+    let mut owner_client = connect(&other_owner);
+    let mut owner_input = input;
+    owner_input["question"] = json!("Post an owner notice?");
+    let raised = owner_client.call_tool_ok("orbit_decision", owner_input);
+    assert_eq!(raised["gate"], "act_request", "{raised}");
+    let holder = raised["task_id"].as_str().expect("owner holder id");
+    let shown = owner_client.call_tool_ok(
+        "orbit_task_show",
+        json!({"id":holder, "workspace":other_owner}),
+    );
+    assert!(
+        shown["tags"]
+            .as_array()
+            .expect("tags")
+            .iter()
+            .any(|tag| tag == "act-request"),
+        "{shown}"
+    );
+}
+
 /// A model-free call must use the owner session's write actor, just like tasks.
 #[test]
 fn federated_friction_add_and_update_use_session_provenance() {
@@ -5580,7 +5790,7 @@ fn assert_runtime_opens(log: &Path, expected: usize, why: &str) {
 }
 
 /// How many workspace runtimes the server reported opening, from the tracing
-/// target `crates/orbit-cli/src/command/mcp/server/host.rs` emits once per open.
+/// target `crates/orbit-cli/src/command/mcp/server/host/workspace.rs` emits once per open.
 fn runtime_opens(log_path: &Path) -> usize {
     let log = std::fs::read_to_string(log_path).expect("read the server log");
     log.lines()
@@ -6126,7 +6336,7 @@ fn mcp_operator_requeue_shares_discard_admission() {
             shared_root: workspace.work.join(".orbit"),
             local_root: workspace.work.join(".orbit"),
         })
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .expect("open MCP fixture runtime");
 
     let add_with_status = |title: &str, status: TaskStatus| -> String {
@@ -6153,6 +6363,7 @@ fn mcp_operator_requeue_shares_discard_admission() {
     };
     let seed_published_candidate = |id: &str, state: JobRunState, pr_number: Option<&str>| {
         let run = runtime
+            .stored()
             .stores()
             .jobs()
             .insert_job_run(
@@ -6165,6 +6376,7 @@ fn mcp_operator_requeue_shares_discard_admission() {
             .expect("insert run");
         if state == JobRunState::Running {
             runtime
+                .stored()
                 .stores()
                 .jobs()
                 .mark_job_run_running(
@@ -6175,6 +6387,7 @@ fn mcp_operator_requeue_shares_discard_admission() {
                 .expect("mark live run");
         } else {
             runtime
+                .stored()
                 .stores()
                 .jobs()
                 .finalize_job_run(&run.run_id, state, Utc::now(), Some(1))
@@ -6187,7 +6400,8 @@ fn mcp_operator_requeue_shares_discard_admission() {
         );
         pipeline.pipeline["push"] =
             json!({"branch": format!("orbit/{id}-aaaa1111"), "head_sha": "abc"});
-        core_run::write_run_state(&runtime, &run.run_id, &pipeline).expect("write pipeline state");
+        core_run::write_run_state(runtime.stored(), &run.run_id, &pipeline)
+            .expect("write pipeline state");
         if let Some(pr) = pr_number {
             orbit_core::test_support::EngineHost::new(&runtime)
                 .apply_task_automation_update(
@@ -6211,6 +6425,7 @@ fn mcp_operator_requeue_shares_discard_admission() {
     let live_parent_id = add_with_status("MCP live parent review", TaskStatus::Review);
     seed_published_candidate(&live_parent_id, JobRunState::Interrupted, None);
     let parent = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run(
@@ -6222,6 +6437,7 @@ fn mcp_operator_requeue_shares_discard_admission() {
         )
         .expect("insert parent");
     runtime
+        .stored()
         .stores()
         .jobs()
         .mark_job_run_running(
@@ -6260,7 +6476,7 @@ esac
     let mut client = workspace.serve_with_args(&["--operator"]);
 
     // Blank reason hits the shared core reason invariant and keeps tool error shape.
-    let review_history_before = task::get_task_history(&runtime, &review_id).unwrap();
+    let review_history_before = task::get_task_history(runtime.stored(), &review_id).unwrap();
     let blank = client.assert_tool_error(
         "orbit_task_recover",
         json!({
@@ -6279,7 +6495,9 @@ esac
         "{blank}"
     );
     assert_eq!(
-        task::get_task_history(&runtime, &review_id).unwrap().len(),
+        task::get_task_history(runtime.stored(), &review_id)
+            .unwrap()
+            .len(),
         review_history_before.len()
     );
 
@@ -6302,11 +6520,13 @@ esac
         "{no_discard}"
     );
     assert_eq!(
-        task::get_task(&runtime, &review_id).unwrap().status,
+        task::get_task(runtime.stored(), &review_id).unwrap().status,
         TaskStatus::Review
     );
     assert_eq!(
-        task::get_task_history(&runtime, &review_id).unwrap().len(),
+        task::get_task_history(runtime.stored(), &review_id)
+            .unwrap()
+            .len(),
         review_history_before.len()
     );
 
@@ -6333,10 +6553,10 @@ esac
         "{discarded}"
     );
     assert_eq!(std::fs::read_to_string(&closed_pr).unwrap().trim(), "17");
-    let task_after = task::get_task(&runtime, &review_id).unwrap();
+    let task_after = task::get_task(runtime.stored(), &review_id).unwrap();
     assert_eq!(task_after.status, TaskStatus::Backlog);
     assert!(!task::task_has_discardable_candidate(&runtime, &task_after).unwrap());
-    let history_after = task::get_task_history(&runtime, &review_id).unwrap();
+    let history_after = task::get_task_history(runtime.stored(), &review_id).unwrap();
     assert!(
         history_after
             .iter()
@@ -6355,7 +6575,7 @@ esac
             .any(|e| e.event == "pull_request_closed")
     );
     assert!(
-        task::get_task_comments(&runtime, &review_id)
+        task::get_task_comments(runtime.stored(), &review_id)
             .unwrap()
             .iter()
             .any(|c| c.message.contains("discard stale review over MCP"))
@@ -6379,7 +6599,7 @@ esac
         ),
         (&review_id, TaskStatus::Backlog, "no candidate to discard"),
     ] {
-        let before_history = task::get_task_history(&runtime, id).unwrap();
+        let before_history = task::get_task_history(runtime.stored(), id).unwrap();
         let refused = client.assert_tool_error(
             "orbit_task_recover",
             json!({
@@ -6398,11 +6618,11 @@ esac
             "{id}: {refused}"
         );
         assert_eq!(
-            task::get_task(&runtime, id).unwrap().status,
+            task::get_task(runtime.stored(), id).unwrap().status,
             expected_status
         );
         assert_eq!(
-            task::get_task_history(&runtime, id).unwrap().len(),
+            task::get_task_history(runtime.stored(), id).unwrap().len(),
             before_history.len()
         );
     }

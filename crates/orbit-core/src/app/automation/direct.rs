@@ -1,23 +1,22 @@
 //! Authorized direct delivery intents are retained before Git mutates the branch.
 
-use orbit_automation::{
-    AutomationError, DeferredReason, automation_error_to_orbit, delivery::digest,
-};
+use orbit_automation::delivery::digest;
+use orbit_automation::{AutomationError, DeferredReason, automation_error_to_orbit};
 use orbit_common::OrbitError;
 use orbit_store::Store;
 use orbit_types::workflow::automation::*;
 
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::runtime::Run;
 use crate::runtime::run_input::recorded_task_ids;
 
 pub(crate) fn record_direct_landing_intent(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &DirectLandingRequest,
 ) -> Result<(), OrbitError> {
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().environment().delivery_environment(),
     );
     // Recording an intent is a local fact about the checkout's branch. The
     // delivery pass, not this write, fetches origin.
@@ -89,6 +88,7 @@ pub(crate) fn record_direct_landing_intent(
         landed_at: chrono::Utc::now(),
     };
     runtime
+        .stored()
         .sqlite_store()?
         .write(|tx| record_delivery_intent(tx, &delivery))
 }

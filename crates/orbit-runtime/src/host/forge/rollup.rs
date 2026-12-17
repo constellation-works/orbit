@@ -1,7 +1,7 @@
 //! The one reader of a GitHub GraphQL pull request's head check rollup,
 //! shared by blocker reads and review delivery.
 
-use orbit_engine::{CheckState, classify_rollup_context};
+use orbit_engine::{CheckState, classify_owed_rollup_context, classify_rollup_context};
 use serde_json::Value;
 
 /// The head commit of a pull request answer and its complete rollup.
@@ -25,6 +25,7 @@ impl<'a> HeadRollup<'a> {
             required.push(RequiredCheck {
                 name: check_name(context),
                 state: classify_rollup_context(context),
+                owed_state: classify_owed_rollup_context(context),
             });
         }
         Some(required)
@@ -38,6 +39,9 @@ pub(super) struct RequiredCheck<'a> {
     pub(super) name: Option<&'a str>,
     /// Classified state; `None` when the context cannot be classified.
     pub(super) state: Option<CheckState>,
+    /// Classified for an owner-owed check: only an explicit success is
+    /// passed, so a skipped or neutral conclusion is pending.
+    pub(super) owed_state: Option<CheckState>,
 }
 
 /// Read the head rollup. `None` when the head SHA is missing or empty, the

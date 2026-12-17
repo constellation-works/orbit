@@ -5,7 +5,7 @@ use orbit_common::OrbitError;
 use orbit_common::fs::io::{FileLockOptions, with_exclusive_file_lock_options};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::with_review_evidence_completion;
 use orbit_engine::Dispatch;
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
@@ -26,7 +26,7 @@ use super::{CODEQL, Fixture, Stub, artifact, held, latest_decision, seed_runtime
 
 #[test]
 fn a_findings_transition_rechecks_the_hold_under_the_task_lock() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "review_evidence_fulfilment::stale_findings::a_findings_transition_rechecks_the_hold_under_the_task_lock",
     ) {
         return;
@@ -52,13 +52,17 @@ fn a_findings_transition_rechecks_the_hold_under_the_task_lock() {
             move || {
                 // Findings are already durable when the competing update wins.
                 assert!(
-                    task::get_task_artifact(&runtime, &task_id, REVIEW_EVIDENCE_FINDINGS_ARTIFACT)
-                        .unwrap()
-                        .is_some()
+                    task::get_task_artifact(
+                        runtime.stored(),
+                        &task_id,
+                        REVIEW_EVIDENCE_FINDINGS_ARTIFACT
+                    )
+                    .unwrap()
+                    .is_some()
                 );
                 apply_findings_change(&runtime, &task_id, &replacement, change).unwrap();
                 assert_eq!(
-                    task::get_task(&runtime, &task_id).unwrap().status,
+                    task::get_task(runtime.stored(), &task_id).unwrap().status,
                     TaskStatus::InProgress
                 );
                 checkpoint.set(true);
@@ -73,7 +77,7 @@ fn a_findings_transition_rechecks_the_hold_under_the_task_lock() {
             output["requeued"], requeued,
             "stale findings must not queue a newer task: {change}: {output}"
         );
-        let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
+        let task = task::get_task(fixture.runtime.stored(), &fixture.task_id).unwrap();
         assert_eq!(
             task.status,
             if requeued {
@@ -113,7 +117,7 @@ fn a_findings_transition_rechecks_the_hold_under_the_task_lock() {
             "audit findings survive: {change}"
         );
         assert!(
-            !task::get_task_history(&fixture.runtime, &fixture.task_id)
+            !task::get_task_history(fixture.runtime.stored(), &fixture.task_id)
                 .unwrap()
                 .iter()
                 .any(|entry| entry.event == "review_evidence_findings")
@@ -126,7 +130,7 @@ fn a_findings_transition_rechecks_the_hold_under_the_task_lock() {
 /// Uses the same mutation paths as the stale-before-check cases. Raw hold bytes
 /// model a system-owned replacement; operator APIs cannot replace that artifact.
 fn apply_findings_change(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     replacement: &ReviewEvidenceHold,
     change: &str,
@@ -144,6 +148,7 @@ fn apply_findings_change(
             )?;
         }
         "hold" => runtime
+            .stored()
             .stores()
             .tasks()
             .with_task_write_lock(task_id, &mut || {
@@ -151,26 +156,31 @@ fn apply_findings_change(
                 Ok(())
             })?,
         "decision" => {
-            let status = task::get_task(runtime, task_id)?.status;
-            runtime.stores().task_history().update_task_history(
-                task_id,
-                orbit_store::contract::TaskHistoryUpdateParams {
-                    actor: "system".into(),
-                    append_history: vec![TaskHistoryEntry {
-                        at: Utc::now(),
-                        by: "system".into(),
-                        event: "review_replaced".into(),
-                        note: None,
-                        from_status: Some(status),
-                        to_status: Some(status),
-                        operation_id: None,
-                        decision: None,
-                        surface: None,
-                        caller: None,
-                    }],
-                    ..Default::default()
-                },
-            )?;
+            let status = task::get_task(runtime.stored(), task_id)?.status;
+            runtime
+                .stored()
+                .stores()
+                .task_history()
+                .update_task_history(
+                    task_id,
+                    orbit_store::contract::TaskHistoryUpdateParams {
+                        actor: "system".into(),
+                        append_history: vec![TaskHistoryEntry {
+                            actor: None,
+                            at: Utc::now(),
+                            by: "system".into(),
+                            event: "review_replaced".into(),
+                            note: None,
+                            from_status: Some(status),
+                            to_status: Some(status),
+                            operation_id: None,
+                            decision: None,
+                            surface: None,
+                            caller: None,
+                        }],
+                        ..Default::default()
+                    },
+                )?;
         }
         "none" => {}
         _ => unreachable!(),
@@ -203,7 +213,7 @@ fn a_findings_transition_excludes_a_competing_delivery_decision() {
 }
 
 fn assert_findings_writer_exclusion(change: &'static str, test: &str) {
-    if !super::super::dispatch_admission::isolated(&format!(
+    if !crate::dispatch_admission::isolated(&format!(
         "review_evidence_fulfilment::stale_findings::{test}"
     )) {
         return;
@@ -221,13 +231,14 @@ fn assert_findings_writer_exclusion(change: &'static str, test: &str) {
         line: Some(42),
         code_flow: vec![],
     };
-    let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
+    let registry =
+        TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root())).unwrap();
     // This is the stable target that the task bundle's writers share. Using
     // their re-entrant lock helper lets the worker attempt the real update with
     // a zero-wait acquisition policy, instead of inferring exclusion from how
     // long a scheduled thread has been silent. No extra lock protects the test.
     let lock_target = registry
-        .canonical_task_bundle_path(&runtime.workspace_id().unwrap(), &task_id)
+        .canonical_task_bundle_path(&runtime.base().workspace_id().unwrap(), &task_id)
         .unwrap()
         .with_extension("bundle");
     let deadline = orbit_common::test_env::FIXTURE_STEP_DEADLINE;
@@ -263,7 +274,7 @@ fn assert_findings_writer_exclusion(change: &'static str, test: &str) {
             if resume_rx.recv_timeout(deadline).is_err() {
                 return;
             }
-            let status_before_retry = task::get_task(&runtime, &task_id).unwrap().status;
+            let status_before_retry = task::get_task(runtime.stored(), &task_id).unwrap().status;
             if was_excluded {
                 apply_findings_change(&runtime, &task_id, &replacement, change).unwrap();
             }
@@ -294,7 +305,7 @@ fn assert_findings_writer_exclusion(change: &'static str, test: &str) {
     );
     assert_eq!(output["reason"], "findings_reported");
     assert_eq!(output["requeued"], true);
-    let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
+    let task = task::get_task(fixture.runtime.stored(), &fixture.task_id).unwrap();
     assert_eq!(task.status, TaskStatus::Backlog);
     if change == "meaning" {
         assert_eq!(task.description, "An operator changed the task meaning");
@@ -308,7 +319,7 @@ fn assert_findings_writer_exclusion(change: &'static str, test: &str) {
             &hold.attempt_id
         }
     );
-    let history = task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap();
+    let history = task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap();
     let transition = history
         .iter()
         .position(|entry| entry.event == "review_evidence_findings")

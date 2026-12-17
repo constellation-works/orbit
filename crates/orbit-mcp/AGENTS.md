@@ -1,6 +1,6 @@
 # orbit-mcp
 
-Speak MCP: stdio framing, advertised-name translation, structured responses, tool discovery, TCP listener, SSH stdio proxy, federated mux. A protocol crate, not a runtime — workspace resolution, validation, auditing, and authorization stay behind the `McpHost` trait, defined in this crate (`src/lib.rs`). Its hosts sit in the layer that implements them: `ServerMcpHost` in `orbit-cli` dispatches through `orbit-core`; `FederatedMcpHost` (`src/federated/host.rs`) routes to other machines.
+Speak MCP: stdio framing, advertised-name translation, structured responses, tool discovery, TCP listener, SSH stdio proxy, federated mux. A protocol crate, not a runtime — workspace resolution, validation, auditing, and authorization stay behind the `McpHost` trait, defined in this crate (`src/lib.rs`). Its hosts sit in the layer that implements them: `ServerMcpHost` in `orbit-cli` dispatches through `orbit-core`; `FederatedMcpHost` (`src/federated/host/mod.rs`) routes to other machines.
 
 ## Rules
 

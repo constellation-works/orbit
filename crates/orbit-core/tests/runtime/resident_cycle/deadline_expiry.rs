@@ -19,7 +19,7 @@ fn mandate_with_deadline(fx: &Fixture, watched: &str, deadline: Option<DateTime<
         "schema": "resident.mandate/v1",
         "goal": "Deliver the remaining scribe v2 slices",
         "exit_criteria": ["Every scribe-v2 task is done or rejected"],
-        "workspaces": [fx.runtime.workspace_id().unwrap()],
+        "workspaces": [fx.runtime.base().workspace_id().unwrap()],
         "watch": {"tasks": [watched], "tags": ["scribe-v2"]},
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
@@ -73,7 +73,7 @@ fn shown(fx: &Fixture, mandate: &str) -> Value {
 
 #[test]
 fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::deadline_expiry::a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled",
     ) {
         return;
@@ -128,7 +128,9 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
         "{after}"
     );
     assert_eq!(
-        task::get_task(&fx.runtime, &mandate).unwrap().status,
+        task::get_task(fx.runtime.stored(), &mandate)
+            .unwrap()
+            .status,
         TaskStatus::Review
     );
     let status_notice = call(
@@ -146,7 +148,7 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
         status_notice["notice"]["closed"]["cause"], "resident_mandate_ended",
         "{status_notice}"
     );
-    let summary = task::get_task(&fx.runtime, &mandate)
+    let summary = task::get_task(fx.runtime.stored(), &mandate)
         .unwrap()
         .execution_summary;
     assert!(summary.contains("Workload: two slices remain"), "{summary}");
@@ -155,7 +157,7 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
         summary.contains("approval (task") && summary.contains("decision-1"),
         "{summary}"
     );
-    let history = task::get_task_history(&fx.runtime, &mandate).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &mandate).unwrap();
     let control_note: Value = history
         .iter()
         .rev()
@@ -176,7 +178,7 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
     // A mandate whose deadline is still ahead is untouched, and expiring
     // again changes nothing.
     assert_ne!(
-        task::get_task(&fx.runtime, &ahead).unwrap().status,
+        task::get_task(fx.runtime.stored(), &ahead).unwrap().status,
         TaskStatus::Review
     );
     assert_eq!(shown(&fx, &ahead)["state"], "active");
@@ -189,7 +191,7 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
 
 #[test]
 fn a_disabled_cycle_routine_surfaces_in_attention_with_an_enable_or_stop_next_action() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::deadline_expiry::a_disabled_cycle_routine_surfaces_in_attention_with_an_enable_or_stop_next_action",
     ) {
         return;
@@ -233,7 +235,7 @@ fn a_disabled_cycle_routine_surfaces_in_attention_with_an_enable_or_stop_next_ac
 
 #[test]
 fn deadline_removes_live_cycle_delivery_rights() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::deadline_expiry::deadline_removes_live_cycle_delivery_rights",
     ) {
         return;

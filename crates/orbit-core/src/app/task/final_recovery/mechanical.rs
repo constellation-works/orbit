@@ -23,7 +23,8 @@ use orbit_store::contract::FrictionAddParams;
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    CI_BASE_SUSPECT_EVENT, CiBaseSuspectRecord, PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed,
+    CI_BASE_SUSPECT_EVENT, CiBaseSuspectRecord, FinalRecoveryAct, PR_AUTO_FIX_BASE_RED_EVENT,
+    PrAutoFixBaseRed,
 };
 
 use super::plan::Plan;
@@ -33,13 +34,15 @@ use super::requeue_count::recent_requeues;
 use super::{
     FINAL_RECOVERY_CI_RERUN_EVENT, FINAL_RECOVERY_REQUEUED_EVENT, FINAL_RECOVERY_RESUMED_EVENT,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskDispatchPort;
 use crate::app::task::blocked_recovery::{
     BLOCKED_TASK_TRIAGE_RESUMED_EVENT, BlockSource, blocking_run_of,
 };
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::stored::friction::FrictionReach;
 
 /// Events that may own an inherited failure within the current block episode.
@@ -62,7 +65,7 @@ pub(super) enum FrictionRef<'a> {
 /// The shared requeue bound's count before one more requeue or resume,
 /// refused when unreadable (fail closed) or exhausted.
 pub(in crate::app::task) fn mechanical_bound(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     step: &str,
 ) -> Result<(usize, FinalRecoveryRequeueBound), String> {
@@ -84,7 +87,7 @@ pub(in crate::app::task) fn mechanical_bound(
 
 /// `resume_run`: resume the blocking run once, readmitting the task.
 pub(super) fn plan_resume_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     request: &FinalRecoveryRequest,
     header: &str,
@@ -93,7 +96,7 @@ pub(super) fn plan_resume_run(
 ) -> Plan {
     let attempt = || -> Step {
         const STEP: &str = "resume_run";
-        let history = task::get_task_history(rt, &task.id).map_err(|e| e.to_string())?;
+        let history = task::get_task_history(rt.stored(), &task.id).map_err(|e| e.to_string())?;
         let blocking = blocking_run_of(task, &history);
         if blocking.as_deref() != Some(run_id) && request.run_id != run_id {
             return Err(format!(
@@ -101,7 +104,7 @@ pub(super) fn plan_resume_run(
                 blocking.as_deref().unwrap_or("none recorded")
             ));
         }
-        if let Some(reason) = operator_only_requeue(rt, task) {
+        if let Some(reason) = operator_only_requeue(rt.stored(), task) {
             return Err(format!("{STEP} refused: {reason}"));
         }
         let marker = format!("source_run_id={run_id}");
@@ -119,7 +122,7 @@ pub(super) fn plan_resume_run(
                  repeats the same failure"
             ));
         }
-        let (recent, bound) = mechanical_bound(rt, task, STEP)?;
+        let (recent, bound) = mechanical_bound(rt.stored(), task, STEP)?;
         // The resume path validates resumability before it inserts a run or
         // readmits the task, so its refusal changes nothing either.
         let resumed_run_id = crate::app::port::TaskJob(rt)
@@ -156,7 +159,7 @@ pub(super) fn plan_resume_run(
 /// per head, and requeue the task. The check read does not wait on
 /// GitHub mergeability: `UNKNOWN` still carries the failed checks.
 pub(super) fn plan_rerun_ci(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     request: &FinalRecoveryRequest,
     header: &str,
@@ -166,7 +169,7 @@ pub(super) fn plan_rerun_ci(
 ) -> Plan {
     let attempt = || -> Step {
         const STEP: &str = "rerun_ci";
-        if let Some(reason) = operator_only_requeue(rt, task) {
+        if let Some(reason) = operator_only_requeue(rt.stored(), task) {
             return Err(format!("{STEP} refused: {reason}"));
         }
         // Before any forge effect: a requeue whose publication the next
@@ -181,7 +184,7 @@ pub(super) fn plan_rerun_ci(
         {
             return Ok(plan);
         }
-        let history = task::get_task_history(rt, &task.id).map_err(|e| e.to_string())?;
+        let history = task::get_task_history(rt.stored(), &task.id).map_err(|e| e.to_string())?;
         let marker = format!("head={head_sha}");
         if history.iter().any(|entry| {
             entry.event == FINAL_RECOVERY_CI_RERUN_EVENT
@@ -195,13 +198,13 @@ pub(super) fn plan_rerun_ci(
                  once"
             ));
         }
-        let (recent, bound) = mechanical_bound(rt, task, STEP)?;
+        let (recent, bound) = mechanical_bound(rt.stored(), task, STEP)?;
         let number = task
             .github_pr_number()
             .and_then(|number| number.parse::<u64>().ok())
             .ok_or_else(|| format!("{STEP} refused: the task records no pull request"))?;
-        let repo_root = &rt.paths().repo_root;
-        let forge = rt.task_pr_forge();
+        let repo_root = &rt.base().paths().repo_root;
+        let forge = rt.host().task_pr_forge();
         let blockers = forge
             .pull_request_required_checks(repo_root, number)
             .map_err(|error| {
@@ -308,23 +311,24 @@ pub(super) fn plan_rerun_ci(
 /// `friction_reported`: link or file the friction, then block the task
 /// for the exact human action.
 pub(super) fn plan_friction_reported(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
     request: &FinalRecoveryRequest,
     header: &str,
     friction: FrictionRef<'_>,
-    human_action: &str,
+    action: (Option<FinalRecoveryAct>, &str),
     summary: Option<&str>,
 ) -> Plan {
     let attempt = || -> Step {
         const STEP: &str = "friction_reported";
-        let store = crate::runtime::stored::friction::store_for(rt)
+        let store = crate::runtime::stored::friction::store_for(rt.stored())
             .map_err(|error| format!("{STEP} refused: {error}"))?;
         let (record, filed) = match friction {
             FrictionRef::Existing(reference) => {
                 // The task's own workspace only: a report elsewhere answers
                 // like a missing one, so a canonical ID reveals nothing.
                 let resolved = rt
+                    .stored()
                     .resolve_friction_reference(reference, FrictionReach::Workspace)
                     .map_err(|error| format!("{STEP} refused: {error}"))?;
                 (
@@ -341,6 +345,7 @@ pub(super) fn plan_friction_reported(
             FrictionRef::File { title, body } => (
                 store
                     .add(FrictionAddParams {
+                        actor: Some(Box::new(rt.automated_record_actor(None))),
                         model: "final-recovery".to_string(),
                         title: Some(
                             normalize_title(title)
@@ -372,13 +377,7 @@ pub(super) fn plan_friction_reported(
             .map(str::to_string)
             .unwrap_or_else(|| diagnosis.clone());
         Ok(Plan::escalated_asking_action(
-            request,
-            header,
-            &diagnosis,
-            "",
-            None,
-            &summary,
-            human_action,
+            request, header, &diagnosis, "", None, &summary, action,
         ))
     };
     attempt().unwrap_or_else(|refusal| refused_step(request, header, "friction_reported", refusal))
@@ -387,10 +386,7 @@ pub(super) fn plan_friction_reported(
 /// Why only an operator may requeue `task`, when only one may: a security
 /// tag, or a run another machine executed whose evidence this owner cannot
 /// read.
-pub(in crate::app::task) fn operator_only_requeue(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Option<String> {
+pub(in crate::app::task) fn operator_only_requeue(runtime: &Stored, task: &Task) -> Option<String> {
     if let Some(tag) = task
         .tags
         .iter()
@@ -426,7 +422,7 @@ fn refused_step(request: &FinalRecoveryRequest, header: &str, step: &str, refusa
         "",
         Some(refusal.clone()),
         &refusal,
-        &human_action,
+        (Some(FinalRecoveryAct::Reversible), &human_action),
     )
 }
 

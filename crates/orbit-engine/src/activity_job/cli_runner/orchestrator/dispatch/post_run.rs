@@ -3,19 +3,17 @@ use orbit_common::security::redaction::PatternRedactor;
 use orbit_types::workflow::activity_job::{Provider, V2AuditEventKind};
 use std::time::Duration;
 
-use super::super::super::super::dispatcher::DispatchError;
-use super::super::completion::{ProviderExit, project_completion};
-use super::super::evidence::{
-    emit_build_waits, record_scratch_removals, step_error_after_provider_evidence,
-};
 use super::{CliDispatchContext, subprocess};
 use crate::activity_job::cli_runner::image_input::StagedImages;
 use crate::activity_job::cli_runner::inspection::SourceInspection;
+use crate::activity_job::cli_runner::orchestrator::completion::{ProviderExit, project_completion};
+use crate::activity_job::cli_runner::orchestrator::evidence::{
+    emit_build_waits, record_scratch_removals, step_error_after_provider_evidence,
+};
+use crate::activity_job::dispatcher::DispatchError;
 use crate::activity_job::dispatcher::{DispatchOutcome, ResolvedSandbox};
 use crate::activity_job::workspace::WorktreeBoundaryGuard;
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 
 /// Attempts for a post-run store refresh that loses only to SQLite lock
 /// contention, and the pause before each retry. Each attempt already waits out
@@ -80,12 +78,7 @@ pub(super) fn finish_cli_dispatch<H>(
     completion: CliProviderCompletion<'_, H>,
 ) -> Result<DispatchOutcome, DispatchError>
 where
-    H: HostEnvironment
-        + Recovery
-        + ReviewGate
-        + RunLifecycle
-        + RuntimeHostProcessEnvironment
-        + ?Sized,
+    H: HostEnvironment + Recovery + ReviewGate + RunLifecycle + ?Sized,
 {
     let finished_at = chrono::Utc::now();
     let CliProviderCompletion {
@@ -160,8 +153,11 @@ where
         timed_out,
     });
 
-    let inspection_error =
-        inspection.and_then(|snapshot| snapshot.verify(&host.process_env()).err());
+    let inspection_error = inspection.and_then(|snapshot| {
+        snapshot
+            .verify(&host.run_settings().execution.delivery)
+            .err()
+    });
     let guard_error =
         linux_post_run_guard
             .as_ref()

@@ -28,6 +28,16 @@ const ORDINARY_WRITES: &[(&str, &str)] = &[
     // A page call runs only a declared read-only tool of its page, the same
     // read a panel makes for any session.
     ("POST", "/plugins/{namespace}/pages/{page}/call"),
+    // The ticket exchange grants no operator capability: it answers a press
+    // token only for a ticket minted under this host's press key.
+    ("POST", "/session"),
+    // A lease check only reads: a non-operator session may call it. The other
+    // lease writes (request, release, renew, expand) stay operator-only.
+    ("POST", "/leases/check"),
+    // "Add a browser" mints a ticket behind the press gate, so only an
+    // enrolled browser on an operator dashboard reaches it; a dashboard
+    // without `--operator` has no press key and answers `press_unavailable`.
+    ("POST", "/session/ticket"),
 ];
 
 #[test]
@@ -123,9 +133,33 @@ fn task_mutations_redact_prose_before_persistence() {
 
 /// Discover paths from registrations, then ask the real HTTP router for methods.
 /// This source input is only discovery for a security guard, never a text assertion.
-/// A nonliteral registration fails closed instead of silently dropping coverage.
-fn registered_paths() -> impl Iterator<Item = &'static str> {
-    include_str!("../../src/api/route.rs")
+/// A nonliteral registration, or a `.merge`/`.nest` this cannot expand, fails
+/// closed instead of silently dropping coverage.
+fn registered_paths() -> Vec<&'static str> {
+    let routes = include_str!("../../src/api/route.rs");
+    let leases = include_str!("../../src/api/leases.rs");
+    assert!(
+        !routes.contains(".nest(") && !routes.contains(".nest_service("),
+        "router-wide origin/operator safety coverage cannot expand a nested router"
+    );
+    let mut paths = literal_paths(routes);
+    for merged in routes.split(".merge(").skip(1) {
+        assert!(
+            merged.trim_start().starts_with("leases::lease_router("),
+            "router-wide origin/operator safety coverage cannot expand a merged router"
+        );
+        let router = leases
+            .split("pub fn lease_router(")
+            .nth(1)
+            .and_then(|rest| rest.split(".with_state(").next())
+            .expect("router-wide origin/operator safety coverage needs the lease router source");
+        paths.extend(literal_paths(router));
+    }
+    paths
+}
+
+fn literal_paths(source: &'static str) -> Vec<&'static str> {
+    source
         .split(".route(")
         .skip(1)
         .map(|registration| {
@@ -137,10 +171,14 @@ fn registered_paths() -> impl Iterator<Item = &'static str> {
                     "router-wide origin/operator safety coverage requires discoverable route paths",
                 )
         })
+        .collect()
 }
 
 fn body(path: &str) -> Value {
     match path {
+        "/tasks/{id}/close" => {
+            json!({"expected_status":"backlog", "status":"archived"})
+        }
         "/distributed/handoffs/{id}/retry" => {
             json!({"expected_candidate_commit":"a","expected_base_commit":"b","expected_latest_attempt":1,"expected_latest_state":"stopped","reason":"HTTP guard check","request_key":"guard-fixture"})
         }
@@ -213,7 +251,7 @@ fn every_router_mutation_enforces_origin_and_operator_policy() {
             let operator = fixture.server(true);
             let agent = fixture.server(false);
             let mut mutations = BTreeSet::new();
-            for (path, id) in registered_paths().flat_map(|path| {
+            for (path, id) in registered_paths().into_iter().flat_map(|path| {
                 // Resume inherits completion from saved input, not the HTTP body.
                 let ids: &[&str] = if path == "/job-runs/{id}/resume" {
                     &["jrun-resume-review", "jrun-resume-done"]
@@ -231,6 +269,8 @@ fn every_router_mutation_enforces_origin_and_operator_policy() {
                     .replace("{page}", "missing")
                     .replace("{kind}", "routine")
                     .replace("{batch}", "missing")
+                    .replace("{step}", "requeue")
+                    .replace("{check}", "review")
                     .replace("{*path}", "missing")
                     .replace("{*rest}", "tasks");
                 let uri = format!("/api{concrete}?workspace=ws_http_fixture");
@@ -631,10 +671,42 @@ fn config_key_admission_refuses_invalid_writes_and_preserves_types() {
             }
             let catalog =
                 super::support::json_ok(server.get("/api/config/keys?workspace=ws_http_fixture"));
-            for key in ["machine.id", "machine.task_prefix"] {
-                let row = catalog["keys"]
+            assert_eq!(
+                catalog
+                    .as_object()
+                    .expect("catalog object")
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                ["keys", "sections", "crew_fields"]
+            );
+            let catalog_keys = catalog["keys"].as_array().unwrap();
+            assert!(!catalog_keys.is_empty());
+            assert!(
+                catalog["sections"]
                     .as_array()
-                    .unwrap()
+                    .is_some_and(|sections| !sections.is_empty())
+            );
+            assert!(
+                catalog["crew_fields"]
+                    .as_array()
+                    .is_some_and(|fields| !fields.is_empty())
+            );
+            let review_timing = catalog_keys
+                .iter()
+                .find(|row| row["key"] == "review.timing")
+                .expect("key catalog includes review.timing");
+            assert_eq!(review_timing["value_type"], "string");
+            assert!(review_timing.get("type").is_none());
+            assert!(
+                review_timing["options"]
+                    .as_array()
+                    .is_some_and(|options| !options.is_empty())
+            );
+            assert!(review_timing["section_title"].is_string());
+            assert_eq!(review_timing["settable"], true);
+            for key in ["machine.id", "machine.task_prefix"] {
+                let row = catalog_keys
                     .iter()
                     .find(|row| row["key"] == key)
                     .unwrap_or_else(|| panic!("key catalog includes {key}"));
@@ -712,7 +784,7 @@ fn config_key_global_admission_and_dashboard_audit_stay_intact() {
                     )
             );
             let events = orbit_core::app::audit::list_audit_events_filtered(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &orbit_core::test_support::fixture_store::AuditEventFilter::default(),
             )
             .unwrap();
@@ -1533,6 +1605,149 @@ fn dotted_crews_are_editable_and_deletable_without_affecting_same_prefix_crews()
             assert_eq!(find_after("gpt-5.4")["model"], "gpt-5.4");
             assert_eq!(find_after("gpt-5.2.alt")["model"], "gpt-5.2.alt");
             assert_eq!(find_after("gpt-5.2.alt")["provider"], "claude");
+        },
+    );
+}
+
+#[test]
+fn config_writes_return_crew_env_warnings_for_keys_and_crews_and_omit_when_clean() {
+    isolated(
+        "guards::config_writes_return_crew_env_warnings_for_keys_and_crews_and_omit_when_clean",
+        || {
+            const PRESENT_SOURCE: &str = "FIXTURE_HTTP_CREW_ENV_PRESENT";
+            const PRESENT_SECRET: &str = "fixture-http-secret-must-not-leak";
+            const MISSING_KEY_SOURCE: &str = "FIXTURE_HTTP_CREW_ENV_MISSING_KEY";
+            const MISSING_CREW_SOURCE: &str = "FIXTURE_HTTP_CREW_ENV_MISSING_CREW";
+
+            let fixture = Fixture::new();
+            let global_path = fixture.global.join("config.toml");
+            let base_global = std::fs::read_to_string(&global_path).unwrap();
+            std::fs::write(
+                &global_path,
+                format!(
+                    "{base_global}\n\
+                     [workflow]\ndefault_crew = \"sol-credits\"\n\
+                     [crews.sol-credits]\nprovider = \"codex\"\nmodel = \"gpt-5\"\n"
+                ),
+            )
+            .unwrap();
+            let server = fixture.server_with_envs(
+                true,
+                &[(PRESENT_SOURCE, std::ffi::OsStr::new(PRESENT_SECRET))],
+            );
+
+            // PUT /api/config/keys/crews.<name>.env with an unset source returns warnings.
+            let key_warned = super::support::json_ok(server.send(
+                "PUT",
+                "/api/config/keys/crews.sol-credits.env?workspace=ws_http_fixture",
+                json!({
+                    "scope": "global",
+                    "value": [format!("OPENAI_API_KEY={MISSING_KEY_SOURCE}")]
+                }),
+            ));
+            let warnings = key_warned["warnings"].as_array().unwrap();
+            assert!(!warnings.is_empty(), "{key_warned}");
+            assert!(
+                warnings.iter().any(|warning| {
+                    let text = warning.as_str().unwrap_or_default();
+                    text.contains("sol-credits")
+                        && text.contains(MISSING_KEY_SOURCE)
+                        && text.contains("shell")
+                }),
+                "{key_warned}"
+            );
+            assert!(!key_warned.to_string().contains(PRESENT_SECRET));
+
+            // PUT /api/config/keys/crews.<name>.env with a set source omits warnings.
+            let key_clean = super::support::json_ok(server.send(
+                "PUT",
+                "/api/config/keys/crews.sol-credits.env?workspace=ws_http_fixture",
+                json!({
+                    "scope": "global",
+                    "value": [format!("OPENAI_API_KEY={PRESENT_SOURCE}")]
+                }),
+            ));
+            assert!(key_clean.get("warnings").is_none(), "{key_clean}");
+            assert!(!key_clean.to_string().contains(PRESENT_SECRET));
+
+            // PUT /api/config/crews/<name> (multi-field write) returns warnings for unset env.
+            let crew_warned = super::support::json_ok(server.send(
+                "PUT",
+                "/api/config/crews/sol-credits?workspace=ws_http_fixture",
+                json!({
+                    "scope": "global",
+                    "fields": {
+                        "provider": "codex",
+                        "model": "gpt-5",
+                        "env": [format!("OPENAI_API_KEY={MISSING_CREW_SOURCE}")]
+                    }
+                }),
+            ));
+            let crew_warnings = crew_warned["warnings"].as_array().unwrap();
+            assert!(!crew_warnings.is_empty(), "{crew_warned}");
+            assert!(
+                crew_warnings.iter().any(|warning| {
+                    let text = warning.as_str().unwrap_or_default();
+                    text.contains("sol-credits")
+                        && text.contains(MISSING_CREW_SOURCE)
+                        && text.contains("shell")
+                }),
+                "{crew_warned}"
+            );
+
+            // PUT /api/config/crews/<name> (single-field write) omits warnings when set.
+            let crew_clean = super::support::json_ok(server.send(
+                "PUT",
+                "/api/config/crews/sol-credits?workspace=ws_http_fixture",
+                json!({
+                    "scope": "global",
+                    "fields": {
+                        "env": [format!("OPENAI_API_KEY={PRESENT_SOURCE}")]
+                    }
+                }),
+            ));
+            assert!(crew_clean.get("warnings").is_none(), "{crew_clean}");
+        },
+    );
+}
+
+#[test]
+fn config_write_default_rights_requested_includes_task_id() {
+    isolated(
+        "guards::config_write_default_rights_requested_includes_task_id",
+        || {
+            let fixture = Fixture::new();
+            std::fs::write(fixture.work.join("config.toml"), "# fixture\n").unwrap();
+            let server = fixture.server(true);
+            let url = "/api/config/keys/resident.default_rights?workspace=ws_http_fixture";
+            let first = super::support::json_ok(server.send(
+                "PUT",
+                url,
+                json!({"value": ["dispatch"], "scope": "workspace"}),
+            ));
+            assert_eq!(first["outcome"], "requested", "{first}");
+            assert_eq!(first["deduplicated"], false, "{first}");
+            assert!(first.get("warnings").is_none(), "{first}");
+            let request_id = first["request_id"].as_str().unwrap();
+            let task_id = first["task_id"].as_str().unwrap();
+            assert!(!request_id.is_empty(), "{first}");
+            assert!(!task_id.is_empty(), "{first}");
+
+            let fetched = super::support::json_ok(server.get(&format!(
+                "/api/decisions/{request_id}?task_id={task_id}&workspace=ws_http_fixture"
+            )));
+            assert_eq!(fetched["id"], request_id, "{fetched}");
+            assert_eq!(fetched["task_id"], task_id, "{fetched}");
+
+            let second = super::support::json_ok(server.send(
+                "PUT",
+                url,
+                json!({"value": ["dispatch"], "scope": "workspace"}),
+            ));
+            assert_eq!(second["outcome"], "requested", "{second}");
+            assert_eq!(second["request_id"], request_id, "{second}");
+            assert_eq!(second["task_id"], task_id, "{second}");
+            assert_eq!(second["deduplicated"], true, "{second}");
         },
     );
 }

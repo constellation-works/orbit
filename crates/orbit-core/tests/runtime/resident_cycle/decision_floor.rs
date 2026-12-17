@@ -12,7 +12,7 @@ use super::*;
 /// Raise a `resident_authority` widening request on `mandate` from an
 /// agent session and return its id.
 fn authority_request(fx: &Fixture, mandate: &str) -> String {
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let raised = call(
         &fx.runtime,
         "orbit.resident.grant",
@@ -61,7 +61,7 @@ fn padded_authority_id_still_classifies_on_the_floor() {
     fx.grant(&mandate, &["answer_triage"]);
     let run = fx.cycle_run(&mandate, "resident-cycle-decision-floor");
     fx.begin_cycle(&run, Utc::now());
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
 
     fx.as_brokered_cycle(&mandate, &run, || {
         // A padded `id` with a spoofed `gate` still reads the request's own
@@ -122,14 +122,14 @@ fn caller_supplied_gate_never_spoofs_classification() {
         "{CONFIG}\n[consensus.tools]\nleader_approval = [\"orbit.decision.answer gate=block_triage\"]\n"
     );
     std::fs::write(fx.repo.join(".orbit/config.toml"), config).unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
 
     let watched = fx.task("Reconcile the totals");
     let mandate = fx.mandate(&watched);
     fx.grant(&mandate, &["answer_triage"]);
     let run = fx.cycle_run(&mandate, "resident-cycle-decision-spoof");
     fx.begin_cycle(&run, Utc::now());
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
 
     fx.as_brokered_cycle(&mandate, &run, || {
         let mut input = answer_input("dr-no-such-request", &workspace);

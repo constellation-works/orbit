@@ -15,9 +15,9 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 
-use crate::OrbitRuntime;
 use crate::app::run::DrainAdmissionWindow;
 use crate::app::task;
+use crate::runtime::Stored;
 
 const WAITING_STATUSES: [TaskStatus; 2] = [TaskStatus::Backlog, TaskStatus::Proposed];
 
@@ -56,10 +56,7 @@ pub struct IdleWithWork {
 
 /// Measure idle-with-work time over the last `days` UTC days (at least
 /// one), up to now. Read-only.
-pub(crate) fn drain_idle_with_work(
-    rt: &OrbitRuntime,
-    days: u32,
-) -> Result<IdleWithWork, OrbitError> {
+pub(crate) fn drain_idle_with_work(rt: &Stored, days: u32) -> Result<IdleWithWork, OrbitError> {
     let now = Utc::now();
     let days = i64::from(days.max(1));
     let since = (now.date_naive() - Duration::days(days - 1))

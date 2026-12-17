@@ -1,13 +1,13 @@
 ---
 title: "Spec: Auto-task steps and durable waiting"
 owner: codex
-last_updated: 2026-11-07
 last_validated: 2026-11-04
 status: Draft
 feature: activity-job
 type: design
 summary: "Auto-task targets in existing jobs, with durable CEL waiting, keyed task binding, accepted evidence and expiry; phases 1 and 2 built."
 tags: [activity-job, condition-triggers, auto-tasks]
+created_date: 2026-10-30
 ---
 
 # Spec: Auto-task steps and durable waiting

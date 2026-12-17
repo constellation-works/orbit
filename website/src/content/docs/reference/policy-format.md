@@ -1,13 +1,17 @@
 ---
 title: Policies
 description: "Bound what a run can read and modify with filesystem profiles and global deny rules."
+reader: "an operator writing or checking filesystem profiles and deny rules"
+question: "what can I put in a policy file, and how do profiles and global denies work?"
 ---
 
-A policy bounds the filesystem for a run. A profile lists the paths an
-activity may read and modify, and global deny rules apply on top of every
-profile. Spawned agent CLIs run inside an OS sandbox scoped by the resolved
-profile; see [Platform support](/concepts/agents/#platform-support) for what
-each platform enforces.
+A policy file (`schemaVersion: 2`, `kind: Policy`) bounds the filesystem for a
+run with named `fsProfiles` and global `denyRead` and `denyModify` rules. A
+profile lists the paths an [activity](/concepts/activities-jobs/) may read and
+modify, and global deny rules apply on top of every profile. Spawned agent CLIs
+run inside an OS sandbox scoped by the resolved profile; see
+[Platform support](/concepts/agents/#platform-support) for what each platform
+enforces.
 
 Give review and summarization activities a read-only profile. Grant write
 access only where an agent is expected to edit.
@@ -57,11 +61,16 @@ spec:
   fsProfile: implementer
 ```
 
-Orbit's default policy defines `implementer`, `reviewer`, `docs_writer` and
-`pure_compute`. `implementer` may read and modify `./**`, `reviewer` may only
-read `./**`, and `pure_compute` may not read or modify. `docs_writer` is the
-profile above. An activity that names no profile gets `unrestricted`: read and
-modify access to everything the global denies leave open.
+Orbit's default policy defines four profiles, and an activity that names no
+profile gets `unrestricted`. Global denies still apply on top of every profile:
+
+| Profile | Read | Modify |
+|---|---|---|
+| `implementer` | `./**` | `./**` |
+| `reviewer` | `./**` | none (`[]`) |
+| `docs_writer` | `./**` | `docs/**`, `!docs/drafts/**` |
+| `pure_compute` | none (`[]`) | none (`[]`) |
+| `unrestricted` | `./**` | `./**` |
 
 To test a path against a profile, run `orbit doctor fs-access <profile> <path>`.
 

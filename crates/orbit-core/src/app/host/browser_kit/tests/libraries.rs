@@ -1,4 +1,4 @@
-use super::super::libraries::library_outcome;
+use crate::app::host::browser_kit::libraries::library_outcome;
 
 #[test]
 fn fonts_only_no_install_path_names_the_font_gap_and_a_fix() {

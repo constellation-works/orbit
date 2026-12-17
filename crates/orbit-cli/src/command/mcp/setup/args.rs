@@ -1,10 +1,11 @@
 use clap::{Args, ValueEnum};
 use orbit_cmd::mcp_client::{
     McpAction, McpActionContext, McpClient, McpClientScope, ProviderSelection, ServerLaunch,
-    WorkspaceLayout, env_home_dir, resolve_workspace_layout, run_action,
+    WorkspaceLayout, resolve_workspace_layout, run_action,
 };
 use orbit_common::Env;
 use orbit_common::OrbitError;
+use orbit_common::fs::path::home_dir;
 use std::path::Path;
 
 use super::output::action_payload;
@@ -18,6 +19,15 @@ pub enum ScopeArg {
     /// Write to repo-local MCP config (including shared .mcp.json for Grok). Default.
     #[default]
     Workspace,
+}
+
+impl ScopeArg {
+    pub(super) fn client_scope(self) -> McpClientScope {
+        match self {
+            Self::Home => McpClientScope::Home,
+            Self::Workspace => McpClientScope::Workspace,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
@@ -43,15 +53,6 @@ impl McpProvider {
             Self::Cursor => McpClient::Cursor,
             Self::Vscode => McpClient::Vscode,
             Self::Windsurf => McpClient::Windsurf,
-        }
-    }
-}
-
-impl ScopeArg {
-    pub(super) fn client_scope(self) -> McpClientScope {
-        match self {
-            Self::Home => McpClientScope::Home,
-            Self::Workspace => McpClientScope::Workspace,
         }
     }
 }
@@ -198,7 +199,7 @@ impl InitArgs {
         } else {
             ServerLaunch::local(self.operator, layout_workspace_id(layout.as_ref()))
         };
-        let home_dir = env_home_dir(env);
+        let home_dir = home_dir(env).ok();
         let providers = run_action(
             McpAction::Init(launch),
             self.providers.resolve_mode()?,
@@ -257,7 +258,7 @@ impl RemoveArgs {
         } else {
             McpAction::Remove
         };
-        let home_dir = env_home_dir(env);
+        let home_dir = home_dir(env).ok();
         let providers = run_action(
             action,
             self.providers.resolve_mode()?,

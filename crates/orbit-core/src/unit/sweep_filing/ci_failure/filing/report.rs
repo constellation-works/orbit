@@ -6,23 +6,23 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::CiRetryableError;
 use serde_json::{Value, json};
 
-use super::super::branch_observation::BranchRetention;
-use super::super::cluster::FailureCluster;
-use super::super::dependency_fold;
-use super::super::evidence::{
-    deferral_is_bounded, deferred_errors, filing_audit, pending_audit, retryable_pipeline_error,
-};
 use super::file_clusters::{DependencyFold, FiledClusters};
 use super::snapshot::{FilingSnapshot, empty_snapshot_detail};
 use super::{OUTCOME_CURRENT_FAILURES, OUTCOME_DEFERRED, OUTCOME_NO_CURRENT_FAILURE};
+use crate::unit::sweep_filing::ci_failure::branch_observation::BranchRetention;
+use crate::unit::sweep_filing::ci_failure::cluster::FailureCluster;
+use crate::unit::sweep_filing::ci_failure::dependency_fold;
 use crate::unit::sweep_filing::ci_failure::dependency_fold::{
     IncompleteWaiter, sibling_cluster_for,
 };
-use crate::unit::sweep_filing::ci_failure::fields::value_string;
+use crate::unit::sweep_filing::ci_failure::evidence::{
+    deferral_is_bounded, deferred_errors, filing_audit, pending_audit, retryable_pipeline_error,
+};
+use crate::unit::sweep_filing::ci_failure::fields::{text, value_string};
 
 /// No cluster is complete enough to file.
 pub(super) fn empty_clusters_outcome(
-    snapshot: FilingSnapshot<'_>,
+    snapshot: FilingSnapshot,
     retention: BranchRetention,
 ) -> Result<Value, OrbitError> {
     let FilingSnapshot {
@@ -83,6 +83,22 @@ pub(super) fn empty_clusters_outcome(
     {
         "dependency-only waiter(s) were withheld because their failed leaf job has persistent \
          incomplete evidence; nothing here is a CI pass"
+    } else if deferred.is_empty()
+        && !evidence_incomplete.is_empty()
+        && inconclusive.is_empty()
+        && retention.deferred_attribution.is_empty()
+        && retention.attributed.is_empty()
+        && excluded_branch_failures.is_empty()
+    {
+        if evidence_incomplete.iter().all(|entry| {
+            entry.get("outcome").and_then(Value::as_str) == Some("repaired_pending_rerun")
+        }) {
+            "landing-branch evidence-incomplete failure(s) predating a completed repair are \
+             suppressed pending a newer run; nothing here is a CI pass"
+        } else {
+            "landing-branch failure(s) with persistent incomplete evidence are tracked in \
+             evidence_incomplete; nothing here is a CI pass"
+        }
     } else if deferred.is_empty() {
         empty_snapshot_detail(
             inconclusive.is_empty(),
@@ -125,7 +141,7 @@ pub(super) fn empty_clusters_outcome(
 }
 
 pub(super) fn current_failures_outcome(
-    snapshot: FilingSnapshot<'_>,
+    snapshot: FilingSnapshot,
     clusters: &[FailureCluster],
     fold: &DependencyFold,
     filed: FiledClusters,
@@ -283,13 +299,13 @@ fn incomplete_waiter_folded_entries(
         .iter()
         .map(|item| {
             let waiter = &item.failure;
-            let workflow = value_string(waiter, "workflow");
-            let head_branch = value_string(waiter, "head_branch");
+            let workflow = text(waiter.run.workflow.as_deref());
+            let head_branch = text(waiter.run.head_branch.as_deref());
             let job = waiter
-                .get("failed_jobs")
-                .and_then(Value::as_array)
+                .failed_jobs
+                .as_ref()
                 .and_then(|jobs| jobs.first())
-                .map(|job| value_string(job, "name"))
+                .map(|job| text(job.name.as_deref()))
                 .unwrap_or_default();
             let owner = evidence_incomplete.iter().find(|entry| {
                 value_string(entry, "workflow") == workflow
@@ -309,9 +325,9 @@ fn incomplete_waiter_folded_entries(
                 "match_kind": "dependency_fold",
                 "workflow": workflow,
                 "job": job,
-                "jobs": if job.is_empty() { vec![] } else { vec![job.clone()] },
-                "run_ids": waiter.get("run_id").into_iter().cloned().collect::<Vec<_>>(),
-                "run_urls": waiter.get("url").into_iter().cloned().collect::<Vec<_>>(),
+                "jobs": if job.is_empty() { vec![] } else { vec![job] },
+                "run_ids": waiter.run.run_id.present().into_iter().collect::<Vec<_>>(),
+                "run_urls": waiter.run.url.present().into_iter().collect::<Vec<_>>(),
                 "dependency_jobs": item.dependency_jobs,
                 "folded_into_jobs": item.leaf_jobs,
                 "folded_into_failure_keys": folded_into_failure_keys,

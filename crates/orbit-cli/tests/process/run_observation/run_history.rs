@@ -154,9 +154,11 @@ fn history_failures_resolves_synthetic_job_diagnostics() {
 
     const ROOT: &str = "jrun-diagnostic-root";
     let fixture = Fixture::terminal();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let task_id = task::add_task(
         &runtime,
         TaskAddParams {
@@ -209,7 +211,7 @@ fn history_failures_resolves_synthetic_job_diagnostics() {
                 step: Some("implement_one".into()),
                 code: Some("provider_limit".into()),
             });
-            orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
+            orbit_core::app::run::write_run_state(runtime.stored(), id, &state).unwrap();
         }
     }
     for (index, body_kind) in ["step_started", "step_finished"].into_iter().enumerate() {
@@ -268,7 +270,7 @@ fn history_failures_resolves_synthetic_job_diagnostics() {
         .unwrap();
     let mut state = PipelineState::new(ROOT.into(), "task_pr_pipeline".into(), json!({}));
     state.record_failure_activity("failure_handoff".into(), "implement_one".into(), json!({}));
-    orbit_core::app::run::write_run_state(&runtime, ROOT, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), ROOT, &state).unwrap();
     let root_only = history(&["--job", "task_pr_pipeline"]);
     assert_eq!(
         root_only["failures"][0]["step"], "implement_one",
@@ -278,7 +280,7 @@ fn history_failures_resolves_synthetic_job_diagnostics() {
 
     // Without root step evidence, an echo still supplies the real step.
     state.failure_activity_checkpoint = None;
-    orbit_core::app::run::write_run_state(&runtime, ROOT, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), ROOT, &state).unwrap();
     assert_step("implement_one");
     let root_only = history(&["--job", "task_pr_pipeline"]);
     assert!(root_only["failures"][0]["step"].is_null(), "{root_only}");
@@ -292,9 +294,11 @@ fn history_filters_before_limit_and_shows_tasks_and_duration() {
         return;
     }
     let fixture = Fixture::init();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -792,9 +796,11 @@ fn history_failures_reports_one_row_per_task_and_root_cause() {
     use orbit_types::workflow::{PipelineState, RunRootCause};
 
     let fixture = Fixture::terminal();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let task = |title: &str| {
         task::add_task(
             &runtime,
@@ -981,9 +987,11 @@ fn history_rows_carry_pipeline_state_and_fail_when_it_is_unreadable() {
         return;
     }
     let fixture = Fixture::init();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let now = Utc::now().to_rfc3339();
     let db = fixture.db();
     for (id, job) in [
@@ -1018,7 +1026,7 @@ fn history_rows_carry_pipeline_state_and_fail_when_it_is_unreadable() {
         reason: None,
         updated_at: Utc::now(),
     });
-    orbit_core::app::run::write_run_state(&runtime, &drain.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain.run_id, &state).unwrap();
     let expected = job_run_to_json(&drain, Some(&state));
 
     let history = fixture.json(&["run", "history", "--no-reconcile", "--json"]);
@@ -1060,7 +1068,7 @@ fn run_show_and_history_preserve_recorded_build() {
     }
     let fixture = Fixture::terminal();
     let runtime = fixture.runtime();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let run = jobs
         .insert_job_run("provenance", 1, Utc::now(), None, None)
         .unwrap();

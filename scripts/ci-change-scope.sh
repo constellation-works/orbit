@@ -11,13 +11,17 @@
 #             plugin/ is the generated skill mirror, and a Cargo test reads
 #             docs/design/auto-tasks/1_overview.md and the configuration
 #             reference page, so those prefixes are not a docs-only run.
-#             scripts/test-* self-tests execute or digest RELEASING.md,
+#             scripts/*/test-* self-tests execute or digest RELEASING.md,
 #             docs/runbooks/RB-15-release.md,
-#             npm/README.md and docs/agents/records/qa/path-leases-listener-sudo.md, and
+#             npm/README.md, docs/agents/records/qa/path-leases-listener-sudo.md and
+#             docs/design/task-pilot/specs/instruction-core.md (read by
+#             scripts/pilot-fixtures/test-pilot-fixtures.py), and
 #             ci-guardrails.sh selects its self-tests for docs/standards/*,
 #             AGENTS.md and CLAUDE.md (the vendored-standards guard); none of
 #             these are FILE_READERS entries, so each is not a docs-only run
-#             either. A push also requires a successful
+#             either. Every Markdown path selected by ci-self-test-inputs.sh
+#             must appear below or in FILE_READERS;
+#             test-pr-state-workflows.py fails when one is missing. A push also requires a successful
 #             completed full check on BEFORE; a previous push may have been
 #             replaced while pending. That check is `Check / Clippy / Test`
 #             unless DOCS_BEFORE_CHECKS lists one GitHub check name per line.
@@ -55,7 +59,7 @@ api() { gh api "$@" 2>/dev/null; }
 # Prefixes a Cargo test reads. docs_only fails closed (not docs) when this
 # list cannot be loaded, so a broken import runs the build and test jobs.
 cargo_read_markdown_prefixes() {
-  python3 - "$scripts/ci-test-affected.py" <<'PY'
+  python3 - "$scripts/ci/ci-test-affected.py" <<'PY'
 import importlib.util
 import sys
 spec = importlib.util.spec_from_file_location("ci_test_affected", sys.argv[1])
@@ -83,9 +87,13 @@ docs_only() {
       # test-path-leases-listener-sudo.py executes the listener-sudo recipe.
       # ci-guardrails.sh also runs its self-tests for docs/standards/*,
       # AGENTS.md and CLAUDE.md (test_ci_gates_reject_modified_vendored_standards).
+      # scripts/pilot-fixtures/test-pilot-fixtures.py reads the task-pilot
+      # instruction-core spec.
       # These are not FILE_READERS entries.
-      RELEASING.md | docs/runbooks/RB-15-release.md | npm/README.md | \
-        docs/agents/records/qa/path-leases-listener-sudo.md | docs/standards/* | AGENTS.md | CLAUDE.md) return 1 ;;
+      RELEASING.md | docs/runbooks/RB-15-release.md | npm/* | \
+        docs/agents/records/qa/path-leases-listener-sudo.md | \
+        docs/design/task-pilot/specs/instruction-core.md | \
+        docs/standards/* | AGENTS.md | CLAUDE.md) return 1 ;;
       *.md)
         # Exact file or any Markdown under a directory prefix. Derived from
         # FILE_READERS so a declared Cargo-read page is not docs-only.
@@ -141,7 +149,7 @@ if [ "${EVENT:-}" = pull_request ]; then
     elif [ "$listed" = "$count" ]; then
       # Cargo metadata of this checkout (the merge ref) gives the crate graph.
       # The runner's stable toolchain reads it; the pinned one is not needed.
-      if selection=$(RUSTUP_TOOLCHAIN=stable python3 "$scripts/ci-test-affected.py" \
+      if selection=$(RUSTUP_TOOLCHAIN=stable python3 "$scripts/ci/ci-test-affected.py" \
         --pull-request-scope - <<<"$paths"); then
         selected=$(sed -n 1p <<<"$selection")
         # Bash 3.2 can parse regex grouping from a variable.

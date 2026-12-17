@@ -6,7 +6,9 @@
 //! tags), where any change counts; each task the last checkpoint acted on
 //! and each still-open task earlier cycles acted on, by state class, review
 //! decision and settled decision requests only; each open incident or
-//! maintenance notice in scope; and the assignment's non-resident comments.
+//! maintenance notice in scope; the assignment's non-resident comments; and up
+//! to 50 qualifying attention conditions in covered workspaces that have stood
+//! for the 10-minute hold (`attention:<kind>:<subject>`, valued by fingerprint).
 //! Observe records them in the cycle's grant, finalize records the state of
 //! the tasks the cycle acted on, and the next due check compares item by
 //! item, so run churn, edits and the resident's own actions on tasks it
@@ -28,21 +30,25 @@ use orbit_runtime::Stored;
 use orbit_types::record::{EffectiveStatus, Notice, NoticeKind, NoticeScope};
 use orbit_types::task::{Task, TaskComment, TaskHistoryEntry};
 use orbit_types::workflow::{
-    RESIDENT_CYCLE_GRANTED_EVENT, RESIDENT_WAKE_SETTLED_EVENT, ResidentCheckpoint, ResidentComment,
-    ResidentCycleChange, ResidentCycleGrant, ResidentLiveCycle, ResidentMandate,
-    ResidentWakeSettled, resident_authority_revision,
+    RESIDENT_CONTINUITY_REBUILT_EVENT, RESIDENT_CYCLE_GRANTED_EVENT, RESIDENT_WAKE_SETTLED_EVENT,
+    ResidentCheckpoint, ResidentComment, ResidentContinuityNote, ResidentCycleChange,
+    ResidentCycleGrant, ResidentLiveCycle, ResidentMandate, ResidentWakeSettled,
+    resident_authority_revision,
 };
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
+use super::ResidentEffectiveAuthority;
 use super::cycle::live_cycle_from_history;
 use super::wake::{
-    ResidentTaskWakeItem, ResidentWakeItemKey, ResidentWakeObservation, settled_decisions,
+    CONDITION_BASELINE_EVENT, ConditionBaseline, ResidentTaskWakeItem, ResidentWakeItemKey,
+    ResidentWakeObservation, settled_decisions,
 };
-use crate::OrbitRuntime;
+use super::would_wake::{ConditionWakeBrief, QualifyingAttention};
 use crate::app::notice::{NoticeListFilter, NoticeStatusFilter};
 use crate::app::task;
+use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// Most watched tasks one digest reads.
 const MAX_WATCHED_TASKS: usize = 200;
@@ -86,6 +92,13 @@ pub(crate) struct ResidentDue {
     /// When the pending manager wake (`wake`, `resume`, `release`) was
     /// written, if one is pending.
     pub(crate) wake_at: Option<DateTime<Utc>>,
+    /// The single cache-only qualifying attention read taken by this due check,
+    /// reused by would-wake auditing and sweep checks. `None` when the read
+    /// failed.
+    pub(super) qualifying_attention: Option<QualifyingAttention>,
+    /// Changed held condition items for the cycle brief, capped at 50 by
+    /// severity with the count of the rest.
+    pub(super) condition_items: ConditionWakeBrief,
 }
 
 impl ResidentDue {
@@ -126,38 +139,42 @@ pub(crate) struct ResidentStall {
 }
 
 /// Whether `notice` reaches a mandate covering `workspaces`.
-fn notice_in_scope(_rt: &OrbitRuntime, notice: &Notice, workspaces: &BTreeSet<String>) -> bool {
+fn notice_in_scope(_rt: &Base, notice: &Notice, workspaces: &BTreeSet<String>) -> bool {
     notice.scope == NoticeScope::Global
         || workspaces.contains(&notice.workspace.id)
         || workspaces.contains(&notice.workspace.name)
 }
 
 /// The notices in a mandate's scope (this workspace, the mandate's
-/// workspaces homed on this owner, and global ones), any state.
+/// workspaces homed on this owner, and global ones), any state. The
+/// owner-wide listing is unbounded: a list limit applies before the scope
+/// filter, so retained notices of unrelated workspaces would otherwise
+/// displace the mandate's own. The scope and retention window bound it.
 pub(super) fn resident_notices(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     mandate: &ResidentMandate,
 ) -> Result<Vec<Notice>, OrbitError> {
     let mut workspaces: BTreeSet<String> = mandate.workspaces.iter().cloned().collect();
-    workspaces.insert(rt.workspace_id()?);
+    workspaces.insert(rt.base().workspace_id()?);
     let listing = crate::app::notice::list_notices(
         rt,
         &NoticeListFilter {
             status: NoticeStatusFilter::All,
             all_workspaces: true,
+            limit: None,
             ..Default::default()
         },
     )?;
     Ok(listing
         .notices
         .into_iter()
-        .filter(|notice| notice_in_scope(rt, notice, &workspaces))
+        .filter(|notice| notice_in_scope(rt.base(), notice, &workspaces))
         .collect())
 }
 
 /// The tasks whose changes wake the mandate, capped.
 pub(super) fn resident_watched_tasks(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     mandate: &ResidentMandate,
     last: Option<&ResidentCheckpoint>,
 ) -> Result<Vec<Task>, OrbitError> {
@@ -165,7 +182,7 @@ pub(super) fn resident_watched_tasks(
     if let Some(last) = last {
         ids.extend(last.actions.iter().map(|action| action.subject.clone()));
     }
-    let mut tasks = resident_watch_tag_tasks(rt.stored(), &mandate.watch.tags)?;
+    let mut tasks = resident_watch_tag_tasks(rt, &mandate.watch.tags)?;
     for task in &tasks {
         ids.remove(task.id.as_str());
     }
@@ -186,14 +203,14 @@ pub(super) fn resident_watched_tasks(
 /// first, then the last checkpoint's subjects, then the still-open tasks
 /// `baseline` carried from earlier cycles; capped.
 pub(super) fn resident_wake_tasks(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     mandate: &ResidentMandate,
     last: Option<&ResidentCheckpoint>,
     baseline: Option<&ResidentWakeObservation>,
     inherited: &[&str],
 ) -> Result<Vec<(Task, bool)>, OrbitError> {
     let mut ids: BTreeSet<String> = mandate.watch.tasks.iter().cloned().collect();
-    let mut explicit = resident_watch_tag_tasks(rt.stored(), &mandate.watch.tags)?;
+    let mut explicit = resident_watch_tag_tasks(rt, &mandate.watch.tags)?;
     for task in &explicit {
         ids.remove(task.id.as_str());
     }
@@ -262,7 +279,7 @@ pub(super) fn resident_watch_tag_tasks(
 /// settled decision requests, plus `updated_at` when the mandate watches
 /// it explicitly (every change to an explicitly watched task wakes).
 fn resident_task_wake_item(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     updated_at: Option<DateTime<Utc>>,
 ) -> Result<ResidentTaskWakeItem, OrbitError> {
@@ -279,12 +296,21 @@ fn resident_task_wake_item(
 /// recorded for `cycle`, overlaid with the state finalize recorded for
 /// the tasks that cycle acted on. `None` for a grant written before
 /// items were recorded.
-fn resident_wake_baseline(
+pub(super) fn resident_wake_baseline(
     history: &[TaskHistoryEntry],
     cycle: &str,
 ) -> Option<ResidentWakeObservation> {
     let mut observation =
         ResidentWakeObservation::from_legacy(cycle_grant(history, cycle)?.wake_items?);
+    if let Some(snapshot) = history
+        .iter()
+        .rev()
+        .filter(|entry| entry.event == CONDITION_BASELINE_EVENT)
+        .filter_map(|entry| serde_json::from_str::<ConditionBaseline>(entry.note.as_deref()?).ok())
+        .find(|snapshot| snapshot.cycle == cycle)
+    {
+        observation.set_condition_baseline(snapshot.items);
+    }
     if let Some(settled) = history
         .iter()
         .rev()
@@ -302,11 +328,11 @@ fn resident_wake_baseline(
 /// Record, for `cycle`'s finished checkpoint, the state of the tasks it
 /// acted on, so the resident's own actions never wake its next cycle.
 pub(crate) fn record_resident_wake_settled(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     cycle: &str,
 ) -> Result<(), OrbitError> {
-    let comments = task::get_task_comments(rt, task_id)?;
+    let comments = task::get_task_comments(rt.stored(), task_id)?;
     let Some(checkpoint) = checkpoints(task_id, &comments)
         .into_iter()
         .rev()
@@ -324,7 +350,7 @@ pub(crate) fn record_resident_wake_settled(
         .collect();
     let mut observation = ResidentWakeObservation::default();
     for id in subjects {
-        let Ok(task) = task::get_task(rt, id) else {
+        let Ok(task) = task::get_task(rt.stored(), id) else {
             continue;
         };
         // A task `watch` names is part of the `watch` hash, which keeps
@@ -344,7 +370,7 @@ pub(crate) fn record_resident_wake_settled(
         items: observation.to_legacy(),
     })
     .map_err(|error| OrbitError::Execution(format!("serialize wake items: {error}")))?;
-    super::step::append_resident_history(rt, task_id, RESIDENT_WAKE_SETTLED_EVENT, note)
+    super::step::append_resident_history(rt.stored(), task_id, RESIDENT_WAKE_SETTLED_EVENT, note)
 }
 
 /// Whether the live cycle's run can no longer act: its lease expired, or
@@ -352,7 +378,7 @@ pub(crate) fn record_resident_wake_settled(
 /// other lookup failure is an error, so the cycle stays live for this
 /// tick instead of being taken over beside a run that may still act.
 pub(crate) fn resident_cycle_dead(
-    rt: &OrbitRuntime,
+    rt: &Run,
     live: &ResidentLiveCycle,
     now: DateTime<Utc>,
 ) -> Result<bool, OrbitError> {
@@ -373,13 +399,14 @@ pub(crate) fn resident_cycle_dead(
 
 /// The due state of an active mandate at `now`.
 pub(crate) fn resident_due(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     mandate: ResidentMandate,
+    effective: &ResidentEffectiveAuthority,
     history: &[TaskHistoryEntry],
     now: DateTime<Utc>,
 ) -> Result<ResidentDue, OrbitError> {
-    let comments = task::get_task_comments(rt, &task.id)?;
+    let comments = task::get_task_comments(rt.stored(), &task.id)?;
     let checkpoints = checkpoints(&task.id, &comments);
     let last = checkpoints.last();
     let cycles = started_cycles(history);
@@ -393,8 +420,8 @@ pub(crate) fn resident_due(
         .map(|shift| shift.acted_on())
         .unwrap_or_default();
     let baseline = last.and_then(|last| resident_wake_baseline(history, &last.cycle));
-    let watched = resident_wake_tasks(rt, &mandate, last, baseline.as_ref(), &inherited)?;
-    let (notices, notice_error) = match resident_notices(rt, &mandate) {
+    let watched = resident_wake_tasks(rt.stored(), &mandate, last, baseline.as_ref(), &inherited)?;
+    let (notices, notice_error) = match resident_notices(rt.stored(), &mandate) {
         Ok(notices) => (notices, None),
         Err(error) => (Vec::new(), Some(error.to_string())),
     };
@@ -493,6 +520,31 @@ pub(crate) fn resident_due(
         ResidentWakeItemKey::Comments,
         digest_of(&json!(wake_comments(&comments, &cycles))),
     );
+    let qualifying_attention =
+        match super::would_wake::ResidentWouldWake(rt).qualifying_attention_at(effective, now) {
+            Ok(attention) => Some(attention),
+            Err(error) => {
+                tracing::warn!(
+                    task = %task.id,
+                    %error,
+                    "resident due check could not read qualifying attention"
+                );
+                None
+            }
+        };
+    // A failed read shows no items and cannot clear a condition: it carries
+    // the baseline's held conditions forward like an incomplete one.
+    let condition_items = super::would_wake::apply_condition_wakes(
+        qualifying_attention
+            .as_ref()
+            .map_or(&[][..], |attention| attention.items.as_slice()),
+        qualifying_attention
+            .as_ref()
+            .is_some_and(|attention| attention.complete),
+        baseline.as_ref(),
+        now,
+        &mut wake_observation,
+    );
     let digest = digest_of(&json!(wake_observation.to_legacy()));
 
     let mut reasons = Vec::new();
@@ -562,7 +614,15 @@ pub(crate) fn resident_due(
     }
     let baseline_unchanged = baseline
         .as_ref()
-        .is_some_and(|baseline| *baseline == wake_observation);
+        .is_some_and(|baseline| baseline.same_items_as(&wake_observation));
+    // Preserve the last sweep's complete attention digest across non-sweep
+    // cycles so the next coinciding sweep compares against it.
+    if let Some(attention) = baseline
+        .as_ref()
+        .and_then(ResidentWakeObservation::attention)
+    {
+        wake_observation.set_attention(attention.to_string());
+    }
     Ok(ResidentDue {
         mandate,
         digest,
@@ -576,6 +636,8 @@ pub(crate) fn resident_due(
         maintenance,
         notices,
         wake_at: pending_wake.map(|(_, at)| at),
+        qualifying_attention,
+        condition_items,
     })
 }
 
@@ -592,6 +654,7 @@ pub(crate) fn started_cycles(history: &[TaskHistoryEntry]) -> Vec<StartedCycle> 
 
 /// Use explicit launch records for new cycles; older cycles retain their
 /// historical checkpoint-based interpretation for persisted compatibility.
+// compat-until: 2027-01-03 (e90565f2cb43)
 fn last_model_cycle_at(
     cycles: &[StartedCycle],
     checkpoints: &[ResidentCheckpoint],
@@ -634,25 +697,140 @@ pub(crate) fn cycle_grant(history: &[TaskHistoryEntry], cycle: &str) -> Option<R
         .find(|grant| grant.cycle == cycle)
 }
 
+/// Why `cycle` fell back to `continuity: rebuilt` after the provider could
+/// not resume its conversation, if it did.
+pub(crate) fn continuity_rebuild_reason(
+    history: &[TaskHistoryEntry],
+    cycle: &str,
+) -> Option<String> {
+    history
+        .iter()
+        .filter(|entry| entry.event == RESIDENT_CONTINUITY_REBUILT_EVENT)
+        .filter_map(|entry| entry.note.as_deref())
+        .map(ResidentContinuityNote::parse)
+        .find(|note| note.cycle == cycle)
+        .map(|note| note.reason)
+}
+
 /// Whether `cycle` fell back to `continuity: rebuilt` after an expired or
 /// unresumable conversation reference.
 pub(crate) fn continuity_rebuilt(history: &[TaskHistoryEntry], cycle: &str) -> bool {
-    history.iter().any(|entry| {
-        entry.event == orbit_types::workflow::RESIDENT_CONTINUITY_REBUILT_EVENT
-            && entry.note.as_deref() == Some(cycle)
-    })
+    continuity_rebuild_reason(history, cycle).is_some()
+}
+
+/// The provider conversation `cycle` of a `prefer` mandate resumes, or the
+/// reason it rebuilds from the brief instead. The newest conversation a
+/// run recorded wins; a checkpoint's own `conversation_ref` is the fallback
+/// for mandates whose runs recorded none.
+pub(crate) fn resumable_conversation(
+    mandate: &orbit_types::workflow::ResidentMandate,
+    crew_can_resume: bool,
+    history: &[TaskHistoryEntry],
+    checkpoints: &[ResidentCheckpoint],
+    cycle: &str,
+) -> Result<String, String> {
+    use orbit_types::workflow::{
+        CONTINUITY_REASON_CREW_CHANGED, CONTINUITY_REASON_NO_SAVED_CONVERSATION,
+        CONTINUITY_REASON_PROVIDER_CANNOT_RESUME, RESIDENT_CONVERSATION_REF_EVENT,
+        ResidentConversationNote,
+    };
+    if let Some(reason) = continuity_rebuild_reason(history, cycle) {
+        return Err(reason);
+    }
+    // The newest event wins: a rebuild after the newest recorded conversation
+    // means that conversation was rejected, and no later cycle recorded a new
+    // one (a fresh fallback may emit no ID), so it must not be retried.
+    let mut recorded = None;
+    let mut rebuilt_cycle = None;
+    for entry in history.iter().rev() {
+        if entry.event == RESIDENT_CONVERSATION_REF_EVENT {
+            let note = entry
+                .note
+                .as_deref()
+                .and_then(|note| serde_json::from_str::<ResidentConversationNote>(note).ok());
+            if let Some(note) = note.filter(|note| note.cycle != cycle) {
+                recorded = Some((note.crew, note.reference));
+                break;
+            }
+        } else if entry.event == RESIDENT_CONTINUITY_REBUILT_EVENT {
+            let note = entry.note.as_deref().map(ResidentContinuityNote::parse);
+            if let Some(note) = note.filter(|note| note.cycle != cycle) {
+                rebuilt_cycle = Some(note.cycle);
+                break;
+            }
+        }
+    }
+    let saved = recorded.or_else(|| {
+        let last = checkpoints
+            .iter()
+            .rev()
+            .find(|c| c.outcome != "unchanged")?;
+        // A checkpoint older than the rebuild may carry the rejected reference.
+        if rebuilt_cycle.is_some_and(|rebuilt| last.cycle != rebuilt) {
+            return None;
+        }
+        Some((last.crew.clone(), last.conversation_ref.clone()?))
+    });
+    // With no saved reference, a crew that cannot resume names its limit: the
+    // missing record is only the cause for a crew that could have resumed.
+    let saved = saved.filter(|(_, reference)| !reference.trim().is_empty());
+    let Some((crew, reference)) = saved else {
+        let reason = if crew_can_resume {
+            CONTINUITY_REASON_NO_SAVED_CONVERSATION
+        } else {
+            CONTINUITY_REASON_PROVIDER_CANNOT_RESUME
+        };
+        return Err(reason.into());
+    };
+    let reference = reference.trim();
+    if crew != mandate.crew {
+        return Err(CONTINUITY_REASON_CREW_CHANGED.into());
+    }
+    if !crew_can_resume {
+        return Err(CONTINUITY_REASON_PROVIDER_CANNOT_RESUME.into());
+    }
+    Ok(reference.to_string())
+}
+
+/// The mandate's checkpoints with their comment timestamps, oldest first.
+pub(crate) fn checkpoints_with_times(
+    task_id: &str,
+    comments: &[TaskComment],
+) -> Vec<(DateTime<Utc>, ResidentCheckpoint)> {
+    comments
+        .iter()
+        .filter_map(|comment| checkpoint_with_time(task_id, comment))
+        .collect()
+}
+
+/// The last matching checkpoint in comment order, scanning from the end.
+pub(crate) fn latest_checkpoint_with_time(
+    task_id: &str,
+    comments: &[TaskComment],
+) -> Option<(DateTime<Utc>, ResidentCheckpoint)> {
+    comments
+        .iter()
+        .rev()
+        .find_map(|comment| checkpoint_with_time(task_id, comment))
+}
+
+pub(in crate::app::resident) fn checkpoint_with_time(
+    task_id: &str,
+    comment: &TaskComment,
+) -> Option<(DateTime<Utc>, ResidentCheckpoint)> {
+    match ResidentComment::parse(&comment.message).ok()? {
+        ResidentComment::Checkpoint(record) if record.mandate == task_id => {
+            Some((comment.at, *record))
+        }
+        _ => None,
+    }
 }
 
 /// The mandate's checkpoints, oldest first.
 pub(crate) fn checkpoints(task_id: &str, comments: &[TaskComment]) -> Vec<ResidentCheckpoint> {
-    comments
-        .iter()
-        .filter_map(
-            |comment| match ResidentComment::parse(&comment.message).ok()? {
-                ResidentComment::Checkpoint(record) if record.mandate == task_id => Some(*record),
-                _ => None,
-            },
-        )
+    checkpoints_with_times(task_id, comments)
+        .into_iter()
+        .map(|(_, checkpoint)| checkpoint)
         .collect()
 }
 
@@ -666,16 +844,9 @@ pub(crate) fn resident_stall(
     comments: &[TaskComment],
     now: DateTime<Utc>,
 ) -> Option<ResidentStall> {
-    let written: Vec<(DateTime<Utc>, String)> = comments
-        .iter()
-        .filter_map(
-            |comment| match ResidentComment::parse(&comment.message).ok()? {
-                ResidentComment::Checkpoint(record) if record.mandate == task.id.as_str() => {
-                    Some((comment.at, record.outcome))
-                }
-                _ => None,
-            },
-        )
+    let written: Vec<(DateTime<Utc>, String)> = checkpoints_with_times(task.id.as_str(), comments)
+        .into_iter()
+        .map(|(at, record)| (at, record.outcome))
         .collect();
     let last_checkpoint_at = written.last().map(|(at, _)| *at);
     let tail: Vec<&(DateTime<Utc>, String)> =
@@ -709,10 +880,7 @@ pub(crate) fn resident_stall(
 
 fn digest_of(value: &serde_json::Value) -> String {
     let bytes = serde_json::to_vec(value).unwrap_or_default();
-    format!(
-        "sha256:{}",
-        orbit_types::identity::lower_hex(Sha256::digest(bytes))
-    )
+    format!("sha256:{}", orbit_types::identity::sha256_hex(bytes))
 }
 
 /// Comments a cycle reacts to: everything but the resident's own
@@ -736,7 +904,7 @@ fn wake_comments(comments: &[TaskComment], cycles: &[StartedCycle]) -> Vec<serde
             json!([
                 comment.at,
                 comment.by,
-                orbit_types::identity::lower_hex(Sha256::digest(comment.message.as_bytes()))
+                orbit_types::identity::sha256_hex(comment.message.as_bytes())
             ])
         })
         .collect()

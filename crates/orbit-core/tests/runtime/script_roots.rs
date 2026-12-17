@@ -4,7 +4,7 @@
 //! created or spawned with `script_root_unavailable`, naming the path. On
 //! macOS, `strict` worker containment refuses every script step.
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::scripts::{ScriptGrantOptions, ScriptGrantState};
 use orbit_engine::Dispatch;
 use orbit_engine::{ScriptStepRequest, ScriptStepRun};
@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 struct Fixture {
     _root: tempfile::TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     outbox: PathBuf,
     /// A granted root separate from the outbox, so it survives the outbox's
     /// removal and a spawned entry can still create the marker in it.
@@ -60,7 +60,7 @@ fn fixture(global_config: &str) -> Fixture {
          entry: export.sh\n  interpreter: [sh]\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     Fixture {
         _root: root,
         runtime,
@@ -73,6 +73,7 @@ fn fixture(global_config: &str) -> Fixture {
 fn grant_outbox(fixture: &Fixture, outbox: PathBuf) -> Result<(), orbit_common::OrbitError> {
     fixture
         .runtime
+        .stored()
         .grant_script(
             "export",
             &ScriptGrantOptions {
@@ -102,6 +103,40 @@ fn a_grant_refuses_a_root_that_fails_its_probe() {
         return;
     }
     let fixture = fixture("");
+    let path = fixture
+        ._root
+        .path()
+        .join("repo/.orbit/resources/scripts/export.yaml");
+    let original = std::fs::read_to_string(&path).expect("manifest");
+    let program = fixture._root.path().join("private-interpreter");
+    std::fs::copy("/bin/sh", &program).expect("fixture interpreter");
+    std::fs::write(
+        &path,
+        original.replace("[sh]", &format!("[{}]", program.display())),
+    )
+    .expect("manifest");
+    let error =
+        grant_outbox(&fixture, fixture.outbox.clone()).expect_err("private interpreter refused");
+    assert!(
+        error.to_string().contains("root-owned interpreter"),
+        "{error}"
+    );
+    for launcher in ["[sh, helper]", "[/usr/bin/env, sh]", "[/usr/bin/env]"] {
+        std::fs::write(&path, original.replace("[sh]", launcher)).unwrap();
+        let error = grant_outbox(&fixture, fixture.outbox.clone())
+            .expect_err("direct interpreter required");
+        let message = error.to_string();
+        // On some Linux distributions env resolves outside the worker's
+        // system binary directories and is refused at the ownership check.
+        assert!(
+            message.contains("direct interpreter")
+                || (cfg!(target_os = "linux")
+                    && launcher.starts_with("[/usr/bin/env")
+                    && message.contains("root-owned interpreter")),
+            "{launcher}: {message}"
+        );
+    }
+    std::fs::write(&path, original).expect("restore manifest");
     let missing = fixture.outbox.join("not-yet");
 
     let error = grant_outbox(&fixture, missing.clone())
@@ -114,6 +149,7 @@ fn a_grant_refuses_a_root_that_fails_its_probe() {
     );
     let status = fixture
         .runtime
+        .stored()
         .script_status("export")
         .unwrap()
         .expect("the script is listed");
@@ -133,6 +169,48 @@ fn a_granted_root_missing_at_run_time_refuses_before_spawn() {
     }
     let fixture = fixture("");
     grant_outbox(&fixture, fixture.outbox.clone()).expect("an existing write root is granted");
+    let stored = fixture.runtime.stored();
+    let grant = stored.verified_script_grant("export").unwrap().unwrap();
+    let bytes = stored.granted_script_bytes("export").unwrap().unwrap();
+    let persist = |row: &orbit_types::workflow::activity_job::ScriptGrant| {
+        stored
+            .sqlite_store()
+            .unwrap()
+            .write(|tx| tx.script_grant().put(row))
+            .unwrap();
+        orbit_core::runtime::scripts::record_script_grant_witness(
+            &fixture._root.path().join("home/.orbit"),
+            row,
+            &bytes.manifest,
+            &bytes.entry,
+        )
+        .unwrap();
+    };
+    let mut legacy = grant.clone();
+    let private = fixture._root.path().join("sh");
+    std::fs::write(&private, b"fixture").unwrap();
+    legacy.interpreter_paths = vec![private.canonicalize().unwrap()];
+    persist(&legacy);
+    let ScriptStepRun::Refused {
+        code,
+        message,
+        record,
+    } = Dispatch::run_script_step(
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &request(),
+    )
+    else {
+        panic!("an untrusted interpreter must refuse")
+    };
+    assert_eq!(code, script_refusal::INTERPRETER_CHANGED, "{message}");
+    assert!(
+        message.contains("export")
+            && message.contains(&legacy.interpreter_paths[0].display().to_string()),
+        "{message}"
+    );
+    assert!(record.argv.is_empty() && record.profile.is_none());
+    assert!(!fixture.ran_marker.exists());
+    persist(&grant);
     std::fs::remove_dir(&fixture.outbox).unwrap();
     assert!(
         fixture.marker_root.is_dir() && fixture.ran_marker.starts_with(&fixture.marker_root),
@@ -199,6 +277,7 @@ fn a_grant_refuses_a_fifo_read_root_and_grants_nothing() {
 
     let error = fixture
         .runtime
+        .stored()
         .grant_script(
             "export",
             &ScriptGrantOptions {
@@ -216,6 +295,7 @@ fn a_grant_refuses_a_fifo_read_root_and_grants_nothing() {
     );
     let status = fixture
         .runtime
+        .stored()
         .script_status("export")
         .unwrap()
         .expect("the script is listed");
@@ -239,6 +319,7 @@ fn a_granted_read_root_replaced_with_a_fifo_refuses_before_spawn() {
     std::fs::write(&data, "data").unwrap();
     fixture
         .runtime
+        .stored()
         .grant_script(
             "export",
             &ScriptGrantOptions {

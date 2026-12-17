@@ -11,7 +11,9 @@
 //! panic. [`is_broken_pipe`] covers the handful of call sites that hold a
 //! locked writer and get an `io::Error` back instead.
 
-use std::{any::Any, cell::Cell, io};
+use std::any::Any;
+use std::cell::Cell;
+use std::io;
 
 thread_local! {
     static CATCH_CLOSED_STDOUT: Cell<bool> = const { Cell::new(false) };

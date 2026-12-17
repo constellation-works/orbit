@@ -35,6 +35,16 @@ pub enum PublicationProofValue {
     Container(PublicationProofContainer),
 }
 
+impl PublicationProofValue {
+    /// Only an ordinary projected string can establish an exact identity.
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+}
+
 /// Fixed-depth markers used by the diagnostic projection of hostile values.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -44,16 +54,6 @@ pub enum PublicationProofContainer {
     },
     Array,
     Invalid,
-}
-
-impl PublicationProofValue {
-    /// Only an ordinary projected string can establish an exact identity.
-    pub fn as_text(&self) -> Option<&str> {
-        match self {
-            Self::Text(text) => Some(text),
-            _ => None,
-        }
-    }
 }
 
 /// Successful replacement outcomes accepted by the publication predicate.
@@ -102,17 +102,6 @@ pub struct PublicationSettlingObservation {
     pub successful_push: Option<PublicationPushProof>,
     pub reserved_delay_seconds: u64,
     pub decision: PublicationSettlingDecision,
-}
-
-/// A publication history record cannot safely restore a reservation.
-#[derive(Debug, thiserror::Error)]
-pub enum PublicationHistoryError {
-    #[error("publication settling history unreadable")]
-    History,
-    #[error("publication settling reservation unreadable")]
-    Reservation,
-    #[error("publication settling head unreadable")]
-    Head,
 }
 
 impl PublicationSettlingObservation {
@@ -176,4 +165,15 @@ impl PublicationSettlingObservation {
         observation.validate()?;
         Ok(Some(observation))
     }
+}
+
+/// A publication history record cannot safely restore a reservation.
+#[derive(Debug, thiserror::Error)]
+pub enum PublicationHistoryError {
+    #[error("publication settling history unreadable")]
+    History,
+    #[error("publication settling reservation unreadable")]
+    Reservation,
+    #[error("publication settling head unreadable")]
+    Head,
 }

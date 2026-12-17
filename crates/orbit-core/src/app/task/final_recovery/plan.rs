@@ -5,10 +5,11 @@
 use orbit_types::task::{
     DecisionAction, DecisionAnswer, DecisionOption, Task, TaskHistoryEntry, TaskStatus,
 };
-use orbit_types::workflow::{FinalRecoveryDecision, TransientInfraBlock};
+use orbit_types::workflow::{FinalRecoveryAct, FinalRecoveryDecision, TransientInfraBlock};
 
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
 use crate::app::task::decision::option_returns_blocked_task_to_backlog;
+use crate::app::task::{OwnerSourceIdentityRefusal, PipelineWaitPublication};
 
 pub(crate) const FINAL_RECOVERY_COMPLETED_EVENT: &str = "final_recovery_completed";
 
@@ -93,7 +94,7 @@ impl Plan {
         }
     }
 
-    /// An escalation that asks only for an action outside Orbit: a request
+    /// An escalation that asks for a specific act: a request
     /// of `summary`, the exact `human_action` and one "Done — requeue"
     /// answer.
     pub(super) fn escalated_asking_action(
@@ -103,7 +104,7 @@ impl Plan {
         facts: &str,
         override_reason: Option<String>,
         summary: &str,
-        human_action: &str,
+        (act, human_action): (Option<FinalRecoveryAct>, &str),
     ) -> Self {
         Self::escalated_with_decision(
             request,
@@ -111,23 +112,7 @@ impl Plan {
             diagnosis,
             facts,
             override_reason,
-            RaisedDecision {
-                summary: summary.trim().to_string(),
-                answers: vec![DecisionAnswer {
-                    risk_tier: Default::default(),
-                    id: "done".to_string(),
-                    label: "Done — requeue".to_string(),
-                    consequence: "Confirms the action was taken; the task returns to backlog."
-                        .to_string(),
-                    option: Some(DecisionOption {
-                        summary: "Done — requeue".to_string(),
-                        rewrite: None,
-                        action: Some(DecisionAction::Requeue),
-                    }),
-                }],
-                recommended: Some("done".to_string()),
-                human_action: Some(human_action.trim().to_string()),
-            },
+            RaisedDecision::asking_action(summary, act, human_action),
         )
     }
 
@@ -189,6 +174,7 @@ impl Plan {
                  Resume run {run_id} with `orbit job resume {run_id}` once the forge answers."
             ),
             option: None,
+            acts: Vec::new(),
         }];
         raise.recommended = Some(HELD_OBSERVATION_ANSWER_ID.to_string());
         let earlier = raise
@@ -214,6 +200,25 @@ impl Plan {
     /// `dismiss` when none remain, and direct the operator to the checkpoint
     /// resume after the worker stops.
     pub(super) fn interrupted_run(&mut self, request: &FinalRecoveryRequest, task: &Task) {
+        let run_id = &request.run_id;
+        let action = format!(
+            "Run {run_id} is interrupted and its original worker may still be running. \
+             Wait for that worker to stop, then run `orbit job resume {run_id}` to resume \
+             its checkpoints. A requeue cannot repair an interrupted published source."
+        );
+        self.strip_unrequeueable_backlog_options(task, action);
+    }
+
+    /// A published run whose non-rewrite backlog return is locally refused
+    /// (such as a terminal non-review hold or a run outside the bound
+    /// publication lineage) must not raise options that would be refused on
+    /// apply. Strip those options, keep `dismiss` when none remain, and record
+    /// `action` naming the run and operator command.
+    pub(super) fn unrequeueable_publication(&mut self, task: &Task, action: String) {
+        self.strip_unrequeueable_backlog_options(task, action);
+    }
+
+    fn strip_unrequeueable_backlog_options(&mut self, task: &Task, mut action: String) {
         let Some(raise) = self.raise.as_mut() else {
             return;
         };
@@ -238,6 +243,7 @@ impl Plan {
                 label: "Keep blocked".to_string(),
                 consequence: "The task stays blocked and nothing is requeued.".to_string(),
                 option: None,
+                acts: Vec::new(),
             }];
             raise.recommended = Some("dismiss".to_string());
         } else if raise
@@ -247,13 +253,7 @@ impl Plan {
         {
             raise.recommended = None;
         }
-        let run_id = &request.run_id;
         let earlier = raise.human_action.take().filter(|s| !s.trim().is_empty());
-        let mut action = format!(
-            "Run {run_id} is interrupted and its original worker may still be running. \
-             Wait for that worker to stop, then run `orbit job resume {run_id}` to resume \
-             its checkpoints. A requeue cannot repair an interrupted published source."
-        );
         if let Some(earlier) = earlier {
             action.push(' ');
             action.push_str(&earlier);
@@ -268,6 +268,202 @@ pub(super) struct RaisedDecision {
     pub(super) answers: Vec<DecisionAnswer>,
     pub(super) recommended: Option<String>,
     pub(super) human_action: Option<String>,
+    pub(super) act: Option<FinalRecoveryAct>,
+    pub(super) wait_history: Vec<String>,
+}
+
+impl RaisedDecision {
+    pub(super) fn asking_action(
+        summary: &str,
+        act: Option<FinalRecoveryAct>,
+        human_action: &str,
+    ) -> Self {
+        Self {
+            summary: summary.trim().to_string(),
+            answers: vec![DecisionAnswer {
+                risk_tier: Default::default(),
+                id: "done".to_string(),
+                label: "Done — requeue".to_string(),
+                consequence: "Confirms the action was taken; the task returns to backlog."
+                    .to_string(),
+                option: Some(DecisionOption {
+                    summary: "Done — requeue".to_string(),
+                    rewrite: None,
+                    action: Some(DecisionAction::Requeue),
+                }),
+                acts: Vec::new(),
+            }],
+            recommended: Some("done".to_string()),
+            human_action: Some(human_action.trim().to_string()),
+            act,
+            wait_history: Vec::new(),
+        }
+    }
+
+    pub(super) fn review_wait(summary: &str, wait_history: Vec<String>) -> Self {
+        Self {
+            summary: summary.to_string(),
+            answers: vec![DecisionAnswer {
+                risk_tier: Default::default(),
+                id: "done".to_string(),
+                label: "Requeue the task".to_string(),
+                consequence: "The task returns to backlog for another attempt.".to_string(),
+                option: Some(DecisionOption {
+                    summary: "Requeue the task".to_string(),
+                    rewrite: None,
+                    action: Some(DecisionAction::Requeue),
+                }),
+                acts: Vec::new(),
+            }],
+            recommended: Some("done".to_string()),
+            human_action: None,
+            act: Some(FinalRecoveryAct::Reversible),
+            wait_history,
+        }
+    }
+
+    /// Choose the wait-review decision request for `task` based on whether its
+    /// bound run has an authenticated pipeline pull request, recorded pipeline
+    /// output that a requeue cannot resume as a pipeline PR, or neither.
+    pub(super) fn review_wait_decision(
+        publication: Option<PipelineWaitPublication>,
+        summary: &str,
+        wait_history: Vec<String>,
+        task: &Task,
+    ) -> Self {
+        match publication {
+            Some(PipelineWaitPublication::AuthenticatedPr) => {
+                Self::review_published_wait(summary, wait_history, task)
+            }
+            Some(PipelineWaitPublication::Unresumable(refusal)) => {
+                Self::review_unresumable_pipeline_wait(summary, wait_history, task, refusal)
+            }
+            None => Self::review_wait(summary, wait_history),
+        }
+    }
+
+    /// The wait review for `task` when its bound run pushed or recorded a
+    /// pipeline publication that a requeue cannot resume as a pipeline pull
+    /// request (for example, `push` succeeded without an authenticated `pr_open`
+    /// checkpoint). Offers keeping the task blocked as a settleable option
+    /// and gives actionable guidance for that recorded state.
+    pub(super) fn review_unresumable_pipeline_wait(
+        summary: &str,
+        wait_history: Vec<String>,
+        task: &Task,
+        refusal: Option<OwnerSourceIdentityRefusal>,
+    ) -> Self {
+        let run = task
+            .job_run_id
+            .as_deref()
+            .map_or_else(|| "The task's run".to_string(), |id| format!("Run {id}"));
+        let human_action = match refusal {
+            Some(OwnerSourceIdentityRefusal::PrCheckpointMissing) => format!(
+                "{run} pushed a branch, but recorded no authenticated pull request \
+                 (`pr_open` did not succeed), so there is no pipeline pull request to \
+                 resume or wait on checks for. Answer `dismiss` to keep the task blocked; \
+                 once the run stops, discard the candidate with `orbit task requeue {id} \
+                 --discard-candidate --reason '<why the candidate should be discarded>'` \
+                 so the next run implements fresh (or run `orbit task requeue {id} \
+                 --reason '<why the candidate can continue>'` only if its failure handoff \
+                 separately published a `[BLOCKED]` pull request). Without inherited \
+                 source-repair input and an authenticated failed `pr_open` attempt, \
+                 explicit source repair cannot adopt this push.",
+                id = task.id
+            ),
+            Some(reason) => format!(
+                "{run} published a candidate that a pipeline requeue cannot resume \
+                 ({reason}). Answer `dismiss` to keep the task blocked; once the run \
+                 stops, discard the candidate with `orbit task requeue {id} \
+                 --discard-candidate --reason '<why the candidate should be discarded>'` \
+                 so the next run implements fresh, or repair it through explicit source \
+                 repair.",
+                id = task.id
+            ),
+            None => format!(
+                "{run} pushed or recorded pipeline output outside an owner pull-request \
+                 publication, so a pipeline requeue cannot resume a pull request. Answer \
+                 `dismiss` to keep the task blocked; once the run stops, discard the \
+                 candidate with `orbit task requeue {id} --discard-candidate --reason \
+                 '<why the candidate should be discarded>'` so the next run implements \
+                 fresh.",
+                id = task.id
+            ),
+        };
+        Self::keep_blocked(summary, human_action, wait_history)
+    }
+
+    pub(super) fn keep_blocked(
+        summary: &str,
+        human_action: String,
+        wait_history: Vec<String>,
+    ) -> Self {
+        Self {
+            summary: summary.to_string(),
+            answers: vec![DecisionAnswer {
+                risk_tier: Default::default(),
+                id: "dismiss".to_string(),
+                label: "Keep blocked".to_string(),
+                consequence: "The task stays blocked and nothing is requeued.".to_string(),
+                option: None,
+                acts: Vec::new(),
+            }],
+            recommended: Some("dismiss".to_string()),
+            human_action: Some(human_action),
+            act: Some(FinalRecoveryAct::Reversible),
+            wait_history,
+        }
+    }
+
+    /// The wait review for `task` when its bound run published its pull
+    /// request through its own pipeline. Its requeue resumes that pull
+    /// request, which is admitted only once every required check on the
+    /// recorded head has passed, and an expired wait or a spent requeue
+    /// bound means that has not happened. The request also offers keeping
+    /// the task blocked, which always applies, recommends it, and names the
+    /// routes that move the task on.
+    pub(super) fn review_published_wait(
+        summary: &str,
+        wait_history: Vec<String>,
+        task: &Task,
+    ) -> Self {
+        let mut raise = Self::review_wait(summary, wait_history);
+        if let Some(done) = raise.answers.first_mut() {
+            done.label = "Requeue — resume the pull request".to_string();
+            done.consequence = "The task returns to backlog and its next run resumes the \
+                                published pull request. Refused until every required check on \
+                                the pull request's recorded head has passed."
+                .to_string();
+            if let Some(option) = done.option.as_mut() {
+                option.summary.clone_from(&done.label);
+            }
+        }
+        raise.answers.push(DecisionAnswer {
+            risk_tier: Default::default(),
+            id: "dismiss".to_string(),
+            label: "Keep blocked".to_string(),
+            consequence: "The task stays blocked and its pull request is kept; nothing is \
+                          requeued."
+                .to_string(),
+            option: None,
+            acts: Vec::new(),
+        });
+        raise.recommended = Some("dismiss".to_string());
+        let run = task
+            .job_run_id
+            .as_deref()
+            .map_or_else(|| "The task's run".to_string(), |id| format!("Run {id}"));
+        raise.human_action = Some(format!(
+            "{run} published this task's pull request, and a requeue resumes it only \
+             once every required check on its recorded head has passed. Once the base branch \
+             is green, rerun the pull request's failed required checks, then answer `done` \
+             (or run `orbit task requeue {id} --reason '<why the candidate can continue>'`). \
+             To start over instead, discard the candidate with `orbit task requeue {id} \
+             --discard-candidate --reason '<why the candidate should be discarded>'`.",
+            id = task.id
+        ));
+        raise
+    }
 }
 
 pub(super) fn comment_header(

@@ -60,6 +60,7 @@ pub(crate) use orbit_common::env_vars::ORBIT_WORKER_CONTAINMENT_STRICT as STRICT
 /// Error code on the diagnostic step of a run that failed after its worker
 /// scope hit a memory or task limit.
 pub(crate) const WORKER_RESOURCE_LIMIT_ERROR_CODE: &str = "worker_resource_limit";
+
 /// Diagnostic code for a strict launch refused before any worker process ran.
 pub(crate) const WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE: &str = "worker_containment_unavailable";
 
@@ -67,7 +68,9 @@ pub(crate) const WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE: &str = "worker_conta
 /// counters from a cgroup carrying it, so a worker that fell back to its
 /// parent's service cgroup never blames sibling work on its own run.
 const SCRIPT_SCOPE_UNIT_PREFIX: &str = "orbit-script-";
+
 const SYSTEMD_RUN: &str = "systemd-run";
+
 /// The kernel OOM preference every worker launches with, well above the
 /// user manager's 100 and the default 0 of the drain or service that launched
 /// it, so a worker process is always killed before them.
@@ -189,6 +192,33 @@ pub(crate) struct ScopeLimitBreach {
     tasks_max: Option<String>,
 }
 
+impl ScopeLimitBreach {
+    /// The operator-facing cause, naming the limit and how often it was hit.
+    pub(crate) fn describe(&self) -> String {
+        let mut hits = Vec::new();
+        if self.oom_kills > 0 {
+            hits.push(format!(
+                "the kernel OOM-killed {} process(es) at its memory limit (memory.max={})",
+                self.oom_kills,
+                self.memory_max.as_deref().unwrap_or("unknown"),
+            ));
+        }
+        if self.tasks_refused > 0 {
+            hits.push(format!(
+                "{} fork/clone attempt(s) were refused at its task limit (pids.max={})",
+                self.tasks_refused,
+                self.tasks_max.as_deref().unwrap_or("unknown"),
+            ));
+        }
+        format!(
+            "worker scope '{}' hit its resource limits: {}; raise machine.worker_memory_max / \
+             machine.worker_tasks_max only if the run's workload legitimately needs more",
+            self.unit,
+            hits.join("; "),
+        )
+    }
+}
+
 impl WorkerScopeCgroup {
     /// The worker scope `pid` runs in, if it runs in one.
     pub(crate) fn of_process(pid: u32) -> Option<Self> {
@@ -276,33 +306,6 @@ pub(crate) struct ScopeUsage {
     pub(crate) memory_bytes: u64,
 }
 
-impl ScopeLimitBreach {
-    /// The operator-facing cause, naming the limit and how often it was hit.
-    pub(crate) fn describe(&self) -> String {
-        let mut hits = Vec::new();
-        if self.oom_kills > 0 {
-            hits.push(format!(
-                "the kernel OOM-killed {} process(es) at its memory limit (memory.max={})",
-                self.oom_kills,
-                self.memory_max.as_deref().unwrap_or("unknown"),
-            ));
-        }
-        if self.tasks_refused > 0 {
-            hits.push(format!(
-                "{} fork/clone attempt(s) were refused at its task limit (pids.max={})",
-                self.tasks_refused,
-                self.tasks_max.as_deref().unwrap_or("unknown"),
-            ));
-        }
-        format!(
-            "worker scope '{}' hit its resource limits: {}; raise machine.worker_memory_max / \
-             machine.worker_tasks_max only if the run's workload legitimately needs more",
-            self.unit,
-            hits.join("; "),
-        )
-    }
-}
-
 /// Launch `base` inside a fresh worker scope when available. In strict mode,
 /// refuse an unavailable scope before the worker is spawned.
 pub(crate) fn contain_worker_command(
@@ -310,11 +313,11 @@ pub(crate) fn contain_worker_command(
     run_id: &str,
     limits: Option<&WorkerLimits>,
     strict: bool,
-    env: &orbit_common::Env,
+    scope_environment: &[(OsString, OsString)],
 ) -> Result<Command, orbit_common::OrbitError> {
     static WARNED: Once = Once::new();
     let availability = limits
-        .map(|_| user_scope_availability(env))
+        .map(|_| user_scope_availability_in_os_env(scope_environment))
         .unwrap_or(Ok(()));
     contain_worker_command_with_availability(
         base,
@@ -415,17 +418,7 @@ fn warn_uncontained(reason: &str, warned: &Once) {
 /// A unit name unique to this launch. The nonce keeps a duplicate delivery of
 /// the same run from colliding with the incumbent's scope.
 pub(crate) fn scope_unit_name(run_id: &str) -> String {
-    let run = run_id
-        .chars()
-        .take(128)
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect::<String>();
+    let run = crate::app::run::record::worker_scope::scope_run_component(run_id);
     let nonce = getrandom::u32().unwrap_or_else(|_| std::process::id());
     format!("{SCOPE_UNIT_PREFIX}{run}-{nonce:08x}{SCOPE_UNIT_SUFFIX}")
 }
@@ -620,22 +613,6 @@ pub(crate) fn script_containment_is_strict(
 ) -> bool {
     let inherited = env.orbit_worker_containment_strict();
     super::start::effective_strict_containment(settings.is_strict(), false, inherited)
-}
-
-/// Whether this process can create transient scopes in a user manager, probed
-/// with the same properties a worker scope uses.
-#[cfg(target_os = "linux")]
-fn user_scope_availability(env: &orbit_common::Env) -> Result<(), String> {
-    let parent: Vec<(OsString, OsString)> = env
-        .vars()
-        .map(|(name, value)| (name.to_os_string(), value.to_os_string()))
-        .collect();
-    user_scope_availability_in_os_env(&parent)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn user_scope_availability(_env: &orbit_common::Env) -> Result<(), String> {
-    Err("worker scopes need Linux with a systemd user manager".to_string())
 }
 
 /// Whether transient user scopes are reachable from `env` — the environment

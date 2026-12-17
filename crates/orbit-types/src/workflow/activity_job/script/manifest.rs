@@ -43,12 +43,12 @@ pub struct ScriptSpec {
     /// Workspace-relative path of the program file. Resolved physically at
     /// load; it must stay beneath the workspace root.
     pub entry: String,
-    /// Optional launcher argv (`[bash]`, `[uv, run, --offline, --script]`).
+    /// Optional single direct interpreter (`[bash]` or `[python3]`).
     /// Empty means the entry's `#!` line decides, or the entry is a native
-    /// executable. Elements are literal: no templates.
+    /// executable. Grants refuse launcher arguments and templates.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interpreter: Vec<String>,
-    /// Arguments handed to the entry after the launcher. Each element is
+    /// Arguments handed to the entry. Each element is
     /// exactly one argv element; `{{ … }}` templates render against the
     /// step input at run time and are never split or globbed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -134,20 +134,20 @@ pub enum ScriptNetwork {
 }
 
 impl ScriptNetwork {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ScriptNetwork::None => "none",
-            ScriptNetwork::Https => "https",
-            ScriptNetwork::Any => "any",
-        }
-    }
-
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "none" => Some(ScriptNetwork::None),
             "https" => Some(ScriptNetwork::Https),
             "any" => Some(ScriptNetwork::Any),
             _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ScriptNetwork::None => "none",
+            ScriptNetwork::Https => "https",
+            ScriptNetwork::Any => "any",
         }
     }
 }
@@ -168,18 +168,18 @@ pub enum ScriptHostRole {
 }
 
 impl ScriptHostRole {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ScriptHostRole::Owner => "owner",
-            ScriptHostRole::Follower => "follower",
-        }
-    }
-
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "owner" => Some(ScriptHostRole::Owner),
             "follower" => Some(ScriptHostRole::Follower),
             _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ScriptHostRole::Owner => "owner",
+            ScriptHostRole::Follower => "follower",
         }
     }
 }

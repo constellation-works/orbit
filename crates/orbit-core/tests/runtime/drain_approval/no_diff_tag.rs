@@ -11,11 +11,11 @@ use super::*;
 const NO_DIFF_EVIDENCE: &str = "The deliverable is a filed task list and a report artifact.";
 
 fn tags_of(ws: &Workspace, task: &Task) -> Vec<String> {
-    task::get_task(&ws.runtime, &task.id).unwrap().tags
+    task::get_task(ws.runtime.stored(), &task.id).unwrap().tags
 }
 
 fn blocking_gaps(ws: &Workspace, task: &Task) -> Vec<String> {
-    let task = task::get_task(&ws.runtime, &task.id).unwrap();
+    let task = task::get_task(ws.runtime.stored(), &task.id).unwrap();
     readiness_gaps(
         ReadinessStage::Proposed,
         &task.tags,
@@ -36,12 +36,12 @@ fn audit_task(ws: &Workspace, title: &str, tags: &[&str]) -> Task {
 fn a_no_diff_verdict_tags_the_task_and_clears_the_context_files_gap() {
     let ws = Workspace::new();
     let task = audit_task(&ws, "audit", &["auto-task:pilot-block-patterns"]);
-    let before = task::get_task(&ws.runtime, &task.id).unwrap();
+    let before = task::get_task(ws.runtime.stored(), &task.id).unwrap();
     assert!(!before.tags.iter().any(|tag| tag == NO_DIFF_EXPECTED_TAG));
 
     apply_verified_outside(&ws, vec![verified_no_diff(&task, NO_DIFF_EVIDENCE)]);
 
-    let after = task::get_task(&ws.runtime, &task.id).unwrap();
+    let after = task::get_task(ws.runtime.stored(), &task.id).unwrap();
     assert_eq!(after.status, TaskStatus::Proposed, "no authority promotes");
     assert!(after.context_files.is_empty(), "{after:?}");
     assert_eq!(
@@ -140,7 +140,7 @@ fn a_task_with_selectors_or_the_tag_is_left_as_it_was() {
             verified_no_diff(&tagged, NO_DIFF_EVIDENCE),
         ],
     );
-    let scoped_after = task::get_task(&ws.runtime, &scoped.id).unwrap();
+    let scoped_after = task::get_task(ws.runtime.stored(), &scoped.id).unwrap();
     assert_eq!(scoped_after.context_files, vec!["file:README.md"]);
     assert!(
         !scoped_after

@@ -20,9 +20,11 @@ pub(super) const ORBIT_TOOLS_GLOBAL_WRITE_DIRS: &[&str] = &["state/logs", "state
 ///
 /// Each is granted only when it already exists as a regular file. A Landlock
 /// rule binds an inode, so a name that is not there yet cannot be granted —
-/// and materialising one here would be a write no grant made. The host
-/// process that spawns the backend has already opened the store and pinned
-/// its own generation, so the file set is present for the call.
+/// and materialising one here would be a write no grant made. Before a
+/// confined spawn, the host pins `orbit.db` (and `semantic.db` when that file
+/// is named) so a missing WAL sidecar is created outside the sandbox and is
+/// not unlinked for the child's life. Generation locks are already pinned by
+/// the spawning process.
 pub(super) const ORBIT_TOOLS_GLOBAL_WRITE_FILES: &[&str] = &[
     "orbit.db",
     "orbit.db-wal",
@@ -77,6 +79,8 @@ pub const ORBIT_PRODUCT_MARKER: &str = ".orbit-product";
 /// read holds the whole global root, so the cache is denied whole here as
 /// well, with nothing granted back [ORB-25955].
 pub(super) const PLUGIN_GLOBAL_READ_DENY_DIRS: &[&str] = &[
+    // Only the owner resolves roles. Backends receive the selected bytes in context.
+    "protected",
     "state/plugin-callbacks",
     "plugins/.grants",
     "state/plugins",
@@ -141,15 +145,6 @@ pub(super) const ORBIT_TOOLS_WORKSPACE_WRITE_FILES: &[&str] = &[
 #[derive(Clone, PartialEq)]
 pub struct PluginConfigSection(Value);
 
-impl Default for PluginConfigSection {
-    /// A plugin that declares no keys and is configured with none still has a
-    /// section: an empty object, so a backend reads `context.config` the same
-    /// way whether or not the operator wrote a `[plugins.<ns>]` table.
-    fn default() -> Self {
-        Self(Value::Object(serde_json::Map::new()))
-    }
-}
-
 impl PluginConfigSection {
     /// Wrap an already-resolved section. The host resolves it once, so both
     /// dispatch surfaces read the same object.
@@ -189,6 +184,15 @@ impl PluginConfigSection {
                     .collect()
             })
             .unwrap_or_default()
+    }
+}
+
+impl Default for PluginConfigSection {
+    /// A plugin that declares no keys and is configured with none still has a
+    /// section: an empty object, so a backend reads `context.config` the same
+    /// way whether or not the operator wrote a `[plugins.<ns>]` table.
+    fn default() -> Self {
+        Self(Value::Object(serde_json::Map::new()))
     }
 }
 

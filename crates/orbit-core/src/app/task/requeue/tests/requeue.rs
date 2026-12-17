@@ -9,12 +9,12 @@ use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{CANDIDATE_HELD_EVENT, HeldCandidate, JobRunState};
 
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::TaskAddParams;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
 use crate::app::task::requeue::operator::{OperatorRequeueDisposition, requeue_task_as_operator};
 use crate::app::task::tests::task::{enter_isolated_child, test_runtime};
-use crate::application::contracts::EngineHostPort;
 
 #[test]
 fn requeue_reports_the_candidate_its_stopped_run_held() {
@@ -36,6 +36,7 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
     )
     .expect("add task");
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
@@ -69,11 +70,12 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
         failed_step_id: "validate".into(),
         durable_ref: Some(format!("refs/orbit/candidates/{}/{}", task.id, run.run_id)),
         carry_failure: None,
-        task_spec_digest: task::get_task(&runtime, &task.id)
+        task_spec_digest: task::get_task(runtime.stored(), &task.id)
             .expect("task")
             .spec_digest(),
     };
     runtime
+        .stored()
         .stores()
         .task_records()
         .update(
@@ -81,6 +83,7 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
             TaskRecordUpdateParams {
                 actor: "system".into(),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: CANDIDATE_HELD_EVENT.into(),
@@ -119,7 +122,9 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
         "{requeued:#}"
     );
     assert_eq!(
-        task::get_task(&runtime, &task.id).expect("task").status,
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
         TaskStatus::Backlog
     );
 }

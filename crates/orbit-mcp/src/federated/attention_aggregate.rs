@@ -5,55 +5,46 @@
 //! local one plus each host in the operator's host file, narrowed by
 //! `host`). A session binding is the default only when the call names none
 //! of those; it must not turn an explicit host or workspace into a
-//! local-only read. The hop carries `all: true` or the workspaces that
-//! destination itself lists, the item filters and `candidate_read: true`,
-//! never `since` or `limit`. Each destination reports only what it is
-//! authoritative for. Active offline marks skip the destination before any
-//! hop and produce acknowledgements. Other unread destinations and owners
-//! of in-scope workspaces produce `degraded` entries. Ordering, the cursor
-//! and the public limit then run once, here. Nothing is written and nothing
-//! is cached between calls.
+//! local-only read. Each destination gets one candidate read per batch of
+//! the in-scope workspaces it lists ([`super::attention_hop`]), each carrying
+//! that batch, the item filters and `candidate_read: true`, never `since` or
+//! `limit`; a destination still reading at the deadline keeps the reads it
+//! delivered. Each destination reports only what it is authoritative for.
+//! Active offline marks skip the destination before any hop and produce
+//! acknowledgements. Other unread destinations and owners of in-scope
+//! workspaces produce `degraded` entries. Ordering, the cursor and the public
+//! limit then run once, here. Nothing is written and nothing is cached between
+//! calls.
 
 use chrono::{DateTime, Utc};
+use orbit_common::OrbitError;
+use orbit_common::governance::attention::filter::{AttentionFilter, attention_strings};
+use orbit_common::governance::attention::page::{
+    AttentionPageCursor, AttentionPageInput, attention_public_page,
+};
 use orbit_common::governance::attention::{
     ATTENTION_AGGREGATOR_CLIENT, attention_candidate_read_refusal, attention_wait_grant_refusal,
-    cursor,
-    filter::{AttentionFilter, attention_strings},
-    page::{AttentionPageCursor, AttentionPageInput, attention_public_page},
 };
-use orbit_common::{OrbitError, RemoteToolCode};
-use orbit_registry::hosts::load_host_registry;
+use orbit_registry::hosts::{HostRegistry, load_host_registry};
 use orbit_types::identity::AcknowledgedHost;
 use orbit_types::tool::{
     AttentionDegraded, AttentionEnvelope, AttentionHost, AttentionHostStatus, AttentionItem,
-    AttentionKind, AttentionNext, AttentionSeverity, AttentionWorkspace, ToolSessionContext,
-    mcp_advertised_tool_name,
+    AttentionKind, ToolSessionContext, mcp_advertised_tool_name,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use super::attention_hop::{HopOutcome, READ_REFUSED, fan_out, format_refused_workspaces};
+use super::attention_host_item::{skew_item, unhealthy_item};
 use super::config::{Destination, MachineQualifiedSelector};
 use super::descriptor::WorkspaceDescriptor;
-use super::host::{
-    FederatedMcpHost, confirm_pinned_identity, tool_on_surface, unsupported_arguments,
-};
-use super::probe::{DestinationProbe, DestinationSnapshot};
+use super::host::FederatedMcpHost;
+use super::probe::DestinationSnapshot;
 
-const ATTENTION_TOOL: &str = "orbit.attention";
-
-/// Routing identity of a destination that did not answer, timed out, or
-/// answered under another `machine_id` than its pin.
-const UNREACHABLE: &str = "unreachable_destination";
-
-/// Routing identity of a reachable destination whose binary lacks the tool.
-const TOOL_MISSING: &str = "tool_not_on_this_host";
-
-/// A destination answered, but refused the read's input (including its scope).
-const READ_REFUSED: &str = "attention_read_refused";
+pub(super) const ATTENTION_TOOL: &str = "orbit.attention";
 
 /// Seconds the cross-host attention fan-out waits for every hop.
 ///
@@ -72,6 +63,72 @@ pub struct AttentionFanout {
     pub host_registry_root: Option<PathBuf>,
 }
 
+impl AttentionFanout {
+    /// Build fan-out settings from an already-loaded host registry at
+    /// `global_root`, retaining `global_root` to reread active offline
+    /// acknowledgements on each attention call.
+    pub fn from_host_registry(global_root: &Path, registry: &HostRegistry) -> Self {
+        let mut host_names: BTreeMap<String, String> = registry
+            .hosts()
+            .entries()
+            .iter()
+            .map(|host| (host.machine_id.clone(), host.name.clone()))
+            .collect();
+        if let Some(local) = registry.local() {
+            host_names.insert(local.id.clone(), local.name.clone());
+        }
+        Self {
+            host_names,
+            host_registry_root: Some(global_root.to_path_buf()),
+            ..Default::default()
+        }
+    }
+
+    /// Build fan-out settings for `global_root`, loading registered host names
+    /// from the host registry when readable and retaining `global_root` to
+    /// reread active offline acknowledgements on each attention call.
+    pub fn from_global_root(global_root: &Path) -> Self {
+        match load_host_registry(global_root) {
+            Ok(registry) => Self::from_host_registry(global_root, &registry),
+            Err(_) => Self {
+                host_registry_root: Some(global_root.to_path_buf()),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn acknowledged_hosts(
+        &self,
+        now: DateTime<Utc>,
+    ) -> Result<BTreeMap<String, AcknowledgedHost>, OrbitError> {
+        let Some(root) = self.host_registry_root.as_ref() else {
+            return Ok(BTreeMap::new());
+        };
+        let registry = load_host_registry(root)?;
+        Ok(registry
+            .hosts()
+            .entries()
+            .iter()
+            .filter_map(|host| host.acknowledged_offline(now))
+            .map(|host| (host.machine_id.clone(), host))
+            .collect())
+    }
+
+    /// The registered name, else the name the destination reported, else
+    /// its configured display identity.
+    fn host_name(
+        &self,
+        destination: &Destination,
+        snapshot: Option<&DestinationSnapshot>,
+    ) -> String {
+        self.host_names
+            .get(&destination.machine_id)
+            .cloned()
+            .or_else(|| snapshot.and_then(|snapshot| snapshot.host.machine_name.clone()))
+            .unwrap_or_else(|| destination.machine_name_display().to_string())
+    }
+}
+
 impl Default for AttentionFanout {
     fn default() -> Self {
         Self {
@@ -80,23 +137,6 @@ impl Default for AttentionFanout {
             host_registry_root: None,
         }
     }
-}
-
-/// One destination's outcome.
-enum HopOutcome {
-    /// The destination answered the read.
-    Answered {
-        snapshot: DestinationSnapshot,
-        body: Value,
-    },
-    /// The destination lists none of the named workspaces.
-    OutOfScope { snapshot: DestinationSnapshot },
-    /// The destination could not be read; `cause` is its routing identity.
-    Failed {
-        cause: &'static str,
-        message: String,
-        snapshot: Option<DestinationSnapshot>,
-    },
 }
 
 impl FederatedMcpHost {
@@ -200,6 +240,27 @@ impl FederatedMcpHost {
         }
         let mut context = session_context.clone();
         context.mcp_client_name = Some(ATTENTION_AGGREGATOR_CLIENT.to_string());
+        #[cfg(feature = "test-support")]
+        let outcomes = match self.attention_clock() {
+            Some(clock) => super::attention_hop::fan_out_with_clock(
+                self.probe(),
+                &destinations,
+                &hop,
+                &selectors,
+                &context,
+                settings.budget,
+                clock,
+            ),
+            None => fan_out(
+                self.probe(),
+                &destinations,
+                &hop,
+                &selectors,
+                &context,
+                settings.budget,
+            ),
+        };
+        #[cfg(not(feature = "test-support"))]
         let outcomes = fan_out(
             self.probe(),
             &destinations,
@@ -212,10 +273,7 @@ impl FederatedMcpHost {
         // Owners of in-scope workspaces, as the answering hosts' checkouts name them.
         let owners = outcomes
             .iter()
-            .filter_map(|outcome| match outcome {
-                HopOutcome::Answered { snapshot, .. } => Some(snapshot),
-                _ => None,
-            })
+            .filter_map(outcome_snapshot)
             .flat_map(|snapshot| {
                 snapshot
                     .workspaces
@@ -251,10 +309,8 @@ impl FederatedMcpHost {
                         .cloned()
                 }),
         );
-        let mut items = Vec::new();
-        let mut degraded = Vec::new();
+        let mut merged = MergedReads::default();
         let mut hosts = Vec::new();
-        let mut workspaces = Vec::new();
         let mut read_workspaces = Vec::new();
         let mut matched_selectors = BTreeSet::new();
         let mut noted_owners = BTreeSet::new();
@@ -269,6 +325,8 @@ impl FederatedMcpHost {
                     cause,
                     message,
                     snapshot,
+                    delivered,
+                    refused,
                 } => {
                     every_destination_answered = false;
                     hosts.push(host_status(
@@ -279,14 +337,29 @@ impl FederatedMcpHost {
                             cause
                         },
                     ));
-                    degraded.push(AttentionDegraded {
+                    merged.degraded.push(AttentionDegraded {
                         scope: format!("host:{}", host.name),
                         kind: AttentionKind::HostUnhealthy.as_str().into(),
                         code: cause.into(),
                         message: message.clone(),
                         subject: None,
                     });
-                    items.push(unhealthy_item(&host, cause, &message, owns));
+                    merged
+                        .items
+                        .push(unhealthy_item(&host, cause, &message, owns));
+                    if !refused.is_empty() {
+                        let message = format_refused_workspaces(&refused);
+                        merged.degraded.push(AttentionDegraded {
+                            scope: format!("host:{}", host.name),
+                            kind: AttentionKind::HostUnhealthy.as_str().into(),
+                            code: READ_REFUSED.into(),
+                            message: message.clone(),
+                            subject: None,
+                        });
+                        merged
+                            .items
+                            .push(unhealthy_item(&host, READ_REFUSED, &message, owns));
+                    }
                     if let Some(snapshot) = snapshot.as_ref() {
                         note_unread_owners(
                             snapshot,
@@ -294,27 +367,36 @@ impl FederatedMcpHost {
                             &attempted,
                             &settings.host_names,
                             &mut noted_owners,
-                            &mut degraded,
+                            &mut merged.degraded,
                         );
+                        // What the host delivered before it failed or the
+                        // deadline came is still its authoritative answer.
+                        for body in delivered {
+                            merged.body(destination, snapshot, &host, body);
+                        }
                     }
                 }
                 HopOutcome::OutOfScope { snapshot } => {
                     hosts.push(host_status(&host, "reachable"));
                     matched_selectors.extend(matched(&selectors, &snapshot));
-                    items.extend(skew_item(&host, &snapshot, local_facts.as_ref(), owns));
+                    merged
+                        .items
+                        .extend(skew_item(&host, &snapshot, local_facts.as_ref(), owns));
                     note_unread_owners(
                         &snapshot,
                         &selectors,
                         &attempted,
                         &settings.host_names,
                         &mut noted_owners,
-                        &mut degraded,
+                        &mut merged.degraded,
                     );
                 }
-                HopOutcome::Answered { snapshot, body } => {
+                HopOutcome::Answered { snapshot, bodies } => {
                     hosts.push(host_status(&host, "reachable"));
                     matched_selectors.extend(matched(&selectors, &snapshot));
-                    items.extend(skew_item(&host, &snapshot, local_facts.as_ref(), owns));
+                    merged
+                        .items
+                        .extend(skew_item(&host, &snapshot, local_facts.as_ref(), owns));
                     for workspace in snapshot
                         .workspaces
                         .iter()
@@ -331,66 +413,26 @@ impl FederatedMcpHost {
                         &attempted,
                         &settings.host_names,
                         &mut noted_owners,
-                        &mut degraded,
+                        &mut merged.degraded,
                     );
-                    let envelope = match serde_json::from_value::<AttentionEnvelope>(body) {
-                        Ok(envelope) => envelope,
-                        Err(error) => {
-                            degraded.push(truncated_entry(
-                                &host,
-                                format!("unreadable attention response: {error}"),
-                            ));
-                            continue;
-                        }
-                    };
-                    if !complete_candidate_set(&envelope) {
-                        degraded.push(truncated_entry(
-                            &host,
-                            format!(
-                                "{} reported {} matching items and returned {}; the rest are not \
-                                 in this list",
-                                host.name,
-                                envelope.counts.matching,
-                                envelope.items.len()
-                            ),
-                        ));
+                    for body in bodies {
+                        merged.body(destination, &snapshot, &host, body);
                     }
-                    let selector_of = |workspace_id: &str| {
-                        snapshot
-                            .workspaces
-                            .iter()
-                            .find(|workspace| workspace.id == workspace_id)
-                            .and_then(|workspace| {
-                                WorkspaceDescriptor::reachable(destination, workspace.clone())
-                                    .selector()
-                                    .map(ToOwned::to_owned)
-                            })
-                    };
-                    if let Some(listed) =
-                        envelope.filters.get("workspace").and_then(Value::as_array)
-                    {
-                        for workspace in listed {
-                            let mut workspace = workspace.clone();
-                            if let Some(selector) = workspace["id"].as_str().and_then(&selector_of)
-                            {
-                                workspace["selector"] = json!(selector);
-                            }
-                            workspaces.push(workspace);
-                        }
-                    }
-                    for mut item in envelope.items {
-                        if !item.workspace.id.is_empty() {
-                            item.workspace.selector = selector_of(&item.workspace.id);
-                        }
-                        items.push(item);
-                    }
-                    degraded.extend(envelope.degraded);
                 }
             }
         }
-        if workspaces.is_empty() {
+        let MergedReads {
+            mut items,
+            degraded,
+            mut workspaces,
+            saw_workspace_echo,
+            ..
+        } = merged;
+        if !saw_workspace_echo {
             // A destination that answered without echoing its workspaces must
             // not wipe the scope this read actually opened [ORB-23333].
+            // An explicit empty echo stays empty: the destination opened no
+            // workspace and reported the planned ones as degraded [ORB-35704].
             workspaces = read_workspaces;
         }
         if every_destination_answered
@@ -473,187 +515,101 @@ impl FederatedMcpHost {
     }
 }
 
-impl AttentionFanout {
-    fn acknowledged_hosts(
-        &self,
-        now: DateTime<Utc>,
-    ) -> Result<BTreeMap<String, AcknowledgedHost>, OrbitError> {
-        let Some(root) = self.host_registry_root.as_ref() else {
-            return Ok(BTreeMap::new());
-        };
-        let registry = load_host_registry(root)?;
-        Ok(registry
-            .hosts()
-            .entries()
-            .iter()
-            .filter_map(|host| host.acknowledged_offline(now))
-            .map(|host| (host.machine_id.clone(), host))
-            .collect())
-    }
-
-    /// The registered name, else the name the destination reported, else
-    /// its configured display identity.
-    fn host_name(
-        &self,
-        destination: &Destination,
-        snapshot: Option<&DestinationSnapshot>,
-    ) -> String {
-        self.host_names
-            .get(&destination.machine_id)
-            .cloned()
-            .or_else(|| snapshot.and_then(|snapshot| snapshot.host.machine_name.clone()))
-            .unwrap_or_else(|| destination.machine_name_display().to_string())
-    }
+/// The candidate reads of every destination, merged as they are taken.
+#[derive(Default)]
+struct MergedReads {
+    items: Vec<AttentionItem>,
+    degraded: Vec<AttentionDegraded>,
+    /// The workspaces the reads echoed, with the selector their host lists.
+    workspaces: Vec<Value>,
+    /// Whether any answered body explicitly echoed workspace coverage,
+    /// including an intentionally empty list. An explicit empty echo means
+    /// the destination opened no workspace and must stay empty; only a
+    /// missing echo falls back to the planned scope [ORB-35704].
+    saw_workspace_echo: bool,
+    /// Item ids already taken. A destination read in several batches lists
+    /// a global notice once per batch; the first stands.
+    item_ids: BTreeSet<String>,
+    /// Degraded entries already taken, as the answering host and the entry's
+    /// (scope, kind, code, message): each of its reads repeats its host-level
+    /// ones.
+    degraded_keys: BTreeSet<(String, [String; 4])>,
 }
 
-/// Run every hop on its own thread and wait at most `budget` for all of
-/// them. A hop still running at the deadline is unreachable for this call;
-/// its thread finishes on its own transport timeouts and its answer is
-/// dropped, so one slow host never holds the others.
-fn fan_out(
-    probe: Arc<dyn DestinationProbe>,
-    destinations: &[Destination],
-    hop: &Value,
-    selectors: &[String],
-    context: &ToolSessionContext,
-    budget: Duration,
-) -> Vec<HopOutcome> {
-    let deadline = Instant::now() + budget;
-    // One slot per hop: each hop sends exactly once, so no send ever blocks,
-    // even after the receiver gave up at the deadline.
-    let (sender, receiver) = mpsc::sync_channel(destinations.len().max(1));
-    for (index, destination) in destinations.iter().enumerate() {
-        let hop_sender = sender.clone();
-        let probe = Arc::clone(&probe);
-        let destination = destination.clone();
-        let hop = hop.clone();
-        let selectors = selectors.to_vec();
-        let context = context.clone();
-        let spawned = std::thread::Builder::new()
-            .name("attention-hop".into())
-            .spawn(move || {
-                let outcome =
-                    read_destination(probe.as_ref(), &destination, hop, &selectors, context);
-                // The receiver is gone once the deadline passed.
-                let _ = hop_sender.send((index, outcome));
-            });
-        if let Err(error) = spawned {
-            let _ = sender.send((
-                index,
-                HopOutcome::Failed {
-                    cause: UNREACHABLE,
-                    message: format!("could not start the read: {error}"),
-                    snapshot: None,
-                },
+impl MergedReads {
+    /// Take one candidate read `destination` answered.
+    fn body(
+        &mut self,
+        destination: &Destination,
+        snapshot: &DestinationSnapshot,
+        host: &AttentionHost,
+        body: Value,
+    ) {
+        let envelope = match serde_json::from_value::<AttentionEnvelope>(body) {
+            Ok(envelope) => envelope,
+            Err(error) => {
+                self.degraded.push(truncated_entry(
+                    host,
+                    format!("unreadable attention response: {error}"),
+                ));
+                return;
+            }
+        };
+        if !complete_candidate_set(&envelope) {
+            self.degraded.push(truncated_entry(
+                host,
+                format!(
+                    "{} reported {} matching items and returned {}; the rest are not in this list",
+                    host.name,
+                    envelope.counts.matching,
+                    envelope.items.len()
+                ),
             ));
         }
-    }
-    drop(sender);
-    let mut outcomes = (0..destinations.len()).map(|_| None).collect::<Vec<_>>();
-    let mut pending = destinations.len();
-    while pending > 0 {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        match receiver.recv_timeout(remaining) {
-            Ok((index, outcome)) => {
-                if outcomes[index].is_none() {
-                    pending -= 1;
+        let selector_of = |workspace_id: &str| {
+            snapshot
+                .workspaces
+                .iter()
+                .find(|workspace| workspace.id == workspace_id)
+                .and_then(|workspace| {
+                    WorkspaceDescriptor::reachable(destination, workspace.clone())
+                        .selector()
+                        .map(ToOwned::to_owned)
+                })
+        };
+        if let Some(listed) = envelope.filters.get("workspace").and_then(Value::as_array) {
+            self.saw_workspace_echo = true;
+            for workspace in listed {
+                let mut workspace = workspace.clone();
+                if let Some(selector) = workspace["id"].as_str().and_then(&selector_of) {
+                    workspace["selector"] = json!(selector);
                 }
-                outcomes[index] = Some(outcome);
+                self.workspaces.push(workspace);
             }
-            Err(_) => break,
         }
-    }
-    outcomes
-        .into_iter()
-        .map(|outcome| {
-            outcome.unwrap_or_else(|| HopOutcome::Failed {
-                cause: UNREACHABLE,
-                message: format!(
-                    "did not answer within the {}s attention fan-out budget",
-                    budget.as_secs_f64()
-                ),
-                snapshot: None,
-            })
-        })
-        .collect()
-}
-
-/// One destination: identity against its pin, the workspaces it lists, the
-/// tool and the `candidate_read` argument on its live surface, then the read.
-fn read_destination(
-    probe: &dyn DestinationProbe,
-    destination: &Destination,
-    mut hop: Value,
-    selectors: &[String],
-    context: ToolSessionContext,
-) -> HopOutcome {
-    let failed = |cause, error: &dyn std::fmt::Display, snapshot| HopOutcome::Failed {
-        cause,
-        message: error.to_string(),
-        snapshot,
-    };
-    let mut session = match probe.open_worker_route(destination, &context) {
-        Ok(session) => session,
-        Err(error) => return failed(UNREACHABLE, &error, None),
-    };
-    let snapshot = match session.snapshot() {
-        Ok(snapshot) => snapshot,
-        Err(error) => return failed(UNREACHABLE, &error, None),
-    };
-    if let Err(error) = confirm_pinned_identity(destination, &snapshot) {
-        return failed(UNREACHABLE, &error, None);
-    }
-    if !selectors.is_empty() {
-        let ids = snapshot
-            .workspaces
-            .iter()
-            .filter(|workspace| in_scope(selectors, &snapshot.machine_id, workspace))
-            .map(|workspace| json!(workspace.id))
-            .collect::<Vec<_>>();
-        if ids.is_empty() {
-            return HopOutcome::OutOfScope { snapshot };
+        for mut item in envelope.items {
+            if !self.item_ids.insert(item.id.clone()) {
+                continue;
+            }
+            if !item.workspace.id.is_empty() {
+                item.workspace.selector = selector_of(&item.workspace.id);
+            }
+            self.items.push(item);
         }
-        hop["workspace"] = Value::Array(ids);
-    } else {
-        hop["all"] = Value::Bool(true);
-    }
-    match session.advertised_tools() {
-        Ok(tools) if tool_on_surface(&tools, ATTENTION_TOOL) => {}
-        Ok(_) => {
-            return failed(
-                TOOL_MISSING,
-                &format!(
-                    "'{ATTENTION_TOOL}' is not advertised on '{}'",
-                    destination.machine_id
-                ),
-                Some(snapshot),
+        for entry in envelope.degraded {
+            let key = (
+                host.machine_id.clone(),
+                [
+                    entry.scope.clone(),
+                    entry.kind.clone(),
+                    entry.code.clone(),
+                    entry.message.clone(),
+                ],
             );
+            if self.degraded_keys.insert(key) {
+                self.degraded.push(entry);
+            }
         }
-        Err(error) => return failed(UNREACHABLE, &error, Some(snapshot)),
-    }
-    // A destination whose schema predates the candidate read gets the public
-    // arguments; completeness then judges its body.
-    if !matches!(
-        unsupported_arguments(session.as_mut(), ATTENTION_TOOL, ["candidate_read"]),
-        Ok(unsupported) if unsupported.is_empty()
-    ) && let Some(object) = hop.as_object_mut()
-    {
-        object.remove("candidate_read");
-    }
-    match session.call_tool(ATTENTION_TOOL, hop, context) {
-        Ok(body) => HopOutcome::Answered { snapshot, body },
-        Err(error @ OrbitError::ToolNotOnThisHost(_)) => {
-            failed(TOOL_MISSING, &error, Some(snapshot))
-        }
-        Err(
-            error @ (OrbitError::InvalidInput(_)
-            | OrbitError::UnknownWorkspaceSelector(_)
-            | OrbitError::RemoteTool {
-                code: RemoteToolCode::InvalidInput,
-                ..
-            }),
-        ) => failed(READ_REFUSED, &error, Some(snapshot)),
-        Err(error) => failed(UNREACHABLE, &error, Some(snapshot)),
     }
 }
 
@@ -772,7 +728,7 @@ fn note_unread_owners(
 
 /// Whether `workspace` on `machine_id` is named by the caller's selectors
 /// (every workspace when none are given).
-fn in_scope(
+pub(super) fn in_scope(
     selectors: &[String],
     machine_id: &str,
     workspace: &orbit_types::workspace::Workspace,
@@ -849,148 +805,4 @@ fn host_status(host: &AttentionHost, reachability: &str) -> AttentionHostStatus 
         name: host.name.clone(),
         reachability: reachability.into(),
     }
-}
-
-fn severity(owns: bool) -> AttentionSeverity {
-    if owns {
-        AttentionSeverity::Critical
-    } else {
-        AttentionSeverity::High
-    }
-}
-
-/// The item the aggregator builds for a destination it could not read: the
-/// destination cannot report on itself.
-fn unhealthy_item(host: &AttentionHost, cause: &str, message: &str, owns: bool) -> AttentionItem {
-    let first_line = message.lines().next().unwrap_or_default();
-    let mut also = vec![next_step(
-        "Re-probe every registered host",
-        "orbit host list".into(),
-    )];
-    if cause == TOOL_MISSING {
-        also.push(next_step(
-            "Update Orbit on this host to a build that serves orbit.attention, then restart its \
-             long-lived processes",
-            format!("orbit host show '{}'", host.name),
-        ));
-    }
-    let failure = if cause == READ_REFUSED {
-        "attention read refused"
-    } else {
-        "unreachable"
-    };
-    host_item(
-        host,
-        cause,
-        format!("{} {failure}: {first_line}", host.name),
-        json!({"cause": cause, "message": attention_line(message)}),
-        severity(owns),
-        also,
-    )
-}
-
-/// A reachable host whose binary or pull protocol differs from this one's,
-/// as `orbit host list` reports skew.
-fn skew_item(
-    host: &AttentionHost,
-    snapshot: &DestinationSnapshot,
-    local: Option<&crate::HostFacts>,
-    owns: bool,
-) -> Option<AttentionItem> {
-    let local = local?;
-    if snapshot.machine_id == local.machine_id {
-        return None;
-    }
-    let differs = |theirs: &Option<String>, ours: &Option<String>| {
-        theirs.is_some() && ours.is_some() && theirs != ours
-    };
-    let mut fields = Vec::new();
-    if differs(&snapshot.host.binary_version, &local.binary_version) {
-        fields.push(format!(
-            "binary_version {} (this host {})",
-            snapshot.host.binary_version.as_deref().unwrap_or_default(),
-            local.binary_version.as_deref().unwrap_or_default()
-        ));
-    }
-    if differs(
-        &snapshot.host.protocol_fingerprint,
-        &local.protocol_fingerprint,
-    ) {
-        fields.push("protocol_fingerprint".to_string());
-    }
-    if fields.is_empty() {
-        return None;
-    }
-    Some(host_item(
-        host,
-        "version_skew",
-        format!("{} differs in {}", host.name, fields.join(" and ")),
-        json!({
-            "cause": "version_skew",
-            "binary_version": snapshot.host.binary_version,
-            "protocol_fingerprint": snapshot.host.protocol_fingerprint,
-        }),
-        severity(owns),
-        vec![next_step(
-            "Deploy matching Orbit builds on both hosts and restart their long-lived processes",
-            "orbit host list".into(),
-        )],
-    ))
-}
-
-fn host_item(
-    host: &AttentionHost,
-    cause: &str,
-    reason: String,
-    detail: Value,
-    severity: AttentionSeverity,
-    also: Vec<AttentionNext>,
-) -> AttentionItem {
-    let kind = AttentionKind::HostUnhealthy;
-    let mut item = AttentionItem {
-        id: cursor::attention_item_id(kind, &host.machine_id, "", &json!(cause)),
-        kind,
-        severity,
-        workspace: AttentionWorkspace::none(),
-        host: host.clone(),
-        refs: json!({}),
-        task: None,
-        since: None,
-        age_seconds: None,
-        expires_at: None,
-        reason: attention_line(&reason),
-        detail,
-        next: AttentionNext {
-            also,
-            ..next_step(
-                "Diagnose the host",
-                format!("orbit host show '{}'", host.name),
-            )
-        },
-        fingerprint: String::new(),
-    };
-    item.fingerprint = cursor::attention_fingerprint(&item, json!({"cause": cause}));
-    item
-}
-
-fn next_step(summary: &str, command: String) -> AttentionNext {
-    AttentionNext {
-        summary: summary.into(),
-        tool: None,
-        input: None,
-        command,
-        needs: Vec::new(),
-        also: Vec::new(),
-    }
-}
-
-/// One line of at most 240 characters, ending in `…` when cut.
-fn attention_line(source: &str) -> String {
-    let line = source.lines().next().unwrap_or_default().trim();
-    if line.chars().count() <= 240 {
-        return line.to_string();
-    }
-    let mut cut = line.chars().take(239).collect::<String>();
-    cut.push('…');
-    cut
 }

@@ -10,18 +10,28 @@ use crate::task::{
 };
 
 pub const TASK_ARTIFACT_SCHEMA_VERSION: u32 = 1;
+
 /// Maximum representable allocator value, no longer the five-digit boundary.
 pub const ORB_TASK_ID_MAX: u32 = u32::MAX;
 
 pub const TASK_ENVELOPE_FILE_NAME: &str = "task.yaml";
+
 pub const TASK_DESCRIPTION_FILE_NAME: &str = "description.md";
+
 pub const TASK_ACCEPTANCE_FILE_NAME: &str = "acceptance.md";
+
 pub const TASK_PLAN_FILE_NAME: &str = "plan.md";
+
 pub const TASK_EXECUTION_SUMMARY_FILE_NAME: &str = "execution-summary.md";
+
 pub const TASK_EVENTS_FILE_NAME: &str = "events.jsonl";
+
 pub const TASK_COMMENTS_FILE_NAME: &str = "comments.jsonl";
+
 pub const TASK_ARTIFACTS_DIR_NAME: &str = "artifacts";
+
 pub const TASK_ARTIFACT_MANIFEST_FILE_NAME: &str = "manifest.yaml";
+
 pub const TASK_ARTIFACT_FILES_DIR_NAME: &str = "files";
 
 /// The relation types whose edges form a reachability family, and can
@@ -184,6 +194,8 @@ pub struct TaskRelationEdge {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct TaskEventRowV2 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Box<crate::identity::RecordActor>>,
     pub schema_version: u32,
     pub event_id: String,
     pub at: DateTime<Utc>,
@@ -207,12 +219,15 @@ pub struct TaskEventRowV2 {
 }
 
 impl TaskEventRowV2 {
-    /// Stamp `provenance` onto this event when `by` is human-attributed and the
-    /// event is not an automated drain promotion.
+    /// Stamp the actor on this write and keep the existing surface/caller
+    /// policy for human-attributed events.
     pub fn stamp_human_provenance(&mut self, provenance: Option<&super::TaskWriteProvenance>) {
         let Some(provenance) = provenance else {
             return;
         };
+        if self.actor.is_none() {
+            self.actor.clone_from(&provenance.actor);
+        }
         if matches!(
             self.decision,
             Some(super::TaskDecision::DrainApproved { .. })
@@ -266,6 +281,8 @@ impl TaskEventRowV2 {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct TaskCommentRowV2 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Box<crate::identity::RecordActor>>,
     pub schema_version: u32,
     pub comment_id: String,
     pub at: DateTime<Utc>,
@@ -327,6 +344,8 @@ pub enum ArtifactWriter {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactManifestFileV2 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Box<crate::identity::RecordActor>>,
     /// Authenticated or trusted put-time origin, never an actor-label inference.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<crate::task::ExecutionLocation>,
@@ -367,15 +386,11 @@ impl ArtifactManifestFileV2 {
     }
 }
 
-/// Common metadata interface for task artifacts across manifest and runtime DTO representations.
-pub trait TaskArtifactMetadata {
-    fn path(&self) -> &str;
-    fn media_type(&self) -> &str;
-    fn size(&self) -> u64;
-    fn created_by(&self) -> Option<&str>;
-}
-
 impl TaskArtifactMetadata for ArtifactManifestFileV2 {
+    fn actor(&self) -> Option<&crate::identity::RecordActor> {
+        self.actor.as_deref()
+    }
+
     fn path(&self) -> &str {
         &self.path
     }
@@ -395,6 +410,18 @@ impl TaskArtifactMetadata for ArtifactManifestFileV2 {
         } else {
             Some(trimmed)
         }
+    }
+}
+
+/// Common metadata interface for task artifacts across manifest and runtime DTO representations.
+pub trait TaskArtifactMetadata {
+    fn path(&self) -> &str;
+    fn media_type(&self) -> &str;
+    fn size(&self) -> u64;
+    fn created_by(&self) -> Option<&str>;
+
+    fn actor(&self) -> Option<&crate::identity::RecordActor> {
+        None
     }
 }
 
@@ -628,6 +655,9 @@ pub fn serialize_task_artifacts<T: TaskArtifactMetadata>(artifacts: &[T]) -> ser
                         "created_by".to_string(),
                         serde_json::Value::String(created_by.to_string()),
                     );
+                }
+                if let Some(actor) = artifact.actor() {
+                    object.insert("actor".into(), serde_json::json!(actor));
                 }
                 object.insert(
                     "size".to_string(),

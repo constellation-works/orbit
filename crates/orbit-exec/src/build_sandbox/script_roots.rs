@@ -118,18 +118,10 @@ pub fn probe_script_root(
 /// from the opened handle, so a kind swapped in between the path metadata
 /// check and this open is still refused rather than waited on.
 fn open_root_probe(physical: &Path) -> std::io::Result<std::fs::File> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(physical)
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::File::open(physical)
-    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    orbit_common::fs::io::apply_no_follow_flags(&mut options);
+    options.open(physical)
 }
 
 /// Create and remove one uniquely named file in `dir`.

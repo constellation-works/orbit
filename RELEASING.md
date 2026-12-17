@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Release checklist: versioning, bumps, tagging, CI, promotion and hotfixes"
-last_validated: 2026-12-08
+last_validated: 2026-12-17
 ---
 
 # Releasing Orbit
@@ -53,9 +53,9 @@ When in doubt, ask the human in step 3. Don't promote behavior tightening to bre
 The lists above are the definition. Two records carry it from the task to the release:
 
 - **`breaking-change` tag.** The implementer adds it to a task whose change is breaking, and the reviewer confirms it. A landed task with the tag makes the release a minor bump.
-- **`Breaking:` note.** The task's execution summary has one line starting `Breaking:` with the migration as a phrase, for example `Breaking: orbit run ship-sweep removed → use orbit run auto drains or orbit run ship`. It becomes the task's Breaking Changes bullet.
+- **`Breaking:` note.** The task's execution summary has one line starting `Breaking:` with the migration as a phrase, for example `Breaking: orbit run ship-sweep removed -> use orbit run auto drains or orbit run ship`. It becomes the task's `### Breaking` line.
 
-`scripts/release-breaking-changes.py` reads both for the landed tasks in a range. It also detects mechanical signals: a raised `SUPPORTED_SCHEMA_VERSION` or `SUPPORTED_LAYOUT_VERSION`; a command, flag or possible value gone from the CLI help goldens; a non-additive change in the MCP `tools/list` snapshot (tool or property removed or renamed, type changed, enum value removed, property newly required, or a required, enum or whole properties-map constraint relaxed inside a surviving `oneOf` branch, or an edited conditional `if` that moves previously valid input into a stricter `then` or `else` branch); a field added to a `deny_unknown_fields` type in `orbit-types` or `orbit-store`; a new `DEPRECATED_CONFIG_KEYS` entry; or a removed seeded routine, activity or job asset. The bump is **minor** when any landed task carries the tag or any signal fires, otherwise **patch**. A signal on an untagged task is listed as *detected, untagged*. The survey stops with the revision and path, without a recommendation, when the MCP snapshot exists in a commit but cannot be read or is not a tool array (or an object with a `tools` array); an absent snapshot reads as an empty catalog.
+`scripts/release/release-breaking-changes.py` reads both for the landed tasks in a range. It also detects mechanical signals: a raised `SUPPORTED_SCHEMA_VERSION` or `SUPPORTED_LAYOUT_VERSION`; a command, flag or possible value gone from the CLI help goldens; a non-additive change in the MCP `tools/list` snapshot (tool or property removed or renamed, type changed, enum value removed, property newly required, or a required, enum or whole properties-map constraint relaxed inside a surviving `oneOf` branch, or an edited conditional `if` that moves previously valid input into a stricter `then` or `else` branch); a field added to a `deny_unknown_fields` type in `orbit-types` or `orbit-store`; a new `DEPRECATED_CONFIG_KEYS` entry; or a removed seeded routine, activity or job asset. The bump is **minor** when any landed task carries the tag or any signal fires, otherwise **patch**. A signal on an untagged task is listed as *detected, untagged*. The survey stops with the revision and path, without a recommendation, when the MCP snapshot exists in a commit but cannot be read or is not a tool array (or an object with a `tools` array); an absent snapshot reads as an empty catalog.
 
 The detector can't see hidden flags, output-shape changes or new validation, so the tag is still needed for those.
 
@@ -70,7 +70,7 @@ Each entry declares `MigrationCompatibility::Additive` (older binaries can read 
 
 Layout migrations must be idempotent or staged (write new, then swap). They auto-apply when a workspace opens and re-run after a crash, because `state/layout.version` only advances after an entry succeeds. `orbit migrate --dry-run` lists pending migrations.
 
-The migration makes the change survivable, not non-breaking. Still bump minor and list it under Breaking Changes.
+The migration makes the change survivable, not non-breaking. Still bump minor and list it under `### Breaking`.
 
 ### CHANGELOG archiving
 
@@ -79,7 +79,7 @@ Archiving happens only on a **major** release, so not before `1.0.0`. Until then
 On a major release:
 
 - Move the released `## <X.Y.Z>` sections byte-for-byte into `docs/changelogs/`. Don't edit old bullets or stale task IDs. `## Unreleased` never moves.
-- Keep `CHANGELOG.md` at the repo root under the same name. `scripts/check-changelog-style.sh` and the convention-file allowlist in `crates/orbit-core/src/app/task/paths.rs` depend on that path.
+- Keep `CHANGELOG.md` at the repo root under the same name. `scripts/release/check-changelog-style.sh` and the convention-file allowlist in `crates/orbit-core/src/app/task/paths.rs` depend on that path.
 - Start the live file fresh with the new version's section and a blank `## Unreleased`.
 - Link the two locations both ways.
 
@@ -90,10 +90,10 @@ On a major release:
 ```sh
 git log v<prev>..HEAD --pretty='%h%x09%s' --no-merges
 git log v<prev>..HEAD --pretty='%s' --no-merges | grep -oE '\[[A-Z]+-[0-9]+\]' | sort -u
-scripts/release-breaking-changes.py --range v<prev>..HEAD
+scripts/release/release-breaking-changes.py --range v<prev>..HEAD
 ```
 
-- `scripts/release-breaking-changes.py` lists the breaking candidates (tagged, or detected and untagged), decides the bump and drafts the Breaking Changes bullets. Add `--json` for a machine-readable report. It reads tags and execution summaries with `orbit task show` from the checkout. It finds task IDs in commit subjects and `Orbit-Task: ID` lines anywhere in commit bodies, including squash messages. If Orbit is unavailable, or with `--offline`, task-store tags and execution summaries are missing from the report.
+- `scripts/release/release-breaking-changes.py` lists the breaking candidates (tagged, or detected and untagged), decides the bump and drafts the `### Breaking` lines. Add `--json` for a machine-readable report. It reads tags and execution summaries with `orbit task show` from the checkout. It finds task IDs in commit subjects and `Orbit-Task: ID` lines anywhere in commit bodies, including squash messages. If Orbit is unavailable, or with `--offline`, task-store tags and execution summaries are missing from the report.
 - Use the last tag whose version files actually match it. A recovery tag (e.g. `v0.10.1`, whose files still said `0.10.0`) is not a baseline.
 - With more than about 30 task IDs, file a read-only survey task for the release crew (`luna`) instead of looking each one up in-session. The survey lands as an artifact on that task, not as a file in `docs/`.
 - The survey is for understanding and breaking-change triage, not a CHANGELOG inventory.
@@ -103,10 +103,10 @@ scripts/release-breaking-changes.py --range v<prev>..HEAD
 
 The CHANGELOG is a short consumer-facing release note, not a commit log. Non-release task PRs do not edit it. An explicitly authorized release-preparation task compiles the section at release time from the survey.
 
-Add `## <X.Y.Z> — <YYYY-MM-DD>` at the top of `CHANGELOG.md`, with the release's
-UTC calendar date in the heading (for example, `## 0.28.0 — 2026-10-07`), and:
+Add `## <X.Y.Z> - <YYYY-MM-DD>` at the top of `CHANGELOG.md`, with the release's
+UTC calendar date in the heading (for example, `## 0.28.0 - 2026-10-07`), and:
 
-1. `### Breaking Changes`: minor bumps only. List every breaking change, one bullet each. Start from the script's draft: each bullet comes from the task's `Breaking:` note, and a `TODO` placeholder names a task that has none. Rewrite the theme and fill in every placeholder.
+1. `### Breaking`: minor bumps only. List every breaking change, one line each, with the migration in the form `X -> do Y`. Start from the script's draft: each line comes from the task's `Breaking:` note, and a `TODO` placeholder names a task that has none. Rewrite the theme and fill in every placeholder.
 2. `### Highlights`: 3 to 6 user-facing features or behavior changes. If you're unsure whether something is a highlight, it isn't.
 
 The website renders the date beside the version and keeps version-only anchors
@@ -127,9 +127,9 @@ Bullet shape:
 ```
 
 - Group related tasks into one themed bullet and cite only the lead task ID. No commit SHAs.
-- Aim for about 50 words. `scripts/check-changelog-style.sh` fails a bullet over 60 words or 3 non-blank lines.
+- Aim for about 50 words. `scripts/release/check-changelog-style.sh` fails a bullet over 60 words or 3 non-blank lines.
 - Migration steps, rationale, and test inventories stay in the cited task or commit. The task ID is the pointer.
-- A breaking bullet gets at most one extra line, with the migration as a phrase (`x removed → use y`).
+- A `### Breaking` line is one line, in the form `- **Theme**: X -> do Y ([ORB-XXXXX])`, for example `- **Ship sweep retired**: orbit run ship-sweep removed -> use orbit run auto drains or orbit run ship ([ORB-XXXXX])`. No extra migration line.
 
 The style check lints only `## Unreleased`, so you can iterate there before moving bullets into the version section. Released sections are frozen and never reflowed. The style check does not enforce the task/release boundary. When before-PR review is enabled (`review.timing = "before_pr"`), the reviewer must treat any diff touching `CHANGELOG.md` for a non-release task as an open finding, return `reject` without fixing it, and let the settle step block PR publication. The release exception requires an explicitly authorized task tagged `release` and titled `Prepare v<X.Y.Z> release`; listing `CHANGELOG.md` as a context file alone does not authorize an edit. Deliveries without before-PR review rely on the repository rule in [AGENTS.md](AGENTS.md) and after-landing review. Universal deterministic enforcement is out of scope.
 
@@ -157,7 +157,7 @@ Show the script's candidate list: each task ID, its title, and its signals or it
 | `plugin/.mcp.json` | `@orbit-tools/cli@<version>` launch pin |
 
 - Pins are always `npx -y @orbit-tools/cli@<version> mcp serve`, never `@latest`.
-- If `crates/orbit-core/assets/skills/orbit/` changed, run `scripts/sync-plugin-skills.sh`. CI runs it with `--check` and rejects drift in `plugin/skills/orbit/`.
+- If `crates/orbit-core/assets/skills/orbit/` changed, run `scripts/plugins/sync-plugin-skills.sh`. CI runs it with `--check` and rejects drift in `plugin/skills/orbit/`.
 - Leave other `0.X.Y` strings alone (install-script comments, website task pages, the Node pin in `website/package-lock.json`).
 
 ### 5. Verify
@@ -165,15 +165,15 @@ Show the script's candidate list: each task ID, its title, and its signals or it
 ```sh
 make build
 make release-check
-./scripts/smoke-plugin-install.sh
-./scripts/smoke-npm-install.sh --dry-run-version-assertion
-./scripts/smoke-npm-install.sh --local-package-check
-./scripts/smoke-npm-install.sh --local-binary-check target/debug/orbit
+./scripts/plugins/smoke-plugin-install.sh
+./scripts/release/smoke-npm-install.sh --dry-run-version-assertion
+./scripts/release/smoke-npm-install.sh --local-package-check
+./scripts/release/smoke-npm-install.sh --local-binary-check target/debug/orbit
 ```
 
 - `make build` must be clean. `cargo update --workspace` should re-lock only Orbit crates. Investigate any third-party movement.
 - `make release-check` ([what it checks](docs/runbooks/RB-15-release.md#what-make-release-check-enforces)) fails on any local version drift. Before npm and the GitHub Release exist, drift against the previous remote version is expected.
-- If this cycle changed a CLI the npm smoke drives (`orbit init`, `workspace init`, `mcp serve`), update `scripts/smoke-npm-install.sh` in the release commit. The tag-triggered smoke runs the tag's copy of the script, so a later fix can't turn it green.
+- If this cycle changed a CLI the npm smoke drives (`orbit init`, `workspace init`, `mcp serve`), update `scripts/release/smoke-npm-install.sh` in the release commit. The tag-triggered smoke runs the tag's copy of the script, so a later fix can't turn it green.
 - Before publication, the local package check packs and inspects the candidate without lifecycle scripts; the local binary check exercises isolated init, credential-origin rejection, explicit `ORBIT_ROOT` discovery and agent authority refusals against `make build`'s output. Neither proves the published download/signature chain. Run the default smoke after npm publication for that proof.
 - If `install.sh` changed, test it locally. The release smoke fetches it from the tag.
 - If this cycle changed `desktop/` or the desktop jobs, prove the Linux desktop legs before tagging: Actions → `Desktop App` → **Run workflow** on the branch you will tag. Its `Release bundle` jobs run `build-desktop`'s Linux legs (`ubuntu-22.04` x86_64 and `ubuntu-22.04-arm` arm64, the same `cargo tauri build --ci --target … -- --locked` command) and check for exactly one `.deb` and one `.AppImage` each. They upload unsigned workflow artifacts and publish nothing.
@@ -197,8 +197,8 @@ context_files:
   - file:plugin/plugin.json
   - file:plugin/mcp.json
   - file:plugin/.mcp.json
-  - file:scripts/smoke-npm-install.sh
-  - file:scripts/smoke-plugin-install.sh
+  - file:scripts/release/smoke-npm-install.sh
+  - file:scripts/plugins/smoke-plugin-install.sh
 ```
 
 Acceptance criteria: Cargo (including `desktop/Cargo.toml`), npm, `server.json`, and all three plugin manifests report the new version. `Cargo.lock` and `desktop/Cargo.lock` are refreshed without third-party drift. The CHANGELOG section is in place. The npm and plugin install smokes pass.
@@ -266,7 +266,56 @@ The `agent-main` ruleset requires all four checks before merge:
 `Check / Clippy / Test`, `Test shard 1/3`, `Test shard 2/3`, and
 `Test shard 3/3`. Wait for all four to pass, then have a release operator
 merge the PR using squash or rebase. The ruleset blocks merge commits. Do not
-tag the release until the preparation PR has merged.
+tag the release until the preparation PR has merged and all four required checks have passed again on the exact merged commit on `agent-main`.
+
+### 9a. Verify the deployed candidate
+
+Before creating a tag, the release operator records a **pass** or **hold** on
+the release task. Use the merged release commit from step 9, or the merged
+`main` commit for a hotfix. Repeat this step if the target commit changes.
+Keep private evidence in the restricted release record.
+
+1. **Prepare a controlled rollout.** Record the full candidate SHA, required
+   CI results, previous binary digests, active worker hosts and drain settings.
+   Choose a disposable workspace with a Linux owner and a macOS pull follower.
+   Use dedicated test data and credentials with no publication rights.
+   Stop admissions and let active work settle before replacing any binary.
+   Check migration compatibility and prepare a recoverable state snapshot.
+2. **Deploy the candidate.** Build each platform from that SHA and install
+   through the guarded update path. Verify each installed digest against its
+   own build manifest. Check `orbit --version` and verify that the running
+   service and new workers use the installed build. Keep older workers out
+   of the pool. A version number alone cannot identify a build.
+3. **Run two jobs, one at a time.** Use the normal worker configuration.
+   On the owner, run a small task that writes a disposable fixture, runs a
+   focused test and records the result. On the follower, pull a second task,
+   run its validation and confirm that the owner receives and settles the
+   result exactly once. Disable automatic approval and landing for these
+   jobs. Verify the intended host, build, successful leaf and parent results,
+   expected output and audit record for each job. Confirm that claims and
+   locks clear. An empty drain or a skipped validation does not count.
+4. **Replay the highest-risk change** through the installed path. For a
+   sandbox change, run a previously failing fixture and verify that a
+   forbidden operation still fails. For a migration, open a disposable copy
+   of the previous release's state and verify a read and write after upgrade.
+   Exercise each additional affected platform before clearing it.
+5. **Decide before tagging.** Hold on missing evidence, a failed check,
+   unexpected retries, stale workers or incomplete settlement. Stop new
+   admissions, preserve logs and investigate. Roll back only when the
+   previous build can read the resulting state. Otherwise isolate the
+   candidate and recover from the snapshot or ship a corrected candidate
+   through this same procedure. Recheck the tag target against the tested SHA.
+
+Record the following on the release task before proceeding to step 10.
+
+| Evidence | Record |
+|---|---|
+| Candidate | Full SHA, CI links, host and installed digest for each build |
+| Owner and pull jobs | Run and leaf IDs, execution hosts, outputs, settlement and cleanup |
+| Risk replay | Fixture, expected and observed outcomes, evidence links |
+| Decision | Pass or hold, operator, UTC time, outstanding issues and recovery state |
+
+Passing this check does not authorize publication.
 
 ### 10. Tag and publish
 
@@ -321,7 +370,102 @@ Promote the tagged commit, never the `agent-main` tip. The tag is the commit tha
 
 Why a merge commit: `main`'s ruleset requires a pull request and refuses non-fast-forward pushes, so a direct push cannot move `main`. The merge commit keeps the tagged commit reachable from `main` as the PR's second parent. Squash and rebase merges rewrite the SHA, so they drop that link; never use them for a promotion. `agent-main` never receives the merge, so it needs no back-merge and keeps its no-merge-commits ruleset. Restoring fast-forward promotion needs a ruleset and history change by a repository admin. Until that happens, this is the flow.
 
-If the gate stops, nothing is pushed. A failed `is-ancestor` means the tag is missing or not on `agent-main`: find out why first. A failed merge-tree command can signal conflicts or another Git error; inspect it, resolve any conflicts on `agent-main`, and tag a new release. A failed tree test means `main` holds content the release lacks, such as pending hotfix release bookkeeping or, in the main-first exception, an unbackported [hotfix](#hotfix-flow). Complete the appropriate back-port first. Don't force-push anything.
+If the gate stops, nothing is pushed. A failed `is-ancestor` means the tag is missing or not on `agent-main`: find out why first. A failed merge-tree command can signal conflicts or another Git error; inspect it, resolve any conflicts on `agent-main`, and tag a new release. For hotfix conflicts, stop and see [Promoting the first release after a hotfix](#promoting-the-first-release-after-a-hotfix). A failed tree test means `main` holds content the release lacks, such as pending hotfix release bookkeeping or, in the main-first exception, an unbackported [hotfix](#hotfix-flow). Complete the appropriate back-port first. Don't force-push anything.
+
+#### Promoting the first release after a hotfix
+
+After a hotfix release, the gate's merge-tree step conflicts even when the hotfix bookkeeping is already back-ported. The three-way base is the previous promotion, and since then `main` moved to the hotfix version while the tag moved to the new one, on the same version and CHANGELOG lines. Another release commit on `agent-main` keeps that merge base, so the following tag conflicts on those lines too. Inspect both the conflicted paths and the changes in the merged tree:
+
+```sh
+if merged=$(git merge-tree --write-tree --name-only origin/main "$release"); then
+  :
+else
+  status=$?
+  [ "$status" -eq 1 ] || false
+fi &&
+tree=$(printf '%s\n' "$merged" | sed -n '1p') &&
+git cat-file -e "${tree}^{tree}" &&
+echo 'Conflicted paths:' &&
+printf '%s\n' "$merged" | sed '1d; /^$/,$d' &&
+echo 'Merged-tree differences:' &&
+git diff --no-renames --name-only "$release" "$tree"
+```
+
+Use these lists only to diagnose the conflict. When every conflicted path and every merged-tree difference is a version file, a lockfile or `CHANGELOG.md`, continue with [Align bookkeeping, then promote the tag](#align-bookkeeping-then-promote-the-tag). Any other path means `main` holds content the release lacks, or the tag is missing a back-port: stop and back-port that path. The promotion pull request still carries the tagged commit.
+
+#### Align bookkeeping, then promote the tag
+
+Run this only after the diagnostic above, in a clean checkout and a shell that may exit on failure. Alignment needs Git 2.43 or later for `merge-tree -X`, unlike the normal promotion gate's Git 2.38 requirement. If strategy options are unavailable, upgrade Git and rerun the alignment. Confirm the tag's `CHANGELOG.md` already contains the hotfix section. The script refuses a conflict outside the [version bump table](#4-bump-versions) and `CHANGELOG.md`. It also refuses when preferring the tag on the remaining conflicts would not reproduce the tag's tree, which is what a main-only change or an unbackported hotfix looks like. It then branches from `main`, copies the conflicted paths from the tag, and pushes `align/v<X.Y.Z>` only when a normal merge of that branch with the tag is clean and the merge tree equals the tag.
+
+```sh
+set -eu
+git fetch origin
+tag=v<X.Y.Z>
+release=$(git rev-parse --verify "refs/tags/${tag}^{commit}")
+git merge-base --is-ancestor "$release" origin/agent-main
+if ! git merge-tree --write-tree -X theirs origin/main origin/main >/dev/null; then
+  printf '%s\n' 'cannot use merge-tree strategy options; upgrade to Git 2.43 or later and retry' >&2
+  exit 1
+fi
+set +e
+merged=$(git merge-tree --write-tree --name-only origin/main "$release")
+status=$?
+set -e
+if [ "$status" -eq 0 ]; then
+  printf '%s\n' 'merge is already clean; use the normal promotion gate' >&2
+  exit 1
+fi
+[ "$status" -eq 1 ]
+conflicts=$(printf '%s\n' "$merged" | sed '1d; /^$/,$d')
+[ -n "$conflicts" ]
+while IFS= read -r path; do
+  [ -n "$path" ] || continue
+  case "$path" in
+    CHANGELOG.md|Cargo.toml|Cargo.lock|desktop/Cargo.toml|desktop/Cargo.lock|npm/package.json|server.json|plugin/.claude-plugin/plugin.json|plugin/.codex-plugin/plugin.json|plugin/plugin.json|plugin/mcp.json|plugin/.mcp.json)
+      ;;
+    *)
+      printf 'refusing non-bookkeeping conflict: %s\n' "$path" >&2
+      exit 1
+      ;;
+  esac
+done <<EOF
+$conflicts
+EOF
+set +e
+resolved=$(git merge-tree --write-tree -X theirs origin/main "$release")
+resolved_status=$?
+set -e
+if [ "$resolved_status" -ne 0 ]; then
+  printf '%s\n' 'bookkeeping conflicts do not resolve to the tagged tree' >&2
+  exit 1
+fi
+if [ "$(printf '%s\n' "$resolved" | sed -n '1p')" != "$(git rev-parse "${release}^{tree}")" ]; then
+  printf '%s\n' 'bookkeeping conflicts do not resolve to the tagged tree' >&2
+  exit 1
+fi
+git switch -c "align/${tag}" --no-track origin/main
+while IFS= read -r path; do
+  [ -n "$path" ] || continue
+  if git cat-file -e "$release:$path"; then
+    git checkout "$release" -- "$path"
+  else
+    git rm -f -- "$path"
+  fi
+done <<EOF
+$conflicts
+EOF
+git commit -m "chore: align release bookkeeping with ${tag} before promotion"
+merged=$(git merge-tree --write-tree HEAD "$release")
+if [ "$(printf '%s\n' "$merged" | sed -n '1p')" != "$(git rev-parse "${release}^{tree}")" ]; then
+  printf '%s\n' 'aligned merge tree does not equal the tagged tree' >&2
+  exit 1
+fi
+git push origin "HEAD:refs/heads/align/${tag}"
+```
+
+Open a pull request from `align/v<X.Y.Z>` into `main` and merge it with a merge commit. This commit is the bookkeeping alignment, not a release, so leave it untagged. In the same session, run the [10b](#10b-promote-to-main) gate and merge `promote/v<X.Y.Z>` with **Create a merge commit**. [10c](#10c-confirm-main-and-agent-main-agree) then requires `origin/main^2` to be the tagged commit and `main`'s tree to equal that commit. That merge joins the histories, so later releases use the normal gate.
+
+`-X theirs` prefers the tagged commit, the second argument, on content conflicts. The script pushes nothing when the checks fail.
 
 ### 10c. Confirm `main` and `agent-main` agree
 
@@ -330,6 +474,7 @@ Do this in the same session, after the PR merges:
 ```sh
 git fetch origin &&
 promoted=$(git rev-parse --verify 'origin/main^2') &&
+test "$promoted" = "$(git rev-parse --verify 'refs/tags/v<X.Y.Z>^{commit}')" &&
 git merge-base --is-ancestor "$promoted" origin/agent-main &&
 git diff --quiet "$promoted" origin/main &&
 echo "promoted $promoted"
@@ -345,7 +490,7 @@ The `agent-main` ruleset is a repository ruleset (Settings → Rules), not class
 
 The merge gate stays the same either way. What changes is who repairs the failure. Compare the failed check with the newest `agent-main` run of the same workflow (`gh run list --branch agent-main`, then `gh run view <run-id> --log-failed`). If the same check fails there with the same error, it is a confirmed shared-base failure. Otherwise it is candidate-caused, and you treat it that way until the base shows the same error.
 
-- **Candidate-caused:** commit the repair to the release branch, push it, and wait for all four checks to pass on the new head. Orbit's [PR auto-fix](docs/config/07-crew-recovery.md#pr-auto-fix-repairs) can repair such a failure on the PR branch when Orbit watches the PR.
+- **Candidate-caused:** commit the repair to the release branch, push it, and wait for all four checks to pass on the new head. Orbit's [PR auto-fix](docs/config/27-pr-repair.md#pr-auto-fix-repairs) can repair such a failure on the PR branch when Orbit watches the PR.
 - **Confirmed shared-base failure:** do not change the release branch to get past it. Land the repair on `agent-main` in its own PR, then update the release branch onto the repaired tip and push, so the four checks run again. A release PR that Orbit watches holds with a `base_red` reason and runs no repair agent until the base's check passes. That hold is not a pass.
 
 `qa-sweep` validates recent changes by hand and does not triage CI results, so the release operator owns each failed check until the PR merges.
@@ -370,7 +515,9 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`:
 |---|---|
 | `build-release` | `cargo build -p orbit-cli --release --locked` for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, and `aarch64-unknown-linux-gnu` |
 | `build-bundled-bwrap` | Builds the static bundled Bubblewrap per architecture in a digest-pinned Alpine image and uploads it with its sources and recipe |
-| `publish-release` | Writes `orbit-checksums.txt`, signs it as `orbit-checksums.txt.sig`, and creates the GitHub Release with auto-generated notes |
+| `prepare-release` | Requires all CLI archives, installer and Bubblewrap assets, then signs the checksum manifest |
+| `verify-install` | Installs the signed candidate on all four native targets and checks the packaged version against the tag |
+| `publish-release` | Rechecks the signature, checksums and tag commit, then creates the release with the tagged `CHANGELOG.md` section for its version as the notes. It refuses a missing or empty section, or one over GitHub's 125000-character body limit. Retries refuse an existing release. |
 | `desktop-preflight` | Checks the six Apple secrets and plans the desktop build. Linux is always in the plan. macOS is added only when every secret is present; otherwise the run shows a warning naming the missing ones. Turns the desktop jobs off when `ORBIT_DESKTOP_RELEASE` is `false` |
 | `build-desktop` | Runs `cargo tauri build` in `desktop/` at the tag to make the `.deb` and `.AppImage` for Linux x86_64 and arm64, and, when the secrets are present, a signed, notarized universal macOS `.dmg` |
 | `publish-desktop` | Once `publish-release` has created the release and every planned desktop leg has succeeded, writes `orbit-desktop-version.txt`, signs `orbit-desktop-checksums.txt` over it and exactly the bundles built, and attaches them. A failed Linux leg stops it; a macOS leg the preflight left out does not. Tag pushes, manual backfills, and reruns for the same tag attach one at a time: the publisher already uploading finishes, and a different tag stays independent |
@@ -425,7 +572,7 @@ Use this for a critical fix on a released `main` that can't wait for the next cy
    gh pr create --base main --head "$release_branch"
    ```
 
-   Wait for the required checks and have a release operator merge the PR with **Create a merge commit**. After it merges, tag its merged SHA, checking that it is on the fetched `main` before creating the tag:
+   Wait for the required checks and have a release operator merge the PR with **Create a merge commit**. Run [step 9a](#9a-verify-the-deployed-candidate) on the merged SHA. Only after it passes, check that the tested commit is on the fetched `main` and tag it:
 
    ```sh
    release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
@@ -449,7 +596,7 @@ Use this for a critical fix on a released `main` that can't wait for the next cy
 
    If the hotfix branch combined fix and bookkeeping, instead prepare a commit containing only the release bookkeeping on `backport/<slug>`. Open an ordinary PR into `agent-main` and merge it with squash or rebase. Review the diff to ensure no fix or unrelated development is included. Resolve conflicts on the back-port branch; don't force-push.
 
-5. Don't rebase agent branches onto the new tip. If the 10b gate later reports a conflict on version files or CHANGELOG, stop and raise it with the human. The hotfix release and the next release both bump those files, so resolving the conflict changes which commit gets promoted.
+5. Don't rebase agent branches onto the new tip. If the 10b gate later reports a conflict on version files, lockfiles or `CHANGELOG.md`, leave `agent-main` unchanged and follow [Promoting the first release after a hotfix](#promoting-the-first-release-after-a-hotfix). The hotfix release and the next release both bump those files; editing them on `agent-main` would promote a commit other than the tag. If a conflict or a merged-tree difference is any other file, stop and back-port it.
 
 ### Exception: main first
 

@@ -99,17 +99,23 @@ fn in_isolated_child_with_provider_paths(test: &str) -> bool {
     false
 }
 
-pub(super) fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::OrbitRuntime {
+pub(super) fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::Run {
     use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
     use orbit_core::runtime::context::ActorIdentity;
 
-    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&fixture.repo, Some(&fixture.root))
-        .unwrap();
+    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(
+        &orbit_common::Env::capture(),
+        &fixture.repo,
+        Some(&fixture.root),
+    )
+    .unwrap();
     assert!(roots.global_root.starts_with(fixture._temp.path()));
-    orbit_cmd::test_support::open_resolved_roots(roots)
-        .map(orbit_core::composition::Opening::into_runtime)
-        .unwrap()
-        .with_actor(ActorIdentity::human("fixture"))
+    orbit_core::runtime::with_actor(
+        orbit_cmd::test_support::open_resolved_roots(roots)
+            .and_then(orbit_core::composition::Opening::into_run)
+            .unwrap(),
+        ActorIdentity::human("fixture"),
+    )
 }
 
 pub(super) fn set_policy(fixture: &Fixture, key: &str, value: &str) {
@@ -188,7 +194,7 @@ fn append_global_config(fixture: &Fixture, toml: &str) {
 /// evaluate the consumer until it settles; the review task it minted, if any.
 pub(super) fn land_and_evaluate(
     fixture: &Fixture,
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     content: &str,
 ) -> Option<String> {
     land_tasks_and_evaluate(fixture, runtime, content, &[])
@@ -198,16 +204,16 @@ pub(super) fn land_and_evaluate(
 /// unattributed one when there are none.
 pub(super) fn land_tasks_and_evaluate(
     fixture: &Fixture,
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     content: &str,
     task_ids: &[String],
 ) -> Option<String> {
-    let definition = orbit_core::app::auto_task::auto_task_show(runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     evaluate_auto_task(runtime, &definition, false, Utc::now()).unwrap();
-    let consumer = consumer_key(runtime, "auto-task", CONSUMER).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let before = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -459,9 +465,12 @@ fn after_landing_review_mints_exactly_when_the_auto_task_is_enabled() {
 
     toggle(&fixture, "on");
     let runtime = open_runtime(&fixture);
-    let listed = runtime
-        .run_tool_as_human("orbit.auto_task", json!({"action": "list"}))
-        .unwrap();
+    let listed = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &runtime,
+        "orbit.auto_task",
+        json!({"action": "list"}),
+    )
+    .unwrap();
     let listed_consumer = listed
         .as_array()
         .unwrap()
@@ -574,12 +583,12 @@ fn doctor_fails_while_the_after_landing_consumer_cannot_review_landed_work() {
 
     // An admitted review task that closed without coverage wedges it.
     let runtime = open_runtime(&fixture);
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
-    let consumer = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let baselined = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -622,6 +631,7 @@ fn doctor_fails_while_the_after_landing_consumer_cannot_review_landed_work() {
             created_at: now,
             max_attempts: 2,
             retry_until: now + chrono::Duration::hours(24),
+            security: None,
         },
         input_digest: "fixture-input".into(),
         attempt: 1,
@@ -697,12 +707,12 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     retarget(&fixture, &trigger());
     toggle(&fixture, "on");
     let runtime = open_runtime(&fixture);
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
-    let consumer = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let baselined = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -731,7 +741,7 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     assert_eq!(adopted.baseline, baselined.baseline);
     assert_eq!(adopted.covered, baselined.covered);
 
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
@@ -801,7 +811,7 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     retarget(&fixture, &moved);
     assert_doctor_fails(&fixture, "not adopted automatically: branch_changed");
     let runtime = open_runtime(&fixture);
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let held = evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
@@ -1257,7 +1267,7 @@ fn historical_timing_spellings_keep_task_commands_and_config_writes_usable() {
 #[test]
 fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
     use orbit_core::app::doctor::remove_retired_config_keys;
-    use orbit_core::runtime::OrbitRuntime;
+
     const TEST: &str = "review_after_landing_cli::doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability";
     if !in_isolated_child(TEST) {
         return;
@@ -1283,9 +1293,9 @@ fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
             format!("[review]\ntiming = {alias:?}\n[operation]\nreview_minutes = 30\n"),
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-        let before = runtime.operation_policy().clone();
-        let repaired = remove_retired_config_keys(&runtime).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+        let before = runtime.base().operation_policy().clone();
+        let repaired = remove_retired_config_keys(runtime.base()).unwrap();
         assert!(
             repaired
                 .removed
@@ -1295,11 +1305,11 @@ fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
         let document: toml::Value =
             toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(document["review"]["timing"].as_str(), Some(canonical));
-        let reloaded = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-        assert_eq!(reloaded.operation_policy(), &before, "{alias}");
+        let reloaded = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+        assert_eq!(reloaded.base().operation_policy(), &before, "{alias}");
         let saved = std::fs::read(&path).unwrap();
         assert!(
-            remove_retired_config_keys(&reloaded)
+            remove_retired_config_keys(reloaded.base())
                 .unwrap()
                 .removed
                 .is_empty()

@@ -13,14 +13,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
-use crate::OrbitRuntime;
 use crate::app::review::gate::review_gate_admit;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::run::seed_default_jobs;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
-use crate::application::contracts::EngineHostPort;
-use crate::application::test_support::runtime_with_workspace_config;
+use crate::composition::tests::fixture::runtime_with_workspace_config;
+use crate::runtime::Run;
 
 /// Workspace config with a before-PR reviewer crew distinct from the
 /// implementer; tests append further `[review]` keys.
@@ -28,7 +28,7 @@ pub(super) const BEFORE_PR: &str = "[crews.reviewers]\nmodel = \"review-model\"\
 
 pub(super) struct Fixture {
     pub(super) _root: TempDir,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) repo: PathBuf,
 }
 
@@ -49,7 +49,7 @@ impl Gated {
         let workspace = self.fixture.repo.join(".orbit");
         fs::write(workspace.join("config.toml"), config_toml).expect("rewrite config");
         self.fixture.runtime =
-            OrbitRuntime::from_roots(&self.fixture.runtime.global_root(), &workspace)
+            crate::composition::from_roots(&self.fixture.runtime.base().global_root(), &workspace)
                 .expect("reopen runtime");
     }
 
@@ -97,7 +97,7 @@ impl Gated {
 /// `main` branch has one commit.
 fn fixture(config_toml: &str) -> Fixture {
     let (root, runtime, repo) = runtime_with_workspace_config(Some(config_toml));
-    seed_default_jobs(&runtime.global_root().join("resources/jobs"), true)
+    seed_default_jobs(&runtime.base().global_root().join("resources/jobs"), true)
         .expect("seed the shipped job catalog");
     git(&repo, &["init"]);
     git(&repo, &["checkout", "-b", "main"]);
@@ -136,7 +136,7 @@ pub(super) fn git(current_dir: &Path, args: &[&str]) -> String {
 }
 
 /// A task in progress whose scope is the seeded source file.
-fn seed_task(runtime: &OrbitRuntime, title: &str) -> Task {
+fn seed_task(runtime: &Run, title: &str) -> Task {
     task::add_task(
         runtime,
         TaskAddParams {
@@ -156,14 +156,14 @@ fn seed_task(runtime: &OrbitRuntime, title: &str) -> Task {
 
 /// Persist a delivery run for `job` carrying the captured review admission,
 /// and bind the tasks to it as the pipeline would.
-fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRun {
+fn admitted_run(runtime: &Run, job: &str, task_ids: &[String]) -> JobRun {
     let mut input = json!({
         "task_ids": task_ids,
         "base_branch": "main",
         "base_sync": "local",
         "allowed_crews": [],
     });
-    crate::app::port::JobReview(runtime)
+    crate::app::port::JobReview(runtime.stored())
         .install_review_admission(job, &mut input, None, false)
         .expect("capture admission");
     let run = RunLifecycle::insert_job_run(
@@ -180,7 +180,7 @@ fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRu
 }
 
 /// Point the tasks at `run_id`, as admitting them to a delivery run does.
-fn bind_tasks(runtime: &OrbitRuntime, task_ids: &[String], run_id: &str) {
+fn bind_tasks(runtime: &Run, task_ids: &[String], run_id: &str) {
     for task_id in task_ids {
         task::update_task(
             runtime,

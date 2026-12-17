@@ -17,7 +17,7 @@ use crate::entry::resolved::Resolved;
 /// Orbit skill; help keeps the safety rule and a pointer to it.
 const SERVE_CONTRACT_HELP: &str = "\
 Omit `--operator` for any server an agent launches: without it a session holds agent \
-capability only.\n\
+capability only. \
 Mode, authority, workspace binding, attribution, role and toolset rules: installed Orbit \
 skill `references/tool-surface-mcp-serve.md` (Serving MCP).";
 
@@ -36,13 +36,9 @@ pub struct McpCommand {
 pub enum McpSubcommand {
     /// Initialize MCP client integration for the current workspace
     ///
-    /// New entries register agent-only authority, as bare `orbit mcp serve`
-    /// does. Existing operator entries retain their launch and workspace
-    /// binding; remove the entry first to replace it with agent authority.
-    /// `--federated` instead adds a separate client entry for the
-    /// session-unbound mux and preserves the default v1 entry. For the
-    /// operator-authorized integration (workflow dispatch and
-    /// `orbit.command.exec`), pass `--operator` or use `orbit workspace init --mcp`.
+    /// New entries use agent authority; existing operator entries keep their binding. Use
+    /// --operator for operator authority. Details: installed orbit skill reference
+    /// `cli-command-help-details.md`.
     Init(InitArgs),
     /// Remove MCP client integration for the current workspace
     Remove(RemoveArgs),
@@ -54,14 +50,9 @@ pub enum McpSubcommand {
     /// Orbit reached through an SSH tunnel, for example. `orbit mcp serve`
     /// remains the stdio server that MCP clients launch directly.
     ///
-    /// Each accepted connection is an independent MCP session against the same
-    /// server-local tool surface, resolved and audited exactly as a stdio session
-    /// is. The socket accepts a connection only when the peer's user id is the
-    /// server's. A different user is refused before any MCP message is read. It
-    /// binds loopback unless a wider bind is asked for explicitly. A remote TCP
-    /// peer has no local user id and is refused; reach the listener through an
-    /// SSH tunnel as this user. HTTP requests, including those sent by browser
-    /// pages, are closed before their bodies can be dispatched as MCP messages.
+    /// Each connection is a separate MCP session. Only the server user may connect; use
+    /// an SSH tunnel for remote access. HTTP requests are rejected. Details: installed
+    /// orbit skill reference `cli-command-help-details.md`.
     ///
     /// `--workspace <selector>` binds every accepted session to that workspace
     /// by default, as `orbit mcp serve --workspace` does; a client that
@@ -114,6 +105,14 @@ pub struct ServeArgs {
         requires = "remote_caller_machine_id"
     )]
     pub worker_host: bool,
+    /// The SSH caller supplied the complete surface selection.
+    #[arg(
+        long,
+        hide = true,
+        requires = "remote_caller_machine_id",
+        conflicts_with = "mode"
+    )]
+    pub remote_surface: bool,
     /// Serve the operator profile with operator authority for governed operations
     #[arg(long)]
     pub operator: bool,
@@ -217,7 +216,15 @@ impl ServeArgs {
                 // An Orbit SSH route (the mux, a worker or drain route) names
                 // no role or toolset: its caller filters, so this end serves
                 // them all.
-                let toolsets = if self.toolset.is_none()
+                let toolsets = if self.remote_surface {
+                    configured_mcp_toolsets(
+                        &global_root,
+                        self.role.as_deref(),
+                        self.toolset.as_deref(),
+                        env,
+                        true,
+                    )?
+                } else if self.toolset.is_none()
                     && self.role.is_none()
                     && self.remote_caller_machine_id.is_some()
                 {
@@ -274,7 +281,7 @@ pub(super) fn resolve_mcp_toolsets(
         .and_then(OsStr::to_str)
         .filter(|value| !value.trim().is_empty())
     else {
-        return configured_mcp_toolsets(global_root, role_flag, toolset_flag, env);
+        return configured_mcp_toolsets(global_root, role_flag, toolset_flag, env, false);
     };
     let selection = McpToolsetSelection::default_only();
     match selection.clone().with_stamped_names(stamped.split(',')) {
@@ -310,6 +317,7 @@ fn configured_mcp_toolsets(
     role_flag: Option<&str>,
     toolset_flag: Option<&str>,
     env: &Env,
+    ignore_config: bool,
 ) -> Result<McpToolsetSelection, OrbitError> {
     let flagged_role = role_flag
         .map(|role| {
@@ -318,7 +326,7 @@ fn configured_mcp_toolsets(
         })
         .transpose()?;
     let flagged_toolsets = toolset_flag.map(|list| list.split(',').collect::<Vec<_>>());
-    let config = if flagged_role.is_some() && flagged_toolsets.is_some() {
+    let config = if ignore_config || (flagged_role.is_some() && flagged_toolsets.is_some()) {
         None
     } else {
         match orbit_config::ResolvedConfig::load(

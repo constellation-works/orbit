@@ -244,7 +244,7 @@ operator_only = [" spend "]
         } else {
             workspace.path().join("config.toml")
         };
-        let expected_file = expected_path.display().to_string();
+        let expected_file = crate::redact_home_dir(&expected_path.display().to_string());
         assert!(
             message.contains(&expected_file),
             "{label}: error `{message}` should name `{expected_file}`"
@@ -301,7 +301,7 @@ operator_only = ["election"]
         } else {
             workspace.path().join("config.toml")
         };
-        let expected_file = expected_path.display().to_string();
+        let expected_file = crate::redact_home_dir(&expected_path.display().to_string());
         assert!(
             message.contains(&expected_file),
             "{label}: error `{message}` should name `{expected_file}`"

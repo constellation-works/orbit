@@ -59,7 +59,7 @@ replaced; quiesce that holder, retry, then reconnect.
 
 Rerunning the same command is idempotent and finishes partial convergence;
 `needs_recovery` (exit 4) carries the exact retry command in
-`local_candidate.retry_command`. Full procedure: [upgrades runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-20-upgrades.md).
+`local_candidate.retry_command`. Full procedure: [upgrades runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-47-mirror-and-candidate-deploys.md#deploy-a-locally-built-candidate-pinned-to-a-source-commit).
 
 ### Reclaim what deploys leave behind
 
@@ -85,4 +85,4 @@ and any deployment whose `orbit-local-candidate` manifest names the bytes of the
 installed or rollback executable. Links are removed, never followed.
 
 Full rule: the ["Reclaim old deployments and backups" section of the upgrades
-runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-20-upgrades.md#reclaim-old-deployments-and-backups).
+runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-47-mirror-and-candidate-deploys.md#reclaim-old-deployments-and-backups).

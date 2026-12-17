@@ -3,8 +3,9 @@
 Contents:
 
 - [4. Escalate by class](#4-escalate-by-class)
-- [Request comment shape](#request-comment-shape)
-- [5. Record refusals and capability failures](#5-record-refusals-and-capability-failures)
+- [A warn that keeps standing](#a-warn-that-keeps-standing)
+- [Request comment shape](resident-cycle-escalate-requests.md#request-comment-shape)
+- [5. Record refusals and capability failures](resident-cycle-escalate-requests.md)
 
 ## 4. Escalate by class
 
@@ -40,29 +41,36 @@ tags. A seated cycle may answer its addressed peer requests. See
 [Resident consensus requests](tool-surface-decisions.md#resident-consensus-requests).
 
 Use a separate human-crew task for an ordinary operator escalation outside
-consensus policy, including a security choice on a machine-owned repair. Leave
-a machine-owned repair on its assigned crew. Raising an ordinary operator
-request on that repair is refused.
+consensus policy, including a security choice on a machine-owned repair (leave
+that repair on its assigned crew; raising on it is refused).
 
-A warning posted afterwards, with no returned id, is
-not an open decision: do not store it in `requests[]`, do not cite it as
-decision evidence, and do not set outcome `waiting` for it. The next wake
-uses the route below, or records a named capability failure. It does not repeat
-the refused repair as the target,
-and it does not keep waking as if the warning were pending.
+When the denied tool and targets are already known at first escalation (e.g.,
+disposing of `pilot_already_landed` proposals with `orbit.task.update`, or
+discarding a candidate), attach concrete `acts` (`orbit` or `script`) on the
+**first** `orbit.decision` action `raise` (omit `task_id` for an `act-request`
+holder; [Acts](tool-surface-decisions-acts.md)).
+
+Do not open a plain question first only to raise a second act request after the
+operator answers, and do not relay a raw `orbit` command an act can carry; the
+human approval gate stays intact.
+
+A warning posted afterwards with no returned id is not an open decision: do not
+store it in `requests[]`, cite it as decision evidence, or set outcome `waiting`.
+On the next wake, use the route below or record a capability failure; do not
+repeat the refused repair target.
 
 To escalate, in this order:
 
-1. Reuse an open choice before filing. The same question, ignoring case and
-   spacing, and the same topic, is one request. Raise `orbit.decision` action
-   `raise` on the human-crew task that already holds it. A replay returns
-   `deduplicated: true` and the same `id`, including while the open-request
-   cap would refuse a new request. Do not file another human-crew task for
-   that question.
+1. Reuse an open choice before filing. The same question (ignoring case and
+   spacing), topic and option count on the same holder is one request. Raise
+   `orbit.decision` action `raise` on that holder. A replay returns
+   `deduplicated: true` and the same `id`, including while the open-request cap
+   would refuse a new request. A different option count on that holder is
+   refused until answered. Do not file another human-crew task for that question.
 2. If this question has no recorded request id, read the latest checkpoint's
    `actions[]` for an entry of kind `open-request-cap` whose `subject` names a
-   human-crew task id for this question. Retry the raise on that same task. Do this on a wake whose brief and `requests[]` carry no decision
-   request id.
+   human-crew task id for this question. Retry the raise on that same task. The
+   entry covers a refusal by any cap.
    - Do not file another human-crew task. If the cap still refuses,
      carry that same entry on this cycle's one checkpoint. One retry of that raise per
      wake. An answer frees a slot. Until then the same question still dedupes,
@@ -76,7 +84,7 @@ To escalate, in this order:
    - When none is configured, or more
      than one exists and the mandate names none of them, do not guess, do not
      read a `human_crew` field from task show, and do not assign an agent crew.
-     Record that capability failure as in [Record refusals and capability failures](#5-record-refusals-and-capability-failures) and
+     Record that capability failure as in [Record refusals and capability failures](resident-cycle-escalate-requests.md) and
      continue the cycle; the one checkpoint still comes at the end. The next wake retries this discovery or records the same
      failure.
 4. Leave the machine-owned repair on its own crew. The human-crew task is a
@@ -85,17 +93,19 @@ To escalate, in this order:
    entry in `relations` represent the same admission-holding prerequisite
    edge: supply each prerequisite once, in one of the two fields, not both.
    Link anything else that does not gate admission with `related_to`.
-5. Raise on that human-crew task: a question of one or two sentences, and two
-   to four options. Each option is `{label, consequence, recommended, risk_tier}`.
-   `label` and `consequence` are one line each. Exactly one option has
-   `recommended: true`, and it is listed first. `risk_tier` is `routine`,
-   `reversible`, `irreversible`, `authority` or `spend`. Pass the same `topic`
-   on every retry when you set one. The filer is the session, not an input
-   `model`.
+5. Raise on that human-crew task (or omit `task_id` for concrete `acts`): a
+   1–2 sentence question and 2–4 options (or one option with `acts`, which gains
+   `"Leave it"`). Each option has `{label, consequence, recommended, risk_tier}`
+   (one-line label/consequence, one `recommended: true` listed first; `acts`
+   options are `authority`-tiered).
+
+   Keep `topic` stable on retries. Brokered raises use the 20-per-workspace and
+   5-per-resolved-filer caps. The 5-per-MCP-session cap applies only when a
+   raise carries an MCP origin session; brokered resident raises carry none.
 6. Only an `id` the raise returns is an answerable decision. Cite it even
    when `deduplicated` is true. Write a `resident.request` comment on the
    assignment (an `orbit.task.update` comment carrying that JSON record, shaped
-   as in [Request comment shape](#request-comment-shape)) with
+   as in [Request comment shape](resident-cycle-escalate-requests.md#request-comment-shape)) with
    `decision_request` set to that id and `task` set to the human-crew task, so
    the assignment's thread shows the question without opening the human task.
    - List it in checkpoint `requests[]` too: `decision_request` is the id,
@@ -106,17 +116,15 @@ To escalate, in this order:
      - Every escalation that needs the operator also gets a warn notice ([Status
        line and warns](resident-cycle-checkpoint.md#6-status-line-and-warns)) whose decision evidence is
        that same id.
-7. When the open-request cap refuses the raise after the human task was filed
-   (5 open agent-raised requests per filer, 20 per workspace; the message
-   says nothing was raised), nothing was written and no request id exists.
-   Keep the filed task.
-   - Record an `actions[]` entry with kind `open-request-cap`, result
-     `refused` and `subject` set to the human-crew task id (no decision
-     request id exists).
-   - Copy that entry forward, with the same task id in `subject` and a new key,
-     on every later checkpoint until a raise on that task returns an id. The next wake uses step 2, including when no request id was recorded.
-     Do not file a second human-crew task for the same question, and do not fold
-     this question into a different open request.
+7. If any applicable open-request cap refuses the raise after a human task is
+   filed (the message says nothing was raised), no request id exists; keep and
+   reuse that task.
+   - Record `actions[]` with kind `open-request-cap`, result `refused` and the
+     human-crew task id as `subject`.
+   - Copy that action forward at each checkpoint with the same subject and a
+     new key until a raise on that task returns an id. Retry step 2 at the next
+     wake, even without an id. Never file a duplicate task or fold the question
+     into another request.
 8. A raise whose message says the target is not assigned to a human crew
    names the supported call: file a human-crew task and raise there. Do not
    retry the refused target. That call is the route the refusal names, not a
@@ -125,126 +133,53 @@ To escalate, in this order:
 A refused raise, a warn that cites no returned id, or prose that a decision
 is pending is not an answerable decision.
 
-### Request comment shape
+### A warn that keeps standing
 
-Step 6 writes this record as an `orbit.task.update` comment on the assignment.
-Copy it and replace each value with one from your brief or from the raise. All
-twelve keys are required, and an unknown key is refused.
+The brief's `standing_warns` lists each warn or blocked reason the newest
+observed checkpoint restated: `kind`, `subject`, `reason`,
+`restated_checkpoints` and a `state`.
 
-```json
-{
-  "kind": "resident.request",
-  "schema": 1,
-  "mandate": "TASK-1",
-  "cycle": "rcy-example",
-  "id": "export-column",
-  "decision_request": "DR-example",
-  "task": "TASK-2",
-  "class": "product_scope",
-  "question": "Drop the export column from this release, or keep it and move the date?",
-  "recommended": "drop",
-  "blocking": false,
-  "blocks": []
-}
-```
+- `restated_checkpoints` counts the consecutive observed checkpoints carrying
+  the same wording, skipping a synthesized `incomplete` checkpoint and an
+  escalation-only `warn-escalation` checkpoint for the same subject: neither
+  counts nor ends the streak.
+- Three observed restatements with no change escalate once; never write
+  "still stands" a fourth time.
+- Only an ordinary observed gap restarts the count: a checkpoint you wrote
+  with neither the `warn`/`blocked` entry nor a `warn-escalation` entry for
+  the same subject. A reworded ask is a new ask and counts from one.
 
-- `kind` is `resident.request` and `schema` is `1`.
-- `mandate` is this assignment's own task id, the task the comment is written
-  on. Any other id is refused.
-- `cycle` is the live cycle id from the brief. A stale cycle is refused.
-- `id` is the stable resident request ID for the question: unique within the
-  assignment, not the cycle, and chosen when the question is first raised (for
-  example `export-column`). Repeat the same value in each later cycle while the
-  question stays open, and on the checkpoint entry below.
-  - Never reuse a bare cycle label such as `q1` for another question: answers
-    are matched to requests by this `id` across the assignment's history, so a
-    reused `id` attaches a prior human quote to the new question.
-- Build the comment from the decision object returned by `orbit.decision` raise,
-  including when `deduplicated` is true. Set `decision_request` to its `id`, and
-  copy its `summary` into `question`. Set `recommended` to the `label` in its
-  `answers[]` entry whose `id` matches the returned `recommended` answer id.
-  - Do not use the retry's submitted question or option label for these fields:
-    a deduplicated raise returns the original decision unchanged. Never invent
-    an id. A relay that answers this question can pass `decision_request` as its
-    `request_id`, which names exactly one request. Prefer it to the short `id`,
-    which another request may share.
-- `task` is the human-crew task that holds the decision, not the repair.
-- `class` is one of the eight values below.
-- `blocking` is `true` only when the question must stop work the checkpoint
-  lists. Escalations are non-blocking by default.
-- `blocks` lists the task ids that wait on the answer, or `[]` when none do.
+- `restated`: fewer than three. Carry on.
+- `escalate`: do this cycle's one escalation, below. A `failed` or `refused`
+  escalation leaves the ask here.
+- `escalated`: an earlier checkpoint escalated it with result `ok` or
+  `already_done`. Do not repeat it; wait for the answer.
+- `covered`: an open landing-stop request already asks for the pull request
+  an open warn names by a key ending in `pr-<number>` or by `pull_request`
+  evidence (`detail.landing_stop_request`; see [step 6](resident-cycle-checkpoint.md#6-status-line-and-warns)). Do not raise another request or post a
+  higher notice. Cite that request id in an `actions[]` entry of kind
+  `warn-covered` with `subject` the warn's key and `ref` the request id. Core
+  raises and closes those requests.
 
-For example, the first raise returns these decision fields:
+On `escalate`, in this order:
 
-```json
-{
-  "id": "DR-example",
-  "summary": "Drop the export column?",
-  "answers": [
-    {"id": "drop", "label": "Drop"},
-    {"id": "keep", "label": "Keep"}
-  ],
-  "recommended": "drop"
-}
-```
+1. Check the act first. If it is within your own grant (`authority.rights`;
+   for example a requeue under `dispatch`, see
+   [resident-cycle-authority.md](resident-cycle-authority.md)), do it rather
+   than escalate, record it in `actions[]` and close the warn.
+2. Otherwise raise one `orbit.decision` above; for a known Orbit write or script
+   outside your grant, attach concrete `acts` on that first raise instead of
+   relaying a command or opening a plain ask, and cite its id in warn `evidence`.
+   Where no decision or act fits, re-post the notice at `incident` under
+   `resident:<mandate id, lowercase>:escalated:<blocker>`. For a blocked reason
+   with nobody to ask yet, raise to whoever can clear it or comment on the blocker.
+3. Record it in this cycle's checkpoint as an `actions[]` entry of kind
+   `warn-escalation`, `subject` the same key (or task id) as the `warn` or
+   `blocked` entry, `ref` the decision id or the escalated notice's key. Keep
+   the `warn` or `blocked` entry in that checkpoint too, as in every cycle the
+   ask stands.
+   - Only `ok` or `already_done` entries keep the next cycles from escalating
+     again, under the counting rules above: only an ordinary observed gap
+     restarts the count, and a reworded ask counts from one.
 
-A retry with the same normalized question and topic submits `Keep` as
-recommended, but returns the original decision with `deduplicated: true`. The
-comment still uses `decision_request: "DR-example"`,
-`question: "Drop the export column?"`, and `recommended: "Drop"`, taken from
-that returned decision.
-
-Accepted `class` values, one per escalation class in section 4:
-
-- `product_scope`: a deliverable is added, dropped or reshaped, or
-  human-written acceptance criteria change.
-- `architecture`: a new dependency, persisted record, public contract or
-  ADR-level choice.
-- `security`: auth, sandboxing, secrets, security policy, or the disposition
-  of a security finding.
-- `material_cost`: concurrency or crew tier goes beyond the mandate, or a
-  spend is material.
-- `irreversible`: force pushes, deleting branches or records, releases, tags,
-  publishing.
-- `authority`: anything outside the grant, including what a relay seems to
-  authorise.
-- `cross_mandate_conflict`: mandates conflict over the same files.
-- `human_reserved`: a merge or approval the workspace reserves for the human.
-
-Write the spelling exactly as shown. `product-scope` and any other spelling
-are refused. `routine` and `reversible` are valid only for a checkpoint's
-`decisions[].class`, not for a request.
-
-Add the same question to the checkpoint's `requests[]` with the same `id`,
-`decision_request` and `task`:
-
-```json
-{"id": "export-column", "decision_request": "DR-example", "task": "TASK-2", "blocking": false}
-```
-
-Across cycles, the same open question keeps `export-column` in each cycle's
-`requests[]`. A different question raised in a later cycle, such as which export
-format to ship, takes a new `id` that no earlier request on this assignment used
-(`export-format`), not `export-column` or a bare cycle label such as `q1`.
-
-The decision request stays the answer surface. The operator answers it there,
-not in this comment. The comment and the checkpoint entry only index that id,
-so do not raise a second decision for the same question.
-
-## 5. Record refusals and capability failures
-
-Record a capability failure as an `actions[]` entry with kind
-`capability-failure` and result `failed`. `subject` is one line naming the
-failure and, for a named refusal, its code and message:
-`capability failure: no human crew configured`,
-`capability failure: ambiguous human crew`, or
-`capability failure: capability_denied; <message>`.
-
-The open-request cap is an `actions[]` entry with kind `open-request-cap`,
-result `refused` and the human-crew task id as `subject`, as in
-[Escalate by class](#4-escalate-by-class). Carry that entry forward until the
-raise on that task returns an id. Dropping it on a later checkpoint leaves the
-next wake with no request id and no task id. Something that broke or
-contradicted an assumption is also friction (`orbit.friction` action `add`).
-
-Steps 6 and 7, the status line, warns and the checkpoint, are in [resident-cycle-checkpoint.md](resident-cycle-checkpoint.md).
+See [Request comment shape and refusal records](resident-cycle-escalate-requests.md) for the remaining guidance.

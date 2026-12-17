@@ -34,6 +34,26 @@ pub struct TaskCancellationPolicy {
     pub provenance: Option<RunCancellationProvenance>,
 }
 
+impl<'de> Deserialize<'de> for TaskCancellationPolicy {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct StoredPolicy {
+            block: bool,
+            note: String,
+            provenance: Option<RunCancellationProvenance>,
+        }
+        let stored = StoredPolicy::deserialize(deserializer)?;
+        let provenance = stored
+            .provenance
+            .or_else(|| decode_legacy_cancellation_note(&stored.note));
+        Ok(Self {
+            block: stored.block,
+            note: stored.note,
+            provenance,
+        })
+    }
+}
+
 /// The actor, source and reason supplied when a run was cancelled.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RunCancellationProvenance {
@@ -53,26 +73,6 @@ impl RunCancellationProvenance {
             reason: reason.map(str::to_owned),
             legacy: false,
         }
-    }
-}
-
-impl<'de> Deserialize<'de> for TaskCancellationPolicy {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct StoredPolicy {
-            block: bool,
-            note: String,
-            provenance: Option<RunCancellationProvenance>,
-        }
-        let stored = StoredPolicy::deserialize(deserializer)?;
-        let provenance = stored
-            .provenance
-            .or_else(|| decode_legacy_cancellation_note(&stored.note));
-        Ok(Self {
-            block: stored.block,
-            note: stored.note,
-            provenance,
-        })
     }
 }
 
@@ -211,6 +211,7 @@ fn skip_legacy_provenance(value: &Option<RunCancellationProvenance>) -> bool {
 }
 
 /// Decode the pre-provenance policy shape at its storage boundary.
+// compat-until: 2026-11-28 (25266df53, ORB-19993)
 fn decode_legacy_cancellation_note(note: &str) -> Option<RunCancellationProvenance> {
     let rest = note.trim().strip_prefix("run cancelled by ")?;
     let (actor, reason) = rest

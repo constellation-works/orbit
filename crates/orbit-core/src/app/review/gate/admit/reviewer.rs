@@ -9,11 +9,13 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 
-use super::super::context::GateContext;
-use crate::OrbitRuntime;
 use crate::app::review::ReviewCandidateSizePort;
 use crate::app::review::crew::{pool_source, pre_landing_review_crew_unset};
-use crate::application::contracts::AutoEffortSubject;
+use crate::app::review::gate::context::GateContext;
+use crate::app::task::AutoEffortSubject;
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::enforce_crew_allowlist;
 use crate::unit::crew_pool::{self, seeded_crew_ticket};
 
@@ -26,13 +28,13 @@ use crate::unit::crew_pool::{self, seeded_crew_ticket};
 /// and candidate head, so a resumed admission chooses the same reviewer.
 /// Returns the crew with the provenance its reviewer record carries.
 pub(super) fn resolve_reviewer_crew(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     admission: &ReviewAdmission,
     context: &GateContext,
     base: &str,
     head: &str,
 ) -> Result<ReviewGateReviewer, OrbitError> {
-    let run = crate::app::run::get_job_run_backend(runtime, &context.run_id)?;
+    let run = crate::app::run::get_job_run_backend(runtime.stored(), &context.run_id)?;
     let run_input = run.and_then(|run| run.input).unwrap_or(Value::Null);
     let allowlist = runtime.crew_allowlist_from_input(&run_input)?;
     if !admission.crew_pool.is_empty() {
@@ -55,7 +57,7 @@ pub(super) fn resolve_reviewer_crew(
             .iter()
             .any(|candidate| candidate.auto_effort.is_some())
         {
-            let subject = review_auto_effort_subject(runtime, context, base, head);
+            let subject = review_auto_effort_subject(runtime.base(), context, base, head);
             crew_pool::reresolve_auto_candidates(runtime, candidates, &subject)?
         } else {
             candidates
@@ -100,7 +102,7 @@ pub(super) fn resolve_reviewer_crew(
             reviewer.crew_source = format!(
                 "{}; {}",
                 reviewer.crew_source,
-                crate::application::contracts::auto_effort_note(choice)
+                crate::app::task::auto_effort_note(choice)
             );
         }
         reviewer.auto_effort = draw.auto_effort;
@@ -149,7 +151,7 @@ fn admitted_reviewer(crew: &Crew, source: String) -> ReviewGateReviewer {
 /// the reviewed tasks. Seeded by the run and head, so a resumed admission
 /// resolves alike.
 fn review_auto_effort_subject(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     context: &GateContext,
     base: &str,
     head: &str,
@@ -193,7 +195,7 @@ pub(super) fn held_reviewer(reviewer: &ReviewerIdentity) -> ReviewGateReviewer {
 }
 
 pub(in crate::app::review::gate) fn reviewer_identity(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     context: &GateContext,
     reviewer: &ReviewGateReviewer,
 ) -> Result<ReviewerIdentity, OrbitError> {
@@ -217,7 +219,7 @@ pub(in crate::app::review::gate) fn reviewer_identity(
 /// next candidate is a new review. This does not reserve an attempt, load Git
 /// objects or write a manifest.
 pub(super) fn preflight_budget(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     context: &GateContext,
 ) -> Result<ReviewGateAdmissionOutput, OrbitError> {
     let lineage = context.lineage_key();

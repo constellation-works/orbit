@@ -98,6 +98,10 @@ impl Agent {
         self.runtime.supports_continuity()
     }
 
+    pub fn conversation_ref(&self, stdout: &[u8]) -> Option<String> {
+        self.runtime.conversation_ref(stdout)
+    }
+
     pub fn resume_failed(&self, exit_code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> bool {
         self.runtime.resume_failed(exit_code, stdout, stderr)
     }

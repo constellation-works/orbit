@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::task;
+use crate::runtime::Run;
 
 /// Lifecycle half of workflow admission: is this task's *status* one a
 /// workflow may start from?
@@ -28,7 +29,7 @@ use crate::app::task;
 /// standing approval. Callers re-ask this question at the dispatch and
 /// start boundaries so a withdrawal that lands during the wait wins.
 pub(crate) fn ensure_task_can_enter_workflow_as_system(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     workflow: &str,
 ) -> Result<Task, OrbitError> {
@@ -40,26 +41,27 @@ pub(crate) fn ensure_task_can_enter_workflow_as_system(
 /// ship's operator override passes false, and it records the override
 /// before its run starts.
 pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     workflow: &str,
     honour_schedule: bool,
 ) -> Result<Task, OrbitError> {
-    let task = task::get_task(rt, id)?;
+    task::ensure_task_not_closing(rt.stored(), id)?;
+    let task = task::get_task(rt.stored(), id)?;
     if matches!(task.status, TaskStatus::Backlog | TaskStatus::InProgress) {
-        match crate::app::task::pilot::pilot_admission_hold(rt, id)? {
+        match crate::app::task::pilot::pilot_admission_hold(rt.host(), id)? {
             Some(crate::app::task::pilot::PilotAdmissionHold::StaleAssessment(detail)) => {
                 return Err(OrbitError::InvalidInput(detail));
             }
             Some(crate::app::task::pilot::PilotAdmissionHold::HostOperational(hold)) => {
                 if task.status == TaskStatus::Backlog {
-                    crate::app::task::pilot::record_host_operational_hold(rt, id, &hold)?;
+                    crate::app::task::pilot::record_host_operational_hold(rt.host(), id, &hold)?;
                 }
                 return Err(OrbitError::InvalidInput(hold.detail()));
             }
             Some(crate::app::task::pilot::PilotAdmissionHold::OperatorValidation(hold)) => {
                 if task.status == TaskStatus::Backlog {
-                    crate::app::task::pilot::record_operator_validation_hold(rt, id, &hold)?;
+                    crate::app::task::pilot::record_operator_validation_hold(rt.host(), id, &hold)?;
                 }
                 return Err(OrbitError::InvalidInput(hold.detail()));
             }
@@ -68,9 +70,11 @@ pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
             Some(crate::app::task::pilot::PilotAdmissionHold::NativeOs(hold))
                 if task.status == TaskStatus::Backlog =>
             {
-                if let Some(wait) =
-                    hold.wait_on(&task, rt.host_os(), rt.automation_machine_identity())
-                {
+                if let Some(wait) = hold.wait_on(
+                    &task,
+                    crate::runtime::host_os(rt.base()),
+                    rt.stored().automation_machine_identity(),
+                ) {
                     return Err(OrbitError::InvalidInput(wait));
                 }
             }
@@ -81,8 +85,11 @@ pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
     // its time, unless an operator's explicit-ship override names
     // that time. This one check covers explicit ship, the gate's dispatch
     // re-check and worktree admission.
-    if honour_schedule && let Some(hold) = task::schedule_hold(rt, &task)? {
+    if honour_schedule && let Some(hold) = task::schedule_hold(rt.stored(), &task)? {
         return Err(hold.refusal(id));
+    }
+    if let Some(wait) = task::recovery_wait(rt, &task)? {
+        return Err(OrbitError::InvalidInput(wait.detail()));
     }
     if workflow_admissible_statuses().contains(&task.status) {
         return Ok(task);
@@ -112,27 +119,25 @@ pub(crate) fn workflow_admissible_statuses() -> [TaskStatus; 2] {
 /// decided when the task is created (or when an operator clears the field),
 /// so admission reads `task.crew` and never writes it.
 pub(crate) fn admit_task_for_workflow_as_system(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     workflow: &str,
 ) -> Result<Task, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let workflow = workflow.trim();
     let workflow = if workflow.is_empty() {
         "workflow"
     } else {
         workflow
     };
-    task::with_task_write_locked(rt, id, || admit_task_for_workflow_locked(rt, id, workflow))
+    task::with_task_write_locked(rt.stored(), id, || {
+        admit_task_for_workflow_locked(rt, id, workflow)
+    })
 }
 
 /// Admit under the per-task write lock: start a `backlog` task, or
 /// return an already started one unchanged.
-fn admit_task_for_workflow_locked(
-    rt: &OrbitRuntime,
-    id: &str,
-    workflow: &str,
-) -> Result<Task, OrbitError> {
+fn admit_task_for_workflow_locked(rt: &Run, id: &str, workflow: &str) -> Result<Task, OrbitError> {
     let task = ensure_task_can_enter_workflow_as_system(rt, id, workflow)?;
 
     if task.status == TaskStatus::InProgress {
@@ -144,7 +149,7 @@ fn admit_task_for_workflow_locked(
     // it under the store's per-task lock. Without the compare-and-set a
     // withdrawal landing in that gap would be overwritten by a `backlog`
     // snapshot taken before it — exactly how an archived task was restarted.
-    let updated = rt.stores().task_records().update(
+    let updated = rt.stored().stores().task_records().update(
         id,
         StoreTaskUpdateParams {
             actor: SYSTEM_ACTOR_LABEL.to_string(),

@@ -8,7 +8,7 @@ use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
@@ -26,7 +26,7 @@ const LOCAL_TAG: &str = "delivery:task_local_pipeline";
 /// leaves behind.
 struct Forgeless {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo: PathBuf,
     bare: PathBuf,
 }
@@ -58,9 +58,11 @@ fn open() -> Forgeless {
         ship_mode: ShipMode::Pr,
         base_branch: Some("main".to_string()),
     };
-    let runtime = OrbitRuntime::from_roots_with_binding(&global, &repo.join(".orbit"), binding)
-        .unwrap()
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots_with_binding(&global, &repo.join(".orbit"), binding)
+            .unwrap(),
+        super::dispatch_admission::PressureProbe::calm(),
+    );
     Forgeless {
         _root: root,
         runtime,
@@ -81,7 +83,7 @@ fn git(cwd: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn seed(runtime: &OrbitRuntime, title: &str, tags: &[&str]) -> String {
+fn seed(runtime: &Run, title: &str, tags: &[&str]) -> String {
     task::add_task(
         runtime,
         TaskAddParams {
@@ -103,7 +105,7 @@ fn seed(runtime: &OrbitRuntime, title: &str, tags: &[&str]) -> String {
 
 /// An explicit PR ship of `task`. The fixture deploys no job asset, so a
 /// task admission lets through fails next, on the missing asset.
-fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
+fn ship(runtime: &Run, task: &str) -> OrbitError {
     orbit_core::app::run::submit_ship_run(
         runtime,
         orbit_core::app::run::ShipRunRequest {
@@ -121,7 +123,7 @@ fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
     .expect_err("a fixture without job assets never submits a run")
 }
 
-fn action(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
+fn action(runtime: &Run, action: &str, input: Value) -> Value {
     orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(action, &json!({}), &input, ToolContext::default())
         .unwrap_or_else(|error| panic!("{action}: {error}"))
@@ -135,7 +137,7 @@ fn excluded<'a>(output: &'a Value, field: &str, task: &str) -> Option<&'a Value>
         .find(|entry| entry[field] == task)
 }
 
-fn readiness_entry(runtime: &OrbitRuntime, task: &str) -> Value {
+fn readiness_entry(runtime: &Run, task: &str) -> Value {
     let readiness =
         orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, &[], None, 50, &[])
             .unwrap();
@@ -288,7 +290,7 @@ fn multi_task_pr_is_refused_before_gate_reservation() {
     );
     assert_eq!(duplicate["job_name"], "task_pr_pipeline");
     for id in tasks {
-        let task = task::get_task(runtime, &id).unwrap();
+        let task = task::get_task(runtime.stored(), &id).unwrap();
         assert_eq!(task.status, TaskStatus::Backlog);
         assert!(task.job_run_id.is_none());
     }
@@ -319,7 +321,8 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
     let fixture = open();
     let runtime = &fixture.runtime;
     orbit_core::bootstrap::init::init_workspace_at_root(
-        &runtime.global_root(),
+        &orbit_common::Env::capture(),
+        &runtime.base().global_root(),
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,
             ..Default::default()
@@ -344,7 +347,7 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
     let ids = [seed(runtime, "first", &[]), seed(runtime, "second", &[])];
     let before_tasks: Vec<_> = ids
         .iter()
-        .map(|id| serde_json::to_value(task::get_task(runtime, id).unwrap()).unwrap())
+        .map(|id| serde_json::to_value(task::get_task(runtime.stored(), id).unwrap()).unwrap())
         .collect();
     let before_git = git(&fixture.repo, &["show-ref"]);
     let before_index = git(&fixture.repo, &["status", "--porcelain=v1"]);
@@ -364,8 +367,8 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
     );
     std::fs::write(retained.join("candidate.txt"), "retained candidate").unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let parent = jobs
         .insert_job_run(
@@ -391,6 +394,7 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
 
     let yaml = std::fs::read_to_string(
         runtime
+            .base()
             .global_root()
             .join("resources/jobs/task_pr_pipeline.yaml"),
     )
@@ -418,7 +422,10 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
     }
     // A selected catalog copy must also refuse at the gate before reservation.
     std::fs::write(
-        runtime.global_root().join("resources/jobs/renamed_pr.yaml"),
+        runtime
+            .base()
+            .global_root()
+            .join("resources/jobs/renamed_pr.yaml"),
         std::fs::read(&copy).unwrap(),
     )
     .unwrap();
@@ -464,6 +471,7 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
     for leaf in ["task_pr_pipeline", "task_local_pipeline"] {
         let yaml = std::fs::read_to_string(
             runtime
+                .base()
                 .global_root()
                 .join(format!("resources/jobs/{leaf}.yaml")),
         )
@@ -576,7 +584,13 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         serde_json::to_value(jobs.read_run_state(&parent.run_id).unwrap()).unwrap(),
         saved_checkpoint
     );
-    assert!(runtime.list_task_reservation_history().unwrap().is_empty());
+    assert!(
+        runtime
+            .stored()
+            .list_task_reservation_history()
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(git(&fixture.repo, &["show-ref"]), before_git);
     assert_eq!(
         git(&fixture.repo, &["status", "--porcelain=v1"]),
@@ -596,7 +610,7 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
     );
     for (id, before) in ids.iter().zip(before_tasks) {
         assert_eq!(
-            serde_json::to_value(task::get_task(runtime, id).unwrap()).unwrap(),
+            serde_json::to_value(task::get_task(runtime.stored(), id).unwrap()).unwrap(),
             before
         );
     }
@@ -623,7 +637,7 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         "{ship_error}"
     );
     for id in &ids {
-        let task = task::get_task(runtime, id).unwrap();
+        let task = task::get_task(runtime.stored(), id).unwrap();
         assert_eq!(task.status, TaskStatus::Backlog);
         assert!(task.job_run_id.is_none());
     }

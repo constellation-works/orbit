@@ -14,15 +14,19 @@ use orbit_store::contract::{ClaimInspection, ExecutionClaimPhase};
 use orbit_types::task::ExecutionLocation;
 
 use super::console::DistributedClaimState;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Which existing rendering an owner claim read serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ClaimInspectionProfile<'a> {
-    /// Every raw store record, for recovery. Served by the owner tool and the
-    /// entitled resident; unadvertised over ordinary MCP.
-    RawOwnerInspection,
+    /// The raw store records, for recovery, optionally narrowed to one task
+    /// and a lifecycle state. Served by the owner tool and the entitled
+    /// resident; unadvertised over ordinary MCP.
+    RawOwnerInspection {
+        task_id: Option<&'a str>,
+        state: DistributedClaimState,
+    },
     /// The dashboard console's bounded selection. Settled claims render as
     /// compact summaries unless `detail` is set.
     DashboardConsole {
@@ -35,15 +39,15 @@ pub(crate) enum ClaimInspectionProfile<'a> {
 impl<'a> ClaimInspectionProfile<'a> {
     fn task_id(self) -> Option<&'a str> {
         match self {
-            Self::RawOwnerInspection => None,
-            Self::DashboardConsole { task_id, .. } => task_id,
+            Self::RawOwnerInspection { task_id, .. } | Self::DashboardConsole { task_id, .. } => {
+                task_id
+            }
         }
     }
 
     fn state(self) -> DistributedClaimState {
         match self {
-            Self::RawOwnerInspection => DistributedClaimState::All,
-            Self::DashboardConsole { state, .. } => state,
+            Self::RawOwnerInspection { state, .. } | Self::DashboardConsole { state, .. } => state,
         }
     }
 }
@@ -129,7 +133,7 @@ pub(super) struct ReservationFacts<'a> {
 /// reads; every other selection reads all claims. Read-only: no claim, no
 /// receipt and no repair of an interrupted coordination commit.
 pub(crate) fn inspect_owner_claims(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     profile: ClaimInspectionProfile<'_>,
 ) -> Result<OwnerClaimRead, OrbitError> {
     if let Err(error) = rt.ensure_coordination_task_write_permitted() {

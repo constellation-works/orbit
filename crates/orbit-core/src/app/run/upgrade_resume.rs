@@ -42,10 +42,11 @@ use orbit_types::workflow::{DRAIN_JOBS, JobRun, JobRunState, PipelineState};
 use serde_json::{Value, json};
 use std::ffi::OsStr;
 
-use crate::OrbitRuntime;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::upgrade_handover::{
     ADOPT_RUN_ENV, UPGRADE_QUIESCE_ERROR_CODE, bound_worker_run, pending_switch_for_worker,
 };
@@ -100,7 +101,7 @@ impl Skip {
 ///
 /// Step-boundary check: yield this worker's run to a pending switch.
 /// Returns only when there is nothing to yield to.
-pub fn yield_run_at_step_boundary(rt: &OrbitRuntime, run_id: &str) {
+pub fn yield_run_at_step_boundary(rt: &Run, run_id: &str) {
     if let Some((owned, switch)) = pending_switch_for_worker()
         && owned == run_id
     {
@@ -112,7 +113,7 @@ pub fn yield_run_at_step_boundary(rt: &OrbitRuntime, run_id: &str) {
 /// switch, or hand over to a replaced installation that can adopt the
 /// run. Neither returns; a failed handover is logged and the drain keeps
 /// running the replaced image.
-pub fn drain_upgrade_boundary(rt: &OrbitRuntime, args: impl FnOnce() -> Vec<std::ffi::OsString>) {
+pub fn drain_upgrade_boundary(rt: &Run, args: impl FnOnce() -> Vec<std::ffi::OsString>) {
     let Some(run_id) = bound_worker_run() else {
         return;
     };
@@ -122,7 +123,7 @@ pub fn drain_upgrade_boundary(rt: &OrbitRuntime, args: impl FnOnce() -> Vec<std:
     if let Some((owned, switch)) = pending_switch_for_worker() {
         yield_to_pending_switch(rt, owned, &switch);
     }
-    let Some(installed) = handover_target(rt.env(), Some(RESUME_DRAIN_ADOPT)) else {
+    let Some(installed) = handover_target(rt.base().env(), Some(RESUME_DRAIN_ADOPT)) else {
         return;
     };
     tracing::info!(
@@ -141,7 +142,7 @@ pub fn drain_upgrade_boundary(rt: &OrbitRuntime, args: impl FnOnce() -> Vec<std:
 }
 
 /// Record `run_id` interrupted for `switch` and exit the process.
-fn yield_to_pending_switch(rt: &OrbitRuntime, run_id: &str, switch: &PendingSwitch) -> ! {
+fn yield_to_pending_switch(rt: &Run, run_id: &str, switch: &PendingSwitch) -> ! {
     record_upgrade_interruption(rt, run_id, switch.pid, switch.role);
     orbit_common::observability::logging::exit(0)
 }
@@ -150,13 +151,8 @@ fn yield_to_pending_switch(rt: &OrbitRuntime, run_id: &str, switch: &PendingSwit
 /// generation. A failure to record is logged and otherwise ignored:
 /// reconciliation records a run whose owner is gone as interrupted all the
 /// same.
-pub(crate) fn record_upgrade_interruption(
-    rt: &OrbitRuntime,
-    run_id: &str,
-    pid: u32,
-    role: ParticipantRole,
-) {
-    let message = upgrade_interruption_message(rt, run_id, pid, role);
+pub(crate) fn record_upgrade_interruption(rt: &Run, run_id: &str, pid: u32, role: ParticipantRole) {
+    let message = upgrade_interruption_message(rt.stored(), run_id, pid, role);
     tracing::warn!(target: "orbit.generation", run_id, "{message}");
     if let Err(error) = interrupt_worker_run(rt, run_id, &message) {
         tracing::warn!(
@@ -172,7 +168,7 @@ pub(crate) fn record_upgrade_interruption(
 /// process to yield and exit.
 #[cfg(any(test, feature = "test-support"))]
 pub fn record_upgrade_interruption_for_test(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     pid: u32,
     role: ParticipantRole,
@@ -188,7 +184,7 @@ pub fn record_upgrade_interruption_for_test(
 /// claimed leaf, the wording stays neutral instead of guessing a command
 /// that may be refused.
 fn upgrade_interruption_message(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     pid: u32,
     role: ParticipantRole,
@@ -214,8 +210,8 @@ fn upgrade_interruption_message(
     )
 }
 
-fn interrupt_worker_run(rt: &OrbitRuntime, run_id: &str, message: &str) -> Result<(), OrbitError> {
-    let Some(run) = rt.stores().jobs().get_job_run(run_id)? else {
+fn interrupt_worker_run(rt: &Run, run_id: &str, message: &str) -> Result<(), OrbitError> {
+    let Some(run) = rt.stored().stores().jobs().get_job_run(run_id)? else {
         return Ok(());
     };
     let finished_at = Utc::now();
@@ -240,7 +236,7 @@ fn interrupt_worker_run(rt: &OrbitRuntime, run_id: &str, message: &str) -> Resul
         return Ok(());
     }
     crate::app::run::record_pipeline_diagnostic_step(
-        rt,
+        rt.stored(),
         &run,
         started_at,
         finished_at,
@@ -248,20 +244,23 @@ fn interrupt_worker_run(rt: &OrbitRuntime, run_id: &str, message: &str) -> Resul
         message,
         JobRunState::Interrupted,
     )?;
-    rt.record_event(OrbitEvent::JobRunCompleted {
-        job_id: run.job_id.clone(),
-        run_id: run.run_id.clone(),
-        state: JobRunState::Interrupted.to_string(),
-    })
+    crate::runtime::record_event(
+        rt.base(),
+        OrbitEvent::JobRunCompleted {
+            job_id: run.job_id.clone(),
+            run_id: run.run_id.clone(),
+            state: JobRunState::Interrupted.to_string(),
+        },
+    )
 }
 
 /// Resume current-upgrade interruptions once, up to the per-tick cap;
 /// audit and skip eligible rows in the scanned page. Returns resumed ids.
 pub(crate) fn auto_resume_upgrade_interrupted_runs(
-    rt: &OrbitRuntime,
+    rt: &Run,
     now: DateTime<Utc>,
 ) -> Result<Vec<String>, OrbitError> {
-    if rt.is_write_free() {
+    if rt.stored().is_write_free() {
         return Ok(Vec::new());
     }
     let query = JobRunQuery {
@@ -275,7 +274,7 @@ pub(crate) fn auto_resume_upgrade_interrupted_runs(
         include_steps: true,
         ..JobRunQuery::default()
     };
-    let interrupted = rt.stores().jobs().list_job_runs_filtered(&query)?;
+    let interrupted = rt.stored().stores().jobs().list_job_runs_filtered(&query)?;
     let mut resumed = Vec::new();
 
     for run in interrupted {
@@ -287,7 +286,7 @@ pub(crate) fn auto_resume_upgrade_interrupted_runs(
         }
         // A store error on one run is not a decision and must not drop
         // the runs still waiting later in this recency page.
-        let retries = match rt.stores().jobs().job_run_retries(&run.run_id, 1) {
+        let retries = match rt.stored().stores().jobs().job_run_retries(&run.run_id, 1) {
             Ok(retries) => retries,
             Err(error) => {
                 tracing::warn!(
@@ -302,7 +301,7 @@ pub(crate) fn auto_resume_upgrade_interrupted_runs(
         if !retries.is_empty() {
             continue;
         }
-        match upgrade_resume_decided(rt, &run.run_id) {
+        match upgrade_resume_decided(rt.stored(), &run.run_id) {
             Ok(true) => continue,
             Ok(false) => {}
             Err(error) => {
@@ -326,7 +325,7 @@ pub(crate) fn auto_resume_upgrade_interrupted_runs(
             continue;
         }
         // An unreadable claim is not a decision: the run waits for a tick that can read it.
-        let claimed = match is_claimed_execution(rt, &run.run_id) {
+        let claimed = match is_claimed_execution(rt.stored(), &run.run_id) {
             Ok(claimed) => claimed,
             Err(error) => {
                 tracing::warn!(
@@ -359,7 +358,7 @@ pub(crate) fn auto_resume_upgrade_interrupted_runs(
                 "clock tick skipped upgrade-interrupted run",
             );
             audit_upgrade_resume(
-                rt,
+                rt.stored(),
                 &run,
                 AuditEventStatus::Success,
                 json!({
@@ -380,7 +379,7 @@ pub(crate) fn auto_resume_upgrade_interrupted_runs(
                     "clock tick resumed upgrade-interrupted run",
                 );
                 audit_upgrade_resume(
-                    rt,
+                    rt.stored(),
                     &run,
                     AuditEventStatus::Success,
                     json!({
@@ -400,7 +399,7 @@ pub(crate) fn auto_resume_upgrade_interrupted_runs(
                     "failed to resume upgrade-interrupted run",
                 );
                 audit_upgrade_resume(
-                    rt,
+                    rt.stored(),
                     &run,
                     AuditEventStatus::Failure,
                     json!({
@@ -416,7 +415,7 @@ pub(crate) fn auto_resume_upgrade_interrupted_runs(
 }
 
 /// A claimed follower leaf or a run bound to an execution claim.
-pub(crate) fn is_claimed_execution(rt: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
+pub(crate) fn is_claimed_execution(rt: &Stored, run_id: &str) -> Result<bool, OrbitError> {
     if rt.stores().jobs().local_pull_for_run(run_id)?.is_some() {
         return Ok(true);
     }
@@ -429,7 +428,7 @@ pub(crate) fn is_claimed_execution(rt: &OrbitRuntime, run_id: &str) -> Result<bo
 }
 
 /// Whether an earlier tick already resumed or skipped `run_id`.
-fn upgrade_resume_decided(rt: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
+fn upgrade_resume_decided(rt: &Stored, run_id: &str) -> Result<bool, OrbitError> {
     let decisions = rt
         .stores()
         .host_store()
@@ -446,7 +445,7 @@ fn upgrade_resume_decided(rt: &OrbitRuntime, run_id: &str) -> Result<bool, Orbit
 }
 
 fn upgrade_resume_skip(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     now: DateTime<Utc>,
     claimed: bool,
@@ -472,11 +471,13 @@ fn upgrade_resume_skip(
         ));
     }
 
-    if let Some(detail) = crate::app::port::JobReview(rt).upgrade_resume_review_mismatch(run) {
+    if let Some(detail) =
+        crate::app::port::JobReview(rt.stored()).upgrade_resume_review_mismatch(run)
+    {
         return Ok(Skip::new("review_admission_changed", detail));
     }
 
-    let state = crate::app::run::read_run_state(rt, &run.run_id)?;
+    let state = crate::app::run::read_run_state(rt.stored(), &run.run_id)?;
     if DRAIN_JOBS.contains(&run.job_id.as_str()) {
         if state
             .as_ref()
@@ -494,7 +495,7 @@ fn upgrade_resume_skip(
                 format!("the drain window closed at {}", deadline.to_rfc3339()),
             ));
         }
-        if let Some(newer) = superseding_run(rt, run, None)? {
+        if let Some(newer) = superseding_run(rt.stored(), run, None)? {
             return Ok(Skip::new(
                 "superseded",
                 format!("a newer drain run '{newer}' superseded it"),
@@ -504,7 +505,7 @@ fn upgrade_resume_skip(
         .as_ref()
         .and_then(|state| state.trigger.as_ref())
         .and_then(|trigger| trigger.routine.as_deref())
-        && let Some(newer) = superseding_run(rt, run, Some(routine))?
+        && let Some(newer) = superseding_run(rt.stored(), run, Some(routine))?
     {
         return Ok(Skip::new(
             "superseded",
@@ -521,7 +522,7 @@ fn upgrade_resume_skip(
 /// A run of the same job created after `run`, fired by `routine` when one
 /// is named.
 fn superseding_run(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     routine: Option<&str>,
 ) -> Result<Option<String>, OrbitError> {
@@ -550,12 +551,7 @@ fn superseding_run(
     Ok(None)
 }
 
-fn audit_upgrade_resume(
-    rt: &OrbitRuntime,
-    run: &JobRun,
-    status: AuditEventStatus,
-    decision: Value,
-) {
+fn audit_upgrade_resume(rt: &Stored, run: &JobRun, status: AuditEventStatus, decision: Value) {
     let mut arguments = json!({
         "run_id": run.run_id,
         "job_id": run.job_id,

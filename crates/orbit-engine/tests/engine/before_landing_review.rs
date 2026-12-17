@@ -146,6 +146,7 @@ impl Host {
                 "selective_receipt": null,
                 "reviewed_base_sha": "",
                 "reviewer_fixed": false,
+                "owed_hosted_checks": [],
                 "review_fixes": "",
                 "handoff_evidence": null,
             }));
@@ -159,6 +160,7 @@ impl Host {
                 "reviewed_base_sha": "rebased-base",
                 "implementation_head_sha": "rebased-head",
                 "reviewer_fixed": false,
+                "owed_hosted_checks": [],
                 "review_fixes": "",
             }));
         }
@@ -178,6 +180,7 @@ impl Host {
                 "reviewed_base_sha": "base-sha",
                 "implementation_head_sha": "candidate",
                 "reviewer_fixed": false,
+                "owed_hosted_checks": [],
                 "review_fixes": "",
             })),
             Outcome::Fix => Ok(json!({
@@ -188,6 +191,7 @@ impl Host {
                 "reviewed_base_sha": "base-sha",
                 "implementation_head_sha": "candidate",
                 "reviewer_fixed": true,
+                "owed_hosted_checks": [],
                 "review_fixes": "- fixed the stub",
             })),
             Outcome::Reject => Err(refused("reject")),
@@ -339,10 +343,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for Host {}
-}
-
 /// A claimed leaf whose claim captured `review.before_landing`; the
 /// reviewer commits a fix when `fix` is set.
 struct LeafHost {
@@ -447,6 +447,7 @@ impl_test_host! {
                         "reviewed_base_sha": "base-sha",
                         "implementation_head_sha": "candidate",
                         "reviewer_fixed": self.fix,
+                        "owed_hosted_checks": [],
                         "review_fixes": "",
                         "handoff_evidence": { "reviewed_head_sha": reviewed },
                     })
@@ -458,6 +459,7 @@ impl_test_host! {
                         "selective_receipt": null,
                         "reviewed_base_sha": "",
                         "reviewer_fixed": false,
+                        "owed_hosted_checks": [],
                         "review_fixes": "",
                         "handoff_evidence": null,
                     })
@@ -521,10 +523,6 @@ impl_test_host! {
             Ok(None)
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for LeafHost {}
 }
 
 /// An approving review: the PR is open and promoted before the reviewer

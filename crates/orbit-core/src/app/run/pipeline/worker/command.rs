@@ -97,7 +97,7 @@ static WORKER_REEXEC_ENABLED: AtomicBool = AtomicBool::new(false);
 /// that cannot be derived at the call site is whether the parent runtime was
 /// pinned to a single root and which resource limits bound the worker, so this
 /// carries both.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct WorkerCommandConfig {
     /// `--root` to forward to the worker, so the child opens the same global
     /// store the parent used to persist the run [ORB-10821]. `None` for the
@@ -108,9 +108,10 @@ pub(crate) struct WorkerCommandConfig {
     containment: Option<WorkerLimits>,
     strict_containment: bool,
     environment: Option<orbit_config::ExecutionEnvPolicy>,
-    /// The environment the runtime was composed with. The worker's scope
-    /// probe and its launch read this, never the ambient process environment.
+    /// The launch metadata and audit inputs resolved at runtime open.
     env: orbit_common::Env,
+    /// Native child environment for the trusted user-scope probe.
+    scope_environment: std::sync::Arc<[(std::ffi::OsString, std::ffi::OsString)]>,
 }
 
 impl WorkerCommandConfig {
@@ -122,7 +123,19 @@ impl WorkerCommandConfig {
             strict_containment: false,
             environment: None,
             env: env.clone(),
+            scope_environment: env
+                .vars()
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect(),
         }
+    }
+
+    pub(super) fn with_scope_environment(
+        mut self,
+        environment: std::sync::Arc<[(std::ffi::OsString, std::ffi::OsString)]>,
+    ) -> Self {
+        self.scope_environment = environment;
+        self
     }
 
     /// The environment this worker config launches under.
@@ -155,14 +168,15 @@ impl WorkerCommandConfig {
     pub(crate) fn for_prepared_worker(
         limits: Option<WorkerLimits>,
         policy: orbit_config::ExecutionEnvPolicy,
+        env: orbit_common::Env,
     ) -> Self {
-        let env = policy.process_env().clone();
         Self {
             root_override: None,
             containment: limits,
             strict_containment: false,
             environment: Some(policy),
             env,
+            scope_environment: Default::default(),
         }
     }
 
@@ -196,7 +210,7 @@ impl WorkerCommandConfig {
             run_id,
             self.containment.as_ref(),
             self.strict_containment,
-            &self.env,
+            &self.scope_environment,
         )
     }
 

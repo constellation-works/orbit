@@ -20,3 +20,46 @@ pub(crate) use entry::{
 };
 pub(crate) use field::validate_and_normalize_task_field_edits;
 pub(crate) use locked::{ensure_seat_admitted, may_publish_live_mandate};
+
+/// Apply the normalized fields covered by publication authentication.
+pub(super) fn publication_preview(
+    task: &orbit_types::task::Task,
+    params: &super::TaskUpdateParams,
+    crew_source: &Option<Option<orbit_types::task::CrewSource>>,
+) -> orbit_types::task::Task {
+    let mut preview = task.clone();
+    if let Some(value) = &params.title {
+        preview.title.clone_from(value);
+    }
+    if let Some(value) = &params.description {
+        preview.description.clone_from(value);
+    }
+    if let Some(value) = &params.acceptance_criteria {
+        preview.acceptance_criteria.clone_from(value);
+    }
+    if let Some(value) = &params.plan {
+        preview.plan.clone_from(value);
+    }
+    if let Some(value) = &params.context_files {
+        preview.context_files.clone_from(value);
+    }
+    if let Some(value) = &params.tags {
+        preview.tags.clone_from(value);
+    }
+    if let Some(value) = &params.relations {
+        preview.relations.clone_from(value);
+    }
+    if let Some(value) = params.task_type {
+        preview.task_type = value;
+    }
+    if let Some(value) = &params.crew {
+        preview.crew.clone_from(value);
+    }
+    if let Some(value) = crew_source {
+        preview.crew_source.clone_from(value);
+    }
+    if let Some(value) = params.complexity {
+        preview.complexity = Some(value);
+    }
+    preview
+}

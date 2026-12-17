@@ -41,18 +41,21 @@ fn per_job_recency_reads_do_not_scan_unrelated_runs() {
         .read()
         .unwrap()
         .job_run()
-        .list("ws_recency", &JobRunQuery {
-            job_id: Some("job-without-runs".into()),
-            states: vec![
-                JobRunState::Success,
-                JobRunState::Failed,
-                JobRunState::Interrupted,
-            ],
-            order_by: JobRunOrder::Recency,
-            limit: Some(100),
-            include_steps: false,
-            ..Default::default()
-        })
+        .list(
+            "ws_recency",
+            &JobRunQuery {
+                job_id: Some("job-without-runs".into()),
+                states: vec![
+                    JobRunState::Success,
+                    JobRunState::Failed,
+                    JobRunState::Interrupted,
+                ],
+                order_by: JobRunOrder::Recency,
+                limit: Some(100),
+                include_steps: false,
+                ..Default::default()
+            },
+        )
         .unwrap();
     assert!(runs.is_empty());
     let instructions = instructions.load(std::sync::atomic::Ordering::Relaxed);
@@ -60,5 +63,63 @@ fn per_job_recency_reads_do_not_scan_unrelated_runs() {
     assert!(
         instructions < 1000,
         "per-job streak reads must seek the job prefix rather than scan unrelated history (ORB-22917): {instructions} SQLite instructions"
+    );
+}
+
+#[test]
+fn corrupt_audit_and_joined_step_timestamps_report_selected_columns() {
+    use orbit_store::contract::JobRunStepTargetQuery;
+
+    let store = Store::open_in_memory().unwrap();
+    let connection = store.connection();
+    connection.lock().unwrap().execute_batch(
+        "INSERT INTO audit_events(execution_id, timestamp, command, role, status, exit_code, duration_ms, working_directory, pid)
+         VALUES ('bad', 'not-a-timestamp', 'test', 'test', 'success', 0, 0, '.', 1);
+         INSERT INTO job_runs(run_id, workspace_id, job_id, attempt, state, scheduled_at, created_at)
+         VALUES ('run', 'ws', 'job', 1, 'success', '2026-11-01T00:00:00+00:00', '2026-11-01T00:00:00+00:00');
+         INSERT INTO job_run_steps(workspace_id, run_id, step_index, target_type, target_id, state, started_at)
+         VALUES ('ws', 'run', 0, 'activity', 'target', 'success', NULL);"
+    ).unwrap();
+    let error = store
+        .read()
+        .unwrap()
+        .audit_event()
+        .get(1)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("Conversion error from type Text at index: 2"),
+        "{error}"
+    );
+
+    let query = JobRunStepTargetQuery {
+        step_target_id: "target".into(),
+        ..Default::default()
+    };
+    let rows = store
+        .read()
+        .unwrap()
+        .job_run()
+        .list_with_step_target("ws", &query)
+        .unwrap();
+    assert!(rows[0].steps[0].started_at.is_none());
+    connection
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE job_run_steps SET started_at = 'not-a-timestamp'",
+            [],
+        )
+        .unwrap();
+    let error = store
+        .read()
+        .unwrap()
+        .job_run()
+        .list_with_step_target("ws", &query)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("Conversion error from type Text at index: 22"),
+        "{error}"
     );
 }

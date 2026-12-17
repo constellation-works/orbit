@@ -11,14 +11,14 @@ use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Authenticate the active run, tasks, and inherited worktree checkpoint
 /// immediately before executor-owned recovery writes Git metadata.
 pub(crate) fn validate_step_recovery_mutation(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     step_id: &str,
     task_ids: &[String],
@@ -134,7 +134,7 @@ pub(crate) fn validate_step_recovery_mutation(
 
 /// Whether `run` is `expected_ancestor` or one of its retries.
 pub(crate) fn recovery_run_descends_from(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     mut run: JobRun,
     expected_ancestor: &str,
 ) -> Result<bool, OrbitError> {

@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 use super::StateExecutionContext;
 use super::input::{canonicalize_existing_dir, input_string_field};
 use crate::context::dispatch_contract::{DispatchError, ResolvedShellExecutor};
-use crate::context::{Dispatch, HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::{Dispatch, HostEnvironment};
 use crate::sandbox_spawn::{prepare_sandbox_for_dispatch, spawn_child_with_optional_sandbox};
 
 /// Executor definition consulted when `config.executor` is absent. Orbit ships
@@ -83,7 +83,7 @@ struct ShellConfig {
 }
 
 /// Run a local shell action and map an unsuccessful outcome to an execution error.
-pub fn local_shell<H: HostEnvironment + Dispatch + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn local_shell<H: HostEnvironment + Dispatch + ?Sized>(
     host: &H,
     config: &Value,
     input: &Value,
@@ -97,9 +97,7 @@ pub fn local_shell<H: HostEnvironment + Dispatch + RuntimeHostProcessEnvironment
 }
 
 /// Preserve a failed command's summary without turning it into a success.
-pub(crate) fn dispatch_local_shell<
-    H: HostEnvironment + Dispatch + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(crate) fn dispatch_local_shell<H: HostEnvironment + Dispatch + ?Sized>(
     host: &H,
     config: &Value,
     input: &Value,
@@ -121,7 +119,7 @@ pub(crate) fn dispatch_local_shell<
     Ok(output)
 }
 
-fn execute_local_shell<H: HostEnvironment + Dispatch + RuntimeHostProcessEnvironment + ?Sized>(
+fn execute_local_shell<H: HostEnvironment + Dispatch + ?Sized>(
     host: &H,
     config: &Value,
     input: &Value,
@@ -168,7 +166,7 @@ fn execute_local_shell<H: HostEnvironment + Dispatch + RuntimeHostProcessEnviron
     let prepared = prepare_sandbox_for_dispatch(sandbox.as_ref())
         .map_err(|error| OrbitError::Execution(error.to_string()))?;
 
-    let process_env = host.process_env();
+    let process_env = host.run_settings().execution.provider.clone();
     let mut spawned = spawn_child_with_optional_sandbox(
         &process_env,
         &program,

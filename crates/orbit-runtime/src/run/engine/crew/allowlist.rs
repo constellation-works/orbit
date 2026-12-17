@@ -3,8 +3,8 @@ use orbit_types::identity::{Crew, find_human_crew, resolve_crew};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-use crate::RuntimeKernel;
 use crate::base::managed_env::non_empty;
+use crate::host::Host;
 
 /// Run-input key carrying a shipment's crew allowlist [ORB-11242].
 ///
@@ -39,9 +39,6 @@ pub struct CrewAllowlist {
     identities: BTreeSet<CrewIdentity>,
 }
 
-/// A crew's provider, model and provider account.
-type CrewIdentity = (String, String, Option<String>);
-
 impl CrewAllowlist {
     /// Whether `crew` — already resolved through the registry — may run.
     pub fn permits(&self, crew: &Crew) -> bool {
@@ -58,7 +55,10 @@ impl CrewAllowlist {
     }
 }
 
-impl RuntimeKernel {
+/// A crew's provider, model and provider account.
+type CrewIdentity = (String, String, Option<String>);
+
+impl Host {
     /// Build the run-scoped allowlist for `names` [ORB-11242].
     ///
     /// Validation happens here, before any run record exists, so a typo or a
@@ -87,14 +87,6 @@ impl RuntimeKernel {
         }))
     }
 
-    /// Whether the configured crew `name` is one `allowlist` permits, by name
-    /// or by the identity it resolves to. A name that no longer resolves is
-    /// not permitted.
-    pub fn crew_allowlist_permits(&self, allowlist: &CrewAllowlist, name: &str) -> bool {
-        resolve_crew(name.trim(), &self.admission_crew_settings().crews)
-            .is_ok_and(|crew| allowlist.permits(&crew))
-    }
-
     /// The allowlist carried by a run/activity input, or `None` when the run
     /// placed no restriction on its window.
     pub fn crew_allowlist_from_input(
@@ -102,6 +94,14 @@ impl RuntimeKernel {
         input: &Value,
     ) -> Result<Option<CrewAllowlist>, OrbitError> {
         self.crew_allowlist(&crew_allowlist_names_from_input(input)?)
+    }
+
+    /// Whether the configured crew `name` is one `allowlist` permits, by name
+    /// or by the identity it resolves to. A name that no longer resolves is
+    /// not permitted.
+    pub fn crew_allowlist_permits(&self, allowlist: &CrewAllowlist, name: &str) -> bool {
+        resolve_crew(name.trim(), &self.admission_crew_settings().crews)
+            .is_ok_and(|crew| allowlist.permits(&crew))
     }
 }
 

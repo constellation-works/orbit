@@ -25,14 +25,14 @@ candidate on any overlap with a held claim, reservation or wave member
 (`footprints_block`, defined in [`lock_mode.rs`](../../../crates/orbit-common/src/fs/lock_mode.rs), is consulted by [`claim/admission/footprint.rs`](../../../crates/orbit-store/src/claim/admission/footprint.rs),
 via the `overlaps` closure in `selection.rs`, and by `owner_wave.rs` and the runtime lock index;
 a footprint-less editing task was treated as a whole-tree lock in multi-slot drains by [ORB-15191]). Three settings already
-relax that per path: [`workflow.unlocked_context_paths`](../../config/03-workflow.md#unlocked-context-paths)
+relax that per path: [`workflow.unlocked_context_paths`](../../config/22-workflow-concurrency.md#unlocked-context-paths)
 takes no lock for a matching entry of a task that also declares a non-matching one, so the lock
 never blocks it on that path; a task whose every entry matches keeps them all locked, because two
 rewrites of one document are where a merge produces contradictory text (built-in default
 `["**/*.md"]`; init template value `["**/*.json", "**/*.txt", "**/*.md", "**/mod.rs", "**/*.toml"]`);
-[`workflow.generated_paths`](../../config/03-workflow.md#generated-paths-are-regenerated-not-merged)
+[`workflow.generated_paths`](../../config/22-workflow-concurrency.md#generated-paths-are-regenerated-not-merged)
 ([ORB-16784]) regenerates a conflicting generated file at landing instead of merging it; and
-[`workflow.lock_modes`](../../config/03-workflow.md#footprint-lock-modes) ([ORB-18157], done) waives an
+[`workflow.lock_modes`](../../config/22-workflow-concurrency.md#footprint-lock-modes) ([ORB-18157], done) waives an
 overlap at a path whose mode is `shared`. `unlocked_context_paths` filters the context lock only.
 A live execution claim in a footprint-protecting phase is a separate check: the work-start guard
 ([ORB-23894]) compares a candidate's whole canonical context, unlocked paths included, with the
@@ -132,7 +132,7 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 
 | Concern | File | Task |
 |---------|------|------|
-| Existing lock relaxations: `lock_modes`, `generated_paths`, `unlocked_context_paths` | [workflow config](../../config/03-workflow.md) | [ORB-16784], [ORB-18157] |
+| Existing lock relaxations: `lock_modes`, `generated_paths`, `unlocked_context_paths` | [workflow concurrency](../../config/22-workflow-concurrency.md) | [ORB-16784], [ORB-18157] |
 | Footprint-less editing tasks as whole-tree locks | [lock_mode.rs](../../../crates/orbit-common/src/fs/lock_mode.rs) | [ORB-15191] |
 | Recording every landing conflict on the owner | [2_design.md](./2_design.md#1-record-every-landing-conflict-on-the-owner) | — |
 | Per-path scoring and admission within the budget | [2_design.md](./2_design.md#2-score-each-path) | — |

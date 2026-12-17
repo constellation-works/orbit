@@ -11,9 +11,16 @@ Cadence, and relaying grants and directions verbatim. Mandates and the operator 
 ## Cadence: floor, heartbeat and sweep
 
 The **heartbeat** is the longest a resident goes without a check. An unchanged
-heartbeat-only check writes an `unchanged` checkpoint without a model cycle;
-changed wake items, open requests, deadlines, a mandate reopened after a
-handoff, a sweep and other wake reasons still run a cycle.
+heartbeat check (alone or with a sweep due in the same check) writes an
+`unchanged` checkpoint without a model cycle only when its wake items are
+unchanged and every applicable skip guard passes.
+
+A coincident sweep also needs a complete qualifying attention read that
+matches the last complete read. An incomplete sweep read starts a model cycle
+and leaves the last complete digest in place.
+
+Changed wake items, open requests, deadlines, a mandate reopened after a
+handoff, a sweep due alone and other wake reasons still run a cycle.
 
 The **floor** is the shortest gap between two cycles, however much changes; it
 bounds cost when the resident has something to react to. Between them, each
@@ -31,19 +38,52 @@ authority change on the assignment.
 Edits, run retries and moves between active states do not wake it.
 
 The **sweep** (`cadence.sweep_minutes`) is an optional look that needs no
-change. When no model cycle has started for that many minutes, the resident is
-due with reason `sweep` and a model cycle starts even if nothing changed.
+change. It becomes due when that many minutes have elapsed since the sweep clock
+last started. Each cycle sets that time as follows; the latest such time counts,
+and task creation counts only when no cycle gives one:
+
+- A tracked cycle (one published with launch tracking) sets it at its recorded
+  model launch. A tracked cycle that never launched a model sets nothing.
+- An untracked cycle (one from before launch tracking) sets it at its own start,
+  unless it has an `unchanged` checkpoint, since that cycle launched no model.
+
+If the sweep is due without the heartbeat in the same check, it starts a model
+cycle even when nothing changed; when both are due, the unchanged-heartbeat
+rules below may skip the model cycle.
 
 It is an independent wake reason, not a second heartbeat: it is at least
 `floor_minutes`, it waits for the floor and for no live cycle like any other
-wake, and it can fall due before the heartbeat. Its clock runs from the start of
-the last cycle that started a model (from task creation before the first), so an
-unchanged heartbeat check does not reset it.
+wake, and it can fall due before the heartbeat.
 
-A heartbeat that falls due in the same check as a sweep still runs a model
-cycle, because only a heartbeat-only check can skip. Set it only when the
-resident must look at work its `watch` list does not cover, for example
-`sweep_minutes: 360`; leave it out otherwise.
+The heartbeat clock uses the latest published resident cycle; an unchanged
+heartbeat publishes a checkpoint without launching a model, so it advances the
+heartbeat clock but does not reset the sweep clock. Equal heartbeat and sweep
+intervals do not guarantee that both reasons become due in the same check
+because their clocks can have different reference timestamps.
+
+A sweep that falls due in the same check as the heartbeat does not prevent the
+unchanged skip when every wake item is unchanged, no guard above applies, and
+the sweep gets a complete qualifying attention read whose digest matches the
+last complete read.
+
+A failed, degraded, truncated or unresolved-workspace read starts a model cycle
+even when its visible items are unchanged; it does not replace the last
+complete digest. The next complete read is compared with that baseline, and a
+match can restore the unchanged skip.
+
+With equal heartbeat and sweep intervals, an unchanged heartbeat check can
+occur before the sweep is due. The heartbeat timestamp then advances while the
+sweep clock does not, so a later check can find the sweep due without the
+heartbeat and start a model cycle. Conversely, when both reasons are due in the
+same check, the unchanged skip above can still avoid a model launch. Interval
+values alone do not prescribe a fixed number of model cycles for an idle
+resident.
+
+A change, new attention the mandate's rights can act on, an open request, a
+deadline or any other wake reason still runs the cycle. To request model looks
+on a quiet mandate, set `sweep_minutes`, for example `sweep_minutes: 360`; a
+sweep due without the heartbeat starts a model cycle, while a sweep due with
+the heartbeat can still take the unchanged skip above. Leave it out otherwise.
 
 A cycle that ended `incomplete` has its planned next wake ignored, so the
 heartbeat is its planned check. Ignoring that planned wake does not suppress the
@@ -59,8 +99,8 @@ busy queue makes the floor the interval.
 ## Relay grants verbatim
 
 Authority rights are `dispatch`, `promote`, `merge`, `plugin_upgrade`,
-`refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config` and
-`auto_task`. Grant `jobs` to let the resident invoke catalog jobs and cancel
+`refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`,
+`auto_task`, `accept_shortfall` and `archive_superseded`. Grant `jobs` to let the resident invoke catalog jobs and cancel
 runs in covered workspaces. Grant `config` to let it set one configuration key
 in a covered workspace, held for leader approval and never a key on the
 consensus floor.
@@ -73,10 +113,18 @@ call before it reaches the broker.
 
 Grant `promote_held` to let a mandate approve eligible `no-auto-approve`
 proposals with a current clean pilot. Grant `answer_triage` to let it answer a
-final-recovery triage request with its recommended answer when every answer is
-low risk and reversible and none needs a human action. Anything else — releases,
-tags, publishing, host changes, config edits, secrets — is not grantable to a
-resident.
+final-recovery triage request with its recommended answer when the request and
+its recommended answer are low risk and reversible, the recommended answer
+archives, rejects or lands nothing, and none needs a human action.
+
+Grant `accept_shortfall` to let it complete a landed task held in review on
+partly met criteria, recording a reason and a follow-up for each.
+
+Grant `archive_superseded` to let it archive a queued task the base branch
+already resolved, naming the superseding commit or `done` task and a reason.
+Anything else — releases,
+tags, publishing, host changes, config-floor keys, secrets — is not grantable
+to a resident.
 
 Use `orbit.resident.grant` with `task_id`, and one side only per call:
 

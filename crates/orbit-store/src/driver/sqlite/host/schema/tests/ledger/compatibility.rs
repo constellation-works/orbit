@@ -1,8 +1,8 @@
 use orbit_common::storage::sqlite::ledger::Migration;
 use rusqlite::Connection;
 
-use super::super::super::super::ledger::run_store_migrations;
-use super::super::super::*;
+use crate::driver::sqlite::host::ledger::run_store_migrations;
+use crate::driver::sqlite::host::schema::*;
 
 /// The two resource-minute tables, and the admission reservations and
 /// forecasts after them, are additive: a binary without them keeps opening the migrated database

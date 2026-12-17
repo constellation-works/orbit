@@ -68,11 +68,7 @@ const REQUIRED: &[(&str, &str, &[&str])] = &[
     ("orbit.auto_task", "update", &["name"]),
     ("orbit.auto_task", "mint", &["name"]),
     ("orbit.decision", "show", &["id"]),
-    (
-        "orbit.decision",
-        "raise",
-        &["task_id", "question", "options"],
-    ),
+    ("orbit.decision", "raise", &["question", "options"]),
     ("orbit.codebase", "show", &["path"]),
     ("orbit.codebase", "related", &["path"]),
     ("orbit.friction", "add", &["body"]),

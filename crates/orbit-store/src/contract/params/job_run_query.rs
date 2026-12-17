@@ -94,6 +94,15 @@ pub struct JobRunInputTextFilter {
     pub allow_missing: bool,
 }
 
+/// Execution locations accepted by a step-target query.
+#[derive(Debug, Clone)]
+pub enum JobRunExecutionHostFilter {
+    /// Runs with no recorded location, or with this machine ID.
+    MissingOrMachine(String),
+    /// Only runs with no recorded location.
+    Missing,
+}
+
 /// Bounded run query filtered by one recorded step target (`job_run_steps`),
 /// hydrating only matching steps without `agent_response_json`.
 #[derive(Debug, Clone, Default)]
@@ -105,6 +114,8 @@ pub struct JobRunStepTargetQuery {
     /// Inclusive lower bound on run recency (`finished_at`, else `started_at`,
     /// else `created_at`).
     pub recency_since: Option<DateTime<Utc>>,
+    /// Filter execution location before ordering and limiting.
+    pub execution_host: Option<JobRunExecutionHostFilter>,
     /// Exact `target_id` on `job_run_steps` to select and hydrate.
     pub step_target_id: String,
     /// Optional `target_type` on `job_run_steps`.

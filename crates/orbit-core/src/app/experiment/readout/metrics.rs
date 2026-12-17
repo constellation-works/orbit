@@ -17,7 +17,7 @@ use crate::app::experiment::readout::model::{
     CostSource, Outcome, ReviewableDenominator, TaskOutcome,
 };
 use crate::app::experiment::readout::stats::Cell;
-use crate::application::statistics;
+use crate::unit::statistics;
 
 /// The task history event of an auto-fix started outside the run.
 const AUTO_FIX_OUT_OF_RUN_EVENT: &str = "pr_auto_fix_out_of_run";

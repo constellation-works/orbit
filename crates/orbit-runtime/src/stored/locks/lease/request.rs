@@ -10,12 +10,6 @@ use orbit_store::contract::{
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
 
-use super::super::audit::{emit_expired_lease_events, record_lease_audit_event};
-use super::super::command::{
-    parse_ttl_seconds, reservation_actor_label, workspace_orbit_dir, workspace_task_reservation_id,
-};
-use super::super::index::{TaskLockIndex, task_lock_conflicts_bounded};
-use super::super::prepared::PreparedGrant;
 use super::admission::{
     LEASE_INTAKE_ACTOR, LeaseTokenGrant, TOKEN_MAX_ACTIVE_LEASES, ensure_token_selector_count,
 };
@@ -23,10 +17,16 @@ use super::holder::PathHolders;
 use super::input::{LEASE_ID_PREFIX, parse_selectors, required_non_empty};
 use super::queue;
 use super::response::{PLACEHOLDER_TIMESTAMP, ResponseBudget, lease_json};
-use crate::RuntimeKernel;
 use crate::base::config::lease_policy::{
     lease_principal_class, lower_priority, parse_mode, parse_priority, priority_rank,
 };
+use crate::stored::Stored;
+use crate::stored::locks::audit::{emit_expired_lease_events, record_lease_audit_event};
+use crate::stored::locks::command::{
+    parse_ttl_seconds, reservation_actor_label, workspace_orbit_dir, workspace_task_reservation_id,
+};
+use crate::stored::locks::index::{TaskLockIndex, task_lock_conflicts_bounded};
+use crate::stored::locks::prepared::PreparedGrant;
 
 const REQUEST_TOOL: &str = "orbit.lease.request";
 
@@ -51,20 +51,20 @@ struct LeaseRequester<'a> {
 ///
 /// The request is prepared here and holds nothing until the caller grants it.
 pub fn prepare_request<'a>(
-    runtime: &'a RuntimeKernel,
+    runtime: &'a Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
 ) -> Result<PreparedGrant<'a, Value>, OrbitError> {
-    runtime.lease_policy().ensure_enabled()?;
+    runtime.base().lease_policy().ensure_enabled()?;
     let principal = required_non_empty(&input, "principal")?;
-    let actor = reservation_actor_label(runtime, agent.as_deref(), model.as_deref())?;
+    let actor = reservation_actor_label(runtime.base(), agent.as_deref(), model.as_deref())?;
     request_as(
         runtime,
         input,
         LeaseRequester {
             principal,
-            principal_class: lease_principal_class(runtime.env()),
+            principal_class: lease_principal_class(runtime.base().env()),
             actor,
             token: None,
         },
@@ -82,7 +82,7 @@ pub fn prepare_request<'a>(
 /// `TOKEN_MAX_LEASE_SELECTORS` per lease, and to answers that fit
 /// [`LeaseTokenGrant::max_response_bytes`], each checked before any write.
 pub fn prepare_request_with_token<'a>(
-    runtime: &'a RuntimeKernel,
+    runtime: &'a Stored,
     input: Value,
     grant: &'a LeaseTokenGrant,
 ) -> Result<PreparedGrant<'a, Value>, OrbitError> {
@@ -99,11 +99,11 @@ pub fn prepare_request_with_token<'a>(
 }
 
 fn request_as<'a>(
-    runtime: &'a RuntimeKernel,
+    runtime: &'a Stored,
     input: Value,
     requester: LeaseRequester<'a>,
 ) -> Result<PreparedGrant<'a, Value>, OrbitError> {
-    let policy = runtime.lease_policy();
+    let policy = runtime.base().lease_policy();
     policy.ensure_enabled()?;
     let LeaseRequester {
         principal,
@@ -111,7 +111,7 @@ fn request_as<'a>(
         actor,
         token,
     } = requester;
-    let repo_root = runtime.paths().repo_root.as_path();
+    let repo_root = runtime.base().paths().repo_root.as_path();
     let selectors = parse_selectors(&input, &["selectors", "files"], "selectors", repo_root)?;
     let ttl_seconds = parse_ttl_seconds(&input)?;
     let class_ceiling = policy.max_priority(principal_class);
@@ -177,6 +177,7 @@ fn request_as<'a>(
     let (stored_selectors, unlocked_selectors) = match mode {
         LeaseMode::Hard => {
             let surface = runtime
+                .base()
                 .unlocked_context_paths()
                 .lock_surface(selectors.clone());
             let unlocked = selectors
@@ -198,12 +199,12 @@ fn request_as<'a>(
             ));
         }
     };
-    let workspace_id = workspace_task_reservation_id(runtime)?;
+    let workspace_id = workspace_task_reservation_id(runtime.base())?;
     let tags = optional_string_list_alias(&input, &["tags"])?.unwrap_or_default();
     let machine_id = optional_string_alias(&input, &["machine_id", "remote_caller_machine_id"])?;
     let base_branch = Some(
         optional_string_alias(&input, &["base_branch", "base"])?
-            .unwrap_or_else(|| runtime.workspace_base_branch().to_string()),
+            .unwrap_or_else(|| runtime.base().workspace_base_branch().to_string()),
     );
     let bound_branch = optional_string_alias(&input, &["branch", "bound_branch"])?;
     let mut budget = match token {
@@ -273,7 +274,7 @@ fn request_as<'a>(
             .stores()
             .task_reservations()
             .insert_lease(LeaseInsertParams {
-                workspace_orbit_dir: workspace_orbit_dir(runtime),
+                workspace_orbit_dir: workspace_orbit_dir(runtime.base()),
                 workspace_id,
                 selectors: stored_selectors.clone(),
                 mode,
@@ -406,7 +407,7 @@ fn request_as<'a>(
 }
 
 fn refuse(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     mut payload: Value,
     hard_surface: &[String],
     conflicts: Vec<TaskLockConflict>,
@@ -437,7 +438,7 @@ fn refuse(
 /// Refuse a token request whose principal already has
 /// [`TOKEN_MAX_ACTIVE_LEASES`] active leases; the store wrote nothing.
 fn refuse_over_active_limit(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     mut payload: Value,
     active: u32,
 ) -> Result<Value, OrbitError> {

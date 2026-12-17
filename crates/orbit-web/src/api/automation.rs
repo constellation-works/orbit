@@ -1,13 +1,12 @@
 //! Compact automation diagnostics and on-demand state and coverage evidence.
 
-use axum::{
-    extract::{Path, Query, State},
-    response::{IntoResponse, Response},
-};
+use axum::extract::{Path, Query, State};
+use axum::response::{IntoResponse, Response};
 use orbit_core::app::automation::{Command, Consumer, Outcome, exec};
 use serde_json::json;
 
-use super::{bad_request, blocking, not_found, routines::OperationsQuery};
+use super::routines::OperationsQuery;
+use super::{bad_request, blocking, not_found};
 use crate::state::DashboardState;
 
 pub(super) use orbit_core::app::automation::automation_summary as summary;
@@ -59,7 +58,12 @@ pub(super) async fn accepted_evidence(
     Query(query): Query<OperationsQuery>,
     Path((kind, name, batch)): Path<(String, String, String)>,
 ) -> Response {
-    let Some(workspace) = query.workspace.as_deref() else {
+    let Some(workspace) = query
+        .workspace
+        .as_deref()
+        .map(str::trim)
+        .filter(|workspace| !workspace.is_empty())
+    else {
         return bad_request("select a workspace".to_string());
     };
     if !matches!(kind.as_str(), "auto-task" | "routine") {

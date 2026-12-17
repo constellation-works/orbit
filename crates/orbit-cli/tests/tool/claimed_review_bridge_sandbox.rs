@@ -26,7 +26,7 @@ mod cleanup;
 
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::plugin::sandbox_mask::prepare_plugin_mask;
 use orbit_core::test_support::fixture_engine::HostEnvironment;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
@@ -447,8 +447,9 @@ impl Node {
         self.orbit(&["tool", "run", name, "--input", &input.to_string()])
     }
 
-    fn runtime(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global(), &self.work.join(".orbit")).expect("runtime")
+    fn runtime(&self) -> Run {
+        orbit_core::composition::from_roots(&self.global(), &self.work.join(".orbit"))
+            .expect("runtime")
     }
 
     fn machine_id(&self) -> String {
@@ -610,7 +611,7 @@ struct Confined {
 
 impl Confined {
     fn spawn(
-        runner: &OrbitRuntime,
+        runner: &Run,
         follower: &Node,
         profile: &ResolvedFsProfile,
         provider: &Path,
@@ -953,7 +954,7 @@ fn session_kill_leaves_store_locked(release_on_parent_death: bool) -> bool {
         release_on_parent_death,
     );
     let db = PathBuf::from(
-        owner.runtime().persistence_config_json()["audit"]["path"]
+        owner.runtime().base().persistence_config_json()["audit"]["path"]
             .as_str()
             .expect("owner store path"),
     );
@@ -984,8 +985,9 @@ fn session_kill_leaves_store_locked(release_on_parent_death: bool) -> bool {
         owner_store_locked_now(&db) && holder_still_running(pid)
     };
     let open_started = Instant::now();
-    let next_open = OrbitRuntime::from_roots(&owner.global(), &owner.work.join(".orbit"))
-        .and_then(|runtime| runtime.sqlite_store()?.check_writable());
+    let next_open =
+        orbit_core::composition::from_roots(&owner.global(), &owner.work.join(".orbit"))
+            .and_then(|runtime| runtime.stored().sqlite_store()?.check_writable());
     let open_elapsed = open_started.elapsed();
     if release_on_parent_death {
         if let Err(error) = next_open {
@@ -1304,7 +1306,11 @@ fn sandbox_fixture() {
         json!({"id": task, "status": "backlog"}),
     );
     let owner_machine = owner.machine_id();
-    let owner_workspace = owner.runtime().workspace_id().expect("owner workspace");
+    let owner_workspace = owner
+        .runtime()
+        .base()
+        .workspace_id()
+        .expect("owner workspace");
     let selector = format!("{owner_machine}/{owner_workspace}");
     let follower_machine = follower.machine_id();
 
@@ -1364,15 +1370,19 @@ fn sandbox_fixture() {
     // for each call (`FederatedWorkerRoute`), so no routed session stays
     // parked between calls; one long-lived route here would keep the owner
     // runtime alive for the pool's idle window after every brokered call.
-    let runner = follower
-        .runtime()
-        .with_automation_machine_identity(Some(follower_machine.clone()))
-        .with_worker_invocation(binding, Arc::new(PerCallOwnerRoute(route.clone())))
-        .expect("bind the leaf");
-    let workspace = runner.workspace_id().expect("follower workspace");
+    let runner = orbit_core::runtime::with_worker_invocation(
+        orbit_core::runtime::with_automation_machine_identity(
+            follower.runtime(),
+            Some(follower_machine.clone()),
+        ),
+        binding,
+        Arc::new(PerCallOwnerRoute(route.clone())),
+    )
+    .expect("bind the leaf");
+    let workspace = runner.base().workspace_id().expect("follower workspace");
 
     // The admitted attempt, its reviewer running in the leaf.
-    let store = runner.sqlite_store().expect("review store");
+    let store = runner.stored().sqlite_store().expect("review store");
     let candidate = SourceRevision {
         commit: "a".repeat(40),
         tree: "b".repeat(40),
@@ -1541,7 +1551,7 @@ fn sandbox_fixture() {
         let _gate = OwnerRuntimeLock::acquire(&base);
         let owner_runtime = owner.runtime();
         let attached_over_mcp =
-            task::get_task_artifact(&owner_runtime, &task, REVIEW_REPORT_ARTIFACT)
+            task::get_task_artifact(owner_runtime.stored(), &task, REVIEW_REPORT_ARTIFACT)
                 .expect("owner artifact")
                 .map(|artifact| artifact.content);
         (owner_runtime, attached_over_mcp)
@@ -1556,6 +1566,15 @@ fn sandbox_fixture() {
     assert!(
         running["mcp_put"].get("error").is_none() && running["mcp_put"]["id"] == task.as_str(),
         "the MCP put answered success for the task: {running}"
+    );
+    assert_eq!(
+        running["mcp_put"]["stored_artifacts"],
+        json!([{
+            "path": REVIEW_REPORT_ARTIFACT,
+            "size": mcp_report.len(),
+            "media_type": "application/json"
+        }]),
+        "the MCP receipt identifies the attached report: {running}"
     );
     drop(broker);
 
@@ -1592,6 +1611,15 @@ fn sandbox_fixture() {
     }
     for write in ["cli_put", "cli_put_replay", "retry_put", "nested_cli_put"] {
         assert_eq!(running[write]["code"], 0, "{write}: {running}");
+        assert_eq!(
+            running[write]["output"]["stored_artifacts"],
+            json!([{
+                "path": REVIEW_REPORT_ARTIFACT,
+                "size": report.len(),
+                "media_type": "application/json"
+            }]),
+            "{write}: {running}"
+        );
     }
     assert_ne!(
         running["lost_put"]["code"], 0,
@@ -1673,11 +1701,11 @@ fn sandbox_fixture() {
 
     // The owner holds the report's exact bytes once, and no certificate.
     let _gate = OwnerRuntimeLock::acquire(&base);
-    let attached = task::get_task_artifact(&owner_runtime, &task, REVIEW_REPORT_ARTIFACT)
+    let attached = task::get_task_artifact(owner_runtime.stored(), &task, REVIEW_REPORT_ARTIFACT)
         .expect("owner artifact")
         .expect("report attached");
     assert_eq!(attached.content, report, "the owner stores the exact bytes");
-    let paths = task::get_task_artifacts(&owner_runtime, &task)
+    let paths = task::get_task_artifacts(owner_runtime.stored(), &task)
         .expect("owner artifacts")
         .into_iter()
         .map(|artifact| artifact.path)
@@ -1695,7 +1723,7 @@ fn sandbox_fixture() {
     // Each bridged call is one brokered row naming the reviewer's task and
     // activity on the follower, and one claim-scoped row on the owner.
     let follower_rows = orbit_core::app::audit::list_audit_events(
-        &runner,
+        runner.stored(),
         None,
         Some("orbit.task.artifact.put".to_string()),
         None,
@@ -1725,7 +1753,7 @@ fn sandbox_fixture() {
         "a put refused before the broker is audited where it was refused: {follower_rows:?}"
     );
     let owner_rows = orbit_core::app::audit::list_audit_events(
-        &owner_runtime,
+        owner_runtime.stored(),
         None,
         Some("orbit.task.artifact.put".to_string()),
         None,
@@ -1823,7 +1851,7 @@ fn sandbox_fixture() {
         "could not reach this run's coordinator",
     );
     let unavailable_rows = orbit_core::app::audit::list_audit_events(
-        &runner,
+        runner.stored(),
         None,
         Some("orbit.task.artifact.get".to_string()),
         None,
@@ -1848,7 +1876,7 @@ fn sandbox_fixture() {
     {
         let _gate = OwnerRuntimeLock::acquire(&base);
         assert_eq!(
-            task::get_task_artifact(&owner_runtime, &task, REVIEW_REPORT_ARTIFACT)
+            task::get_task_artifact(owner_runtime.stored(), &task, REVIEW_REPORT_ARTIFACT)
                 .expect("owner artifact")
                 .expect("report attached")
                 .content,
@@ -1927,12 +1955,13 @@ fn sandbox_fixture() {
     }
     let owner_evidence = || {
         let _gate = OwnerRuntimeLock::acquire(&base);
-        let artifacts = task::get_task_artifacts(&owner_runtime, &task)
+        let artifacts = task::get_task_artifacts(owner_runtime.stored(), &task)
             .expect("owner artifacts")
             .into_iter()
             .map(|artifact| (artifact.path, artifact.content))
             .collect::<Vec<_>>();
         let certificate = owner_runtime
+            .stored()
             .sqlite_store()
             .expect("owner review store")
             .read()
@@ -1977,7 +2006,7 @@ fn sandbox_fixture() {
 /// Let the owner's reservation for `claim_id` run out: its window is moved,
 /// in the owner's own store, to one that closed a minute ago. Returns the
 /// claim as the owner's console, read at the real clock, then reports it.
-fn elapse_reservation(owner: &OrbitRuntime, claim_id: &str, base: &Path) -> Value {
+fn elapse_reservation(owner: &Run, claim_id: &str, base: &Path) -> Value {
     // The raw connection below uses the store's ordinary busy budget. Wait
     // until the ssh stand-in's runtime has exited before spending it.
     let _gate = OwnerRuntimeLock::acquire(base);
@@ -2000,9 +2029,9 @@ fn elapse_reservation(owner: &OrbitRuntime, claim_id: &str, base: &Path) -> Valu
         .expect("window time")
         .signed_duration_since(expires_at);
     let expired = expires_at.to_rfc3339();
-    let workspace_id = owner.workspace_id().expect("owner workspace");
-    let connection =
-        rusqlite::Connection::open(owner.global_root().join("orbit.db")).expect("owner store");
+    let workspace_id = owner.base().workspace_id().expect("owner workspace");
+    let connection = rusqlite::Connection::open(owner.base().global_root().join("orbit.db"))
+        .expect("owner store");
     let created: String = connection
         .query_row(
             "SELECT created_at FROM task_reservations WHERE reservation_id=?1",

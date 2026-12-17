@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::path::Path;
 
 use super::input::refused;
-use crate::context::ClaimExecutionContext;
+use crate::context::{ClaimExecutionContext, VcsEnvironment};
 use crate::executor::automation::vcs::git::{git_output, slug};
 
 /// The delivery this claim's ship mode produces. `pr` needs the number the
@@ -66,7 +66,7 @@ fn pull_request_number(value: &Value) -> Option<u64> {
 /// owner-local checkout has none to observe, so the owner workspace it was
 /// claimed from is the identity of record.
 pub(super) fn repository(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     fallback: &str,
 ) -> String {

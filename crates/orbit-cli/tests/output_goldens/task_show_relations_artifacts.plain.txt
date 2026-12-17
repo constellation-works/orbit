@@ -14,11 +14,11 @@ Relations:
   - blocked_by: ORB-00001 [proposed]
   - regression_from: ORB-00001 [proposed] (nature: defect_in_new, escape: no_test, severity: high, severity source: filer)
 Artifacts: 1
-  - evidence.txt (text/plain, 17 bytes)
-Created By: claude
+  - evidence.txt (text/plain, 17 bytes) · claude · anthropic
+Created By: claude · anthropic
 History:
-  [<TIMESTAMP>] claude: created
-  [<TIMESTAMP>] claude: updated (task fields updated)
+  [<TIMESTAMP>] claude · anthropic: created
+  [<TIMESTAMP>] claude · anthropic: updated (task fields updated)
 Source Task: ORB-00001
 Created: <TIMESTAMP>
 Updated: <TIMESTAMP>

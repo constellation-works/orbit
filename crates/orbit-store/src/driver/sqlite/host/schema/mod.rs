@@ -32,6 +32,7 @@ mod hosts;
 mod hub_registry_metadata;
 mod introspect;
 mod invocations;
+mod job_run_binding;
 mod job_run_id_allocations;
 mod job_run_states;
 mod job_run_steps;
@@ -985,6 +986,44 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "consensus_lease_elected_term",
         compat: MigrationCompatibility::Additive,
         apply: consensus_lease::apply_elected_term,
+    },
+    Migration {
+        version: 108,
+        name: "compressed_terminal_pipeline",
+        // Older binaries cannot interpret the compressed pipeline field.
+        compat: MigrationCompatibility::Breaking,
+        apply: job_run_states::apply_compressed_terminal_pipeline,
+    },
+    Migration {
+        version: 109,
+        name: "prune_unused_command_audit_indexes",
+        // Existing queries and uniqueness constraints do not depend on these indexes.
+        compat: MigrationCompatibility::Additive,
+        apply: audit_events::apply_prune_unused_command_audit_indexes,
+    },
+    Migration {
+        version: 110,
+        name: "friction_actor",
+        compat: MigrationCompatibility::Additive,
+        apply: friction_records::apply_friction_actor,
+    },
+    Migration {
+        version: 111,
+        name: "drain_start_cutoff",
+        compat: MigrationCompatibility::ReadCompatible,
+        apply: drain_intents::apply_drain_start_cutoff,
+    },
+    Migration {
+        version: 112,
+        name: "job_run_bindings",
+        compat: MigrationCompatibility::Additive,
+        apply: job_run_binding::apply_job_run_bindings,
+    },
+    Migration {
+        version: 113,
+        name: "audit_plugin_binding",
+        compat: MigrationCompatibility::Additive,
+        apply: audit_events::apply_audit_plugin_binding,
     },
 ];
 

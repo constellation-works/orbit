@@ -3,12 +3,12 @@
 // expect/assert for fixture setup and end-to-end validation.
 #![allow(clippy::expect_used)]
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::{V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
 use orbit_types::resource::{EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource};
 use orbit_types::workflow::activity_job::{ActivityV2Spec, AgentLoopSpec, Provider};
 
-fn seed_grok_executor(runtime: &OrbitRuntime) {
+fn seed_grok_executor(runtime: &Run) {
     let resource: ExecutorResource =
         serde_yaml::from_str(include_str!("../../assets/executors/grok.yaml"))
             .expect("parse embedded grok executor");
@@ -24,6 +24,7 @@ fn seed_grok_executor(runtime: &OrbitRuntime) {
         def.sandbox = None;
     }
     runtime
+        .stored()
         .upsert_executor_def(&def)
         .expect("seed grok executor");
 }
@@ -41,7 +42,7 @@ fn installed_grok_cli_backend_smoke_captures_stdout_artifact() {
         String::from_utf8_lossy(&version.stderr)
     );
 
-    let runtime = OrbitRuntime::in_memory().expect("build runtime");
+    let runtime = orbit_core::composition::in_memory().expect("build runtime");
     seed_grok_executor(&runtime);
 
     let audit_dir = tempfile::tempdir().expect("audit tempdir");

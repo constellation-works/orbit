@@ -6,20 +6,8 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::super::commit::commit_failure_candidate;
-use super::super::git::{
-    base_sync_mode_from_input, git_command_success, git_output, resolve_worktree_start_point,
-};
-use super::super::handoff::{
-    comment_already_recorded, ensure_executing_run_not_terminal, rebase_in_progress,
-    review_repair_comment_key,
-};
-use super::super::interrupted_review::review_in_flight;
-use super::super::pr::{close_earlier_task_pull_requests, open_or_reuse_unchecked};
-use super::super::push::push_batch_changes_inner;
-use super::conflict::{
-    blocked_pr_body, checkpoint_base_sha, conflicts_from_error, pipeline_step, unmerged_paths,
-};
+use super::adoption_conflict::hold_unresolved_adoption_conflict;
+use super::conflict::{blocked_pr_body, checkpoint_base_sha, conflicts_from_error, pipeline_step};
 use super::ownership::{
     ensure_failure_handoff_ownership, prepared_attempt_owns_rebase, preserve_completion_failure,
     preserve_landing_reviewer_repair, push_incomplete_landing_reviewer_commit,
@@ -36,14 +24,25 @@ use super::{
     COMPLETION_STEPS, CONFLICT_BLOCKED_EVENT, FAILURE_HANDOFF_EVENT, PipelineFailure,
     REVIEW_GATE_STEPS,
 };
-use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
-use crate::executor::automation::vcs::freshness::original_base_sha;
+use crate::executor::automation::vcs::commit::commit_failure_candidate;
+use crate::executor::automation::vcs::freshness::{original_base_sha, unmerged_paths};
 use crate::executor::automation::vcs::git::commit_sha;
+use crate::executor::automation::vcs::git::{
+    base_sync_mode_from_input, git_command_success, git_output, resolve_worktree_start_point,
+};
+use crate::executor::automation::vcs::handoff::{
+    comment_already_recorded, ensure_executing_run_not_terminal, rebase_in_progress,
+    review_repair_comment_key,
+};
+use crate::executor::automation::vcs::interrupted_review::review_in_flight;
+use crate::executor::automation::vcs::pr::{
+    close_earlier_task_pull_requests, open_or_reuse_unchecked,
+};
+use crate::executor::automation::vcs::push::push_batch_changes_inner;
 
 /// Block on a merged pull request whose review repair was preserved.
 ///
@@ -80,6 +79,7 @@ fn review_repair_after_merge_handoff<H: RunLifecycle + ?Sized>(
         let mut append_comments = Vec::new();
         if !already {
             append_comments.push(TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(
@@ -120,7 +120,7 @@ fn review_repair_after_merge_handoff<H: RunLifecycle + ?Sized>(
 /// Completion failures after publication preserve that exact PR and keep the
 /// task in review so an operator can fix the named merge gate and safely retry.
 pub(in crate::executor::automation) fn pr_failure_handoff<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -283,6 +283,21 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         );
     }
 
+    // A candidate adopted with a merge conflict reaches here with its markers
+    // as ordinary uncommitted bytes when no worker resolved them. Committing
+    // them would push the conflict to the adopted branch and advance the open
+    // pull request, and every hold below commits what the checkout holds.
+    if let Some(held) = hold_unresolved_adoption_conflict(
+        host,
+        input,
+        &task,
+        run_id,
+        failed_step_id,
+        &workspace_path,
+    )? {
+        return Ok(held);
+    }
+
     // [ORB-23956] The implementer stopped because owner approval is not
     // recorded yet. That is a wait, not a candidate failure: do not abort a
     // rebase, push a branch, or open a PR. [ORB-23966] The handoff commits
@@ -301,12 +316,13 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         );
     }
 
-    let mut conflicting_paths = unmerged_paths(&host.process_env(), &workspace_path)?;
+    let process_env = host.run_settings().execution.delivery.clone();
+    let mut conflicting_paths = unmerged_paths(&process_env, &workspace_path)?;
     // [ORB-13455] Task and run ownership do not prove this run started the
     // Git rebase. Only the rebase `sync_base` started from the prepared
     // checkpoint may be aborted; any other rebase is left exactly as found.
-    let rebase_aborted = if rebase_in_progress(&host.process_env(), &workspace_path)? {
-        if !prepared_attempt_owns_rebase(&host.process_env(), input, &workspace_path)? {
+    let rebase_aborted = if rebase_in_progress(&process_env, &workspace_path)? {
+        if !prepared_attempt_owns_rebase(&process_env, input, &workspace_path)? {
             return refuse_foreign_rebase(
                 host,
                 &task,
@@ -317,7 +333,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
                 &workspace_path,
             );
         }
-        git_command_success(&host.process_env(), &workspace_path, &["rebase", "--abort"])?
+        git_command_success(&process_env, &workspace_path, &["rebase", "--abort"])?
     } else {
         false
     };
@@ -423,7 +439,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
     let (head_sha, committed_files) =
         commit_failure_candidate(host, run_id, &workspace_path, &task)?;
     let head = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?
@@ -450,16 +466,20 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         None => {
             let sync_mode = base_sync_mode_from_input(job_input)?;
             let target_base_ref = resolve_worktree_start_point(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 &workspace_path,
                 &base,
                 sync_mode,
             )?;
-            commit_sha(&host.process_env(), &workspace_path, &target_base_ref)?
+            commit_sha(
+                &host.run_settings().execution.delivery,
+                &workspace_path,
+                &target_base_ref,
+            )?
         }
     };
     let original_base_sha = original_base_sha(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &head_sha,
         &target_base_sha,
@@ -535,6 +555,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
                 run_id: run_id.to_string(),
             }),
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(

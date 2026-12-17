@@ -57,6 +57,9 @@ mod admission_forecast;
 mod admitted_crew_write_back;
 mod agent_sandbox_mask;
 mod artifact_tools;
+mod attention_env_pass_scope;
+mod attention_host_fleet;
+mod attention_host_health;
 mod attention_observation;
 mod attention_provider;
 mod attention_wait;
@@ -103,6 +106,7 @@ mod fixture_template;
 mod flaky_validation;
 mod footprint_hold;
 mod forecast_accuracy;
+mod foreground_checkout_none;
 mod forge_hold_resume;
 mod friction_stats_observation;
 mod git_protection;
@@ -110,6 +114,7 @@ mod granted_mutation_proposals;
 mod granted_tools;
 mod granted_tools_window;
 mod held_child_guard;
+mod host_dashboard;
 mod host_labels;
 mod host_os_executor;
 mod host_os_routing;
@@ -128,9 +133,7 @@ mod mid_run_steering;
 mod muse_state_grant;
 mod named_accepted_history;
 mod notice_authority;
-
 mod notice_standing;
-
 mod operator_ship_override;
 mod origin_fetch_hold;
 mod orphan_adoption;
@@ -147,7 +150,12 @@ mod provider_limit_admission;
 mod provider_limit_budget;
 mod provider_limit_hold;
 mod provider_roots;
+mod provider_usage_sweep;
 mod purpose_crews;
+mod workspace_register_admission;
+// `readiness/` has no `mod.rs`; its one file is mounted here by path.
+#[path = "readiness/population.rs"]
+mod readiness_population;
 mod rebase_recovery_attempts;
 mod recovery_fixture;
 mod recovery_provider_auth;
@@ -170,7 +178,6 @@ mod review_evidence_paths;
 mod review_evidence_writers;
 mod review_failed_reviewer_hold;
 mod review_gate_audit;
-
 mod review_gate_multi_package;
 mod review_held_resume;
 mod review_ledger;
@@ -191,6 +198,7 @@ mod script_env_pass;
 mod script_file_inputs;
 mod script_grant_request;
 mod script_roots;
+mod search_exclude_tag;
 mod search_hydration;
 mod security_alert_sweep;
 mod session_events;
@@ -218,10 +226,6 @@ mod worker_exit_diagnostic;
 mod worker_fixture;
 mod workspace_seed;
 mod worktree_reclaim;
-
-// `readiness/` has no `mod.rs`; its one file is mounted here by path.
-#[path = "readiness/population.rs"]
-mod readiness_population;
 
 /// A top-level file that no `mod` line declares is never compiled, so its tests
 /// would silently not run. Fail and name it instead.

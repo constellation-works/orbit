@@ -1,7 +1,8 @@
 //! Host-local checkout relocation, with a durable decision before projections.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::{git::run_git, io::atomic_write_text};
+use orbit_common::fs::git::run_git;
+use orbit_common::fs::io::atomic_write_text;
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_core::app::workspace::workspace_live_run_ids;
 use orbit_registry::workspace_registry;
@@ -15,7 +16,7 @@ use orbit_types::workspace::{WorkspaceCheckout, git_remotes_equivalent};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-const PENDING_REBIND: &str = "workspace-rebind-pending.json";
+pub(crate) const PENDING_REBIND: &str = "workspace-rebind-pending.json";
 
 /// Options supplied by the invoking surface.
 #[derive(Clone)]
@@ -56,19 +57,17 @@ pub fn require_checkout_rebind_host_store(global_root: &Path) -> Result<(), Orbi
     Ok(())
 }
 
-/// Keep runtime construction closed until every projection of a rebind is durable.
-/// The runtime-free rebind command is the recovery route; it uses the saved decision.
-pub(crate) fn refuse_pending_checkout_rebind(
-    global_root: &Path,
-    workspace_orbit_root: &Path,
-) -> Result<(), OrbitError> {
+/// The one read of the pending rebind decision; `None` when none is saved.
+/// Refuses a decision whose schema this Orbit does not know, so no caller
+/// trusts its fields.
+fn read_pending_decision(global_root: &Path) -> Result<Option<RebindDecision>, OrbitError> {
     // The configured global root reaches this read through request-handler
     // state. Canonicalize it, rejoin the fixed leaf, and keep `starts_with`
     // inline: that is the barrier on the path the read receives. A missing
     // root has no decision file, the same outcome as a missing read.
     let root = match global_root.canonicalize() {
         Ok(path) => path,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     let pending = root.join(PENDING_REBIND);
@@ -80,7 +79,7 @@ pub(crate) fn refuse_pending_checkout_rebind(
     }
     let bytes = match std::fs::read(&pending) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     let decision: RebindDecision = serde_json::from_slice(&bytes).map_err(|error| {
@@ -95,6 +94,18 @@ pub(crate) fn refuse_pending_checkout_rebind(
             decision.schema_version,
         )));
     }
+    Ok(Some(decision))
+}
+
+/// Keep runtime construction closed until every projection of a rebind is durable.
+/// The runtime-free rebind command is the recovery route; it uses the saved decision.
+pub(crate) fn refuse_pending_checkout_rebind(
+    global_root: &Path,
+    workspace_orbit_root: &Path,
+) -> Result<(), OrbitError> {
+    let Some(decision) = read_pending_decision(global_root)? else {
+        return Ok(());
+    };
     if workspace_orbit_root == decision.old.orbit_dir
         || workspace_orbit_root == decision.new.orbit_dir
     {
@@ -115,6 +126,7 @@ pub(crate) fn refuse_pending_checkout_rebind(
 /// replay from it, and runtime construction refuses while it exists. Task
 /// bundles and logical catalog/partition records are never rewritten.
 pub fn rebind_checkout_directory(
+    env: &orbit_common::Env,
     global_root: &Path,
     selector: &str,
     target: &Path,
@@ -131,17 +143,7 @@ pub fn rebind_checkout_directory(
     })?;
     let registry_path = workspace_registry::registry_path_for(global_root);
     let snapshot = workspace_registry::load_registry_from_read_only(&registry_path)?.registry;
-    let workspace = match workspace_registry::find_workspace(&snapshot, selector)? {
-        Some(workspace) => Some(workspace),
-        None if Path::new(selector).is_absolute() => {
-            workspace_registry::find_checkout_by_path(&snapshot, Path::new(selector)).and_then(
-                |checkout| {
-                    workspace_registry::find_workspace_by_id(&snapshot, &checkout.workspace_id)
-                },
-            )
-        }
-        None => None,
-    }
+    let workspace = workspace_registry::find_workspace_for_selector(&snapshot, selector)?
     .ok_or_else(|| {
         refused(format!(
             "unknown workspace '{selector}'; pass a registered name, ID, or absolute checkout path"
@@ -154,7 +156,7 @@ pub fn rebind_checkout_directory(
                 workspace.id
             ))
         })?;
-    validate_target_git(&target, workspace.git_remote.as_deref())?;
+    validate_target_git(env, &target, workspace.git_remote.as_deref())?;
     let orbit_dir = target.join(".orbit");
     let canonical_orbit_dir = orbit_dir.canonicalize().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -173,16 +175,11 @@ pub fn rebind_checkout_directory(
     let expected_partition = match task_registry.find_checkout_by_orbit_dir(&old.orbit_dir)? {
         Some(binding) => binding.partition_id,
         None => {
-            let pending = global_root.join(PENDING_REBIND);
-            if !pending.try_exists()? {
+            let Some(saved) = read_pending_decision(global_root)? else {
                 return Err(refused(
                     "registered checkout has no task-store identity; restore its original binding before moving it",
                 ));
-            }
-            let saved: RebindDecision = serde_json::from_str(&std::fs::read_to_string(pending)?)
-                .map_err(|error| {
-                    refused(format!("cannot read pending checkout rebind: {error}"))
-                })?;
+            };
             if saved.workspace_id != workspace.id || saved.new.repo_root != target {
                 return Err(refused(
                     "a different checkout rebind is pending; finish that rebind first",
@@ -217,7 +214,7 @@ pub fn rebind_checkout_directory(
             "this checkout uses an external Orbit data root; checkout rebind requires a checkout-local .orbit directory",
         ));
     }
-    reject_managed_worktrees(&target, old)?;
+    reject_managed_worktrees(env, &target, old)?;
     let decision = RebindDecision {
         schema_version: 1,
         execution_id: audit_execution_id("workspace-rebind"),
@@ -236,14 +233,10 @@ pub fn rebind_checkout_directory(
                 "workspace registry changed during validation; repeat the rebind command",
             ));
         }
-        let pending_path = global_root.join(PENDING_REBIND);
-        let mut decision = if pending_path.try_exists()? {
-            let saved: RebindDecision = serde_json::from_str(&std::fs::read_to_string(
-                &pending_path,
-            )?)
-            .map_err(|error| refused(format!("cannot read pending checkout rebind: {error}")))?;
-            if saved.schema_version != 1
-                || saved.workspace_id != decision.workspace_id
+        let saved = read_pending_decision(global_root)?;
+        let resuming = saved.is_some();
+        let mut decision = if let Some(saved) = saved {
+            if saved.workspace_id != decision.workspace_id
                 || saved.new.repo_root != target
                 || saved.partition_id != decision.partition_id
                 || !(checkout_binding_matches(&decision.old, &saved.old)
@@ -279,10 +272,7 @@ pub fn rebind_checkout_directory(
         // deduped `path_overrides`, a filled `role`). Record the pending
         // decision from that validated checkout so a torn rebind's saved
         // registry and pending file agree on retry.
-        decision.new = registry
-            .checkouts
-            .iter()
-            .find(|checkout| checkout.workspace_id == decision.workspace_id)
+        decision.new = workspace_registry::find_checkout_by_id(&registry, &decision.workspace_id)
             .ok_or_else(|| refused("registered checkout disappeared; repeat the command"))?
             .clone();
         let result = CheckoutRebindResult {
@@ -295,9 +285,9 @@ pub fn rebind_checkout_directory(
             return Ok(result);
         }
         // Nothing mutates either registry until every refusal check succeeds.
-        if !pending_path.try_exists()? {
+        if !resuming {
             atomic_write_text(
-                &pending_path,
+                &global_root.join(PENDING_REBIND),
                 &serde_json::to_string_pretty(&decision)
                     .map_err(|error| OrbitError::Store(error.to_string()))?,
             )?;
@@ -308,9 +298,12 @@ pub fn rebind_checkout_directory(
     })
 }
 
-fn validate_target_git(target: &Path, remote: Option<&str>) -> Result<(), OrbitError> {
-    let env = orbit_core::app::host::composition_env();
-    let root = run_git(&env, target, &["rev-parse", "--show-toplevel"])?;
+fn validate_target_git(
+    env: &orbit_common::Env,
+    target: &Path,
+    remote: Option<&str>,
+) -> Result<(), OrbitError> {
+    let root = run_git(env, target, &["rev-parse", "--show-toplevel"])?;
     if !root.success
         || Path::new(root.stdout.trim()).canonicalize()? != target
         || !target.join(".git").is_dir()
@@ -320,7 +313,7 @@ fn validate_target_git(target: &Path, remote: Option<&str>) -> Result<(), OrbitE
             target.display()
         )));
     }
-    let origin = run_git(&env, target, &["remote", "get-url", "origin"])?;
+    let origin = run_git(env, target, &["remote", "get-url", "origin"])?;
     let Some(remote) = remote else {
         return Err(refused(
             "workspace has no registered source remote; bind its source identity before moving it",
@@ -337,12 +330,12 @@ fn validate_target_git(target: &Path, remote: Option<&str>) -> Result<(), OrbitE
     Ok(())
 }
 
-fn reject_managed_worktrees(target: &Path, old: &WorkspaceCheckout) -> Result<(), OrbitError> {
-    let listing = run_git(
-        &orbit_core::app::host::composition_env(),
-        target,
-        &["worktree", "list", "--porcelain", "-z"],
-    )?;
+fn reject_managed_worktrees(
+    env: &orbit_common::Env,
+    target: &Path,
+    old: &WorkspaceCheckout,
+) -> Result<(), OrbitError> {
+    let listing = run_git(env, target, &["worktree", "list", "--porcelain", "-z"])?;
     if !listing.success {
         return Err(refused(
             "cannot inspect Git worktrees; resolve the Git error before rebinding",

@@ -6,7 +6,7 @@
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
@@ -34,18 +34,17 @@ fn granted_fixture() -> Fixture {
 
 fn granted_fixture_with(timing: ReviewTiming) -> Fixture {
     let fixture = Fixture::granted(timing, &[GRANT]);
-    fixture
-        .runtime
-        .run_tool(
-            "orbit.auto_task.add",
-            json!({
-                "name": DEFINITION,
-                "description": "before",
-                "schedule": {"every_minutes": 60},
-                "template": {"title": "Proposal target"},
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.auto_task.add",
+        json!({
+            "name": DEFINITION,
+            "description": "before",
+            "schedule": {"every_minutes": 60},
+            "template": {"title": "Proposal target"},
+        }),
+    )
+    .unwrap();
     fixture
 }
 
@@ -55,7 +54,8 @@ fn put(fixture: &Fixture, path: &str, content: &Value) -> Result<Value, orbit_co
     let source = fixture.repo.join(".orbit/tmp/put.json");
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(&source, content.to_string()).unwrap();
-    fixture.runtime.run_tool(
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
         "orbit.task.artifact.put",
         json!({"id": fixture.task_id, "model": "codex", "path": path, "source_path": source}),
     )
@@ -69,11 +69,11 @@ fn describe(description: &str) -> Value {
     })
 }
 
-fn definition_description(runtime: &OrbitRuntime) -> String {
-    let listed = runtime
-        .run_tool("orbit.auto_task.list", json!({}))
-        .unwrap()
-        .to_string();
+fn definition_description(runtime: &Run) -> String {
+    let listed =
+        orbit_core::adapter::tool_execution::run_tool(runtime, "orbit.auto_task.list", json!({}))
+            .unwrap()
+            .to_string();
     for description in ["before", "revised", "rewritten"] {
         if listed.contains(&format!("\"description\":\"{description}\"")) {
             return description.to_string();
@@ -83,7 +83,7 @@ fn definition_description(runtime: &OrbitRuntime) -> String {
 }
 
 fn artifact<T: serde::de::DeserializeOwned>(fixture: &Fixture, path: &str) -> Option<T> {
-    task::get_task_artifact(&fixture.runtime, &fixture.task_id, path)
+    task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, path)
         .unwrap()
         .map(|artifact| serde_json::from_slice(&artifact.content).unwrap())
 }
@@ -186,18 +186,17 @@ fn approved_proposal_applies_once_case() {
 
 fn same_key_paths_apply_once_case() {
     let mut fixture = Fixture::granted(ReviewTiming::BeforePr, &["orbit.auto_task:mint"]);
-    fixture
-        .runtime
-        .run_tool(
-            "orbit.auto_task.add",
-            json!({
-                "name": DEFINITION,
-                "description": "disposable definition",
-                "schedule": {"every_minutes": 60},
-                "template": {"title": "Counted proposal effect"},
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.auto_task.add",
+        json!({
+            "name": DEFINITION,
+            "description": "disposable definition",
+            "schedule": {"every_minutes": 60},
+            "template": {"title": "Counted proposal effect"},
+        }),
+    )
+    .unwrap();
     let draft = json!({"tool": FAMILY, "input": {"action": "mint", "name": DEFINITION}, "rationale": "First reason."});
     let mut second = draft.clone();
     second["rationale"] = json!("Another reason.");
@@ -212,7 +211,7 @@ fn same_key_paths_apply_once_case() {
     fixture.report("accept");
     fixture.settle().unwrap();
     let count = || {
-        task::list_tasks(&fixture.runtime)
+        task::list_tasks(fixture.runtime.stored())
             .unwrap()
             .iter()
             .filter(|task| task.title == "[auto-task] Counted proposal effect")
@@ -255,7 +254,7 @@ fn failed_application_is_visible_case() {
     let failed = receipt(&fixture, &proposal).expect("a failed receipt");
     assert_eq!(failed.state, MutationReceiptState::Failed, "{failed:?}");
     assert!(failed.error.is_some(), "{failed:?}");
-    let comments = task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap();
+    let comments = task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap();
     assert!(
         comments
             .iter()
@@ -290,7 +289,7 @@ fn unapplied_proposal_blocks_completion_case() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -343,13 +342,13 @@ fn unapplied_proposal_blocks_completion_case() {
 }
 
 /// A plain task in `review` carrying one unapplied proposal.
-fn unapplied_review_task() -> (tempfile::TempDir, OrbitRuntime, String) {
+fn unapplied_review_task() -> (tempfile::TempDir, Run, String) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("global");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -390,8 +389,8 @@ fn unapplied_review_task() -> (tempfile::TempDir, OrbitRuntime, String) {
     (root, runtime, task.id)
 }
 
-fn move_to_review(runtime: &OrbitRuntime, task_id: &str) {
-    if task::get_task(runtime, task_id).unwrap().status == TaskStatus::Review {
+fn move_to_review(runtime: &Run, task_id: &str) {
+    if task::get_task(runtime.stored(), task_id).unwrap().status == TaskStatus::Review {
         return;
     }
     task::update_task_with_identity(
@@ -452,14 +451,13 @@ fn approve_unapplied_proposal_blocks_and_force_completes_case() {
         .expect_err("approve must refuse an unapplied proposal");
     assert!(error.to_string().contains(PROPOSAL), "{error}");
     assert_eq!(
-        task::get_task(&runtime, &task_id).unwrap().status,
+        task::get_task(runtime.stored(), &task_id).unwrap().status,
         TaskStatus::Review
     );
-    let human = runtime
-        .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ));
+    let human = orbit_core::runtime::with_actor(
+        runtime.clone(),
+        orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+    );
     task::force_update_task_with_identity(
         &human,
         &task_id,
@@ -472,7 +470,7 @@ fn approve_unapplied_proposal_blocks_and_force_completes_case() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&human, &task_id).unwrap().status,
+        task::get_task(human.stored(), &task_id).unwrap().status,
         TaskStatus::Done
     );
 }
@@ -490,7 +488,7 @@ fn automation_done_unapplied_proposal_blocks_case() {
     .expect_err("automation done must refuse an unapplied proposal");
     assert!(error.to_string().contains(PROPOSAL), "{error}");
     assert_eq!(
-        task::get_task(&runtime, &task_id).unwrap().status,
+        task::get_task(runtime.stored(), &task_id).unwrap().status,
         TaskStatus::Review
     );
 }
@@ -509,8 +507,8 @@ fn final_recovery_done_unapplied_proposal_blocks_case() {
     git(&["config", "user.email", "orbit-test@example.com"]);
     git(&["commit", "--allow-empty", "-q", "-m", "landed"]);
     let commit = git(&["rev-parse", "HEAD"]);
-    let task = task::get_task(&runtime, &task_id).unwrap();
-    let observed = task::final_recovery_revision(&runtime, &task).unwrap();
+    let task = task::get_task(runtime.stored(), &task_id).unwrap();
+    let observed = task::final_recovery_revision(runtime.stored(), &task).unwrap();
     let error = task::apply_final_recovery(
         &runtime,
         &FinalRecoveryRequest {
@@ -531,7 +529,7 @@ fn final_recovery_done_unapplied_proposal_blocks_case() {
     .expect_err("final recovery to done must refuse an unapplied proposal");
     assert!(error.to_string().contains(PROPOSAL), "{error}");
     assert_eq!(
-        task::get_task(&runtime, &task_id).unwrap().status,
+        task::get_task(runtime.stored(), &task_id).unwrap().status,
         TaskStatus::Review
     );
 }
@@ -540,11 +538,10 @@ fn final_recovery_done_unapplied_proposal_blocks_case() {
 /// terminal refusal even while a mutation proposal is still unapplied.
 fn final_recovery_refuses_already_done_unapplied_proposal_case() {
     let (root, runtime, task_id) = unapplied_review_task();
-    let human = runtime
-        .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ));
+    let human = orbit_core::runtime::with_actor(
+        runtime.clone(),
+        orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+    );
     task::force_update_task_with_identity(
         &human,
         &task_id,
@@ -557,7 +554,7 @@ fn final_recovery_refuses_already_done_unapplied_proposal_case() {
     )
     .expect("a human force still completes a task that has an unapplied proposal");
     assert_eq!(
-        task::get_task(&runtime, &task_id).unwrap().status,
+        task::get_task(runtime.stored(), &task_id).unwrap().status,
         TaskStatus::Done
     );
     let repo = root.path().join("repo");
@@ -572,13 +569,13 @@ fn final_recovery_refuses_already_done_unapplied_proposal_case() {
     git(&["config", "user.email", "orbit-test@example.com"]);
     git(&["commit", "--allow-empty", "-q", "-m", "landed"]);
     let commit = git(&["rev-parse", "HEAD"]);
-    let task = task::get_task(&runtime, &task_id).unwrap();
+    let task = task::get_task(runtime.stored(), &task_id).unwrap();
     assert!(
         task.relations.is_empty(),
         "the fixture's resolves are workspace-local because it names none"
     );
     assert!(task.job_run_id.is_none(), "the completion run is stopped");
-    let observed = task::final_recovery_revision(&runtime, &task).unwrap();
+    let observed = task::final_recovery_revision(runtime.stored(), &task).unwrap();
     let outcome = task::apply_final_recovery(
         &runtime,
         &FinalRecoveryRequest {
@@ -606,10 +603,10 @@ fn final_recovery_refuses_already_done_unapplied_proposal_case() {
         "{reason}"
     );
     assert_eq!(
-        task::get_task(&runtime, &task_id).unwrap().status,
+        task::get_task(runtime.stored(), &task_id).unwrap().status,
         TaskStatus::Done
     );
-    let comments = task::get_task_comments(&runtime, &task_id).unwrap();
+    let comments = task::get_task_comments(runtime.stored(), &task_id).unwrap();
     assert!(
         comments.iter().any(|comment| {
             comment.message.contains("outcome=refused") && comment.message.contains(&reason)
@@ -663,7 +660,7 @@ impl TaskPrForge for MergedForge {
     }
 }
 
-fn external_merge_runtime(fixture: &Fixture) -> OrbitRuntime {
+fn external_merge_runtime(fixture: &Fixture) -> Run {
     stop_fixture_run(fixture);
     RunLifecycle::apply_task_automation_update(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
@@ -674,7 +671,7 @@ fn external_merge_runtime(fixture: &Fixture) -> OrbitRuntime {
         },
     )
     .unwrap();
-    let base = fixture.runtime.workspace_base_branch().to_string();
+    let base = fixture.runtime.base().workspace_base_branch().to_string();
     let merged = MergedPullRequest {
         pull: ForgePullRequest {
             number: 7,
@@ -688,10 +685,10 @@ fn external_merge_runtime(fixture: &Fixture) -> OrbitRuntime {
         merge_commit: "03f7af7d6a1b2c3d4e5f60718293a4b5c6d7e8f9".to_string(),
         merged_at: chrono::Utc::now(),
     };
-    fixture
-        .runtime
-        .clone()
-        .with_task_pr_forge(std::sync::Arc::new(MergedForge { merged }))
+    orbit_core::runtime::with_task_pr_forge(
+        fixture.runtime.clone(),
+        std::sync::Arc::new(MergedForge { merged }),
+    )
 }
 
 fn external_merge_unapplied_proposal_blocks_case() {
@@ -702,7 +699,9 @@ fn external_merge_unapplied_proposal_blocks_case() {
         .expect_err("external-merge settlement must refuse an unapplied proposal");
     assert!(error.to_string().contains(PROPOSAL), "{error}");
     assert_ne!(
-        task::get_task(&runtime, &fixture.task_id).unwrap().status,
+        task::get_task(runtime.stored(), &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Done
     );
 }
@@ -713,7 +712,7 @@ fn applied_proposals_still_complete_case() {
     move_to_review(&fixture.runtime, &fixture.task_id);
     task::approve_task(&fixture.runtime, &fixture.task_id, None, None).unwrap();
     assert_eq!(
-        task::get_task(&fixture.runtime, &fixture.task_id)
+        task::get_task(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
             .status,
         TaskStatus::Done
@@ -731,7 +730,7 @@ fn applied_proposals_still_complete_case() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&fixture.runtime, &fixture.task_id)
+        task::get_task(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
             .status,
         TaskStatus::Done
@@ -757,7 +756,7 @@ fn applied_proposals_still_complete_case() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&fixture.runtime, &fixture.task_id)
+        task::get_task(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
             .status,
         TaskStatus::Done
@@ -768,7 +767,9 @@ fn applied_proposals_still_complete_case() {
     let runtime = external_merge_runtime(&fixture);
     task::settle_externally_merged_task(&runtime, &fixture.task_id).unwrap();
     assert_eq!(
-        task::get_task(&runtime, &fixture.task_id).unwrap().status,
+        task::get_task(runtime.stored(), &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Done
     );
 
@@ -786,8 +787,8 @@ fn applied_proposals_still_complete_case() {
     };
     let commit = git(&["rev-parse", "main"]);
     move_to_review(&fixture.runtime, &fixture.task_id);
-    let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
-    let observed = task::final_recovery_revision(&fixture.runtime, &task).unwrap();
+    let task = task::get_task(fixture.runtime.stored(), &fixture.task_id).unwrap();
+    let observed = task::final_recovery_revision(fixture.runtime.stored(), &task).unwrap();
     task::apply_final_recovery(
         &fixture.runtime,
         &FinalRecoveryRequest {
@@ -807,7 +808,7 @@ fn applied_proposals_still_complete_case() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&fixture.runtime, &fixture.task_id)
+        task::get_task(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
             .status,
         TaskStatus::Done
@@ -828,4 +829,109 @@ crate::scenario_table!(
     final_recovery_refuses_already_done_unapplied_proposal_case,
     external_merge_unapplied_proposal_blocks_case,
     applied_proposals_still_complete_case
+);
+
+fn delegated_floor_refusals_advise_the_callable_act() {
+    use orbit_runtime::host::exec::tool_exec::CapabilityEnforcement;
+    use orbit_tools::{ReservationOwnerContext, ToolContext};
+    use orbit_types::task::{PipelineChildAdmissionMeta, ReservationOwnerMetadata};
+    use orbit_types::tool::{McpCapability, ToolSessionContext};
+
+    let fixture = Fixture::new();
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Agent].into_iter().collect(),
+        ..Default::default()
+    };
+    for (name, input, target) in [
+        (
+            "orbit.auto_task.update",
+            json!({"expected_enabled": false}),
+            "`orbit.auto_task` (`action: \"update\"`)",
+        ),
+        (
+            "orbit.auto_task.mint",
+            json!({"acknowledge_unconditional": true}),
+            "`orbit.auto_task` (`action: \"mint\"`)",
+        ),
+        (
+            "orbit.task.update",
+            json!({"repilot": true}),
+            "`orbit.task.recover` (`action: \"repilot\"`)",
+        ),
+    ] {
+        let error = fixture
+            .runtime
+            .host()
+            .authorize_input_floors(
+                name,
+                &input,
+                &session,
+                CapabilityEnforcement::McpSessionOnly,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!("Raise {target} as an `orbit` act")),
+            "{error}"
+        );
+        assert_eq!(error.matches("Raise ").count(), 1, "{error}");
+        assert!(!error.contains('\n'), "{error}");
+    }
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Runner].into_iter().collect(),
+        ..Default::default()
+    };
+    let mut context = ToolContext {
+        session_context: session,
+        ..Default::default()
+    };
+    let error = fixture
+        .runtime
+        .host()
+        .authorize_admitted_tool(
+            "orbit.pipeline.invoke",
+            &json!({}),
+            &context,
+            CapabilityEnforcement::McpSessionOnly,
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("Raise `orbit.pipeline.invoke` as an `orbit` act"),
+        "{error}"
+    );
+    context.reservation_owner = Some(ReservationOwnerContext {
+        owner_run_id: "parent".into(),
+        owner_metadata: Some(ReservationOwnerMetadata {
+            pipeline_child_admission: Some(PipelineChildAdmissionMeta {
+                action: "ship".into(),
+                parent_step_id: None,
+                blocking: false,
+            }),
+            ..Default::default()
+        }),
+    });
+    let error = fixture
+        .runtime
+        .host()
+        .authorize_admitted_tool(
+            "orbit.pipeline.invoke",
+            &json!({"default_input": true}),
+            &context,
+            CapabilityEnforcement::McpSessionOnly,
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("Raise `orbit.pipeline.invoke` as an `orbit` act"),
+        "{error}"
+    );
+    assert!(!error.contains('\n'), "{error}");
+}
+
+crate::scenario_table!(
+    delegated_floor_refusal_scenarios,
+    delegated_floor_refusals_advise_the_callable_act
 );

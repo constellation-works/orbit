@@ -7,9 +7,9 @@ use orbit_types::workflow::{
     FindingDisposition, REVIEW_GATE_ARTIFACT, ReviewCertificate, ReviewValidation, ReviewVerdict,
 };
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
+use crate::runtime::Run;
 
 /// Where delivery stands when a settlement comment is written [ORB-15130], so
 /// the comment says what is true instead of what the before-PR gate implies.
@@ -26,15 +26,6 @@ pub(in crate::app::review::gate) enum Delivery {
         /// describing an open PR.
         external_merge: Option<ExternalMerge>,
     },
-}
-
-/// A before-landing PR that merged outside Orbit while its review ran.
-pub(in crate::app::review::gate) struct ExternalMerge {
-    /// The commit the PR merged as.
-    pub(in crate::app::review::gate) merge_commit: String,
-    /// The review worktree, where a reviewer commit that never reached the
-    /// merged branch is still findable.
-    pub(in crate::app::review::gate) worktree: String,
 }
 
 impl Delivery {
@@ -54,6 +45,15 @@ impl Delivery {
     fn pull_request(pr_number: Option<&str>) -> String {
         pr_number.map_or_else(|| "the PR".to_string(), |number| format!("PR #{number}"))
     }
+}
+
+/// A before-landing PR that merged outside Orbit while its review ran.
+pub(in crate::app::review::gate) struct ExternalMerge {
+    /// The commit the PR merged as.
+    pub(in crate::app::review::gate) merge_commit: String,
+    /// The review worktree, where a reviewer commit that never reached the
+    /// merged branch is still findable.
+    pub(in crate::app::review::gate) worktree: String,
 }
 
 /// The part of a settlement comment that names the attempt and its verdict.
@@ -564,13 +564,13 @@ fn retained_line(certificate: &ReviewCertificate) -> Option<String> {
 /// host's own channel: the owner refuses the reserved review names from any
 /// other claimed-worker write, an agent's included.
 pub(in crate::app::review::gate) fn write_artifact(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     run_id: &str,
     path: &str,
     content: &[u8],
 ) -> Result<(), OrbitError> {
-    if let Some(owner) = runtime.run().claim_owner() {
+    if let Some(owner) = runtime.claim_owner() {
         owner.host_call(
             "orbit.task.artifact.put",
             serde_json::json!({

@@ -9,6 +9,7 @@ use super::input::{required_string, valid_expected_remote_sha};
 use super::process::{execute, execute_with_transient_retry};
 use super::push_retry::{PushBackoff, PushFailure, execute_push_with_transient_retry};
 use super::{DEFAULT_TIMEOUT_MS, LONG_TIMEOUT_MS};
+use crate::context::VcsEnvironment;
 
 /// Identity of the commits Orbit writes to an evidence ref.
 const EVIDENCE_AUTHOR_NAME: &str = "Orbit";
@@ -24,7 +25,7 @@ const EVIDENCE_AUTHOR_EMAIL: &str = "orbit-evidence@noreply.invalid";
 /// commits stay reachable, so the images an earlier pull request links by
 /// sha keep resolving.
 pub(super) fn push_evidence_ref(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let repo_root = Path::new(required_string(input, "repo_root")?);
@@ -130,7 +131,7 @@ pub(super) fn push_evidence_ref(
 
 /// The commit `target_ref` names on `origin`, or `None` before its first push.
 fn remote_tip(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     target_ref: &str,
 ) -> Result<Option<String>, OrbitError> {
@@ -157,7 +158,10 @@ fn remote_tip(
 }
 
 /// The repository's web URL, which image links are built on.
-fn repository_url(process_env: &orbit_common::Env, repo_root: &Path) -> Result<String, OrbitError> {
+fn repository_url(
+    process_env: &dyn VcsEnvironment,
+    repo_root: &Path,
+) -> Result<String, OrbitError> {
     let response = execute_with_transient_retry(
         process_env,
         "gh",

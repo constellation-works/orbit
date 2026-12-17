@@ -81,3 +81,53 @@ fn config_admission_pins_inherit_off() {
         "execution.env.inherit is inert; a config file must not re-enable inheritance"
     );
 }
+
+#[test]
+fn rotated_child_credentials_are_scrubbed_from_stored_output() {
+    use orbit_common::security::redaction::{redact_sensitive_env_json, redact_sensitive_env_text};
+    use orbit_common::storage::blob_store::BlobStore;
+    let dir = tempfile::tempdir().expect("blob directory");
+    let store = BlobStore::new(dir.path());
+    let env = orbit_common::Env::from_vars([("HOME", "/home/fixture")]);
+    let global = tempdir().expect("global");
+    let workspace = tempdir().expect("workspace");
+    default_crew_write_config(
+        workspace.path(),
+        r#"[execution.env]
+pass = ["TEST_RUNTIME_TOKEN"]
+"#,
+    );
+    let policy = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+        .expect("settings")
+        .execution_env;
+    let name = String::from("TEST_RUNTIME_TOKEN");
+    let first = "fixture-late-123-quoted\"value";
+    let second = "fixture-late-456-rotated";
+    let configured = policy.with_defaults(&[(name.clone(), first.into())]);
+    let rotated = configured.with_defaults(&[(name.clone(), second.into())]);
+    assert!(
+        rotated
+            .agent_subprocess_env(&[])
+            .iter()
+            .any(|(key, value)| key == &name && value == second)
+    );
+    for value in [first, second] {
+        let encoded = serde_json::json!({"field":value});
+        assert_eq!(
+            redact_sensitive_env_text(&encoded.to_string()),
+            r#"{"field":"[REDACTED_ENV]"}"#
+        );
+        assert_eq!(
+            redact_sensitive_env_json(encoded),
+            serde_json::json!({"field":"[REDACTED_ENV]"})
+        );
+        for status in ["success", "failure"] {
+            let raw = format!("{status} {value}");
+            let hash = store.write(raw.as_bytes()).expect("write");
+            assert_eq!(
+                store.read(&hash).expect("read"),
+                format!("{status} [REDACTED_ENV]").as_bytes()
+            );
+        }
+    }
+}

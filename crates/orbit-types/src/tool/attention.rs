@@ -2,6 +2,7 @@
 
 mod empty_as_null {
     use serde::{Deserialize, Deserializer, Serializer};
+
     pub fn serialize<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
         if value.is_empty() {
             serializer.serialize_none()
@@ -9,6 +10,7 @@ mod empty_as_null {
             serializer.serialize_str(value)
         }
     }
+
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
         Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
     }
@@ -33,6 +35,8 @@ pub enum AttentionKind {
     ReviewWaiting,
     /// A review task whose delivery PR has stalled.
     ReviewDeliveryStalled,
+    /// A review task whose delivery PR merged, but settlement was refused.
+    MergeSettlementRefused,
     /// The `run_failed` source condition.
     RunFailed,
     /// The `run_stuck` source condition.
@@ -71,6 +75,17 @@ pub enum AttentionKind {
     /// executor takes because its crew is over a provider usage limit, once
     /// it has waited an hour and the limit resets more than an hour later.
     ProviderLimitWait,
+    /// A conditional final-recovery requeue in the backlog.
+    FinalRecoveryWait,
+    /// The `parked_lock` source condition: a task parked in `review` or
+    /// `in-progress` under `no-drain` for two hours whose footprint locks
+    /// keep an eligible `backlog` task out of every drain.
+    ParkedLock,
+    /// The `act_open` source condition: an open act request awaiting approval.
+    ActOpen,
+    /// The `act_failed` source condition: an act request a pre-approved line
+    /// settled with no press, whose run failed or ended with no outcome.
+    ActFailed,
 }
 
 impl AttentionKind {
@@ -82,6 +97,7 @@ impl AttentionKind {
         "decision_open",
         "review_waiting",
         "review_delivery_stalled",
+        "merge_settlement_refused",
         "run_failed",
         "run_stuck",
         "claim_stale",
@@ -96,7 +112,12 @@ impl AttentionKind {
         "drain_breaker_open",
         "held_ready",
         "provider_limit_wait",
+        "final_recovery_wait",
+        "parked_lock",
+        "act_open",
+        "act_failed",
     ];
+
     /// Kinds read when a call names none: the kinds this build derives.
     /// The others are accepted by name and report `degraded` until their
     /// sources land.
@@ -107,6 +128,7 @@ impl AttentionKind {
         "decision_open",
         "review_waiting",
         "review_delivery_stalled",
+        "merge_settlement_refused",
         "run_failed",
         "run_stuck",
         "claim_stale",
@@ -121,7 +143,12 @@ impl AttentionKind {
         "drain_breaker_open",
         "held_ready",
         "provider_limit_wait",
+        "final_recovery_wait",
+        "parked_lock",
+        "act_open",
+        "act_failed",
     ];
+
     /// Task conditions reported by the workspace's owner host.
     pub const TASK_LEVEL_NAMES: &'static [&'static str] = &[
         "pilot_warning",
@@ -130,8 +157,13 @@ impl AttentionKind {
         "decision_open",
         "review_waiting",
         "review_delivery_stalled",
+        "merge_settlement_refused",
         "held_ready",
         "provider_limit_wait",
+        "final_recovery_wait",
+        "parked_lock",
+        "act_open",
+        "act_failed",
     ];
 
     /// Stable wire name.
@@ -143,6 +175,7 @@ impl AttentionKind {
             Self::DecisionOpen => "decision_open",
             Self::ReviewWaiting => "review_waiting",
             Self::ReviewDeliveryStalled => "review_delivery_stalled",
+            Self::MergeSettlementRefused => "merge_settlement_refused",
             Self::RunFailed => "run_failed",
             Self::RunStuck => "run_stuck",
             Self::ClaimStale => "claim_stale",
@@ -157,6 +190,10 @@ impl AttentionKind {
             Self::DrainBreakerOpen => "drain_breaker_open",
             Self::HeldReady => "held_ready",
             Self::ProviderLimitWait => "provider_limit_wait",
+            Self::FinalRecoveryWait => "final_recovery_wait",
+            Self::ParkedLock => "parked_lock",
+            Self::ActOpen => "act_open",
+            Self::ActFailed => "act_failed",
         }
     }
 }
@@ -218,7 +255,7 @@ pub struct AttentionHostStatus {
     pub reachability: String,
 }
 
-/// One failing or warning default `orbit doctor` workspace check, the local
+/// One failing or warning `orbit doctor` workspace check the attention read runs, the local
 /// `host_unhealthy` source.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionHealthCheck {

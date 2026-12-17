@@ -7,8 +7,8 @@
 #[cfg(unix)]
 mod outcomes {
     use chrono::Utc;
-    use orbit_core::application::vision_probe::VisionProbeResult;
-    use orbit_core::runtime::OrbitRuntime;
+    use orbit_core::app::agent::VisionProbeResult;
+    use orbit_core::runtime::Run;
     use orbit_core::test_support::{
         RUN_ID_PLACEHOLDER, install_substitute_pipeline_worker, pipeline_worker_observer_completed,
     };
@@ -76,18 +76,19 @@ mod outcomes {
             "--ignored".to_string(),
             "--nocapture".to_string(),
         ]);
-        let runtime = OrbitRuntime::from_roots(&global, &workspace)
-            .unwrap()
-            .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+            crate::dispatch_admission::PressureProbe::calm(),
+        );
         let crews: Vec<_> = cases.iter().map(|(crew, _)| crew.to_string()).collect();
-        let report = runtime.vision_probe(&crews, 60).unwrap();
+        let report = orbit_core::app::agent::vision_probe(&runtime, &crews, 60).unwrap();
         // Reap every substitute before inspecting results or dropping its roots.
         let deadline = Instant::now() + Duration::from_secs(60);
         for row in &report.rows {
             let run = orbit_core::app::run::show_job_run(&runtime, row.run_id.as_deref().unwrap())
                 .unwrap();
             while !pipeline_worker_observer_completed(
-                &runtime.paths().repo_root,
+                &runtime.base().paths().repo_root,
                 &run.run_id,
                 run.pid.unwrap(),
             ) {
@@ -125,10 +126,11 @@ mod outcomes {
         let root = std::path::PathBuf::from(std::env::var_os("ORBIT_TEST_PROBE_ROOT").unwrap());
         let run_id = std::env::var("ORBIT_TEST_PROBE_RUN").unwrap();
         let runtime =
-            OrbitRuntime::from_roots(&root.join("global"), &root.join("repo/.orbit")).unwrap();
+            orbit_core::composition::from_roots(&root.join("global"), &root.join("repo/.orbit"))
+                .unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         let run = jobs.get_job_run(&run_id).unwrap().unwrap();
         let crew = run.input.as_ref().unwrap()["crew"].as_str().unwrap();
@@ -148,9 +150,10 @@ mod outcomes {
         // Exceed the per-query window with unrelated canary events after the
         // probe's check so per-run lookup cannot be crowded out.
         if crew == "checked_seen" {
-            let workspace_id = runtime.workspace_id().unwrap();
+            let workspace_id = runtime.base().workspace_id().unwrap();
             let base = Utc::now() + chrono::Duration::seconds(1);
             runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
@@ -253,17 +256,12 @@ mod outcomes {
         }
     }
 
-    fn write_check(
-        runtime: &OrbitRuntime,
-        run_id: &str,
-        crew: &str,
-        seen: bool,
-        ts: chrono::DateTime<Utc>,
-    ) {
+    fn write_check(runtime: &Run, run_id: &str, crew: &str, seen: bool, ts: chrono::DateTime<Utc>) {
         let event = canary_event(run_id, &format!("evt-{run_id}"), crew, seen, ts);
-        let workspace_id = runtime.workspace_id().unwrap();
+        let workspace_id = runtime.base().workspace_id().unwrap();
         let payload_json = serde_json::to_string(&event).unwrap();
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
@@ -287,7 +285,6 @@ mod outcomes {
 
 use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
-use orbit_core::runtime::OrbitRuntime;
 use tempfile::TempDir;
 
 /// The shipped canary job, so a submitted probe run resolves in the fixture.
@@ -362,11 +359,14 @@ fn explicit_able_then_incapable_crew_submits_no_probe_run() {
             format!("{ABLE}{incapable}"),
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
 
-        let error = runtime
-            .vision_probe(&["able".to_string(), "blind".to_string()], 1)
-            .expect_err("a named crew that cannot take images must refuse the probe");
+        let error = orbit_core::app::agent::vision_probe(
+            &runtime,
+            &["able".to_string(), "blind".to_string()],
+            1,
+        )
+        .expect_err("a named crew that cannot take images must refuse the probe");
         let OrbitError::InvalidInput(message) = &error else {
             panic!("expected InvalidInput, got {error:?}");
         };
@@ -403,8 +403,8 @@ fn visual_hold_survives_more_than_500_unrelated_canary_events() {
         "[workflow]\ndefault_crew = \"held\"\n[crews.held]\nprovider = \"claude\"\nmodel = \"fixture\"\n[crews.other]\nprovider = \"claude\"\nmodel = \"fixture\"\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let workspace_id = runtime.workspace_id().unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
     let now = chrono::Utc::now();
     let insert_check =
         |tx: &orbit_store::Tx<'_>, event_id: &str, run_id: &str, crew: &str, seen: bool, ts| {
@@ -445,6 +445,7 @@ fn visual_hold_survives_more_than_500_unrelated_canary_events() {
                 })
         };
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
@@ -478,13 +479,14 @@ fn visual_hold_survives_more_than_500_unrelated_canary_events() {
         })
         .unwrap();
 
-    let hold = runtime
-        .visual_hold("held")
+    let hold = orbit_core::app::agent::visual_hold(runtime.stored(), "held")
         .unwrap()
         .expect("two consecutive misses behind 510 unrelated events still hold the crew");
     assert_eq!(hold.consecutive_misses, 2);
     assert!(
-        runtime.visual_hold("other").unwrap().is_none(),
+        orbit_core::app::agent::visual_hold(runtime.stored(), "other")
+            .unwrap()
+            .is_none(),
         "passing crew stays unheld"
     );
 }

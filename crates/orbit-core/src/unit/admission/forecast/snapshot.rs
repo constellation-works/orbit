@@ -1,11 +1,13 @@
 use chrono::{DateTime, Utc};
-use orbit_types::task::{Task, TaskPilotState, TaskStatus, footprint_rule_applies};
+use orbit_types::task::{
+    Task, TaskPilotState, TaskStatus, footprint_rule_applies, is_no_diff_expected,
+};
 use std::collections::{BTreeMap, HashMap};
 
 use super::model::ForecastAdmission;
 use super::task_set::ForecastTaskSet;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::stored::locks::{
     active_task_lock_holders, lock_context_files_for_task, lock_holder_index, task_lock_overlaps,
 };
@@ -20,7 +22,7 @@ use crate::unit::admission::unknown_footprint::{FootprintWait, footprint_waits};
 /// proposed tasks) at `now`. `workspace` is every workspace task, for
 /// root groups and the `review` locks the forecast does not model yet.
 pub(crate) fn forecast_admission(
-    rt: &OrbitRuntime,
+    rt: &Host,
     mut tasks: Vec<Task>,
     workspace: &BTreeMap<String, Task>,
     now: DateTime<Utc>,
@@ -29,15 +31,15 @@ pub(crate) fn forecast_admission(
     // the conservative earliest start rather than forecasting early work.
     for task in &mut tasks {
         if let Some(at) = task.scheduled_after(now)
-            && task::get_task_history(rt, &task.id)
+            && task::get_task_history(rt.stored(), &task.id)
                 .is_ok_and(|history| orbit_types::task::schedule_overridden(&history, at))
         {
             task.not_before = None;
         }
     }
-    let workspace_root = rt.paths().repo_root.as_path();
-    let unlocked = rt.unlocked_context_paths();
-    let lock_modes = rt.footprint_lock_modes();
+    let workspace_root = rt.base().paths().repo_root.as_path();
+    let unlocked = rt.base().unlocked_context_paths();
+    let lock_modes = rt.base().footprint_lock_modes();
     let len = tasks.len();
     let index_of: HashMap<&str, usize> = tasks
         .iter()
@@ -55,16 +57,24 @@ pub(crate) fn forecast_admission(
         })
         .collect();
     let held_by = active_task_lock_holders(&as_running, workspace_root, unlocked);
+    // Selectors stay on `surfaces` for reporting. Only editing tasks enter
+    // `declared` and `edits`: a no-diff task adds nothing to a wave, as
+    // `select_admissions` inserts no selectors for it.
     let mut declared: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut surfaces = Vec::with_capacity(len);
+    let mut edits = Vec::with_capacity(len);
     for task in &tasks {
         let selectors = lock_context_files_for_task(task, workspace_root, unlocked);
-        for selector in &selectors {
-            declared
-                .entry(selector.clone())
-                .or_default()
-                .push(task.id.clone());
+        let edit = !is_no_diff_expected(&task.tags) && !selectors.is_empty();
+        if edit {
+            for selector in &selectors {
+                declared
+                    .entry(selector.clone())
+                    .or_default()
+                    .push(task.id.clone());
+            }
         }
+        edits.push(edit);
         surfaces.push(selectors);
     }
     let review: Vec<&Task> = workspace
@@ -115,7 +125,7 @@ pub(crate) fn forecast_admission(
         .collect();
 
     let mut refs: Vec<&Task> = tasks.iter().collect();
-    let expiring = expiring_backlog_batches(rt, &refs);
+    let expiring = expiring_backlog_batches(rt.stored(), &refs);
     let limits = rt.executor_host_os_limits().unwrap_or_else(|error| {
         tracing::warn!(%error, "backlog forecast: executor host limits unreadable");
         BTreeMap::new()
@@ -123,7 +133,7 @@ pub(crate) fn forecast_admission(
     sort_tasks_for_automatic_dispatch(&mut refs, &expiring, &owner_dispatch_order(rt, &limits));
     let order = refs.iter().map(|task| index_of[task.id.as_str()]).collect();
 
-    let pilots = crate::app::automation::FootprintPilots::load(rt);
+    let pilots = crate::app::automation::FootprintPilots::load(rt.stored());
     let pilot = pilots.state();
     let no_footprint: Vec<bool> = tasks
         .iter()
@@ -139,8 +149,8 @@ pub(crate) fn forecast_admission(
     let waiting = tasks
         .iter()
         .filter(|task| matches!(task.status, TaskStatus::Backlog | TaskStatus::Proposed));
-    let waits =
-        footprint_waits(rt, "backlog_forecast", waiting, now, &pilots).unwrap_or_else(|error| {
+    let waits = footprint_waits(rt.stored(), "backlog_forecast", waiting, now, &pilots)
+        .unwrap_or_else(|error| {
             tracing::warn!(%error, "backlog forecast: footprint waits unreadable; no pilot wait");
             BTreeMap::new()
         });
@@ -166,10 +176,6 @@ pub(crate) fn forecast_admission(
             no_footprint_set.insert(index);
         }
     }
-    let edits = surfaces
-        .iter()
-        .map(|selectors| !selectors.is_empty())
-        .collect();
     let reserves = tasks.iter().map(reserves_surface).collect();
 
     ForecastAdmission {

@@ -1,4 +1,4 @@
-# Schedulable task-pilot pipeline [ORB-10510, ORB-10739, ORB-10877].
+# Schedulable task-pilot pipeline.
 #
 # Scheduled and other zero-input runs leave discovery entirely to
 # `prepare_task_pilot`: automatic mode (task_ids empty) discovers only
@@ -35,14 +35,17 @@
 # assessments by task and applies every independently valid sibling. An apply
 # that applied at least one task while leaving others unresolved still
 # reports `failed` with its applied and unresolved counts, but the guard
-# passes it as held: the applied tasks' receipts stand, and each unresolved
-# task is held for the operator (apply records failed stale repilots, and a
-# drain also records unresolved children as `pilot_unresolved`) instead of
-# being piloted again on the next pass against unchanged requirements. An
-# apply whose unresolved tasks are all apply-rejected assessments (`invalid`
-# after the targeted repair round) is likewise passed as held regardless of
-# its applied count, counted in the guard's `rejected_apply_held_count`: the
-# refusal is fail-closed by design and its tasks are already held. An apply
+# passes it as held: the applied tasks' receipts stand. The guard's hold is a
+# run decision and writes no task state. Each unresolved task that apply or a
+# drain records as `pilot_unresolved` is held for the operator instead of
+# being piloted again on the next pass against unchanged requirements; a
+# partition with no assessment because its provider or inspection crew was
+# unavailable records none, so its tasks stay retryable. An apply whose
+# unresolved tasks are all apply-rejected assessments (`invalid` after the
+# targeted repair round) is likewise passed as held regardless of its applied
+# count, counted in the guard's `rejected_apply_held_count`: the refusal is
+# fail-closed by design, and its tasks are held as their `pilot_unresolved`
+# entries record. An apply
 # that failed for another reason — a failed or skipped partition whose tasks
 # are not all `invalid`, a missing apply envelope, or no unresolved tasks —
 # still fails the guard. Targets admitted to
@@ -81,16 +84,17 @@
 # drain is live, opted in, and dispatched this run before it approves any
 # qualifying, warning-free proposed task.
 #
-# Re-check mode [ORB-21124]
+# Re-check mode
 # - An explicit selection whose task's latest assessment holds promotion is
 #   re-checked, not piloted in full: prepare records `pilot_mode: recheck` on
 #   the task and passes the prior assessment, its holding findings and a
 #   field-level task diff in the partition's `rechecks`. The pilot judges each
 #   holding finding and the fields the diff invalidates; apply keeps every
 #   other prior field and validates the result like a full assessment.
-# - Prepare pilots in full, recording `pilot_mode_reason`, when the run sets
-#   `full_pilot` (`orbit task repilot --full`), the prior assessment is not
-#   held, was itself a re-check, predates the recorded basis or is older than
+# - Prepare pilots in full, recording `pilot_mode_reason`, when the operator
+#   requests `full_pilot` (`orbit task repilot --full`), the prior audit's
+#   feasibility-rule digest is outdated (`feasibility_rules_changed`), the
+#   prior assessment is not held, was itself a re-check, predates the recorded basis or is older than
 #   `recheck_max_age_hours` (0 disables re-checks), its footprint paths
 #   changed since its source revision, or the title or description was
 #   rewritten or new context_files were added.
@@ -121,8 +125,7 @@
 #   `workflow.default_crew`, and the recorded draw says so.
 # - Crews under a host `provider_unavailable` or `provider_capacity` hold are
 #   skipped while any other member remains. When that hold covers every crew
-#   the draw would use, the task-pilot routine does not start this job. See
-#   "Routines" under Provider failure holds in docs/config/07-crew-recovery.md.
+#   the draw would use, the task-pilot routine does not start this job.
 # - Change the model behind these pilots by setting the task-pilot purpose
 #   pool, or by editing the low pool while it is unset.
 # - There is deliberately no per-run `crew` job input: the step-level pool key
@@ -136,7 +139,7 @@
 #   action key. Any other run whose task ids mix crews is still refused,
 #   including an explicit run and one whose input merely carries a claim.
 # - A drain pilot whose tasks' crews changed after the drain selected a
-#   homogeneous bundle gets the same repartitioning [ORB-21839]: run start
+#   homogeneous bundle gets the same repartitioning: run start
 #   verifies the named drain is a live `--approve-proposed` drain that
 #   dispatched this exact run, then prepare partitions by live crew. A
 #   forged or ended drain's record, or a run it never dispatched, is

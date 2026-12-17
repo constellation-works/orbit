@@ -4,11 +4,13 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, refuses_implementer_writes};
 use orbit_types::workflow::handoff::{ALREADY_RESOLVED_FIELD, AlreadyResolved};
+use orbit_types::workflow::is_claimed_run;
 use serde_json::Value;
 
-use super::super::git::git_output;
 use super::scope::{NewPathPolicy, task_candidate_paths};
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RunLifecycle;
+use crate::context::RuntimeHostRunSettings;
+use crate::executor::automation::vcs::git::git_output;
 
 /// Response fields stay advisory for edited candidates and owner runs, whose
 /// evidence is already attached to durable task state. A claimed clean base
@@ -20,13 +22,13 @@ use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
 /// host replays its tests; its selectors are admitted here, before commit,
 /// and again where they run.
 pub(crate) fn require_implementer_no_diff_artifacts<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     input: &Value,
     output: &Value,
 ) -> Result<(), OrbitError> {
-    let claimed = input.get("claimed").and_then(Value::as_bool) == Some(true);
+    let claimed = is_claimed_run(input);
     let already_resolved = admit_implementer_already_resolved(output, claimed)?;
     // ORB-22407: a claimed already-resolved outcome is evidence the commit
     // step can settle through its already-resolved checkpoint — the named
@@ -51,8 +53,17 @@ pub(crate) fn require_implementer_no_diff_artifacts<
     };
     let workspace = std::path::Path::new(required("workspace_path")?);
     let base = required("base_sha")?;
-    if git_output(&host.process_env(), workspace, &["rev-parse", "HEAD"])? != base
-        || !task_candidate_paths(&host.process_env(), workspace, NewPathPolicy::Claimed)?.is_empty()
+    if git_output(
+        &host.run_settings().execution.delivery,
+        workspace,
+        &["rev-parse", "HEAD"],
+    )? != base
+        || !task_candidate_paths(
+            &host.run_settings().execution.delivery,
+            workspace,
+            NewPathPolicy::Claimed,
+        )?
+        .is_empty()
     {
         return Ok(());
     }

@@ -9,7 +9,7 @@ use orbit_types::plugin::{PluginSandbox, plugin_tool_name};
 use std::path::Path;
 
 use super::profile::{PluginRenderedProfile, render_backend_profile};
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::plugin::backend::{PluginBackendContext, build_plugin_backend};
 use crate::runtime::plugin::config::plugin_config_section;
 use crate::runtime::plugin::paths::plugin_state_dir;
@@ -44,7 +44,7 @@ pub struct PluginValidatedPage {
 /// Validate a plugin source directory without installing it. `dir` is a
 /// checkout holding `.orbit-plugin/` or that directory itself.
 pub fn validate_plugin_dir(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     dir: &Path,
     first_party_verified: bool,
 ) -> Result<PluginValidationReport, OrbitError> {
@@ -53,7 +53,7 @@ pub fn validate_plugin_dir(
 
 /// Validate and optionally render the effective profile for one workspace.
 pub fn validate_plugin_dir_for_workspace(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     dir: &Path,
     first_party_verified: bool,
     workspace: Option<&Path>,
@@ -63,14 +63,17 @@ pub fn validate_plugin_dir_for_workspace(
         PluginValidationPolicy::host_default().with_first_party_verified(first_party_verified);
     validate_loaded_plugin(&plugin, &policy).map_err(manifest_refusal)?;
     let global_root = runtime.global_root();
-    let config = orbit_config::ResolvedConfig::load(
-        runtime.execution_env_policy().process_env(),
-        &orbit_config::ConfigRoots::new(&global_root, runtime.shared_root()),
-    )?;
+    let config = runtime
+        .environment()
+        .config()
+        .resolve_layers(&orbit_config::ConfigRoots::new(
+            &global_root,
+            runtime.shared_root(),
+        ))?;
     // Validation reports the manifest's requested, unscoped grant set.
     let (provenance, grants, program_paths) = crate::app::plugin::manifest_preview_backend_inputs(
         &plugin,
-        runtime.execution_env_policy().process_env().path(),
+        runtime.environment().search_path.as_deref(),
     );
     let backend = build_plugin_backend(
         &plugin,
@@ -155,7 +158,10 @@ pub fn validate_plugin_dir_for_workspace(
             dir.display()
         ));
     }
-    match super::super::load_plugin_definitions(&plugin, &super::super::shipped_job_names()) {
+    match crate::app::plugin::load_plugin_definitions(
+        &plugin,
+        &crate::app::plugin::shipped_job_names(),
+    ) {
         Ok(definitions) => {
             if !definitions.routines.is_empty() || !definitions.auto_tasks.is_empty() {
                 warnings.push(format!(

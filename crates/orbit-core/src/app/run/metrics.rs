@@ -21,7 +21,7 @@ impl<'a> Command<'a, ManagedExecutionCost> {
     /// Read execution costs in the given window.
     pub fn cost(window: MetricsWindow) -> Self {
         Self::new(Operation::command("run", "cost"), move |core| {
-            core.runtime().managed_execution_cost(window)
+            core.stored()?.managed_execution_cost(window)
         })
     }
 }
@@ -32,7 +32,7 @@ impl<'a> Command<'a, Vec<Result<RuntimeReliability, crate::OrbitError>>> {
         Self::new(Operation::command("run", "reliability"), move |first| {
             let definitions = JobDefinitionReads::default();
             Ok(super::fleet::read(first, others, |runtime| {
-                pipeline_reliability_sharing_reads(runtime, window, &definitions)
+                pipeline_reliability_sharing_reads(runtime.host(), window, &definitions)
             }))
         })
     }
@@ -45,7 +45,7 @@ impl<'a> Command<'a, KnowledgeStatsSummary> {
             Operation::dashboard_read("run", "knowledge-metrics"),
             move |core| {
                 let runs = crate::app::run::list_job_runs(
-                    core.runtime(),
+                    core.run()?,
                     JobRunListParams {
                         limit: Some(limit),
                         ..Default::default()

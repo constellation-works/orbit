@@ -101,10 +101,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for InspectionHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for InspectionHost {}
-}
-
 #[test]
 fn pilots_of_any_provider_inspect_the_pinned_checkout_with_native_tools() {
     let temp = tempfile::tempdir().unwrap();

@@ -6,12 +6,12 @@ use orbit_common::governance::automation::AutomationVerb;
 use orbit_common::governance::operation::OperationInput;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// Run one automation verb. The tool entry checked `input` against the
 /// verb's spec.
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     verb: AutomationVerb,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
@@ -26,7 +26,7 @@ pub(super) fn dispatch(
         AutomationVerb::ClearStall => {
             let definition = input.required_string("definition")?;
             let reason = input.required_string("reason")?;
-            let cleared = super::clear_condition_stall(runtime, &definition, &reason)?;
+            let cleared = super::clear_condition_stall(runtime.host(), &definition, &reason)?;
             serde_json::to_value(cleared)
                 .map_err(|error| OrbitError::Execution(format!("automation clear-stall: {error}")))
         }

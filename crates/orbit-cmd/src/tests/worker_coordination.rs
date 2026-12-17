@@ -4,7 +4,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_mcp::McpSessionAuthority;
 use orbit_mcp::federated::{
     DEFAULT_PROBE_TIMEOUT, DEFAULT_ROUTED_DELIVERY_TIMEOUT, Destination, DestinationProbe,
@@ -19,6 +19,7 @@ use orbit_store::contract::{
     ClaimRun, DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA, HandoffObservation, PullDestination,
     distributed_drain_protocol_fingerprint,
 };
+use orbit_tools::OwnerCoordinator;
 use orbit_types::task::TaskStatus;
 use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext, WorkerInvocation};
 use orbit_types::workflow::automation::SourceRevision;
@@ -239,46 +240,46 @@ fn setup_registered_host(
     (global_root, owner_repo, owner_ws, owner_checkout, base_rev)
 }
 
-fn add_backlog_task(owner: &OrbitRuntime, title: &str, file: &str) -> String {
-    let added = owner
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "workspace": owner.paths().repo_root,
-                "title": title,
-                "description": "Owner repair routing regression fixture.",
-                "complexity": "low",
-                "model": "codex",
-                "context_files": [format!("file:{file}")],
-            }),
-        )
-        .expect("add task");
+fn add_backlog_task(owner: &Run, title: &str, file: &str) -> String {
+    let added = orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.add",
+        json!({
+            "workspace": owner.base().paths().repo_root,
+            "title": title,
+            "description": "Owner repair routing regression fixture.",
+            "complexity": "low",
+            "model": "codex",
+            "context_files": [format!("file:{file}")],
+        }),
+    )
+    .expect("add task");
     let id = added["id"].as_str().expect("task id").to_string();
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": id,
-                "plan": format!("Update {file} and validate."),
-                "model": "codex",
-            }),
-        )
-        .expect("set task plan");
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": id,
-                "status": "backlog",
-                "model": "codex",
-            }),
-        )
-        .expect("promote task to backlog");
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({
+            "id": id,
+            "plan": format!("Update {file} and validate."),
+            "model": "codex",
+        }),
+    )
+    .expect("set task plan");
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({
+            "id": id,
+            "status": "backlog",
+            "model": "codex",
+        }),
+    )
+    .expect("promote task to backlog");
     id
 }
 
 fn seed_stopped_follower_repair_pending(
-    owner: &OrbitRuntime,
+    owner: &Run,
     task_id: &str,
     base_rev: &SourceRevision,
     follower_rev: &SourceRevision,
@@ -327,7 +328,7 @@ fn seed_stopped_follower_repair_pending(
     assert_eq!(claim.task_id, task_id);
 
     orbit_core::unit::distributed::serve_claim_bind(
-        owner,
+        owner.host(),
         &follower_session,
         &claim.claim_id,
         "jrun-follower-leaf",
@@ -336,7 +337,7 @@ fn seed_stopped_follower_repair_pending(
     .expect("bind follower leaf");
 
     let candidate = HandoffCandidate {
-        repository: owner.workspace_id().unwrap(),
+        repository: owner.base().workspace_id().unwrap(),
         source_branch: "orbit/follower-branch".to_string(),
         base_branch: "main".to_string(),
         landing_branch: "main".to_string(),
@@ -346,7 +347,7 @@ fn seed_stopped_follower_repair_pending(
     };
     let handoff = TaskHandoff {
         schema_version: 1,
-        workspace_id: owner.workspace_id().unwrap(),
+        workspace_id: owner.base().workspace_id().unwrap(),
         task_id: task_id.to_string(),
         claim_id: claim.claim_id.clone(),
         machine_id: FOLLOWER_MACHINE.to_string(),
@@ -357,6 +358,7 @@ fn seed_stopped_follower_repair_pending(
         execution_summary: "Follower delivered PR #11640.".to_string(),
         footprint_widening: Vec::new(),
         owed_criteria: Vec::new(),
+        unmet_criteria: Some(Vec::new()),
         regression_from: Vec::new(),
         visual: None,
     };
@@ -387,9 +389,10 @@ fn seed_stopped_follower_repair_pending(
     )
     .expect("accept follower handoff");
 
-    let handoff_id = orbit_core::app::review::accepted_task_handoff(owner, &claim.claim_id)
-        .unwrap()
-        .handoff_id;
+    let handoff_id =
+        orbit_core::app::review::accepted_task_handoff(owner.stored(), &claim.claim_id)
+            .unwrap()
+            .handoff_id;
     let landing = ClaimInvocation::trusted_operator(
         task_id.to_string(),
         claim.claim_id.clone(),
@@ -420,7 +423,7 @@ fn seed_stopped_follower_repair_pending(
             },
         ),
     ] {
-        task::mutate_execution_claim(owner, Some(&landing), id, &mutation)
+        task::mutate_execution_claim(owner.host(), Some(&landing), id, &mutation)
             .expect("advance landing");
     }
     claim.claim_id
@@ -470,12 +473,14 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
     // Open through the real composition factory so `worker_coordination::attach`
     // installs the production `FederatedDrainOwner` transport.
     let owner = RegisteredRuntimeFactory::open_registered_checkout(
+        &orbit_common::Env::capture(),
         &global_root,
         &owner_ws,
         &owner_checkout,
     )
     .expect("open registered owner")
-    .into_runtime();
+    .into_run()
+    .unwrap();
     let transport = owner
         .drain_owner_transport()
         .cloned()
@@ -510,8 +515,8 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
 
     let owner_selector = format!("{OWNER_MACHINE}/{OWNER_WORKSPACE}");
     let owner_jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
     let repair_pull = owner_jobs
         .insert_job_run(
@@ -524,7 +529,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
                 "destination": PullDestination {
                     owner_machine_id: OWNER_MACHINE.to_string(),
                     selector: owner_selector.clone(),
-                    owner_workspace_id: owner.workspace_id().unwrap(),
+                    owner_workspace_id: owner.base().workspace_id().unwrap(),
                     execution_machine_id: OWNER_MACHINE.to_string(),
                 },
             })),
@@ -610,7 +615,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             .to_string();
 
         // Single-current-claim: superseded follower claim is now revoked.
-        let claims = task::inspect_execution_claims(&owner).unwrap();
+        let claims = task::inspect_execution_claims(owner.stored()).unwrap();
         let superseded = claims
             .iter()
             .find(|state| state.claim.claim_id == follower_claim_id)
@@ -635,7 +640,9 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             "repair-only pull must not admit backlog work: {idle}"
         );
         assert_eq!(
-            task::get_task(&owner, &backlog_task).unwrap().status,
+            task::get_task(owner.stored(), &backlog_task)
+                .unwrap()
+                .status,
             TaskStatus::Backlog
         );
 
@@ -657,26 +664,60 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
         // observing the published PR candidate in the owner repo, including when
         // the calling process holds an active claimed-leaf worker binding
         // (`ORBIT_WORKER_CONTEXT_REQUIRED=1`, matching leaf self-settlement).
-        let bound_leaf = owner
-            .clone()
-            .with_worker_invocation(
-                WorkerInvocation {
-                    owner_machine_id: OWNER_MACHINE.to_string(),
-                    owner_workspace_id: owner.workspace_id().unwrap(),
-                    owner_destination: owner_selector.clone(),
-                    task_id: repaired_task.clone(),
-                    claim_id: repair_claim_id.clone(),
-                    execution: orbit_types::task::ExecutionLocation {
-                        machine_id: OWNER_MACHINE.to_string(),
-                        machine_name: Some(OWNER_NAME.to_string()),
-                    },
-                    bound_run_id: "jrun-owner-repair-leaf".to_string(),
+        let bound_leaf = orbit_core::runtime::with_worker_invocation(
+            owner.clone(),
+            WorkerInvocation {
+                owner_machine_id: OWNER_MACHINE.to_string(),
+                owner_workspace_id: owner.base().workspace_id().unwrap(),
+                owner_destination: owner_selector.clone(),
+                task_id: repaired_task.clone(),
+                claim_id: repair_claim_id.clone(),
+                execution: orbit_types::task::ExecutionLocation {
+                    machine_id: OWNER_MACHINE.to_string(),
+                    machine_name: Some(OWNER_NAME.to_string()),
                 },
-                transport.worker_coordinator(),
+                bound_run_id: "jrun-owner-repair-leaf".to_string(),
+            },
+            transport.worker_coordinator(),
+        )
+        .expect("bind repair leaf worker");
+        let route = crate::worker_coordination::WorkerOwner::new(
+            RegisteredRuntimeFactory::open_registered_checkout(
+                &orbit_common::Env::capture(),
+                &global_root,
+                &owner_ws,
+                &owner_checkout,
             )
-            .expect("bind repair leaf worker");
+            .expect("open owner route"),
+        );
+        let session = ToolSessionContext {
+            worker_invocation: bound_leaf
+                .claim_owner()
+                .map(|owner| owner.binding())
+                .cloned(),
+            effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+            ..Default::default()
+        };
+        assert!(route.opened_run().is_none());
+        let show = || {
+            route
+                .call(
+                    "orbit.task.show",
+                    json!({"id": repaired_task}),
+                    session.clone(),
+                )
+                .expect("local worker can read its claimed task")
+        };
+        assert_eq!(show()["id"], repaired_task);
+        let first = route.opened_run().expect("first call opens the owner run");
+        assert_eq!(show()["id"], repaired_task);
+        let second = route
+            .opened_run()
+            .expect("second call retains the owner run");
+        assert!(std::ptr::eq(first.host(), second.host()));
+        assert!(std::ptr::eq(first.stored(), second.stored()));
         bound_leaf
-            .into_kernel()
+            .stored()
             .register_worker_process(std::process::id())
             .expect("register worker process binding");
         path_guard.take();
@@ -686,13 +727,13 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
         ]));
         let repair_handoff = TaskHandoff {
             schema_version: 1,
-            workspace_id: owner.workspace_id().unwrap(),
+            workspace_id: owner.base().workspace_id().unwrap(),
             task_id: repaired_task.clone(),
             claim_id: repair_claim_id.clone(),
             machine_id: OWNER_MACHINE.to_string(),
             run_id: "jrun-owner-repair-leaf".to_string(),
             candidate: HandoffCandidate {
-                repository: owner.workspace_id().unwrap(),
+                repository: owner.base().workspace_id().unwrap(),
                 source_branch: "orbit/owner-repair-branch".to_string(),
                 base_branch: "main".to_string(),
                 landing_branch: "main".to_string(),
@@ -705,6 +746,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             execution_summary: "Owner fallback repaired PR #11640 locally.".to_string(),
             footprint_widening: Vec::new(),
             owed_criteria: Vec::new(),
+            unmet_criteria: Some(Vec::new()),
             regression_from: Vec::new(),
             visual: None,
         };
@@ -723,7 +765,9 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             .expect("local owner settlement must succeed without SSH");
         assert_eq!(settled["phase"], "handed_off", "{settled}");
         assert_eq!(
-            task::get_task(&owner, &repaired_task).unwrap().status,
+            task::get_task(owner.stored(), &repaired_task)
+                .unwrap()
+                .status,
             TaskStatus::Review
         );
         assert!(

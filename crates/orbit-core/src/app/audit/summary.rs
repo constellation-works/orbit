@@ -58,7 +58,7 @@ pub(super) fn read(
     since: DateTime<Utc>,
     incident_scan_limit: usize,
 ) -> Result<AuditSummary, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.stored()?;
     let stats = event::audit_event_stats(runtime, Some(since), None)?;
     let policy = event::audit_policy_denial_stats(runtime, Some(&since))?;
     let incidents = event::audit_failure_incidents(
@@ -116,7 +116,7 @@ pub(super) fn read(
 }
 
 fn count_failed_runs(core: &Core, since: DateTime<Utc>) -> Result<i64, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let mut total: u64 = 0;
     for state in FAILED_RUN_STATES {
         total = total.saturating_add(crate::app::run::count_job_runs(
@@ -135,7 +135,7 @@ fn count_failed_runs(core: &Core, since: DateTime<Utc>) -> Result<i64, OrbitErro
 }
 
 fn count_active_long_runs(core: &Core, since: DateTime<Utc>) -> Result<i64, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let mut finished_durations: Vec<i64> = crate::app::run::list_job_run_durations(
         runtime,
         JobRunListParams {

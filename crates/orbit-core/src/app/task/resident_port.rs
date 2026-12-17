@@ -19,12 +19,6 @@ pub(crate) struct ResidentMandateAttachment {
     pub(crate) disabled_routine: Option<DisabledCycleRoutine>,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct DisabledCycleRoutine {
-    pub(crate) name: String,
-    pub(crate) reason: String,
-}
-
 impl ResidentMandateAttachment {
     pub(crate) fn resident_task_warning(&self, task_id: &str) -> Option<String> {
         self.warning_after(format_args!("Mandate {task_id} stored"))
@@ -62,6 +56,12 @@ impl ResidentMandateAttachment {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct DisabledCycleRoutine {
+    pub(crate) name: String,
+    pub(crate) reason: String,
+}
+
 /// The resident-policy operations task code calls, implemented by `resident`.
 pub(crate) trait TaskResidentPort {
     /// Apply an allowed answer to a `resident_authority` decision `request`
@@ -83,6 +83,11 @@ pub(crate) trait TaskResidentPort {
         answer_id: &str,
         actor_label: &str,
     ) -> Result<(), OrbitError>;
+
+    /// Refuse `seat_identity_in_text` when any `(field, text)` names a crew,
+    /// model or provider: the check that keeps consensus seats blind, which
+    /// an act council's ballots share.
+    fn refuse_identity_in_text(&self, fields: &[(&str, &str)]) -> Result<(), OrbitError>;
 
     /// Raise a tagged decision through a live resident ledger ticket.
     fn raise_consensus_as_resident(
@@ -146,6 +151,10 @@ pub(crate) trait TaskResidentPort {
     /// already has another live mandate.
     fn ensure_stored_seat_mandate_allowed(&self, task_id: &str) -> Result<(), OrbitError>;
 
+    /// The full commit `task_id`'s latest delivery landed as, or `None`
+    /// when no merged commit is recorded in its delivery evidence.
+    fn landed_task_commit(&self, task_id: &str) -> Option<String>;
+
     /// Activate an eligible assignment after storage and report the cycle-routine status.
     fn apply_task_mandate_attachment(
         &self,
@@ -161,6 +170,10 @@ pub(crate) trait TaskResidentTicket {
     /// ordinal. Every same-cycle call shares it.
     fn cycle_scope(&self) -> String;
 
+    /// The mandate task the cycle runs under, when it lives in the
+    /// workspace the call writes to; `None` for a cross-workspace call.
+    fn home_mandate(&self) -> Option<&str>;
+
     /// Check the resident's approval authority on the locked `task` an
     /// update to `status` and `tags` will write. Return the audit text for a
     /// held approval, whose cited pilot assessment `assess_held` reads.
@@ -171,4 +184,39 @@ pub(crate) trait TaskResidentTicket {
         tags: Option<&[String]>,
         assess_held: &dyn Fn(&Task) -> Result<String, OrbitError>,
     ) -> Result<Option<String>, OrbitError>;
+
+    /// Check the resident's authority to move the locked `task` to `done`.
+    /// `accept_shortfall` is the call's acceptance of the partly met
+    /// criteria that hold it in review. Return the acceptance to record:
+    /// the `shortfall_accepted` history note and the comment beside it.
+    /// `None` when the task is not held on an implementer's report and the
+    /// call accepts nothing. `landed_commit` reads the commit a task's
+    /// delivery landed as.
+    fn task_done_audit(
+        &self,
+        rt: &crate::runtime::Stored,
+        task: &Task,
+        accept_shortfall: Option<&Value>,
+        landed_commit: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Option<ShortfallAcceptanceRecord>, OrbitError>;
+
+    /// Check the resident's authority to move the locked `task` to
+    /// `archived`. `evidence` is the call's `archive_superseded` (a commit
+    /// on the base branch or a `done` task ID) and `reason` its `note`.
+    /// Return the archive note: the verified evidence, the reason and the
+    /// call's action key.
+    fn task_archive_audit(
+        &self,
+        rt: &crate::runtime::Host,
+        task: &Task,
+        evidence: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<String, OrbitError>;
+}
+
+/// A resident's recorded acceptance of a held task's shortfall: the
+/// `shortfall_accepted` history note and the task comment beside it.
+pub(crate) struct ShortfallAcceptanceRecord {
+    pub(crate) note: String,
+    pub(crate) comment: String,
 }

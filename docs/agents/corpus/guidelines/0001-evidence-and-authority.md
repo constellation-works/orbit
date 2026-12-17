@@ -1,9 +1,11 @@
 ---
 first_seen: 2026-11-01
 type: guideline
+summary: "Check current task, candidate and run evidence, and who holds authority, before recommending an action."
 applies_to: [agent_implement, final_recovery, task_pilot, triage_escalation]
 status: active
 links: []
+created_date: 2026-10-31
 ---
 
 # Evidence and authority

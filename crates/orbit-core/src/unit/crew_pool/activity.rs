@@ -16,11 +16,14 @@ use super::candidate::{
 };
 use super::draw::{complexity_crews_key, draw_crew_pool, permitted_candidates, sole_candidate};
 use super::purpose::{activity_fallback_tier, purpose_pool_candidates};
-use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::{CrewCandidate, HostProviderHold};
+use crate::app::task::CrewCandidate;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::run_input::non_empty;
+use crate::unit::crew_pool::HostProviderHold;
 
 /// The crew a `final_recovery` activity runs as: one draw from
 /// `workflow.purpose_crews.final_recovery`, frozen in the executing run's
@@ -37,26 +40,32 @@ use crate::runtime::run_input::non_empty;
 /// the limits have since changed; the caller's allowlist gate still
 /// applies to the frozen crew.
 pub(crate) fn final_recovery_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
 ) -> Result<Crew, OrbitError> {
     let source = FINAL_RECOVERY_CREWS_CONFIG_KEY;
     let now = Utc::now();
     // Holds are read only for a draw this run has not frozen yet.
-    let holds = if frozen_activity_draw(rt, input, FINAL_RECOVERY_CREWS_KEY)?.is_some() {
+    let holds = if frozen_activity_draw(rt.stored(), input, FINAL_RECOVERY_CREWS_KEY)?.is_some() {
         Vec::new()
     } else {
         crate::app::port::JobDrain(rt).host_provider_holds(now)
     };
-    frozen_activity_crew(rt, input, FINAL_RECOVERY_CREWS_KEY, &mut |allowlist| {
-        let candidates = final_recovery_candidates(rt)?;
-        let candidates = permitted_candidates(candidates, source, allowlist)?;
-        let (candidates, pool_source) =
-            provider_unlimited_candidates(rt, candidates, source.to_string(), now);
-        let (candidates, pool_source) = skip_held_candidates(candidates, pool_source, &holds, now);
-        Ok(draw_crew_pool(rt, candidates, &pool_source, random)?.into_activity_draw())
-    })
+    frozen_activity_crew(
+        rt.host(),
+        input,
+        FINAL_RECOVERY_CREWS_KEY,
+        &mut |allowlist| {
+            let candidates = final_recovery_candidates(rt.host())?;
+            let candidates = permitted_candidates(candidates, source, allowlist)?;
+            let (candidates, pool_source) =
+                provider_unlimited_candidates(rt.host(), candidates, source.to_string(), now);
+            let (candidates, pool_source) =
+                skip_held_candidates(candidates, pool_source, &holds, now);
+            Ok(draw_crew_pool(rt.host(), candidates, &pool_source, random)?.into_activity_draw())
+        },
+    )
 }
 
 /// The crew system work without a task runs as [ORB-15663]: an activity
@@ -76,11 +85,11 @@ pub(crate) fn final_recovery_crew(
 /// frozen record's source says so.
 ///
 /// [ORB-15792] An activity that inspects pinned source natively (the task
-/// pilot) draws only crews that [`can_inspect`](super::draw::can_inspect), through
+/// pilot) draws only crews that [`can_inspect`](crate::unit::executor::can_inspect), through
 /// [`inspection_activity_candidates`], and its source names the
 /// filter. Any other activity draws from the whole pool.
 pub(crate) fn complexity_pool_activity_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     complexity: TaskComplexity,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
@@ -90,16 +99,16 @@ pub(crate) fn complexity_pool_activity_crew(
     let now = Utc::now();
     // The hold scans read run history. They run before the run-state
     // write transaction, and not at all once this run has frozen its draw.
-    let holds = if frozen_activity_draw(rt, input, &key)?.is_some() {
+    let holds = if frozen_activity_draw(rt.stored(), input, &key)?.is_some() {
         Vec::new()
     } else {
         crate::app::port::JobDrain(rt).host_provider_holds(now)
     };
-    frozen_activity_crew(rt, input, &key, &mut |allowlist| {
+    frozen_activity_crew(rt.host(), input, &key, &mut |allowlist| {
         let (candidates, source) =
-            activity_draw_candidates(rt, complexity, inspection, allowlist, now)?;
+            activity_draw_candidates(rt.host(), complexity, inspection, allowlist, now)?;
         let (candidates, source) = skip_held_candidates(candidates, source, &holds, now);
-        Ok(draw_crew_pool(rt, candidates, &source, random)?.into_activity_draw())
+        Ok(draw_crew_pool(rt.host(), candidates, &source, random)?.into_activity_draw())
     })
 }
 
@@ -118,7 +127,7 @@ pub(crate) fn complexity_pool_activity_crew(
 /// that pool. A run that froze its draw under that complexity key before
 /// the purpose existed keeps that crew on resume.
 pub(crate) fn purpose_activity_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     purpose: CrewPurpose,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
@@ -129,8 +138,8 @@ pub(crate) fn purpose_activity_crew(
             "`{key}` names a purpose no activity draws its crew from"
         ))
     })?;
-    let frozen = frozen_activity_draw(rt, input, key)?.is_some();
-    if !frozen && frozen_activity_draw(rt, input, &complexity_crews_key(tier))?.is_some() {
+    let frozen = frozen_activity_draw(rt.stored(), input, key)?.is_some();
+    if !frozen && frozen_activity_draw(rt.stored(), input, &complexity_crews_key(tier))?.is_some() {
         return complexity_pool_activity_crew(rt, input, tier, random);
     }
     let inspection = requires_native_inspection(input);
@@ -140,22 +149,22 @@ pub(crate) fn purpose_activity_crew(
     } else {
         crate::app::port::JobDrain(rt).host_provider_holds(now)
     };
-    let crew = frozen_activity_crew(rt, input, key, &mut |allowlist| {
+    let crew = frozen_activity_crew(rt.host(), input, key, &mut |allowlist| {
         let (candidates, source) =
-            purpose_draw_candidates(rt, purpose, tier, inspection, allowlist, now)?;
+            purpose_draw_candidates(rt.host(), purpose, tier, inspection, allowlist, now)?;
         let (candidates, source) = skip_held_candidates(candidates, source, &holds, now);
-        Ok(draw_crew_pool(rt, candidates, &source, random)?.into_activity_draw())
+        Ok(draw_crew_pool(rt.host(), candidates, &source, random)?.into_activity_draw())
     })?;
     // A run that drew a task-pilot `<crew>@auto` member runs each
     // partition at the effort its filed complexity (or its escalation)
     // resolves to, frozen per partition.
     if purpose == CrewPurpose::TaskPilot
-        && let Some(family) = frozen_activity_draw(rt, input, key)?
+        && let Some(family) = frozen_activity_draw(rt.stored(), input, key)?
         && let Some(choice) = family.auto_effort.clone()
         && let Some((partition_key, draw)) =
             crate::app::task::pilot::pilot_partition_draw(rt, input, &family, &choice)
     {
-        return frozen_activity_crew(rt, input, &partition_key, &mut |_| Ok(draw.clone()));
+        return frozen_activity_crew(rt.host(), input, &partition_key, &mut |_| Ok(draw.clone()));
     }
     Ok(crew)
 }
@@ -165,7 +174,7 @@ pub(crate) fn purpose_activity_crew(
 /// [`activity_draw_candidates`], or that complexity draw itself for
 /// `tier` when the purpose has no usable pool.
 fn purpose_draw_candidates(
-    rt: &OrbitRuntime,
+    rt: &Host,
     purpose: CrewPurpose,
     tier: TaskComplexity,
     inspection: bool,
@@ -188,7 +197,7 @@ fn purpose_draw_candidates(
 /// task-pilot routine's withhold both read it, so one narrowing rule
 /// serves both.
 fn activity_draw_candidates(
-    rt: &OrbitRuntime,
+    rt: &Host,
     complexity: TaskComplexity,
     inspection: bool,
     allowlist: Option<&CrewAllowlist>,
@@ -220,7 +229,7 @@ fn activity_draw_candidates(
 /// `complexity` upward that has one, else an inspection-capable
 /// `workflow.default_crew`.
 fn inspection_activity_candidates(
-    rt: &OrbitRuntime,
+    rt: &Host,
     complexity: TaskComplexity,
 ) -> Result<(Vec<CrewCandidate>, String), OrbitError> {
     let key = complexity_crews_key(complexity);
@@ -263,7 +272,7 @@ fn inspection_activity_candidates(
 /// The first dispatch records its draw in the same run-state transaction
 /// that reads it, so two racing dispatches cannot record different crews.
 fn frozen_activity_crew(
-    rt: &OrbitRuntime,
+    rt: &Host,
     input: &Value,
     key: &str,
     draw: &mut dyn FnMut(Option<&CrewAllowlist>) -> Result<ActivityCrewDraw, OrbitError>,
@@ -272,6 +281,7 @@ fn frozen_activity_crew(
     let allowlist = rt.crew_allowlist_from_input(input)?;
     let mut drawn: Option<ActivityCrewDraw> = None;
     let update = rt
+        .stored()
         .stores()
         .jobs()
         .update_run_state(run_id, &mut |_, state| {
@@ -303,7 +313,7 @@ fn frozen_activity_crew(
 /// transaction. The frozen-draw transaction stays authoritative: a draw
 /// that lands between this read and it still wins there.
 fn frozen_activity_draw(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     input: &Value,
     key: &str,
 ) -> Result<Option<ActivityCrewDraw>, OrbitError> {
@@ -319,7 +329,7 @@ fn frozen_activity_draw(
 /// with `source` naming the skipped crews. When every candidate is
 /// limited, or none is, they are returned as they were.
 fn provider_unlimited_candidates(
-    rt: &OrbitRuntime,
+    rt: &Host,
     candidates: Vec<CrewCandidate>,
     source: String,
     now: DateTime<Utc>,
@@ -350,16 +360,13 @@ fn provider_unlimited_candidates(
 /// allowlist. An unreadable pool is not a hold: the draw reports that
 /// configuration problem itself. A pool that still has a crew the hold
 /// does not cover returns `None`, and the draw skips the held crews.
-pub(crate) fn task_pilot_provider_withhold(
-    rt: &OrbitRuntime,
-    now: DateTime<Utc>,
-) -> Option<String> {
+pub(crate) fn task_pilot_provider_withhold(rt: &Run, now: DateTime<Utc>) -> Option<String> {
     let holds = crate::app::port::JobDrain(rt).host_provider_holds(now);
     if holds.is_empty() {
         return None;
     }
     let (candidates, source) = match purpose_draw_candidates(
-        rt,
+        rt.host(),
         CrewPurpose::TaskPilot,
         TaskComplexity::Low,
         true,
@@ -387,7 +394,7 @@ pub(crate) fn task_pilot_provider_withhold(
 /// tickets. An empty pool disables final recovery, and a pool whose every
 /// member is disabled is refused the same way rather than falling back to
 /// another crew.
-fn final_recovery_candidates(rt: &OrbitRuntime) -> Result<Vec<CrewCandidate>, OrbitError> {
+fn final_recovery_candidates(rt: &Host) -> Result<Vec<CrewCandidate>, OrbitError> {
     let source = FINAL_RECOVERY_CREWS_CONFIG_KEY;
     let crew_settings = rt.admission_crew_settings();
     let registry = &crew_settings.crews;

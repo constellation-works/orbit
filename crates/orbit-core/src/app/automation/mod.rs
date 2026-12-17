@@ -18,65 +18,35 @@
 //! Tier: core. Names: task, run.
 
 mod after_landing;
-
 mod auto_task_port;
-
 mod board_port;
-
 pub(crate) mod condition;
-
 mod consumer_states;
-
 mod deadline;
-
 mod direct;
-
 mod evaluation;
-
 mod explain;
-
 pub(crate) mod incidents;
-
 mod inspect;
-
 mod job_port;
-
 pub(crate) mod members;
-
 mod notice_port;
-
 mod operation;
-
 mod ownership;
-
 mod pilot_presence;
-
 mod pilot_reservation;
-
 mod pins;
-
 mod preparation;
-
 mod projection;
-
 mod provider;
-
 mod read;
-
 mod recovery;
-
 mod reset;
-
 mod resident_port;
-
 mod review_port;
-
 pub(crate) mod source;
-
 mod source_cache;
-
 mod stall;
-
 pub(crate) mod task;
 
 use orbit_common::OrbitError;
@@ -86,7 +56,7 @@ use serde_json::Value;
 use super::exec::{self, App, Operation};
 use super::tool_call;
 use crate::Core;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use evaluation::{auto_task_action_liveness, auto_task_admission_deferral};
 
 pub use super::tool_call::Input;
@@ -214,7 +184,9 @@ struct AutomationApp;
 
 impl App for AutomationApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
@@ -236,9 +208,9 @@ impl App for AutomationApp {
                 input,
                 |runtime, input, _caller| operation::dispatch(runtime, verb, input),
             )?),
-            Command::State(consumer) => Outcome::State(read::state(core.runtime(), &consumer)?),
+            Command::State(consumer) => Outcome::State(read::state(core.stored()?, &consumer)?),
             Command::Evidence { consumer, batch } => {
-                Outcome::Evidence(read::evidence(core.runtime(), &consumer, &batch)?)
+                Outcome::Evidence(read::evidence(core.stored()?, &consumer, &batch)?)
             }
         })
     }
@@ -250,7 +222,7 @@ pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
 }
 
 /// Identity is machine/workspace-qualified in the authoritative host database.
-pub fn consumer_key(runtime: &OrbitRuntime, kind: &str, name: &str) -> Result<String, OrbitError> {
+pub fn consumer_key(runtime: &Stored, kind: &str, name: &str) -> Result<String, OrbitError> {
     let machine = runtime.automation_machine_identity().ok_or_else(|| {
         OrbitError::InvalidInput(
             "delivery automation requires a registered machine identity".into(),
@@ -258,7 +230,7 @@ pub fn consumer_key(runtime: &OrbitRuntime, kind: &str, name: &str) -> Result<St
     })?;
     Ok(format!(
         "{machine}/{}/{kind}/{name}",
-        runtime.workspace_id()?
+        runtime.base().workspace_id()?
     ))
 }
 

@@ -10,25 +10,30 @@ use orbit_types::task::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::cluster::FailureCluster;
-use super::super::dependency_fold;
-use super::super::dependency_fold::{
-    DependencyRef, cluster_dependency_refs, folded_cluster_indices, sibling_cluster_index,
-};
-use super::super::evidence::{retryable_pipeline_error, single_retryable_error};
-use super::super::fields::value_string;
-use super::super::repair_assessment;
-use super::super::runner_os;
 use super::CI_FAILURE_KEY_TAG_PREFIX;
 use super::assess::ClusterOwners;
 use super::branch::retain_compiler_observations;
 use super::snapshot::FilingSnapshot;
-use crate::OrbitRuntime;
-use crate::app::task::{CiSweepFilingEvidence, TaskAddParams};
-use crate::application::contracts::CI_FAILURE_TAG;
+use crate::app::task::ci_sweep_resolution::ci_failure_check;
+use crate::app::task::{self, CiSweepFilingEvidence, TaskAddParams};
+use crate::runtime::Stored;
+use crate::unit::crew_pool::CI_FAILURE_TAG;
+use crate::unit::sweep_filing::ci_failure::cluster::FailureCluster;
+use crate::unit::sweep_filing::ci_failure::dependency_fold;
+use crate::unit::sweep_filing::ci_failure::dependency_fold::{
+    DependencyRef, cluster_dependency_refs, folded_cluster_indices, sibling_cluster_index,
+};
+use crate::unit::sweep_filing::ci_failure::evidence::PendingSupersession;
+use crate::unit::sweep_filing::ci_failure::evidence::{
+    retryable_pipeline_error, single_retryable_error,
+};
+use crate::unit::sweep_filing::ci_failure::fields::text;
 use crate::unit::sweep_filing::ci_failure::log_signature::error_signature;
-use crate::unit::sweep_filing::duplicate_tasks::{DuplicateMatchKind, DuplicateTaskMatch};
-use crate::unit::sweep_filing::{bounded_error, digest, display};
+use crate::unit::sweep_filing::ci_failure::operator_cover::OperatorCoverWithholding;
+use crate::unit::sweep_filing::ci_failure::repair_assessment;
+use crate::unit::sweep_filing::ci_failure::runner_os;
+use crate::unit::sweep_filing::duplicate_task::{DuplicateMatchKind, DuplicateTaskMatch};
+use crate::unit::sweep_filing::{bounded_error, digest, display, is_open_ci_owner_status};
 
 /// Which clusters fold into a sibling, and the owner each folded aggregate
 /// is described on.
@@ -44,7 +49,7 @@ pub(super) struct FiledClusters {
     pub(super) filed: Vec<CiSweepFilingEvidence>,
     pub(super) pilot_candidates: Vec<CiSweepFilingEvidence>,
     pub(super) skipped_existing: Vec<Value>,
-    pub(super) withheld: Vec<Value>,
+    pub(super) withheld: Vec<OperatorCoverWithholding>,
     pub(super) skipped_over_cap: Vec<Value>,
     pub(super) folded_clusters: Vec<usize>,
 }
@@ -107,18 +112,18 @@ pub(super) fn dependency_fold(
 /// Covered descendant landings join `snapshot.pending_supersession`, and
 /// retained repair and compiler observations join `deferred_attribution`.
 pub(super) fn file_clusters<F>(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     clusters: &[FailureCluster],
     owners: ClusterOwners,
     fold: &DependencyFold,
-    snapshot: &mut FilingSnapshot<'_>,
+    snapshot: &mut FilingSnapshot,
     deferred_attribution: &mut Vec<Value>,
     add_task: &mut F,
 ) -> Result<FiledClusters, OrbitError>
 where
     F: FnMut(TaskAddParams) -> Result<String, OrbitError>,
 {
-    let evidence = snapshot.evidence;
+    let evidence = &snapshot.evidence;
     let max_tasks = snapshot.max_tasks;
     let audit = &snapshot.audit;
     let pending_supersession = &mut snapshot.pending_supersession;
@@ -167,19 +172,20 @@ where
         let duplicate_match = duplicate_match.or_else(|| {
             let identity = cluster.open_compiler_identity()?;
             let task_id = filed_compiler_sets.get(&identity)?.clone();
-            Some(DuplicateTaskMatch {
+            Some(DuplicateTaskMatch::owned(
                 task_id,
-                match_kind: DuplicateMatchKind::OpenCompilerDiagnostics,
-                evidence: json!({
+                DuplicateMatchKind::OpenCompilerDiagnostics,
+                json!({
                     "fingerprint": "ci_open_compiler_diagnostics",
                     "matched_fields": [{"field": "compiler_diagnostic_set", "value": identity}],
                 }),
-            })
+            ))
         });
         if let Some(DuplicateTaskMatch {
             task_id,
             match_kind,
             evidence,
+            ..
         }) = duplicate_match
         {
             if match_kind == DuplicateMatchKind::CoveredByRepair {
@@ -188,13 +194,35 @@ where
                 )?);
             }
             if match_kind == DuplicateMatchKind::OpenCompilerDiagnostics {
-                deferred_attribution
-                    .extend(retain_compiler_observations(runtime, &task_id, cluster)?);
+                deferred_attribution.extend(retain_compiler_observations(
+                    runtime,
+                    &task_id,
+                    cluster,
+                    &[],
+                )?);
             }
             if let Some(existing) = duplicate_task {
+                // The same compiler key can reappear at this checkout in a
+                // different job. Preserve the added jobs for admission.
+                if match_kind == DuplicateMatchKind::ExactKey
+                    && is_open_ci_owner_status(existing.status)
+                    && existing.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
+                    && cluster.open_compiler_identity().is_some()
+                    && let Ok(Some(identity)) =
+                        CiFailureIdentity::from_history(&task::get_task_history(runtime, &task_id)?)
+                    && !identity.checks.is_empty()
+                {
+                    deferred_attribution.extend(retain_compiler_observations(
+                        runtime,
+                        &task_id,
+                        cluster,
+                        &identity.checks,
+                    )?);
+                }
                 let expected_key_tag =
                     format!("{CI_FAILURE_KEY_TAG_PREFIX}{}", cluster.failure_key);
                 if existing.status == TaskStatus::Proposed
+                    && !crate::app::task::pilot::is_no_diff_task(&existing.tags)
                     && existing.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
                     && existing.tags.iter().any(|tag| tag == &expected_key_tag)
                     && pilot_candidate_ids.insert(task_id.clone())
@@ -214,7 +242,7 @@ where
             continue;
         }
         if let Some(pending) = descendant_landing {
-            pending_supersession.push(pending);
+            pending_supersession.push(PendingSupersession::LandedRepair(pending));
             continue;
         }
         if filed_keys.contains(&cluster.failure_key) {
@@ -250,7 +278,7 @@ where
 
         // The failing job's runner routes the repair to a host that can
         // reproduce it; Windows and unknown runners leave it untagged.
-        let runners = cluster.runner_os(&runtime.paths().repo_root);
+        let runners = cluster.runner_os(&runtime.base().paths().repo_root);
         let os_tags = runner_os::os_tags(&runners);
         let mut tags = vec![
             CI_FAILURE_TAG.to_string(),
@@ -285,8 +313,8 @@ where
                     description.push_str(&format!(
                         "- Aggregate job `{}` in run `{}` ({}) failed only on this job.\n",
                         display(&folded_cluster.job),
-                        value_string(&run.row, "run_id"),
-                        display(&value_string(&run.row, "url")),
+                        run.row.run.run_id.display(),
+                        display(text(run.row.run.url.as_deref())),
                     ));
                 }
             }
@@ -296,8 +324,7 @@ where
             for cover in &operator.failed_covers {
                 description.push_str(&format!(
                     "- Cover `{}` landed at `{}`; the failing checkout contains this fix and the same failure key reproduced.\n",
-                    cover["cover"].as_str().unwrap_or_default(),
-                    cover["landed_commit"].as_str().unwrap_or_default(),
+                    cover.cover, cover.landed_commit,
                 ));
             }
         }
@@ -326,6 +353,11 @@ where
                     .as_ref()
                     .map(|cause| digest(&[cause])),
                 open_compiler_set: cluster.open_compiler_identity(),
+                checks: cluster
+                    .runs
+                    .iter()
+                    .filter_map(|run| ci_failure_check(&run.row))
+                    .collect(),
                 signature: (!cluster.signature_is_step_fallback)
                     .then(|| display(&cluster.signature).to_string()),
                 excerpt_signature: Some(excerpt_signature),
@@ -357,7 +389,7 @@ where
         filing.runner_os = Some(json!(runners));
         filing.os_tags = Some(os_tags);
         if !operator.failed_covers.is_empty() {
-            filing.failed_covers = Some(json!(operator.failed_covers));
+            filing.failed_covers = Some(operator.failed_covers);
         }
         pilot_candidate_ids.insert(task_id);
         pilot_candidates.push(filing.clone());

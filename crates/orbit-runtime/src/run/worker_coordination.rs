@@ -1,4 +1,4 @@
-//! Managed-worker binding and test wait seams on `RuntimeKernel`: how a runtime
+//! Managed-worker binding and test wait seams on `Run`: how a runtime
 //! becomes a claimed worker and how a worker process is recorded. What a worker
 //! sends its owner is in `run/transport.rs`.
 
@@ -7,7 +7,7 @@ use orbit_tools::OwnerCoordinator;
 use orbit_types::tool::WorkerInvocation;
 use std::sync::Arc;
 
-use crate::RuntimeKernel;
+use super::Run;
 
 #[cfg(feature = "test-support")]
 thread_local! {
@@ -19,7 +19,7 @@ thread_local! {
 #[cfg(feature = "test-support")]
 type TestWait = fn(std::time::Duration);
 
-impl RuntimeKernel {
+impl crate::Run {
     pub fn current_worker_invocation(
         env: &orbit_common::Env,
         global_root: &std::path::Path,
@@ -50,30 +50,40 @@ impl RuntimeKernel {
             self.base().workspace_binding.as_deref(),
             Some(Arc::new(invocation)),
         );
-        self.stored_mut().set_role(role);
-        self.stored_mut().set_owner_coordinator(coordinator);
+        self.host_mut().stored_mut().set_role(role);
+        self.host_mut()
+            .stored_mut()
+            .set_owner_coordinator(coordinator);
         Ok(self)
     }
+}
 
+impl crate::Stored {
+    pub fn with_owner_coordinator(mut self, coordinator: Arc<dyn OwnerCoordinator>) -> Self {
+        self.set_owner_coordinator(coordinator);
+        self
+    }
+}
+
+impl crate::Stored {
+    pub fn register_worker_process(&self, pid: u32) -> Result<(), OrbitError> {
+        if let Some(binding) = self.base().role().invocation() {
+            self.recovery_authority()?
+                .bind_worker_process(pid, binding)?;
+        }
+        Ok(())
+    }
+}
+
+impl Run {
+    /// This run as its drain owner would hold it: the same layers with the
+    /// worker's claim dropped, so task reads and writes are local.
     pub fn without_worker_routing(&self) -> Self {
         let mut owner = self.clone();
         let role =
             crate::base::role::Role::resolve(owner.base().workspace_binding.as_deref(), None);
-        owner.stored_mut().set_role(role);
+        owner.host_mut().stored_mut().set_role(role);
         owner
-    }
-
-    pub fn with_owner_coordinator(mut self, coordinator: Arc<dyn OwnerCoordinator>) -> Self {
-        self.stored_mut().set_owner_coordinator(coordinator);
-        self
-    }
-
-    pub fn register_worker_process(&self, pid: u32) -> Result<(), OrbitError> {
-        if let Some(binding) = self.role().invocation() {
-            crate::stored::recovery_authority::RecoveryAuthority::open(&self.global_root())?
-                .bind_worker_process(pid, binding)?;
-        }
-        Ok(())
     }
 }
 

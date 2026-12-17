@@ -54,6 +54,108 @@ fn route_in(registry: &HostRegistry, task_id: &str) -> Result<TaskIdRoute, Orbit
     }
 }
 
+/// Select the owner of a workspace-less decision raise before delivery.
+/// An unregistered primary keeps the CLI's local fallback.
+pub fn decision_raise_route(
+    global_root: &Path,
+    targets: &[String],
+    requested_host: Option<&str>,
+) -> Result<Option<TaskIdRoute>, OrbitError> {
+    use orbit_mcp::federated::{DecisionOwnerError, decision_raise_owner};
+    let mut primary_local = None;
+    let mut unknown_primary = false;
+    let owner = |task: &str| {
+        // An unknown primary historically falls back to the ambient workspace;
+        // it supplies no owner fact against which later targets can be compared.
+        if unknown_primary {
+            return Ok(TaskIdRoute::Local);
+        }
+        let result = match route_task_id(global_root, task) {
+            Err(error)
+                if error.host_registry_code() == Some(HostRegistryCode::UnknownTaskPrefix)
+                    && primary_local != Some(false) =>
+            {
+                unknown_primary = primary_local.is_none();
+                Ok(TaskIdRoute::Local)
+            }
+            result => result,
+        };
+        if primary_local.is_none() {
+            primary_local = result
+                .as_ref()
+                .ok()
+                .map(|route| matches!(route, TaskIdRoute::Local));
+        }
+        result
+    };
+    let requested = || {
+        requested_host
+            .map(|host| {
+                let registry = load_host_registry(global_root)?;
+                Ok(match registry.resolve(host)? {
+                    ResolvedHost::Local(_) => TaskIdRoute::Local,
+                    ResolvedHost::Entry(entry) => TaskIdRoute::Remote(entry.clone()),
+                })
+            })
+            .transpose()
+    };
+    // Compare machine IDs, not aliases or SSH configuration.
+    let mut routes = Vec::new();
+    let mut owner = owner;
+    let lookup = |task: &str| {
+        let route = owner(task)?;
+        let id = match &route {
+            TaskIdRoute::Local => None,
+            TaskIdRoute::Remote(entry) => Some(entry.machine_id.clone()),
+        };
+        routes.push(route);
+        Ok::<_, OrbitError>(id)
+    };
+    let requested_id = || {
+        requested().map(|route| {
+            route.map(|route| match route {
+                TaskIdRoute::Local => None,
+                TaskIdRoute::Remote(entry) => Some(entry.machine_id),
+            })
+        })
+    };
+    match decision_raise_owner(targets, lookup, requested_id) {
+        Ok(None) => Ok(None),
+        Ok(Some(_)) => Ok(routes.into_iter().next()),
+        Err(DecisionOwnerError::Resolve(error)) => Err(error),
+        Err(DecisionOwnerError::Mixed { .. }) => {
+            let host = match &routes[0] {
+                TaskIdRoute::Local => "this machine",
+                TaskIdRoute::Remote(entry) => &entry.name,
+            };
+            Err(OrbitError::InvalidInput(format!(
+                "an act request runs on one host, and its tasks do not all live on '{host}'"
+            )))
+        }
+        Err(DecisionOwnerError::Requested { .. }) => {
+            let host = requested_host.unwrap_or_default();
+            let message = match &routes[0] {
+                TaskIdRoute::Local => {
+                    let registry = load_host_registry(global_root)?;
+                    let name = match registry.resolve(host)? {
+                        ResolvedHost::Entry(entry) => &entry.name,
+                        ResolvedHost::Local(_) => host,
+                    };
+                    format!(
+                        "task {} is held by this machine, not host '{name}'",
+                        targets[0]
+                    )
+                }
+                TaskIdRoute::Remote(entry) => format!(
+                    "task {} is held by host '{}', not '{host}'",
+                    targets[0], entry.name
+                ),
+            };
+            Err(OrbitError::InvalidInput(message))
+        }
+    }
+}
+
 /// The v1 MCP refusal for an id-only call whose prefix is another host's.
 /// v1 servers do not relay, so the caller is told where the task lives.
 pub fn task_prefix_remote(task_id: &str, holder: &HostEntry) -> OrbitError {
@@ -93,6 +195,7 @@ pub fn remote_task_holder(
 /// unreachable [ORB-28012]. `authority` is the caller's own; the SSH argv
 /// downgrades an operator request from an agent process again.
 pub fn routed_client(
+    env: &orbit_common::Env,
     global_root: &Path,
     caller_machine_id: &str,
     authority: McpSessionAuthority,
@@ -107,7 +210,7 @@ pub fn routed_client(
     .filter(|destination| !destination.is_local())
     .collect::<Vec<_>>();
     let probe = SshDestinationProbe::new(
-        &super::host_route_env(),
+        env,
         caller_machine_id.to_string(),
         DEFAULT_PROBE_TIMEOUT,
         DEFAULT_ROUTED_DELIVERY_TIMEOUT,
@@ -117,6 +220,10 @@ pub fn routed_client(
     let root = global_root.to_path_buf();
     Ok(FederatedMcpHost::new(destinations, Arc::new(probe))
         .with_task_prefix_routing(registry.task_prefix_table())
+        .with_attention_fanout(federated::AttentionFanout::from_host_registry(
+            global_root,
+            &registry,
+        ))
         .with_local_mirror_hint(Arc::new(move |task_id| {
             local_mirror_workspace(&root, task_id)
         })))
@@ -135,6 +242,7 @@ pub fn local_mirror_workspace(global_root: &Path, task_id: &str) -> Option<Strin
 /// read and the matching descriptor's `selector` copied; it is never built by
 /// concatenation.
 pub fn resolve_host_workspace(
+    env: &orbit_common::Env,
     global_root: &Path,
     host: &str,
     workspace: &str,
@@ -148,7 +256,7 @@ pub fn resolve_host_workspace(
         ResolvedHost::Entry(entry) => entry.clone(),
     };
     // Discovery only: the probe that reads the list asks for no authority.
-    let client = routed_client(global_root, &local.id, McpSessionAuthority::Agent)?;
+    let client = routed_client(env, global_root, &local.id, McpSessionAuthority::Agent)?;
     let selector = client.host_workspace_selector(&entry.machine_id, workspace)?;
     Ok(HostWorkspaceRoute::Remote {
         selector,
@@ -161,6 +269,7 @@ pub fn resolve_host_workspace(
 /// value must already be host-qualified, and a `--host` naming this machine is
 /// refused because a local backlog drains with plain `orbit run auto`.
 pub fn pull_selector(
+    env: &orbit_common::Env,
     global_root: &Path,
     host: Option<&str>,
     pull: &str,
@@ -179,7 +288,7 @@ pub fn pull_selector(
         }
         return Ok(pull.trim().to_string());
     };
-    match resolve_host_workspace(global_root, host, pull)? {
+    match resolve_host_workspace(env, global_root, host, pull)? {
         HostWorkspaceRoute::Remote { selector, .. } => Ok(selector),
         HostWorkspaceRoute::Local { .. } => Err(OrbitError::CapabilityRefused(format!(
             "`--pull` pulls from another host's workspace, and '{host}' is this machine; run \
@@ -244,6 +353,61 @@ pub fn host_ssh_target(global_root: &Path, host: &str) -> Result<Option<String>,
         ResolvedHost::Local(_) => None,
         ResolvedHost::Entry(entry) => Some(entry.ssh.clone()),
     })
+}
+
+/// Whether `selection` is owned by this machine (not a replica checkout).
+pub fn checkout_owned_by_local_host(
+    global_root: &Path,
+    selection: &crate::registry_runtime::ResolvedWorkspaceSelection,
+) -> Result<bool, OrbitError> {
+    if selection.checkout.role == Some(orbit_types::workspace::WorkspaceCheckoutRole::Replica) {
+        return Ok(false);
+    }
+    if let Some(owner) = selection.workspace.owner_machine_id.as_deref()
+        && let orbit_registry::MachineIdentityState::Present(identity) =
+            orbit_registry::inspect_machine_identity(global_root)?
+    {
+        return Ok(owner == identity.id);
+    }
+    Ok(true)
+}
+
+/// Resolve `acts.host_workspace` from this host's global configuration and
+/// confirm this machine owns the workspace it names.
+pub fn resolve_acts_host_workspace(
+    env: &orbit_common::Env,
+    global_root: &Path,
+) -> Result<crate::registry_runtime::ResolvedWorkspaceSelection, OrbitError> {
+    let config = orbit_config::ResolvedConfig::load(
+        env,
+        &orbit_config::ConfigRoots::global_only(global_root),
+    )?;
+    let Some(selector) = config.snapshot.acts_host_workspace.as_deref() else {
+        return Err(OrbitError::InvalidInput(
+            "this act request needs `acts.host_workspace` in the host's global config.toml \
+             (`orbit config set --global acts.host_workspace <workspace>`), naming a workspace \
+             this machine owns"
+                .into(),
+        ));
+    };
+    let selected = crate::registry_runtime::RegisteredRuntimeFactory::resolve_workspace_selector(
+        env,
+        global_root,
+        selector,
+    )
+    .map_err(|error| {
+        OrbitError::InvalidInput(format!(
+            "`acts.host_workspace` ('{selector}') does not resolve to an active local \
+                 workspace on this host: {error}"
+        ))
+    })?;
+    if !checkout_owned_by_local_host(global_root, &selected)? {
+        return Err(OrbitError::InvalidInput(format!(
+            "`acts.host_workspace` ('{selector}') must name a workspace this machine owns, not a \
+             replica checkout"
+        )));
+    }
+    Ok(selected)
 }
 
 /// The registered host a host-qualified selector names, when it is a remote

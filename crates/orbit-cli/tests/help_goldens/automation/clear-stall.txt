@@ -20,8 +20,7 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
-Operator only. The stall is cleared under the condition state's generation fence
-and the audit record is written in the same transaction. Nothing fires here: the next
-clock pass evaluates the condition, and a cause that persists stalls it again.
+Operator only. The stall is cleared under the condition state's generation fence and the audit record is written in the same transaction. Nothing fires here: the next clock pass evaluates the condition, and a cause that persists stalls it again.
+
 Examples:
   orbit automation clear-stall release-prep --reason "storm was a bulk import"

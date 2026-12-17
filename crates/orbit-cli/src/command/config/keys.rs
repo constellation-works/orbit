@@ -9,9 +9,9 @@ pub struct ConfigKeysArgs {}
 
 impl ExecuteCore for ConfigKeysArgs {
     fn execute(self, core: &Core) -> CommandOut {
-        let Outcome::Keys(_) = exec(core, Command::Keys)? else {
+        let Outcome::Keys(catalog) = exec(core, Command::Keys)? else {
             unreachable!("config keys returned an unrelated outcome");
         };
-        Ok(crate::output::config::keys_payload().into())
+        Ok(crate::output::config::keys_payload(catalog).into())
     }
 }

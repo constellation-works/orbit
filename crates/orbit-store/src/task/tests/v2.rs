@@ -101,6 +101,7 @@ pub(super) fn create_params(title: &str, status: TaskStatus) -> TaskCreateParams
         origin: None,
         rule_fingerprint: None,
         comments: vec![TaskComment {
+            actor: None,
             at: now,
             by: "daniel".to_string(),
             message: "Please build this.".to_string(),

@@ -10,9 +10,10 @@ mod mcp_toolset;
 
 pub use attention::*;
 pub use definition::{
-    ExecutionResult, McpCapability, McpToolAnnotations, McpToolDefinition, McpToolDefinitionError,
-    McpToolScope, McpTransport, StoredTool, ToolParam, ToolSchema, ToolSessionContext,
-    is_exact_canonical_tool_name, mcp_advertised_tool_name, validate_mcp_tool_definitions,
+    AgentSessionMetadata, ExecutionResult, McpCapability, McpToolAnnotations, McpToolDefinition,
+    McpToolDefinitionError, McpToolScope, McpTransport, StoredTool, ToolParam, ToolSchema,
+    ToolSessionContext, is_exact_canonical_tool_name, mcp_advertised_tool_name,
+    record_session_field, validate_mcp_tool_definitions,
 };
 pub use error::{McpToolsetError, WorkerBindingError};
 pub use family::{

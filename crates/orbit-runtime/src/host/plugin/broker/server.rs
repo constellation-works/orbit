@@ -44,15 +44,6 @@ pub(crate) struct AnchorSlot {
     changed: Condvar,
 }
 
-#[derive(Debug, Default)]
-enum AnchorState {
-    #[default]
-    Pending,
-    Bound(Arc<PeerAnchor>),
-    /// The sandbox could not be identified, or the broker is shutting down.
-    Closed,
-}
-
 impl AnchorSlot {
     pub fn bind(&self, anchor: PeerAnchor) {
         self.set(AnchorState::Bound(Arc::new(anchor)));
@@ -90,6 +81,15 @@ impl AnchorSlot {
     }
 }
 
+#[derive(Debug, Default)]
+enum AnchorState {
+    #[default]
+    Pending,
+    Bound(Arc<PeerAnchor>),
+    /// The sandbox could not be identified, or the broker is shutting down.
+    Closed,
+}
+
 /// A running listener. Dropping it stops accepting and closes the listener;
 /// admitted calls are cancelled and workers joined before teardown returns.
 pub(crate) struct BrokerServer {
@@ -97,23 +97,6 @@ pub(crate) struct BrokerServer {
     wake: UnixStream,
     accept: Option<JoinHandle<()>>,
     workers: Vec<JoinHandle<()>>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static REQUEST_TIMEOUT: std::cell::Cell<Duration> = const { std::cell::Cell::new(IO_TIMEOUT) };
-}
-
-#[cfg(test)]
-pub(super) fn with_request_timeout<T>(timeout: Duration, operation: impl FnOnce() -> T) -> T {
-    struct Restore(Duration);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            REQUEST_TIMEOUT.with(|slot| slot.set(self.0));
-        }
-    }
-    let _restore = Restore(REQUEST_TIMEOUT.with(|slot| slot.replace(timeout)));
-    operation()
 }
 
 impl BrokerServer {
@@ -183,6 +166,23 @@ impl Drop for BrokerServer {
             let _ = worker.join();
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static REQUEST_TIMEOUT: std::cell::Cell<Duration> = const { std::cell::Cell::new(IO_TIMEOUT) };
+}
+
+#[cfg(test)]
+pub(super) fn with_request_timeout<T>(timeout: Duration, operation: impl FnOnce() -> T) -> T {
+    struct Restore(Duration);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REQUEST_TIMEOUT.with(|slot| slot.set(self.0));
+        }
+    }
+    let _restore = Restore(REQUEST_TIMEOUT.with(|slot| slot.replace(timeout)));
+    operation()
 }
 
 /// An authenticated connection waiting for a worker.

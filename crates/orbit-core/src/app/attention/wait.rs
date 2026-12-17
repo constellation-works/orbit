@@ -6,7 +6,9 @@
 //! model turn while nothing changes. A source it cannot read is never
 //! reported as clean: the timeout answer carries the current `degraded`
 //! entries, and a read that failed to the deadline is its own outcome.
-use orbit_common::{OrbitError, protocol::tool_input::parse_duration_seconds};
+
+use orbit_common::OrbitError;
+use orbit_common::protocol::tool_input::parse_duration_seconds;
 use orbit_tools::ToolContext;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::Value;
@@ -14,11 +16,13 @@ use std::time::{Duration, Instant};
 
 use super::wait_grant::AttentionWaitScope;
 use crate::Core;
-use crate::application::contracts::ToolInvocationPort;
+use crate::app::tool_call::ToolInvocationPort;
 
 /// Default and minimum gap between polls, in seconds.
 const DEFAULT_POLL_INTERVAL_SECONDS: u64 = 15;
+
 const MIN_POLL_INTERVAL_SECONDS: u64 = 5;
+
 /// Longest a single wait may run, in seconds.
 const MAX_WAIT_SECONDS: u64 = 24 * 3600;
 
@@ -180,9 +184,9 @@ pub fn wait_with_grant(
     timeout: &str,
     interval: Option<&str>,
 ) -> Result<AttentionWaitOutcome, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     wait_for_attention_delta(input, timeout, interval, &mut |input| {
-        let scope = AttentionWaitScope::redeem(&runtime.global_root(), token)?;
+        let scope = AttentionWaitScope::redeem(&runtime.base().global_root(), token)?;
         scope.check_input(&input)?;
         let session_context = ToolSessionContext {
             effective_capabilities: [McpCapability::Agent].into(),

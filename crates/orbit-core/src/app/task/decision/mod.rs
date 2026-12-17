@@ -23,24 +23,38 @@
 //! prepared footprint would keep out of the backlog is refused the same
 //! way, before any write.
 
+mod act;
+mod allow_check;
+mod allow_settle;
 mod answering;
+mod approval;
+mod backlog_return;
 mod candidate_disposition;
+mod council;
 mod handoff_landing;
 mod listing;
-
 mod plugin_raise;
-
 mod precedent;
 mod query;
 pub(super) mod raise;
 mod rendering;
 pub(crate) mod rules;
 
+pub(crate) use act::{
+    call_card, checked_write_call, free_form_act_digest, operator_session, script_act_digest,
+};
+pub(crate) use allow_check::check_allowed_line;
+pub(crate) use allow_settle::{ActAllows, ActRaiser, live_allowed_line};
 pub use answering::answer_decision_request_as_human;
 pub(crate) use answering::option_returns_blocked_task_to_backlog;
 pub(crate) use answering::resident_triage_refusal;
 pub(crate) use answering::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
+};
+pub(crate) use answering::{as_dashboard_press, complete_when_every_act_applied, record_act_row};
+pub(crate) use approval::host_acts;
+pub(crate) use council::{
+    ActCouncils, CouncilCaller, act_councils_sit, council_member_read, singular_field,
 };
 pub(crate) use listing::DecisionHistoryMatches;
 pub use listing::{DecisionListProfile, DecisionListQuery};
@@ -60,8 +74,11 @@ pub(crate) use query::{
     local_task_decision_requests, observe_local_task_decision_requests_in,
     task_decision_requests_in,
 };
-pub(crate) use raise::normalize_decision_question;
 pub use raise::raise_agent_decision_request;
+pub(crate) use raise::{
+    DecisionRaiseInput, archive_ended_act_request_holders, decision_holder_params,
+    decision_human_crew, normalize_decision_question,
+};
 pub(crate) use raise::{has_open_plugin_decision, raise_plugin_decision};
 
 #[cfg(feature = "test-support")]

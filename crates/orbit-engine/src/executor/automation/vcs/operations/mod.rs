@@ -10,6 +10,7 @@ mod pr;
 mod prerequisite;
 pub(super) mod process;
 mod push_retry;
+pub(super) mod quota_scope;
 mod read_cache;
 mod read_reset;
 mod recovery_log;
@@ -32,6 +33,7 @@ pub(super) use process::{
     GITHUB_TRANSIENT_ATTEMPTS, GITHUB_TRANSIENT_RETRY_DELAY, carry_class, is_transient,
 };
 pub(crate) use push_retry::valid_candidate_ref;
+pub(super) use quota_scope::delivery_caller;
 
 pub(crate) const PUSH: &str = "push";
 
@@ -81,6 +83,9 @@ pub(crate) const PR_RETRIGGER_CHECKS: &str = "pr.retrigger_checks";
 /// [ORB-15956] The hosted CI jobs that ran on one commit.
 pub(crate) const CI_COMMIT_JOBS: &str = "ci.commit_jobs";
 
+/// Latest check runs on one commit, for cheap pending-check polling.
+pub(crate) const CI_COMMIT_CHECK_RUNS: &str = "ci.commit_check_runs";
+
 /// [ORB-15956] One failed job's bounded failed-step log.
 pub(crate) const CI_JOB_LOG: &str = "ci.job_log";
 
@@ -106,6 +111,9 @@ pub(crate) const BASE_MODIFIED_REFUSAL: &str = "base_modified";
 /// A reviewed merge is already in flight; callers may read but never resend.
 pub(crate) const MERGE_IN_PROGRESS_REFUSAL: &str = "merge_in_progress";
 
+/// The provider refused this merge because the repository is throttled.
+pub(crate) const MERGE_THROTTLED_REFUSAL: &str = "merge_throttled";
+
 /// [F2026-11-440] The SHA-conditioned head no longer merges cleanly into the
 /// base. Reported only to a caller that opts in with `report_conflict`; it
 /// permits one status read, never a second mutation.
@@ -128,6 +136,14 @@ pub(crate) const CI_EMISSION_OBSERVE: &str = "ci.emission_observe";
 pub(crate) const CI_CURRENT_GATES: &str = "ci.current_gates";
 
 pub(crate) const CI_RERUN_PLAN: &str = "ci.rerun_plan";
+
+/// Marks a `pr.status`, `pr.view` or `pr.required_checks` read as part of
+/// completion's final pass and assigns its Core requests to the delivery
+/// mutation caller class. GraphQL queries have no Core delivery reserve, but
+/// these operations can also make Core REST calls, such as branch-rule reads
+/// for `pr.required_checks` and REST rollup fallbacks for `pr.status`. When
+/// marked as a final pass, those requests may spend the Core delivery reserve.
+pub(crate) const FINAL_PASS_FIELD: &str = "final_pass";
 
 /// Whether `operation` mutates a remote Git branch/ref, pull request, or
 /// hosted CI workflow rather than performing a read-only observation.

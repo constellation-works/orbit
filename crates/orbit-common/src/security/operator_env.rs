@@ -1,12 +1,13 @@
 //! Operator credentials for processes no login shell starts [ORB-15154].
 //!
-//! `orbit clock tick` runs straight from launchd or a systemd user timer, so
-//! it holds none of the variables a login shell exports (a dedicated worker
-//! token, say) and every run it starts would lack them whatever
-//! `execution.env.pass` says. The operator keeps those values in one
-//! owner-only file beside the global `config.toml`; the tick admits from it
-//! only the names the effective `execution.env.pass` lists. The unit file
-//! never contains a secret.
+//! CLI jobs, the clock tick, the web service and `orbit mcp serve` can lack
+//! the variables a login shell exports (a dedicated worker token, say). Every
+//! run they start would then lack those variables whatever `execution.env.pass`
+//! says. The operator keeps the values in one owner-only file beside the
+//! global `config.toml`. Each caller admits from it only the names that
+//! workspace's effective `execution.env.pass` lists and the sources its crews'
+//! `env` entries read. Callers pass the values as child-environment data and
+//! report only names. The unit file never contains a secret.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -87,6 +88,20 @@ pub fn read_env_file(
         .read_to_string(&mut text)
         .map_err(|error| OrbitError::Io(format!("cannot read {}: {error}", path.display())))?;
     Ok(Some(parse_env_text(&text, pass)))
+}
+
+/// Whether the effective user alone can modify this owner configuration entry.
+#[cfg(unix)]
+pub fn owner_controlled(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid reads the process credentials without preconditions.
+    metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o022 == 0
+}
+
+/// Protected role loading needs an ownership check on this platform.
+#[cfg(not(unix))]
+pub fn owner_controlled(_metadata: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// Read one credential from an owner-only file: the contents, with trailing

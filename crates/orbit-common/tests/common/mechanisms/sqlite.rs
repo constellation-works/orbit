@@ -24,6 +24,7 @@ mod read_only_observation {
     /// Database the child writer opens, and the directory both halves use to
     /// hand steps back and forth.
     const WRITER_DATABASE_ENV: &str = "ORBIT_TEST_OBSERVATION_DATABASE";
+
     const WRITER_CONTROL_ENV: &str = "ORBIT_TEST_OBSERVATION_CONTROL";
 
     /// A writer holding the database open in another process.

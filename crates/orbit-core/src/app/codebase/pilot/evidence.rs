@@ -4,12 +4,12 @@
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeSet, HashMap};
 
-use super::super::regression::RegressionFilter;
 use super::{PilotRun, PilotRuns};
-use crate::OrbitRuntime;
 use crate::app::codebase::fact::{Anchor, BlockCause, CodebaseFacts};
 use crate::app::codebase::lock_wait::wait_episodes;
+use crate::app::codebase::regression::RegressionFilter;
 use crate::app::codebase::section::{LARGE_FOOTPRINT_CAP, Params, Rollup};
+use crate::runtime::Host;
 
 /// One done task a pilot assessed: what its receipts and landed diff say,
 /// and the pilot run behind its newest assessment.
@@ -46,12 +46,8 @@ pub(crate) struct Contest {
 pub(crate) struct HeldWait {
     /// The assessed task holding the path.
     pub(crate) holder: String,
-    pub(crate) waiter: String,
     pub(crate) path: Anchor,
-    pub(crate) started_at: DateTime<Utc>,
     pub(crate) wait_ms: i64,
-    /// How the wait ended: `admitted`, `left_backlog` or `waiting`.
-    pub(crate) end: &'static str,
 }
 
 /// What the pilots scorecard reads from one codebase scan.
@@ -67,7 +63,7 @@ pub(crate) struct PilotEvidence {
 /// wait, whenever it happened, on a path one of them held. `runs` is loaded
 /// on first use and left for the caller to attribute other receipts with.
 pub(crate) fn pilot_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     facts: &CodebaseFacts,
     runs: &mut Option<PilotRuns>,
 ) -> PilotEvidence {
@@ -91,9 +87,9 @@ pub(crate) fn pilot_evidence(
             continue;
         }
         let runs = runs.get_or_insert_with(|| PilotRuns::load(runtime));
-        runs.prefetch_attribution_inputs(runtime);
+        runs.prefetch_attribution_inputs(runtime.stored());
         let run = runs.attribute(
-            runtime,
+            runtime.stored(),
             &task.id,
             inputs.run_id.as_deref(),
             inputs.at,
@@ -161,11 +157,8 @@ pub(crate) fn pilot_evidence(
         {
             waits.push(HeldWait {
                 holder: holder.clone(),
-                waiter: episode.task_id.clone(),
                 path: path.clone(),
-                started_at: episode.started_at,
                 wait_ms: episode.wait_ms(),
-                end: episode.end.as_str(),
             });
         }
     }

@@ -9,11 +9,11 @@ use orbit_common::fs::io::{FileLockOptions, hold_exclusive_file_lock_options};
 use orbit_common::{OrbitError, ProviderReadThrottle};
 use orbit_exec::{EnvironmentMode, ExecRequest, ExecutionResult, StdinMode};
 use orbit_tools::github_cli::{LogReadBounds, RunLogRequests, read_run_log_guarded};
+use orbit_tools::github_quota::GithubCaller::{Agent, Background, Delivery};
 use orbit_tools::github_quota::{
-    self, GithubCaller,
-    GithubCaller::{Agent, Background, Delivery},
-    GithubQuotaPolicy, GithubQuotaStatus, GithubQuotaStore, GithubResourceStatus, ObservedQuota,
-    QuotaRefusal, QuotaRefusalReason, RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnswer,
+    self, GithubCaller, GithubQuotaPolicy, GithubQuotaStatus, GithubQuotaStore,
+    GithubResourceStatus, ObservedQuota, QuotaRefusal, QuotaRefusalReason, RESOURCE_CORE,
+    RESOURCE_GRAPHQL, RateLimitAnswer,
 };
 use orbit_tools::{ToolContext, ToolRegistry};
 use serde_json::json;
@@ -65,6 +65,7 @@ impl FakeGh {
                empty-then-slow-throttle) case \"$*\" in *--log*) exit 0 ;; esac; sleep 1; printf 'throttled\\n' >> \"$dir/throttled\"; echo 'gh: API rate limit exceeded for user ID 42. (HTTP 403)' >&2; exit 1 ;;\n\
                empty-then-throttle) case \"$*\" in *--log*) exit 0 ;; esac; echo 'gh: API rate limit exceeded for user ID 42. (HTTP 403)' >&2; exit 1 ;;\n\
                empty-then-ignore-term) case \"$*\" in *--log*) exit 0 ;; esac; trap '' TERM; sleep 30; exit 0 ;;\n\
+               fallback-job-timeout) case \"$*\" in *--log-failed*) exit 0 ;; *actions/jobs/9/logs*) sleep 30; exit 0 ;; *actions/jobs/10/logs*) echo 'later job log'; exit 0 ;; esac ;;\n\
                log-then-ignore-term) case \"$*\" in *--log*) echo 'log line'; exit 0 ;; esac; trap '' TERM; sleep 30; exit 0 ;;\n\
              esac\n\
              echo '{{}}'\n",
@@ -630,7 +631,10 @@ fn zero_reserve_disables_the_class_refusal() {
         QuotaRefusalReason::Reserve
     );
     assert!(admit(&defaults, Background).is_err());
-    assert!(admit(&defaults, Delivery).is_ok());
+    // On Core, delivery polling reads stop at the delivery reserve; mutations
+    // may spend it, but an exhaustion hold still blocks them.
+    assert!(admit(&defaults, Delivery).is_err());
+    assert!(admit(&defaults, GithubCaller::DeliveryMutation).is_ok());
 }
 
 /// Criterion 5: a refused, unauthenticated or unreadable rate-limit answer
@@ -1004,6 +1008,7 @@ fn refusal_decided_when_budget_expires_is_not_counted_and_returns_timeout() {
             let r = f.core(&acct, now).refused;
             let got = match caller {
                 Delivery => r.delivery,
+                GithubCaller::DeliveryMutation => r.delivery_mutation,
                 Background => r.background,
                 Agent => r.agent,
             };
@@ -1740,6 +1745,52 @@ fn budgeted_run_view_fallback_ends_at_its_budget_when_gh_ignores_sigterm() {
     assert!(
         reason.contains("gh run view") && reason.contains("timed out"),
         "{reason}"
+    );
+}
+
+/// A timed-out fallback job-log download is a typed process failure, and the
+/// next candidate is never spawned. Run-view metadata timeouts remain ordinary
+/// fallback gaps, as pinned by the test above.
+#[test]
+fn timed_out_fallback_job_log_is_typed_and_stops_after_first_candidate() {
+    let gh = FakeGh::new("{}", "fallback-job-timeout");
+    let requests = budgeted_run_requests(&gh, json!({"run": "123", "repo": "acme/orbit"}), 100);
+    let run_view = json!({
+        "run_id": 123,
+        "failed_jobs": [
+            {"job_id": 9, "name": "first", "status": "completed", "conclusion": "failure"},
+            {"job_id": 10, "name": "second", "status": "completed", "conclusion": "failure"}
+        ]
+    });
+
+    let result = read_run_log_guarded(
+        &orbit_common::Env::capture(),
+        &requests,
+        LogReadBounds::new(4096),
+        Some(&run_view),
+        &|request| Ok(request.clone()),
+    );
+    let error = match result {
+        Err(error) => error,
+        Ok(_) => panic!("a timed-out job log must keep its typed process error"),
+    };
+    assert!(
+        matches!(
+            &error,
+            OrbitError::ProcessTimeout {
+                timeout_ms: 100,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        gh.calls(),
+        vec![
+            "run view 123 --repo acme/orbit --log-failed".to_string(),
+            "api --method GET repos/acme/orbit/actions/jobs/9/logs".to_string(),
+        ],
+        "timed-out first job log must stop the fallback loop"
     );
 }
 

@@ -3,19 +3,20 @@ use orbit_core::app::doctor::{
     ArtifactCondition, ArtifactHealth, ArtifactKind, inspect_definition_artifacts,
     remove_stale_definition_artifacts,
 };
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir_in;
 
 const MANAGED_ASSET_MANIFEST_FILE: &str = ".orbit-managed-assets.json";
 
-fn workspace_runtime(root: &Path) -> (OrbitRuntime, PathBuf, PathBuf) {
+fn workspace_runtime(root: &Path) -> (Run, PathBuf, PathBuf) {
     let global_root = root.join("global");
     let workspace_root = root.join("repo/.orbit");
     std::fs::create_dir_all(&global_root).expect("create global root");
     std::fs::create_dir_all(&workspace_root).expect("create workspace root");
-    let runtime = OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global_root, &workspace_root).expect("build runtime");
     let activities = workspace_root.join("resources/activities");
     std::fs::create_dir_all(&activities).expect("create workspace activities");
     (runtime, workspace_root, activities)
@@ -83,6 +84,7 @@ fn activity_catalog_health_reports_unreadable_directories() {
             std::io::ErrorKind::PermissionDenied
         );
         let source_error = match runtime
+            .host()
             .v2_activity_catalog()
             .expect_err("dispatch must fail")
         {
@@ -93,7 +95,7 @@ fn activity_catalog_health_reports_unreadable_directories() {
             }
             error => panic!("expected a traversal failure: {error}"),
         };
-        let report = inspect_definition_artifacts(&runtime).expect("doctor scan");
+        let report = inspect_definition_artifacts(runtime.host()).expect("doctor scan");
         let findings = &health_of(&report, ArtifactKind::Activity).findings;
         let fault = findings
             .iter()
@@ -115,8 +117,11 @@ fn activity_catalog_health_reports_unreadable_directories() {
                 .mode(),
             permissions.mode()
         );
-        runtime.v2_activity_catalog().expect("loading recovers");
-        let report = inspect_definition_artifacts(&runtime).expect("doctor recovers");
+        runtime
+            .host()
+            .v2_activity_catalog()
+            .expect("loading recovers");
+        let report = inspect_definition_artifacts(runtime.host()).expect("doctor recovers");
         assert!(
             health_of(&report, ArtifactKind::Activity)
                 .findings
@@ -129,9 +134,10 @@ fn activity_catalog_health_reports_unreadable_directories() {
     std::fs::remove_dir(&activities).expect("remove empty optional catalog directory");
     assert!(!activities.exists());
     runtime
+        .host()
         .v2_activity_catalog()
         .expect("absent catalogs are permitted");
-    let report = inspect_definition_artifacts(&runtime).expect("doctor scan");
+    let report = inspect_definition_artifacts(runtime.host()).expect("doctor scan");
     assert!(
         health_of(&report, ArtifactKind::Activity)
             .findings
@@ -173,8 +179,8 @@ fn activity_catalog_health_matches_runtime_duplicate_admission() {
             std::fs::write(&second, yaml).expect("second activity");
         }
 
-        let catalog = runtime.v2_activity_catalog();
-        let report = inspect_definition_artifacts(&runtime).expect("doctor scan");
+        let catalog = runtime.host().v2_activity_catalog();
+        let report = inspect_definition_artifacts(runtime.host()).expect("doctor scan");
         let findings = &health_of(&report, ArtifactKind::Activity).findings;
         if case == "same-root" {
             match catalog.expect_err("even shadowed lower-layer duplicates block loading") {
@@ -247,6 +253,7 @@ fn stale_workspace_activity_is_isolated_and_reported() {
 
     // The stale file must not fail catalog construction for unrelated jobs.
     let catalog = runtime
+        .host()
         .v2_activity_catalog()
         .expect("catalog builds despite the stale workspace-local activity");
     assert!(catalog.get("good_activity").is_some());
@@ -289,7 +296,7 @@ fn stale_workspace_activity_is_isolated_and_reported() {
     );
 
     // Doctor names the same file, error and remedy.
-    let report = inspect_definition_artifacts(&runtime).expect("doctor scan");
+    let report = inspect_definition_artifacts(runtime.host()).expect("doctor scan");
     let findings = &health_of(&report, ArtifactKind::Activity).findings;
     let fault = findings
         .iter()
@@ -335,6 +342,7 @@ fn stale_activity_with_mismatched_filename_is_reported_by_declared_name() {
     std::fs::write(&unreadable, "schemaVersion: [unclosed\n").expect("unreadable activity");
 
     let catalog = runtime
+        .host()
         .v2_activity_catalog()
         .expect("catalog builds despite the stale workspace-local activities");
     assert!(catalog.get("good_activity").is_some());
@@ -573,7 +581,7 @@ fn doctor_retirement_confines_linked_and_regular_skill_assets() {
     .expect("write retired provenance");
 
     assert_eq!(
-        remove_stale_definition_artifacts(&runtime).expect("doctor retirement pass"),
+        remove_stale_definition_artifacts(runtime.base()).expect("doctor retirement pass"),
         2,
         "only confined files may leave the catalog"
     );
@@ -596,7 +604,7 @@ fn doctor_retirement_confines_linked_and_regular_skill_assets() {
         .expect("remaining provenance");
     assert_eq!(remaining.len(), linked_targets.len());
     let report =
-        inspect_definition_artifacts(&runtime).expect("doctor still reports skipped assets");
+        inspect_definition_artifacts(runtime.host()).expect("doctor still reports skipped assets");
     let findings = &health_of(&report, ArtifactKind::Skill).findings;
     for (name, link, external_path, body) in &linked_targets {
         assert!(
@@ -632,7 +640,7 @@ fn doctor_retirement_confines_linked_and_regular_skill_assets() {
         );
     }
     assert_eq!(
-        remove_stale_definition_artifacts(&runtime).expect("second doctor pass"),
+        remove_stale_definition_artifacts(runtime.base()).expect("second doctor pass"),
         0
     );
 }
@@ -765,7 +773,7 @@ fn activity_catalog_scan_confines_links_cycles_and_special_files() {
     .expect("write global root activity");
 
     let refused = [&final_link, &dir_link, &cycle, &fifo];
-    let report = inspect_definition_artifacts(&runtime).expect("doctor scan finishes");
+    let report = inspect_definition_artifacts(runtime.host()).expect("doctor scan finishes");
     let findings = &health_of(&report, ArtifactKind::Activity).findings;
     for path in refused {
         let finding = findings

@@ -3,6 +3,7 @@
 //! them and re-exports the entry points that `doctor/mod.rs` imports.
 
 mod artifacts;
+mod council;
 mod environment;
 mod pull;
 mod review;
@@ -10,6 +11,7 @@ mod schedule;
 mod stalled;
 
 pub(super) use artifacts::{doctor_check_definition_artifacts, doctor_check_task_relations};
+pub(super) use council::doctor_check_council;
 pub(super) use environment::{doctor_check_env_pass, doctor_check_validation_env};
 pub(super) use pull::{
     doctor_check_pull_gates, doctor_check_pull_protocol, doctor_check_pull_settlements,

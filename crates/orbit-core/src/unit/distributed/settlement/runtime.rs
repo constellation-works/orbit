@@ -15,9 +15,11 @@ use super::crew_window::{
     phase_name,
 };
 use super::entries::{PullLeafClaim, RefusedPullSettlement};
-use crate::OrbitRuntime;
+use crate::app::run::{ClaimedLeafStage, DrainClaimedLeaf};
 use crate::app::task;
-use crate::application::contracts::{ClaimedLeafStage, DrainClaimedLeaf};
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// The admissions a pull drain carries that still hold a slot: every one
 /// it made itself and, while it is live, those for its owner whose own
@@ -25,14 +27,14 @@ use crate::application::contracts::{ClaimedLeafStage, DrainClaimedLeaf};
 /// made, so cancelling one drain cannot touch another's work. Empty for
 /// every other run.
 pub(crate) fn pull_drain_admissions(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     drain_run_id: &str,
 ) -> Result<Vec<orbit_store::contract::LocalPullAdmission>, OrbitError> {
     let jobs = rt.stores().jobs();
     let Some(run) = jobs.get_job_run(drain_run_id)? else {
         return Ok(Vec::new());
     };
-    if run.job_id != crate::application::contracts::PULL_DRAIN_JOB {
+    if run.job_id != crate::app::run::PULL_DRAIN_JOB {
         return Ok(Vec::new());
     }
     let inherits = (!run.state.is_terminal())
@@ -67,12 +69,12 @@ pub(crate) fn pull_drain_admissions(
 /// belonging to other drains; reviewing claims earn capped admission credit.
 /// `None` for every other run. Reading capacity never writes state.
 pub fn pull_drain_occupancy(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     drain_run_id: &str,
 ) -> Result<Option<orbit_store::contract::DrainLeafOccupancy>, OrbitError> {
     let jobs = rt.stores().jobs();
     match jobs.get_job_run(drain_run_id)? {
-        Some(run) if run.job_id == crate::application::contracts::PULL_DRAIN_JOB => {
+        Some(run) if run.job_id == crate::app::run::PULL_DRAIN_JOB => {
             jobs.drain_leaf_occupancy().map(Some)
         }
         _ => Ok(None),
@@ -82,7 +84,7 @@ pub fn pull_drain_occupancy(
 /// The claimed leaves a pull drain is still carrying: launched and not
 /// yet terminal. Empty for every other run.
 pub fn pull_drain_claimed_leaves(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     drain_run_id: &str,
 ) -> Result<Vec<DrainClaimedLeaf>, OrbitError> {
     use LocalPullPhase as Phase;
@@ -137,7 +139,7 @@ pub fn pull_drain_claimed_leaves(
 /// `None` when this host holds no live admission for the task — the
 /// caller must not guess a stage for a run it cannot read.
 pub fn claimed_leaf_stage_for_task(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
 ) -> Result<Option<(ClaimedLeafStage, String, String)>, OrbitError> {
     use LocalPullPhase as Phase;
@@ -181,7 +183,7 @@ pub fn claimed_leaf_stage_for_task(
 /// The settlements a pull drain carries that its owner refused while
 /// still holding their claims [ORB-13979]. Empty for every other run.
 pub fn pull_drain_refused_settlements(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     drain_run_id: &str,
 ) -> Result<Vec<RefusedPullSettlement>, OrbitError> {
     Ok(pull_drain_admissions(rt, drain_run_id)?
@@ -192,15 +194,15 @@ pub fn pull_drain_refused_settlements(
 
 /// The crew window of a pull drain run; `None` for every other run.
 pub fn pull_drain_crew_window(
-    rt: &OrbitRuntime,
+    rt: &Run,
     drain_run_id: &str,
 ) -> Result<Option<PullCrewWindow>, OrbitError> {
-    let jobs = rt.stores().jobs();
+    let jobs = rt.stored().stores().jobs();
     match jobs.get_job_run(drain_run_id)? {
-        Some(run) if run.job_id == crate::application::contracts::PULL_DRAIN_JOB => {}
+        Some(run) if run.job_id == crate::app::run::PULL_DRAIN_JOB => {}
         _ => return Ok(None),
     }
-    let preflight = crate::app::run::read_run_state(rt, drain_run_id)?
+    let preflight = crate::app::run::read_run_state(rt.stored(), drain_run_id)?
         .and_then(|state| state.pull_drain.pull_crew_preflight);
     crew_window_from(rt, drain_run_id, preflight).map(Some)
 }
@@ -208,7 +210,7 @@ pub fn pull_drain_crew_window(
 /// [`pull_drain_crew_window`] over a preflight the caller holds,
 /// for a pass that could not persist the one it just took.
 pub(crate) fn crew_window_from(
-    rt: &OrbitRuntime,
+    rt: &Run,
     drain_run_id: &str,
     preflight: Option<PullCrewPreflight>,
 ) -> Result<PullCrewWindow, OrbitError> {
@@ -216,7 +218,7 @@ pub(crate) fn crew_window_from(
         .as_ref()
         .map(|preflight| preflight.excluded.clone())
         .unwrap_or_default();
-    let stored_recovery = crate::app::run::read_run_state(rt, drain_run_id)?
+    let stored_recovery = crate::app::run::read_run_state(rt.stored(), drain_run_id)?
         .map(|state| state.pull_drain.pull_auth_recovery)
         .unwrap_or_default();
     let mut auth_exclusions = Vec::new();
@@ -225,9 +227,10 @@ pub(crate) fn crew_window_from(
     let mut owner_busy = OwnerBusyReleases::default();
     let default_crew = match &preflight {
         Some(preflight) => preflight.default_crew.clone(),
-        None => rt.settings().default_crew().map(ToOwned::to_owned),
+        None => rt.base().settings().default_crew().map(ToOwned::to_owned),
     };
     for record in rt
+        .stored()
         .stores()
         .jobs()
         .local_pull_claims_admitted_by(drain_run_id)?
@@ -251,18 +254,25 @@ pub(crate) fn crew_window_from(
             // ago: its release still counts towards the episode bound,
             // and its backoff has passed. A failed read fails the window
             // instead, so it cannot add an episode.
-            let at = leaf_ended_at(rt, record.leaf_run_id.as_deref())?
+            let at = leaf_ended_at(rt.stored(), record.leaf_run_id.as_deref())?
                 .unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
             owner_busy.record(at, format!("{task} was released: {}", failure.reason));
             continue;
         }
         if let Some(failure) = &evidence.failure
             && (claim_failure_suppresses_host(failure)
+                || (failure.class == orbit_types::workflow::ClaimFailureClass::Transient
+                    && evidence
+                        .leaf_run
+                        .as_ref()
+                        .and_then(|run| run.root_cause.as_ref())
+                        .and_then(|cause| cause.code.as_deref())
+                        == Some(orbit_types::workflow::GIT_OBJECT_LINK_ESCAPE_ERROR_CODE))
                 || (failure.os_requirement.is_some()
                     && record.settlement_phase
                         == Some(orbit_store::contract::ExecutionClaimPhase::Failed)
                     && failure.class.suppresses_host()))
-            && !is_stale_branch_release(evidence)
+            && !is_candidate_hold_release(evidence)
             && host_suppressed.is_none()
         {
             host_suppressed = Some(format!(
@@ -287,7 +297,7 @@ pub(crate) fn crew_window_from(
         // lapses. [ORB-15791] Capacity is transient too, so it backs the
         // crew off for a bounded time below rather than for the window.
         let authentication = evidence.provider_unavailable.is_some()
-            && leaf_reported_authentication(rt, record.leaf_run_id.as_deref());
+            && leaf_reported_authentication(rt.stored(), record.leaf_run_id.as_deref());
         if authentication
             && let Some(incident) = crate::unit::distributed::auth_recovery::pull_auth_incident(
                 rt,
@@ -312,7 +322,7 @@ pub(crate) fn crew_window_from(
                 .is_some_and(|failure| failure.provider_limit)
             && let Some(unavailable) = &evidence.provider_unavailable
             && let Some(crew) = unavailable.crew.as_deref()
-            && let Some(at) = leaf_ended_at(rt, record.leaf_run_id.as_deref())?
+            && let Some(at) = leaf_ended_at(rt.stored(), record.leaf_run_id.as_deref())?
         {
             capacity
                 .entry(crew.to_string())
@@ -324,7 +334,7 @@ pub(crate) fn crew_window_from(
             (Some(_), Some(failure)) if failure.provider_limit && !authentication => continue,
             (Some(unavailable), _) => {
                 let crews = match unavailable.crew.as_deref() {
-                    Some(crew) if authentication => crews_sharing_account(rt, crew),
+                    Some(crew) if authentication => crews_sharing_account(rt.base(), crew),
                     Some(crew) => vec![crew.to_string()],
                     None => Vec::new(),
                 };
@@ -346,7 +356,7 @@ pub(crate) fn crew_window_from(
                             == Some(orbit_store::contract::ExecutionClaimPhase::Failed)
                         && failure.class.excludes_crew()))
                     && evidence.forge_hold.is_none()
-                    && !is_stale_branch_release(evidence) =>
+                    && !is_candidate_hold_release(evidence) =>
             {
                 (
                     failure
@@ -414,21 +424,22 @@ pub(crate) fn crew_window_from(
     // owner drain: a name this host no longer configures fails the pass
     // rather than widening it.
     let input = rt
+        .stored()
         .stores()
         .jobs()
         .get_job_run(drain_run_id)?
         .and_then(|run| run.input)
         .unwrap_or(serde_json::Value::Null);
-    let allowlist = rt.crew_allowlist_from_input(&input)?;
-    let gate = task::provider_limit_gate(rt, now);
-    for crew in rt.settings().crews().values() {
+    let allowlist = rt.host().crew_allowlist_from_input(&input)?;
+    let gate = task::provider_limit_gate(rt.host(), now);
+    for crew in rt.base().settings().crews().values() {
         if excluded.iter().any(|exclusion| exclusion.crew == crew.name) {
             continue;
         }
         // A crew the window's allowlist forbids never runs here, so its
         // limit reset is no forecast of when this executor can take work.
         if let Some(allowlist) = &allowlist
-            && !rt.crew_allowlist_permits(allowlist, &crew.name)
+            && !rt.host().crew_allowlist_permits(allowlist, &crew.name)
         {
             continue;
         }
@@ -439,7 +450,9 @@ pub(crate) fn crew_window_from(
                 reason: format!(
                     "{}; reading from host {}",
                     limit.describe(),
-                    rt.automation_machine_identity().unwrap_or("unregistered")
+                    rt.stored()
+                        .automation_machine_identity()
+                        .unwrap_or("unregistered")
                 ),
                 until: Some(limit.until),
             });
@@ -473,7 +486,7 @@ pub(crate) fn crew_window_from(
         Some(allowlist) => Some(match &reviewable {
             Some(crews) => crews
                 .iter()
-                .filter(|crew| rt.crew_allowlist_permits(allowlist, crew))
+                .filter(|crew| rt.host().crew_allowlist_permits(allowlist, crew))
                 .cloned()
                 .collect(),
             None => allowlist
@@ -495,9 +508,10 @@ pub(crate) fn crew_window_from(
     // readings, recomputed each pass like the limit gate above. Under
     // `static` nothing is reported, so admission and offer order are
     // unchanged.
-    let usage_pressure = if rt.provider_limit_policy().usage_pressure.applies() {
-        let read = task::usage_pressure_read(rt, now);
+    let usage_pressure = if rt.host().provider_limit_policy().usage_pressure.applies() {
+        let read = task::usage_pressure_read(rt.host(), now);
         let mut crews: Vec<_> = rt
+            .base()
             .settings()
             .crews()
             .values()
@@ -539,7 +553,7 @@ pub(crate) fn crew_window_from(
 /// Whether `leaf`'s recorded step failure is provider authentication,
 /// not model capacity. Capacity is also stored as `provider_unavailable`
 /// evidence; only the authentication marker widens the exclusion.
-pub(crate) fn leaf_reported_authentication(rt: &OrbitRuntime, leaf: Option<&str>) -> bool {
+pub(crate) fn leaf_reported_authentication(rt: &Stored, leaf: Option<&str>) -> bool {
     let Some(leaf) = leaf else {
         return false;
     };
@@ -562,10 +576,7 @@ pub(crate) fn leaf_reported_authentication(rt: &OrbitRuntime, leaf: Option<&str>
 
 /// When `leaf` ended, or started when it records no end; `None` when its
 /// run is unknown here. A failed read is an error, not an unknown run.
-fn leaf_ended_at(
-    rt: &OrbitRuntime,
-    leaf: Option<&str>,
-) -> Result<Option<DateTime<Utc>>, OrbitError> {
+fn leaf_ended_at(rt: &Stored, leaf: Option<&str>) -> Result<Option<DateTime<Utc>>, OrbitError> {
     let Some(leaf) = leaf else {
         return Ok(None);
     };
@@ -584,7 +595,7 @@ fn leaf_ended_at(
 /// unparsable or unknown crew stays a single name. [ORB-20400] The window
 /// matches each name by crew family, so excluding `opus` also keeps every
 /// `opus@<effort>` reference off the failed account.
-fn crews_sharing_account(rt: &OrbitRuntime, failed: &str) -> Vec<String> {
+fn crews_sharing_account(rt: &Base, failed: &str) -> Vec<String> {
     let registry = rt.settings().crews();
     let Some((provider, account)) =
         orbit_types::identity::find_crew(failed, registry).and_then(|crew| {
@@ -612,7 +623,7 @@ fn crews_sharing_account(rt: &OrbitRuntime, failed: &str) -> Vec<String> {
 /// The pull admission a local run executes, when it is a claimed leaf.
 /// `None` for every other run, including runs on an owner checkout.
 pub fn pull_leaf_claim(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
 ) -> Result<Option<PullLeafClaim>, orbit_common::OrbitError> {
     let Some(admission) = crate::app::run::claimed_leaf_admission(rt, run_id)? else {
@@ -675,13 +686,14 @@ fn pressure_milli(pressure: f64) -> u64 {
 
 /// A stale-branch setup refusal protects one task's retained branch rather than
 /// indicting the host environment or the crew, so it suppresses neither.
-fn is_stale_branch_release(evidence: &orbit_store::contract::ClaimEvidence) -> bool {
+fn is_candidate_hold_release(evidence: &orbit_store::contract::ClaimEvidence) -> bool {
     evidence
         .leaf_run
         .as_ref()
         .and_then(|report| report.root_cause.as_ref())
         .and_then(|cause| cause.code.as_deref())
-        == Some(orbit_types::workflow::DeliveryRefusal::StaleBranch.error_code())
+        .and_then(orbit_types::workflow::DeliveryRefusal::from_error_code)
+        .is_some_and(orbit_types::workflow::DeliveryRefusal::is_claimed_candidate_hold)
 }
 
 /// Whether the owner answered a pull with a refusal, as opposed to a lost or
@@ -699,6 +711,7 @@ pub(crate) fn owner_refusal_code(error: &OrbitError) -> Option<String> {
         OrbitError::DeliveryRefused { refusal, .. } => Some(refusal.error_code().to_string()),
         OrbitError::RemoteTool { code, .. } => Some(code.as_str().to_string()),
         OrbitError::ClaimRefused { kind, .. } => Some(kind.message().to_string()),
+        OrbitError::ProtocolSkew(_) => Some(RemoteToolCode::ProtocolSkew.as_str().to_string()),
         _ => None,
     }
 }

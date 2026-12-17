@@ -1,7 +1,7 @@
 //! Resolve a run against one pinned set of host workspaces before reading or changing it.
 
 use orbit_common::governance::authorization::{DASHBOARD_AUTO_DRAIN_COMPLETE, DASHBOARD_JOB_RUN};
-use orbit_types::workflow::JobRunTrigger;
+use orbit_types::workflow::{JobRunTrigger, RunCompletion, run_completion};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -9,9 +9,10 @@ use super::detail::{job_run_detail_to_json, recorded_run_detail_to_json};
 use super::{Command, Operation};
 use crate::app::exec::Session;
 use crate::app::run::{JobRunCancelResult, JobRunHolder, RecordedJobRun};
+use crate::runtime::Run;
 use crate::runtime::audit::run_events::{RunEventsPage, RunEventsPageResult};
 use crate::runtime::audit::run_logs::RunCliInvocationProfile;
-use crate::{Core, JobRun, NotFoundKind, OrbitError, OrbitRuntime, PipelineInvokeResult};
+use crate::{Core, JobRun, NotFoundKind, OrbitError, PipelineInvokeResult};
 
 pub struct RunLookup<'a> {
     pub id: &'a str,
@@ -24,8 +25,8 @@ pub struct RunLookup<'a> {
 
 impl RunLookup<'_> {
     fn locate(&self, reader: &Core, settle: bool) -> Result<Located, LookupError> {
-        let reader = reader.runtime();
-        let read = |rt: &OrbitRuntime| {
+        let reader = reader.run()?;
+        let read = |rt: &Run| {
             if settle {
                 crate::app::run::show_job_run(rt, self.id)
             } else {
@@ -42,10 +43,11 @@ impl RunLookup<'_> {
                 Err(error) => return Err(error.into()),
             }
         }
-        let holders = crate::app::run::job_run_recording_workspaces(reader, self.id)?;
+        let holders = crate::app::run::job_run_recording_workspaces(reader.stored(), self.id)?;
         let chosen = match holders.as_slice() {
             [] => {
-                let holder = super::job_run_holder(reader, self.id).unwrap_or_else(|error| {
+                let holder = super::job_run_holder(reader.stored(), self.id)
+                    .unwrap_or_else(|error| {
                     tracing::warn!(run_id=self.id,%error,"run holder unreadable; reporting the run as not found");
                     None
                 });
@@ -58,10 +60,10 @@ impl RunLookup<'_> {
                 .ok_or_else(|| LookupError::Ambiguous(holders.clone()))?,
         };
         if let Some(core) = (self.open)(chosen) {
-            let rt = core.runtime();
+            let rt = core.run()?;
             return Ok(Located::Registered(rt.clone(), Box::new(read(rt)?)));
         }
-        crate::app::run::recorded_job_run(reader, chosen, self.id)?
+        crate::app::run::recorded_job_run(reader.stored(), chosen, self.id)?
             .map(|record| Located::Recorded(reader.clone(), Box::new(record)))
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, self.id.to_owned()).into())
     }
@@ -81,12 +83,12 @@ impl From<OrbitError> for LookupError {
 }
 
 enum Located {
-    Registered(OrbitRuntime, Box<JobRun>),
-    Recorded(OrbitRuntime, Box<RecordedJobRun>),
+    Registered(Run, Box<JobRun>),
+    Recorded(Run, Box<RecordedJobRun>),
 }
 
 impl Located {
-    fn writable(self) -> Result<OrbitRuntime, LookupError> {
+    fn writable(self) -> Result<Run, LookupError> {
         match self {
             Self::Registered(rt, _) => Ok(rt),
             Self::Recorded(_, recorded) => Err(LookupError::Unregistered(recorded.workspace_id)),
@@ -102,7 +104,9 @@ impl<'a> Command<'a, Result<Value, LookupError>> {
                 let located = lookup.locate(core, false)?;
                 Ok(match located {
                     Located::Registered(rt, run) => job_run_detail_to_json(&rt, &run),
-                    Located::Recorded(rt, record) => recorded_run_detail_to_json(&rt, &record),
+                    Located::Recorded(rt, record) => {
+                        recorded_run_detail_to_json(rt.stored(), &record)
+                    }
                 })
             })())
         })
@@ -116,8 +120,8 @@ impl<'a> Command<'a, Result<RunEventsPageResult, LookupError>> {
             Ok((|| {
                 let located = lookup.locate(core, true)?;
                 Ok(match located {
-                    Located::Registered(rt, run) => rt.run_events_page(&run, page)?,
-                    Located::Recorded(rt, record) => rt.run_events_page_in_workspace(
+                    Located::Registered(rt, run) => rt.stored().run_events_page(&run, page)?,
+                    Located::Recorded(rt, record) => rt.stored().run_events_page_in_workspace(
                         &record.workspace_id,
                         &record.run.run_id,
                         page,
@@ -136,6 +140,7 @@ impl<'a> Command<'a, Result<Vec<Value>, LookupError>> {
                 let located = lookup.locate(core, true)?;
                 Ok(match located {
                     Located::Registered(rt, run) => rt
+                        .stored()
                         .collect_run_cli_invocations_bounded(
                             &run.run_id,
                             Some(limit),
@@ -199,22 +204,27 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, LookupError>> {
                 let located = lookup.locate(core, false)?;
                 let rt = located.writable()?;
                 let source = crate::app::run::show_job_run(&rt, lookup.id)?;
-                if source
+                let completion = source
                     .input
                     .as_ref()
-                    .and_then(|input| input.get("completion"))
-                    .and_then(Value::as_str)
-                    == Some("done")
-                {
-                    crate::app::exec::require(core, &DASHBOARD_AUTO_DRAIN_COMPLETE)?;
-                }
-                Ok(super::submit_replay_run(
-                    &rt,
-                    lookup.id,
-                    Some("dashboard"),
-                    claim,
-                    JobRunTrigger::dashboard(),
-                )?)
+                    .is_some_and(|input| run_completion(input) == Some(RunCompletion::Done));
+                Ok(super::exec(
+                    core,
+                    Command::new(
+                        Operation::dashboard_read("run", "replay-completion")
+                            .requires_if(completion, &DASHBOARD_AUTO_DRAIN_COMPLETE),
+                        move |_| {
+                            super::submit_replay_run(
+                                &rt,
+                                lookup.id,
+                                Some("dashboard"),
+                                claim,
+                                JobRunTrigger::dashboard(),
+                            )
+                        },
+                    ),
+                )?
+                .value)
             })())
         })
     }

@@ -1,8 +1,5 @@
 //! Pure manifest validation.
 
-use super::super::namespace::{SEGMENT_RULE, is_valid_namespace, is_valid_verb};
-use super::super::template::validate_template;
-use super::super::version::{SemverRange, Version};
 use super::{
     KNOWN_PAGE_KITS, LINK_URL_SCHEMES, MANIFEST_KIND, MANIFEST_SCHEMA_VERSION, MAX_PAGE_FILES,
     MAX_PAGE_NAME_BYTES, MAX_PANEL_REFRESH_MS, MAX_SECRET_NAME_LEN, MIN_PANEL_REFRESH_MS,
@@ -10,6 +7,9 @@ use super::{
     PluginManifestError, PluginOrigin, is_valid_secret_name, validate_plugin_cli_flags,
     validate_plugin_cli_positionals,
 };
+use crate::plugin::namespace::{SEGMENT_RULE, is_valid_namespace, is_valid_verb};
+use crate::plugin::template::validate_template;
+use crate::plugin::version::{SemverRange, Version};
 
 impl PluginManifest {
     /// Structural validation that needs no filesystem: versions, kinds,

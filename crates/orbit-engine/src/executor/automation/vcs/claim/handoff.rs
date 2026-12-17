@@ -9,14 +9,14 @@ use orbit_types::workflow::handoff::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::git::{git_output, git_output_raw};
-use super::super::handoff::reports_failure;
-use super::super::light_delivery::light_delivery_decision;
 use super::input::{refused, required_workspace};
 use super::no_diff;
 use super::observe::{observe, require_clean_candidate};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::git::{git_output, git_output_raw};
+use crate::executor::automation::vcs::handoff::reports_failure;
+use crate::executor::automation::vcs::light_delivery::light_delivery_decision;
 
 /// The claimed-task artifact carrying findings the claimed worker could not
 /// file on the owner [ORB-14792].
@@ -51,14 +51,19 @@ enum HandoffChecks {
 
 /// Build the typed handoff and record it as this claim's durable settlement.
 pub(in crate::executor::automation) fn claim_handoff<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let context = host.claim_execution_context()?;
     let workspace_path = required_workspace(input)?;
-    let candidate = observe(&host.process_env(), &workspace_path, &context, input)?;
+    let candidate = observe(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &context,
+        input,
+    )?;
     let no_diff_expected = match &candidate.delivery {
         HandoffDelivery::NoDiff { evidence } => {
             no_diff::verify_leaf(host, &context, &workspace_path, evidence)?
@@ -82,7 +87,11 @@ pub(in crate::executor::automation) fn claim_handoff<
              evidence pins the candidate that is still checked out",
         ));
     }
-    require_clean_candidate(&host.process_env(), &workspace_path, &candidate)?;
+    require_clean_candidate(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &candidate,
+    )?;
     let validation: Vec<HandoffArtifactRef> = input
         .get("validation")
         .cloned()
@@ -151,6 +160,16 @@ pub(in crate::executor::automation) fn claim_handoff<
             OrbitError::InvalidInput(format!("invalid implementer output: {defect}"))
         })?
         .unwrap_or_default();
+    // The implement step checked these when it ran; `None` means no
+    // implementer output was carried (such as a resumed candidate that skipped
+    // implementation), so the owner preserves any prior report instead of
+    // clearing it.
+    let unmet_criteria = implementation_output(input)
+        .map(orbit_types::workflow::UnmetCriterion::from_output)
+        .transpose()
+        .map_err(|defect| {
+            OrbitError::InvalidInput(format!("invalid implementer output: {defect}"))
+        })?;
     let regression_from = implementation_output(input)
         .map(orbit_types::workflow::implementer_regression_from)
         .transpose()
@@ -187,6 +206,18 @@ pub(in crate::executor::automation) fn claim_handoff<
                 .join("; ")
         ));
     }
+    if let Some(unmet) = &unmet_criteria
+        && !unmet.is_empty()
+    {
+        execution_summary.push_str(&format!(
+            "\n\nHanded off unmet: {}.",
+            orbit_types::workflow::UnmetCriteriaReport {
+                run_id: context.run_id.clone(),
+                criteria: unmet.clone(),
+            }
+            .summary()
+        ));
+    }
 
     let handoff = TaskHandoff {
         schema_version: 1,
@@ -199,8 +230,8 @@ pub(in crate::executor::automation) fn claim_handoff<
         review,
         execution_summary,
         validation,
-        footprint_widening: super::super::commit::validate_claim_new_paths(
-            &host.process_env(),
+        footprint_widening: crate::executor::automation::vcs::commit::validate_claim_new_paths(
+            &host.run_settings().execution.delivery,
             &workspace_path,
             &context.footprint,
             &candidate.base.commit,
@@ -208,6 +239,7 @@ pub(in crate::executor::automation) fn claim_handoff<
         )?
         .1,
         owed_criteria,
+        unmet_criteria,
         regression_from,
         visual: None,
     };
@@ -466,7 +498,7 @@ fn bounded_summary(text: &str) -> String {
 /// the named branch still points there and no tracked or untracked input
 /// differs from it. Ignored build output is intentionally outside this check.
 pub(in crate::executor::automation::vcs) fn require_clean_checkout(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     branch: &str,
     commit: &str,

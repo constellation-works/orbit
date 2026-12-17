@@ -4,8 +4,9 @@ use orbit_store::contract::TaskListFilter;
 use super::candidate::BranchContext;
 use super::filter::{SearchStatusFilters, resolve_decision_states};
 use super::{GlobalSearchParams, GlobalSearchResponse, merge_round_robin, whitespace_query_note};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Rebuild the lexical task corpus, including previously unindexed tasks.
 ///
@@ -14,7 +15,7 @@ use crate::app::task;
 /// covered and search answers it without bundle-document reads. A task
 /// whose row cannot be read is rebuilt from its task fields alone and
 /// keeps the lesser coverage.
-pub fn search_reindex(rt: &OrbitRuntime) -> Result<orbit_search::SearchIndexStats, OrbitError> {
+pub fn search_reindex(rt: &Stored) -> Result<orbit_search::SearchIndexStats, OrbitError> {
     let tasks = rt.stores().tasks().list_tasks()?;
     let mut records = Vec::with_capacity(tasks.len());
     for task in tasks {
@@ -36,15 +37,15 @@ pub fn search_reindex(rt: &OrbitRuntime) -> Result<orbit_search::SearchIndexStat
         records.push((task, sidecars));
     }
     rt.stores()
-        .lexical_index()
+        .lexical_index()?
         .store()?
         .reindex_tasks_with_sidecar_text(&records)
 }
 
 pub(super) fn search_index_stats(
-    rt: &OrbitRuntime,
+    rt: &Stored,
 ) -> Result<orbit_search::SearchIndexStats, OrbitError> {
-    rt.stores().lexical_index().store()?.stats()
+    rt.stores().lexical_index()?.store()?.stats()
 }
 
 /// Report lexical index stats and the local task count for coverage checks.
@@ -55,11 +56,11 @@ pub(super) fn search_index_stats(
 ///
 /// A fresh workspace may have no index file before its first writable
 /// runtime open. Opening that runtime creates the empty index, even if no
-/// task is written. With no stored task there is nothing to cover, so a
-/// missing file reports an empty index. A missing file over stored tasks,
-/// or a file that exists but cannot be read, stays an error.
+/// task is written. A missing file reports an empty index so the doctor can
+/// show the coverage gap and its reindex remedy. A file that exists but
+/// cannot be read stays an error.
 pub(crate) fn search_index_coverage(
-    rt: &OrbitRuntime,
+    rt: &Stored,
 ) -> Result<(orbit_search::SearchIndexStats, usize), OrbitError> {
     let stats = search_index_stats(rt);
     let tasks = rt
@@ -70,13 +71,13 @@ pub(crate) fn search_index_coverage(
     match stats {
         Ok(stats) => Ok((stats, tasks)),
         Err(error) => {
-            if tasks == 0 && !rt.search_index_file_exists()? {
+            if !rt.base().search_index_file_exists()? {
                 Ok((
                     orbit_search::SearchIndexStats {
                         chunks: 0,
                         tasks: 0,
                     },
-                    0,
+                    tasks,
                 ))
             } else {
                 Err(error)
@@ -91,18 +92,18 @@ pub(crate) fn search_index_coverage(
 /// unchanged. Anything wider fans out through the workspace catalog and
 /// fuses the per-workspace result sets [ORB-11027].
 pub fn global_search(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: GlobalSearchParams,
 ) -> Result<GlobalSearchResponse, OrbitError> {
     if params.workspaces.is_federated() {
-        return super::federated::federated_search(rt, params, true);
+        return super::federated::federated_search(rt.stored(), params, true);
     }
     workspace_search(rt, params, None, true)
 }
 
 /// Search one checkout, optionally with an authorized shared friction branch.
 pub(super) fn workspace_search(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: GlobalSearchParams,
     scope: Option<(&crate::unit::friction::ReadScope, usize)>,
     include_frictions: bool,
@@ -125,6 +126,8 @@ pub(super) fn workspace_search(
         .filter(|tag| !tag.is_empty())
         .collect();
 
+    let exclusion = params.exclusion()?;
+
     let listing = params.is_friction_listing();
     if query_owned.is_none() && !has_path && tag_filter.is_empty() && !listing {
         let message = if params.kind == super::GlobalSearchKind::Friction {
@@ -142,11 +145,12 @@ pub(super) fn workspace_search(
         status_filters: &status_filters,
         query: query_owned.as_deref(),
         tag_filter: &tag_filter,
+        exclusion: &exclusion,
         limit,
     };
 
     if params.kind.includes_tasks() {
-        branches.push(super::candidate::task_branch(rt, branch_context)?);
+        branches.push(super::candidate::task_branch(rt.stored(), branch_context)?);
     }
 
     if include_frictions && params.kind.includes_frictions() {
@@ -157,15 +161,8 @@ pub(super) fn workspace_search(
             );
             skipped_kinds.push("friction".to_string());
         } else {
-            let (hits, truncated) = super::friction::friction_branch(
-                rt,
-                &params,
-                &status_filters,
-                query_owned.as_deref(),
-                &tag_filter,
-                limit,
-                scope,
-            )?;
+            let (hits, truncated) =
+                super::friction::friction_branch(rt.stored(), branch_context, scope)?;
             notes.extend(scope.and_then(|(scope, _)| scope.coverage_note()));
             if listing && truncated {
                 notes.push(format!(

@@ -3,7 +3,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::scripts::ScriptGrantOptions;
 use orbit_engine::Recovery;
 use orbit_engine::{
@@ -28,7 +28,7 @@ pub(super) const QA_STEP: &str = "    - id: qa\n      target: auto-task:full-qa-
 /// A repository at one integration revision, and `full-qa-sweep` declaring
 /// `release-readiness/v1` with a granted adapter script.
 pub(super) struct ContractFixture {
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) revision: String,
     pub(super) definition: AutoTaskDefinition,
     pub(super) definition_path: std::path::PathBuf,
@@ -38,14 +38,14 @@ pub(super) struct ContractFixture {
 
 impl ContractFixture {
     pub(super) fn new() -> Self {
-        let runtime = OrbitRuntime::in_memory().unwrap();
+        let runtime = orbit_core::composition::in_memory().unwrap();
         git(&runtime, &["init", "-q"]);
-        let branch = format!("refs/heads/{}", runtime.workflow_base_branch());
+        let branch = format!("refs/heads/{}", runtime.base().workflow_base_branch());
         git(&runtime, &["symbolic-ref", "HEAD", &branch]);
         let revision = commit(&runtime, "Fixture revision");
 
         super::add_auto_task(&runtime, TARGET);
-        let mut definition = orbit_core::app::auto_task::auto_task_show(&runtime, TARGET)
+        let mut definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), TARGET)
             .unwrap()
             .unwrap();
         definition.completion = Some(AutoTaskCompletionContract {
@@ -58,12 +58,12 @@ impl ContractFixture {
             evidence_instructions: None,
         });
         let definition_path = orbit_automation::auto_tasks::loader::definition_path(
-            &runtime.paths().local_dir,
+            &runtime.base().paths().local_dir,
             TARGET,
         );
         let definition_yaml = serde_yaml::to_string(&definition).unwrap();
         std::fs::write(&definition_path, &definition_yaml).unwrap();
-        let repo = &runtime.paths().repo_root;
+        let repo = &runtime.base().paths().repo_root;
         let scripts = repo.join(".orbit/resources/scripts");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(
@@ -77,9 +77,11 @@ impl ContractFixture {
         )
         .unwrap();
         runtime
+            .stored()
             .grant_script("accept-evidence", &ScriptGrantOptions::default())
             .unwrap();
         let adapter_digest = runtime
+            .stored()
             .script_status("accept-evidence")
             .unwrap()
             .unwrap()
@@ -130,13 +132,13 @@ impl ContractFixture {
     }
 }
 
-pub(super) fn git(runtime: &OrbitRuntime, args: &[&str]) -> String {
-    let output = crate::git_test_support::run(&runtime.paths().repo_root, args).unwrap();
+pub(super) fn git(runtime: &Run, args: &[&str]) -> String {
+    let output = crate::git_test_support::run(&runtime.base().paths().repo_root, args).unwrap();
     assert!(output.success, "git {args:?}: {}", output.stderr);
     output.stdout.trim().to_string()
 }
 
-pub(super) fn commit(runtime: &OrbitRuntime, message: &str) -> String {
+pub(super) fn commit(runtime: &Run, message: &str) -> String {
     git(
         runtime,
         &[
@@ -154,14 +156,14 @@ pub(super) fn commit(runtime: &OrbitRuntime, message: &str) -> String {
 }
 
 /// Admit a running execution of a job with `steps`, pinned to `revision`.
-pub(super) fn admit_run(runtime: &OrbitRuntime, name: &str, revision: &str, steps: &str) -> String {
+pub(super) fn admit_run(runtime: &Run, name: &str, revision: &str, steps: &str) -> String {
     let now = Utc::now();
     let yaml = format!(
         "schemaVersion: 3\nkind: Job\nmetadata: {{ name: {name} }}\nspec:\n  state: enabled\n  expire_when: \"now >= job.started_at + duration('24h')\"\n  steps:\n{steps}"
     );
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(name, 1, now, Some(json!({})), None)
@@ -186,7 +188,7 @@ pub(super) fn admit_run(runtime: &OrbitRuntime, name: &str, revision: &str, step
 
 /// Activate and reserve `step` as the engine does before admission.
 pub(super) fn reserve_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &str,
     step: &str,
     auto_task: &str,
@@ -217,14 +219,14 @@ pub(super) fn reserve_step(
     record
 }
 
-fn reserve(runtime: &OrbitRuntime, name: &str, revision: &str) -> (String, AutoTaskStepRecord) {
+fn reserve(runtime: &Run, name: &str, revision: &str) -> (String, AutoTaskStepRecord) {
     let run = admit_run(runtime, name, revision, QA_STEP);
     let record = reserve_step(runtime, &run, "qa", TARGET);
     (run, record)
 }
 
 pub(super) fn observe_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &str,
     step: &str,
     auto_task: &str,
@@ -240,21 +242,21 @@ pub(super) fn observe_step(
     .unwrap()
 }
 
-fn observe(runtime: &OrbitRuntime, run: &str) -> orbit_engine::AutoTaskObservation {
+fn observe(runtime: &Run, run: &str) -> orbit_engine::AutoTaskObservation {
     observe_step(runtime, run, "qa", TARGET)
 }
 
 /// Complete `child` the way a worker does: a run that carried it, its
 /// evidence bound to `run`'s frozen definition and pinned revision, then done.
 pub(super) fn complete_with_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     child: &str,
     run: &str,
     revision: &str,
 ) -> String {
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let execution = jobs
         .insert_job_run(
@@ -269,7 +271,7 @@ pub(super) fn complete_with_evidence(
         .unwrap();
     jobs.finalize_job_run(&execution.run_id, JobRunState::Success, Utc::now(), None)
         .unwrap();
-    let state = orbit_core::app::run::read_run_state(runtime, run)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), run)
         .unwrap()
         .unwrap();
     let digest = &state.auto_task.unwrap().frozen_targets[TARGET].digest;
@@ -278,7 +280,7 @@ pub(super) fn complete_with_evidence(
         "schema_version": 1,
         "contract": "release-readiness/v1",
         "binding": {
-            "workspace_id": runtime.workspace_id().unwrap(),
+            "workspace_id": runtime.base().workspace_id().unwrap(),
             "definition": TARGET,
             "definition_digest": digest,
             "task_id": child,
@@ -385,9 +387,9 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
         .unwrap(),
         AutoTaskAdmission::Held(_)
     ));
-    let branch = format!("refs/heads/{}", runtime.workflow_base_branch());
+    let branch = format!("refs/heads/{}", runtime.base().workflow_base_branch());
     git(&runtime, &["update-ref", &branch, &revision]);
-    assert_eq!(task::list_tasks(&runtime).unwrap().len(), 1);
+    assert_eq!(task::list_tasks(runtime.stored()).unwrap().len(), 1);
 
     let execution = complete_with_evidence(&runtime, &child, &consumers[0].0, &revision);
     orbit_core::test_support::with_completion_adapter_run(adapter, || {
@@ -437,13 +439,220 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
         }
     });
     assert_eq!(
-        task::list_tasks(&runtime).unwrap().len(),
+        task::list_tasks(runtime.stored()).unwrap().len(),
         1,
         "acceptance never remints"
     );
 }
 
+fn security_review_receives_trusted_survey_and_baseline_across_candidate_advance() {
+    let mut fixture = ContractFixture::new();
+    fixture.definition.completion.as_mut().unwrap().form = "security-review".into();
+    std::fs::write(
+        &fixture.definition_path,
+        serde_yaml::to_string(&fixture.definition).unwrap(),
+    )
+    .unwrap();
+    let runtime = &fixture.runtime;
+    let tag_rev = fixture.revision.clone();
+    git(runtime, &["tag", "v0.1.0", &tag_rev]);
+    let manual_landing = commit(runtime, "Manual hotfix landing");
+    let security_fix = commit(runtime, "Security fix before candidate");
+
+    let captured: Rc<std::cell::RefCell<Vec<serde_json::Value>>> = Rc::default();
+    let adapter_digest = fixture.adapter_digest.clone();
+    let captured_ref = Rc::clone(&captured);
+    let adapter = move |request: &ScriptStepRequest| {
+        captured_ref.borrow_mut().push(request.input.clone());
+        let input = &request.input;
+        ScriptStepRun::Ran(Box::new(ScriptStepRan {
+            end: ScriptStepEnd::Exited(0),
+            stdout: serde_json::to_vec(&json!({
+                "schema_version": 1,
+                "contract": input["contract"],
+                "form": input["form"],
+                "task_id": input["trusted"]["task_id"],
+                "source_revision": input["trusted"]["source_revision"],
+                "status": "passed",
+            }))
+            .unwrap(),
+            stdout_over_cap: false,
+            output_schema: serde_json::Value::Null,
+            log: Vec::new(),
+            record: ScriptExecutionRecord {
+                digest: adapter_digest.clone(),
+                ..Default::default()
+            },
+            outputs: ScriptStepOutputs::None,
+        }))
+    };
+
+    const REUSE_SEC: &str = concat!(
+        "    - id: qa\n",
+        "      target: auto-task:full-qa-sweep\n",
+        "      require_result: release-readiness/v1\n",
+        "      reuse_when: \"result.status == 'passed'\"\n",
+    );
+
+    orbit_core::test_support::with_completion_adapter_run(adapter, || {
+        // First candidate at `security_fix`: no prior accepted security baseline yet.
+        let run1 = admit_run(runtime, "sec-run-1", &security_fix, REUSE_SEC);
+        let mut rec1 = reserve_step(runtime, &run1, "qa", TARGET);
+        let AutoTaskAdmission::Bound {
+            task_id: child1,
+            minted: true,
+        } = Recovery::admit_auto_task_step(
+            &orbit_core::test_support::EngineHost::new(runtime),
+            &run1,
+            "qa",
+        )
+        .unwrap()
+        else {
+            panic!("first security review must mint")
+        };
+        rec1.task_id = Some(child1.clone());
+        rec1.minted = true;
+        rec1.status = AutoTaskStepStatus::Queued;
+        Recovery::checkpoint_auto_task_step(
+            &orbit_core::test_support::EngineHost::new(runtime),
+            &run1,
+            "qa",
+            &rec1,
+        )
+        .unwrap();
+        complete_with_evidence(runtime, &child1, &run1, &security_fix);
+        let receipt1 = observe(runtime, &run1).receipt.unwrap();
+        assert!(receipt1.result.is_some(), "{receipt1:?}");
+        rec1.receipt = Some(receipt1);
+        rec1.status = AutoTaskStepStatus::Done;
+        rec1.settled_at = Some(Utc::now());
+        Recovery::checkpoint_auto_task_step(
+            &orbit_core::test_support::EngineHost::new(runtime),
+            &run1,
+            "qa",
+            &rec1,
+        )
+        .unwrap();
+
+        let first_input = captured.borrow()[0].clone();
+        assert_eq!(
+            first_input["trusted"]["release_survey"]["latest_tag"],
+            "v0.1.0"
+        );
+        assert_eq!(
+            first_input["trusted"]["release_survey"]["latest_tag_revision"],
+            tag_rev
+        );
+        assert_eq!(
+            first_input["trusted"]["release_survey"]["head"],
+            security_fix
+        );
+        assert_eq!(
+            first_input["trusted"]["release_survey"]["commits"],
+            json!([manual_landing, security_fix])
+        );
+        assert_eq!(
+            first_input["trusted"]["security_baseline"],
+            serde_json::Value::Null
+        );
+
+        // Candidate advances with another commit: reuse refuses the prior verdict
+        // and the fresh review sees the accepted baseline and exact delta commit.
+        let candidate_advance = commit(runtime, "Post-review manual landing");
+        let run2 = admit_run(runtime, "sec-run-2", &candidate_advance, REUSE_SEC);
+        let mut rec2 = reserve_step(runtime, &run2, "qa", TARGET);
+        let AutoTaskAdmission::Bound {
+            task_id: child2,
+            minted: true,
+        } = Recovery::admit_auto_task_step(
+            &orbit_core::test_support::EngineHost::new(runtime),
+            &run2,
+            "qa",
+        )
+        .unwrap()
+        else {
+            panic!("candidate advance must invalidate prior verdict and mint fresh review")
+        };
+        assert_ne!(child2, child1);
+        rec2.task_id = Some(child2.clone());
+        rec2.minted = true;
+        rec2.status = AutoTaskStepStatus::Queued;
+        Recovery::checkpoint_auto_task_step(
+            &orbit_core::test_support::EngineHost::new(runtime),
+            &run2,
+            "qa",
+            &rec2,
+        )
+        .unwrap();
+        complete_with_evidence(runtime, &child2, &run2, &candidate_advance);
+        let obs2 = observe(runtime, &run2);
+        assert!(obs2.receipt.unwrap().result.is_some());
+
+        let second_input = captured.borrow()[1].clone();
+        assert_eq!(
+            second_input["trusted"]["release_survey"]["commits"],
+            json!([manual_landing, security_fix, candidate_advance])
+        );
+        assert_eq!(
+            second_input["trusted"]["security_baseline"],
+            json!({
+                "kind": "accepted_review",
+                "revision": security_fix,
+                "task_id": child1,
+                "related": true,
+                "commits": [candidate_advance],
+            })
+        );
+
+        // Divergent / rebased history makes the prior accepted baseline unrelated.
+        let branch = format!("refs/heads/{}", runtime.base().workflow_base_branch());
+        git(runtime, &["checkout", "-q", &tag_rev]);
+        let rebased_head = commit(runtime, "Rebased candidate");
+        git(runtime, &["update-ref", &branch, &rebased_head]);
+        let run3 = admit_run(runtime, "sec-run-3", &rebased_head, REUSE_SEC);
+        let mut rec3 = reserve_step(runtime, &run3, "qa", TARGET);
+        let AutoTaskAdmission::Bound {
+            task_id: child3,
+            minted: true,
+        } = Recovery::admit_auto_task_step(
+            &orbit_core::test_support::EngineHost::new(runtime),
+            &run3,
+            "qa",
+        )
+        .unwrap()
+        else {
+            panic!("rebased candidate must mint fresh review")
+        };
+        rec3.task_id = Some(child3.clone());
+        rec3.minted = true;
+        rec3.status = AutoTaskStepStatus::Queued;
+        Recovery::checkpoint_auto_task_step(
+            &orbit_core::test_support::EngineHost::new(runtime),
+            &run3,
+            "qa",
+            &rec3,
+        )
+        .unwrap();
+        complete_with_evidence(runtime, &child3, &run3, &rebased_head);
+        let obs3 = observe(runtime, &run3);
+        assert!(obs3.receipt.unwrap().result.is_some());
+
+        let third_input = captured.borrow()[2].clone();
+        assert_eq!(
+            third_input["trusted"]["security_baseline"],
+            json!({
+                "kind": "accepted_review",
+                "revision": security_fix,
+                "task_id": child1,
+                "related": false,
+                "commits": [],
+            })
+        );
+    });
+}
+
 crate::scenario_table!(
     shared_completion_scenarios,
-    compatible_jobs_accept_one_child_and_reject_other_inputs
+    compatible_jobs_accept_one_child_and_reject_other_inputs,
+    security_review_receives_trusted_survey_and_baseline_across_candidate_advance
 );

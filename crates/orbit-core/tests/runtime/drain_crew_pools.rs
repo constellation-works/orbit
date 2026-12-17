@@ -8,7 +8,7 @@ use orbit_core::app::run::DrainAdmissionsStopRequest;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::Task;
@@ -28,7 +28,7 @@ struct LocalDrainFixture {
     _root: Arc<TempDir>,
     repo: PathBuf,
     workspace: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl LocalDrainFixture {
@@ -60,6 +60,7 @@ impl LocalDrainFixture {
         git(&["commit", "-m", "seed"]);
 
         init_workspace_at_root(
+            &orbit_common::Env::capture(),
             &global,
             InitOptions {
                 global_only: true,
@@ -69,10 +70,13 @@ impl LocalDrainFixture {
         )
         .unwrap();
 
-        let runtime = OrbitRuntime::from_roots(&global, &workspace)
-            .unwrap()
-            .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm())
-            .with_automation_machine_identity(Some("fixture-machine".into()));
+        let runtime = orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::runtime::with_host_resource_probe(
+                orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+                crate::dispatch_admission::PressureProbe::calm(),
+            ),
+            Some("fixture-machine".into()),
+        );
         Self {
             _root: Arc::new(root),
             repo,
@@ -122,7 +126,7 @@ impl LocalDrainFixture {
     }
 
     fn leaf_for(&self, drain: &str, task: &Task) -> Option<JobRun> {
-        let state = orbit_core::app::run::read_run_state(&self.runtime, drain).unwrap()?;
+        let state = orbit_core::app::run::read_run_state(self.runtime.stored(), drain).unwrap()?;
         state
             .child_dispatches
             .into_iter()
@@ -165,8 +169,8 @@ impl LocalDrainFixture {
             )
             .unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            self.runtime.sqlite_store().unwrap(),
-            self.runtime.workspace_id().unwrap(),
+            self.runtime.stored().sqlite_store().unwrap(),
+            self.runtime.base().workspace_id().unwrap(),
         );
         if jobs
             .get_job_run(leaf_run_id)
@@ -310,7 +314,7 @@ fn running_local_auto_drain_refreshes_config_tiers_and_keeps_run_overrides() {
     executor.join().unwrap().unwrap();
     let mut expected_workers = vec![drain.clone()];
     expected_workers.extend(
-        orbit_core::app::run::read_run_state(&fixture.runtime, &drain)
+        orbit_core::app::run::read_run_state(fixture.runtime.stored(), &drain)
             .unwrap()
             .unwrap()
             .child_dispatches

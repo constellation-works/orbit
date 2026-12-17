@@ -10,7 +10,7 @@ use orbit_core::app::notice::{
 };
 use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::with_notice_post_time;
 use orbit_engine::HostEnvironment;
 use orbit_types::record::{
@@ -39,17 +39,23 @@ struct Fixture {
     _root: TempDir,
     global: PathBuf,
     repo: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
 }
 
 impl Fixture {
     fn register_channel(&self) {
-        task::register_decision_channel(&self.runtime, "email", "human:operator", "mail", vec![])
-            .unwrap();
+        task::register_decision_channel(
+            self.runtime.base(),
+            "email",
+            "human:operator",
+            "mail",
+            vec![],
+        )
+        .unwrap();
     }
 
-    fn digest(&self, runtime: &OrbitRuntime) -> serde_json::Value {
+    fn digest(&self, runtime: &Run) -> serde_json::Value {
         orbit_core::test_support::EngineHost::new(runtime)
             .run_tool_with_context(
                 "orbit.decision.digest",
@@ -65,10 +71,11 @@ impl Fixture {
             .unwrap()
     }
 
-    fn automation_runtime(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-            .unwrap()
-            .with_automation_machine_identity(Some("fixture-machine".into()))
+    fn automation_runtime(&self) -> Run {
+        orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
+            Some("fixture-machine".into()),
+        )
     }
 
     fn install_job(&self) {
@@ -91,12 +98,13 @@ impl Fixture {
 
     fn routine_state(&self) -> orbit_types::workflow::automation::AutomationState {
         let consumer = consumer_key(
-            &self.automation_runtime(),
+            self.automation_runtime().stored(),
             "routine",
             "notice-standing-fixture",
         )
         .unwrap();
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
@@ -110,21 +118,20 @@ impl Fixture {
     }
 
     fn task(&self) -> String {
-        let task = self
-            .runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "title": "Clear a standing notice",
-                    "description": "Notice-standing fixture task.",
-                    "acceptance_criteria": ["The notice can link this task."],
-                    "complexity": "low",
-                    "type": "chore",
-                    "workspace": self.repo.to_string_lossy(),
-                    "model": "codex"
-                }),
-            )
-            .unwrap();
+        let task = orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.add",
+            json!({
+                "title": "Clear a standing notice",
+                "description": "Notice-standing fixture task.",
+                "acceptance_criteria": ["The notice can link this task."],
+                "complexity": "low",
+                "type": "chore",
+                "workspace": self.repo.to_string_lossy(),
+                "model": "codex"
+            }),
+        )
+        .unwrap();
         task["id"].as_str().unwrap().to_string()
     }
 }
@@ -170,10 +177,10 @@ fn fixture_with(extra_config: &str) -> Fixture {
     std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
     git(&["add", "."]);
     git(&["commit", "-qm", "seed"]);
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let jobs = JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     Fixture {
         _root: root,
@@ -249,7 +256,7 @@ fn post_at(fx: &Fixture, caller: &NoticeCaller, posted: Posted) -> Notice {
 fn insert_status_line(fx: &Fixture) -> String {
     let opened = Utc::now() - Duration::minutes(90);
     let id = "ntc_statusline000001".to_string();
-    let workspace_id = fx.runtime.workspace_id().unwrap();
+    let workspace_id = fx.runtime.base().workspace_id().unwrap();
     let notice = Notice {
         id: id.clone(),
         workspace: NoticeWorkspace {
@@ -303,6 +310,7 @@ fn insert_status_line(fx: &Fixture) -> String {
         record_json: serde_json::to_string(&notice).unwrap(),
     };
     fx.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| tx.notice().put(&row))
@@ -313,6 +321,7 @@ fn insert_status_line(fx: &Fixture) -> String {
 fn expire_notice(fx: &Fixture, id: &str) {
     let past = Utc::now() - Duration::hours(1);
     fx.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
@@ -350,7 +359,7 @@ fn fire(fx: &Fixture, notice_id: &str, now: chrono::DateTime<Utc>) -> String {
         "{due:?}"
     );
 
-    let store = fx.runtime.sqlite_store().unwrap();
+    let store = fx.runtime.stored().sqlite_store().unwrap();
     let state = fx.routine_state();
     let member = state.members.as_ref().unwrap().pending[notice_id].clone();
     let id = digest(format!("attempt:{notice_id}").as_bytes());
@@ -428,7 +437,7 @@ fn a_standing_warn_is_one_member_and_other_notices_are_not() {
     fx.register_channel();
     assert!(fx.digest(&fx.runtime).get("notices").is_none());
     assert_eq!(
-        fx.runtime.decision_channel_notice_after(),
+        fx.runtime.base().decision_channel_notice_after(),
         Some(3600),
         "unset notice_after is 60 minutes"
     );
@@ -549,7 +558,7 @@ fn a_standing_warn_is_one_member_and_other_notices_are_not() {
         assert_eq!(member.evidence["revision"], notice.revision);
         assert_eq!(
             member.evidence["workspace_id"],
-            fx.runtime.workspace_id().unwrap()
+            fx.runtime.base().workspace_id().unwrap()
         );
     }
     assert!(members.pending[&standing.id].task_ids.is_empty());
@@ -612,6 +621,7 @@ fn digest_keeps_approvals_and_standing_notices_when_a_record_is_unreadable() {
         },
     );
     fx.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
@@ -1011,10 +1021,20 @@ fn notice_after_off_observes_nothing_and_retires_a_pending_member() {
     )
     .unwrap();
     let runtime = fx.automation_runtime();
-    assert_eq!(runtime.decision_channel_notice_after(), None);
+    assert_eq!(runtime.base().decision_channel_notice_after(), None);
     assert!(fx.digest(&runtime).get("notices").is_none());
-    // A real pass retires the pending member. A dry run would report the
-    // same refusal and leave the store unchanged.
+    // The due member is refused at admission, so no batch fires: a dry run
+    // reports `work_withheld` and leaves the store unchanged, and a real pass
+    // reports the same and retires the pending member.
+    let dry = evaluate_routine(
+        &runtime,
+        &notice_routine(),
+        true,
+        now + Duration::minutes(2),
+    )
+    .unwrap();
+    assert_eq!(dry.reason, "work_withheld", "{dry:?}");
+    assert!(fx.members().pending.contains_key(&standing.id));
     let due = evaluate_routine(
         &runtime,
         &notice_routine(),
@@ -1022,7 +1042,7 @@ fn notice_after_off_observes_nothing_and_retires_a_pending_member() {
         now + Duration::minutes(2),
     )
     .unwrap();
-    assert_ne!(due.reason, "would_fire", "{due:?}");
+    assert_eq!(due.reason, "work_withheld", "{due:?}");
     assert!(due.batch.is_empty(), "{due:?}");
     assert!(
         !fx.members().pending.contains_key(&standing.id),
@@ -1081,7 +1101,7 @@ fn member_state_from_before_the_variant_still_loads_and_runs() {
     let mut next = state.clone();
     next.generation += 1;
     next.members = Some(old);
-    let store = fx.runtime.sqlite_store().unwrap();
+    let store = fx.runtime.stored().sqlite_store().unwrap();
     assert!(
         store
             .write(|tx| orbit_automation::checkpoint::commit_state(tx, &state, &next, None))
@@ -1113,20 +1133,87 @@ fn a_notification_run_that_does_not_complete_leaves_its_member_to_retry() {
         },
     );
     let now = Utc::now();
+    let runtime = fx.automation_runtime();
+    let routine = notice_routine();
     let run_id = fire(&fx, &standing.id, now);
     stop_run(&fx, &run_id, JobRunState::Failed);
-    evaluate_routine(
-        &fx.automation_runtime(),
-        &notice_routine(),
-        false,
-        now + Duration::minutes(3),
-    )
-    .unwrap();
+
+    // The failed run spends one retry: the attempt stays claimed for its
+    // next try after the backoff, with no failure record.
+    let failed_at = now + Duration::minutes(3);
+    let backoff = evaluate_routine(&runtime, &routine, false, failed_at).unwrap();
+    assert_eq!(backoff.reason, "retry_backoff", "{backoff:?}");
     let members = fx.members();
     assert!(
         !members.assessed.contains_key(&standing.id),
         "a failed notification is not recorded as sent: {members:?}"
     );
+    assert!(!members.failed.contains_key(&standing.id), "{members:?}");
+    let active = members.active.clone().expect("the attempt retries");
+    assert_eq!(active.attempt, 2, "{active:?}");
+    assert!(active.action_id.is_none(), "{active:?}");
+    assert!(!active.exhausted, "{active:?}");
+    assert!(active.retry_after > failed_at, "{active:?}");
+
+    // Before retry_after the attempt waits; after it the member re-fires.
+    // The detached worker is substituted, so the retry run is only admitted.
+    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+    let early = evaluate_routine(
+        &runtime,
+        &routine,
+        false,
+        active.retry_after - Duration::seconds(1),
+    )
+    .unwrap();
+    assert_eq!(early.reason, "retry_backoff", "{early:?}");
+    assert!(fx.members().active.unwrap().action_id.is_none());
+    let refired = evaluate_routine(&runtime, &routine, false, active.retry_after).unwrap();
+    assert_eq!(refired.reason, "fired", "{refired:?}");
+    assert!(
+        refired.batch.iter().any(|member| member.key == standing.id),
+        "{refired:?}"
+    );
+    let retry_run = fx
+        .members()
+        .active
+        .and_then(|active| active.action_id)
+        .expect("the retry is bound to a new run");
+    assert_ne!(retry_run, run_id);
+
+    // The last allowed attempt failing exhausts the budget: only then is
+    // the member recorded as failed at its fingerprint. The substitute
+    // worker exits without claiming the retry run, and its startup observer
+    // settles the run unsuccessfully; wait for that observer to finish.
+    let repo_root = fx.runtime.base().paths().repo_root.clone();
+    let worker = orbit_core::test_support::pipeline_workers_spawned(&repo_root)
+        .into_iter()
+        .find_map(|(run, pid)| (run == retry_run).then_some(pid))
+        .expect("the retry run launched a worker");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !orbit_core::test_support::pipeline_worker_observer_completed(
+        &repo_root, &retry_run, worker,
+    ) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the retry worker's observer never finished"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let settled = fx.jobs.get_job_run(&retry_run).unwrap().unwrap();
+    assert!(
+        settled.state.is_terminal() && settled.state != JobRunState::Success,
+        "{settled:?}"
+    );
+    evaluate_routine(
+        &runtime,
+        &routine,
+        false,
+        active.retry_after + Duration::minutes(1),
+    )
+    .unwrap();
+    let members = fx.members();
+    assert!(members.active.is_none(), "{members:?}");
+    assert!(!members.assessed.contains_key(&standing.id), "{members:?}");
     assert!(members.failed.contains_key(&standing.id), "{members:?}");
 }
 
@@ -1141,7 +1228,7 @@ fn notice_after_rejects_a_duration_outside_its_bounds() {
         format!("{CONFIG}[decision_channel]\nnotice_after = \"5s\"\n"),
     )
     .unwrap();
-    let error = match OrbitRuntime::from_roots(&global, &orbit) {
+    let error = match orbit_core::composition::from_roots(&global, &orbit) {
         Ok(_) => panic!("a wait under one minute is refused"),
         Err(error) => error.to_string(),
     };
@@ -1151,8 +1238,8 @@ fn notice_after_rejects_a_duration_outside_its_bounds() {
         format!("{CONFIG}[decision_channel]\nnotice_after = \"OFF\"\n"),
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
-    assert_eq!(runtime.decision_channel_notice_after(), None);
+    let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
+    assert_eq!(runtime.base().decision_channel_notice_after(), None);
 }
 
 crate::scenario_table!(

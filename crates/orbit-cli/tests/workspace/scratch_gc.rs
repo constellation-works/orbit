@@ -87,7 +87,7 @@ mod held {
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_engine::HostEnvironment;
 use orbit_types::workflow::PipelineState;
 use rusqlite::{Connection, params};
@@ -148,8 +148,9 @@ impl Fixture {
         self.work.join(".orbit/tmp")
     }
 
-    fn runtime(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.home.join(".orbit"), &self.work.join(".orbit")).unwrap()
+    fn runtime(&self) -> Run {
+        orbit_core::composition::from_roots(&self.home.join(".orbit"), &self.work.join(".orbit"))
+            .unwrap()
     }
 
     fn db(&self) -> Connection {
@@ -197,7 +198,8 @@ impl Fixture {
         ).unwrap();
         let mut state = PipelineState::new("jrun-scratch-retrying".into(), "fixture".into(), input);
         state.record_pipeline_output("saved", json!({"artifact": self.tmp().join("from-state")}));
-        orbit_core::app::run::write_run_state(&runtime, "jrun-scratch-retrying", &state).unwrap();
+        orbit_core::app::run::write_run_state(runtime.stored(), "jrun-scratch-retrying", &state)
+            .unwrap();
     }
 
     /// Run the shipped worktree GC job and return the reap step's output.
@@ -226,7 +228,7 @@ impl Fixture {
                 shared_root: self.work.join(".orbit"),
                 local_root: self.work.join(".orbit"),
             })
-            .map(orbit_core::composition::Opening::into_runtime)
+            .and_then(orbit_core::composition::Opening::into_run)
             .expect("registered scratch GC runtime");
         let waited = orbit_core::app::run::wait_pipeline_runs(
             &runtime,

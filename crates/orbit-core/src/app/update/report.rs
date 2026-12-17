@@ -256,7 +256,7 @@ fn workspace_steps(
     let mut steps = Vec::new();
     for args in STEPS {
         let step = if args == MIGRATE_STEP {
-            migrate_step(executable, workspace, pins, report)
+            migrate_step(&environment.env, executable, workspace, pins, report)
         } else {
             run_step(
                 executable,
@@ -286,25 +286,24 @@ fn workspace_steps(
 /// after it fails the step too, since convergence would continue unprotected
 /// there.
 fn migrate_step(
+    env: &orbit_common::Env,
     executable: &Path,
     workspace: &super::environment::UpdateWorkspace,
     pins: &mut CandidatePins,
     report: &mut UpdateReport,
 ) -> ConvergenceStep {
-    let lent = match crate::runtime::resolve_generation_root(
-        &crate::composition::composition_env(),
-        workspace.root_argument.as_deref(),
-    ) {
-        Ok(child_root) => pins.fence_for_layout_migration(&child_root, &workspace.root),
-        Err(error) => {
-            tracing::warn!(
-                target: "orbit.update",
-                error = %error,
-                "kept every generation pin: the migration's authority is unknown"
-            );
-            Ok(MigrationFences::none())
-        }
-    };
+    let lent =
+        match crate::runtime::resolve_generation_root(env, workspace.root_argument.as_deref()) {
+            Ok(child_root) => pins.fence_for_layout_migration(env, &child_root, &workspace.root),
+            Err(error) => {
+                tracing::warn!(
+                    target: "orbit.update",
+                    error = %error,
+                    "kept every generation pin: the migration's authority is unknown"
+                );
+                Ok(MigrationFences::none())
+            }
+        };
     let lent = match lent {
         Ok(lent) => lent,
         Err(detail) => return ConvergenceStep::refused(&MIGRATE_STEP.join(" "), &detail),

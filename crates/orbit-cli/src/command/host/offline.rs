@@ -18,10 +18,17 @@ pub struct HostOfflineArgs {
     pub until: Option<String>,
 }
 
-pub(super) fn execute(args: HostOfflineArgs, global_root: &Path) -> CommandOut {
-    run(Command::SetOffline {
-        global_root: global_root.to_path_buf(),
-        host: args.target.host,
-        offline: Some((args.reason, args.until)),
-    })
+pub(super) fn execute(
+    env: &orbit_common::Env,
+    args: HostOfflineArgs,
+    global_root: &Path,
+) -> CommandOut {
+    run(
+        env,
+        Command::SetOffline {
+            global_root: global_root.to_path_buf(),
+            host: args.target.host,
+            offline: Some((args.reason, args.until)),
+        },
+    )
 }

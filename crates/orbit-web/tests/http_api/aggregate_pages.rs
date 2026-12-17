@@ -1,7 +1,7 @@
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{JobRun, JobRunState};
@@ -10,7 +10,8 @@ use orbit_types::workspace::{
 };
 use std::path::{Path, PathBuf};
 
-use super::support::{isolated, json_ok, spawn_server};
+use super::pagination::task_pages_match;
+use super::support::{HOLD_PROJECTION, isolated, json_ok, spawn_server};
 
 fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, PathBuf) {
     let repo_root = base.join(name);
@@ -22,9 +23,10 @@ fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, Path
         format!("schema_version: 1\nworkspace_id: ws_{name}\n"),
     )
     .expect("write workspace identity");
-    let runtime = OrbitRuntime::from_roots(global_root, &orbit_dir)
-        .expect("build runtime")
-        .with_actor(ActorIdentity::human("human"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(global_root, &orbit_dir).expect("build runtime"),
+        ActorIdentity::human("human"),
+    );
     task::add_task(
         &runtime,
         TaskAddParams {
@@ -118,10 +120,11 @@ fn fleet_drains_exposes_idle_ready_work_beside_a_live_workspace() {
             let (bravo_orbit, bravo_repo) = seed_workspace(&global, tmp.path(), "bravo");
             enable_preparation_routine(&bravo_repo);
             write_registry(&global, &[("alpha", &alpha_repo), ("bravo", &bravo_repo)]);
-            let alpha = OrbitRuntime::from_roots(&global, &alpha_orbit).unwrap();
-            let bravo = OrbitRuntime::from_roots(&global, &bravo_orbit)
-                .unwrap()
-                .with_actor(ActorIdentity::human("fixture"));
+            let alpha = orbit_core::composition::from_roots(&global, &alpha_orbit).unwrap();
+            let bravo = orbit_core::runtime::with_actor(
+                orbit_core::composition::from_roots(&global, &bravo_orbit).unwrap(),
+                ActorIdentity::human("fixture"),
+            );
             std::fs::write(bravo_repo.join("ready.rs"), "fixture").unwrap();
             task::add_task(
                 &bravo,
@@ -159,7 +162,7 @@ fn fleet_drains_exposes_idle_ready_work_beside_a_live_workspace() {
                 }))
                 .unwrap(),
             );
-            orbit_core::app::run::write_run_state(&alpha, &drain.run_id, &state).unwrap();
+            orbit_core::app::run::write_run_state(alpha.stored(), &drain.run_id, &state).unwrap();
             // A second window started while that one runs waits behind it.
             let mut queued = seed_run(
                 &alpha,
@@ -264,7 +267,7 @@ fn fleet_drains_preserves_hosts_health_for_ten_workspaces() {
                 .map(|(name, (_, repo))| (name.as_str(), repo.as_path()))
                 .collect::<Vec<_>>();
             write_registry(&global, &bindings);
-            let runtime = OrbitRuntime::from_roots(&global, &roots[0].0).unwrap();
+            let runtime = orbit_core::composition::from_roots(&global, &roots[0].0).unwrap();
             let drain = seed_run(
                 &runtime,
                 "jrun-health-drain",
@@ -317,12 +320,13 @@ fn fleet_drains_preserves_hosts_health_for_ten_workspaces() {
             // No reconciliation or mutation of live run records is authorized by this GET.
             assert_eq!(
                 runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .read()
                     .unwrap()
                     .job_run()
-                    .get(&runtime.workspace_id().unwrap(), &drain.run_id)
+                    .get(&runtime.base().workspace_id().unwrap(), &drain.run_id)
                     .unwrap()
                     .unwrap()
                     .state,
@@ -339,6 +343,12 @@ fn fleet_drains_preserves_hosts_health_for_ten_workspaces() {
             assert_eq!(broken["phase"], "unavailable");
             assert!(broken["error"].is_string());
             assert!(broken["drain_phase"].is_null());
+            // Index on a missing key also yields null, so check presence too.
+            assert!(
+                broken
+                    .get("owner_admissions_stopped")
+                    .is_some_and(serde_json::Value::is_null)
+            );
             assert!(broken["pull_active"].is_null());
             assert!(broken["pull_admissions_stopped"].is_null());
             assert_eq!(
@@ -367,12 +377,14 @@ fn fleet_drains_rows_match_workspace_readiness_across_workspaces() {
             let (alpha_orbit, alpha_repo) = seed_workspace(&global, tmp.path(), "alpha");
             let (bravo_orbit, bravo_repo) = seed_workspace(&global, tmp.path(), "bravo");
             write_registry(&global, &[("alpha", &alpha_repo), ("bravo", &bravo_repo)]);
-            let alpha = OrbitRuntime::from_roots(&global, &alpha_orbit)
-                .unwrap()
-                .with_actor(ActorIdentity::human("fixture"));
-            let bravo = OrbitRuntime::from_roots(&global, &bravo_orbit)
-                .unwrap()
-                .with_actor(ActorIdentity::human("fixture"));
+            let alpha = orbit_core::runtime::with_actor(
+                orbit_core::composition::from_roots(&global, &alpha_orbit).unwrap(),
+                ActorIdentity::human("fixture"),
+            );
+            let bravo = orbit_core::runtime::with_actor(
+                orbit_core::composition::from_roots(&global, &bravo_orbit).unwrap(),
+                ActorIdentity::human("fixture"),
+            );
             let ready_task = |title: &str, repo: &Path, dependencies| {
                 let file = format!("{}.rs", title.replace(' ', "_"));
                 std::fs::write(repo.join(&file), "fixture").unwrap();
@@ -465,12 +477,13 @@ fn fleet_drains_rows_match_workspace_readiness_across_workspaces() {
             );
             assert_eq!(
                 alpha
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .read()
                     .unwrap()
                     .job_run()
-                    .get(&alpha.workspace_id().unwrap(), &drain.run_id)
+                    .get(&alpha.base().workspace_id().unwrap(), &drain.run_id)
                     .unwrap()
                     .unwrap()
                     .state,
@@ -481,8 +494,8 @@ fn fleet_drains_rows_match_workspace_readiness_across_workspaces() {
 }
 
 /// Regression guard for the aggregates' concurrent per-workspace fan-out:
-/// fleet rows stay in registry order and the merged task page is identical
-/// across repeated polls of one unchanged store state.
+/// fleet rows stay in registry order and task payloads remain stable, allowing
+/// only the documented deadline-dependent summary projection.
 #[test]
 fn aggregate_fan_out_preserves_row_order_and_payloads_across_polls() {
     isolated(
@@ -502,6 +515,7 @@ fn aggregate_fan_out_preserves_row_order_and_payloads_across_polls() {
                 .map(|(name, (_, repo))| (name.as_str(), repo.as_path()))
                 .collect::<Vec<_>>();
             write_registry(&global, &bindings);
+            let expire_projection = tmp.path().join("expire-projection");
             let server = spawn_server(
                 tmp.path(),
                 false,
@@ -509,7 +523,10 @@ fn aggregate_fan_out_preserves_row_order_and_payloads_across_polls() {
                 false,
                 &tmp.path().join("process.log"),
                 None,
-                &[],
+                &[(
+                    "ORBIT_HTTP_TEST_EXPIRE_PROJECTION",
+                    expire_projection.as_os_str(),
+                )],
             );
             let fleet_first = json_ok(server.get("/api/fleet/drains"));
             let fleet_rows = fleet_first["items"].as_array().unwrap();
@@ -522,21 +539,53 @@ fn aggregate_fan_out_preserves_row_order_and_payloads_across_polls() {
                 fleet_order, names,
                 "fleet rows must stay in registry order under fan-out"
             );
-            let tasks_first = json_ok(server.get("/api/tasks/all"));
-            assert_eq!(tasks_first["total"], names.len());
-            assert_eq!(tasks_first["unavailable"].as_array().unwrap().len(), 0);
-            for _ in 0..5 {
+            let mut full_pages = Vec::new();
+            for _ in 0..8 {
                 assert_eq!(
                     json_ok(server.get("/api/fleet/drains")),
                     fleet_first,
                     "fleet payload must be identical for the same store state"
                 );
-                assert_eq!(
-                    json_ok(server.get("/api/tasks/all")),
-                    tasks_first,
-                    "aggregate task page must be identical for the same store state"
-                );
+                let page = json_ok(server.get("/api/tasks/all"));
+                assert_eq!(page["total"], names.len());
+                assert_eq!(page["items"].as_array().unwrap().len(), names.len());
+                assert_eq!(page["unavailable"].as_array().unwrap().len(), 0);
+                let rows = page["items"].as_array().unwrap();
+                if rows.iter().all(|row| row["degraded"] != true) {
+                    for earlier in &full_pages {
+                        assert!(
+                            task_pages_match(earlier, &page),
+                            "full aggregate task payload changed: {earlier:#} vs {page:#}"
+                        );
+                    }
+                    full_pages.push(page);
+                    if full_pages.len() == 2 {
+                        break;
+                    }
+                }
             }
+            assert_eq!(
+                full_pages.len(),
+                2,
+                "normal aggregate polls must produce two complete full projections"
+            );
+
+            std::fs::write(&expire_projection, "expire").unwrap();
+            let expired = json_ok(server.get("/api/tasks/all"));
+            std::fs::remove_file(&expire_projection).unwrap();
+            assert!(
+                expired["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|row| { row["degraded"] == true && row["projection"] == "summary" }),
+                "expired projections must produce degraded summaries: {expired:#}"
+            );
+            assert!(
+                task_pages_match(&full_pages[0], &expired),
+                "expired summaries must preserve full-page identity and metadata: {:#} vs {expired:#}",
+                full_pages[0]
+            );
         },
     );
 }
@@ -625,9 +674,9 @@ fn check_aggregate_job_runs_pages(measure_latency: bool) {
         .map(|(name, repo)| (*name, repo.as_path()))
         .collect::<Vec<_>>();
     write_registry(&global_root, &bindings);
-    let alpha =
-        OrbitRuntime::from_roots(&global_root, &repos[0].join(".orbit")).expect("alpha runtime");
-    let store = alpha.sqlite_store().expect("store");
+    let alpha = orbit_core::composition::from_roots(&global_root, &repos[0].join(".orbit"))
+        .expect("alpha runtime");
+    let store = alpha.stored().sqlite_store().expect("store");
     {
         let connection = store.connection();
         let conn = connection.lock().expect("store connection");
@@ -693,7 +742,7 @@ fn check_aggregate_job_runs_pages(measure_latency: bool) {
     }
     assert_eq!(all["items"].as_array().expect("items").len(), 50);
     assert_eq!(failed["items"][0]["run_id"], "jrun-incomplete");
-    let stored = orbit_core::app::run::show_job_run_observed(&alpha, "jrun-incomplete")
+    let stored = orbit_core::app::run::show_job_run_observed(alpha.stored(), "jrun-incomplete")
         .expect("incomplete run");
     assert_eq!(
         (stored.state, stored.finished_at),
@@ -730,8 +779,10 @@ fn aggregate_job_runs_total_sums_every_workspace_independent_of_page_size() {
             // runs below are read as stored rather than reconciled on open.
             assert_eq!(page("state=active&limit=1")["total"], 0);
 
-            let alpha = OrbitRuntime::from_roots(&global_root, &alpha_orbit).expect("alpha");
-            let bravo = OrbitRuntime::from_roots(&global_root, &bravo_orbit).expect("bravo");
+            let alpha =
+                orbit_core::composition::from_roots(&global_root, &alpha_orbit).expect("alpha");
+            let bravo =
+                orbit_core::composition::from_roots(&global_root, &bravo_orbit).expect("bravo");
             for (runtime, prefix, active) in [(&alpha, "a", 3), (&bravo, "b", 2)] {
                 for index in 0..active {
                     let state = if index == 0 {
@@ -788,8 +839,8 @@ fn aggregate_failed_runs_over_thirteen_workspaces_keep_total_order_and_unavailab
             let mut bindings = Vec::new();
             for (index, name) in names.iter().enumerate() {
                 let (orbit_dir, repo_root) = seed_workspace(&global_root, tmp.path(), name);
-                let runtime =
-                    OrbitRuntime::from_roots(&global_root, &orbit_dir).expect("workspace runtime");
+                let runtime = orbit_core::composition::from_roots(&global_root, &orbit_dir)
+                    .expect("workspace runtime");
                 for (slot, state) in [
                     (0_i64, JobRunState::Failed),
                     (1, JobRunState::Timeout),
@@ -872,9 +923,11 @@ fn aggregate_task_page_opens_only_the_returned_bundles() {
             std::fs::create_dir_all(&global_root).expect("create global root");
             let (alpha_orbit, alpha_repo) = seed_workspace(&global_root, tmp.path(), "alpha");
             let (_bravo_orbit, bravo_repo) = seed_workspace(&global_root, tmp.path(), "bravo");
-            let alpha = OrbitRuntime::from_roots(&global_root, &alpha_orbit)
-                .expect("alpha runtime")
-                .with_actor(ActorIdentity::human("human"));
+            let alpha = orbit_core::runtime::with_actor(
+                orbit_core::composition::from_roots(&global_root, &alpha_orbit)
+                    .expect("alpha runtime"),
+                ActorIdentity::human("human"),
+            );
             for title in ["alpha newer", "alpha newest"] {
                 task::add_task(
                     &alpha,
@@ -886,10 +939,11 @@ fn aggregate_task_page_opens_only_the_returned_bundles() {
                 )
                 .expect("add task");
             }
-            let bravo = OrbitRuntime::from_roots(&global_root, &bravo_repo.join(".orbit"))
-                .expect("bravo runtime");
+            let bravo =
+                orbit_core::composition::from_roots(&global_root, &bravo_repo.join(".orbit"))
+                    .expect("bravo runtime");
             let off_page = [&alpha, &bravo].map(|runtime| {
-                let tasks = task::list_tasks(runtime).expect("list tasks");
+                let tasks = task::list_tasks(runtime.stored()).expect("list tasks");
                 let seeded = tasks.iter().find(|task| task.description == "seed");
                 seeded.expect("seeded task").id.clone()
             });
@@ -979,9 +1033,10 @@ fn aggregate_rows_classify_human_crews_per_owning_workspace() {
             .unwrap();
             let mut ids = Vec::new();
             for orbit_dir in [&alpha_orbit, &bravo_orbit] {
-                let runtime = OrbitRuntime::from_roots(&global, orbit_dir)
-                    .expect("runtime")
-                    .with_actor(ActorIdentity::human("human"));
+                let runtime = orbit_core::runtime::with_actor(
+                    orbit_core::composition::from_roots(&global, orbit_dir).expect("runtime"),
+                    ActorIdentity::human("human"),
+                );
                 let task = task::add_task(
                     &runtime,
                     TaskAddParams {
@@ -1003,7 +1058,7 @@ fn aggregate_rows_classify_human_crews_per_owning_workspace() {
                 false,
                 &tmp.path().join("process.log"),
                 None,
-                &[],
+                &[(HOLD_PROJECTION, std::ffi::OsStr::new("1"))],
             );
             let all = json_ok(server.get("/api/tasks/all"));
             let row = |workspace: &str| {
@@ -1052,7 +1107,104 @@ fn aggregate_rows_classify_human_crews_per_owning_workspace() {
     );
 }
 
-fn seed_run(runtime: &OrbitRuntime, run_id: &str, job_id: &str, state: JobRunState) -> JobRun {
+/// The two test seams on a row's projection budget: forced expiry returns the
+/// degraded summary row with no `crew`, and holding the budget open returns the
+/// full row after each stage exceeds its production deadline.
+#[test]
+fn held_projection_budget_returns_full_rows_and_forced_expiry_degrades_them() {
+    isolated(
+        "aggregate_pages::held_projection_budget_returns_full_rows_and_forced_expiry_degrades_them",
+        || {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let global = tmp.path().join("global");
+            std::fs::create_dir_all(&global).unwrap();
+            let (alpha_orbit, alpha_repo) = seed_workspace(&global, tmp.path(), "alpha");
+            std::fs::write(
+                alpha_orbit.join("config.toml"),
+                "[crews.ops]\nkind = \"human\"\ndescription = \"Operator work\"\n",
+            )
+            .unwrap();
+            let runtime = orbit_core::runtime::with_actor(
+                orbit_core::composition::from_roots(&global, &alpha_orbit).expect("runtime"),
+                ActorIdentity::human("human"),
+            );
+            let ops_id = task::add_task(
+                &runtime,
+                TaskAddParams {
+                    title: "ops backlog".into(),
+                    description: "assigned to ops".into(),
+                    status: Some(TaskStatus::Backlog),
+                    crew: Some("ops".into()),
+                    ..Default::default()
+                },
+            )
+            .expect("add ops task")
+            .id;
+            write_registry(&global, &[("alpha", &alpha_repo)]);
+            let expire_projection = tmp.path().join("expire-projection");
+            let delay_stage = tmp.path().join("delay-stage");
+            let server = spawn_server(
+                tmp.path(),
+                true,
+                false,
+                false,
+                &tmp.path().join("process.log"),
+                None,
+                &[
+                    (HOLD_PROJECTION, std::ffi::OsStr::new("1")),
+                    ("ORBIT_HTTP_TEST_DELAY_ROW_STAGE", delay_stage.as_os_str()),
+                    (
+                        "ORBIT_HTTP_TEST_EXPIRE_PROJECTION",
+                        expire_projection.as_os_str(),
+                    ),
+                ],
+            );
+            let row = || {
+                let all = json_ok(server.get("/api/tasks/all"));
+                all["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|item| item["id"] == ops_id.as_str())
+                    .unwrap_or_else(|| panic!("{ops_id} row in {all}"))
+                    .clone()
+            };
+            for stage in ["hydration", "projection"] {
+                std::fs::write(&delay_stage, stage).unwrap();
+                let started = std::time::Instant::now();
+                let full = row();
+                assert!(
+                    started.elapsed() >= std::time::Duration::from_millis(550),
+                    "delay reached {stage}"
+                );
+                assert_eq!(full["crew"], "ops", "held {stage}: {full}");
+                assert!(full.get("degraded").is_none(), "held {stage}: {full}");
+            }
+
+            // Forced projection expiry with an undelayed hydration read. The
+            // assertions hold whether or not hydration met its deadline.
+            std::fs::write(&expire_projection, "expire").unwrap();
+            std::fs::write(&delay_stage, "projection").unwrap();
+            let degraded = row();
+            assert_eq!(degraded["degraded"], true, "forced expiry: {degraded}");
+            assert!(degraded.get("crew").is_none(), "forced expiry: {degraded}");
+
+            // A hydration miss under the same expiry: the 550 ms delay exceeds
+            // the 250 ms hydration deadline, so the summary has no title.
+            std::fs::write(&delay_stage, "hydration").unwrap();
+            let missed = row();
+            assert_eq!(missed["degraded"], true, "hydration miss: {missed}");
+            assert!(missed.get("crew").is_none(), "hydration miss: {missed}");
+            assert!(missed.get("title").is_none(), "hydration miss: {missed}");
+            std::fs::remove_file(&expire_projection).unwrap();
+
+            let full = row();
+            assert_eq!(full["crew"], "ops", "held open again: {full}");
+        },
+    );
+}
+
+fn seed_run(runtime: &Run, run_id: &str, job_id: &str, state: JobRunState) -> JobRun {
     let now = Utc::now();
     let run = JobRun {
         build: None,
@@ -1087,9 +1239,10 @@ fn seed_run(runtime: &OrbitRuntime, run_id: &str, job_id: &str, state: JobRunSta
     run
 }
 
-fn write_seeded_run(runtime: &OrbitRuntime, run: &JobRun) {
-    let workspace_id = runtime.workspace_id().expect("workspace id");
+fn write_seeded_run(runtime: &Run, run: &JobRun) {
+    let workspace_id = runtime.base().workspace_id().expect("workspace id");
     runtime
+        .stored()
         .sqlite_store()
         .expect("sqlite store")
         .write(|tx| tx.job_run().put(&workspace_id, run, None))
@@ -1157,9 +1310,10 @@ fn task_detail_under_all_resolves_the_owning_workspace() {
             let (bravo_orbit, bravo_repo) = seed_workspace(&global, tmp.path(), "bravo");
             let add = |orbit_dir: &Path, title: &str, status: TaskStatus| {
                 task::add_task(
-                    &OrbitRuntime::from_roots(&global, orbit_dir)
-                        .expect("runtime")
-                        .with_actor(ActorIdentity::human("human")),
+                    &orbit_core::runtime::with_actor(
+                        orbit_core::composition::from_roots(&global, orbit_dir).expect("runtime"),
+                        ActorIdentity::human("human"),
+                    ),
                     TaskAddParams {
                         title: title.into(),
                         description: "owned by one workspace".into(),
@@ -1334,12 +1488,14 @@ fn task_detail_under_all_never_resolves_replica_checkouts() {
                     .find(|checkout| checkout.workspace_id == workspace_id)
                     .expect("checkout");
                 task::add_task(
-                    &orbit_cmd::test_support::open_registered_checkout(
-                        &global, workspace, checkout,
-                    )
-                    .map(orbit_core::composition::Opening::into_runtime)
-                    .expect("open registered checkout")
-                    .with_actor(ActorIdentity::human("human")),
+                    &orbit_core::runtime::with_actor(
+                        orbit_cmd::test_support::open_registered_checkout(
+                            &global, workspace, checkout,
+                        )
+                        .and_then(orbit_core::composition::Opening::into_run)
+                        .expect("open registered checkout"),
+                        ActorIdentity::human("human"),
+                    ),
                     TaskAddParams {
                         title: title.into(),
                         description: "owned by one workspace".into(),

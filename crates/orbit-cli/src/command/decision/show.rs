@@ -2,12 +2,17 @@ use orbit_core::app::task::Outcome;
 use serde_json::Value;
 use std::fmt::Write as _;
 
+use super::card;
 use super::support::{apply_line, text};
 use crate::command::{CommandOut, Payload};
 use crate::output::common::payload::Block;
 
 pub(super) fn render(outcome: Outcome) -> CommandOut {
     let value = outcome.into_answer()?;
+    render_value(value)
+}
+
+pub(crate) fn render_value(value: Value) -> CommandOut {
     let rendered = show_blocks(&value);
     Ok(Payload::blocks(value, rendered).into())
 }
@@ -25,11 +30,18 @@ fn show_blocks(value: &Value) -> Vec<Block> {
         text(&value["risk_tier"]),
         text(&value["category"]),
     );
+    if let Some(actor) = crate::output::common::record_actor::read_actor(&value["actor"]) {
+        let _ = write!(out, "\nrequester: {actor}");
+    }
+    // A request whose options carry acts shows Orbit's account of each call
+    // first and the raiser's label, consequence and topic last.
+    let acts = card::has_acts(value);
     for (index, answer) in value["answers"]
         .as_array()
         .into_iter()
         .flatten()
         .enumerate()
+        .filter(|_| !acts)
     {
         let _ = write!(
             out,
@@ -41,12 +53,17 @@ fn show_blocks(value: &Value) -> Vec<Block> {
             text(&answer["consequence"]),
         );
     }
-    if let Some(topic) = value.get("topic").filter(|value| !value.is_null()) {
+    if let Some(topic) = value.get("topic").filter(|value| !value.is_null() && !acts) {
         let _ = write!(out, "\ntopic: {}", text(topic));
     }
     if let Some(binding) = value.get("binding") {
         let _ = write!(out, "\nbinding: {binding}");
     }
+    if acts {
+        card::calls_section(&mut out, value);
+        out.push('\n');
+    }
+    card::council_section(&mut out, value);
     if let Some(grant) = value.get("script_grant").filter(|value| value.is_object()) {
         script_grant_section(&mut out, grant);
     }
@@ -98,12 +115,41 @@ fn show_blocks(value: &Value) -> Vec<Block> {
             text(&resolution["answered_by"]),
             text(&resolution["answered_at"]),
         );
+        if let Some(actor) = crate::output::common::record_actor::read_actor(&resolution["actor"]) {
+            let _ = write!(out, "\nanswerer: {actor}");
+        }
         if let Some(note) = resolution["note"].as_str() {
             let _ = write!(out, "\nnote: {note}");
+        }
+        if let Some(allowed) = resolution.get("allowed").filter(|value| !value.is_null()) {
+            let words = allowed["words"]
+                .as_array()
+                .map(|words| {
+                    words
+                        .iter()
+                        .map(|word| format!("`{}`", word.as_str().unwrap_or_default()))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_default();
+            // The citation proves settlement, not execution: the words are
+            // claimed to have run only when the act's row records that they did.
+            let claim = if line_ran(&resolution["act_apply"]) {
+                "ran with no shell"
+            } else {
+                "approved words"
+            };
+            let _ = write!(
+                out,
+                "\npre-approved: {} (`{}`), {claim}: {words}",
+                text(&allowed["entry"]),
+                text(&allowed["pattern"]),
+            );
         }
         if let Some(line) = apply_line(value) {
             let _ = write!(out, "\n{line}");
         }
+        card::rows_section(&mut out, value);
         if let Some(model) = resolution.get("model").filter(|value| !value.is_null()) {
             let _ = write!(
                 out,
@@ -128,7 +174,27 @@ fn show_blocks(value: &Value) -> Vec<Block> {
             }
         }
     }
+    if acts {
+        card::raiser_section(&mut out, value);
+    }
     vec![Block::text(out)]
+}
+
+/// Whether a pre-approved line's words ran, as the act's rows record it: a
+/// row that applied, or one that failed after the line exited, timed out or
+/// was signalled (a failure that writes an `output`; a refusal before the
+/// line starts writes none). A pending row and an unknown one make no claim
+/// that the words ran.
+fn line_ran(act_apply: &Value) -> bool {
+    act_apply["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|row| match row["state"].as_str() {
+            Some("applied") => true,
+            Some("failed") => !row["output"].is_null(),
+            _ => false,
+        })
 }
 
 /// What a `script_grant` answer consents to: the script, both digests, the

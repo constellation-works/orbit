@@ -34,7 +34,7 @@ fn pilot_says(
 }
 
 fn stored(ws: &Workspace, task: &Task) -> Task {
-    task::get_task(&ws.runtime, &task.id).unwrap()
+    task::get_task(ws.runtime.stored(), &task.id).unwrap()
 }
 
 /// A predecessor task that is already `done`, as a ledger task would be.

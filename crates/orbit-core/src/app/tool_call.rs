@@ -9,8 +9,9 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Map, Value};
 
 use super::exec;
-use crate::application::contracts::ToolInvocationPort;
-use crate::{Core, OrbitRuntime};
+use crate::Core;
+use crate::runtime::Run;
+use crate::runtime::tool_exec::CapabilityEnforcement;
 
 /// One command's fields, named as its verb's registry spec declares them,
 /// and the caller it is decided for.
@@ -65,6 +66,72 @@ pub(crate) struct Caller {
     pub(crate) model: Option<String>,
 }
 
+/// What a dry run of one tool call found, with the tool never run.
+#[derive(Debug, Clone)]
+pub(crate) struct ToolAdmission {
+    /// Whether policy would admit the call.
+    pub(crate) allowed: bool,
+    /// Why policy would refuse it.
+    pub(crate) denial: Option<String>,
+    /// Required inputs the call does not carry.
+    pub(crate) missing: Vec<String>,
+}
+
+/// Tool invocation an app reaches through a port the adapter implements
+/// [ORB-22004]. Every call still runs the adapter's tool chokepoint, which
+/// holds the audit trail, entry-point attribution and capability check, so a
+/// caller gets the same record it always did.
+pub(crate) trait ToolInvocationPort {
+    /// A CLI-entry call under the caller's session, as
+    /// `execute_tool_command_with_session_context` runs it.
+    fn run_tool_command_with_session(
+        &self,
+        name: &str,
+        input: Value,
+        agent_override: Option<String>,
+        model_override: Option<String>,
+        session_context: ToolSessionContext,
+    ) -> Result<Value, OrbitError>;
+
+    /// A registered tool run with `tool_context`, under the default
+    /// capability enforcement.
+    fn run_tool_with_context(
+        &self,
+        name: &str,
+        input: Value,
+        tool_context: ToolContext,
+    ) -> Result<Value, OrbitError>;
+
+    /// [`Self::run_tool_with_context`] with the caller's capability enforcement.
+    fn run_tool_with_enforcement(
+        &self,
+        name: &str,
+        input: Value,
+        tool_context: ToolContext,
+        enforcement: CapabilityEnforcement,
+    ) -> Result<Value, OrbitError>;
+
+    /// What a CLI-entry dispatch of `name` under `session_context` would
+    /// meet, without running the tool, as
+    /// `run_tool_dry_run_with_session_context` reports it.
+    fn dry_run_tool(
+        &self,
+        name: &str,
+        input: &Value,
+        session_context: ToolSessionContext,
+    ) -> Result<ToolAdmission, OrbitError>;
+
+    /// The admission a dispatch of `name` would pass, without running the
+    /// tool: enabled, active and the capability floors.
+    fn authorize_tool(
+        &self,
+        name: &str,
+        input: &Value,
+        tool_context: &ToolContext,
+        enforcement: CapabilityEnforcement,
+    ) -> Result<(), OrbitError>;
+}
+
 /// The session the dashboard calls a registry tool with.
 pub(crate) fn dashboard_session(operator: bool) -> ToolSessionContext {
     let mut session = ToolSessionContext::default();
@@ -84,16 +151,16 @@ pub(crate) fn run<V: OperationVerb>(
     core: &Core,
     verb: V,
     input: Input,
-    flow: impl FnOnce(&OrbitRuntime, &OperationInput, &Caller) -> Result<Value, OrbitError>,
+    flow: impl FnOnce(&Run, &OperationInput, &Caller) -> Result<Value, OrbitError>,
 ) -> Result<Value, OrbitError> {
     match core.caller() {
         exec::Caller::Tool => {
             let Input { fields, caller } = input;
             // Re-wraps the input the tool entry already parsed.
-            flow(core.runtime(), &verb.spec().parse_input(fields)?, &caller)
+            flow(core.run()?, &verb.spec().parse_input(fields)?, &caller)
         }
         exec::Caller::CommandLine | exec::Caller::Session(_) => {
-            through_tool_entry(core.runtime(), verb, input)
+            through_tool_entry(core.run()?, verb, input)
         }
     }
 }
@@ -102,7 +169,7 @@ pub(crate) fn run<V: OperationVerb>(
 /// against the spec, decides the tool row for the input's session and
 /// reaches the noun's tool handler.
 pub(crate) fn through_tool_entry<V: OperationVerb>(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     verb: V,
     input: Input,
 ) -> Result<Value, OrbitError> {
@@ -123,15 +190,15 @@ pub(crate) fn run_unparsed<V: OperationVerb>(
     core: &Core,
     verb: V,
     input: Input,
-    flow: impl FnOnce(&OrbitRuntime, Value, &Caller) -> Result<Value, OrbitError>,
+    flow: impl FnOnce(&Run, Value, &Caller) -> Result<Value, OrbitError>,
 ) -> Result<Value, OrbitError> {
     match core.caller() {
         exec::Caller::Tool => {
             let Input { fields, caller } = input;
-            flow(core.runtime(), fields, &caller)
+            flow(core.run()?, fields, &caller)
         }
         exec::Caller::CommandLine | exec::Caller::Session(_) => {
-            through_tool_entry(core.runtime(), verb, input)
+            through_tool_entry(core.run()?, verb, input)
         }
     }
 }

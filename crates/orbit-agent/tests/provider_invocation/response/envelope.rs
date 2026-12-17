@@ -172,8 +172,9 @@ mod usage {
 
     use orbit_types::telemetry::TokenUsage;
 
-    use super::super::execution;
+    use crate::response::execution;
     use orbit_agent::ParsedStdout;
+
     #[test]
     fn claude_model_usage_is_not_added_on_top_of_sibling_usage() {
         // Live shape from jrun-20260720-0150-3 (Claude `--output-format json`).

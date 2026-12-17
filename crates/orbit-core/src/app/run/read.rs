@@ -1,8 +1,10 @@
 use orbit_types::workflow::JobTargetType;
 
 use crate::app::run::{JobPullSettlementPort, JobRunListParams, RunDisplayStep as RunStepRecord};
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::audit::run::RunAuditStep;
-use crate::{JobRun, JobRunStep, OrbitError, OrbitRuntime};
+use crate::{JobRun, JobRunStep, OrbitError};
 
 /// Whether a run read may reconcile stale runs before reporting them.
 ///
@@ -27,20 +29,20 @@ impl RunRead {
         }
     }
 
-    pub(super) fn show(self, runtime: &OrbitRuntime, run_id: &str) -> Result<JobRun, OrbitError> {
+    pub(super) fn show(self, runtime: &Run, run_id: &str) -> Result<JobRun, OrbitError> {
         match self {
             Self::Reconcile => {
                 let run = crate::app::run::show_job_run(runtime, run_id)?;
                 crate::app::port::JobPullSettlement(runtime).settle_orphaned_admissions();
                 Ok(run)
             }
-            Self::Observe => crate::app::run::show_job_run_observed(runtime, run_id),
+            Self::Observe => crate::app::run::show_job_run_observed(runtime.stored(), run_id),
         }
     }
 
     pub(super) fn list(
         self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         params: JobRunListParams,
     ) -> Result<Vec<JobRun>, OrbitError> {
         match self {
@@ -49,13 +51,13 @@ impl RunRead {
                 crate::app::port::JobPullSettlement(runtime).settle_orphaned_admissions();
                 Ok(runs)
             }
-            Self::Observe => crate::app::run::list_job_runs_observed(runtime, params),
+            Self::Observe => crate::app::run::list_job_runs_observed(runtime.host(), params),
         }
     }
 }
 
 pub(super) fn resolve_run(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: Option<&str>,
     read: RunRead,
 ) -> Result<JobRun, OrbitError> {
@@ -76,7 +78,7 @@ pub(super) fn resolve_run(
 }
 
 pub(super) fn resolve_run_step(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run: &JobRun,
     step_id: &str,
 ) -> Result<RunStepRecord, OrbitError> {

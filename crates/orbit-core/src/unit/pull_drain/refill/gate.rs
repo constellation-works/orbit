@@ -7,13 +7,15 @@ use orbit_store::contract::{AdmissionReceipt, PullFailureStreak};
 use orbit_types::workflow::{PipelineState, PullBreaker};
 use std::fmt::Display;
 
-use super::super::drain::{BreakerGate, ReconciliationHold, breaker_gate, settle_breaker};
 use super::pass::{Pass, deterministic_failure};
 use super::record::refused_settlements;
 use crate::app::gc;
 use crate::app::run::pull_window_closed;
 use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::ScheduledShutdown;
+use crate::unit::pull_drain::drain::{
+    BreakerGate, ReconciliationHold, breaker_gate, settle_breaker,
+};
 
 /// What a pass has found out so far, written by each phase and read by the
 /// ones after it. `error` keeps the first failure a phase could not act on:
@@ -74,13 +76,16 @@ impl Pass<'_, '_> {
         // A windowless drain's only admission pass is this one if nothing has
         // taken it yet; a timed window is open until it expires.
         let open = if self.refill.single_pass {
-            crate::unit::distributed::take_pull_single_pass(self.runtime, &self.refill.run_id)
-                .map_err(|error| {
-                    deterministic_failure(
-                        self.action,
-                        format!("pull drain could not record its single admission pass: {error}"),
-                    )
-                })?
+            crate::unit::distributed::take_pull_single_pass(
+                self.runtime.stored(),
+                &self.refill.run_id,
+            )
+            .map_err(|error| {
+                deterministic_failure(
+                    self.action,
+                    format!("pull drain could not record its single admission pass: {error}"),
+                )
+            })?
         } else {
             !expired
         };
@@ -100,12 +105,12 @@ impl Pass<'_, '_> {
         // anything started now would be killed by it [ORB-12968]. A schedule
         // further away is named below and does not hold requests. Settlement
         // still runs either way.
-        let host_shutdown = self.runtime.scheduled_host_shutdown();
-        let host_shutdown_hold = self.runtime.host_shutdown_admission_hold();
+        let host_shutdown = self.runtime.host().scheduled_host_shutdown();
+        let host_shutdown_hold = self.runtime.host().host_shutdown_admission_hold();
         // Sustained host pressure holds new requests too [ORB-13901]; unknown
         // telemetry admits.
         gc::reclaim_worktrees_on_admission(self.runtime);
-        let resource = self.runtime.resource_admission();
+        let resource = self.runtime.host().resource_admission();
         // An open breaker skips the probe, as does a half-open one still waiting
         // for this drain's claims to settle; the refill asks it again before each
         // request, since settling a newly failed leaf can open it mid-pass. A
@@ -172,7 +177,7 @@ impl Pass<'_, '_> {
             Some(BreakerGate::Open) => true,
             Some(BreakerGate::HalfOpen) => {
                 match crate::unit::distributed::pull_drain_admissions(
-                    self.runtime,
+                    self.runtime.stored(),
                     &self.refill.run_id,
                 ) {
                     Ok(carried) => !carried.is_empty(),
@@ -200,7 +205,7 @@ impl Pass<'_, '_> {
 
     fn settled_before_pass(&self) -> Vec<String> {
         self.runtime
-            .stores()
+            .stored().stores()
             .jobs()
             .settled_leaf_run_ids_pending_build_reclaim()
             .unwrap_or_else(|error| {

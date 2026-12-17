@@ -277,6 +277,8 @@ fn state_for<'a>(repo: &'a Path, old_tip: &str) -> (Source<'a>, AutomationState)
         unresolved: Default::default(),
         associations: Default::default(),
         lookup_retries: Default::default(),
+        risk_classifications: Default::default(),
+        security_lookahead: None,
         active: None,
         stall: None,
     };
@@ -286,7 +288,7 @@ fn state_for<'a>(repo: &'a Path, old_tip: &str) -> (Source<'a>, AutomationState)
 #[test]
 fn missing_git_executable_defers_ancestor_check_instead_of_reporting_divergence() {
     // This fault changes PATH; isolate it from other source tests spawning Git.
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &missing_git_executable_defers_ancestor_check_instead_of_reporting_divergence,
     )) {
         return;
@@ -453,7 +455,7 @@ fn replay(
 
 #[test]
 fn admitted_replay_limit_completes_and_one_past_it_is_refused() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &admitted_replay_limit_completes_and_one_past_it_is_refused,
     )) {
         return;
@@ -471,6 +473,7 @@ fn admitted_replay_limit_completes_and_one_past_it_is_refused() {
             coverage: CoverageClass::LandedCodeReviewV1,
             max_items: 50,
             retries: 1,
+            security_policy: None,
         };
         state.trigger = Some(trigger.clone());
         state.pending_commits = history.old.clone();
@@ -694,6 +697,7 @@ fn replay_moves_a_retained_exclusion_onto_its_canonical_commit() {
         coverage: CoverageClass::LandedCodeReviewV1,
         max_items: 50,
         retries: 0,
+        security_policy: None,
     };
     let landed_at = chrono::DateTime::UNIX_EPOCH;
     let excluded = ExcludedDelivery {
@@ -877,7 +881,7 @@ fn recorded_associations_survive_observation_and_missing_identities_back_off() {
     use orbit_automation::delivery::{self, ActionOutcome, DeliveryHost, Evaluation};
     use orbit_types::workflow::automation::{BatchAttempt, DeliveryAssociation, SourceRevision};
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &recorded_associations_survive_observation_and_missing_identities_back_off,
     )) {
         return;
@@ -930,6 +934,7 @@ fn recorded_associations_survive_observation_and_missing_identities_back_off() {
         coverage: CoverageClass::LandedCodeReviewV1,
         max_items: 50,
         retries: 0,
+        security_policy: None,
     };
     state.trigger = Some(trigger.clone());
     let baseline = AutomationState {
@@ -1046,7 +1051,7 @@ fn timed_out_source_reaps_its_leader_and_kills_the_grandchild() {
         }),
     };
     let git_ceiling = git_ceiling.as_deref().unwrap_or("");
-    if crate::application::run_isolated_test_with_env(
+    if crate::runtime::run_isolated_test_with_env(
         std::any::type_name_of_val(&timed_out_source_reaps_its_leader_and_kills_the_grandchild),
         &[
             ("GIT_CEILING_DIRECTORIES", git_ceiling),
@@ -1139,7 +1144,8 @@ fn held_fetch_lock_consumes_only_the_remaining_source_deadline() {
     )
     .unwrap();
     use crate::app::automation::source::test_support::with_delivery_source_clock;
-    use std::{cell::Cell, rc::Rc};
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     let spent = Rc::new(Cell::new(Duration::ZERO));
     let clock_spent = Rc::clone(&spent);
@@ -1306,7 +1312,7 @@ fn held_quota_refusal_meeting_a_spent_command_budget_defers_as_source_budget_unc
 #[cfg(unix)]
 #[test]
 fn slow_quota_probe_consuming_source_deadline_prevents_spawning_gh() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &slow_quota_probe_consuming_source_deadline_prevents_spawning_gh,
     )) {
         return;
@@ -1425,4 +1431,119 @@ fn slow_quota_probe_consuming_source_deadline_prevents_spawning_gh() {
             "a read admitted past its budget must leave the known record uncharged: {resource:?}"
         );
     }
+}
+
+/// Lane L5: an auto-task source's `gh` child is spawned with the cleared `gh`
+/// environment, not this process's; provider keys never reach it.
+#[cfg(unix)]
+#[test]
+fn source_gh_children_get_only_the_gh_environment() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let gh = orbit_tools::github_quota::FixtureGh::create(root.path(), false).expect("fake gh");
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", root.path().display()),
+        ),
+        ("HOME".to_string(), root.path().display().to_string()),
+        ("GH_TOKEN".to_string(), "operator-token".to_string()),
+        ("ANTHROPIC_API_KEY".to_string(), "provider-key".to_string()),
+        ("ORBIT_TASK_ID".to_string(), "ORB-1".to_string()),
+    ]);
+    let source = Source::new(root.path(), &env);
+    source.ci_cover_pull_request("#1").expect("fake gh answers");
+    assert_eq!(
+        gh.calls(),
+        ["pr view #1 --json state,mergeCommit,url"],
+        "the source ran gh"
+    );
+    assert!(
+        gh.last_environment_names()
+            .iter()
+            .any(|name| name == "GH_TOKEN")
+    );
+    assert_eq!(
+        gh.last_environment_outside_gh_allowlist(),
+        Vec::<String>::new()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn source_app_token_contention_respects_command_budget_without_spawning_gh() {
+    use orbit_common::env::GithubApp;
+    use orbit_common::fs::io::{FileLockOptions, hold_exclusive_file_lock_options};
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let gh = orbit_tools::github_quota::FixtureGh::create(root.path(), false).expect("fake gh");
+    let global_dir = root.path().join("global");
+    let app_dir = global_dir.join("state/github-app");
+    std::fs::create_dir_all(&app_dir).unwrap();
+    std::fs::set_permissions(&app_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let app = GithubApp {
+        client_id: "Iv1.test".into(),
+        installation_id: 99,
+        private_key: root.path().join("missing.pem"),
+        global_dir,
+    };
+    let lock_target = app_dir.join("installation-99.json");
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        let _lock = hold_exclusive_file_lock_options(
+            &lock_target,
+            "contending app refresh",
+            FileLockOptions::default(),
+        )
+        .unwrap();
+        ready_tx.send(()).unwrap();
+        let _ = release_rx.recv_timeout(Duration::from_secs(30));
+    });
+    ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", root.path().display()),
+        ),
+        ("HOME".to_string(), root.path().display().to_string()),
+    ])
+    .with_github(Some(app), Some("test"));
+
+    let spent = std::rc::Rc::new(std::cell::Cell::new(Duration::ZERO));
+    let clock_spent = std::rc::Rc::clone(&spent);
+    let origin = Instant::now();
+    let started = Instant::now();
+    let err = crate::app::automation::source::test_support::with_delivery_source_clock(
+        move || origin + clock_spent.get(),
+        || {
+            let source = Source::new(root.path(), &env);
+            spent.set(crate::app::automation::source::SOURCE_DEADLINE - Duration::from_millis(80));
+            source.ci_cover_pull_request("#1")
+        },
+    )
+    .expect_err("contended App lock must expire source deadline");
+    let elapsed = started.elapsed();
+    drop(release_tx);
+    holder.join().unwrap();
+
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "source App lock wait must stop at 80 ms budget, took {elapsed:?}"
+    );
+    assert!(
+        matches!(
+            err,
+            AutomationError::Deferred(DeferredReason::SourceDeadline)
+        ),
+        "expected SourceDeadline, got {err:?}"
+    );
+    assert!(
+        gh.calls().is_empty(),
+        "expired App lock must not spawn gh: {:?}",
+        gh.calls()
+    );
 }

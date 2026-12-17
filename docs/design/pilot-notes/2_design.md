@@ -2,8 +2,8 @@
 title: Pilot Notes — Design
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-11-28
-last_validated: 2026-11-28
+updated_date: 2026-12-09
+last_validated: 2026-12-09
 status: Accepted
 feature: pilot-notes
 doc_role: design
@@ -188,8 +188,8 @@ The trace below is from code at base `1d5d716ea`. It was not run on a live host.
 2. `pilots` runs `task_pilot` (`task_pilot_pipeline.yaml:193-214`). `prepare_provider_envelope`
    builds its prompt (`crates/orbit-engine/src/activity_job/cli_runner/orchestrator/dispatch/provider/preparation.rs:35`)
    and appends the `Pilot notes` section (`preparation.rs:164-177`).
-3. That section comes from `OrbitRuntime::pilot_notes_for_activity`
-   (`crates/orbit-core/src/application/tag_instructions.rs:70-85`). It reads the owner's
+3. That section comes from `pilot_notes_for_activity`
+   (`crates/orbit-core/src/unit/tag_instruction.rs:70-85`). It reads the owner's
    `[workflow.pilot_notes]` table and each committed file at the pilot input's
    `source_revision`. A leaf's config and files never reach it.
 4. `apply` (`task_pilot_pipeline.yaml:220-221`) writes the assessment (§4).
@@ -198,7 +198,7 @@ The trace below is from code at base `1d5d716ea`. It was not run on a live host.
 binary. Its tool deny list names Orbit tools such as `orbit.pipeline.invoke`, but not the
 `orbit run` command, and its program deny list names no `orbit` binary
 (`crates/orbit-core/assets/activities/agent_implement.yaml:690-712`). A worker-bound CLI call
-stays local (`crates/orbit-cli/src/command/host_route.rs:116-126`). The submission then runs
+stays local (`crates/orbit-cli/src/command/host_route/preflight.rs:89-99`). The submission then runs
 as follows:
 
 1. `PilotRequest::submit` refuses any explicit task that is not `proposed` or `backlog`
@@ -208,7 +208,7 @@ as follows:
    (`crates/orbit-core/src/app/run/pipeline/admission.rs:427-431`).
 3. `spawn_process` registers the child with the authority store
    (`crates/orbit-core/src/app/run/pipeline/worker/supervisor.rs:315-317`).
-   `RuntimeKernel::register_worker_process` binds the child's PID to the nested process's worker
+   `Stored::register_worker_process` binds the child's PID to the nested process's worker
    invocation (`crates/orbit-runtime/src/run/worker_coordination.rs:72-78`). The nested `orbit`
    is a worker because its binding resolves through a live ancestor
    (`crates/orbit-runtime/src/stored/recovery_authority/worker.rs:86-93`).

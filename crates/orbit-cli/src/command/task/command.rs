@@ -1,7 +1,6 @@
 use clap::{ArgMatches, Args, Command, FromArgMatches, Subcommand};
 use orbit_common::governance::task::{TASK, TaskVerb};
 
-use super::super::operation_args::Invocation;
 use super::archive::TaskArchiveArgs;
 use super::export::TaskExportArgs;
 use super::import::TaskImportArgs;
@@ -11,6 +10,7 @@ use super::reindex::TaskReindexArgs;
 use super::settle_merged::TaskSettleMergedArgs;
 use crate::command::locks::LocksContentionArgs;
 use crate::command::operation::DispatchContext;
+use crate::command::operation_args::Invocation;
 use crate::command::{CommandOut, ExecuteCore};
 
 const TASK_AFTER_HELP: &str = "\
@@ -48,8 +48,9 @@ pub enum TaskSubcommand {
     Operation(TaskInvocation),
     /// Archive a task
     Archive(TaskArchiveArgs),
-    /// Re-check tasks blocked by a missing provider launcher or transient
-    /// infrastructure; `--confirm` returns the cleared ones to backlog
+    /// Re-check tasks blocked by a missing provider launcher or transient infrastructure
+    ///
+    /// `--confirm` returns the cleared ones to backlog.
     RecheckBlocked(TaskRecheckBlockedArgs),
     /// Settle tasks to done whose delivery pull request was merged outside
     /// Orbit
@@ -83,6 +84,15 @@ impl TaskSubcommand {
 pub enum TaskInvocation {
     Registry(Invocation<TaskVerb>),
     Contention(LocksContentionArgs),
+}
+
+impl TaskInvocation {
+    fn execute_in(self, context: &DispatchContext<'_>) -> CommandOut {
+        match self {
+            Self::Registry(invocation) => super::operation::execute(invocation, context),
+            Self::Contention(args) => ExecuteCore::execute(args, context.core()?),
+        }
+    }
 }
 
 impl Subcommand for TaskInvocation {
@@ -126,14 +136,5 @@ impl FromArgMatches for TaskInvocation {
     fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
         *self = Self::from_arg_matches(matches)?;
         Ok(())
-    }
-}
-
-impl TaskInvocation {
-    fn execute_in(self, context: &DispatchContext<'_>) -> CommandOut {
-        match self {
-            Self::Registry(invocation) => super::operation::execute(invocation, context),
-            Self::Contention(args) => ExecuteCore::execute(args, context.core()?),
-        }
     }
 }

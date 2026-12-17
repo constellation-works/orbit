@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 use super::{model, projection, scoring};
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// At most one stored forecast per workspace per this many minutes.
 pub(super) const STORE_INTERVAL_MINUTES: i64 = 60;
@@ -27,7 +27,7 @@ const SNAPSHOT_KEY: &str = "snapshot";
 /// stored snapshot, is from the current model and is no older than two
 /// store intervals. Its calibration is the one scored at store time.
 pub(super) fn stored_forecast_response(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     now: DateTime<Utc>,
 ) -> Result<Option<Value>, OrbitError> {
     let Some(latest) = super::backlog_forecasts(runtime, 1)?.into_iter().next() else {
@@ -191,7 +191,7 @@ pub(super) fn persist_forecast(
             result[SNAPSHOT_KEY] = response.clone();
             row.result_json = result.to_string();
             match super::record_backlog_forecast(
-                runtime,
+                runtime.stored(),
                 row,
                 Duration::minutes(STORE_INTERVAL_MINUTES),
             ) {

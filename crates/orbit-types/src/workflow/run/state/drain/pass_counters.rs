@@ -4,9 +4,19 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// What limited one drain admission pass. Every counted pass has exactly one
-/// outcome; the first that applies, in declaration order after `admitted`,
-/// is the one recorded.
+/// What limited one drain admission pass. The local admission and pull pass
+/// classifiers choose an outcome using separate rules:
+///
+/// - Local admission checks admitted, stopped or shutting down, throttled,
+///   no admissible candidate, ceiling full, gap-fit held, then deferred. A
+///   busy-store deferral is recorded as failed separately.
+/// - Pull passes check admitted, failed, degraded or non-forecast refusal,
+///   throttled, forecast no-headroom (`gap_fit_held`), ceiling full, owner
+///   idle (`no_candidate`), then stopped or reconciliation held.
+///
+/// Pull gap fit can therefore take precedence over ceiling-full and owner-idle
+/// outcomes. The declaration order and [`Self::ALL`] are a shared display
+/// order; they do not define a common precedence.
 #[derive(
     Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, Default,
 )]
@@ -38,7 +48,7 @@ pub enum DrainPassOutcome {
 }
 
 impl DrainPassOutcome {
-    /// Every outcome, in precedence order.
+    /// Every outcome in shared display order.
     pub const ALL: [Self; 8] = [
         Self::Admitted,
         Self::Failed,
@@ -109,30 +119,6 @@ pub struct DrainPassCounters {
 }
 
 impl DrainPassCounters {
-    /// Add one pass.
-    pub fn count(&mut self, observation: &DrainPassObservation, at: DateTime<Utc>) {
-        self.passes = self.passes.saturating_add(1);
-        self.last_counted_at = at;
-        bump(&mut self.outcomes, observation.outcome);
-        if observation.outcome == DrainPassOutcome::Throttle {
-            for resource in &observation.throttled {
-                bump(&mut self.throttle_by_resource, resource.clone());
-            }
-        }
-        if observation.outcome == DrainPassOutcome::Held {
-            bump(
-                &mut self.held_by_reason,
-                observation
-                    .held_reason
-                    .clone()
-                    .unwrap_or_else(|| "unknown".to_string()),
-            );
-        }
-        for reason in &observation.waiting_reasons {
-            bump(&mut self.waiting_by_reason, reason.clone());
-        }
-    }
-
     /// The passes that had `outcome`.
     #[must_use]
     pub fn outcome(&self, outcome: DrainPassOutcome) -> u64 {
@@ -210,6 +196,30 @@ impl DrainPassCounters {
     /// `7 (58%)`.
     fn counted(&self, count: u64) -> String {
         format!("{count} ({:.0}%)", self.share(count) * 100.0)
+    }
+
+    /// Add one pass.
+    pub fn count(&mut self, observation: &DrainPassObservation, at: DateTime<Utc>) {
+        self.passes = self.passes.saturating_add(1);
+        self.last_counted_at = at;
+        bump(&mut self.outcomes, observation.outcome);
+        if observation.outcome == DrainPassOutcome::Throttle {
+            for resource in &observation.throttled {
+                bump(&mut self.throttle_by_resource, resource.clone());
+            }
+        }
+        if observation.outcome == DrainPassOutcome::Held {
+            bump(
+                &mut self.held_by_reason,
+                observation
+                    .held_reason
+                    .clone()
+                    .unwrap_or_else(|| "unknown".to_string()),
+            );
+        }
+        for reason in &observation.waiting_reasons {
+            bump(&mut self.waiting_by_reason, reason.clone());
+        }
     }
 }
 

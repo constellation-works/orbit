@@ -117,7 +117,9 @@ struct LeaseApp;
 
 impl App for LeaseApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {

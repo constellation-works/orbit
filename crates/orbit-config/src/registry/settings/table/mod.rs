@@ -26,11 +26,7 @@ use serde_json::{Value as JsonValue, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::super::allowed::{PERCENT, each_of, format, integers, integers_from, one_of};
-use super::super::{
-    CODEX_APPROVAL_POLICIES, ConfigAllowedValues, ConfigKeyDescriptor, ConfigKeyTier,
-    ConfigSection, DEFAULT_WORKFLOW_BASE_BRANCH,
-};
+use super::act;
 use super::resolve;
 use super::resolve::{
     DEFAULT_RETENTION_DAYS, DEFAULT_WORKER_MEMORY_HIGH, DEFAULT_WORKER_MEMORY_MAX,
@@ -54,6 +50,11 @@ use crate::crew_task_type::TaskTypeDefinition;
 use crate::lock_modes::RawLockModeEntry;
 use crate::memory_limit::MemoryLimit;
 use crate::operation;
+use crate::registry::allowed::{PERCENT, each_of, format, integers, integers_from, one_of};
+use crate::registry::{
+    CODEX_APPROVAL_POLICIES, ConfigAllowedValues, ConfigKeyDescriptor, ConfigKeyTier,
+    ConfigSection, DEFAULT_WORKFLOW_BASE_BRANCH,
+};
 use crate::regression_layers::RegressionLayerDefinition;
 
 macro_rules! define_config_settings {
@@ -89,6 +90,8 @@ macro_rules! define_config_settings {
         pub struct ConfigSnapshot {
             /// Derived security invariant, shown by `config show` but not settable.
             pub execution_env_inherit: bool,
+            /// Layer that chose the GitHub mode.
+            pub github_source: Option<&'static str>,
             $(
                 #[doc = $description]
                 pub $field: $resolved,
@@ -132,12 +135,13 @@ macro_rules! define_config_settings {
                 config_path: &Path,
                 crews: &BTreeMap<String, Crew>,
                 env_default: Option<&str>,
-                options: AdmissionOptions,
+                options: AdmissionOptions<'_>,
             ) -> Result<Self, OrbitError> {
                 let AdmissionOptions {
                     require_default_crew,
                     auto_memory_threshold,
                     scope,
+                    acts_crews,
                 } = options;
                 $(let $field: $resolved = {
                     let raw_value: Option<$raw> = $crate::config_document::read_typed_config_value(document, $key, config_path)?;
@@ -145,9 +149,29 @@ macro_rules! define_config_settings {
                 };)+
                 let mut snapshot = Self {
                     execution_env_inherit: false,
+                    github_source: None,
                     $($field,)+
                 };
-                snapshot.finish_admission(crews, env_default, require_default_crew, scope)?;
+                if matches!(scope, AdmissionScope::Layered) && snapshot.github_auth == "app" {
+                    for (key, present) in [
+                        ("client_id", snapshot.machine_github_app_client_id.is_some()),
+                        ("installation_id", snapshot.machine_github_app_installation_id.is_some()),
+                        ("private_key", snapshot.machine_github_app_private_key.is_some()),
+                    ] {
+                        if !present {
+                            return Err(OrbitError::InvalidInput(format!(
+                                "github.auth = app requires machine.github.app.{key} globally"
+                            )));
+                        }
+                    }
+                }
+                snapshot.finish_admission(
+                    crews,
+                    env_default,
+                    require_default_crew,
+                    scope,
+                    acts_crews,
+                )?;
                 let memory_high = match auto_memory_threshold {
                     AutoConcurrencyMemoryThreshold::EffectiveLayer =>
                         Some(snapshot.workflow_resource_throttle_memory_high_percent),
@@ -172,6 +196,7 @@ macro_rules! define_config_settings {
                 key: &str,
                 config_path: &Path,
                 crews: &BTreeMap<String, Crew>,
+                acts_crews: Option<&BTreeMap<String, Crew>>,
             ) -> Result<Option<JsonValue>, OrbitError> {
                 let mut snapshot = self.clone();
                 match key {
@@ -181,7 +206,13 @@ macro_rules! define_config_settings {
                     },)+
                     _ => return Ok(None),
                 }
-                snapshot.finish_admission(crews, None, false, AdmissionScope::Layered)?;
+                snapshot.finish_admission(
+                    crews,
+                    None,
+                    false,
+                    AdmissionScope::Layered,
+                    acts_crews,
+                )?;
                 Ok(snapshot.value_for(key))
             }
 

@@ -45,6 +45,7 @@ fn truncated_candidate_status_marks_the_omitted_count_as_a_lower_bound() {
     )
     .expect("add task");
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
@@ -54,6 +55,7 @@ fn truncated_candidate_status_marks_the_omitted_count_as_a_lower_bound() {
     // temporary worktrees root through the runtime env, not the process.
     let env = orbit_common::Env::from_vars(
         runtime
+            .base()
             .env()
             .vars()
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
@@ -63,11 +65,15 @@ fn truncated_candidate_status_marks_the_omitted_count_as_a_lower_bound() {
             )]),
     );
     let runtime = crate::test_support::with_runtime_env(runtime, env);
-    let path = run_worktree_paths(runtime.env(), &runtime.paths().repo_root, &run)
-        .expect("worktree path")
-        .into_iter()
-        .next()
-        .expect("one path");
+    let path = run_worktree_paths(
+        runtime.base().env(),
+        &runtime.base().paths().repo_root,
+        &run,
+    )
+    .expect("worktree path")
+    .into_iter()
+    .next()
+    .expect("one path");
     std::fs::create_dir_all(&path).expect("worktree dir");
     git(&path, &["init", "-b", "main"]);
     std::fs::write(path.join("README"), "kept\n").expect("readme");
@@ -103,7 +109,7 @@ fn truncated_candidate_status_marks_the_omitted_count_as_a_lower_bound() {
 
 #[test]
 fn stopped_uncommitted_candidates_refuse_plain_requeue() {
-    use crate::application::contracts::EngineHostPort;
+    use crate::app::task::EngineHostPort;
     use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
     use orbit_store::TaskReservationReleaseReason;
     use orbit_types::workflow::{FailureActivityCheckpoint, JobRunState, PipelineState};
@@ -121,6 +127,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
     let worktrees = root.path().join("worktrees");
     let env = orbit_common::Env::from_vars(
         runtime
+            .base()
             .env()
             .vars()
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
@@ -142,13 +149,18 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         )
         .expect("task");
         let run = runtime
+            .stored()
             .stores()
             .jobs()
             .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
             .expect("run");
-        let path = run_worktree_paths(runtime.env(), &runtime.paths().repo_root, &run)
-            .expect("path")
-            .remove(0);
+        let path = run_worktree_paths(
+            runtime.base().env(),
+            &runtime.base().paths().repo_root,
+            &run,
+        )
+        .expect("path")
+        .remove(0);
         std::fs::create_dir_all(&path).expect("directory");
         git(&path, &["init", "-b", "main"]);
         git(&path, &["commit", "--allow-empty", "-m", "base"]);
@@ -162,6 +174,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
             });
         }
         runtime
+            .stored()
             .stores()
             .jobs()
             .write_run_state(&run.run_id, &state)
@@ -201,8 +214,8 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         if !blocked_by_agent {
             use crate::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
             let observed = task::final_recovery_revision(
-                &runtime,
-                &task::get_task(&runtime, &task.id).expect("task"),
+                runtime.stored(),
+                &task::get_task(runtime.stored(), &task.id).expect("task"),
             )
             .expect("revision");
             let decision = json!({
@@ -246,7 +259,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
                     .contains("resumes on its preserved candidate")
             );
         }
-        let before = task::get_task(&runtime, &task.id).expect("task");
+        let before = task::get_task(runtime.stored(), &task.id).expect("task");
         let error = task::requeue_task_as_operator(
             &runtime,
             &task.id,
@@ -264,7 +277,10 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         ] {
             assert!(error.contains(expected), "{expected}: {error}");
         }
-        assert_eq!(task::get_task(&runtime, &task.id).expect("task"), before);
+        assert_eq!(
+            task::get_task(runtime.stored(), &task.id).expect("task"),
+            before
+        );
         let moved = path.with_extension("unavailable");
         std::fs::rename(&path, &moved).expect("hide checkout");
         let unavailable = task::requeue_task_as_operator(
@@ -277,7 +293,10 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         .expect_err("missing checkout must be protected")
         .to_string();
         assert!(unavailable.contains("no longer exists"), "{unavailable}");
-        assert_eq!(task::get_task(&runtime, &task.id).expect("task"), before);
+        assert_eq!(
+            task::get_task(runtime.stored(), &task.id).expect("task"),
+            before
+        );
         std::fs::rename(&moved, &path).expect("restore checkout");
         task::requeue_task_as_operator(
             &runtime,
@@ -288,7 +307,9 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         )
         .expect("discard");
         assert_eq!(
-            task::get_task(&runtime, &task.id).expect("task").status,
+            task::get_task(runtime.stored(), &task.id)
+                .expect("task")
+                .status,
             TaskStatus::Backlog
         );
     }

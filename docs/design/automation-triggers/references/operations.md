@@ -2,8 +2,8 @@
 type: design
 summary: "Delivery automation operations [ORB-11330]"
 tags: [automation-triggers]
-last_updated: 2026-11-18
 last_validated: 2026-11-18
+created_date: 2026-09-05
 ---
 
 # Delivery automation operations [ORB-11330]
@@ -117,7 +117,18 @@ updates that ref. The same row, `orbit config show` and the drain probe report
 whether it is on and when its next batch is due. See the
 [review gate](../../review-gate/2_design.md).
 
-The coverage a new delivery trigger may select is `landed_code_review_v1`.
+The coverages a new delivery trigger may select are `landed_code_review_v1` and
+`scoped_security_review_v1`. The security coverage fires immediately on a delivery
+that touches a trust boundary or an unmapped path, without waiting for `threshold`
+or `max_wait_minutes`, and a before-PR code-review certificate never excludes a
+landing from it. The optional `security_policy` (`boundaries`, `low_risk_paths`)
+extends the built-in path rules and is accepted with either coverage. With
+`landed_code_review_v1` it also classifies each landing: a trust-boundary or unmapped
+landing makes review due at once, and every batch carries a security scope that its
+coverage evidence must settle, even when all its landings are low risk. Changing it leaves the existing consumer held
+with its debt retained; `recover --adopt-settings` refuses with
+`security_policy_changed` when it differs from the recorded one. Restore the
+recorded definition to resume that consumer under its existing policy.
 `integrated_qa_v1` is retired. Persisted batches, coverage evidence, automation
 state, and a not-yet-refreshed definition still decode it; auto-task add and a
 schedule update refuse to select it. Threshold must be
@@ -143,17 +154,24 @@ budget. Normal job admission still checks capacity and grants.
 The existing CLI supports `orbit auto-task add` / `update` with
 `--deliveries-landed '<JSON trigger object>'`, mutually exclusive with cron and
 interval flags. MCP add/update accept the same object in `schedule`. Creation
-remains disabled. Preview a definition before enabling it:
+remains disabled. Preview a definition before enabling it to inspect the
+resolved owner:
 
 ```sh
 orbit auto-task show delivery-code-review --preview --json
 ```
 
-Preview reports the owner identity, proposed baseline and existing debt without
-creating tasks, submitting jobs or moving checkpoints. Inspect the configured
-integration branch, independent of the executor worktree HEAD. The first enabled
-observation records an explicit baseline exclusion; it does not certify that old
-history was examined. Source repository identity and branch are retained.
+For a new disabled definition with no recorded state, preview reports the
+resolved owner and `disabled` without reading the branch head, so there is no
+proposed baseline to inspect yet. Resolve ownership before enabling. Once the
+owned definition is enabled but has not had its first real evaluation, preview
+projects the configured branch head as `would_baseline` without writing state.
+After an evaluator pass records a baseline, preview reports that recorded
+baseline and any existing debt. It reads the configured integration branch,
+independent of the executor worktree HEAD, and never creates tasks, submits jobs
+or moves checkpoints. The first enabled observation records an explicit baseline
+exclusion; it does not certify that old history was examined. Source repository
+identity and branch are retained.
 
 To migrate, first inspect and disable the corresponding legacy time-triggered
 consumer, finish any existing open sweep, review the delivery template, resolved owner and branch,
@@ -421,8 +439,9 @@ continues the same pass, so the consumer keeps admitting and `orbit doctor`
 stays healthy. Later ticks see the adopted identity and repeat nothing.
 
 The evaluator never adopts an edit `--adopt-settings` would refuse — a changed
-branch, repository, owner machine or coverage class, or an action still claimed
-or admitted whose task remains open or whose liveness is unknown — nor one it cannot judge alone: legacy state with no recorded
+branch, repository, owner machine, coverage class or security policy, or an
+action still claimed or admitted whose task remains open or whose liveness is
+unknown — nor one it cannot judge alone: legacy state with no recorded
 trigger (`coverage_unverifiable`), a state-member consumer, or a consumer
 already stalled for an operator (`consumer_stalled`). Those still report
 `definition_changed` and admit nothing while every obligation stays retained.
@@ -474,11 +493,19 @@ applied: `unknown_consumer`, `member_consumer`, `owned_elsewhere`,
 `ownership_unresolved`, `branch_changed`, `repository_changed`, `owner_changed`, `coverage_changed`,
 `coverage_unverifiable`, `active_execution`, `settings_unchanged`,
 `recovery_mode_conflict` (replay combined with adopt or reissue),
+`security_policy_changed` (the path rules differ from the recorded policy),
 `no_settled_action`, `action_evidenced`, `definition_changed` (a reissue that
 does not also adopt the identity it would run under) or `missing_authorization`
 (no reason or actor). A change of workspace, owner machine, repository, branch
 or coverage class is never adopted: those change what the retained debt means,
-so settle the old consumer's debt and preview a new baseline instead. An action
+so settle the old consumer's debt and preview a new baseline instead. A changed
+`security_policy` is also never adopted because it changes how retained debt is
+classified. Restore the recorded definition and let the old consumer settle its
+debt under that policy. To move to a new policy, settle all old-policy debt
+first. Then update the policy, preview `orbit auto-task reset <name> --json` and
+inspect the new baseline. Apply the reasoned reset only after confirming it
+will not discard outstanding obligations; reset starts the new consumer
+position at the branch head. An action
 that is claimed or admitted and still live has to settle first. A claimed or admitted action whose task
 is already terminal without evidence its settlement would accept counts as
 settled: it is reissuable and does not refuse as `active_execution`, even
@@ -893,12 +920,14 @@ execution claims still guard manual starts.
 preparation and apply. Eligibility selects never-assessed tasks for their first
 automatic pilot. Once a task has an applied assessment, unrelated material or
 policy edits leave it settled. The routine, drain and scheduled discovery
-queue a fresh pilot when the description or criteria changed after the applied
-assessment and no live execution claim holds the task, and a failed repilot holds it until its meaning changes again or an
+queue a fresh pilot when the description, criteria or shipped feasibility rules
+changed after the applied assessment and no live execution claim holds the
+task. A failed repilot holds it until its meaning changes again or an
 operator acts. Request another pilot explicitly with
 `orbit task repilot <id>`, `orbit.task.recover` action `repilot`, task update `repilot: true`, or a
-decision option action `re_pilot`. Description/criteria edits hold dispatch as
-`pilot_assessment_stale` until a new assessment completes, unless an operator skips pilot admission with `no-pilot`. Adding the tag after a receipt or while a pilot is pending requires operator authority; unverified review findings and other readiness and delivery holds still apply. When the latest assessment holds promotion, that request runs as a re-check [ORB-21124]: the pilot gets the prior assessment, its holding findings and a field-level task diff, returns `resolved`, `still_holds` or `changed` per holding finding, and apply keeps the untouched prior fields under the same revision proofs (`mode: recheck`, `prior_assessment_id`). It falls back to a full assessment, recording `mode_reason`, when selector-path objects changed since the prior source revision, the title or description changed beyond a 0.6 word-set similarity, the prior is older than the `task_pilot_pipeline` input `recheck_max_age_hours` (default 72, 0 disables), the prior was itself a re-check, or the operator asked for `--full` (`full_pilot: true`). Each key resolves routine block, then `config.toml`
+decision option action `re_pilot`. Requirements edits and outdated feasibility
+rules hold dispatch as
+`pilot_assessment_stale` until a new assessment completes, unless an operator skips pilot admission with `no-pilot`. Adding the tag after a receipt or while a pilot is pending requires operator authority. Unverified review findings and other readiness and delivery holds still apply. When the latest assessment holds promotion, that request runs as a re-check [ORB-21124]: the pilot gets the prior assessment, its holding findings and a field-level task diff, returns `resolved`, `still_holds` or `changed` per holding finding, and apply keeps the untouched prior fields under the same revision proofs (`mode: recheck`, `prior_assessment_id`). It falls back to a full assessment, recording `mode_reason`, when the prior receipt lacks the current feasibility rules, selector-path objects changed since the prior source revision, the title or description changed beyond a 0.6 word-set similarity, the prior is older than the `task_pilot_pipeline` input `recheck_max_age_hours` (default 72, 0 disables), the prior was itself a re-check, or the operator asked for `--full` (`full_pilot: true`). Each key resolves routine block, then `config.toml`
 `[workflow.task_pilot_freshness]`, then the default: `material_fields`
 `[title, description, criteria, plan, selectors]` and `source_sensitivity:
 ignore`. The opt-in fields are `tags`, `crew` (with the resolved

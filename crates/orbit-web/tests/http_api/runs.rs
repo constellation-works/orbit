@@ -973,9 +973,7 @@ fn run_logs_body(fixture: &Fixture) {
     // A legacy capture written before blobs were redacted on write.
     let blob = |name: char, text: String| {
         let blob_ref = name.to_string().repeat(64);
-        let dir = fixture
-            .runtime
-            .data_root()
+        let dir = orbit_core::runtime::data_root(fixture.runtime.base())
             .join("state/audit/blobs")
             .join(&blob_ref[..2]);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1099,9 +1097,11 @@ fn pull_request_holds_body(fixture: &Fixture) {
     });
     persist_admission(&store, &workspace, &request.request_id, &admission);
     let runtime = &fixture.runtime;
-    let settlements =
-        orbit_core::unit::distributed::pull_drain_refused_settlements(runtime, &drain.run_id)
-            .unwrap();
+    let settlements = orbit_core::unit::distributed::pull_drain_refused_settlements(
+        runtime.stored(),
+        &drain.run_id,
+    )
+    .unwrap();
     let expected = serde_json::to_value(settlements).unwrap();
     assert_eq!(expected.as_array().unwrap().len(), 1);
     assert_eq!(expected[0]["reason"], "owner validation commands missing");
@@ -1385,11 +1385,12 @@ fn cancel_and_replay_body(fixture: &Fixture) {
     let seed = |run_id: &str, state: JobRunState| {
         let run = make_job_run(run_id, "replay_fixture", state, Utc::now(), None);
         second
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&second.workspace_id().unwrap(), &run, None)
+                    .put(&second.base().workspace_id().unwrap(), &run, None)
             })
             .unwrap();
     };
@@ -1460,11 +1461,12 @@ fn run_detail_workspace_id_body(fixture: &Fixture) {
         None,
     );
     second
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&second.workspace_id().unwrap(), &run, None)
+                .put(&second.base().workspace_id().unwrap(), &run, None)
         })
         .unwrap();
     let local = fixture.seed_run("jrun-local-c1", "owner_fixture", JobRunState::Success);

@@ -2,28 +2,24 @@
 //! file per trait.
 
 mod dispatch;
-
 mod environment;
-
 mod lifecycle;
-
 mod private_vcs;
-
 mod recovery;
-
 mod review;
 
-use orbit_engine::{RunSettings, RuntimeHostProcessEnvironment};
+use orbit_engine::RunSettings;
 use std::sync::Arc;
 
-use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
+use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// Adapter that implements `orbit-engine`'s host traits over a borrowed
-/// [`OrbitRuntime`], holding the run settings resolved when it was built.
+/// [`Run`], holding the run settings resolved when it was built.
 #[derive(Clone)]
 pub struct EngineHost<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     run_settings: Arc<RunSettings>,
     /// The executing run this host serves, when bound to a run or inside a
     /// detached pipeline worker. Mutating task and remote VCS operations
@@ -39,17 +35,17 @@ impl<'a> EngineHost<'a> {
     /// of this build or a value `runtime` already holds (configuration,
     /// paths, the workspace binding and the actor), and `runtime` is borrowed
     /// for as long as the adapter lives.
-    pub fn new(runtime: &'a OrbitRuntime) -> Self {
-        let settings = runtime.settings();
+    pub fn new(runtime: &'a Run) -> Self {
+        let settings = runtime.base().settings();
         let run_settings = RunSettings {
-            completion_hold_rules: crate::runtime::RuntimeKernel::completion_hold_rules(runtime)
-                .to_vec(),
-            workspace_base_branch: crate::runtime::RuntimeKernel::workspace_base_branch(runtime)
-                .to_string(),
+            execution: runtime.base().environment().execution().clone(),
+            completion_hold_rules: runtime.base().completion_hold_rules().to_vec(),
+            workspace_base_branch: runtime.base().workspace_base_branch().to_string(),
             unlocked_path_validation: orbit_engine::UnlockedPathValidation {
                 paths: settings.unlocked_context_paths().patterns().to_vec(),
                 commands: settings.unlocked_path_validation_commands().to_vec(),
             },
+            post_sync_check_commands: settings.post_sync_check_commands().to_vec(),
             generated_paths: settings
                 .generated_paths()
                 .iter()
@@ -64,21 +60,40 @@ impl<'a> EngineHost<'a> {
             )),
             activity_wall_clock_timeouts: settings.activity_wall_clock_timeouts().clone(),
             requires_claude_worker_credential: cfg!(target_os = "macos"),
-            validation_build_output_env: runtime.validation_env_policy().build_output_env.clone(),
-            orbit_registry_root: Some(runtime.paths().global_dir.to_string_lossy().into_owned()),
+            validation_build_output_env: runtime
+                .base()
+                .validation_env_policy()
+                .build_output_env
+                .clone(),
+            orbit_registry_root: Some(
+                runtime
+                    .base()
+                    .paths()
+                    .global_dir
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
             orbit_workspace_selector: runtime
+                .base()
                 .workspace_runtime_binding()
                 .map(|binding| binding.logical_workspace_id.trim())
                 .filter(|selector| !selector.is_empty())
                 .map(ToOwned::to_owned),
-            repo_root: Some(runtime.paths().repo_root.to_string_lossy().into_owned()),
+            repo_root: Some(
+                runtime
+                    .base()
+                    .paths()
+                    .repo_root
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
             worktree_reclaim_patterns: settings.worktree_reclaim().to_vec(),
             worktree_parked_reclaim_after_hours: Some(
                 settings.worktree_parked_reclaim_after_hours(),
             ),
-            data_root: runtime.data_root_path().to_path_buf(),
-            actor_model_identity: actor_model_identity(runtime),
-            pr_config: crate::runtime::RuntimeKernel::pr_config(runtime).clone(),
+            data_root: runtime.base().data_root_path().to_path_buf(),
+            actor_model_identity: actor_model_identity(runtime.base()),
+            pr_config: runtime.base().pr_config().clone(),
         };
         Self {
             runtime,
@@ -102,17 +117,11 @@ impl<'a> EngineHost<'a> {
         let Some(run_id) = self.bound_run_id.as_deref() else {
             return Ok(());
         };
-        crate::app::run::ensure_run_not_terminal(self.runtime.stores().jobs(), run_id)
+        crate::app::run::ensure_run_not_terminal(self.runtime.stored().stores().jobs(), run_id)
     }
 }
 
-impl RuntimeHostProcessEnvironment for EngineHost<'_> {
-    fn process_env(&self) -> orbit_common::Env {
-        self.runtime.env().clone()
-    }
-}
-
-impl EngineHostPort for OrbitRuntime {
+impl EngineHostPort for Run {
     type Host<'a> = EngineHost<'a>;
 
     fn engine_host(&self) -> EngineHost<'_> {
@@ -125,7 +134,7 @@ impl EngineHostPort for OrbitRuntime {
 }
 
 /// The model label an agent actor writes under, or `None` for any other actor.
-pub(super) fn actor_model_identity(runtime: &OrbitRuntime) -> Option<String> {
+pub(super) fn actor_model_identity(runtime: &Base) -> Option<String> {
     matches!(
         runtime.actor().kind,
         crate::runtime::context::ActorKind::Agent

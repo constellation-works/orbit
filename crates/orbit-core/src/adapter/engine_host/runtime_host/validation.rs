@@ -2,14 +2,16 @@
 
 use orbit_common::OrbitError;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Runs whose last validated tree one process keeps [ORB-16784].
 const MAX_VALIDATED_TREE_RUNS: usize = 256;
 
 pub(super) fn attach_claim_validation_log(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     path: &str,
     content: Vec<u8>,
 ) -> Result<(), OrbitError> {
@@ -36,14 +38,14 @@ pub(super) fn attach_claim_validation_log(
 }
 
 pub(super) fn attach_task_validation_log(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     run_id: &str,
     path: &str,
     content: Vec<u8>,
 ) -> Result<(), OrbitError> {
     orbit_types::task::validate_relative_artifact_path(path)?;
-    let task = task::get_task(runtime, task_id)?;
+    let task = task::get_task(runtime.stored(), task_id)?;
     if task.job_run_id.as_deref() != Some(run_id) {
         return Err(OrbitError::PolicyDenied(format!(
             "run '{run_id}' does not own task '{task_id}'; it cannot attach validation evidence"
@@ -67,15 +69,15 @@ pub(super) fn attach_task_validation_log(
 }
 
 pub(super) fn record_flaky_validation(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     record: &orbit_types::workflow::FlakyValidation,
     bound_run_id: Option<&str>,
 ) -> Result<(), OrbitError> {
     if let Some(run_id) = bound_run_id {
-        crate::app::run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+        crate::app::run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
     }
-    crate::app::review::flaky::record_frictions(runtime, task_id, record)?;
+    crate::app::review::flaky::record_frictions(runtime.host(), task_id, record)?;
     super::task_automation::apply_task_automation_update(
         runtime,
         task_id,
@@ -98,11 +100,11 @@ pub(super) fn record_flaky_validation(
 }
 
 pub(super) fn record_validated_tree(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     tree: &orbit_engine::ValidatedTree,
 ) -> Result<(), OrbitError> {
     // A claimed leaf's validation is its owner's evidence, not this host's.
-    if runtime.role().is_worker() {
+    if runtime.base().role().is_worker() {
         return Ok(());
     }
     let mut trees = runtime
@@ -118,10 +120,10 @@ pub(super) fn record_validated_tree(
 }
 
 pub(super) fn validated_tree(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     run_id: &str,
 ) -> Result<Option<orbit_engine::ValidatedTree>, OrbitError> {
-    if runtime.role().is_worker() {
+    if runtime.base().role().is_worker() {
         return Ok(None);
     }
     Ok(runtime
@@ -133,7 +135,7 @@ pub(super) fn validated_tree(
 }
 
 pub(super) fn admit_owed_criteria(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     run_id: &str,
     owed: &[orbit_types::workflow::OwedCriterion],
@@ -142,7 +144,7 @@ pub(super) fn admit_owed_criteria(
 }
 
 pub(super) fn outstanding_owed_criteria(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     run_id: Option<&str>,
 ) -> Result<Vec<usize>, OrbitError> {

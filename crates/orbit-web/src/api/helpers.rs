@@ -351,6 +351,9 @@ pub(super) fn map_runtime_error(e: orbit_common::OrbitError) -> Response {
             .into_response(),
         orbit_common::OrbitError::InvalidInput(msg)
         | orbit_common::OrbitError::ClaimRefused { message: msg, .. } => bad_request_shown(msg),
+        orbit_common::OrbitError::ResidentCheckpointRefused(refusal) => {
+            bad_request_shown(refusal.message)
+        }
         orbit_common::OrbitError::UnknownWorkspaceSelector(unknown) => {
             bad_request_shown(unknown.message())
         }
@@ -598,6 +601,9 @@ pub(super) fn not_found(message: String) -> Response {
 
 pub(super) fn server_error(e: orbit_common::OrbitError) -> Response {
     let stored = e.to_string();
+    if let Some(response) = crate::file_limit::response(&stored) {
+        return response;
+    }
     let body = match source_repair_body(&stored) {
         Some(body) => body,
         None => json!({ "error": stored }),
@@ -626,8 +632,15 @@ pub(super) async fn json_client_error(response: Response) -> Response {
     let mut json_response = (parts.status, Json(json!({ "error": message }))).into_response();
 
     for (name, value) in &parts.headers {
-        if name != header::CONTENT_TYPE {
-            json_response.headers_mut().insert(name, value.clone());
+        if ![
+            header::CONTENT_TYPE,
+            header::CONTENT_LENGTH,
+            header::CONTENT_ENCODING,
+            header::TRANSFER_ENCODING,
+        ]
+        .contains(name)
+        {
+            json_response.headers_mut().append(name, value.clone());
         }
     }
 
@@ -666,4 +679,25 @@ where
             "{label} panicked: {join_err}"
         ))))
     })
+}
+
+/// Send from a polling thread without holding it through shutdown.
+pub(super) fn send_sse_frame(
+    tx: &tokio::sync::mpsc::Sender<String>,
+    mut frame: String,
+    shutting_down: &std::sync::atomic::AtomicBool,
+) -> bool {
+    loop {
+        if shutting_down.load(std::sync::atomic::Ordering::Relaxed) {
+            return false;
+        }
+        match tx.try_send(frame) {
+            Ok(()) => return true,
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return false,
+            Err(tokio::sync::mpsc::error::TrySendError::Full(pending)) => {
+                frame = pending;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
 }

@@ -36,6 +36,18 @@ pub struct ScriptCommand {
     pub command: ScriptSubcommand,
 }
 
+impl ExecuteCore for ScriptCommand {
+    fn execute(self, core: &Core) -> CommandOut {
+        match self.command {
+            ScriptSubcommand::List(args) => args.execute(core),
+            ScriptSubcommand::Show(args) => args.execute(core),
+            ScriptSubcommand::Grant(args) => args.execute(core),
+            ScriptSubcommand::Revoke(args) => args.execute(core),
+            ScriptSubcommand::History(args) => args.execute(core),
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub enum ScriptSubcommand {
     /// List workspace scripts with their entry, digest and grant state
@@ -48,16 +60,4 @@ pub enum ScriptSubcommand {
     Revoke(ScriptRevokeArgs),
     /// List recent attempts of one script, refusals included
     History(ScriptHistoryArgs),
-}
-
-impl ExecuteCore for ScriptCommand {
-    fn execute(self, core: &Core) -> CommandOut {
-        match self.command {
-            ScriptSubcommand::List(args) => args.execute(core),
-            ScriptSubcommand::Show(args) => args.execute(core),
-            ScriptSubcommand::Grant(args) => args.execute(core),
-            ScriptSubcommand::Revoke(args) => args.execute(core),
-            ScriptSubcommand::History(args) => args.execute(core),
-        }
-    }
 }

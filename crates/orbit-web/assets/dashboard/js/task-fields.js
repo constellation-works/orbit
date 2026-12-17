@@ -361,6 +361,7 @@ export function buildTaskFieldEditor(task, field, detail, context, editSlot = nu
         const current = currentTaskRecord(task, context) || task;
         if (field === "tags" && payload.tags.some((tag) => tag.toLowerCase() === "no-drain") && !(current.tags || []).includes("no-drain")) {
           const hold = await askForHold();
+          if (!visit.isCurrent()) return;
           if (!hold) throw new Error("Hold cancelled; tags were not saved.");
           payload.hold = hold;
         }

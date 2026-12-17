@@ -9,19 +9,19 @@ use orbit_types::workflow::{Provider, RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, R
 use serde_json::{Map, Value, json};
 
 use super::guard::resident_cycle_home_target;
-use crate::OrbitRuntime;
 use crate::app::{notice, task};
+use crate::runtime::Host;
 
 const HIDDEN: &str = "hidden";
 
 /// Identity policy for the resident consensus surfaces of this workspace.
 #[derive(Clone, Copy)]
-pub(crate) struct BlindSeats<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct BlindSeats<'a>(pub(crate) &'a Host);
 
 impl<'a> BlindSeats<'a> {
     /// Use the host's run binding, including for stale cycles that can still read.
     pub(crate) fn reader(&self, run_id: &str, brokered: bool) -> Option<ResidentRead<'a>> {
-        match notice::resident_cycle_mandate_of_run(self.0, run_id) {
+        match notice::resident_cycle_mandate_of_run(self.0.stored(), run_id) {
             Ok(mandate) => Some(ResidentRead {
                 seats: *self,
                 own_mandate: Some(mandate),
@@ -34,7 +34,7 @@ impl<'a> BlindSeats<'a> {
                             kind: NotFoundKind::JobRun,
                             ..
                         }
-                    ) && resident_cycle_home_target(self.0, run_id).is_some()) =>
+                    ) && resident_cycle_home_target(self.0.stored(), run_id).is_some()) =>
             {
                 Some(ResidentRead {
                     seats: *self,
@@ -165,7 +165,7 @@ impl<'a> BlindSeats<'a> {
                     .or_else(|| fields.get("consensus_call")?.get("mandate_id")?.as_str())
                     .and_then(|id| {
                         let artifact =
-                            task::get_task_artifact(self.0, id, RESIDENT_MANDATE_ARTIFACT)
+                            task::get_task_artifact(self.0.stored(), id, RESIDENT_MANDATE_ARTIFACT)
                                 .ok()??;
                         ResidentMandate::parse(&artifact.content).ok()?.seat
                     })
@@ -229,7 +229,8 @@ impl ResidentRead<'_> {
     /// Pipeline wait shows the run's checkpoint output under a smaller envelope.
     pub(crate) fn waited_run(&self, shown: &mut Value) {
         if let Some(run_id) = shown["run_id"].as_str()
-            && let Ok(mandate) = notice::resident_cycle_mandate_of_run(self.seats.0, run_id)
+            && let Ok(mandate) =
+                notice::resident_cycle_mandate_of_run(self.seats.0.stored(), run_id)
             && !self.owns_mandate(Some(&mandate))
         {
             hide_identity(shown);
@@ -254,7 +255,7 @@ impl ResidentRead<'_> {
             (Some(id), Some(tags)) => {
                 !self.owns_mandate(Some(id)) && tags.iter().any(|tag| tag == RESIDENT_TAG)
             }
-            _ => task::get_task(self.seats.0, id).is_ok_and(|task| {
+            _ => task::get_task(self.seats.0.stored(), id).is_ok_and(|task| {
                 !self.owns_mandate(Some(&task.id))
                     && task.tags.iter().any(|tag| tag == RESIDENT_TAG)
             }),
@@ -291,6 +292,7 @@ impl ResidentRead<'_> {
                     if let Some(by) = fields.get_mut("by") {
                         *by = json!(HIDDEN);
                     }
+                    fields.remove("actor");
                 }
                 fields
                     .values_mut()
@@ -325,6 +327,9 @@ impl ResidentRead<'_> {
             shown["content"] = json!(content);
         } else {
             shown["content_base64"] = json!(STANDARD.encode(content));
+        }
+        if let Some(fields) = shown.as_object_mut() {
+            fields.remove("actor");
         }
         if let Some(created_by) = shown.get_mut("created_by") {
             *created_by = json!(HIDDEN);
@@ -375,6 +380,7 @@ fn project_operator_answer(fields: &mut Map<String, Value>) {
     if let Some(answered_by) = fields.get_mut("answered_by") {
         let reader = if *answered_by == orbit_types::workflow::CONSENSUS_PEER_ACTOR {
             let source = DecisionResolution {
+                actor: None,
                 request_id: String::new(),
                 answer_id: String::new(),
                 answered_by: orbit_types::workflow::CONSENSUS_PEER_ACTOR.to_string(),
@@ -386,6 +392,8 @@ fn project_operator_answer(fields: &mut Map<String, Value>) {
                 model: None,
                 confirmation: None,
                 apply: None,
+                act_apply: None,
+                allowed: None,
             }
             .consensus_resolution_source();
             match source {
@@ -430,7 +438,8 @@ fn parse_json_text(value: &Value) -> Option<Value> {
 fn identity_field(field: &str) -> bool {
     matches!(
         field,
-        "crew"
+        "actor"
+            | "crew"
             | "model"
             | "provider"
             | "effort"

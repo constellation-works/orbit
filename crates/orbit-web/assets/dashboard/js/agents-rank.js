@@ -19,7 +19,7 @@ const NOT_SCORED_REASONS = {
   infrastructure: "rework caused by infrastructure",
   no_cause: "rework with no recorded cause",
   spec: "problems caused by the task's spec",
-  unattributed: "no attribution",
+  no_implementer: "no implementer to charge",
   no_run: "no implementation run to charge",
   no_review: "no settled review to charge",
   no_diff_expected: "no diff expected",
@@ -387,9 +387,11 @@ function modelNode(row) {
   const crewNames = crews.map((crew) => crew.crew).filter(Boolean).join(", ");
   const crewTitle = crews.map((crew) => `${crew.crew || "—"} (${crew.tasks ?? 0})`).join(", ");
   const singleTier = typeof row.single_tier === "string" && row.single_tier ? row.single_tier : null;
+  const topBandReason = typeof row.top_band_ineligible_reason === "string" && row.top_band_ineligible_reason ? row.top_band_ineligible_reason : null;
   const nameLine = el("span", { class: "agents-rank-model-line" }, [
     el("span", { class: "agents-rank-model-name", text: row.model || "—", title: row.model || "" }),
     singleTier ? el("span", { class: "agents-rank-single-tier", text: `single tier: ${singleTier}`, title: `Ranked on the ${singleTier} tier only` }) : null,
+    topBandReason ? el("span", { class: "agents-rank-single-tier agents-rank-topband", text: "below Band 1", title: topBandReason }) : null,
   ]);
   const body = el("span", { class: "agents-rank-model-body" }, [
     nameLine,
@@ -607,6 +609,8 @@ function pendingNode(payload, pending) {
   return node;
 }
 
+let notScoredOpen = false;
+
 function notScoredNode(payload) {
   const notScored = payload.not_scored || {};
   const unattributed = payload.unattributed || {};
@@ -621,9 +625,9 @@ function notScoredNode(payload) {
       el("span", { class: "agents-num", text: rankFormat.num(count, 0) }),
     ])))
     : el("p", { class: "agents-rank-note", text: "Every problem in this window was charged to a model." });
-  const node = el("section", { class: "card agents-rank-box agents-rank-unscored", "aria-label": "Not scored" }, [
-    el("div", { class: "agents-rank-box-head" }, [
-      el("h3", {}, ["Not scored ", el("span", { class: "agents-rank-box-count", text: rankFormat.plural(notScored.count || 0, "problem") })]),
+  const node = el("details", { class: "agents-disclosure agents-rank-unscored" }, [
+    el("summary", {}, [
+      el("span", {}, ["Not scored ", el("span", { class: "agents-rank-box-count", text: rankFormat.plural(notScored.count || 0, "problem") })]),
       el("span", {
         class: "agents-rank-box-meta",
         text: `${rankFormat.num(unattributed.tasks || 0, 0)} unattributed tasks`,
@@ -632,6 +636,8 @@ function notScoredNode(payload) {
     ]),
     list,
   ]);
+  node.open = notScoredOpen;
+  node.addEventListener("toggle", () => { notScoredOpen = node.open; });
   node.dataset.key = "unscored";
   node.dataset.hash = JSON.stringify([payload.not_scored, payload.unattributed]);
   return node;
@@ -640,7 +646,9 @@ function notScoredNode(payload) {
 // --- the breakdown under a row ---
 
 function breakdownNode(payload, row) {
+  const topBandReason = typeof row.top_band_ineligible_reason === "string" && row.top_band_ineligible_reason ? row.top_band_ineligible_reason : null;
   return el("div", { class: "agents-rank-breakdown" }, [
+    topBandReason ? el("p", { class: "agents-rank-note", style: { gridColumn: "1 / -1" }, text: `Below Band 1: ${topBandReason}. Ranks there stay below Band 1 even when this score is higher.` }) : null,
     contributionsNode(payload, row),
     tierBreakdownNode(row),
     deliveryNode(row),
@@ -674,8 +682,11 @@ function contributionsNode(payload, row) {
     ]);
   });
   const rules = payload.rules || {};
+  const hasLoo = typeof row.z_loo === "number" && Number.isFinite(row.z_loo);
+  const shrinkTarget = hasLoo ? 100 + 10 * row.z_loo : 100;
+  const shrinkBasis = hasLoo ? "the other eligible models' mean" : "100, with no other eligible model";
   const shrink = typeof row.raw_score === "number" && typeof row.score === "number"
-    ? el("p", { class: "agents-rank-note", text: `Raw ${rankFormat.num(row.raw_score)} → shrunk ${rankFormat.num(row.score)} toward 100 (k = ${rankFormat.num(rules.shrinkage_k, 0)}).` })
+    ? el("p", { class: "agents-rank-note", text: `Raw ${rankFormat.num(row.raw_score)} → shrunk ${rankFormat.num(row.score)} toward ${rankFormat.num(shrinkTarget)} (${shrinkBasis}; k = ${rankFormat.num(rules.shrinkage_k, 0)}).` })
     : null;
   return el("div", { class: "agents-rank-breakdown-col" }, [
     el("div", { class: "agents-rank-breakdown-head" }, [
@@ -748,7 +759,7 @@ function howNode(payload) {
   const band = typeof rules.band_probability === "number" ? rankFormat.num(rules.band_probability, 2) : "the band threshold";
   const node = el("details", { class: "agents-how agents-disclosure" }, [
     el("summary", { text: "How the score works" }),
-    el("p", { text: `The score starts at 100. Each measured residual, already signed so that positive is better, is divided by the noise scale and weighted; a measure's contribution is the points it adds. The result shrinks toward the other eligible models (k = ${rankFormat.num(rules.shrinkage_k, 0)}), and ${draws} the 10th–90th percentile interval. Models share a band while the probability that one is ahead of the next stays below ${band}. A model with fewer than ${typeof rules.review_min_support === "number" ? rankFormat.num(rules.review_min_support, 0) : "the minimum"} reviewed deliveries has review outcome unmeasured, so its weight leaves that model's denominator. An unqualified board shows scores without bands. Rows within a band follow score order; exact ties use cost, then model name. Cost never changes band membership. A chart point is 100 + 10 × z on that tier's tasks only, before this shrinkage.` }),
+    el("p", { text: `The score starts at 100. Each measured residual, already signed so that positive is better, is divided by the noise scale and weighted; a measure's contribution is the points it adds. The result shrinks toward the other eligible models (k = ${rankFormat.num(rules.shrinkage_k, 0)}), and ${draws} the 10th–90th percentile interval. Models share a band only while the probability that any model already in the band is ahead of the candidate stays below ${band}. A model with fewer than ${typeof rules.review_min_support === "number" ? rankFormat.num(rules.review_min_support, 0) : "the minimum"} reviewed deliveries has review outcome unmeasured, so its weight leaves that model's denominator. The top band takes only models scored on the best-covered set of measures: a model with a smaller measured weight ranks below Band 1 even when its score is higher, and its row carries a "below Band 1" mark with the reason. An unqualified board shows scores without bands. Rows within a band follow score order; exact ties use cost, then model name. Cost never changes band membership. A chart point is 100 + 10 × z on that tier's tasks only, before this shrinkage.` }),
     list,
   ]);
   node.dataset.key = "how";

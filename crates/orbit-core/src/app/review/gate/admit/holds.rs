@@ -3,13 +3,15 @@
 use orbit_common::OrbitError;
 use orbit_engine::review_gate::candidate_identity;
 use orbit_types::task::SKIP_REVIEW_TAG;
+use orbit_types::workflow::{RunCompletion, run_completion};
 use serde_json::Value;
 
-use super::super::context::GateContext;
-use crate::OrbitRuntime;
+use crate::app::review::gate::context::GateContext;
 use crate::app::task::{
     carries, light_delivery_decision, record_light_delivery, review_skip_decisions,
 };
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Why a `skip-review` candidate within the light-delivery paths is not
 /// reviewed [ORB-16855].
@@ -26,7 +28,7 @@ pub(super) struct CompletionRebase {
 /// record the decision in each task's history, and say whether review is
 /// skipped. A run none of whose tasks carry the tag judges nothing.
 pub(super) fn light_review_skipped(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &GateContext,
 ) -> Result<bool, OrbitError> {
     let gates = crate::app::run::host_validation_gates(runtime);
@@ -46,7 +48,7 @@ pub(super) fn light_review_skipped(
         return Ok(false);
     }
     let base = context.base_sha()?;
-    let head = candidate_identity(runtime.env(), &context.workspace_path, &base)?
+    let head = candidate_identity(runtime.base().env(), &context.workspace_path, &base)?
         .head
         .commit;
     let mut skipped = false;
@@ -78,14 +80,18 @@ pub(super) fn light_review_skipped(
 /// evidence: the hold matches its task meaning and tree, and not every
 /// requirement has arrived.
 pub(super) fn awaiting_external_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     context: &GateContext,
 ) -> Result<bool, OrbitError> {
     for task in &context.tasks {
         if let Some(hold) = crate::app::review::evidence::evidence_hold(runtime, &task.id)?
             && hold.task_meaning_digest == context.task_digests.1
-            && orbit_engine::review_gate::revision(runtime.env(), &context.workspace_path, "HEAD")?
-                .tree
+            && orbit_engine::review_gate::revision(
+                runtime.base().env(),
+                &context.workspace_path,
+                "HEAD",
+            )?
+            .tree
                 == hold.candidate.tree
             && !crate::app::review::evidence::evidence_ready(runtime, &task.id, &hold)?
         {
@@ -100,14 +106,14 @@ pub(super) fn awaiting_external_evidence(
 /// step is skipped on review-only and no-diff routes, and a `when:` may not
 /// read a skippable step's output.
 pub(super) fn completion_rebase(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     step_id: &str,
     input: &Value,
 ) -> Result<Option<CompletionRebase>, OrbitError> {
     // `--auto-fix` hands a repaired reviewed head to re-review too, without
     // completion authority.
-    let completes = input.get("completion").and_then(Value::as_str) == Some("done")
+    let completes = run_completion(input) == Some(RunCompletion::Done)
         || input.get("auto_fix").and_then(Value::as_bool) == Some(true);
     let no_diff = input
         .get("skipped_no_diff_expected")

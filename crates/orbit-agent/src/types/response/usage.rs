@@ -1,10 +1,8 @@
 use orbit_types::telemetry::TokenUsage;
 use serde_json::Value;
 
-use super::{
-    JsonMap,
-    protocol_schema::{RESPONSE_ENVELOPE_SCHEMA_VERSION, RESPONSE_ENVELOPE_STATUSES},
-};
+use super::JsonMap;
+use super::protocol_schema::{RESPONSE_ENVELOPE_SCHEMA_VERSION, RESPONSE_ENVELOPE_STATUSES};
 
 const USAGE_CHILD_KEYS: &[&str] = &[
     "usage",

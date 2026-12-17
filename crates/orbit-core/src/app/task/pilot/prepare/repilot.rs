@@ -4,10 +4,11 @@ use orbit_types::task::{Task, TaskComment, TaskDocumentKind, TaskStatus};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use super::super::persist;
 use super::exclusion;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::pilot::persist;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 
 /// Upper bound on `recheck_max_age_hours`: one year.
 const HARD_MAX_RECHECK_AGE_HOURS: u64 = 24 * 365;
@@ -22,7 +23,7 @@ pub(super) const PILOT_ASSESSMENT_UNAVAILABLE: &str = "pilot_assessment_unavaila
 pub(super) fn recheck_request(
     action: &str,
     input: &Value,
-) -> Result<super::super::recheck::RecheckRequest, DispatchError> {
+) -> Result<crate::app::task::pilot::recheck::RecheckRequest, DispatchError> {
     let full = match input.get("full_pilot") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(full)) => *full,
@@ -34,7 +35,7 @@ pub(super) fn recheck_request(
         }
     };
     let hours = match input.get("recheck_max_age_hours") {
-        None | Some(Value::Null) => super::super::recheck::DEFAULT_RECHECK_MAX_AGE_HOURS,
+        None | Some(Value::Null) => crate::app::task::pilot::recheck::DEFAULT_RECHECK_MAX_AGE_HOURS,
         Some(value) => value
             .as_u64()
             .filter(|hours| *hours <= HARD_MAX_RECHECK_AGE_HOURS)
@@ -47,7 +48,7 @@ pub(super) fn recheck_request(
                 )
             })?,
     };
-    Ok(super::super::recheck::RecheckRequest {
+    Ok(crate::app::task::pilot::recheck::RecheckRequest {
         full,
         max_age: chrono::Duration::hours(hours as i64),
         now: chrono::Utc::now(),
@@ -115,7 +116,7 @@ pub(super) fn left_automatic_selection(
     } else {
         ("task_edited", "task fields changed after selection")
     };
-    Some(super::super::superseded_outcome(
+    Some(crate::app::task::pilot::superseded_outcome(
         &task.id,
         reason,
         task.status,
@@ -124,7 +125,7 @@ pub(super) fn left_automatic_selection(
 }
 
 /// Whether `task_id`'s latest applied assessment no longer certifies its
-/// current meaning (description or acceptance criteria changed after it, or
+/// current meaning (requirements or feasibility rules changed after it, or
 /// `context_files` changed after it while the assessment holds a warning),
 /// no live execution claim holds the task, and no failed repilot holds its
 /// current requirements:
@@ -135,7 +136,7 @@ pub(super) fn left_automatic_selection(
 /// operator action, matching the drain's unresolved hold.
 /// `None` when the task's pilot assessment cannot be resolved.
 pub(super) fn stale_repilot_candidate(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     action: &str,
     task_id: &str,
     claimed_tasks: &BTreeSet<String>,
@@ -143,13 +144,13 @@ pub(super) fn stale_repilot_candidate(
     if claimed_tasks.contains(task_id) {
         return Ok(Some(false));
     }
-    let task = task::get_task(runtime, task_id).map_err(|error| {
+    let task = task::get_task(runtime.stored(), task_id).map_err(|error| {
         DispatchError::action_failed(action, format!("read task {task_id}: {error}"))
     })?;
     if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
         return Ok(Some(false));
     }
-    let history = task::get_task_history(runtime, task_id).map_err(|error| {
+    let history = task::get_task_history(runtime.stored(), task_id).map_err(|error| {
         DispatchError::action_failed(action, format!("read task {task_id} history: {error}"))
     })?;
     let latest_applied = history
@@ -182,10 +183,10 @@ pub(super) fn stale_repilot_candidate(
     }) {
         return Ok(Some(false));
     }
-    let Some(comments) = resolved_pilot_comments(runtime, action, task_id)? else {
+    let Some(comments) = resolved_pilot_comments(runtime.stored(), action, task_id)? else {
         return Ok(None);
     };
-    let Some((_, receipt)) = super::super::pilot_receipts(&comments).next() else {
+    let Some((_, receipt)) = crate::app::task::pilot::pilot_receipts(&comments).next() else {
         return Ok(Some(false));
     };
     if !orbit_types::identity::is_sha256_hex(receipt.operation_id) {
@@ -195,13 +196,14 @@ pub(super) fn stale_repilot_candidate(
         return Ok(Some(false));
     };
     let failed = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
-    if crate::app::task::pilot::reuse::pilot_requirements_stale(
-        &task,
-        &audit,
-        receipt.operation_id,
-        &|| Ok(history.clone()),
-    )
-    .map_err(failed)?
+    if !crate::app::task::pilot::feasibility::feasibility_rules_current(&audit)
+        || crate::app::task::pilot::reuse::pilot_requirements_stale(
+            &task,
+            &audit,
+            receipt.operation_id,
+            &|| Ok(history.clone()),
+        )
+        .map_err(failed)?
     {
         return Ok(Some(true));
     }
@@ -211,11 +213,11 @@ pub(super) fn stale_repilot_candidate(
     if !crate::app::task::pilot::reuse::pilot_context_files_edited(&history, receipt.operation_id) {
         return Ok(Some(false));
     }
-    let dependencies =
-        crate::app::task::pilot::pilot_dependency_closure(runtime, &task).map_err(failed)?;
+    let dependencies = crate::app::task::pilot::pilot_dependency_closure(runtime.stored(), &task)
+        .map_err(failed)?;
     let warned = audit.get("assessment").is_some_and(|assessment| {
         !crate::app::task::pilot::warning_hold_findings(assessment, &dependencies, &|id| {
-            task::warning_prerequisite_is_done(runtime, id)
+            task::warning_prerequisite_is_done(runtime.stored(), id)
         })
         .is_empty()
     });
@@ -230,7 +232,7 @@ pub(super) fn stale_repilot_candidate(
 /// Whether `task_id` already carries an applied assessment; `None` when its
 /// pilot assessment cannot be resolved.
 pub(super) fn already_piloted(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     task_id: &str,
 ) -> Result<Option<bool>, DispatchError> {
@@ -263,7 +265,7 @@ pub(super) fn already_piloted(
 /// assessment artifact cannot be resolved. A failed comment read still fails
 /// the pass.
 fn resolved_pilot_comments(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     task_id: &str,
 ) -> Result<Option<Vec<TaskComment>>, DispatchError> {

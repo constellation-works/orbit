@@ -1,4 +1,4 @@
-//! Engine execution helpers, crew projections, environment host, and invocation metrics on `RuntimeKernel`; imports `orbit_runtime`, `cost`, `run_input`, and lower crates.
+//! Engine execution helpers, crew projections, environment and invocation metrics.
 
 mod cost;
 pub mod crew;

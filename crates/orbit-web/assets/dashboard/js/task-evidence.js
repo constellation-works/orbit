@@ -1,5 +1,6 @@
 // Orbit dashboard task review, owed criteria and artifacts.
 
+import { recordActorValue } from './record-actor.js';
 import { el, isAggregateView, makeToggleRow, teardownNode } from './common.js';
 import { renderMarkdown } from './markdown.js';
 import * as taskShared from './task-shared.js';
@@ -98,9 +99,9 @@ function artifactUrl(task, path) {
 }
 
 function artifactMediaType(artifact, response) {
-  return String(
-    response.headers.get("content-type") || artifact.media_type || "application/octet-stream",
-  ).split(";")[0].trim().toLowerCase();
+  const header = String(response.headers.get("content-type") || "application/octet-stream").split(";")[0].trim().toLowerCase();
+  if (header === "application/octet-stream" && artifact.media_type === "text/markdown") return "text/markdown";
+  return header;
 }
 
 function renderArtifactText(mediaType, text) {
@@ -179,6 +180,7 @@ function buildArtifactPreview(artifact, response) {
   if (
     mediaType === "text/markdown" ||
     mediaType === "application/json" ||
+    mediaType === "application/toml" ||
     mediaType.endsWith("/yaml") ||
     mediaType.endsWith("+yaml") ||
     mediaType.startsWith("text/")
@@ -199,10 +201,10 @@ export function buildArtifacts(task) {
   for (const [index, artifact] of task.artifacts.entries()) {
     const path = String(artifact.path || "");
     const mediaType = String(artifact.media_type || "application/octet-stream");
-    const row = el("div", {
-      class: "artifact-row",
-      text: `${path} · ${mediaType} · ${fmtSize(artifact.size_bytes)}`,
-    });
+    const row = el("div", { class: "artifact-row" }, [
+      el("span", { text: [path, mediaType, fmtSize(artifact.size_bytes)].filter(Boolean).join(" · ") }),
+      artifact.actor ? recordActorValue(artifact.actor) : null,
+    ]);
     const preview = el("div", { class: "artifact-preview" });
     // Artifact paths are free-form, so the position in the list is what makes a
     // stable id the row's `aria-controls` can point at.

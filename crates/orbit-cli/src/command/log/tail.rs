@@ -56,8 +56,10 @@ pub struct TailArgs {
     #[arg(skip)]
     pub(super) json_lines: bool,
 
-    /// Override the JSONL path. Falls back to `$ORBIT_LOG_PATH`, then
-    /// `$HOME/.orbit/state/logs/orbit.jsonl`. Provided primarily for tests.
+    /// Override the JSONL path (default: `$ORBIT_LOG_PATH`, then the host log)
+    ///
+    /// The host log is `$HOME/.orbit/state/logs/orbit.jsonl`. Provided
+    /// primarily for tests.
     #[arg(long)]
     pub path: Option<PathBuf>,
 }

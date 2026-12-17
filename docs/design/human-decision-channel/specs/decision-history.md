@@ -4,12 +4,12 @@ summary: "Spec (approved; read contract, Knowledge › Decisions view, and searc
 last_validated: 2026-11-29
 title: Spec — Decision history
 owner: claude
-status: Draft
+status: Accepted
 feature: human-decision-channel
 tags: [human-decision-channel, spec, dashboard, orbit-search]
 related_features: [human-decision-channel, user-interface, orbit-search]
 related_artifacts: [ORB-30021, ORB-30028, ORB-30029, ORB-30030]
-last_updated: 2026-11-29
+created_date: 2026-11-28
 ---
 
 # Spec: Decision history
@@ -126,11 +126,14 @@ Invariants:
 - **No bundle read for an unchanged closed task, where the proof applies.** An unscoped
   listing (no `task_id`) is served from the closed-request projections the registry keeps
   per bundle stamp ([2_design.md §2.3](../2_design.md#23-storage)). A task whose bundle
-  stamp and projection context still hold, whose requests are all closed and none of which
-  is a `plugin_request`, is not read again. These reads always read the bundle: a
+  stamp and projection context still hold, whose requests are all closed, none of which
+  is a `plugin_request` and none of which is an `act_request` with an act still `pending`,
+  is not read again. These reads always read the bundle: a
   task-scoped read (`task_id`); a claimed worker, whose task records the drain owner holds
-  and which has no local stamp; a task with an open record; and a task with any
-  `plugin_request` record, even a closed one. A corrupt bundle never yields a projection.
+  and which has no local stamp; a task with an open record; a task with any
+  `plugin_request` record, even a closed one; and a task with a pending act, which reads
+  `unknown` once its writer or script run is gone without a bundle write. A corrupt bundle
+  never yields a projection. This pending-act exception was added in [ORB-35477].
   The summary row and the searchable text are part of the projection. Adding them changes
   the projection key, so the first listing after an upgrade reads each bundle once.
 - **Partial results say so.** Corrupt bundles are omitted and reported in `warnings`, as
@@ -187,11 +190,14 @@ answered on their task, and showing them here would put the same card in two pla
 | Kind | Questions and grants; Task handling; All | Questions and grants |
 | Text | Free text, sent as `q` | Empty |
 
-- *Questions and grants* is the gates `agent_request`, `plugin_request`,
-  `resident_authority` and `script_grant`: a question with its own options, or a right the
-  operator granted.
+- *Questions and grants* is the default group: `agent_request` (Question),
+  `plugin_request` (Plugin request), `resident_authority` (Resident grant), `script_grant`
+  (Script grant), `act_request` (Act request), `consensus_call` (Consensus call) and
+  `consensus_decision` (Consensus decision). It groups agent questions and requests for a
+  grant, an act, or a consensus call or decision.
 - *Task handling* is `block_triage`, `pilot_admission`, `proposed_approval`,
   `review_approval` and `model_answer_review`: what to do with one held task.
+- *All* includes every gate.
 - On the 2026-11-28 baseline the default showed 30 requests on ws_orbit. Task handling held
   the other 63 answered requests.
 
@@ -247,8 +253,7 @@ copy buttons:
 - **Federation.** Workspace fan-out and its per-workspace report apply to this kind as to
   the others.
 - **Dashboard.** A decision hit in global search opens `#knowledge/decisions/<id>` in the
-  hit's workspace. Until §3 is built the router normalises that address to the Frictions
-  sub-tab.
+  hit's workspace.
 
 The Orbit skill's search reference gains one instruction: before raising a question, an
 agent searches decisions for the subject, and when it finds an earlier answer it cites the
@@ -308,6 +313,7 @@ Each is a ws_orbit task. Slices 1, 2 and 3 are built ([ORB-30028], [ORB-30029], 
 - [ORB-30028] — builds the read contract (slice 1).
 - [ORB-30029] — builds Knowledge › Decisions (slice 2).
 - [ORB-30030] — builds the search kind (slice 3).
+- [ORB-35477] — excludes pending act applies from cached closed-history projections.
 - [ORB-10726] — retired the design-decision store and its dashboard and search surfaces.
 - [ORB-10736] — removed the native learning curation surface.
 

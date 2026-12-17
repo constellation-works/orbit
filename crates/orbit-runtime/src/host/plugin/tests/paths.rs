@@ -3,7 +3,7 @@
 
 use orbit_types::plugin::PIN_FILE_NAME;
 
-use super::super::paths::read_pin_file;
+use crate::host::plugin::paths::read_pin_file;
 
 #[cfg(unix)]
 #[test]

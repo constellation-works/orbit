@@ -46,6 +46,7 @@ Services:
   web         Run the Orbit dashboard
 
 Advanced:
+  act         Check command lines against the pre-approved act entries
   consensus   Inspect resident consensus and name a leader
   decision    List, show and answer human decision requests on held work
   experiment  Define, run and conclude experiments over agent treatments
@@ -57,6 +58,9 @@ Options:
 
       --workspace <SELECTOR>
           Active workspace to use: registered name, `ws_*` ID or checkout path
+
+  -V, --version
+          Print version (--version adds the build commit)
 
       --format <MODE>
           Output format (default: auto — a table on a terminal, plain text when piped)
@@ -76,6 +80,3 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
-
-  -V, --version
-          Print version

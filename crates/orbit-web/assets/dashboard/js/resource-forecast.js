@@ -341,9 +341,7 @@ function profilesPanel(rows) {
   const shown = rows
     .filter((profile) => view.filter === "all" || (view.filter === "sparse" ? profile.sparse === true : profileKind(profile) === view.filter))
     .sort(compareProfiles);
-  const link = el("a", { text: "Analytics › Resources" });
-  // `el` never assigns `href`; set it explicitly or the anchor is inert.
-  link.href = "#analytics/resources";
+  const link = el("a", { text: "Analytics › Resources", href: "#analytics/resources" });
   return [
     filterControl(rows.length),
     forecastTable("Delivery profiles", [
@@ -374,12 +372,20 @@ function share(value) {
   return value == null || !Number.isFinite(number) ? "—" : `${Math.round(number * 100)}%`;
 }
 
-// `flagged` says whether an over-60% under-rate is the admission model's own
-// error (covered cohort with pairs) and so earns the warning.
-function underCell(value, flagged) {
-  // A forecast under the measured load more often than not admits too much.
-  const high = flagged && Number(value) > 0.6;
-  return el("td", { class: `num${high ? " bad" : ""}`, text: share(value) });
+// Under-rate warning thresholds. CPU is forecast at the mean, so about half the
+// minutes land under it and only a rate over 60% is the model's own error.
+// Memory is forecast at an upper bound (the 95th percentile of the summed
+// deliveries), so its target is 5% and a rate over twice that is marked.
+const CPU_UNDER_WARN = 0.6;
+const MEM_UNDER_TARGET = 0.05;
+const MEM_UNDER_WARN = 0.1;
+
+// `flagged` says whether an over-threshold under-rate is the admission model's
+// own error (covered cohort with pairs) and so earns the warning.
+function underCell(value, flagged, warn, title) {
+  // A forecast under the measured load more often than the target admits too much.
+  const high = flagged && Number(value) > warn;
+  return el("td", { class: `num${high ? " bad" : ""}`, text: share(value), title });
 }
 
 const ERROR_HEAD = [["CPU mean err", true], ["CPU MAE", true], ["CPU under", true], ["Mem mean err", true], ["Mem MAE", true], ["Mem under", true]];
@@ -388,10 +394,10 @@ function errorCells(cpu, memory, flagged) {
   return [
     el("td", { class: "num", text: signed(cpu.mean_error, 1) }),
     el("td", { class: "num", text: signed(cpu.mean_absolute_error, 1).replace(/^\+/, "") }),
-    underCell(cpu.under_rate, flagged),
+    underCell(cpu.under_rate, flagged, CPU_UNDER_WARN, null),
     el("td", { class: "num", text: signed(memory.mean_error == null ? null : memory.mean_error / GIB, 1, " GiB") }),
     el("td", { class: "num", text: signed(memory.mean_absolute_error == null ? null : memory.mean_absolute_error / GIB, 1, " GiB").replace(/^\+/, "") }),
-    underCell(memory.under_rate, flagged),
+    underCell(memory.under_rate, flagged, MEM_UNDER_WARN, `Memory is forecast at its 95th percentile: target under-rate ${share(MEM_UNDER_TARGET)}, marked above ${share(MEM_UNDER_WARN)}`),
   ];
 }
 
@@ -465,7 +471,7 @@ function accuracyPanel(accuracy) {
       missLine("Whole-host memory miss", worstMiss(offsets, "memory"), memFormat),
     ].filter(Boolean)),
     covered ? null : el("p", { class: "fc-line rf-foot", text: "This host's report has no covered-cohort figures, so those cells show —." }),
-    el("p", { class: "fc-line rf-foot", text: "Under is the share of paired minutes whose measured load was above the forecast. Covered-cohort under-rates above 60% are marked. CPU in cores. Whole-host columns match orbit run profiles --accuracy; covered-cohort columns match its --wide ATTR_ columns." }),
+    el("p", { class: "fc-line rf-foot", text: "Under is the share of paired minutes whose measured load was above the forecast. Covered-cohort CPU under-rates above 60% are marked; CPU is forecast at its mean. Memory is forecast at its 95th percentile, so its under-rate targets 5% and is marked above 10%. CPU in cores. Whole-host columns match orbit run profiles --accuracy; covered-cohort columns match its --wide ATTR_ columns." }),
   ].filter(Boolean);
 }
 
@@ -489,6 +495,19 @@ function pullCountCell(count, applies) {
   return el("td", { class: "num", text: String(Number(count ?? 0)) });
 }
 
+function admittedCell(drain, shadow, enforce) {
+  if (!shadow && !enforce) return el("td", { class: "num rf-na", text: "—" });
+  if (shadow && enforce) {
+    return el("td", {
+      class: "num",
+      text: `${Number(drain.admitted ?? 0)} / ${Number(drain.enforce_admitted ?? 0)}`,
+      title: "Shadow / enforce distinct tasks admitted (not summed across modes)",
+    });
+  }
+  const count = shadow ? Number(drain.admitted ?? 0) : Number(drain.enforce_admitted ?? 0);
+  return el("td", { class: "num", text: String(count) });
+}
+
 function decisionRow(drain, showWorkspace, showPull) {
   const shadow = Number(drain.shadow_passes) > 0;
   const enforce = Number(drain.enforce_passes) > 0;
@@ -497,7 +516,7 @@ function decisionRow(drain, showWorkspace, showPull) {
     showWorkspace ? el("td", { text: String(drain.workspace_id || "—") }) : null,
     el("td", { text: drainMode(drain) }),
     el("td", { class: "num", text: String(Number(drain.shadow_passes ?? 0) + Number(drain.enforce_passes ?? 0)) }),
-    el("td", { class: "num", text: String(Number(drain.admitted ?? 0) + Number(drain.enforce_admitted ?? 0)) }),
+    admittedCell(drain, shadow, enforce),
     idsCell(drain.gap_held, enforce),
     idsCell(drain.would_hold, shadow),
     idsCell(drain.would_add, shadow),
@@ -530,6 +549,6 @@ function decisionsPanel(accuracy) {
   return [
     el("p", { class: "fc-meta", text: `${drains.length} drain${drains.length === 1 ? "" : "s"} with forecast passes, newest first` }),
     forecastTable("Admission decisions per drain", head, drains.map((drain) => decisionRow(drain, showWorkspace, showPull))),
-    el("p", { class: "fc-line rf-foot", text: "Enforce passes hold a task whose forecast crosses an admit threshold (Held). Shadow passes admit as before and record what enforce would have held or added. A shadow pull is still sent; Pull would hold counts the ones enforce would have held, and Pull held counts only enforce holds. Hover a count for its task ids; a run opens its recorded admission pass." }),
+    el("p", { class: "fc-line rf-foot", text: "Enforce passes hold a task whose forecast crosses an admit threshold (Held). Shadow passes admit as before and record what enforce would have held or added. On mixed drains, Admitted shows shadow / enforce distinct tasks rather than summing them. A shadow pull is still sent; Pull would hold counts the ones enforce would have held, and Pull held counts only enforce holds. Hover a count for its task ids; a run opens its recorded admission pass." }),
   ];
 }

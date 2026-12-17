@@ -5,14 +5,15 @@ use orbit_common::OrbitError;
 use serde_json::Value;
 use std::path::Path;
 
-use super::super::super::input::input_string_field;
-use super::super::git::git_output;
 use super::already::landed::{self as already_landed, AlreadyLanded};
 use super::already::resolved as already_resolved;
 use super::clean_tree::Verifier;
 use super::no_diff::{self, NoDiff};
 use super::tagged_no_diff;
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{HostEnvironment, RunLifecycle, VcsEnvironment};
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::git::git_output;
 
 /// Persisted author of a host system write (`ActorIdentity::System`).
 ///
@@ -58,9 +59,7 @@ fn supplied_regression_from_input<H: RunLifecycle + ?Sized>(
 /// are reported. Without either report, admitted implementation selectors may
 /// settle a claimed task as already resolved at this pinned base; its host
 /// replays the selectors before handoff. Owner runs require a report.
-pub(super) fn verify_clean_tree<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn verify_clean_tree<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     task: &orbit_types::task::Task,
     workspace_path: &Path,
@@ -79,7 +78,7 @@ pub(super) fn verify_clean_tree<
                         super::summary::commit_implementation_input(host, run_id, input)?
                         && super::implementer::admit_implementer_already_resolved(
                             &output["implementation"],
-                            host.worker_invocation().is_some(),
+                            host.worker_claim().is_some(),
                         )?
                         && let Some(evidence) =
                             already_resolved::evidence_from_implementation(&output)?
@@ -148,7 +147,7 @@ pub(in crate::executor::automation::vcs) fn verified_clean_tree_checkpoint(
 
 /// Recheck a [`verified_clean_tree_checkpoint`] against live task and Git state.
 pub(in crate::executor::automation::vcs) fn verify_clean_tree_handoff<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + HostEnvironment + ?Sized,
 >(
     host: &H,
     tasks: &[orbit_types::task::Task],
@@ -162,7 +161,7 @@ pub(in crate::executor::automation::vcs) fn verify_clean_tree_handoff<
         }
         Some(tagged_no_diff::DECISION) => match tasks {
             [task] => tagged_no_diff::verify_handoff(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 task,
                 workspace_path,
                 checkpoint,
@@ -173,7 +172,7 @@ pub(in crate::executor::automation::vcs) fn verify_clean_tree_handoff<
         },
         Some(already_resolved::DECISION) => match tasks {
             [task] => already_resolved::verify_handoff(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 task,
                 workspace_path,
                 checkpoint,
@@ -204,7 +203,7 @@ pub(in crate::executor::automation::vcs) fn claimed_clean_base_checkpoint(
 /// Owner revalidation on an independently observed base, without modifying
 /// the owner's checkout or requiring the executor's branch to exist there.
 pub(in crate::executor::automation::vcs) fn verify_clean_tree_handoff_at_revision<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + HostEnvironment + ?Sized,
 >(
     host: &H,
     task: &orbit_types::task::Task,
@@ -248,7 +247,7 @@ pub(in crate::executor::automation::vcs) fn verify_clean_tree_handoff_at_revisio
 /// commit step that re-resolved the name failed every older in-flight run by
 /// construction. Nothing here resolves a ref.
 pub(super) fn validate_pinned_head(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     input: &Value,
 ) -> Result<PinnedHead, OrbitError> {
@@ -289,7 +288,7 @@ pub(super) fn validate_pinned_head(
 /// HEAD sits on the pin (the run's own commits — ORB-12683). A non-descendant
 /// HEAD, including an orphan/unrelated root, still fails closed (ORB-12690).
 pub(super) fn head_descends_from_pin(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     base_sha: &str,
     head_sha: &str,
@@ -312,9 +311,7 @@ pub(super) fn head_descends_from_pin(
 /// state. That receipt counts only when the executing run is a bounded
 /// same-job retry descendant of the checkpoint owner, the receipt was recorded
 /// on that chain, and the task is still bound to the checkpoint owner.
-pub(super) fn head_matches_final_recovery<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn head_matches_final_recovery<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     input: &Value,
     checkpoint_owner: &str,
@@ -350,13 +347,13 @@ pub(super) fn head_matches_final_recovery<
         || repair.head_sha_before == head_sha
         || repair.workspace_path != workspace_path.canonicalize()?
         || !head_descends_from_pin(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace_path,
             base_sha,
             &repair.head_sha_before,
         )?
         || !head_descends_from_pin(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace_path,
             &repair.head_sha_before,
             head_sha,
@@ -367,7 +364,11 @@ pub(super) fn head_matches_final_recovery<
     if active_run_id == checkpoint_owner {
         return Ok(true);
     }
-    let Some(chain) = super::super::resume::retry_chain_to(host, &active_run_id, checkpoint_owner)?
+    let Some(chain) = crate::executor::automation::vcs::resume::retry_chain_to(
+        host,
+        &active_run_id,
+        checkpoint_owner,
+    )?
     else {
         return Ok(false);
     };
@@ -391,16 +392,19 @@ pub(super) fn head_matches_final_recovery<
 /// whose stored author is `SYSTEM_STAMPED_AUTHOR`. The public task update
 /// accepts the same display prose from an implementer; that prose is not
 /// provenance (STD-05 §R1).
-pub(super) fn head_matches_settled_review<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn head_matches_settled_review<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     task_id: &str,
     workspace_path: &Path,
     base_sha: &str,
     head_sha: &str,
 ) -> Result<bool, OrbitError> {
-    if !head_descends_from_pin(&host.process_env(), workspace_path, base_sha, head_sha)? {
+    if !head_descends_from_pin(
+        &host.run_settings().execution.delivery,
+        workspace_path,
+        base_sha,
+        head_sha,
+    )? {
         return Ok(false);
     }
     let history = host.get_task_history(task_id)?;
@@ -431,7 +435,7 @@ pub(super) fn head_matches_settled_review<
             continue;
         }
         if let Ok(resolved) = git_output(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace_path,
             &[
                 "rev-parse",

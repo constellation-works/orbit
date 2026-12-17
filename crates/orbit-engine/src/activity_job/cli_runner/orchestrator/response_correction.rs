@@ -15,7 +15,7 @@ use orbit_types::workflow::activity_job::{AgentLoopSpec, ResponseCorrectionPolic
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-use super::super::super::dispatcher::{DispatchError, DispatchOutcome};
+use crate::activity_job::dispatcher::{DispatchError, DispatchOutcome};
 
 /// Orbit-owned step output key carrying the rejected reply from the projection
 /// to the loop below, or null. It never leaves the dispatch.

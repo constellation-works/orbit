@@ -1,10 +1,13 @@
 //! Final recovery preserves a timed-out owner publication for external settlement.
 
+#[path = "published_settlement/completion_wait.rs"]
+mod completion_wait;
+
 use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
 use orbit_engine::RunLifecycle;
 use orbit_types::task::{CANDIDATE_DISCARDED_EVENT, TaskHistoryEntry};
@@ -13,6 +16,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::*;
+use completion_wait::{
+    a_lost_operator_merge_reply_reconciles_without_a_second_request,
+    a_quota_refused_operator_merge_is_unsent_and_retryable,
+    an_unsent_operator_merge_can_be_retried,
+    the_operator_can_merge_during_the_exact_owners_check_wait,
+    the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
+};
 
 struct MergeObserver {
     merge: Option<MergedPullRequest>,
@@ -45,23 +55,24 @@ fn runtime_with_merge(
     f: &Fixture,
     merge: Option<MergedPullRequest>,
     before_read: Option<Box<dyn FnOnce() + Send>>,
-) -> OrbitRuntime {
-    f.runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(MergeObserver {
+) -> Run {
+    orbit_core::runtime::with_task_pr_forge(
+        f.runtime.clone(),
+        Arc::new(MergeObserver {
             merge,
             before_read: Mutex::new(before_read),
-        }))
+        }),
+    )
 }
 
 fn requeued_publisher() -> Fixture {
     let (mut f, checkout) = completion::fixture_with_auto_fix(false);
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     // The absolute deadline is already elapsed. No sleeping or live CI is needed.
     state.completion_deadlines.insert("17".into(), 1);
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     let failure = execute_deterministic_action(
         &orbit_core::test_support::EngineHost::new(&f.runtime),
         "pr_complete",
@@ -79,14 +90,14 @@ fn requeued_publisher() -> Fixture {
         "{failure}"
     );
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Review
     );
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let recovery = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: f.source.run_id.clone(),
-        observed: task::final_recovery_revision(&f.runtime, &task).unwrap(),
+        observed: task::final_recovery_revision(f.runtime.stored(), &task).unwrap(),
         repo_root: f.repo.clone(),
         base_ref: "origin/main".into(),
         completion: FinalRecoveryCompletion::Done,
@@ -108,11 +119,11 @@ fn requeued_publisher() -> Fixture {
     f.source.pid = None;
     published_owner::save_run(&f, &f.source);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Backlog
     );
     assert!(
-        task::get_task_history(&f.runtime, &f.task)
+        task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .any(|entry| { entry.event == "published_owner_requeued" })
@@ -142,6 +153,52 @@ fn external_merge(f: &Fixture) -> MergedPullRequest {
         merge_commit: commit,
         head_sha: f.head.clone(),
     }
+}
+
+fn preserved_backlog_with_a_shortfall_stays_queued_with_a_usable_remedy() {
+    let f = requeued_publisher();
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(
+                        Utc::now(),
+                        "system",
+                        orbit_types::workflow::UNMET_CRITERIA_REPORTED_EVENT,
+                    )
+                    .with_note(Some(
+                        crate::external_merge_fixture::partial_criterion_report().to_string(),
+                    )),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let merge = external_merge(&f);
+    let runtime = runtime_with_merge(&f, Some(merge), None);
+    let error = task::settle_externally_merged_task(&runtime, &f.task)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("criterion 2 partial") && error.contains("stays backlog"),
+        "{error}"
+    );
+    assert!(
+        error.contains(&format!(
+            "orbit task update {} --status in-progress",
+            f.task
+        )),
+        "{error}"
+    );
+    assert!(
+        !error.contains("approve the task") && !error.contains("held for review"),
+        "{error}"
+    );
+    assert_eq!(
+        task::get_task(runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::Backlog
+    );
 }
 
 fn final_recovery_publication_settles_through_both_entry_points() {
@@ -176,11 +233,11 @@ fn final_recovery_publication_settles_through_both_entry_points() {
         assert_eq!(settled.base_branch, merge.base_branch);
         assert_eq!(settled.merge_commit, merge.merge_commit);
         assert_eq!(count(), before, "settlement starts no new execution");
-        let task = task::get_task(&runtime, &f.task).unwrap();
+        let task = task::get_task(runtime.stored(), &f.task).unwrap();
         assert_eq!(task.status, TaskStatus::Done);
         assert_eq!(task.github_pr_number(), Some("17"));
         assert_eq!(task.job_run_id.as_deref(), Some(f.source.run_id.as_str()));
-        let history = task::get_task_history(&runtime, &f.task).unwrap();
+        let history = task::get_task_history(runtime.stored(), &f.task).unwrap();
         let entry = history
             .iter()
             .find(|entry| entry.event == orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT)
@@ -189,7 +246,7 @@ fn final_recovery_publication_settles_through_both_entry_points() {
     }
 }
 
-fn assert_refused(runtime: &OrbitRuntime, id: &str, case: &str) {
+fn assert_refused(runtime: &Run, id: &str, case: &str) {
     assert!(
         task::settle_externally_merged_task(runtime, id).is_err(),
         "{case}"
@@ -201,7 +258,7 @@ fn assert_refused(runtime: &OrbitRuntime, id: &str, case: &str) {
         "{case}"
     );
     assert_eq!(
-        task::get_task(runtime, id).unwrap().status,
+        task::get_task(runtime.stored(), id).unwrap().status,
         TaskStatus::Backlog,
         "{case}"
     );
@@ -237,9 +294,13 @@ fn requeued_publication_keeps_its_lifecycle_and_completion_guards() {
         let merge = external_merge(&f);
         match case {
             "spec" => {
-                f.runtime.run_tool("orbit.task.update", json!({
-                    "id":f.task,"description":"Changed after requeue"
-                })).unwrap();
+                let input = json!({"id":f.task,"description":"Changed after requeue"});
+                orbit_core::adapter::tool_execution::run_tool(
+                    &f.runtime,
+                    "orbit.task.update",
+                    input,
+                )
+                .unwrap();
             }
             "discard" => append_history(&f, CANDIDATE_DISCARDED_EVENT, None),
             "successor" | "live run" => {
@@ -320,7 +381,10 @@ fn changes_during_forge_lookup_refuse_the_settlement_write() {
         );
         let failure = task::settle_externally_merged_task(&runtime, &f.task).unwrap_err();
         assert!(failure.to_string().contains(refusal), "{failure}");
-        assert_eq!(task::get_task(&runtime, &f.task).unwrap().status, status);
+        assert_eq!(
+            task::get_task(runtime.stored(), &f.task).unwrap().status,
+            status
+        );
     }
 }
 
@@ -369,7 +433,8 @@ fn reviewer_binding_is_required_for_external_settlement() {
                 None,
             );
         }
-        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state)
+            .unwrap();
         let mut merge = merge;
         if case == "merged_head" {
             merge.head_sha = f.base.clone();
@@ -379,7 +444,7 @@ fn reviewer_binding_is_required_for_external_settlement() {
         if case == "valid" {
             result.expect("matching reviewed publication settles");
             assert_eq!(
-                task::get_task(&runtime, &f.task).unwrap().status,
+                task::get_task(runtime.stored(), &f.task).unwrap().status,
                 TaskStatus::Done
             );
         } else {
@@ -398,7 +463,7 @@ fn reviewer_binding_is_required_for_external_settlement() {
                 assert!(error.contains(expected), "{case}: {error}");
             }
             assert_eq!(
-                task::get_task(&runtime, &f.task).unwrap().status,
+                task::get_task(runtime.stored(), &f.task).unwrap().status,
                 TaskStatus::Review
             );
         }
@@ -418,27 +483,29 @@ fn settlement_refuses_a_task_in_another_workspace() {
         "other",
     )
     .unwrap();
-    let other = OrbitRuntime::from_roots_with_binding(
-        &f._root.path().join("global"),
-        &f.repo.join(".orbit"),
-        WorkspaceRuntimeBinding {
-            logical_workspace_id: "ws_other".into(),
-            task_partition_id: f.runtime.workspace_id().unwrap(),
-            owner_machine_id: None,
-            checkout_role: None,
-            repo_root: f.repo.clone(),
-            ship_mode: ShipMode::Pr,
-            base_branch: Some("main".into()),
-        },
-    )
-    .unwrap()
-    .with_task_pr_forge(Arc::new(MergeObserver {
-        merge: Some(merge),
-        before_read: Mutex::new(None),
-    }));
+    let other = orbit_core::runtime::with_task_pr_forge(
+        orbit_core::composition::from_roots_with_binding(
+            &f._root.path().join("global"),
+            &f.repo.join(".orbit"),
+            WorkspaceRuntimeBinding {
+                logical_workspace_id: "ws_other".into(),
+                task_partition_id: f.runtime.base().workspace_id().unwrap(),
+                owner_machine_id: None,
+                checkout_role: None,
+                repo_root: f.repo.clone(),
+                ship_mode: ShipMode::Pr,
+                base_branch: Some("main".into()),
+            },
+        )
+        .unwrap(),
+        Arc::new(MergeObserver {
+            merge: Some(merge),
+            before_read: Mutex::new(None),
+        }),
+    );
     assert!(task::settle_externally_merged_task(&other, &f.task).is_err());
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Review
     );
 }
@@ -448,6 +515,12 @@ crate::scenario_table!(
     reviewer_binding_is_required_for_external_settlement,
     settlement_refuses_a_task_in_another_workspace,
     final_recovery_publication_settles_through_both_entry_points,
+    the_operator_can_merge_during_the_exact_owners_check_wait,
+    a_lost_operator_merge_reply_reconciles_without_a_second_request,
+    an_unsent_operator_merge_can_be_retried,
+    a_quota_refused_operator_merge_is_unsent_and_retryable,
+    the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
+    preserved_backlog_with_a_shortfall_stays_queued_with_a_usable_remedy,
     requeued_publication_requires_the_exact_forge_identity,
     requeued_publication_keeps_its_lifecycle_and_completion_guards,
     changes_during_forge_lookup_refuse_the_settlement_write

@@ -40,6 +40,7 @@ provider = "muse"
 fn pin_muse_macos_only(fixture: &Fixture) {
     let runtime = open_runtime(fixture);
     let mut muse = runtime
+        .stored()
         .list_executor_defs()
         .expect("list executors")
         .into_iter()
@@ -49,6 +50,7 @@ fn pin_muse_macos_only(fixture: &Fixture) {
         orbit_types::task::HostOs::Macos,
     ]));
     runtime
+        .stored()
         .upsert_executor_def(&muse)
         .expect("pin muse host_os");
 }
@@ -87,9 +89,9 @@ fn linux_tagged_consumer() -> Fixture {
 
 /// Put the consumer's batch back in the shape a failed mint leaves: claimed
 /// under `action_key`, with no action.
-pub(super) fn reclaim(runtime: &orbit_core::runtime::OrbitRuntime, action_key: &str) {
-    let consumer = consumer_key(runtime, "auto-task", CONSUMER).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+pub(super) fn reclaim(runtime: &orbit_core::runtime::Run, action_key: &str) {
+    let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let before = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -114,11 +116,8 @@ pub(super) fn reclaim(runtime: &orbit_core::runtime::OrbitRuntime, action_key: &
 
 /// Evaluate once, which must not fail, and return the crew of the review
 /// task the resumed claim minted.
-pub(super) fn minted_crew(
-    fixture: &Fixture,
-    runtime: &orbit_core::runtime::OrbitRuntime,
-) -> String {
-    let definition = orbit_core::app::auto_task::auto_task_show(runtime, CONSUMER)
+pub(super) fn minted_crew(fixture: &Fixture, runtime: &orbit_core::runtime::Run) -> String {
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let diagnostic = evaluate_auto_task(runtime, &definition, false, Utc::now())
@@ -135,11 +134,8 @@ pub(super) fn minted_crew(
 
 /// Evaluate the consumer one hour after its last held tick, so the stall it has
 /// held since then escalates, and return the body of the friction filed for it.
-pub(super) fn escalated_hold_body(
-    fixture: &Fixture,
-    runtime: &orbit_core::runtime::OrbitRuntime,
-) -> String {
-    let definition = orbit_core::app::auto_task::auto_task_show(runtime, CONSUMER)
+pub(super) fn escalated_hold_body(fixture: &Fixture, runtime: &orbit_core::runtime::Run) -> String {
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let later = Utc::now() + Duration::minutes(61);
@@ -199,8 +195,9 @@ fn a_review_crew_no_host_can_run_under_the_tags_is_never_drawn() {
 
         // The same batch drawn again, once its first task is gone, carries
         // the same crew.
-        let consumer = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
+        let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
         let minted = runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
@@ -209,7 +206,7 @@ fn a_review_crew_no_host_can_run_under_the_tags_is_never_drawn() {
             .and_then(|state| state.active)
             .and_then(|active| active.action_id)
             .unwrap();
-        task::delete_task(&runtime, &minted).unwrap();
+        task::delete_task(runtime.stored(), &minted).unwrap();
         reclaim(&runtime, &key);
         assert_eq!(
             minted_crew(&fixture, &runtime),
@@ -266,7 +263,7 @@ fn a_pool_no_host_can_run_holds_the_batch_until_configuration_admits_a_crew() {
         None,
         "no review task is minted with a crew no host can run"
     );
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     for _ in 0..2 {
@@ -354,8 +351,8 @@ fn a_pool_no_host_can_run_holds_the_batch_until_configuration_admits_a_crew() {
         "sonnet",
         "the pool, not haiku"
     );
-    let consumer = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     assert!(
         store
             .read()
@@ -375,7 +372,7 @@ fn a_pool_no_host_can_run_holds_the_batch_until_configuration_admits_a_crew() {
     );
     let runtime = open_runtime(&fixture);
     reclaim(&runtime, "automation:fixture-held:1");
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let held = evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
@@ -448,7 +445,7 @@ fn parked_compatible_crews_hold_the_batch_until_a_positive_member_is_added() {
     ] {
         set_policy(&fixture, POOL_KEY, pool);
         let runtime = open_runtime(&fixture);
-        let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+        let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
             .unwrap()
             .unwrap();
         let held = evaluate_auto_task(&runtime, &definition, false, Utc::now())

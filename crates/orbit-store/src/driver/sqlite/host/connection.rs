@@ -2,6 +2,7 @@ use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::storage::sqlite::{
     apply_default_pragmas, open_private, pragma, sqlite_error, sqlite_store_error,
 };
+use orbit_common::text::unicode_lower;
 use orbit_common::{OrbitError, StorageLayer};
 use orbit_types::telemetry::incident::classify_failure;
 use rusqlite::functions::FunctionFlags;
@@ -82,26 +83,6 @@ impl Store {
     }
 }
 
-pub struct StoreTx<'a> {
-    pub(crate) tx: Transaction<'a>,
-    /// The opening handle's [`Store::footprint_lock_modes`].
-    pub(crate) lock_modes: FootprintLockModes,
-}
-
-impl StoreTx<'_> {
-    /// Borrow the transaction as a raw SQLite connection for crate-internal
-    /// persistence and test fixtures.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn connection(&self) -> &Connection {
-        &self.tx
-    }
-
-    #[cfg(not(any(test, feature = "test-support")))]
-    pub(crate) fn connection(&self) -> &Connection {
-        &self.tx
-    }
-}
-
 impl Store {
     /// File name of the host-global SQLite database inside Orbit's global root.
     pub const FILE_NAME: &'static str = super::FILE_NAME;
@@ -150,7 +131,7 @@ impl Store {
         }
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
-            readers: (!read_only).then(|| Arc::new(ReadPool::new(path.to_path_buf()))),
+            readers: (!read_only).then(|| ReadPool::shared(path)),
             forward_compatible: forward_compatible.map(Arc::new),
             footprint_lock_modes: FootprintLockModes::default(),
             prepared_frictions: Arc::new(Mutex::new(HashSet::new())),
@@ -464,14 +445,24 @@ impl Store {
     }
 }
 
-/// Lowercase `value` one character at a time.
-///
-/// Per-character mapping (unlike `str::to_lowercase`, which renders a
-/// word-final `Σ` as `ς`) keeps substring matching consistent: lowering a
-/// substring yields a substring of the lowered text. Both the query needle and
-/// the stored columns go through this function.
-pub(crate) fn unicode_lower(value: &str) -> String {
-    value.chars().flat_map(char::to_lowercase).collect()
+pub struct StoreTx<'a> {
+    pub(crate) tx: Transaction<'a>,
+    /// The opening handle's [`Store::footprint_lock_modes`].
+    pub(crate) lock_modes: FootprintLockModes,
+}
+
+impl StoreTx<'_> {
+    /// Borrow the transaction as a raw SQLite connection for crate-internal
+    /// persistence and test fixtures.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn connection(&self) -> &Connection {
+        &self.tx
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.tx
+    }
 }
 
 /// Register Orbit's SQL functions on a freshly opened connection. Every

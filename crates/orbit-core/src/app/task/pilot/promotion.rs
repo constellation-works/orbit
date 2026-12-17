@@ -20,6 +20,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use super::drain_promotion::{ExplicitAssessmentReuse, PromotionPolicy, classify_reuse};
+use super::feasibility::SANDBOXED_GIT_METADATA;
 use super::{CONTRACT_CONFLICTS, VALIDATION_TOOL_WARNINGS};
 
 /// Warning-shaped findings. `validation_tool_warnings` is the deterministic
@@ -54,9 +55,11 @@ pub(crate) const UNDECIDED_CONSEQUENTIAL_DECISION: &str = "undecided_consequenti
 /// Findings whose named prerequisites may already be enforced or completed.
 const PREREQUISITE_FIELDS: [&str; 3] = ["blocked_by", "utility_warnings", "surface_warnings"];
 
-/// What clears a pilot warning or hold without an operator, for the attention
-/// items' next action. `task repilot` is only the operator route.
-pub(crate) const PILOT_HOLD_CLEARANCE_SUMMARY: &str = "Edit the description, acceptance criteria or context_files to re-pilot automatically; a comment does not. Operator route: `task repilot`";
+/// Guidance for reassessing a pilot warning or hold in attention items.
+pub(crate) const PILOT_HOLD_CLEARANCE_SUMMARY: &str = concat!(
+    "After editing the description, acceptance criteria or context_files, run `task repilot`; ",
+    "automatic re-pilot depends on the routine. A comment alone does not clear the hold."
+);
 
 /// Classification for a proposal waiting for a plugin decision.
 pub(crate) const DECISION_PENDING: &str = "decision_pending";
@@ -88,7 +91,7 @@ pub(crate) struct HeldPilotWarnings {
 /// Certify the latest assessment while the caller holds the proposal's
 /// write lock and can commit the corresponding approval in that lock.
 pub(crate) fn resident_promotion_assessment(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Run,
     task: &Task,
 ) -> Result<String, OrbitError> {
     let refused = |reason: &str| {
@@ -124,7 +127,7 @@ pub(crate) fn resident_promotion_assessment(
 /// task alone, so list and show readers keep serving every other task.
 /// Drain admission still fails closed on the same resolution.
 pub fn task_pilot_warning_findings(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
     task: &orbit_types::task::Task,
     comments: &[TaskComment],
     is_done: &dyn Fn(&str) -> bool,
@@ -145,7 +148,7 @@ pub fn task_pilot_warning_findings(
 /// Advisory warning read for a settled task display. Unreadable evidence
 /// belongs to this task's readout, so neighboring rows remain available.
 pub(crate) fn observe_task_pilot_warning_findings(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
     task: &Task,
     comments: &[TaskComment],
 ) -> Vec<DrainHoldFinding> {
@@ -171,7 +174,7 @@ pub(crate) fn observe_task_pilot_warning_findings(
 /// Holding warnings from resolved receipts and settled prerequisite
 /// bundles. Return an evidence failure so Attention can degrade its source.
 pub(crate) fn observe_held_pilot_warnings(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
     task: &Task,
     comments: &[TaskComment],
 ) -> Result<Option<HeldPilotWarnings>, OrbitError> {
@@ -216,8 +219,8 @@ fn pilot_assessment_unavailable() -> DrainHoldFinding {
     }
 }
 
-/// A held proposal must have no warnings, including advisory findings.
-pub(super) fn has_warning_findings(assessment: &Value) -> bool {
+/// Whether the assessment has warning entries to classify, including advisories.
+pub(super) fn has_warning_entries(assessment: &Value) -> bool {
     WARNING_FIELDS.iter().any(|field| {
         assessment
             .get(*field)
@@ -284,12 +287,17 @@ fn declares_unresolved_footprint(finding: &Value, gaps: &[String]) -> bool {
 /// strings and malformed findings hold by default; prerequisite, conflict and
 /// deterministic validation findings cannot opt out through this flag.
 pub(super) fn finding_holds_promotion(field: &str, finding: &Value) -> bool {
-    !(matches!(field, "surface_warnings" | "utility_warnings")
-        && finding.get("holds_promotion").and_then(Value::as_bool) == Some(false)
-        && finding
-            .get("text")
-            .and_then(Value::as_str)
-            .is_some_and(|text| !text.trim().is_empty()))
+    declares_sandboxed_git_metadata(field, finding)
+        || !(matches!(field, "surface_warnings" | "utility_warnings")
+            && finding.get("holds_promotion").and_then(Value::as_bool) == Some(false)
+            && finding
+                .get("text")
+                .and_then(Value::as_str)
+                .is_some_and(|text| !text.trim().is_empty()))
+}
+
+fn declares_sandboxed_git_metadata(field: &str, finding: &Value) -> bool {
+    field == "utility_warnings" && finding["hold"] == SANDBOXED_GIT_METADATA
 }
 
 /// Plain or structured finding text, shared with warning normalization.
@@ -408,6 +416,7 @@ fn holds_promotion(
         && (!PREREQUISITE_FIELDS.contains(&field)
             || declares_unresolved_footprint(finding, gaps)
             || declares_undecided_consequential(finding)
+            || declares_sandboxed_git_metadata(field, finding)
             || blocked_by_holds_promotion(finding, dependencies, is_done))
 }
 
@@ -569,7 +578,7 @@ fn latest_warning_audit(status: TaskStatus, comments: &[TaskComment]) -> Option<
     }
     let (_, receipt) = super::pilot_receipts(comments).next()?;
     let audit = serde_json::from_str::<Value>(receipt.body).ok()?;
-    has_warning_findings(audit.get("assessment")?).then_some((receipt.operation_id, audit))
+    has_warning_entries(audit.get("assessment")?).then_some((receipt.operation_id, audit))
 }
 
 fn classify_warning_audit(

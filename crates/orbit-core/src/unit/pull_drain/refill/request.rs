@@ -16,7 +16,7 @@ use super::gate::{AdmissionGate, PassLedger};
 use super::owner::{ProbeVerdict, captured_before_pr, probe};
 use super::pass::Pass;
 use super::record::protocol_skew_failure;
-use crate::application::contracts::PULL_DRAIN_JOB;
+use crate::app::run::PULL_DRAIN_JOB;
 use crate::unit::distributed::{PullCrewWindow, PullWorkFit, owner_binary_version};
 use crate::unit::pull_drain::drain::{BreakerGate, RefillPass, admits_request};
 
@@ -78,7 +78,7 @@ impl Pass<'_, '_> {
 
     fn skew_failure(&self, gate: &AdmissionGate, message: String) -> DispatchError {
         protocol_skew_failure(
-            self.runtime,
+            self.runtime.stored(),
             self.action,
             &self.refill.run_id,
             gate.resource.throttle.clone(),
@@ -142,10 +142,11 @@ impl Pass<'_, '_> {
         probed: &Cell<bool>,
     ) -> Result<bool, OrbitError> {
         let run_id = &self.refill.run_id;
-        let stopped = crate::app::run::read_run_state(self.runtime, run_id)?.is_some_and(|state| {
-            state.pull_drain.drain_admissions_stop.is_some()
-                || state.pull_drain.drain_cancel.is_some()
-        });
+        let stopped =
+            crate::app::run::read_run_state(self.runtime.stored(), run_id)?.is_some_and(|state| {
+                state.pull_drain.drain_admissions_stop.is_some()
+                    || state.pull_drain.drain_cancel.is_some()
+            });
         if stopped {
             trail.admissions_stopped.set(true);
             return Ok(false);
@@ -155,7 +156,7 @@ impl Pass<'_, '_> {
             .consecutive_failed_settlements(&self.refill.destination, run_id)?;
         let breaker = self.gate_for(gate.previous_breaker.as_ref(), &streak);
         let unsettled = if breaker == BreakerGate::HalfOpen {
-            crate::unit::distributed::pull_drain_admissions(self.runtime, run_id)?.len()
+            crate::unit::distributed::pull_drain_admissions(self.runtime.stored(), run_id)?.len()
         } else {
             0
         };
@@ -176,7 +177,7 @@ impl Pass<'_, '_> {
         forecasts: &Forecasts,
     ) -> Result<Option<AdmissionRequest>, OrbitError> {
         let run_id = &self.refill.run_id;
-        let caller_before_pr = captured_before_pr(self.runtime, run_id)?;
+        let caller_before_pr = captured_before_pr(self.runtime.stored(), run_id)?;
         let window = crew_window(self.runtime, run_id)?;
         let capability = (!window.runs_nothing()).then(|| window.capability());
         *trail.crews.borrow_mut() = Some(window);
@@ -185,7 +186,7 @@ impl Pass<'_, '_> {
         };
         // Forecast afresh for every request, after the claim
         // before it was reserved.
-        let fit = crate::unit::distributed::pull_work_fit(self.runtime, request_id)?;
+        let fit = crate::unit::distributed::pull_work_fit(self.runtime.host(), request_id)?;
         let admissible = fit.as_ref().and_then(PullWorkFit::admissible);
         let requests = fit.as_ref().is_none_or(PullWorkFit::requests);
         if let Some(fit) = fit.as_ref() {
@@ -215,27 +216,31 @@ impl Pass<'_, '_> {
                 job_name: PULL_DRAIN_JOB.to_string(),
                 machine_name: self
                     .runtime
+                    .stored()
                     .automation_execution_location()
                     .and_then(|location| location.machine_name.clone()),
             },
             ship: ship.clone(),
             crews: Some(capability),
-            os: self.runtime.host_os(),
+            os: crate::runtime::host_os(self.runtime.base()),
             // Read for each request, so a kit verified
             // mid-window is declared from the next pull.
-            browser_kit: self.runtime.browser_kit_verified(),
+            browser_kit: self.runtime.host().browser_kit_verified(),
             // The owner checks each candidate's
             // `requires_labels` against these plus `os`.
-            labels: self.runtime.machine_labels().to_vec(),
+            labels: self.runtime.base().machine_labels().to_vec(),
             admissible,
         }))
     }
 
     fn record_forecasts(&self, forecasts: Vec<(PullWorkFit, bool, Option<AdmissionReceipt>)>) {
         for (fit, sent, receipt) in forecasts {
-            if let Err(error) =
-                fit.record_forecast(self.runtime, &self.refill.run_id, sent, receipt.as_ref())
-            {
+            if let Err(error) = fit.record_forecast(
+                self.runtime.stored(),
+                &self.refill.run_id,
+                sent,
+                receipt.as_ref(),
+            ) {
                 tracing::warn!(
                     target: "orbit.core.job_run",
                     run_id = %self.refill.run_id, %error,

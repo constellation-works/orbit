@@ -1,5 +1,9 @@
 # Route fresh CI and QA findings into repairs
 
+## Contents
+
+- [CI and QA: verify freshness before filing](#ci-and-qa-verify-freshness-before-filing)
+
 ## CI and QA: verify freshness before filing
 
 Use `ci_failure_sweep_pipeline` for CI discovery. Its admission path files
@@ -7,6 +11,20 @@ proposed repairs, runs pilot, and can promote its own warning-free,
 selector-backed tasks; it does not implement them. Inspect the resulting task
 and admission evidence instead of duplicating that work. See
 [workflows-ci-sweep.md](workflows-ci-sweep.md).
+
+Name a failing test from nextest's failing verdict line and the run summary,
+never from a `panicked at` line or other panic text. A failing verdict line is
+`FAIL [`, or `TIMEOUT [` for a test that `slow-timeout` terminated; the summary
+counts `failed` and `timed out` separately. A passing test's stderr is printed
+under its `PASS` block, so panic text there is not a failure.
+
+For example, a log with `PASS [ 0.031s] orbit-core::runtime cleanup_on_timeout`,
+then `panicked at …`, then `FAIL [ 0.210s] orbit-core::runtime flaky_reader` and
+`Summary [ 4.100s] 12 tests run: 11 passed, 1 failed` fails on `flaky_reader`
+alone. With no `FAIL [` line, a passing test's panic, then
+`TIMEOUT [ 60.001s] orbit-core::runtime times_out`, and
+`Summary [ 60.003s] 2 tests run: 1 passed, 1 timed out, 0 skipped` fails on
+`times_out` alone; the `TIMEOUT [` row repeats after the summary.
 
 Before filing or dispatching a repair, compare the failing run/job and SHA with
 the current landing branch and prior fix PRs. An old failure can arrive after
@@ -38,8 +56,17 @@ This is durable operator coverage of the evidenced cause: later sweeps report
 `covered` with the archived owner and cover, and create no pilot candidate. A
 compiler error's key includes the checkout, so the hold also follows the same
 complete diagnostic set (paths and messages, ignoring line and column) to later
-checkouts; an owner filed before that set was recorded in its description holds
-only at its own checkout. A rejected finding can carry the same relation.
+checkouts.
+
+A legacy archived or rejected owner can still establish that set from retained
+complete evidence: its complete-cause digest must match the retained
+diagnostics, or a typed excerpt marked complete must reproduce its stored
+signature.
+
+Partial, truncated, omitted, or otherwise unverified excerpts do not establish
+cross-checkout coverage. Without retained proof of the complete set, an owner
+filed before that set was recorded in its description holds only at its own
+checkout. A rejected finding can carry the same relation.
 
 A missing or unreadable cover stays withheld with `operator_cover_unavailable`;
 inspect that reason rather than assume the PR is open. A closed, unmerged PR (or

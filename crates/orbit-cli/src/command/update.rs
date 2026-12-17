@@ -21,22 +21,18 @@ use crate::command::{CommandOut, Payload};
 #[command(
     about = "Install the latest published Orbit release, or an explicitly requested version",
     long_about = "Install the latest published Orbit release, or an explicitly requested version.\n\n\
-        With no arguments, orbit resolves the newest published release and installs it. Pass\n\
-        --version to install one exact release instead. The download is checked against the\n\
+        With no arguments, orbit resolves the newest published release and installs it. Pass \
+        --version to install one exact release instead. The download is checked against the \
         signed release checksum manifest before anything is replaced.\n\n\
-        After the executable is replaced, the new binary applies pending .orbit layout and store\n\
-        migrations, reconciles managed workspace assets, then repoints the host scheduler clock\n\
-        unit at the installed binary, in that order. Re-running `orbit update` is idempotent and\n\
+        After the executable is replaced, the new binary applies pending .orbit layout and store \
+        migrations, reconciles managed workspace assets, then repoints the host scheduler clock \
+        unit at the installed binary, in that order. Re-running `orbit update` is idempotent and \
         is the supported way to finish a run that did not.\n\n\
-        Only installations made by Orbit's own installer can be replaced in place. Where a\n\
+        Only installations made by Orbit's own installer can be replaced in place. Where a \
         package manager owns the binary, orbit reports the command that upgrades it instead.\n\n\
-        --local-candidate installs an executable built from source instead of a release. It is\n\
-        identified by its SHA-256 and an operator-attested full source commit, never treated as\n\
-        a signed release, and replaces an installation at an equal version when its bytes\n\
-        differ. Describe the build once with --write-candidate-manifest, then run the update\n\
-        through the candidate itself with an explicit --install-target, so an installed binary\n\
-        that predates this option is still upgraded through generation admission. Re-running\n\
-        the same candidate converges a run that did not finish."
+        --local-candidate installs an operator-attested build instead of a signed release. Use \
+                  a candidate manifest and an explicit install target. Details: installed orbit \
+                  skill reference `cli-command-help-details.md`."
 )]
 pub struct UpdateCommand {
     /// Install this exact release (for example 0.19.0) instead of the newest published one
@@ -144,13 +140,14 @@ impl UpdateCommand {
             // reserve admission.
             let workspace = orbit_cmd::update::workspace_for_preflight(root_override, env)?;
             let roots = orbit_core::app::update::admission_authorities(
+                env,
                 root_override,
                 workspace.as_ref().map(|workspace| workspace.root.as_path()),
             )?;
             let handover = match &self.candidate {
-                Some(path) => orbit_core::app::update::candidate_preflight(&roots, path)?,
+                Some(path) => orbit_core::app::update::candidate_preflight(env, &roots, path)?,
                 None => {
-                    let _admissions = orbit_core::app::update::acquire_admissions(&roots)?;
+                    let _admissions = orbit_core::app::update::acquire_admissions(env, &roots)?;
                     Vec::new()
                 }
             };

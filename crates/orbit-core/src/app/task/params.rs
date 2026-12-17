@@ -125,6 +125,45 @@ impl TaskRecordUpdateParams {
     }
 }
 
+impl From<TaskUpdateParams> for TaskRecordUpdateParams {
+    fn from(p: TaskUpdateParams) -> Self {
+        Self {
+            artifact_origin: p.trusted_artifact_origin,
+            title: p.title,
+            description: p.description,
+            acceptance_criteria: p.acceptance_criteria,
+            dependencies: p.dependencies,
+            relations: p.relations,
+            tags: p.tags,
+            hold: match p.hold {
+                Some(TaskHoldInput::Set(text)) => Some(text),
+                _ => None,
+            },
+            granted_tools: p.granted_tools,
+            requires_labels: p.requires_labels,
+            not_before: p.not_before,
+            plan: p.plan,
+            execution_summary: p.execution_summary,
+            context_files: p.context_files,
+            planned_by: p.planned_by,
+            implemented_by: p.implemented_by,
+            status: p.status,
+            priority: p.priority,
+            complexity: p.complexity,
+            task_type: p.task_type,
+            pr_status: p.pr_status,
+            source_task_id: p.source_task_id,
+            job_run_id: p.job_run_id,
+            crew: p.crew,
+            orchestrator: p.orchestrator,
+            origin: p.origin,
+            upsert_artifacts: p.upsert_artifacts,
+            context_creation: p.context_creation.authorize,
+            ..Default::default()
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct TaskAddParams {
     pub parent_id: Option<OrbitId>,
@@ -276,6 +315,11 @@ pub struct TaskUpdateParams {
     /// task input; only the decision answer that resumes the reviewed
     /// candidate sets it.
     pub finding_acceptance: Option<String>,
+    /// A resident's acceptance of the partly met criteria that held the task,
+    /// recorded as a `shortfall_accepted` history entry carrying this note.
+    /// Absent from public task input parsing; only the resident cycle's
+    /// locked completion audit sets it.
+    pub shortfall_acceptance: Option<String>,
     /// Allow replacing tags when the replacement list drops a system identity tag (`ci-failure:*`).
     pub allow_drop_system_tags: bool,
 }
@@ -319,9 +363,11 @@ impl TaskUpdateParams {
             upsert_artifacts,
             discard_candidate,
             finding_acceptance,
+            shortfall_acceptance,
         } = self;
         comment.is_some()
             && finding_acceptance.is_none()
+            && shortfall_acceptance.is_none()
             && review_settlement.is_none()
             && title.is_none()
             && description.is_none()
@@ -350,44 +396,5 @@ impl TaskUpdateParams {
             && context_files.is_none()
             && upsert_artifacts.is_empty()
             && !discard_candidate
-    }
-}
-
-impl From<TaskUpdateParams> for TaskRecordUpdateParams {
-    fn from(p: TaskUpdateParams) -> Self {
-        Self {
-            artifact_origin: p.trusted_artifact_origin,
-            title: p.title,
-            description: p.description,
-            acceptance_criteria: p.acceptance_criteria,
-            dependencies: p.dependencies,
-            relations: p.relations,
-            tags: p.tags,
-            hold: match p.hold {
-                Some(TaskHoldInput::Set(text)) => Some(text),
-                _ => None,
-            },
-            granted_tools: p.granted_tools,
-            requires_labels: p.requires_labels,
-            not_before: p.not_before,
-            plan: p.plan,
-            execution_summary: p.execution_summary,
-            context_files: p.context_files,
-            planned_by: p.planned_by,
-            implemented_by: p.implemented_by,
-            status: p.status,
-            priority: p.priority,
-            complexity: p.complexity,
-            task_type: p.task_type,
-            pr_status: p.pr_status,
-            source_task_id: p.source_task_id,
-            job_run_id: p.job_run_id,
-            crew: p.crew,
-            orchestrator: p.orchestrator,
-            origin: p.origin,
-            upsert_artifacts: p.upsert_artifacts,
-            context_creation: p.context_creation.authorize,
-            ..Default::default()
-        }
     }
 }

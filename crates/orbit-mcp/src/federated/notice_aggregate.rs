@@ -12,7 +12,8 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_common::governance::notice::{NOTICE_LIST_DEFAULT_LIMIT, notice_list_limit_in_call};
+use orbit_common::governance::notice::{NOTICE_LIST_DEFAULT_LIMIT, NoticeVerb, notice_list_limit};
+use orbit_common::governance::operation::OperationVerb;
 use orbit_types::record::{NoticeKind, NoticeListOrderKey};
 use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use serde_json::{Value, json};
@@ -69,7 +70,8 @@ impl FederatedMcpHost {
         input: Value,
         session_context: ToolSessionContext,
     ) -> Result<Value, OrbitError> {
-        let limit = notice_list_limit_in_call(&input)?.unwrap_or(NOTICE_LIST_DEFAULT_LIMIT);
+        let parsed = NoticeVerb::List.spec().parse_input(input.clone())?;
+        let limit = notice_list_limit(&parsed)?.unwrap_or(NOTICE_LIST_DEFAULT_LIMIT);
         let descriptors = self.probe_all_destinations(false);
         let owners = self.owner_reads(&descriptors);
 

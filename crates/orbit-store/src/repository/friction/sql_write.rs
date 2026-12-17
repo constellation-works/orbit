@@ -26,12 +26,18 @@ pub(super) fn upsert_record(
     let conn = tx.connection();
     let tags_json = serde_json::to_string(&record.tags)
         .map_err(|error| OrbitError::Store(format!("serialize friction tags: {error}")))?;
+    let actor_json = record
+        .actor
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|error| OrbitError::Store(format!("serialize friction actor: {error}")))?;
     conn.execute(
         "INSERT INTO friction_records (
              workspace_id, friction_id, month, seq, title, model, status, created_at,
              resolved_at, during_task, resolved_by_task, tags_json, body, legacy_path,
-             rehome_to, automatic_dedupe_key
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             rehome_to, automatic_dedupe_key, actor_json
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT(workspace_id, friction_id) DO UPDATE SET
              title = excluded.title,
              model = excluded.model,
@@ -43,6 +49,7 @@ pub(super) fn upsert_record(
              tags_json = excluded.tags_json,
              body = excluded.body,
              rehome_to = excluded.rehome_to,
+             actor_json = COALESCE(friction_records.actor_json, excluded.actor_json),
              automatic_dedupe_key = COALESCE(
                  friction_records.automatic_dedupe_key,
                  excluded.automatic_dedupe_key
@@ -64,6 +71,7 @@ pub(super) fn upsert_record(
             legacy_path,
             record.rehome_to,
             automatic_dedupe_key.map(FrictionDedupeKey::as_str),
+            actor_json,
         ],
     )
     .map_err(|error| {

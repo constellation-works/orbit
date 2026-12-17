@@ -5,8 +5,8 @@
 //! On MCP the noun registers in the opt-in `notice` toolset; `orbit tool
 //! run`, the CLI and activities reach the tools whatever the toolset. The
 //! poster class (operator, orchestrator or agent) is derived from the
-//! caller's session in core, never from input, which is why post and close
-//! refuse unknown fields.
+//! caller's session in core, never from input, and every notice operation
+//! refuses unknown fields.
 
 use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 use serde_json::{Value, json};
@@ -29,6 +29,15 @@ pub const NOTICE: NounSpec<NoticeVerb> = NounSpec {
     cli_groups: &[],
     operations: NOTICE_OPERATIONS,
 };
+
+/// The longest notice title a post accepts, in characters.
+pub const NOTICE_TITLE_MAX_CHARS: u32 = 120;
+
+/// The most evidence references one notice post carries.
+pub const NOTICE_EVIDENCE_MAX_ITEMS: u32 = 8;
+
+/// The longest evidence value, in characters.
+pub const NOTICE_EVIDENCE_VALUE_MAX_CHARS: u32 = 256;
 
 const SCOPES: &[EnumValue] = &[EnumValue::plain("workspace"), EnumValue::plain("global")];
 
@@ -69,7 +78,7 @@ const POST_PARAMS: &[ParamSpec] = &[
     required(free_text(both(
         "title",
         ParamType::String,
-        "One-line title (1-120 chars, no control chars).",
+        "One-line title (1-120 chars; not a placeholder).",
         CliArgKind::flag("title"),
         "One-line title",
     ))),
@@ -163,7 +172,12 @@ const POST: OperationSpec<NoticeVerb> = OperationSpec {
     verb: NoticeVerb::Post,
     cli_path: &["post"],
     tool_name: "orbit.notice.post",
-    tool_description: "Post a fleet notice: a short, scoped note every agent and operator in its scope should see until it stops being true. A repeated dedupe_key updates or corroborates the open one. Poster classes, expiry caps and refusals: the orbit skill's tool-surface-notices.md reference, section `Fleet notices`.",
+    tool_description: concat!(
+        "Post a fleet notice: a short, scoped note every agent and operator in its scope ",
+        "should see until it stops being true. A repeated dedupe_key updates or corroborates ",
+        "the open one. Poster classes, expiry caps and refusals: ",
+        "the orbit skill's tool-surface-notices.md reference.",
+    ),
     cli_about: "Post a fleet notice, or update or corroborate the open one with its key",
     cli_help: CliHelp {
         long_about: None,
@@ -179,6 +193,7 @@ const POST: OperationSpec<NoticeVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -211,7 +226,11 @@ const CLOSE: OperationSpec<NoticeVerb> = OperationSpec {
     verb: NoticeVerb::Close,
     cli_path: &["close"],
     tool_name: "orbit.notice.close",
-    tool_description: "Close a fleet notice by id or dedupe_key with a reason. Permissions and inactive-notice behavior: the orbit skill's tool-surface-notices.md reference, section `Fleet notices`.",
+    tool_description: concat!(
+        "Close a fleet notice by id or dedupe_key with a reason. ",
+        "Permissions and inactive-notice behavior: ",
+        "the orbit skill's tool-surface-notices.md reference.",
+    ),
     cli_about: "Close a fleet notice",
     cli_help: CliHelp {
         long_about: None,
@@ -224,6 +243,7 @@ const CLOSE: OperationSpec<NoticeVerb> = OperationSpec {
     at_least_one_of: &["id", "dedupe_key"],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -315,7 +335,8 @@ const LIST: OperationSpec<NoticeVerb> = OperationSpec {
     params: &[LIST_PARAMS, ATTRIBUTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -339,7 +360,8 @@ const SHOW: OperationSpec<NoticeVerb> = OperationSpec {
     params: &[SHOW_PARAMS, ATTRIBUTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a notice id is workspace-local and carries no host prefix",

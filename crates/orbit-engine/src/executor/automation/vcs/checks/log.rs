@@ -4,11 +4,13 @@ use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass, Provid
 use serde_json::json;
 use std::path::Path;
 
-use super::super::operations;
-use super::super::operations::{CiCommitJobEvidence, CiJobLogAnswer, CiLogReadThrottle};
 use super::jobs::job_label;
 use super::log_cache::{self, JobLogKey};
 use crate::context::HostEnvironment;
+use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::operations::{
+    CiCommitJobEvidence, CiJobLogAnswer, CiLogReadThrottle,
+};
 
 /// One throttled failed-job log read, bound to the exact job it was for.
 pub(in crate::executor::automation::vcs) struct DeferredLogRead {

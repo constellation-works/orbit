@@ -6,11 +6,11 @@ use orbit_common::governance::operation::OperationInput;
 use serde_json::Value;
 
 use super::reference::{Target, Write};
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::unit::friction::record_to_json;
 
 pub(super) fn resolve(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &OperationInput,
     hub_granted: bool,
 ) -> Result<Value, OrbitError> {

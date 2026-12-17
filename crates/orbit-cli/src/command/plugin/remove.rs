@@ -13,9 +13,10 @@ pub struct PluginRemoveArgs {
     /// Confirm permanent removal of the plugin install
     #[arg(long, visible_alias = "yes")]
     pub confirm: bool,
-    /// Remove only this host's record of the plugin, leaving every installed
-    /// file in place. Clears a record whose install path this host refuses,
-    /// without deleting the path it names
+    /// Remove only this host's record of the plugin, leaving installed files in place
+    ///
+    /// Clears a record whose install path this host refuses, without
+    /// deleting the path it names.
     #[arg(long)]
     pub record_only: bool,
     /// Also delete this plugin's Orbit-owned state directory

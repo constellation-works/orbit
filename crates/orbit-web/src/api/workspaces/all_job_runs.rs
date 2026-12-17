@@ -10,13 +10,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
-use super::super::{HISTORY_DEFAULT_LIMIT, bad_request, blocking, bounded_limit};
 use super::MAX_AGGREGATE_FAN_OUT;
 use super::fan_out::read_opened;
 use super::list::entry_is_owned;
 use crate::api::jobs::{
     JobRunScope, job_run_list_params, parse_dashboard_state, resolve_job_run_scope,
 };
+use crate::api::{HISTORY_DEFAULT_LIMIT, bad_request, blocking, bounded_limit};
 use crate::state::DashboardState;
 
 #[derive(Deserialize, Default)]

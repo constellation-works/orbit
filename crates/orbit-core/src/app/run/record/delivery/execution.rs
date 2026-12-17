@@ -8,7 +8,7 @@ use orbit_types::workflow::{DeliveryEvidenceGap, JobRun, JobRunState, JobRunStep
 use std::collections::HashMap;
 
 use super::observation::DeliveryJobShape;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// Bound execution metadata independently of retry depth.
 const MAX_STEP_AUDIT_EVENTS: usize = 256;
@@ -19,7 +19,7 @@ const MAX_STEP_AUDIT_EVENTS: usize = 256;
 /// synthetic terminal-state projection. Checkpoints remain the authority
 /// for commit/landing bytes; these records bind execution and timestamps.
 pub(super) fn delivery_execution_records(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     shape: &DeliveryJobShape,
 ) -> Result<JobRun, DeliveryEvidenceGap> {
@@ -31,9 +31,11 @@ pub(super) fn delivery_execution_records(
     {
         return Ok(executed);
     }
-    let rows = rt
-        .list_v2_audit_events(V2AuditEventFilter {
+    let rows = crate::runtime::list_v2_audit_events(
+        rt,
+        V2AuditEventFilter {
             workspace_id: rt
+                .base()
                 .workspace_id()
                 .map_err(|_| DeliveryEvidenceGap::OwnershipMismatch)?,
             run_id: Some(run.run_id.clone()),
@@ -48,8 +50,9 @@ pub(super) fn delivery_execution_records(
             .to_vec(),
             limit: Some(MAX_STEP_AUDIT_EVENTS + 1),
             ..Default::default()
-        })
-        .map_err(|_| DeliveryEvidenceGap::StateMissing)?;
+        },
+    )
+    .map_err(|_| DeliveryEvidenceGap::StateMissing)?;
     if rows.len() > MAX_STEP_AUDIT_EVENTS {
         return Err(DeliveryEvidenceGap::CheckpointInconsistent);
     }
@@ -63,7 +66,7 @@ pub(super) fn delivery_execution_records(
         {
             return Err(DeliveryEvidenceGap::CheckpointInconsistent);
         }
-        if row.agent_identity != crate::application::SYSTEM_AUDIT_IDENTITY
+        if row.agent_identity != crate::app::run::SYSTEM_AUDIT_IDENTITY
             || envelope.agent_identity != row.agent_identity
             || envelope.run_id != run.run_id.as_str()
             || envelope.run_id != row.run_id

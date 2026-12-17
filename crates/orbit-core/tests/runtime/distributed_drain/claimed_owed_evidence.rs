@@ -79,7 +79,7 @@ pub(super) fn owed_codeql_requirement() -> ReviewEvidenceRequirement {
 /// rule covers `paths`, on a follower running `os`; its review admitted.
 fn leaf_on(os: HostOs, paths: &str) -> (ReviewedLeaf, Value) {
     let mut leaf = ReviewedLeaf::admit_with_configs(&codeql_rule(paths), "");
-    leaf.bound = leaf.bound.clone().with_host_os(Some(os));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(os));
     let admitted = leaf.admit_review();
     (leaf, admitted)
 }
@@ -280,7 +280,7 @@ fn a_security_tagged_leaf_owes_a_tag_rule_without_a_matching_path() {
             .unwrap();
             pair.launched_leaf(drain, 1, std::process::id())
         });
-        leaf.bound = leaf.bound.clone().with_host_os(Some(os));
+        leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(os));
         let admitted = leaf.admit_review();
         let expected = if owed {
             json!([owed_codeql_requirement()])
@@ -337,7 +337,7 @@ fn a_security_tagged_leaf_owes_a_tag_rule_without_a_matching_path() {
 /// rule's evidence: the rename's source name is a changed path too.
 fn a_rename_out_of_a_rule_still_owes_its_evidence() {
     let mut leaf = ReviewedLeaf::admit_with_configs(&codeql_rule("src/**"), "");
-    leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Macos));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Macos));
     let repo = leaf.pair.follower_repo.clone();
     // Replace the implementation commit with a pure rename of the unchanged
     // file, so Git records it as a rename rather than a delete and an add.
@@ -467,7 +467,7 @@ fn a_mac_reviewers_named_linux_only_evidence_holds_instead_of_blocking() {
 /// hosted job instead of becoming the owner's.
 fn a_mac_before_landing_review_holds_named_codeql_without_a_declared_hosted_check() {
     let mut leaf = ReviewedLeaf::admit_before_landing();
-    leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Macos));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Macos));
     leaf.gate_input["before_landing"] = json!(true);
     let admitted = leaf.admit_review();
     assert_eq!(admitted["timing"], "before-landing", "{admitted}");
@@ -526,7 +526,7 @@ fn a_mac_before_landing_review_holds_named_codeql_without_a_declared_hosted_chec
 /// synthesizing their required records rather than blocking as incomplete.
 fn a_mac_before_landing_review_owes_named_linux_tests_with_separated_filters() {
     let mut leaf = ReviewedLeaf::admit_before_landing();
-    leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Macos));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Macos));
     leaf.gate_input["before_landing"] = json!(true);
     let admitted = leaf.admit_review();
     assert_eq!(admitted["timing"], "before-landing", "{admitted}");
@@ -623,7 +623,7 @@ fn a_mac_reviewers_failed_linux_only_check_still_blocks() {
         },
     ] {
         let mut leaf = ReviewedLeaf::admit_before_landing();
-        leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Macos));
+        leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Macos));
         leaf.gate_input["before_landing"] = json!(true);
         let admitted = leaf.admit_review();
         let mut reviewer_report = claimed_review_report(
@@ -669,7 +669,7 @@ fn owner_fulfilment_resumes_the_held_mac_candidate_without_rework() {
     use std::os::unix::fs::PermissionsExt;
 
     let mut leaf = ReviewedLeaf::admit_with_configs(&codeql_rule("**/*.rs"), "");
-    leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Macos));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Macos));
     let (root, origin) = publish_origin(&leaf);
     let follower_repo = leaf.pair.follower_repo.clone();
     let script = follower_repo.join("scripts/codeql-rust-local.sh");
@@ -720,7 +720,7 @@ fn owner_fulfilment_resumes_the_held_mac_candidate_without_rework() {
         "owner_fulfilment_resumes_the_held_mac_candidate_without_rework",
     );
     assert_eq!(leaf.pair.owner_status(&leaf.task), "backlog");
-    let receipt = task::get_task_history(&owner, &leaf.task).unwrap();
+    let receipt = task::get_task_history(owner.stored(), &leaf.task).unwrap();
     assert_eq!(
         receipt.last().unwrap().event,
         "review_evidence_received",
@@ -825,8 +825,8 @@ pub(super) struct ResumedRun {
 pub(super) fn owner_resumes(leaf: &ReviewedLeaf, timing: ReviewTiming) -> ResumedRun {
     let owner = &leaf.pair.wire.owner;
     let jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
     let admission = orbit_types::workflow::ReviewAdmission {
         contract_version: orbit_types::workflow::REVIEW_CONTRACT_VERSION,
@@ -900,7 +900,7 @@ pub(super) fn owner_resumes(leaf: &ReviewedLeaf, timing: ReviewTiming) -> Resume
 /// The owner's run of the deterministic action `name`, as its executor
 /// dispatches it.
 #[cfg(unix)]
-pub(super) fn owner_action(owner: &OrbitRuntime, name: &str, input: &Value) -> Value {
+pub(super) fn owner_action(owner: &Run, name: &str, input: &Value) -> Value {
     orbit_engine::execute_deterministic_action(
         &orbit_core::test_support::EngineHost::new(owner),
         name,
@@ -918,7 +918,7 @@ pub(super) fn owner_action(owner: &OrbitRuntime, name: &str, input: &Value) -> V
 #[cfg(target_os = "linux")]
 fn fulfil_or_attach(
     leaf: &ReviewedLeaf,
-    owner: &OrbitRuntime,
+    owner: &Run,
     hold: &ReviewEvidenceHold,
     root: &Path,
     test: &str,
@@ -926,7 +926,7 @@ fn fulfil_or_attach(
     let log_artifact = "evidence/codeql-rust-linux.log.json";
     let probe = orbit_exec::probe_bwrap();
     if probe.available {
-        let resources = owner.paths().global_dir.join("resources");
+        let resources = owner.base().paths().global_dir.join("resources");
         std::fs::create_dir_all(resources.join("activities")).unwrap();
         std::fs::create_dir_all(resources.join("jobs")).unwrap();
         std::fs::write(
@@ -967,7 +967,7 @@ fn fulfil_or_attach(
 /// An operator's attachment of a passed result, and its log, for the one
 /// owed check `hold` names: the other writer the hold accepts.
 #[cfg(unix)]
-pub(super) fn attach_result(leaf: &ReviewedLeaf, owner: &OrbitRuntime, hold: &ReviewEvidenceHold) {
+pub(super) fn attach_result(leaf: &ReviewedLeaf, owner: &Run, hold: &ReviewEvidenceHold) {
     let [required] = hold.requirements.as_slice() else {
         panic!("one owed check: {hold:?}");
     };
@@ -979,7 +979,7 @@ pub(super) fn attach_result(leaf: &ReviewedLeaf, owner: &OrbitRuntime, hold: &Re
 #[cfg(unix)]
 fn attach_passed_command(
     leaf: &ReviewedLeaf,
-    owner: &OrbitRuntime,
+    owner: &Run,
     hold: &ReviewEvidenceHold,
     command: &str,
 ) {
@@ -1006,11 +1006,10 @@ fn attach_passed_command(
         created_by: None,
     };
     task::update_task_with_identity(
-        &owner
-            .clone()
-            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-                "human:operator",
-            )),
+        &orbit_core::runtime::with_actor(
+            owner.clone(),
+            orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+        ),
         &leaf.task,
         orbit_core::app::task::TaskUpdateParams {
             upsert_artifacts: vec![
@@ -1053,7 +1052,7 @@ fn a_before_landing_evidence_hold_settles_once_matching_evidence_arrives() {
         ),
         "",
     );
-    leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Macos));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Macos));
     leaf.gate_input["before_landing"] = json!(true);
     let (_root, origin) = publish_origin(&leaf);
 
@@ -1090,7 +1089,7 @@ fn a_before_landing_evidence_hold_settles_once_matching_evidence_arrives() {
         "a mismatched command must not release the hold"
     );
     assert!(
-        task::get_task_history(&owner, &leaf.task)
+        task::get_task_history(owner.stored(), &leaf.task)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "review_evidence_received"),
@@ -1103,7 +1102,7 @@ fn a_before_landing_evidence_hold_settles_once_matching_evidence_arrives() {
     owner_checkout(&leaf, &origin);
     attach_result(&leaf, &owner, &hold);
     assert_eq!(leaf.pair.owner_status(&leaf.task), "backlog");
-    let receipt = task::get_task_history(&owner, &leaf.task).unwrap();
+    let receipt = task::get_task_history(owner.stored(), &leaf.task).unwrap();
     assert_eq!(
         receipt.last().unwrap().event,
         "review_evidence_received",
@@ -1239,7 +1238,7 @@ fn a_failed_check_matching_a_workspace_rule_still_blocks() {
              command = \"{SANDBOX}\"\nartifact = \"{SANDBOX_ARTIFACT}\"\n"
         );
         let mut leaf = ReviewedLeaf::admit_with_configs(&rule, "");
-        leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Linux));
+        leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Linux));
         let admitted = leaf.admit_review();
         leaf.put_report(&claimed_review_report(
             &admitted,

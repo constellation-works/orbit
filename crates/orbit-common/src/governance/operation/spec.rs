@@ -49,6 +49,8 @@ pub struct OperationSpec<V: 'static> {
     pub retired_fields: &'static [RetiredField],
     /// What a call that carries an undeclared field gets.
     pub unknown_fields: UnknownFields,
+    /// Extra-key policy advertised in the input schema, independent of runtime validation.
+    pub additional_properties: bool,
     /// MCP scope when advertised. `None` keeps the operation off MCP while it
     /// remains reachable through its other registered surfaces.
     ///
@@ -82,6 +84,7 @@ impl<V: 'static> OperationSpec<V> {
         self.params().filter_map(|param| {
             param
                 .mcp_description
+                .filter(|description| !matches!(description, Description::Unadvertised))
                 .map(|description| (param, description))
         })
     }
@@ -126,13 +129,14 @@ impl<V: 'static> OperationSpec<V> {
                 .any(|param| param.name == field || param.aliases.contains(&field))
     }
 
-    /// The refusal for input carrying undeclared fields, under
-    /// [`UnknownFields::Refuse`].
-    ///
-    /// A suggestion is drawn from the MCP parameters first, in schema order,
-    /// then from the other wire parameters. Without a suggestion, list the
-    /// schema parameters shown to callers.
-    fn unknown_field_refusal(&self, unknown: &[String]) -> OrbitError {
+    /// Suggest a declared canonical field for an undeclared input key, if a
+    /// close match or known synonym exists.
+    pub fn suggest_unknown_field(&self, field: &str) -> Option<&'static str> {
+        let (declared, _) = self.declared_suggestion_fields();
+        tool_input::suggest_tool_field(field, &declared)
+    }
+
+    fn declared_suggestion_fields(&self) -> (Vec<&'static str>, usize) {
         let mut declared = self
             .mcp_params()
             .map(|(param, _)| param.name)
@@ -148,6 +152,17 @@ impl<V: 'static> OperationSpec<V> {
         }
         declared.extend(TOOL_INPUT_IDENTITY_KEYS);
         declared.extend(self.retired_fields.iter().map(|retired| retired.name));
+        (declared, schema_field_count)
+    }
+
+    /// The refusal for input carrying undeclared fields, under
+    /// [`UnknownFields::Refuse`].
+    ///
+    /// A suggestion is drawn from the MCP parameters first, in schema order,
+    /// then from the other wire parameters. Without a suggestion, list the
+    /// schema parameters shown to callers.
+    fn unknown_field_refusal(&self, unknown: &[String]) -> OrbitError {
+        let (declared, schema_field_count) = self.declared_suggestion_fields();
         tool_input::unknown_tool_fields_error(unknown, &declared, &declared[..schema_field_count])
     }
 

@@ -263,8 +263,12 @@ spec:
           reason:
             type: string
             minLength: 1
+          after:
+            type: string
+            maxLength: 266
+            pattern: '^(base_green|(task|provider): [^\s]+)$'
       - additionalProperties: false
-        required: [decision, diagnosis, human_action, fault, fault_evidence]
+        required: [decision, diagnosis, human_action, act, fault, fault_evidence]
         properties:
           fault:
             enum: [implementer, specification, review, infrastructure, orbit, external, unknown]
@@ -277,6 +281,8 @@ spec:
           diagnosis:
             type: string
             minLength: 1
+          act:
+            enum: [reversible, authority]
           human_action:
             type: string
             minLength: 1
@@ -380,7 +386,7 @@ spec:
             type: string
             minLength: 1
       - additionalProperties: false
-        required: [decision, human_action, fault, fault_evidence]
+        required: [decision, human_action, act, fault, fault_evidence]
         properties:
           fault:
             enum: [implementer, specification, review, infrastructure, orbit, external, unknown]
@@ -399,6 +405,8 @@ spec:
           friction_body:
             type: string
             minLength: 1
+          act:
+            enum: [reversible, authority]
           human_action:
             type: string
             minLength: 1
@@ -501,10 +509,11 @@ spec:
        - The task is obsolete or superseded by other landed work: `archive`.
        - Environmental failure (for example, the agent lane sandbox refuses
          nested Bubblewrap, or GitHub/provider access, rate limits or policy
-         prevent a required check): `requeue` only with
-         evidence the environment changed since the failure (for example the
-         missing tool now resolves). Otherwise `escalate` naming the exact
-         environmental fix.
+         prevent a required check): use `requeue` with evidence of a change,
+         or give `after` when an observed condition must clear. Use
+         `task: <id>` for an existing `blocked_by` dependency, `base_green`
+         for required checks on the base, or `provider: <name>` for a
+         provider hold. If someone must act, `escalate` with the exact act.
          When Bubblewrap host tests were deferred for this reason, the Linux
          owner runs each test natively at the candidate tree.
        - The only unmet criterion is a post-deploy one: see Post-deploy
@@ -598,7 +607,10 @@ spec:
     An option with neither a rewrite nor an action, an unknown action or a
     count outside two to three is refused and the task escalates unresolved.
     An `escalate` or `friction_reported` also carries a short `summary` and the
-    one exact `human_action`: the card shows both.
+    one exact `human_action`: the card shows both. Set `act` to
+    `reversible` for an Orbit operation the workspace seat can perform
+    under an existing right, or `authority` for an act outside Orbit,
+    such as changing credentials, a host or billing.
 
     Post-deploy criteria:
     When the implementation is otherwise complete and its only unmet criterion
@@ -618,12 +630,12 @@ spec:
     - {"decision": "complete_no_diff", "evidence_commit": "<sha on base_ref>", "rationale": "..."}
     - {"decision": "reject", "reason": "...", "evidence": "..."}
     - {"decision": "archive", "reason": "..."}
-    - {"decision": "requeue", "reason": "<the verified change>"}
-    - {"decision": "escalate", "diagnosis": "...", "human_action": "<the one next step>", "summary": "<optional, one or two sentences>"}
+    - {"decision": "requeue", "reason": "<the verified change or reason to wait>", "after": "<optional condition>"}
+    - {"decision": "escalate", "diagnosis": "...", "human_action": "<the one next step>", "act": "<reversible or authority>", "summary": "<optional, one or two sentences>"}
     - {"decision": "decide", "summary": "...", "options": [{"summary": "...", "consequence": "...", "rewrite": {"description": "...", "acceptance_criteria": ["..."]}, "action": {"kind": "requeue"}}], "recommended": 1}
     - {"decision": "resume_run", "run_id": "<the blocking run>", "reason": "..."}
     - {"decision": "rerun_ci", "head_sha": "<the head the failed checks ran on>", "reason": "..."}
-    - {"decision": "friction_reported", "friction_id": "<existing id>" or "friction_title" and "friction_body", "human_action": "...", "summary": "<optional>"}
+    - {"decision": "friction_reported", "friction_id": "<existing id>" or "friction_title" and "friction_body", "human_action": "...", "act": "<reversible or authority>", "summary": "<optional>"}
     Anything else is treated as `escalate`.
   steering_guidance: true
   steering_instruction: |

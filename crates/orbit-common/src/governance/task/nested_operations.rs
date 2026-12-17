@@ -5,8 +5,8 @@ use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 use super::aliased_task_id;
 use super::operations::{TaskOperation, TaskVerb};
 use crate::governance::operation::{
-    CliArgKind, CliConstraint, CliHelp, Effect, ParamType, RETIRED_AGENT_FIELD, UnknownFields,
-    aliased, both, cli_only, defaulted, mcp_only, required,
+    CliArgKind, CliConstraint, CliHelp, Effect, ParamType, RETIRED_AGENT_FIELD, RetiredField,
+    UnknownFields, aliased, both, cli_only, defaulted, mcp_only, required,
 };
 
 pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
@@ -40,7 +40,7 @@ pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
                 ParamType::String,
                 "Source file inside workspace (write evidence under `.orbit/tmp/`).",
                 CliArgKind::Positional,
-                "Source file to store as a task artifact, up to 1 MiB, inside the workspace\n\nAny content is accepted; the media type comes from the file name, and unknown extensions are stored as application/octet-stream. Resolved against the current directory, not the checkout root, so a file that exists only at the checkout root is refused with the absolute path to pass. Then confined to the workspace checkout after symlink resolution: sources that escape it, including under `/tmp`, are refused, so write evidence under `.orbit/tmp/` (`$ORBIT_SCRATCH_DIR`)",
+                "Source file inside the workspace, up to 1 MiB.\n\nSee the installed Orbit skill reference `cli-flag-details.md` for details.",
             ),
             &["sourcePath", "source-path"],
         )),
@@ -71,18 +71,28 @@ pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Task,
 };
+
+/// The refusal's recovery for a write-target field: the tool has no file output,
+/// and the CLI's `--out` flag is the route that writes the bytes to disk.
+const ARTIFACT_FILE_ROUTE: &str = concat!(
+    "the tool returns the artifact inline as UTF-8 `content` or base64 ",
+    "`content_base64` and cannot write a file; to save it, use the CLI: ",
+    "`orbit task artifact get <id> <path> --out <file>`",
+);
 
 pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
     verb: TaskVerb::ArtifactGet,
     cli_path: &["artifact", "get"],
     tool_name: "orbit.task.artifact.get",
     tool_description: concat!(
-        "Read one stored task artifact by owning task ID and path (list first via ",
-        "`orbit.task.show`). Output, image and size rules: the orbit skill's ",
-        "tool-surface-registry-drain.md reference, section `Artifact and recovery tools`.",
+        "Read one stored task artifact by owning task ID and path (list via ",
+        "`orbit.task.show`). Returns bytes inline (UTF-8 `content`, base64 ",
+        "`content_base64`, or viewable images); it cannot write a file. Rules: the ",
+        "orbit skill's tool-surface-registry-drain.md, `Artifact and recovery tools`.",
     ),
     cli_about: "Read one stored artifact back out of a task",
     cli_help: CliHelp {
@@ -125,8 +135,19 @@ pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
         )],
     ],
     at_least_one_of: &[],
-    retired_fields: &[RETIRED_AGENT_FIELD],
+    retired_fields: &[
+        RETIRED_AGENT_FIELD,
+        RetiredField::unknown_field("out", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("output", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("output_path", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("dest_path", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("dest", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("destination", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("save_path", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("target_path", ARTIFACT_FILE_ROUTE),
+    ],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Task,
 };
@@ -149,6 +170,7 @@ pub(super) const LOCKS_LIST: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -163,7 +185,7 @@ pub(super) const LOCKS_RESERVE: TaskOperation = TaskOperation {
     cli_about: "Claim a file surface for a bounded window before starting work on it",
     cli_help: CliHelp {
         long_about: Some(
-            "Claim a file surface for a bounded window before starting work on it.\n\nReserving is how work outside the task pipeline takes the same locks the\npipeline takes: an editor session, a manual migration, a long refactor. The\nclaim is atomic and either grants the whole surface or grants nothing and\nreports who holds the overlap.\n\n`--task` reserves that task's declared context surface, pruned and expanded\nexactly as conflict admission expands it. `--file` reserves selectors\ndirectly. Exactly one of the two — they are mutually exclusive forms.\n\nReservations expire on their own, so the TTL is the safety net for a session\nthat dies holding one. Release early with `orbit task locks release <id>\n--confirm`; a denied reservation exits 3.\n\nReserving requires the `operator` or `runner` capability, same as releasing:\na caller that can lock a surface out from under everyone else must be the same\ncaller trusted to clear it. From a plain shell, set `ORBIT_OPERATOR=1`.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
+            "Claim a file surface for a bounded window before starting work on it.\n\nReserving is how work outside the task pipeline takes the same locks the pipeline takes: an editor session, a manual migration, a long refactor. The claim is atomic and either grants the whole surface or grants nothing and reports who holds the overlap.\n\n`--task` reserves that task's declared context surface, pruned and expanded exactly as conflict admission expands it. `--file` reserves selectors directly. Exactly one of the two — they are mutually exclusive forms.\n\nReservations expire on their own, so the TTL is the safety net for a session that dies holding one. Release early with `orbit task locks release <id> --confirm`; a denied reservation exits 3.\n\nReserving requires the `operator` or `runner` capability, same as releasing: a caller that can lock a surface out from under everyone else must be the same caller trusted to clear it. From a plain shell, set `ORBIT_OPERATOR=1`.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
         ),
         after_help: Some(
             "The claim is atomic; a denied reservation exits 3. Requires operator or runner capability. Release early with `orbit task locks release <id> --confirm`.\n\nExamples:\n  orbit task locks reserve --task <TASK_ID>\n  orbit task locks reserve --file dir:crates/orbit-cli --ttl 2h\n  orbit task locks reserve --file file:README.md --json",
@@ -235,6 +257,7 @@ pub(super) const LOCKS_RESERVE: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -273,6 +296,7 @@ pub(super) const LOCKS_RELEASE: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };

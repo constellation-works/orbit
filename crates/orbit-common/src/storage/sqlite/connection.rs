@@ -153,6 +153,10 @@ fn open_private_read_only(
 
 /// Apply the Orbit-wide SQLite connection defaults:
 ///
+/// - `temp_store=MEMORY` — statement journals and temporary tables stay in
+///   RAM. This bundled SQLite defaults to file-backed temp storage, and a
+///   confined plugin child cannot create a file in its temp directory or
+///   beside the database;
 /// - `journal_mode=WAL` — best-effort: when the database file is read-only
 ///   or the filesystem refuses WAL sidecar writes, we warn and keep the
 ///   active journal mode so reads still succeed (in-memory databases keep
@@ -179,7 +183,24 @@ fn apply_default_pragmas_inner(
     conn: &Connection,
     path: Option<&Path>,
 ) -> Result<PragmaOutcome, OrbitError> {
-    let (journal_mode, mut write_denied) = request_wal_journal_mode(conn, path);
+    // Before WAL setup, so a temp file created while selecting the journal
+    // mode does not depend on a writable temp directory.
+    let mut write_denied = false;
+    if let Err(error) = pragma::set(conn, "temp_store", &"MEMORY") {
+        let mapped = sqlite_operation_error(path, "set temp_store=MEMORY", &error);
+        if mapped.is_readonly_or_access_failure() {
+            write_denied = true;
+            tracing::warn!(
+                target: "orbit.common.sqlite",
+                error = %error,
+                "could not set temp_store=MEMORY on a read-only database; continuing for reads"
+            );
+        } else {
+            return Err(mapped);
+        }
+    }
+    let (journal_mode, wal_write_denied) = request_wal_journal_mode(conn, path);
+    write_denied |= wal_write_denied;
     pragma::set(conn, "busy_timeout", &sqlite_busy_timeout_ms())
         .map_err(|error| sqlite_operation_error(path, "set busy_timeout", &error))?;
     pragma::set(conn, "foreign_keys", &"ON")

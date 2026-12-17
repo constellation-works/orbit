@@ -68,10 +68,12 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     let drain = running_run(
         &runtime,
         "workspace_auto_pipeline",
-        json!({"auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap()}),
+        json!({
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(runtime.host()).unwrap()
+        }),
     );
     classify(&runtime, &drain);
-    let mut state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     assert_eq!(state.pull_drain.crew_pool_exclusions[crew].passes, 1);
@@ -94,9 +96,9 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         .get_mut(crew)
         .unwrap()
         .since -= chrono::Duration::seconds(121);
-    orbit_core::app::run::write_run_state(&runtime, &drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
     classify(&runtime, &drain);
-    let state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     assert_eq!(state.pull_drain.crew_pool_exclusions[crew].passes, 2);
@@ -109,13 +111,13 @@ env = ["OPENAI_API_KEY={SOURCE}"]
             .any(|warning| warning.as_str().unwrap().contains(SOURCE)),
         "{readiness}"
     );
-    let run = orbit_core::app::run::show_job_run_observed(&runtime, &drain).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(runtime.stored(), &drain).unwrap();
     let shown = orbit_core::app::run::job_run_to_json(&run, Some(&state));
     assert_eq!(shown["crew_pool_warnings"], readiness["crew_pool_warnings"]);
     let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-        runtime.data_root().join("frictions"),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .unwrap();
     let filed = frictions
@@ -135,7 +137,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     // same defaults seam clock ticks use; no process-global env mutation.
     runtime.apply_child_env_defaults(&[(SOURCE.into(), "fixture-secret-never-print".into())]);
     classify(&runtime, &drain);
-    let state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     assert!(
@@ -153,7 +155,10 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     assert_eq!(readiness_task(&readiness, &task.id)["reason"], "ready");
     assert!(admitted(&list_backlog_tasks(&runtime, json!({}))).contains(&task.id));
     assert_eq!(
-        task::get_task(&runtime, &task.id).unwrap().crew.as_deref(),
+        task::get_task(runtime.stored(), &task.id)
+            .unwrap()
+            .crew
+            .as_deref(),
         Some(crew)
     );
     let restricted = running_run(
@@ -161,11 +166,11 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         "workspace_auto_pipeline",
         json!({
             "allowed_crews": ["sol"],
-            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap(),
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(runtime.host()).unwrap(),
         }),
     );
     classify(&runtime, &restricted);
-    let state = orbit_core::app::run::read_run_state(&runtime, &restricted)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), &restricted)
         .unwrap()
         .unwrap();
     assert!(
@@ -226,10 +231,19 @@ default_crew = "sol"
 hard_complexity_crews = ["opus@medium:100", "opus:100"]
 {crews}"#
     );
-    std::fs::write(runtime.paths().global_dir.join("config.toml"), config).unwrap();
-    let runtime = OrbitRuntime::from_roots(&runtime.paths().global_dir, &runtime.paths().orbit_dir)
-        .unwrap()
-        .with_host_resource_probe(PressureProbe::calm());
+    std::fs::write(
+        runtime.base().paths().global_dir.join("config.toml"),
+        config,
+    )
+    .unwrap();
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(
+            &runtime.base().paths().global_dir,
+            &runtime.base().paths().orbit_dir,
+        )
+        .unwrap(),
+        PressureProbe::calm(),
+    );
     let backlog = list_backlog_tasks(&runtime, json!({}));
     let excluded = backlog["excluded"]
         .as_array()
@@ -292,7 +306,7 @@ model = "fixture-credits"
         },
     )
     .unwrap();
-    let config_path = runtime.paths().global_dir.join("config.toml");
+    let config_path = runtime.base().paths().global_dir.join("config.toml");
     assert!(admitted(&list_backlog_tasks(&runtime, json!({}))).contains(&task.id));
 
     // A requirement added after open excludes the crew on the next pass.
@@ -369,7 +383,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     let entry = readiness_task(&readiness, &task.id.to_string());
     assert_eq!(entry["reason"], "crew_not_allowed", "{entry}");
     runtime.apply_child_env_defaults(&[(SOURCE.into(), "observer-secret-never-print".into())]);
-    let mut state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     state
@@ -382,7 +396,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
             ],
             file_problems: Default::default(),
         });
-    orbit_core::app::run::write_run_state(&runtime, &drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
     let readiness = default_readiness(&runtime);
     let entry = readiness_task(&readiness, &task.id.to_string());
     assert_eq!(entry["reason"], "crew_env_unset", "{entry}");
@@ -394,19 +408,21 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     );
 }
 
-fn reopen_submission_runtime(runtime: &OrbitRuntime) -> OrbitRuntime {
-    OrbitRuntime::from_roots_with_binding(
-        &runtime.paths().global_dir,
-        &runtime.paths().orbit_dir,
-        runtime.workspace_runtime_binding().unwrap().clone(),
+fn reopen_submission_runtime(runtime: &Run) -> Run {
+    orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots_with_binding(
+            &runtime.base().paths().global_dir,
+            &runtime.base().paths().orbit_dir,
+            runtime.base().workspace_runtime_binding().unwrap().clone(),
+        )
+        .unwrap(),
+        PressureProbe::calm(),
     )
-    .unwrap()
-    .with_host_resource_probe(PressureProbe::calm())
 }
 
 /// The submission probe reaches a real owner; no provider worker is launched.
 struct CredentialOwnerProbe {
-    owner: OrbitRuntime,
+    owner: Run,
     calls: AtomicUsize,
 }
 
@@ -463,22 +479,34 @@ env = ["OPENAI_API_KEY={SOURCE}"]
 "#
     );
     for crew in ["credits", "credits@high"] {
-        let (_root, owner) = super::super::review_run_option::open(ShipMode::Pr, "", true);
-        std::fs::write(owner.paths().global_dir.join("config.toml"), &config).unwrap();
+        let (_root, owner) = crate::review_run_option::open(ShipMode::Pr, "", true);
+        std::fs::write(owner.base().paths().global_dir.join("config.toml"), &config).unwrap();
         let mut owner = reopen_submission_runtime(&owner);
-        owner = owner.with_automation_machine_identity(Some("credential-owner".into()));
-        let (_follower_root, follower) =
-            super::super::review_run_option::open(ShipMode::Pr, "", true);
-        std::fs::write(follower.paths().global_dir.join("config.toml"), &config).unwrap();
+        owner = orbit_core::runtime::with_automation_machine_identity(
+            owner,
+            Some("credential-owner".into()),
+        );
+        let (_follower_root, follower) = crate::review_run_option::open(ShipMode::Pr, "", true);
+        std::fs::write(
+            follower.base().paths().global_dir.join("config.toml"),
+            &config,
+        )
+        .unwrap();
         let probe = Arc::new(CredentialOwnerProbe {
             owner: owner.clone(),
             calls: AtomicUsize::new(0),
         });
-        let mut follower = reopen_submission_runtime(&follower)
-            .with_automation_machine_identity(Some("credential-follower".into()))
-            .with_coordination_write_owner(Some("credential-owner".into()))
-            .with_drain_owner_transport(probe.clone());
-        let submit = |runtime: &OrbitRuntime, names: &[String], pull: bool| {
+        let mut follower = orbit_core::runtime::with_drain_owner_transport(
+            orbit_core::runtime::with_coordination_write_owner(
+                orbit_core::runtime::with_automation_machine_identity(
+                    reopen_submission_runtime(&follower),
+                    Some("credential-follower".into()),
+                ),
+                Some("credential-owner".into()),
+            ),
+            probe.clone(),
+        );
+        let submit = |runtime: &Run, names: &[String], pull: bool| {
             if pull {
                 orbit_core::unit::distributed::submit_workspace_pull_run(
                     runtime,
@@ -561,7 +589,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
                 )
                 .unwrap();
                 let input = runs[0].input.as_ref().unwrap();
-                let state = orbit_core::app::run::read_run_state(runtime, &runs[0].run_id)
+                let state = orbit_core::app::run::read_run_state(runtime.stored(), &runs[0].run_id)
                     .unwrap()
                     .unwrap();
                 let captured = state
@@ -618,8 +646,9 @@ model = "fixture-beta"
 "#;
     let (_root, runtime, _) = configured_runtime(config, &["src/fixture.rs"]);
     // One provider quota, exhausted until a known reset, limits both claude crews.
-    runtime
-        .record_provider_limit(&ProviderLimitObservation {
+    orbit_core::runtime::record_provider_limit(
+        runtime.stored(),
+        &ProviderLimitObservation {
             provider: "claude".into(),
             account: None,
             model: None,
@@ -635,8 +664,9 @@ model = "fixture-beta"
             run_id: None,
             crew: None,
             detail: String::new(),
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     task::add_task(
         &runtime,
         TaskAddParams {
@@ -655,19 +685,21 @@ model = "fixture-beta"
     let drain = running_run(
         &runtime,
         "workspace_auto_pipeline",
-        json!({"auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap()}),
+        json!({
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(runtime.host()).unwrap()
+        }),
     );
     classify(&runtime, &drain);
     // Backdate the first observation so both streaks are sustained, without sleeping.
-    let mut state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     for streak in state.pull_drain.crew_pool_exclusions.values_mut() {
         streak.since -= chrono::Duration::seconds(121);
     }
-    orbit_core::app::run::write_run_state(&runtime, &drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
     classify(&runtime, &drain);
-    let state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     for crew in ["quota-alpha", "quota-beta"] {
@@ -682,9 +714,9 @@ model = "fixture-beta"
         "the run still reports both sustained quota exclusions"
     );
     let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-        runtime.data_root().join("frictions"),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .unwrap();
     let filed: Vec<String> = frictions
@@ -744,20 +776,20 @@ model = "fixture-beta"
         "workspace_auto_pipeline",
         json!({
             "allowed_crews": ["sol"],
-            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap(),
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(runtime.host()).unwrap(),
         }),
     );
     classify(&runtime, &drain);
     // Backdate the first observation so both streaks are sustained, without sleeping.
-    let mut state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     for streak in state.pull_drain.crew_pool_exclusions.values_mut() {
         streak.since -= chrono::Duration::seconds(121);
     }
-    orbit_core::app::run::write_run_state(&runtime, &drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
     classify(&runtime, &drain);
-    let state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     for crew in ["restricted-alpha", "restricted-beta"] {
@@ -784,9 +816,9 @@ model = "fixture-beta"
         "the run still reports both intentional restrictions"
     );
     let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-        runtime.data_root().join("frictions"),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .unwrap();
     let filed: Vec<String> = frictions
@@ -850,19 +882,19 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         "workspace_auto_pipeline",
         json!({
             "allowed_crews": ["credits"],
-            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap(),
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(runtime.host()).unwrap(),
         }),
     );
     classify(&runtime, &drain);
-    let mut state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     for streak in state.pull_drain.crew_pool_exclusions.values_mut() {
         streak.since -= chrono::Duration::seconds(121);
     }
-    orbit_core::app::run::write_run_state(&runtime, &drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
     classify(&runtime, &drain);
-    let state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     let warnings = state.pull_drain.pool_crew_exclusion_warnings();
@@ -872,9 +904,9 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         "[ORB-25555] the intentional restriction stays visible beside the failure: {warnings:?}"
     );
     let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-        runtime.data_root().join("frictions"),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .unwrap();
     let filed: Vec<String> = frictions
@@ -900,5 +932,106 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     assert!(
         !filed.iter().any(|body| body.contains("Pool crew `sol`")),
         "[ORB-25555] the intentionally restricted crew files no friction: {filed:?}"
+    );
+    assert!(
+        filed.iter().all(|body| body.contains(
+            "managed launcher's environment; after repairing an env source, restart the service"
+        ) && !body.contains("orbit config set")),
+        "ORB-35965: every env-source friction keeps the env repair and restart advice: {filed:?}"
+    );
+}
+
+#[test]
+fn disabled_pool_crew_names_its_enable_command() {
+    if !isolated("dispatch_admission::crew_env::disabled_pool_crew_names_its_enable_command") {
+        return;
+    }
+    // A bare member and an effort-qualified one: the enable command names the
+    // base `[crews.off]` table in both, since the config key takes no `@`.
+    for crew in ["off", "off@high"] {
+        check_disabled_pool_crew_names_its_enable_command(crew);
+    }
+}
+
+fn check_disabled_pool_crew_names_its_enable_command(crew: &str) {
+    let config = format!(
+        r#"
+[workflow]
+default_crew = "sol"
+medium_complexity_crews = ["sol", "{crew}"]
+[crews.sol]
+provider = "codex"
+model = "fixture-shared"
+[crews.off]
+provider = "codex"
+model = "fixture-off"
+enabled = false
+"#
+    );
+    let (_root, runtime, _) = configured_runtime(&config, &["src/fixture.rs"]);
+    task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Disabled pool crew fixture".into(),
+            description: "Reproduce a disabled crew that the medium pool still lists".into(),
+            acceptance_criteria: vec!["The disabled crew names its enable command".into()],
+            plan: "Observe admission".into(),
+            complexity: TaskComplexity::Medium,
+            context_files: vec!["file:src/fixture.rs".into()],
+            crew: Some("sol".into()),
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let drain = running_run(
+        &runtime,
+        "workspace_auto_pipeline",
+        json!({
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(runtime.host()).unwrap(),
+        }),
+    );
+    classify(&runtime, &drain);
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
+        .unwrap()
+        .unwrap();
+    for streak in state.pull_drain.crew_pool_exclusions.values_mut() {
+        streak.since -= chrono::Duration::seconds(121);
+    }
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
+    classify(&runtime, &drain);
+    let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
+    )
+    .unwrap();
+    let filed: Vec<String> = frictions
+        .list(&orbit_store::contract::FrictionListFilter::default())
+        .unwrap()
+        .into_iter()
+        .map(|row| row.record.body)
+        .collect();
+    let member = format!("Pool crew `{crew}`");
+    let matched: Vec<&String> = filed.iter().filter(|body| body.contains(&member)).collect();
+    assert_eq!(
+        matched.len(),
+        1,
+        "ORB-35965: the disabled pool crew {crew} files one friction: {filed:?}"
+    );
+    let body = matched[0];
+    assert!(
+        body.contains("orbit config set crews.off.enabled true")
+            && !body.contains("crews.off@high")
+            && body.contains("`workflow.medium_complexity_crews`"),
+        "ORB-36271: the friction names the base crew's enable command and the pool key: {body}"
+    );
+    assert!(
+        !body.contains("restart the service") && !body.contains("repairing an env source"),
+        "ORB-35965: a disabled crew needs no env repair or restart: {body}"
+    );
+    assert!(
+        body.contains(&format!("dedupe-key: crew-pool-excluded:{crew}:")),
+        "ORB-35965: the dedupe key keeps its crew-and-cause form: {body}"
     );
 }

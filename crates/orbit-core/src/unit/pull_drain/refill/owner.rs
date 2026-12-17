@@ -7,7 +7,8 @@ use orbit_store::contract::{AdmissionShipContract, PullDestination};
 use serde_json::Value;
 
 use super::crews::crew_window;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// What the owner's probe said about admitting this executor now.
 pub(super) struct ProbeVerdict {
@@ -21,7 +22,7 @@ pub(super) struct ProbeVerdict {
 /// owner report the first refusal admission would raise, so a mismatch stops
 /// new requests before any is persisted.
 pub(super) fn probe(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     transport: &std::sync::Arc<dyn orbit_tools::DrainOwnerTransport>,
     destination: &PullDestination,
@@ -29,7 +30,7 @@ pub(super) fn probe(
     let report = crate::unit::distributed::probe_pull_contract(
         transport.as_ref(),
         &destination.selector,
-        captured_before_pr(runtime, run_id)?,
+        captured_before_pr(runtime.stored(), run_id)?,
         None,
     )?;
     if report.get("owner_machine_id").and_then(Value::as_str)
@@ -93,11 +94,11 @@ pub(super) fn probe(
 /// owner or this host changes, or until a capacity backoff on the crew lifts
 /// by itself [ORB-15791].
 fn reviewer_refusal(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     ship: &AdmissionShipContract,
 ) -> Result<Option<String>, OrbitError> {
-    if let Some(refusal) = crate::unit::distributed::claimed_review_refusal(runtime, ship) {
+    if let Some(refusal) = crate::unit::distributed::claimed_review_refusal(runtime.host(), ship) {
         return Ok(Some(refusal));
     }
     let Some(crew) = ship
@@ -125,10 +126,10 @@ fn reviewer_refusal(
 /// [ORB-13992]: turning it on later does not change what a running drain
 /// declares. A drain submitted before the capture existed falls back to this
 /// host's current setting.
-pub(super) fn captured_before_pr(runtime: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
+pub(super) fn captured_before_pr(runtime: &Stored, run_id: &str) -> Result<bool, OrbitError> {
     Ok(
         crate::app::review::run_review_admission(runtime, run_id)?.map_or_else(
-            || crate::unit::distributed::local_review_before_pr(runtime),
+            || crate::unit::distributed::local_review_before_pr(runtime.base()),
             |admission| admission.gates_pr(),
         ),
     )

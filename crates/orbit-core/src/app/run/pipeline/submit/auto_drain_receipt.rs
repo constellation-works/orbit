@@ -1,6 +1,10 @@
-use super::super::*;
+use orbit_types::workflow::{RunCompletion, run_completion};
+
+use crate::app::run::pipeline::*;
 use crate::app::run::{JobAutoConcurrencyPort, JobDrainPort, ReviewAdmissionHook};
 use crate::app::task::TaskAutomationPort;
+use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// Default `max_active_leaf_runs` ceiling when neither the run input nor the
 /// drain job definition's `default_input` records one.
@@ -18,7 +22,7 @@ pub struct AutoDrainRequest<'a> {
     pub for_seconds: Option<u64>,
     /// Concurrency ceiling override; omitted uses the job's own default.
     pub max_active_leaf_runs: Option<u32>,
-    pub completion: crate::application::workflow::CompletionPolicy,
+    pub completion: crate::app::run::CompletionPolicy,
     /// Run-scoped crew restriction [ORB-11242]; empty means unrestricted.
     pub allowed_crews: &'a [String],
     pub complexity_crews: orbit_config::ComplexityCrewPools,
@@ -41,7 +45,7 @@ impl Default for AutoDrainRequest<'_> {
         Self {
             for_seconds: None,
             max_active_leaf_runs: None,
-            completion: crate::application::workflow::CompletionPolicy::Review,
+            completion: crate::app::run::CompletionPolicy::Review,
             allowed_crews: &[],
             complexity_crews: orbit_config::ComplexityCrewPools::default(),
             actor: None,
@@ -87,7 +91,7 @@ pub struct AutoDrainSubmissionReceipt {
     pub submitted_at: String,
     profile: AutoDrainSubmissionProfile,
     selector: Option<String>,
-    pub completion: crate::application::workflow::CompletionPolicy,
+    pub completion: crate::app::run::CompletionPolicy,
     pub approve_proposed: bool,
     pub auto_fix: bool,
     pub max_active_leaf_runs: Value,
@@ -103,7 +107,7 @@ impl AutoDrainSubmissionReceipt {
     /// Canonical workflow alias (`"auto"`).
     #[must_use]
     pub const fn workflow(&self) -> &'static str {
-        crate::application::workflow::AUTO_WORKFLOW_ALIAS
+        crate::app::run::AUTO_WORKFLOW_ALIAS
     }
 
     /// Submission warnings in display order, including pull gate drift
@@ -221,12 +225,12 @@ impl AutoDrainSubmissionReceipt {
 /// [`SubmissionNotices`] for an accepted `auto` drain submission, then
 /// return the shared receipt ready for `profile` projection.
 pub fn auto_drain_submission_receipt(
-    rt: &OrbitRuntime,
+    rt: &Run,
     invoke: &PipelineInvokeResult,
     source: AutoDrainSubmissionSource<'_>,
     profile: AutoDrainSubmissionProfile,
 ) -> Result<AutoDrainSubmissionReceipt, OrbitError> {
-    let mut completion = crate::application::workflow::CompletionPolicy::Review;
+    let mut completion = crate::app::run::CompletionPolicy::Review;
     let mut approve_proposed = false;
     let mut auto_fix = false;
     let mut max_active_leaf_runs = json!(DEFAULT_AUTO_DRAIN_CONCURRENCY);
@@ -240,24 +244,21 @@ pub fn auto_drain_submission_receipt(
 
     match (source, profile) {
         (AutoDrainSubmissionSource::Local, AutoDrainSubmissionProfile::Cli) => {
-            auto_concurrency = crate::app::port::JobAutoConcurrency(rt)
+            auto_concurrency = crate::app::port::JobAutoConcurrency(rt.host())
                 .captured_auto_concurrency(&invoke.run_id)?;
         }
         (AutoDrainSubmissionSource::Local, AutoDrainSubmissionProfile::Tool) => {
-            review = crate::app::port::JobReview(rt)
+            review = crate::app::port::JobReview(rt.stored())
                 .captured_review_admission(&invoke.run_id)?
                 .as_ref()
-                .map_or(
-                    Value::Null,
-                    crate::application::contracts::review_layer_json,
-                );
-            auto_concurrency = crate::app::port::JobAutoConcurrency(rt)
+                .map_or(Value::Null, crate::app::run::review_layer_json);
+            auto_concurrency = crate::app::port::JobAutoConcurrency(rt.host())
                 .captured_auto_concurrency(&invoke.run_id)?;
-            let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
+            let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
             // The Tool receipt keeps no limit field; the lookup only serves
             // the task-pilot note below.
             max_active_leaf_runs = best_effort_recorded_auto_drain_limit(
-                recorded_auto_drain_limit(rt, &run),
+                recorded_auto_drain_limit(rt.host(), &run),
                 &run,
                 &invoke.run_id,
                 &mut limit_warnings,
@@ -266,34 +267,31 @@ pub fn auto_drain_submission_receipt(
             approve_proposed = recorded_auto_drain_flag(&run, "approve_proposed");
         }
         (AutoDrainSubmissionSource::Local, AutoDrainSubmissionProfile::Http) => {
-            let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
-            max_active_leaf_runs = recorded_auto_drain_limit(rt, &run)?;
+            let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
+            max_active_leaf_runs = recorded_auto_drain_limit(rt.host(), &run)?;
             allowed_crews = recorded_auto_drain_allowed_crews(&run);
             completion = recorded_auto_drain_completion(&run);
             approve_proposed = recorded_auto_drain_flag(&run, "approve_proposed");
             auto_fix = recorded_auto_drain_flag(&run, "auto_fix");
-            auto_concurrency = crate::app::port::JobAutoConcurrency(rt)
+            auto_concurrency = crate::app::port::JobAutoConcurrency(rt.host())
                 .captured_auto_concurrency(&invoke.run_id)?;
-            review = crate::app::port::JobReview(rt)
+            review = crate::app::port::JobReview(rt.stored())
                 .captured_review_admission(&invoke.run_id)?
                 .as_ref()
-                .map_or(
-                    Value::Null,
-                    crate::application::contracts::review_layer_json,
-                );
+                .map_or(Value::Null, crate::app::run::review_layer_json);
         }
         (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Cli) => {}
         (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Http) => {
-            let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
-            max_active_leaf_runs = recorded_auto_drain_limit(rt, &run)?;
+            let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
+            max_active_leaf_runs = recorded_auto_drain_limit(rt.host(), &run)?;
             allowed_crews = recorded_auto_drain_allowed_crews(&run);
         }
         (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Tool) => {
             // The Pull Tool receipt keeps no limit field and never adds the
             // local pilot note.
-            let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
+            let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
             max_active_leaf_runs = best_effort_recorded_auto_drain_limit(
-                recorded_auto_drain_limit(rt, &run),
+                recorded_auto_drain_limit(rt.host(), &run),
                 &run,
                 &invoke.run_id,
                 &mut limit_warnings,
@@ -317,9 +315,9 @@ pub fn auto_drain_submission_receipt(
             AutoDrainSubmissionProfile::Cli
         )
     ) {
-        let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
+        let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
         best_effort_recorded_auto_drain_limit(
-            recorded_auto_drain_limit(rt, &run),
+            recorded_auto_drain_limit(rt.host(), &run),
             &run,
             &invoke.run_id,
             &mut limit_warnings,
@@ -361,7 +359,7 @@ pub fn auto_drain_submission_receipt(
     })
 }
 
-fn recorded_auto_drain_limit(rt: &OrbitRuntime, run: &JobRun) -> Result<Value, OrbitError> {
+fn recorded_auto_drain_limit(rt: &Host, run: &JobRun) -> Result<Value, OrbitError> {
     // [ORB-31111] The persisted ceiling decides first: an explicit start
     // already carries it, so a later catalog reread must not be needed for
     // it. Only the fallback consults the catalog.
@@ -447,15 +445,15 @@ fn recorded_auto_drain_allowed_crews(run: &JobRun) -> Value {
         .unwrap_or_else(|| json!([]))
 }
 
-fn recorded_auto_drain_completion(run: &JobRun) -> crate::application::workflow::CompletionPolicy {
-    match run
+fn recorded_auto_drain_completion(run: &JobRun) -> crate::app::run::CompletionPolicy {
+    if run
         .input
         .as_ref()
-        .and_then(|input| input.get("completion"))
-        .and_then(Value::as_str)
+        .is_some_and(|input| run_completion(input) == Some(RunCompletion::Done))
     {
-        Some("done") => crate::application::workflow::CompletionPolicy::Done,
-        _ => crate::application::workflow::CompletionPolicy::Review,
+        crate::app::run::CompletionPolicy::Done
+    } else {
+        crate::app::run::CompletionPolicy::Review
     }
 }
 

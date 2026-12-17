@@ -1,7 +1,8 @@
 use orbit_types::telemetry::ToolCallTrace;
 use serde_json::Value;
 
-use super::{JsonMap, ToolCallCollector, usage::value_as_u64};
+use super::usage::value_as_u64;
+use super::{JsonMap, ToolCallCollector};
 
 impl ToolCallCollector {
     // Only provider frames and their documented event containers are traversed.

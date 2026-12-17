@@ -3,7 +3,7 @@
 use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::notice::{NoticeCaller, NoticePostRequest, NoticeSelector};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::record::NoticeKind;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workspace::{WorkspaceCheckout, WorkspaceStatus};
@@ -28,7 +28,7 @@ fn operator_caller() -> NoticeCaller {
     }
 }
 
-fn post(runtime: &OrbitRuntime, kind: NoticeKind, title: &str, dedupe_key: &str) -> String {
+fn post(runtime: &Run, kind: NoticeKind, title: &str, dedupe_key: &str) -> String {
     orbit_core::app::notice::post_notice(
         runtime,
         &operator_caller(),
@@ -123,7 +123,7 @@ fn open_maintenance_survives_closed_incidents_older_than_24_hours() {
             let ended_stamp = ended.to_rfc3339();
             fixture
                 .runtime
-                .sqlite_store()
+                .stored().sqlite_store()
                 .unwrap()
                 .with_transaction(|tx| {
                     let conn = tx.connection();
@@ -190,7 +190,7 @@ fn seed_second_workspace(fixture: &Fixture) -> (PathBuf, String) {
     let checkout = WorkspaceCheckout::owner(workspace.id.clone(), repo, work.clone());
     let runtime =
         orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
-            .map(orbit_core::composition::Opening::into_runtime)
+            .and_then(orbit_core::composition::Opening::into_run)
             .unwrap();
     let notice_id = post(&runtime, NoticeKind::Incident, "second incident", "second");
     registry.workspaces.push(workspace);
@@ -456,4 +456,48 @@ fn open_notices_follow_the_shared_list_order() {
             "{payload}"
         );
     });
+}
+
+/// The post reply's `narrowed` flag is the dashboard's authoritative signal
+/// that a post turned a global notice into a workspace one; a workspace-only
+/// update, a global update and a fresh notice all report it false.
+#[test]
+fn post_notice_reply_flags_only_a_global_notice_narrowed_to_workspace() {
+    isolated(
+        "notices::post_notice_reply_flags_only_a_global_notice_narrowed_to_workspace",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.server(true);
+            let post = |scope: &str, body: &str| {
+                json_ok(server.send(
+                    "POST",
+                    "/api/notices",
+                    json!({
+                        "kind": "warn",
+                        "title": "Shared warning",
+                        "dedupe_key": "narrowing",
+                        "scope": scope,
+                        "body": body,
+                    }),
+                ))
+            };
+            let created = post("workspace", "first");
+            assert_eq!(created["outcome"], "created");
+            assert_eq!(created["narrowed"], false, "{created}");
+
+            let edited = post("workspace", "second");
+            assert_eq!(edited["outcome"], "updated");
+            assert_eq!(edited["notice"]["scope"], "workspace");
+            assert_eq!(edited["narrowed"], false, "{edited}");
+
+            let widened = post("global", "third");
+            assert_eq!(widened["notice"]["scope"], "global");
+            assert_eq!(widened["narrowed"], false, "{widened}");
+
+            let narrowed = post("workspace", "fourth");
+            assert_eq!(narrowed["outcome"], "updated");
+            assert_eq!(narrowed["notice"]["scope"], "workspace");
+            assert_eq!(narrowed["narrowed"], true, "{narrowed}");
+        },
+    );
 }

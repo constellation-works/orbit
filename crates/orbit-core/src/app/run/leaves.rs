@@ -15,9 +15,10 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+use crate::JobRun;
 use crate::app::run::{job_run_task_ids, run_error_step};
 use crate::app::task;
-use crate::{JobRun, OrbitRuntime};
+use crate::runtime::Stored;
 
 /// The coordinator job whose leaves this summarizes.
 const DRAIN_JOB: &str = "workspace_auto_pipeline";
@@ -328,7 +329,7 @@ fn record_held_review(summary: &mut DrainLeafSummary, held: HeldReviewLeaf) {
 /// Tasks on this leaf that are in review under a delivery hold or a current
 /// completion hold. A task or run that cannot be read is left out and warned;
 /// the leaf then stays in its old bucket instead of failing the drain view.
-pub(super) fn held_review_leaf(runtime: &OrbitRuntime, leaf: &JobRun) -> Option<HeldReviewLeaf> {
+pub(super) fn held_review_leaf(runtime: &Stored, leaf: &JobRun) -> Option<HeldReviewLeaf> {
     let mut tasks = Vec::new();
     for task_id in job_run_task_ids(leaf) {
         let task = match task::get_task(runtime, &task_id) {

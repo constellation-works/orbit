@@ -3,10 +3,50 @@
 use orbit_engine::activity_job::{CatalogDirectory, CatalogDirectoryList};
 use std::path::{Path, PathBuf};
 
-use crate::RuntimeKernel;
+use crate::base::Base;
+use crate::host::Host;
 use crate::host::exec::assets::DEFAULT_ACTIVITY_FILES;
 
-impl RuntimeKernel {
+impl Base {
+    /// Production activity-catalog directories in load order. Doctor reuses
+    /// this list so a workspace file that fails catalog construction cannot
+    /// be reported healthy.
+    pub fn v2_activity_catalog_paths(&self) -> Vec<PathBuf> {
+        self.v2_activity_catalog_dirs()
+            .into_iter()
+            .map(|dir| dir.path().to_path_buf())
+            .collect()
+    }
+
+    fn v2_activity_catalog_dirs(&self) -> Vec<CatalogDirectory<V2ActivityCatalogDirKind>> {
+        let mut dirs = CatalogDirectoryList::default();
+
+        let env_dirs = self
+            .env()
+            .orbit_activity_dir()
+            .and_then(std::ffi::OsStr::to_str);
+        if let Some(raw) = env_dirs {
+            for entry in raw.split(':').filter(|value| !value.is_empty()) {
+                dirs.push(
+                    std::path::PathBuf::from(entry),
+                    V2ActivityCatalogDirKind::Explicit,
+                );
+            }
+        }
+
+        dirs.push(
+            self.paths().global_dir.join("resources/activities"),
+            V2ActivityCatalogDirKind::Global,
+        );
+        dirs.push(
+            self.paths().activities_dir.clone(),
+            V2ActivityCatalogDirKind::WorkspaceLocal,
+        );
+        dirs.into_vec()
+    }
+}
+
+impl Host {
     /// Build the activity catalog for `target: activity:<name>` resolution
     /// (Phase 4). Execution keeps shipped global activities authoritative:
     /// workspace-local assets can add new names, but cannot shadow binary
@@ -42,7 +82,7 @@ impl RuntimeKernel {
         use orbit_engine::activity_job::V2ActivityCatalog;
 
         let mut catalog = V2ActivityCatalog::new();
-        for dir in self.v2_activity_catalog_dirs() {
+        for dir in self.base().v2_activity_catalog_dirs() {
             if !dir.path().is_dir() {
                 continue;
             }
@@ -123,43 +163,6 @@ impl RuntimeKernel {
             .into_iter()
             .map(|schema| schema.name)
             .collect()
-    }
-
-    /// Production activity-catalog directories in load order. Doctor reuses
-    /// this list so a workspace file that fails catalog construction cannot
-    /// be reported healthy.
-    pub fn v2_activity_catalog_paths(&self) -> Vec<PathBuf> {
-        self.v2_activity_catalog_dirs()
-            .into_iter()
-            .map(|dir| dir.path().to_path_buf())
-            .collect()
-    }
-
-    fn v2_activity_catalog_dirs(&self) -> Vec<CatalogDirectory<V2ActivityCatalogDirKind>> {
-        let mut dirs = CatalogDirectoryList::default();
-
-        let env_dirs = self
-            .env()
-            .orbit_activity_dir()
-            .and_then(std::ffi::OsStr::to_str);
-        if let Some(raw) = env_dirs {
-            for entry in raw.split(':').filter(|value| !value.is_empty()) {
-                dirs.push(
-                    std::path::PathBuf::from(entry),
-                    V2ActivityCatalogDirKind::Explicit,
-                );
-            }
-        }
-
-        dirs.push(
-            self.base().paths().global_dir.join("resources/activities"),
-            V2ActivityCatalogDirKind::Global,
-        );
-        dirs.push(
-            self.base().paths().activities_dir.clone(),
-            V2ActivityCatalogDirKind::WorkspaceLocal,
-        );
-        dirs.into_vec()
     }
 }
 

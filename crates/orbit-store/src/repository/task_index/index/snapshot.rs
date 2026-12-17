@@ -9,8 +9,8 @@
 use orbit_common::OrbitError;
 use std::sync::{Arc, Mutex};
 
-use super::super::store::TaskRegistryStore;
 use crate::contract::{EnvelopeStampRecord, IndexedTaskRow, TaskBundleBinding};
+use crate::repository::task_index::store::TaskRegistryStore;
 
 pub(crate) struct TaskIndexSnapshot {
     pub(crate) registered: Vec<TaskBundleBinding>,

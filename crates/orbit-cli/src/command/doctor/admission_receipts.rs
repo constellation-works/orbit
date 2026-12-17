@@ -6,8 +6,10 @@ use crate::command::CommandOut;
 
 #[derive(Args)]
 pub struct AdmissionReceiptsArgs {
-    /// Compact idle and settled admission receipts to permanent tombstones; retain full receipts
-    /// for unsettled claims and failed or revoked claims with a preserved PR.
+    /// Compact idle and settled admission receipts to permanent tombstones
+    ///
+    /// Full receipts stay for unsettled claims and for failed or revoked
+    /// claims with a preserved PR.
     #[arg(long)]
     pub compact: bool,
 }

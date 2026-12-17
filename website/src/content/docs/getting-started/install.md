@@ -1,6 +1,8 @@
 ---
 title: Install Orbit
 description: "Install the Orbit CLI, set up a repository with the orbit-setup skill or by hand, and keep the install current."
+reader: "an engineer installing Orbit on a machine or a repository"
+question: "how do I install Orbit, set up a repository and keep it current?"
 ---
 
 Install the CLI, then let your agent's `orbit-setup` skill set up the
@@ -94,13 +96,16 @@ orbit doctor
 
 `orbit init` creates the machine database and `orbit workspace init` registers
 the repository. Successful workspace initialization does not require a
-separate search-index file. Immediately after workspace initialization,
-`orbit doctor` can report `search-index` as `ok` with zero chunks and zero
-indexed tasks when the workspace has no tasks, even if the index file does not
-exist yet. If a required runtime database is missing altogether, doctor
-reports a separate `runtime` error row naming this setup step. Opening a
-writable runtime creates the empty search index, even before a task is written;
-`orbit task list` does this for an empty workspace too.
+separate search-index file.
+
+Immediately after workspace initialization, `orbit doctor` can report
+`search-index` as `ok` with zero chunks and zero indexed tasks when the
+workspace has no tasks, even if the index file does not exist yet. If a
+required runtime database is missing altogether, doctor reports a separate
+`runtime` error row naming this setup step.
+
+Opening a writable runtime creates the empty search index, even before a task
+is written; `orbit task list` does this for an empty workspace too.
 
 ### Initialize the machine
 
@@ -144,16 +149,24 @@ account, it installs one and asks for your password. Run `orbit init` as the
 account that will run Orbit, not through `sudo`.
 
 If Bubblewrap already passes Orbit's check for your account, `orbit init` needs
-no `sudo`. Only a host change needs administrator authority: installing
-Bubblewrap or the bundled binary, replacing a bundled binary older than this
-release (even one that passes), or loading the Ubuntu AppArmor rule. An
-unattended `orbit init` never waits for a password: before such a change it runs
-`sudo -n -v`, which accepts existing sudo credentials or passwordless `sudo` and
-never prompts. Root needs no `sudo` only when `SUDO_UID` and `SUDO_GID` identify an
-unprivileged account, as `sudo` sets them; a direct root run without them fails
-preparation before any host change, unless host prerequisites are skipped. If
-preparation fails, `orbit init` prints a warning with the cause and sets up the
-rest. Fix the cause the warning names, then run `orbit init --host-prerequisites-only`.
+no `sudo`. Only a host change needs administrator authority:
+
+- installing Bubblewrap or the bundled binary;
+- replacing a bundled binary older than this release, even one that passes; or
+- loading the Ubuntu AppArmor rule.
+
+An unattended `orbit init` never waits for a password. Before such a change it
+runs `sudo -n -v`, which accepts existing sudo credentials or passwordless
+`sudo` and never prompts.
+
+Root needs no `sudo` only when `SUDO_UID` and `SUDO_GID` identify an
+unprivileged account, as `sudo` sets them. A direct root run without them
+fails preparation before any host change, unless host prerequisites are
+skipped.
+
+If preparation fails, `orbit init` prints a warning with the cause and sets up
+the rest. Fix the cause the warning names, then run
+`orbit init --host-prerequisites-only`.
 
 A run that fails with `bwrap: setting up uid map: Permission denied` points to
 this step, not your task. The
@@ -264,11 +277,13 @@ verified kit.
 pass remains current while those versions still match, the Playwright module
 and `env.sh` are present, and the Chromium executable is present and, on
 Linux and macOS, still has its execute permission; `status` reports Linux library
-problems separately. If a newer Orbit release pins different package versions,
-`status` reports the mismatch, but it does not by itself revoke the previous
-pass, so workers continue receiving its variables until `install` updates the
-kit. Each `verify` run clears the previous pass first, so a failed or timed-out
-run leaves workers without the kit variables.
+problems separately.
+
+If a newer Orbit release pins different package versions, `status` reports the
+mismatch, but it does not by itself revoke the previous pass, so workers
+continue receiving its variables until `install` updates the kit. Each
+`verify` run clears the previous pass first, so a failed or timed-out run
+leaves workers without the kit variables.
 
 To repair the kit:
 

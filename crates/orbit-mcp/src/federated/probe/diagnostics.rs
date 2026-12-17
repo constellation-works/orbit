@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::super::config::Destination;
+use crate::federated::config::Destination;
 
 /// Only metadata already present locally is retained. Never keep arguments,
 /// dynamic field names, payload prefixes, or stderr in a framing diagnostic.

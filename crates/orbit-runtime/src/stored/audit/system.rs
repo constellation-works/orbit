@@ -13,7 +13,7 @@ use orbit_store::AuditEventInsertParams;
 use orbit_store::contract::AuditInvocationFields;
 use orbit_types::telemetry::AuditEventStatus;
 
-use crate::RuntimeKernel;
+use crate::stored::Stored;
 
 /// Where a system audit row takes its run attribution from.
 pub enum AuditRunAttribution {
@@ -59,7 +59,7 @@ pub(crate) struct AuditExecution {
 
 /// Record one system-authored audit event.
 pub fn record_system_audit_event(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     event: SystemAuditEvent<'_>,
 ) -> Result<(), OrbitError> {
     record_system_audit_event_with_execution(runtime, event, None)
@@ -69,7 +69,7 @@ pub fn record_system_audit_event(
 /// duration when the row stands for a process run. `None` records the
 /// status-derived exit code and a zero duration.
 pub(crate) fn record_system_audit_event_with_execution(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     event: SystemAuditEvent<'_>,
     execution: Option<AuditExecution>,
 ) -> Result<(), OrbitError> {
@@ -91,9 +91,10 @@ pub(crate) fn record_system_audit_event_with_execution(
     let (job_run_id, activity_id, step_index) = match attribution {
         AuditRunAttribution::Run(run_id) => (run_id, None, None),
         AuditRunAttribution::Environment { run_id } => (
-            run_id.or_else(|| non_empty_env(runtime.env().orbit_run_id())),
-            non_empty_env(runtime.env().orbit_activity_id()),
+            run_id.or_else(|| non_empty_env(runtime.base().env().orbit_run_id())),
+            non_empty_env(runtime.base().env().orbit_activity_id()),
             runtime
+                .base()
                 .env()
                 .orbit_step_index()
                 .and_then(std::ffi::OsStr::to_str)
@@ -121,12 +122,18 @@ pub(crate) fn record_system_audit_event_with_execution(
             duration_ms: execution.map_or(0, |execution| {
                 i64::try_from(execution.duration_ms).unwrap_or(i64::MAX)
             }),
-            working_directory: runtime.paths().repo_root.to_string_lossy().into_owned(),
+            working_directory: runtime
+                .base()
+                .paths()
+                .repo_root
+                .to_string_lossy()
+                .into_owned(),
             arguments_json: Some(durable_arguments_json(&arguments_json)),
             stdout_truncated: None,
             stderr_truncated: None,
             error_message: error_message.map(|message| redact_all(&message)),
             host: runtime
+                .base()
                 .env()
                 .hostname()
                 .and_then(std::ffi::OsStr::to_str)

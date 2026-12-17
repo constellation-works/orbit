@@ -2,35 +2,38 @@
 //! merge request for one landing poll.
 
 use orbit_common::{OrbitError, PrivateVcsFailureClass};
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::workflow::{DeliveryRefusal, POST_HANDOFF_EVIDENCE_FIELD};
 use serde_json::{Value, json};
 
-use super::super::super::base::refresh::RefreshStep;
-use super::super::super::commit::squash_merge_fields;
-use super::super::super::operations;
-use super::super::intent::reconcile_intent;
-use super::super::observe::observe_candidate;
-use super::super::record::{behind_base, complete, record, refuse_pr};
 use super::poll::{LandingPoll, Step};
 use crate::context::{
-    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
+use crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD;
+use crate::executor::automation::vcs::base::refresh::RefreshStep;
+use crate::executor::automation::vcs::commit::squash_merge_fields;
+use crate::executor::automation::vcs::landing::intent::reconcile_intent;
+use crate::executor::automation::vcs::landing::observe::observe_candidate;
+use crate::executor::automation::vcs::landing::record::{behind_base, complete, record, refuse_pr};
+use crate::executor::automation::vcs::landing::run::hold_forge_unavailable;
+use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::{draft_recovery, resolve_permitted_merge};
-use crate::executor::automation::vcs::pr_answers::answers::{
-    PullRequestStatus, ReviewedMergeOutcome, read_pr_status,
+use crate::executor::automation::vcs::pr_answers::answer::{
+    PullRequestStatus, ReviewedMergeOutcome, read_pr_status_final,
 };
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
+use crate::executor::automation::vcs::unmet_criteria::{
+    PreflightBubblewrap, landed_pull_request_evidence, landing_preflight_bubblewrap,
+};
 
-impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>
-    LandingPoll<'a, H>
-{
+impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a, H> {
     pub(super) fn refresh_base(
         &self,
         status: &PullRequestStatus,
         diagnose: bool,
     ) -> Result<RefreshStep, OrbitError> {
         let context = self.context;
-        super::super::super::base::refresh::recover(
+        crate::executor::automation::vcs::base::refresh::recover(
             self.host,
             crate::executor::automation::vcs::base::refresh::BaseRefreshOwner {
                 workspace: &self.workspace,
@@ -176,7 +179,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
     /// Settles a merged pull request as this handoff's delivery.
     pub(super) fn settle_merged(
         &mut self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         status: &PullRequestStatus,
         updated_head: Option<String>,
     ) -> Result<Value, OrbitError> {
@@ -198,6 +201,25 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         if let Some(actions) = self.recovery.evidence() {
             evidence["check_recovery"] = actions;
         }
+        // The owner records a partial owed to this evidence met when the
+        // completion write lands.
+        let task_ids = std::slice::from_ref(&context.task_id);
+        let preflight = self.preflight_bubblewrap.clone().or_else(|| {
+            landing_preflight_bubblewrap(
+                host,
+                &context.task_id,
+                &context.handoff_id,
+                delivered.pr_number(),
+                delivered.head_sha(),
+            )
+        });
+        evidence[POST_HANDOFF_EVIDENCE_FIELD] = json!(landed_pull_request_evidence(
+            host,
+            &self.workspace,
+            &delivered,
+            task_ids,
+            preflight.as_ref(),
+        ));
         let observed = observe_candidate(process_env, context, Some(status), self.view)
             .map_err(|e| self.stop_on(e))?;
         // A merge with no intent of ours is the operator's; the completion
@@ -226,7 +248,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
     /// holds when they do not show the pinned head merged.
     pub(super) fn request_merge(
         &mut self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         status: &PullRequestStatus,
         updated_head: bool,
     ) -> Result<Step, OrbitError> {
@@ -284,6 +306,31 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             .candidate_sha()
             .unwrap_or(&candidate.candidate.commit)
             .to_string();
+        let bubblewrap = if !context.operator_approved {
+            crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_merge(
+                host,
+                &self.workspace,
+                &pr_number,
+                Some(&head),
+                std::slice::from_ref(&context.task_id),
+            )?
+        } else {
+            None
+        };
+        let preflight = bubblewrap
+            .as_ref()
+            .map(|coverage| PreflightBubblewrap::new(&pr_number, &head, coverage.clone()));
+        self.preflight_bubblewrap = preflight.clone();
+        let mut intent_evidence = json!({
+            "sending": "pull_request_merge",
+            "pull_request": number,
+            "strategy": capabilities.strategy.as_str(),
+            "candidate": candidate.candidate.commit,
+            "head": head,
+        });
+        if let Some(coverage) = &bubblewrap {
+            intent_evidence[POST_HANDOFF_EVIDENCE_FIELD] = json!([coverage]);
+        }
         record(
             host,
             context,
@@ -291,13 +338,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
                 intent_id: intent_id.clone(),
             },
             Some(observed),
-            &json!({
-                "sending": "pull_request_merge",
-                "pull_request": number,
-                "strategy": capabilities.strategy.as_str(),
-                "candidate": candidate.candidate.commit,
-                "head": head,
-            }),
+            &intent_evidence,
         )?;
         self.intent = Some(intent_id.clone());
         // The synchronous mutation carries the pinned head, so the
@@ -309,8 +350,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             "auto": false,
             "reviewed_head_sha": head,
             "report_base_modified": true,
+            "report_merge_not_sent": true,
             "workspace_path": self.workspace_path,
-            (super::super::super::PR_MERGE_ATTRIBUTION_FIELD): context.merge_attribution,
+            (PR_MERGE_ATTRIBUTION_FIELD): context.merge_attribution,
         });
         // An unreadable task still lands: the squash takes its subject from
         // the candidate's own commits, which were composed from the task.
@@ -363,16 +405,40 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             }
             Err(error) => return Err(error),
         };
+        if let Some(diagnostic) = response.get("merge_not_sent").and_then(Value::as_str) {
+            self.resolve_merge_intent(
+                false,
+                &json!({
+                    "reconciled": "merge_unsent",
+                    "pull_request": number,
+                    "diagnostic": diagnostic,
+                }),
+            )?;
+            let reason = format!(
+                "pull request #{number} could not be merged: {diagnostic}; no merge request reached GitHub, so the candidate stays in review; retry landing when the forge is available"
+            );
+            return Err(hold_forge_unavailable(
+                host,
+                context,
+                &json!({"transport_retry_exhausted": true}),
+                &reason,
+                OrbitError::Execution(reason.clone()),
+            ));
+        }
         let refusal = match ReviewedMergeOutcome::from_response(&response) {
             // Merged is what the provider reports, not what we asked for.
-            ReviewedMergeOutcome::Accepted { .. } => return Ok(Step::Continue),
+            ReviewedMergeOutcome::Accepted { .. } => {
+                self.merge_accepted = true;
+                return Ok(Step::Continue);
+            }
             ReviewedMergeOutcome::BaseModified { diagnostic: text } => text,
             ReviewedMergeOutcome::InProgress { diagnostic } => {
                 return self.observe_in_progress_merge(process_env, &diagnostic);
             }
             // This caller does not opt into completion's reconciliation or
             // its conflict read, so neither answer reaches it.
-            ReviewedMergeOutcome::Ambiguous { diagnostic }
+            ReviewedMergeOutcome::Throttled { diagnostic }
+            | ReviewedMergeOutcome::Ambiguous { diagnostic }
             | ReviewedMergeOutcome::Conflict { diagnostic } => {
                 return Err(OrbitError::Execution(diagnostic));
             }
@@ -388,7 +454,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         // The provider refused, so nothing merged: resolve the intent as
         // unmerged by reading the pull request, as reconciliation does. A
         // pull request that did merge still completes here.
-        if let Some(completed) = reconcile_intent(host, context, &intent_id, self.view)? {
+        if let Some(completed) =
+            reconcile_intent(host, context, &intent_id, self.view, preflight.as_ref())?
+        {
             return Ok(Step::Done(completed));
         }
         self.intent = None;
@@ -403,7 +471,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             )?);
         }
         // Wait one normal poll, then re-read before asking again.
-        self.wait_one_poll();
+        self.wait_one_poll()?;
         Ok(Step::Continue)
     }
 
@@ -415,7 +483,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
     /// deadline that arrives first keeps the existing landing timeout.
     fn observe_in_progress_merge(
         &mut self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         diagnostic: &str,
     ) -> Result<Step, OrbitError> {
         let attempts = operations::BASE_MODIFIED_MERGE_ATTEMPTS;
@@ -426,9 +494,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             // read of this pull request, even when the merge request itself
             // ran past the deadline. Later reads follow a wait within budget.
             let status = if reads == 1 {
-                read_pr_status(self.host, &self.workspace, &self.pr_number)?
+                read_pr_status_final(self.host, &self.workspace, &self.pr_number)?
             } else {
-                self.read_status()?
+                self.read_confirming_status()?
             };
             if let Some(done) = self.complete_explicit_merge(process_env, &status)? {
                 return Ok(done);
@@ -437,7 +505,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
                 return self.stop_in_progress_at_deadline();
             }
             if reads < attempts {
-                self.wait_one_poll();
+                self.wait_one_poll()?;
                 if self.in_progress_budget_spent()? {
                     return self.stop_in_progress_at_deadline();
                 }
@@ -467,7 +535,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
     /// a delivered pin for this head. Anything else keeps observing.
     fn complete_explicit_merge(
         &mut self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         status: &PullRequestStatus,
     ) -> Result<Option<Step>, OrbitError> {
         if !matches!(classify_pr_state(status), PrMergeState::Merged) {

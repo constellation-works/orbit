@@ -2,6 +2,7 @@
 type: design
 summary: "Spec: <Mechanism>"
 last_validated: 2026-10-14
+created_date: 2026-06-20
 ---
 
 # Spec: <Mechanism>

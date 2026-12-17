@@ -4,6 +4,7 @@ use orbit_common::OrbitError;
 use std::path::{Path, PathBuf};
 
 use super::{git_output, git_output_with_env};
+use crate::context::VcsEnvironment;
 
 /// Prefix of the unique directory a scratch index lives in.
 const SCRATCH_INDEX_DIR_PREFIX: &str = "orbit-scratch-index-";
@@ -13,7 +14,7 @@ const SCRATCH_INDEX_DIR_PREFIX: &str = "orbit-scratch-index-";
 /// `rev-parse --git-path` answers relative to the worktree when its Git
 /// directory is inside it, so a relative answer is joined to `workspace`.
 pub(crate) fn git_path(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     name: &str,
 ) -> Result<PathBuf, OrbitError> {
@@ -37,7 +38,7 @@ pub(crate) fn git_path(
 /// error or panic alike. A removal failure is logged: it never replaces
 /// `body`'s result.
 pub(crate) fn with_scratch_index<T>(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     body: impl FnOnce(&[(&str, &str)]) -> Result<T, OrbitError>,
 ) -> Result<T, OrbitError> {
@@ -71,7 +72,7 @@ pub(crate) fn with_scratch_index<T>(
 /// index. `paths`, when given, limits staging to those literal paths. The
 /// real index is neither read nor written.
 pub(crate) fn working_tree_snapshot(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     paths: Option<&[String]>,
 ) -> Result<String, OrbitError> {

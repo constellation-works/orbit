@@ -11,9 +11,9 @@
 use orbit_common::{Env, OrbitError};
 use orbit_core::app::workspace::Opening;
 use orbit_registry::workspace_registry;
-use orbit_runtime::RuntimeKernel;
+use orbit_runtime::Stored;
 use orbit_runtime::workspace::catalog::{
-    FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
+    FederatedWorkspaceTarget, PartialWorkspaceScope, WorkspaceCatalog, WorkspaceScope,
 };
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus};
 use std::collections::BTreeMap;
@@ -44,29 +44,11 @@ pub struct RegistryWorkspaceCatalog {
     resolved: Arc<Mutex<BTreeMap<String, RegisteredCheckout>>>,
 }
 
-/// The registry records needed to open one checkout, resolved once.
-#[derive(Debug, Clone)]
-pub(crate) struct RegisteredCheckout {
-    workspace: Workspace,
-    checkout: WorkspaceCheckout,
-}
-
-impl RegisteredCheckout {
-    fn of(workspace: &Workspace, checkout: &WorkspaceCheckout) -> Self {
-        Self {
-            workspace: workspace.clone(),
-            checkout: checkout.clone(),
-        }
-    }
-}
-
 impl RegistryWorkspaceCatalog {
-    pub fn new(global_root: impl Into<PathBuf>) -> Self {
+    pub fn new(env: &Env, global_root: impl Into<PathBuf>) -> Self {
         Self {
             global_root: global_root.into(),
-            env: orbit_core::app::host::captured_env()
-                .cloned()
-                .unwrap_or_default(),
+            env: env.clone(),
             resolved: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
@@ -104,6 +86,41 @@ impl RegistryWorkspaceCatalog {
         }
     }
 
+    /// Resolve `selectors` against one registry load, partitioning resolved
+    /// checkouts from per-selector errors.
+    fn resolve_selector_entries(
+        &self,
+        selectors: &[String],
+    ) -> Result<PartialSelectorEntries, OrbitError> {
+        let registry = RegisteredRuntimeFactory::load_registry_for_selectors(&self.global_root)?;
+        let identity = orbit_registry::inspect_machine_identity(&self.global_root)?;
+        let mut selected = Vec::new();
+        let mut failed = Vec::new();
+        let mut seen_failed = std::collections::BTreeSet::new();
+        for selector in selectors {
+            match RegisteredRuntimeFactory::resolve_selector_in(
+                &self.env,
+                &registry,
+                selector,
+                identity.id(),
+            ) {
+                Ok(entry) => selected.push(RegisteredCheckout {
+                    workspace: entry.workspace,
+                    checkout: entry.checkout,
+                }),
+                Err(error) => {
+                    if seen_failed.insert(selector.clone()) {
+                        failed.push((selector.clone(), error));
+                    }
+                }
+            }
+        }
+        Ok(PartialSelectorEntries {
+            selected: dedupe_by_workspace_id(selected),
+            failed,
+        })
+    }
+
     fn lookup_target(
         &self,
         target: &FederatedWorkspaceTarget,
@@ -113,12 +130,10 @@ impl RegistryWorkspaceCatalog {
             .workspaces
             .iter()
             .find(|workspace| workspace.id == target.workspace_id)
-            .zip(
-                registry
-                    .checkouts
-                    .iter()
-                    .find(|checkout| checkout.workspace_id == target.workspace_id),
-            )
+            .zip(workspace_registry::find_checkout_by_id(
+                &registry,
+                &target.workspace_id,
+            ))
             .map(|(workspace, checkout)| RegisteredCheckout::of(workspace, checkout))
             .ok_or_else(|| {
                 OrbitError::WorkspaceError(format!(
@@ -130,6 +145,17 @@ impl RegistryWorkspaceCatalog {
 }
 
 impl WorkspaceCatalog for RegistryWorkspaceCatalog {
+    fn drain_owner_transport(
+        &self,
+        machine_id: &str,
+    ) -> Option<Arc<dyn orbit_tools::DrainOwnerTransport>> {
+        Some(crate::worker_coordination::drain_owner_transport(
+            &self.env,
+            self.global_root.clone(),
+            machine_id.to_owned(),
+        ))
+    }
+
     fn attention_registered_hosts(
         &self,
     ) -> Result<Vec<orbit_runtime::workspace::catalog::RegisteredAttentionHost>, OrbitError> {
@@ -151,26 +177,30 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
 
     fn attention_doctor_checks(
         &self,
-        runtime: &orbit_runtime::RuntimeKernel,
+        runtime: &orbit_runtime::Stored,
     ) -> Result<Option<Vec<orbit_types::tool::AttentionHealthCheck>>, OrbitError> {
-        use orbit_core::app::doctor::{WorkspaceDoctorStatus, kernel_workspace_doctor};
+        use orbit_core::app::doctor::{WorkspaceDoctorStatus, attention_workspace_doctor};
         Ok(Some(
-            kernel_workspace_doctor(runtime, &self.env, false, &crate::doctor_host::DoctorHost)?
-                .into_iter()
-                .filter_map(|row| {
-                    let status = match row.status {
-                        WorkspaceDoctorStatus::Error => "error",
-                        WorkspaceDoctorStatus::Warning => "warning",
-                        _ => return None,
-                    };
-                    Some(orbit_types::tool::AttentionHealthCheck {
-                        check: row.check_name,
-                        status: status.into(),
-                        message: row.message,
-                        remediation: row.remediation,
-                    })
+            attention_workspace_doctor(
+                &orbit_runtime::Run::open(runtime.clone())?,
+                &self.env,
+                &crate::doctor_host::DoctorHost,
+            )?
+            .into_iter()
+            .filter_map(|row| {
+                let status = match row.status {
+                    WorkspaceDoctorStatus::Error => "error",
+                    WorkspaceDoctorStatus::Warning => "warning",
+                    _ => return None,
+                };
+                Some(orbit_types::tool::AttentionHealthCheck {
+                    check: row.check_name,
+                    status: status.into(),
+                    message: row.message,
+                    remediation: row.remediation,
                 })
-                .collect(),
+            })
+            .collect(),
         ))
     }
 
@@ -193,23 +223,12 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
             // named rather than quietly dropped from the scope. Every selector
             // reads the one registry load, not its own.
             WorkspaceScope::Selectors(selectors) => {
-                let registry =
-                    RegisteredRuntimeFactory::load_registry_for_selectors(&self.global_root)?;
-                let identity = orbit_registry::inspect_machine_identity(&self.global_root)?;
-                selectors
-                    .iter()
-                    .map(|selector| {
-                        RegisteredRuntimeFactory::resolve_selector_in(
-                            &registry,
-                            selector,
-                            identity.id(),
-                        )
-                        .map(|selected| RegisteredCheckout {
-                            workspace: selected.workspace,
-                            checkout: selected.checkout,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, OrbitError>>()?
+                let PartialSelectorEntries { selected, failed } =
+                    self.resolve_selector_entries(selectors)?;
+                if let Some((_, error)) = failed.into_iter().next() {
+                    return Err(error);
+                }
+                selected
             }
         };
 
@@ -222,28 +241,62 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
         Ok(targets)
     }
 
-    fn open_observational(
+    fn resolve_selectors_partial(
         &self,
-        target: &FederatedWorkspaceTarget,
-    ) -> Result<RuntimeKernel, OrbitError> {
-        let resolved = self.resolve_target(target)?;
-        RegisteredRuntimeFactory::open_registered_checkout_observational(
-            &self.global_root,
-            &resolved.workspace,
-            &resolved.checkout,
-        )
-        .map(Opening::into_kernel)
+        selectors: &[String],
+    ) -> Result<PartialWorkspaceScope, OrbitError> {
+        let PartialSelectorEntries { selected, failed } =
+            self.resolve_selector_entries(selectors)?;
+        let targets = selected
+            .iter()
+            .map(|entry| target_for(&entry.workspace, &entry.checkout))
+            .collect();
+        self.remember(&selected);
+        Ok(PartialWorkspaceScope { targets, failed })
     }
 
-    fn open(&self, target: &FederatedWorkspaceTarget) -> Result<RuntimeKernel, OrbitError> {
+    fn open_observational(&self, target: &FederatedWorkspaceTarget) -> Result<Stored, OrbitError> {
         let resolved = self.resolve_target(target)?;
-        RegisteredRuntimeFactory::open_registered_checkout(
+        RegisteredRuntimeFactory::open_registered_checkout_observational(
+            &self.env,
             &self.global_root,
             &resolved.workspace,
             &resolved.checkout,
         )
-        .map(Opening::into_kernel)
+        .and_then(Opening::into_stored)
     }
+
+    fn open(&self, target: &FederatedWorkspaceTarget) -> Result<Stored, OrbitError> {
+        let resolved = self.resolve_target(target)?;
+        RegisteredRuntimeFactory::open_registered_checkout(
+            &self.env,
+            &self.global_root,
+            &resolved.workspace,
+            &resolved.checkout,
+        )
+        .and_then(Opening::into_stored)
+    }
+}
+
+/// The registry records needed to open one checkout, resolved once.
+#[derive(Debug, Clone)]
+pub(crate) struct RegisteredCheckout {
+    workspace: Workspace,
+    checkout: WorkspaceCheckout,
+}
+
+impl RegisteredCheckout {
+    fn of(workspace: &Workspace, checkout: &WorkspaceCheckout) -> Self {
+        Self {
+            workspace: workspace.clone(),
+            checkout: checkout.clone(),
+        }
+    }
+}
+
+struct PartialSelectorEntries {
+    selected: Vec<RegisteredCheckout>,
+    failed: Vec<(String, OrbitError)>,
 }
 
 fn target_for(workspace: &Workspace, checkout: &WorkspaceCheckout) -> FederatedWorkspaceTarget {
@@ -267,7 +320,6 @@ fn dedupe_by_workspace_id(selected: Vec<RegisteredCheckout>) -> Vec<RegisteredCh
 
 /// Attach registry-backed federated search to a runtime this crate opened.
 pub(crate) fn attach(runtime: Opening, global_root: &Path) -> Opening {
-    runtime.with_workspace_catalog(std::sync::Arc::new(RegistryWorkspaceCatalog::new(
-        global_root,
-    )))
+    let catalog = RegistryWorkspaceCatalog::new(runtime.env(), global_root);
+    runtime.with_workspace_catalog(Arc::new(catalog))
 }

@@ -12,7 +12,7 @@
 
 use orbit_common::OrbitError;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -23,11 +23,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
-use tracing::{
-    Event, Subscriber,
-    field::{Field, Visit},
-};
-use tracing_subscriber::{Layer, layer::Context, prelude::*};
+use tracing::field::{Field, Visit};
+use tracing::{Event, Subscriber};
+use tracing_subscriber::Layer;
+use tracing_subscriber::layer::Context;
+use tracing_subscriber::prelude::*;
 
 const BOT: &str = "orbit-bot";
 
@@ -153,7 +153,7 @@ impl Visit for CapturedMessage {
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo_root: std::path::PathBuf,
     forge: FakeForge,
 }
@@ -175,9 +175,11 @@ impl Fixture {
             std::fs::write(workspace_root.join("config.toml"), config).expect("write config");
         }
         let forge = FakeForge::default();
-        let runtime = OrbitRuntime::from_roots(&global_root, &workspace_root)
-            .expect("build test runtime")
-            .with_task_pr_forge(Arc::new(forge.clone()));
+        let runtime = orbit_core::runtime::with_task_pr_forge(
+            orbit_core::composition::from_roots(&global_root, &workspace_root)
+                .expect("build test runtime"),
+            Arc::new(forge.clone()),
+        );
         Self {
             _root: root,
             runtime,
@@ -188,21 +190,20 @@ impl Fixture {
 
     /// A backlog task with a plan, so it can enter every status.
     fn add_task(&self, title: &str) -> String {
-        let task = self
-            .runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "title": title,
-                    "description": "Fixture task whose PRs the forge holds.",
-                    "acceptance_criteria": ["Its PRs are handled on terminal decisions."],
-                    "complexity": "low",
-                    "workspace": self.repo_root.to_string_lossy(),
-                    "type": "feature",
-                    "model": "codex"
-                }),
-            )
-            .expect("add task");
+        let task = orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.add",
+            json!({
+                "title": title,
+                "description": "Fixture task whose PRs the forge holds.",
+                "acceptance_criteria": ["Its PRs are handled on terminal decisions."],
+                "complexity": "low",
+                "workspace": self.repo_root.to_string_lossy(),
+                "type": "feature",
+                "model": "codex"
+            }),
+        )
+        .expect("add task");
         let id = task["id"].as_str().expect("task id").to_string();
         self.update(json!({ "id": id, "plan": "1. Deliver it.", "model": "codex" }));
         self.update(json!({ "id": id, "status": "backlog", "model": "codex" }));
@@ -210,8 +211,7 @@ impl Fixture {
     }
 
     fn update(&self, input: Value) -> Value {
-        self.runtime
-            .run_tool("orbit.task.update", input)
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
             .expect("update task")
     }
 
@@ -303,7 +303,9 @@ fn landing_through_a_pr_closes_the_tasks_other_orbit_prs_naming_the_landing() {
         .expect("complete the task");
 
     assert_eq!(
-        task::get_task(&fx.runtime, &task_id).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task_id)
+            .unwrap()
+            .status,
         TaskStatus::Done
     );
     assert_eq!(
@@ -370,7 +372,7 @@ fn rejecting_closes_the_tasks_orbit_prs_with_the_state_and_reason() {
     fx.move_to_review(&task_id);
 
     task::reject_task(
-        &fx.runtime,
+        fx.runtime.host(),
         &task_id,
         "superseded by a redesign".to_string(),
         None,
@@ -424,7 +426,9 @@ fn archiving_a_done_task_keeps_the_pr_its_approval_left_open() {
     task::archive_task_as_operator(&fx.runtime, &task_id, false).expect("archive the task");
 
     assert_eq!(
-        task::get_task(&fx.runtime, &task_id).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task_id)
+            .unwrap()
+            .status,
         TaskStatus::Archived
     );
     assert_eq!(
@@ -464,7 +468,9 @@ fn a_new_run_leaves_blocked_prs_open() {
     task::start_task(&fx.runtime, &task_id, None, None).expect("start a new run");
 
     assert_eq!(
-        task::get_task(&fx.runtime, &task_id).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task_id)
+            .unwrap()
+            .status,
         TaskStatus::InProgress
     );
     assert!(fx.forge.closed_numbers().is_empty());
@@ -494,16 +500,23 @@ fn forge_errors_are_warnings_and_never_fail_the_transition() {
     task::archive_task_as_operator(&fx.runtime, &listed, false)
         .expect("a failed PR lookup does not fail the archive");
     assert_eq!(
-        task::get_task(&fx.runtime, &listed).unwrap().status,
+        task::get_task(fx.runtime.stored(), &listed).unwrap().status,
         TaskStatus::Archived
     );
 
     fx.forge.state().fail_list = false;
     fx.forge.state().fail_close = vec![11];
-    task::reject_task(&fx.runtime, &closing, "no longer needed".to_string(), None)
-        .expect("a failed close does not fail the rejection");
+    task::reject_task(
+        fx.runtime.host(),
+        &closing,
+        "no longer needed".to_string(),
+        None,
+    )
+    .expect("a failed close does not fail the rejection");
     assert_eq!(
-        task::get_task(&fx.runtime, &closing).unwrap().status,
+        task::get_task(fx.runtime.stored(), &closing)
+            .unwrap()
+            .status,
         TaskStatus::Rejected
     );
     assert_eq!(
@@ -693,7 +706,9 @@ fn automation_requeues_close_nothing() {
         .expect("requeue the task");
 
     assert_eq!(
-        task::get_task(&fx.runtime, &task_id).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task_id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
     assert!(fx.forge.closed_numbers().is_empty());
@@ -748,8 +763,8 @@ fn a_requeue_while_the_tasks_run_is_live_closes_nothing() {
     fx.record_prs(&task_id, &[11]);
     fx.move_to_review(&task_id);
     let jobs = orbit_core::runtime::JobRuns::shared(
-        fx.runtime.sqlite_store().unwrap(),
-        fx.runtime.workspace_id().unwrap(),
+        fx.runtime.stored().sqlite_store().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(
@@ -774,14 +789,12 @@ fn a_requeue_while_the_tasks_run_is_live_closes_nothing() {
 
     // Force does not authenticate an unbound publication. Refuse atomically,
     // then exercise the live-PR closure guard through the explicit discard.
-    let operator =
-        fx.runtime
-            .clone()
-            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-                "human:operator",
-            ));
-    let before = task::get_task(&fx.runtime, &task_id).unwrap();
-    let history = task::get_task_history(&fx.runtime, &task_id).unwrap();
+    let operator = orbit_core::runtime::with_actor(
+        fx.runtime.clone(),
+        orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+    );
+    let before = task::get_task(fx.runtime.stored(), &task_id).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task_id).unwrap();
     task::force_update_task_with_identity(
         &operator,
         &task_id,
@@ -793,9 +806,12 @@ fn a_requeue_while_the_tasks_run_is_live_closes_nothing() {
         None,
     )
     .expect_err("force cannot bypass publication authentication");
-    assert_eq!(task::get_task(&fx.runtime, &task_id).unwrap(), before);
     assert_eq!(
-        task::get_task_history(&fx.runtime, &task_id).unwrap(),
+        task::get_task(fx.runtime.stored(), &task_id).unwrap(),
+        before
+    );
+    assert_eq!(
+        task::get_task_history(fx.runtime.stored(), &task_id).unwrap(),
         history
     );
     task::force_update_task_with_identity(
@@ -831,8 +847,8 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
     fx.record_prs(&task_id, &[11]);
     fx.move_to_review(&task_id);
     let jobs = orbit_core::runtime::JobRuns::shared(
-        fx.runtime.sqlite_store().unwrap(),
-        fx.runtime.workspace_id().unwrap(),
+        fx.runtime.stored().sqlite_store().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
     );
     let source = jobs
         .insert_job_run(
@@ -878,7 +894,7 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
         Some(source.run_id.as_str())
     );
     assert_eq!(
-        task::get_task(&fx.runtime, &task_id)
+        task::get_task(fx.runtime.stored(), &task_id)
             .unwrap()
             .job_run_id
             .as_deref(),
@@ -888,14 +904,12 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
 
     // Force does not authenticate an unbound publication. Refuse atomically,
     // then exercise the live-PR closure guard through the explicit discard.
-    let operator =
-        fx.runtime
-            .clone()
-            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-                "human:operator",
-            ));
-    let before = task::get_task(&fx.runtime, &task_id).unwrap();
-    let history = task::get_task_history(&fx.runtime, &task_id).unwrap();
+    let operator = orbit_core::runtime::with_actor(
+        fx.runtime.clone(),
+        orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+    );
+    let before = task::get_task(fx.runtime.stored(), &task_id).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task_id).unwrap();
     task::force_update_task_with_identity(
         &operator,
         &task_id,
@@ -907,9 +921,12 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
         None,
     )
     .expect_err("force cannot bypass publication authentication");
-    assert_eq!(task::get_task(&fx.runtime, &task_id).unwrap(), before);
     assert_eq!(
-        task::get_task_history(&fx.runtime, &task_id).unwrap(),
+        task::get_task(fx.runtime.stored(), &task_id).unwrap(),
+        before
+    );
+    assert_eq!(
+        task::get_task_history(fx.runtime.stored(), &task_id).unwrap(),
         history
     );
     task::force_update_task_with_identity(
@@ -926,7 +943,9 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
     .expect("force requeue under the live run");
 
     assert_eq!(
-        task::get_task(&fx.runtime, &task_id).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task_id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
     assert!(
@@ -1026,7 +1045,7 @@ fn a_template_body_without_a_task_placeholder_still_closes_on_terminal() {
     fx.move_to_review(&task_id);
 
     task::reject_task(
-        &fx.runtime,
+        fx.runtime.host(),
         &task_id,
         "superseded by a redesign".to_string(),
         None,
@@ -1078,7 +1097,7 @@ fn landing_does_not_close_a_sibling_delivery_named_in_an_external_ref() {
     assert_eq!(fx.forge.closed_numbers(), vec![11]);
     assert_eq!(fx.forge.still_open(), vec![12]);
     assert_eq!(
-        task::get_task(&fx.runtime, &owner).unwrap().status,
+        task::get_task(fx.runtime.stored(), &owner).unwrap().status,
         TaskStatus::Backlog
     );
 }

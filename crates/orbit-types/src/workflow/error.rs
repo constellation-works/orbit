@@ -239,8 +239,29 @@ pub enum ResidentMandateError {
 /// Why a structured resident comment is refused; core judges cycle freshness.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ResidentCommentError {
-    #[error("resident_record_invalid: {0}")]
-    Invalid(String),
+    /// The record failed schema, size, or field validation, carrying the
+    /// offending field name when validation identified one.
+    #[error("resident_record_invalid: {message}")]
+    Invalid {
+        field: Option<String>,
+        message: String,
+    },
+}
+
+impl ResidentCommentError {
+    /// The offending field name when validation identified a specific field.
+    pub fn field(&self) -> Option<&str> {
+        match self {
+            Self::Invalid { field, .. } => field.as_deref(),
+        }
+    }
+
+    /// The diagnostic detail without the `resident_record_invalid:` prefix.
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Invalid { message, .. } => message,
+        }
+    }
 }
 
 fn missing_record_ids(missing: &[(String, String)]) -> String {

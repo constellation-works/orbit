@@ -1,8 +1,8 @@
 //! Retention for the host store: audit rows and unreferenced audit blobs
 //! (`orbit gc audit`), the pipeline state of old terminal runs with the
-//! host's per-minute resource history and admission forecasts
-//! (`orbit gc runs`), and applied task commit journal rows
-//! (`orbit gc journal`).
+//! host's per-minute resource history, admission forecasts and stored
+//! backlog forecasts (`orbit gc runs`), and applied task commit journal
+//! rows (`orbit gc journal`).
 //!
 //! Each plans by default and deletes only when asked. Deletes run in batches of
 //! [`RETENTION_BATCH_ROWS`], each its own short write transaction, with a
@@ -14,17 +14,20 @@
 use chrono::{DateTime, Utc};
 use orbit_common::storage::blob_sweep::{self, AuditBlobRoot, SweepEntry, SweepOutcome};
 use orbit_store::contract::{
-    AuditRetentionTable, JournalRetentionCandidates, ResourceHistoryKeep, ResourceMinutesTable,
-    RetentionIdSource, RetentionSelection, RetentionWorkspaceScope, StoreSpace,
+    AuditRetentionTable, BacklogForecastKeep, JournalRetentionCandidates, ResourceHistoryKeep,
+    ResourceMinutesTable, RetentionIdSource, RetentionSelection, RetentionWorkspaceScope,
+    StoreSpace,
 };
 use orbit_store::{Store, visit_blob_reference_text};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::OrbitError;
+use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::host_resource::accuracy::ACCURACY_FORECASTS_KEPT;
 use crate::runtime::host_resource::profile::RESOURCE_HISTORY_DELIVERIES_PER_KEY;
-use crate::{OrbitError, OrbitRuntime};
 
 /// Rows one retention write transaction deletes or archives at most.
 const RETENTION_BATCH_ROWS: usize = 1_000;
@@ -49,6 +52,25 @@ pub const RESOURCE_MINUTES_RETENTION_DAYS: u32 = 30;
 ///
 /// The former `retention.journal_days` default, fixed when the key was removed [ORB-22808].
 pub const JOURNAL_RETENTION_DAYS: u32 = 14;
+
+/// Days a stored backlog forecast is kept. Scoring and the residual
+/// correction read the newest stored rows and the 90-day observation window
+/// behind them (a forecast scores only tasks done within 90 days of it), so
+/// the window never drops below that horizon.
+pub const BACKLOG_FORECAST_RETENTION_DAYS: u32 = 90;
+
+/// Newest stored backlog forecasts each workspace always keeps, whatever
+/// their age, so a workspace idle past the cutoff never empties what scoring
+/// reads. Matches the newest rows the scoring pass loads.
+pub const BACKLOG_FORECAST_KEPT_NEWEST: usize = 60;
+
+/// Newest mature stored backlog forecasts (at least
+/// [`BACKLOG_FORECAST_RETENTION_DAYS`] old) each workspace keeps per model
+/// version, whatever the newest rows hold. Matches the per-version sample
+/// live calibration reads, which the newest rows alone never cover once a
+/// workspace has stored more than [`BACKLOG_FORECAST_KEPT_NEWEST`] younger
+/// ones.
+const BACKLOG_FORECAST_KEPT_MATURE_PER_VERSION: usize = 60;
 
 /// A blob written or reused this recently is never swept, whatever the
 /// reference scan saw: it covers a write published while the scan ran.
@@ -141,6 +163,21 @@ pub struct ResourceMinutesRetentionReport {
     pub rows_removed: u64,
 }
 
+/// Stored backlog forecasts older than [`BACKLOG_FORECAST_RETENTION_DAYS`]
+/// in one workspace, and how many an apply removed. Each workspace always
+/// keeps its newest [`BACKLOG_FORECAST_KEPT_NEWEST`] rows and its newest
+/// 60 mature rows per model version.
+#[derive(Debug, Clone, Serialize)]
+pub struct BacklogForecastRetentionReport {
+    pub table: &'static str,
+    pub retention_days: u32,
+    /// Newest rows per workspace that are kept whatever their age.
+    pub kept_newest: usize,
+    pub rows: u64,
+    pub bytes: u64,
+    pub rows_removed: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RunGcReport {
     pub apply: bool,
@@ -153,6 +190,8 @@ pub struct RunGcReport {
     /// The host's per-minute resource history and admission forecasts, pruned
     /// on their own fixed window.
     pub resource_minutes: Vec<ResourceMinutesRetentionReport>,
+    /// Stored backlog forecasts past their own fixed window.
+    pub backlog_forecasts: BacklogForecastRetentionReport,
     pub writes: BatchReport,
     pub store: StoreSpaceReport,
 }
@@ -184,6 +223,14 @@ pub struct StoreRetentionOverview {
     pub audit_bytes: u64,
     pub run_states: u64,
     pub run_state_bytes: u64,
+    pub journal_rows: u64,
+    pub journal_bytes: u64,
+    pub journal_days: u32,
+    pub workspace_payload_bytes: u64,
+    /// Host-wide payload estimate using this workspace's retention windows.
+    pub host_candidate_bytes: u64,
+    pub host_recent_payload_bytes: u64,
+    pub largest_objects: Vec<(String, u64)>,
     pub blob_bytes: u64,
     /// Blobs older than the audit cutoff that no pending marker protects: an
     /// upper bound on what the sweep removes, since a newer row may still
@@ -207,7 +254,7 @@ struct RetentionPass {
     legacy_ids: Option<Vec<String>>,
 }
 
-fn retention_days(rt: &OrbitRuntime) -> Result<RetentionDays, OrbitError> {
+fn retention_days(rt: &Base) -> Result<RetentionDays, OrbitError> {
     let config = orbit_config::ResolvedConfig::load(
         &orbit_common::Env::capture(),
         &orbit_config::ConfigRoots::new(rt.global_root(), rt.shared_root()),
@@ -224,12 +271,9 @@ fn retention_days(rt: &OrbitRuntime) -> Result<RetentionDays, OrbitError> {
 /// `(workspace_id, time)` index. When the registry is missing or a
 /// checkout's partition id cannot be confirmed, legacy ids stay `None`
 /// and only this workspace is selected.
-fn retention_pass(
-    rt: &OrbitRuntime,
-    source: RetentionIdSource,
-) -> Result<RetentionPass, OrbitError> {
-    let workspace_id = rt.workspace_id()?;
-    let Some(registered) = registered_workspace_ids(rt)? else {
+fn retention_pass(rt: &Stored, source: RetentionIdSource) -> Result<RetentionPass, OrbitError> {
+    let workspace_id = rt.base().workspace_id()?;
+    let Some(registered) = registered_workspace_ids(rt.base())? else {
         return Ok(RetentionPass {
             workspace_id,
             legacy_ids: None,
@@ -257,11 +301,11 @@ fn retention_pass(
 /// Another registered workspace keeps its own window. `retention_days`
 /// overrides `retention.audit_days`.
 pub fn gc_audit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     apply: bool,
     retention_days: Option<u32>,
 ) -> Result<AuditGcReport, OrbitError> {
-    let days = resolve_override(retention_days, self::retention_days(rt)?.audit)?;
+    let days = resolve_override(retention_days, self::retention_days(rt.base())?.audit)?;
     let cutoff = cutoff_for(days)?;
     let store = rt.sqlite_store()?;
     let pass = retention_pass(rt, RetentionIdSource::RunAudit)?;
@@ -302,7 +346,7 @@ pub fn gc_audit(
             rows_removed,
         });
     }
-    let blobs = sweep_audit_blobs(rt, &store, apply, workspace_scope, cutoff)?;
+    let blobs = sweep_audit_blobs(rt.base(), &store, apply, workspace_scope, cutoff)?;
     Ok(AuditGcReport {
         apply,
         retention_days: days,
@@ -324,15 +368,18 @@ pub fn gc_audit(
 /// dedupe and forecast-accuracy limiter shares. The host's per-minute resource
 /// history and admission forecasts older than
 /// [`RESOURCE_MINUTES_RETENTION_DAYS`] go in the same pass, except the
-/// newest deliveries of each profile key and the newest forecasts.
+/// newest deliveries of each profile key and the newest forecasts, as do
+/// stored backlog forecasts older than [`BACKLOG_FORECAST_RETENTION_DAYS`],
+/// except each workspace's newest [`BACKLOG_FORECAST_KEPT_NEWEST`] rows and
+/// its newest 60 mature rows per model version.
 pub fn gc_runs(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     apply: bool,
     retention_days: Option<u32>,
 ) -> Result<RunGcReport, OrbitError> {
     let days = match retention_days {
         Some(days) => days,
-        None => self::retention_days(rt)?.runs,
+        None => self::retention_days(rt.base())?.runs,
     };
     if days < 30 {
         return Err(OrbitError::InvalidInput(
@@ -414,6 +461,40 @@ pub fn gc_runs(
             rows_removed,
         });
     }
+    let forecast_cutoff = cutoff_for(BACKLOG_FORECAST_RETENTION_DAYS)?;
+    let forecast_keep = BacklogForecastKeep {
+        newest: BACKLOG_FORECAST_KEPT_NEWEST,
+        mature_per_version: BACKLOG_FORECAST_KEPT_MATURE_PER_VERSION,
+    };
+    let forecast_pass = retention_pass(rt, RetentionIdSource::BacklogForecast)?;
+    let forecast_scope = RetentionWorkspaceScope {
+        workspace_id: &forecast_pass.workspace_id,
+        legacy_ids: forecast_pass.legacy_ids.as_deref(),
+    };
+    // Rank once, by a read, so no write transaction ranks or sorts the
+    // partition; each batch below deletes by primary key.
+    let forecast_candidates = store.read()?.retention().backlog_forecast_candidates(
+        forecast_scope,
+        forecast_cutoff,
+        forecast_keep,
+    )?;
+    let forecast_rows = forecast_candidates.keys.len() as u64;
+    let forecast_bytes = forecast_candidates.bytes;
+    let mut forecast_removed = 0;
+    if apply {
+        for (index, batch) in forecast_candidates
+            .keys
+            .chunks(RETENTION_BATCH_ROWS)
+            .enumerate()
+        {
+            if index > 0 {
+                std::thread::sleep(BATCH_PAUSE);
+            }
+            forecast_removed += timed_batch(&mut writes, || {
+                store.write(|tx| tx.retention().delete_backlog_forecast_rows(batch))
+            })? as u64;
+        }
+    }
     Ok(RunGcReport {
         apply,
         retention_days: days,
@@ -422,6 +503,14 @@ pub fn gc_runs(
         state_bytes: bytes,
         runs_archived,
         resource_minutes,
+        backlog_forecasts: BacklogForecastRetentionReport {
+            table: "backlog_forecasts",
+            retention_days: BACKLOG_FORECAST_RETENTION_DAYS,
+            kept_newest: BACKLOG_FORECAST_KEPT_NEWEST,
+            rows: forecast_rows,
+            bytes: forecast_bytes,
+            rows_removed: forecast_removed,
+        },
         writes,
         store: store.read()?.retention().space()?.into(),
     })
@@ -437,11 +526,11 @@ pub fn gc_runs(
 /// `RETENTION_BATCH_ROWS`, so no write transaction scans the table.
 /// `retention_days` overrides `JOURNAL_RETENTION_DAYS`.
 pub fn gc_journal(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     apply: bool,
     retention_days: Option<u32>,
 ) -> Result<JournalGcReport, OrbitError> {
-    let days = resolve_override(retention_days, self::retention_days(rt)?.journal)?;
+    let days = resolve_override(retention_days, self::retention_days(rt.base())?.journal)?;
     let cutoff = cutoff_for(days)?;
     let store = rt.sqlite_store()?;
     let pass = retention_pass(rt, RetentionIdSource::CommitJournal)?;
@@ -482,8 +571,8 @@ pub fn gc_journal(
 
 /// Reclaimable audit, run-state and blob bytes under the configured
 /// windows, without scanning blob references.
-pub fn store_retention_overview(rt: &OrbitRuntime) -> Result<StoreRetentionOverview, OrbitError> {
-    let days = retention_days(rt)?;
+pub fn store_retention_overview(rt: &Stored) -> Result<StoreRetentionOverview, OrbitError> {
+    let days = retention_days(rt.base())?;
     let audit_cutoff = cutoff_for(days.audit)?;
     let store = rt.sqlite_store()?;
     let audit_pass = retention_pass(rt, RetentionIdSource::RunAudit)?;
@@ -510,7 +599,58 @@ pub fn store_retention_overview(rt: &OrbitRuntime) -> Result<StoreRetentionOverv
         },
         cutoff_for(days.runs)?,
     )?;
-    let root = AuditBlobRoot::new(&rt.paths().audit_dir);
+    let journal_pass = retention_pass(rt, RetentionIdSource::CommitJournal)?;
+    let journal = store.read()?.retention().journal_candidates(
+        RetentionWorkspaceScope {
+            workspace_id: &journal_pass.workspace_id,
+            legacy_ids: journal_pass.legacy_ids.as_deref(),
+        },
+        cutoff_for(days.journal)?,
+    )?;
+    let snapshot = store.read()?;
+    let retention = snapshot.retention();
+    let workspace_payload_bytes = retention.workspace_payload_bytes(&audit_pass.workspace_id)?;
+    let host_recent_payload_bytes = retention.recent_payload_bytes(
+        audit_cutoff,
+        cutoff_for(days.runs)?,
+        cutoff_for(days.journal)?,
+    )?;
+    let mut host_candidate_bytes = retention
+        .audit_selection(AuditRetentionTable::Command, audit_scope, audit_cutoff)?
+        .bytes;
+    for source in [
+        RetentionIdSource::RunAudit,
+        RetentionIdSource::JobRuns,
+        RetentionIdSource::CommitJournal,
+    ] {
+        for id in retention.workspace_ids(source)? {
+            let scope = RetentionWorkspaceScope {
+                workspace_id: &id,
+                legacy_ids: None,
+            };
+            host_candidate_bytes += match source {
+                RetentionIdSource::RunAudit => {
+                    retention
+                        .audit_selection(AuditRetentionTable::Run, scope, audit_cutoff)?
+                        .bytes
+                }
+                RetentionIdSource::JobRuns => {
+                    retention
+                        .run_state_selection(scope, cutoff_for(days.runs)?)?
+                        .bytes
+                }
+                RetentionIdSource::CommitJournal => {
+                    retention
+                        .journal_candidates(scope, cutoff_for(days.journal)?)?
+                        .bytes
+                }
+                RetentionIdSource::BacklogForecast => 0,
+            };
+        }
+    }
+    let largest_objects = retention.largest_objects()?;
+    drop(snapshot);
+    let root = AuditBlobRoot::new(&rt.base().paths().audit_dir);
     let past_cutoff = SystemTime::from(audit_cutoff);
     let marked: HashSet<String> = root
         .pending()?
@@ -533,6 +673,13 @@ pub fn store_retention_overview(rt: &OrbitRuntime) -> Result<StoreRetentionOverv
         audit_bytes,
         run_states: runs.rows,
         run_state_bytes: runs.bytes,
+        journal_rows: journal.journal_ids.len() as u64,
+        journal_bytes: journal.bytes,
+        journal_days: days.journal,
+        workspace_payload_bytes,
+        host_candidate_bytes,
+        host_recent_payload_bytes,
+        largest_objects,
         blob_bytes,
         blob_bytes_past_cutoff,
         store: store.read()?.retention().space()?.into(),
@@ -543,7 +690,7 @@ pub fn store_retention_overview(rt: &OrbitRuntime) -> Result<StoreRetentionOverv
 /// root that no remaining row names. A plan skips the rows the prune
 /// would delete, so both modes count the same blobs.
 fn sweep_audit_blobs(
-    rt: &OrbitRuntime,
+    rt: &Base,
     store: &Store,
     apply: bool,
     scope: RetentionWorkspaceScope<'_>,
@@ -624,7 +771,7 @@ fn sweep_audit_blobs(
 /// Catalog ids, checkout ids, and each readable checkout's partition id.
 /// `Ok(None)` means the set could not be confirmed, so the caller must not
 /// treat any other id as unregistered.
-fn registered_workspace_ids(runtime: &OrbitRuntime) -> Result<Option<HashSet<String>>, OrbitError> {
+fn registered_workspace_ids(runtime: &Base) -> Result<Option<HashSet<String>>, OrbitError> {
     let path = orbit_registry::workspace_registry::registry_path_for(&runtime.global_root());
     if !path.is_file() {
         tracing::warn!(

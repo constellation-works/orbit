@@ -2,7 +2,7 @@
 title: GitHub App Auth — Design
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-07
+updated_date: 2026-12-14
 last_validated: 2026-12-07
 status: Accepted
 feature: github-app-auth
@@ -11,12 +11,12 @@ type: design
 summary: "Mechanisms: the auth mode and its keys, one credential provider for gh and git, the installation token store and refresh, failure and permission reporting, attribution, the required permission set, migration and slices"
 tags: [github-app-auth, security, github]
 related_features: [crew-credentials, host-onboarding, task-publication, policy-sandbox]
-related_artifacts: [ORB-33794]
+related_artifacts: [ORB-33794, ORB-33862, ORB-37543]
 ---
 
 # GitHub App Auth — Design
 
-The operator approved this design on 2026-12-07; no part of it is built. It specifies the two
+The operator approved this design on 2026-12-07. [ORB-37543] adds App authentication for `gh`. Network Git and acting identity remain planned. It specifies the two
 auth modes, the one place
 a GitHub credential enters a child process, how an installation token is minted and shared, what
 fails and how it is reported, and what changes for the operator. File and line references are to
@@ -61,7 +61,7 @@ something does, the key becomes a table keyed by repository owner.
 
 ## 2. One credential provider
 
-### What exists
+### Before slice 1
 
 `gh` runs through five lanes and `git` through six runners
 ([call sites](./references/call-sites.md)). Two `gh` lanes clear the environment to an allowlist
@@ -79,6 +79,7 @@ credential from one provider, and from nowhere else:
 1. **One request builder for `gh`.** `gh_exec_request` builds every `gh` request with a cleared
    environment: the baseline, the `gh` allowlist that two lanes already use, and what the provider
    adds. The three inheriting lanes move to it. `orbit_exec::run_process` stays the spawn.
+   *Status.* [ORB-33862] centralized the environment. [ORB-37543] uses `gh_exec_request` in delivery as well.
 2. **`gh` mode.** The provider adds nothing. The allowlist passes the operator's `GH_TOKEN`,
    `GITHUB_TOKEN`, `GH_HOST` and `GH_CONFIG_DIR` through, as the engine lanes do today.
 3. **`app` mode.** The provider sets `GH_TOKEN` to the installation token and `GH_HOST` to
@@ -174,11 +175,18 @@ One file per installation, `state/github-app/installation-<id>.json` under the d
 A caller needs a token with at least **10 minutes** left.
 
 1. Read the file. If the token has 10 minutes or more, use it.
-2. Otherwise take the exclusive file lock on `installation-<id>.lock`
-   (`with_exclusive_file_lock_options`), with a 30-second deadline; a timeout names the holder's
-   PID, time and label (STD-03 §R6, §R7).
+2. Otherwise take the exclusive advisory lock for the cache record
+   `state/github-app/installation-<id>.json`. Its sibling lock file is
+   `.installation-<id>.json.lock` (`with_exclusive_file_lock_options` derives it from the cache
+   path). Acquisition waits up to 30 seconds or the caller's remaining finite `gh` budget,
+   whichever is shorter. A lock-cap diagnostic names the holder's PID, time and label only when
+   advisory holder metadata is readable; the metadata can be absent, so the holder may be unnamed
+   (STD-03 §R6, §R7).
 3. Read the file again. Another process may have refreshed while this one waited.
-4. If still short, mint, write, release.
+4. If still short, mint (`GET /app` and `POST /app/installations/{id}/access_tokens`, each capped
+   at 10 seconds or the caller's remaining finite `gh` budget, without starting the second request
+   or the `gh` child once the budget expires), write, release. The same remaining budget also
+   bounds any 401 refresh, retry and cache invalidation.
 
 Many callers arriving together cause one mint. A new token does not revoke the old one, so a
 child that was handed the old token minutes ago keeps working until that token's own expiry:
@@ -208,31 +216,33 @@ stops the call that needed the credential and names its cause.
 | Request token refused (`401` from `/app/...`) | at mint | Wrong key for this client id, or the clock is outside tolerance; the error says both |
 | Installation not found (`404`) | at mint | Wrong id, or the App was uninstalled |
 | Installation suspended, or another refusal | at mint | GitHub's message, redacted, with the installation id |
-| Network failure at refresh, cached token still unexpired | at refresh | Use the cached token and warn once per process |
-| Network failure at refresh, cached token expired | at refresh | A transient credential failure: the caller's existing transient retry applies, then the task is held as it is for any GitHub outage |
+| Network failure at refresh, cached token still unexpired | at refresh | This includes an ordinary 10-second mint-request timeout while caller budget remains. Use the cached token and warn once per process, unless this is key verification or the cached token was rejected |
+| Network failure at refresh, no usable unexpired cached token | at refresh | This includes an expired, missing or rejected cached token. It is a transient credential failure: runtime callers use their existing transient retry, then the task is held as for any GitHub outage |
 | `401` on a call with a cached token | at the call | Invalidate, mint once, retry once. A `401` means GitHub did not perform the request, so the retry is safe for a write too |
 | `403` "Resource not accessible by integration" | at the call | A permission failure, named as below |
 | Repository outside the installation (`404` on a repository Orbit can name) | at the call | Error says the installation does not cover `owner/repo` and names the two fixes: add the repository to the installation, or set `github.auth = "gh"` for the workspace |
-| Lock deadline passed | at refresh | Error names the lock holder |
+| Ordinary 30-second lock cap expires while caller budget remains or is unbounded | at refresh | Return the lock I/O timeout diagnostic. Holder details appear only when advisory metadata is readable; a missing record can leave the holder unnamed. Lock acquisition failure does not use the cached-token fallback |
+| Finite caller deadline clips the lock wait or 10-second mint-request timeout and expires | at refresh | Return the caller's typed process timeout. A caller-clipped mint timeout does not fall back to a cached token, and no later mint request or `gh` child starts after the deadline expires |
 
 A refresh that fails in the middle of a run fails the one call that needed it. The run's other
 state is untouched; the next call tries again.
 
 ### Naming a missing permission
 
-Today nothing maps GitHub's permission refusal to a class
-([call sites](./references/call-sites.md#failure-classification-today)). Two changes, for both
+Before [ORB-33862], nothing mapped GitHub's permission refusal to a class
+([call sites](./references/call-sites.md#failure-classification-after-slice-1)). Two changes, for both
 modes:
 
 1. **A typed class.** The private-VCS failure classes gain `credential` and `permission`.
    `403` with "Resource not accessible by integration" or "by personal access token" maps to
-   `permission`; the texts `credentials_unavailable` matches today map to `credential`.
+   `permission`; the missing-credential texts the delivery lane matched by hand map to `credential`.
 2. **The permission is named.**
    - In `app` mode the token store holds the granted `permissions`. A permission failure reports
      the [required set](#6-required-permissions) minus the granted set, for example
      `the GitHub App installation lacks: checks=read`, and where to grant it.
    - In `gh` mode Orbit cannot read a token's permissions. `doctor` instead probes: one cheap
-     read per required permission, each reported as granted or refused.
+     read per required permission, each reported as granted, refused or unverified. A read shows read
+   access only, so a required write permission stays unverified after a successful read.
 
 `gh` does not show GitHub's `X-Accepted-GitHub-Permissions` header for its high-level commands,
 so the report is built from the set difference, not from the header.
@@ -327,7 +337,8 @@ A new `github-auth` row, in both modes:
 
 - the mode and where it was set (workspace or global);
 - the acting identity;
-- one probe per required permission, each granted or refused, with the feature that needs it;
+- one probe per required permission, each granted, refused or unverified, with the feature that
+  needs it; the row is healthy only when every required permission is verified at its level;
 - whether the workspace's remote is on `github.com` and reachable with the credential.
 
 In `app` mode also: the key file passes the secret-file checks and parses; GitHub accepts the
@@ -378,11 +389,14 @@ and no agent performs them:
 
 Each lands and is seen working before the next is filed.
 
-1. **One request builder, typed failures, `doctor` probes.** No new mode. It gives every `gh`
-   lane the cleared environment, adds the `credential` and `permission` classes, and adds the
-   `github-auth` row with per-permission probes. This alone names today's missing Checks
-   permission.
-2. **The token.** Config keys, minting, the token store, refresh, the redaction fix, the `app`
+1. **Shared `gh` environment, typed failures, `doctor` probes.** Done in [ORB-33862]; no new mode.
+   Shipped: both `gh` request builders compose their environment through `gh_environment` (the
+   cleared baseline, the `gh` allowlist and the active provider's variables), so provider variables
+   reach both; the `credential` and `permission` classes; and the `github-auth` row with
+   per-permission probes. This alone names today's missing Checks permission.
+   Not shipped: the single request builder of §2 item 1. `gh_exec_request` and delivery's
+   `build_vcs_request` are still two builders.
+2. **The token.** [ORB-37543] also completes the single `gh` builder and keys quota records by installation to avoid probing personal credentials. Config keys, minting, the token store, refresh, the redaction fix, the `app`
    provider for `gh` children, `doctor`'s App checks.
 3. **`git`.** The per-command credential and URL configuration for every network runner, and
    task publication.
@@ -409,15 +423,16 @@ Each lands and is seen working before the next is filed.
     the way it does for a personal token. Orbit's landing gate depends on those runs.
   - Which permission `gh label create` and the GraphQL branch-protection read need.
   - That every `gh` and `git` child's deadline is under 10 minutes.
-  - That the `rsa` crate's enabled features parse the PKCS#1 PEM GitHub issues; a feature flag
-    may be needed.
   - How the owner host's `git` authenticates today, and whether its remotes are HTTPS or SSH.
   - The line numbers of nine engine `git` sites were confirmed by search, not by reading each
     call ([call sites](./references/call-sites.md#not-determined)).
-- **No code was run.**
+- The implementation uses offline fixtures. Live App registration and installation checks require the operator.
 
 ## Task References
 
+- [ORB-37543] — add the installation token provider, settings and App checks for `gh`.
+
 - [ORB-33794] — design configurable GitHub auth: gh (default) or a GitHub App.
+- [ORB-33862] — build slice 1, including typed failures and doctor probes.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

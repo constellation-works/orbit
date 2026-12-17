@@ -1,17 +1,20 @@
-use orbit_common::Env;
 use orbit_types::workflow::{JobRunStep, StepFailureCode};
 use serde::Deserialize;
 #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
-use std::ffi::OsStr;
 #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use super::*;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 const PIPELINE_WAIT_DEFAULT_TIMEOUT_SECONDS: u64 = 3600;
+
 const PIPELINE_WAIT_MAX_TIMEOUT_SECONDS: u64 = 86400;
+
 const PIPELINE_WAIT_DEFAULT_POLL_SECONDS: u64 = 5;
+
 pub(super) const PIPELINE_WAIT_MIN_POLL_SECONDS: u64 = 1;
 
 /// Worker processes this process's startup observers have reaped [ORB-16033].
@@ -104,6 +107,10 @@ pub struct PipelineWaitEntry {
     pub pipeline: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delivery_holds: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delivery_hold_scan_errors: Vec<Value>,
 }
 
 /// A wait answer with the typed state its public [`PipelineWaitResult`]
@@ -253,7 +260,7 @@ impl<'de> Deserialize<'de> for PipelineWaitStatus {
 }
 
 pub fn wait_pipeline_runs(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_ids: &[String],
     timeout_seconds: u64,
     poll_interval_seconds: u64,
@@ -273,7 +280,7 @@ pub fn wait_pipeline_runs(
 /// [`wait_pipeline_runs`], keeping each run's typed failure code. `clock`
 /// replaces the system clock; `None` uses it.
 pub(crate) fn wait_pipeline_runs_readout(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_ids: &[String],
     timeout_seconds: u64,
     poll_interval_seconds: u64,
@@ -284,7 +291,8 @@ pub(crate) fn wait_pipeline_runs_readout(
     let clock = match clock {
         Some(clock) => clock,
         None => {
-            system_clock = system_pipeline_wait_clock(rt.execution_env_policy().process_env());
+            system_clock =
+                system_pipeline_wait_clock(rt.base().environment().virtual_pipeline_wait);
             &system_clock
         }
     };
@@ -294,7 +302,7 @@ pub(crate) fn wait_pipeline_runs_readout(
         "timeout_seconds": timeout_seconds,
     });
     crate::app::run::record_pipeline_audit(
-        rt,
+        rt.stored(),
         "pipeline.wait.started",
         None,
         actor,
@@ -311,20 +319,20 @@ pub(crate) fn wait_pipeline_runs_readout(
         // One stale-run pass per poll tick; the cheap check then reads
         // awaited states without repeating per-run owner probes.
         crate::app::run::reconcile_stale_job_runs(rt, None)?;
-        if pipeline_wait_runs_settled(rt, run_ids)? {
+        if pipeline_wait_runs_settled(rt.stored(), run_ids)? {
             let result = PipelineWaitReadout {
-                results: collect_pipeline_wait_entries(rt, run_ids, false)?,
+                results: collect_pipeline_wait_entries(rt.stored(), run_ids, false)?,
             };
-            record_pipeline_wait_finished(rt, actor, &result)?;
+            record_pipeline_wait_finished(rt.stored(), actor, &result)?;
             return Ok(result);
         }
 
         let elapsed = clock.elapsed();
         if elapsed >= timeout {
             let result = PipelineWaitReadout {
-                results: collect_pipeline_wait_entries(rt, run_ids, true)?,
+                results: collect_pipeline_wait_entries(rt.stored(), run_ids, true)?,
             };
-            record_pipeline_wait_finished(rt, actor, &result)?;
+            record_pipeline_wait_finished(rt.stored(), actor, &result)?;
             return Ok(result);
         }
 
@@ -352,7 +360,7 @@ pub fn normalize_pipeline_wait_poll_interval(raw: Option<u64>) -> u64 {
 /// [`collect_pipeline_wait_entries`], so it counts as settled.
 /// The full entry list is built once by the caller, when this returns
 /// true or the deadline passes.
-fn pipeline_wait_runs_settled(rt: &OrbitRuntime, run_ids: &[String]) -> Result<bool, OrbitError> {
+fn pipeline_wait_runs_settled(rt: &Stored, run_ids: &[String]) -> Result<bool, OrbitError> {
     for run_id in run_ids {
         let Some(state) = crate::app::run::get_job_run_state_backend(rt, run_id)? else {
             continue;
@@ -365,7 +373,7 @@ fn pipeline_wait_runs_settled(rt: &OrbitRuntime, run_ids: &[String]) -> Result<b
 }
 
 fn collect_pipeline_wait_entries(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_ids: &[String],
     timeout_incomplete: bool,
 ) -> Result<Vec<PipelineWaitReadoutEntry>, OrbitError> {
@@ -383,6 +391,8 @@ fn collect_pipeline_wait_entries(
                             duration_ms: None,
                             pipeline: None,
                             error: Some("unknown run".to_string()),
+                            delivery_holds: Vec::new(),
+                            delivery_hold_scan_errors: Vec::new(),
                         },
                         failure_code: None,
                     });
@@ -399,11 +409,17 @@ fn collect_pipeline_wait_entries(
             } else {
                 run.state.into()
             };
-            let pipeline = if wait_incomplete {
+            let state = if wait_incomplete {
                 None
             } else {
-                crate::app::run::read_run_state(rt, run_id)?.map(|state| state.pipeline)
+                crate::app::run::read_run_state(rt, run_id)?
             };
+            let (delivery_holds, delivery_hold_scan_errors) = if wait_incomplete {
+                (Vec::new(), Vec::new())
+            } else {
+                crate::app::run::show::collect_delivery_holds(rt, &run, state.as_ref())
+            };
+            let pipeline = state.map(|state| state.pipeline);
             let failed_step = matches!(
                 run.state,
                 JobRunState::Failed
@@ -434,6 +450,8 @@ fn collect_pipeline_wait_entries(
                     duration_ms: run.duration_ms,
                     pipeline,
                     error,
+                    delivery_holds,
+                    delivery_hold_scan_errors,
                 },
                 failure_code: failed_step.and_then(JobRunStep::failure_code_with_legacy_markers),
             })
@@ -442,7 +460,7 @@ fn collect_pipeline_wait_entries(
 }
 
 fn record_pipeline_wait_finished(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     actor: Option<&str>,
     result: &PipelineWaitReadout,
 ) -> Result<(), OrbitError> {
@@ -479,19 +497,13 @@ fn record_pipeline_wait_finished(
     )
 }
 
-fn system_pipeline_wait_clock(env: &Env) -> SystemPipelineWaitClock {
+fn system_pipeline_wait_clock(virtual_wait: bool) -> SystemPipelineWaitClock {
     #[cfg(not(all(debug_assertions, any(test, feature = "test-support"))))]
-    let _ = env;
+    let _ = virtual_wait;
     SystemPipelineWaitClock {
         started_at: Instant::now(),
         #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
-        virtual_millis: match env
-            .orbit_test_pipeline_wait_virtual()
-            .and_then(OsStr::to_str)
-        {
-            Some("1") => Some(AtomicU64::new(0)),
-            _ => None,
-        },
+        virtual_millis: virtual_wait.then(|| AtomicU64::new(0)),
     }
 }
 

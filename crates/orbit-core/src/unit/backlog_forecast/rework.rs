@@ -1,7 +1,6 @@
 //! Frozen regression bundles and one generation of forecast-only work.
 
 use chrono::{DateTime, Utc};
-use orbit_common::Env;
 use orbit_common::fs::selector::Selector;
 use orbit_types::task::{
     CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, LegacyContextPruningRecord, Task,
@@ -10,15 +9,13 @@ use orbit_types::task::{
 use serde_json::{Value, json};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-#[cfg(feature = "test-support")]
-use std::ffi::OsStr;
 use std::time::Instant;
 
 use super::correction::{self, Correction, ScriptCorrection};
 use super::model::{self, Delivery, Draw, Item, Script};
 use super::outcomes::{AwayWait, Episode};
 use super::schedule::HORIZON_HOURS;
-use crate::application::statistics::SplitMix64;
+use crate::unit::statistics::SplitMix64;
 
 /// Count an isolated test fixture's server substitutes for
 /// [`MAX_GENERATED`]. Only dev-dependency builds with `test-support`
@@ -513,17 +510,9 @@ impl<'a> ForecastArrivalStream<'a> {
 
 /// The generation bound: [`MAX_GENERATED`] unless a test fixture
 /// substituted another through [`MAX_GENERATED_ENV`].
-pub(super) fn max_generated(env: &Env) -> usize {
-    #[cfg(not(feature = "test-support"))]
-    let _ = env;
-    #[cfg(feature = "test-support")]
-    if let Some(count) = env
-        .orbit_test_forecast_max_generated()
-        .and_then(OsStr::to_str)
-        .and_then(|value| value.parse().ok())
-        .filter(|count: &usize| *count > 0)
-    {
-        return count;
+pub(super) fn max_generated(override_value: Option<usize>) -> usize {
+    if cfg!(feature = "test-support") {
+        return override_value.unwrap_or(MAX_GENERATED);
     }
     MAX_GENERATED
 }

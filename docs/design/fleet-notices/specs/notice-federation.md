@@ -9,7 +9,7 @@ feature: fleet-notices
 tags: [fleet-notices, spec, federated-mcp]
 related_features: [fleet-notices, federated-mcp, host-registry, distributed-drain, operator-attention]
 related_artifacts: [ORB-21207, ORB-21171]
-last_updated: 2026-11-15
+created_date: 2026-11-01
 ---
 
 # Spec: Notice federation

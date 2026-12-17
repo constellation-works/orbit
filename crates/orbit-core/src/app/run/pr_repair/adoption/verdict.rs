@@ -4,16 +4,17 @@ use orbit_types::task::{
     NO_AUTO_APPROVE_TAG, TaskHistoryEntry, TaskStatus, names_task_delivery_pull_request,
 };
 use orbit_types::workflow::{
-    COMPLETION_HOLD_KEY, DEFAULT_BRANCH_PREFIX, DeliveryRefusal, FailureHandoffDecision, JobRun,
-    JobRunState, PR_AUTO_FIX_PUSHED_EVENT, PipelineState, PrAutoFixBlocker,
-    current_completion_hold, pr_auto_fix_pushes,
+    COMPLETION_HOLD_KEY, DEFAULT_BRANCH_PREFIX, DeliveryRefusal, JobRun, JobRunState,
+    PR_AUTO_FIX_PUSHED_EVENT, PipelineState, PrAutoFixBlocker, RunCompletion,
+    current_completion_hold, is_claimed_run, pr_auto_fix_pushes, run_completion,
 };
 use serde_json::{Value, json};
 use std::time::Instant;
 
+use super::RepairLeaf;
+use super::inherited::{InheritedRoute, RouteCandidate, inherited_route};
 use super::pass_types::{BlockerRead, CLEAN_RECHECK, Repair};
 use super::{PassReads, RepairAuthority, RepairObservation, Verdict};
-use crate::OrbitRuntime;
 use crate::app::run::pr_repair::held::{
     HELD_HANDBACK_CEILING, auto_fix_stopped, handed_back_hold, held_backoff, held_backoff_until,
     held_handbacks, held_refusal, stale_check_answer_hold, unrepaired_check_repair,
@@ -24,6 +25,8 @@ use crate::app::run::shelving_run_id;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::PullRequestBlockers;
 
 /// The held-leaf facts of a leaf, read once from its stored steps. The flags
@@ -51,13 +54,16 @@ struct HeldLeaf {
 struct LocalLeaf {
     /// The pull request number the task records.
     pr_number: String,
-    /// The task's status; only `review`, `blocked` or `backlog` is admitted.
+    /// The task's status; only `review`, `blocked` or `backlog` is admitted,
+    /// or `in-progress` behind a held successor.
     status: TaskStatus,
     history: Vec<TaskHistoryEntry>,
     held: HeldLeaf,
     /// The leaf succeeded at review without `completion: done`, so no step
     /// watches its pull request.
     ended_at_review: bool,
+    /// The held successor this leaf stands in for ([`RepairLeaf`]).
+    successor: Option<String>,
 }
 
 /// The forge's answer for a candidate's pull request, with the checkpoint
@@ -78,7 +84,7 @@ struct ObservedPull {
 /// when the task ledger cannot be read. A pull request with nothing to
 /// repair (`no_blocker`, `checked_recently`) is reported as it is.
 pub(in crate::app::run::pr_repair) fn skip_detail_with_budget(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     observation: &RepairObservation,
     reason: &str,
@@ -95,19 +101,28 @@ pub(in crate::app::run::pr_repair) fn skip_detail_with_budget(
     format!("{detail}; {note}")
 }
 
-/// Whether the pull request of `task_id`'s newest leaf `run` is repaired,
+/// Whether the pull request of `task_id`'s repair `leaf` is repaired,
 /// and if not, why. A repair still has to be planned
 /// ([`super::plan_repair`]) before it starts.
 pub(in crate::app::run::pr_repair) fn repair_verdict(
-    rt: &OrbitRuntime,
-    run: &JobRun,
+    rt: &Host,
+    leaf: &RepairLeaf,
     task_id: &str,
     authority: &RepairAuthority<'_>,
     reads: &mut PassReads,
     observation: &mut RepairObservation,
     hold: Option<(&'static str, &str)>,
 ) -> Verdict {
-    let leaf = match admit_local_leaf(rt, run, task_id, authority, reads, observation, hold) {
+    let run = &leaf.run;
+    let leaf = match admit_local_leaf(
+        rt.stored(),
+        leaf,
+        task_id,
+        authority,
+        reads,
+        observation,
+        hold,
+    ) {
         Ok(leaf) => leaf,
         Err(verdict) => return verdict,
     };
@@ -115,7 +130,20 @@ pub(in crate::app::run::pr_repair) fn repair_verdict(
         Ok(pull) => pull,
         Err(verdict) => return verdict,
     };
-    repair_or_hand_back(rt, run, task_id, authority, leaf, pull, observation)
+    if let Err(verdict) = guard_publication_identity(rt, run, task_id, authority, &leaf, &pull) {
+        return verdict;
+    }
+    let inherited_conflict = match route_inherited(rt, task_id, &leaf, &pull, observation, reads) {
+        Ok(conflict) => conflict,
+        Err(verdict) => return verdict,
+    };
+    let successor = leaf.successor.clone();
+    let mut verdict = repair_or_hand_back(rt, run, task_id, authority, leaf, pull, observation);
+    if inherited_conflict && let Verdict::Repair(repair) = &mut verdict {
+        repair.marker["reason"] = json!("inherited_base_cleared");
+        repair.marker["held_successor"] = json!(successor);
+    }
+    verdict
 }
 
 /// Local admission of `run`'s newest leaf: the reads that need no forge
@@ -123,14 +151,15 @@ pub(in crate::app::run::pr_repair) fn repair_verdict(
 /// pass hold). Returns the verdict that ends the candidate, or the
 /// validated leaf.
 fn admit_local_leaf(
-    rt: &OrbitRuntime,
-    run: &JobRun,
+    rt: &Stored,
+    leaf: &RepairLeaf,
     task_id: &str,
     authority: &RepairAuthority<'_>,
     reads: &PassReads,
     observation: &mut RepairObservation,
     hold: Option<(&'static str, &str)>,
 ) -> Result<LocalLeaf, Verdict> {
+    let RepairLeaf { run, successor } = leaf;
     // A live leaf watches its own pull request; a finished or cancelled
     // one is not resumed.
     if !run.state.is_terminal() {
@@ -145,8 +174,8 @@ fn admit_local_leaf(
     // request can go red or conflicting with no run to repair it. An
     // operator's Fix PR and an `--auto-fix` drain pass both hand it back
     // like a stopped one. A succeeded `--complete` leaf merged.
-    let ended_at_review = run.state == JobRunState::Success
-        && input.get("completion").and_then(Value::as_str) != Some("done");
+    let ended_at_review =
+        run.state == JobRunState::Success && run_completion(&input) != Some(RunCompletion::Done);
     let held = read_held_leaf(rt, run, task_id, observation)?;
     observation.hold_code = held.hold_code;
     if !ended_at_review
@@ -167,7 +196,7 @@ fn admit_local_leaf(
             ),
         ));
     }
-    if input.get("claimed").and_then(Value::as_bool) == Some(true) {
+    if is_claimed_run(&input) {
         return Err(Verdict::Ignore(
             "claimed_execution",
             "its newest delivery ran as a claimed execution on another machine".to_string(),
@@ -183,10 +212,15 @@ fn admit_local_leaf(
         }
         Err(error) => return Err(skip("store_unreadable", format!("read the task: {error}"))),
     };
-    if !matches!(
-        task.status,
-        TaskStatus::Review | TaskStatus::Blocked | TaskStatus::Backlog
-    ) {
+    // [ORB-36562] A held successor that never published leaves its task
+    // `in-progress` with nothing running.
+    let behind_successor = successor.is_some() && task.status == TaskStatus::InProgress;
+    if !behind_successor
+        && !matches!(
+            task.status,
+            TaskStatus::Review | TaskStatus::Blocked | TaskStatus::Backlog
+        )
+    {
         return Err(Verdict::Ignore(
             "task_status",
             format!(
@@ -265,7 +299,7 @@ fn admit_local_leaf(
             ));
         }
     }
-    if task.status != TaskStatus::Review {
+    if task.status != TaskStatus::Review && !behind_successor {
         let lineage = match resume_lineage_run_ids(rt, run) {
             Ok((_, lineage)) => lineage,
             Err(error) => {
@@ -313,8 +347,7 @@ fn admit_local_leaf(
             ));
         }
     }
-    if input.get("completion").and_then(Value::as_str) == Some("done") && !authority.completion_done
-    {
+    if run_completion(&input) == Some(RunCompletion::Done) && !authority.completion_done {
         return Err(skip(
             "authority",
             "the run was started with --complete; this drain was not".to_string(),
@@ -326,6 +359,7 @@ fn admit_local_leaf(
         history,
         held,
         ended_at_review,
+        successor: successor.clone(),
     })
 }
 
@@ -335,7 +369,7 @@ fn admit_local_leaf(
 /// stop is an interruption recorded as a hold and is handed back the same
 /// way. Every other hold keeps its own next step.
 fn read_held_leaf(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     task_id: &str,
     observation: &mut RepairObservation,
@@ -383,6 +417,12 @@ fn read_held_leaf(
     let refusal = (!operator_stopped).then(|| held_refusal(&full)).flatten();
     let hold_code = match refusal {
         _ if operator_stopped => None,
+        Some(DeliveryRefusal::BaseChaseExhausted) => {
+            return Err(skip(
+                "base_chase_exhausted",
+                "the base advanced during delivery; resume the held run instead".to_string(),
+            ));
+        }
         Some(refusal) if handed_back_hold(refusal) => Some(refusal.error_code()),
         _ if auto_fix_hold => Some("auto_fix_stopped"),
         _ if unrepaired_repair_hold => Some(DeliveryRefusal::RepairDispatched.error_code()),
@@ -402,60 +442,60 @@ fn read_held_leaf(
 /// run's checkpoints, the recent-check cache, the forge and the delivery
 /// identity are read in that order.
 fn observe_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     task_id: &str,
     leaf: &LocalLeaf,
     reads: &mut PassReads,
 ) -> Result<ObservedPull, Verdict> {
     let pr_number = leaf.pr_number.as_str();
-    let (number, head, base, published_sha) = match crate::app::run::read_run_state(rt, &run.run_id)
-    {
-        Ok(Some(state)) => {
-            let opened = state.pipeline.get("pr_open").unwrap_or(&Value::Null);
-            match (
-                opened.get("pr_number").and_then(Value::as_str),
-                opened.get("head").and_then(Value::as_str),
-            ) {
-                (Some(number), Some(head)) => (
-                    number.to_string(),
-                    head.to_string(),
-                    opened["base"].as_str().map(str::to_string),
-                    pipeline_published_sha(&state),
-                ),
-                _ => {
-                    if run_published_failure_handoff_pr(&state, task_id, pr_number) {
-                        return Err(skip(
-                            "failure_handoff",
-                            "the run published its pull request through its failure handoff \
+    let (number, head, base, published_sha) =
+        match crate::app::run::read_run_state(rt.stored(), &run.run_id) {
+            Ok(Some(state)) => {
+                let opened = state.pipeline.get("pr_open").unwrap_or(&Value::Null);
+                match (
+                    opened.get("pr_number").and_then(Value::as_str),
+                    opened.get("head").and_then(Value::as_str),
+                ) {
+                    (Some(number), Some(head)) => (
+                        number.to_string(),
+                        head.to_string(),
+                        opened["base"].as_str().map(str::to_string),
+                        pipeline_published_sha(&state),
+                    ),
+                    _ => {
+                        if state.failure_handoff_published_pr(task_id, pr_number) {
+                            return Err(skip(
+                                "failure_handoff",
+                                "the run published its pull request through its failure handoff \
                                  instead of pr_open, so the drain cannot resume it; when the \
                                  published candidate is sound, run `orbit task requeue <task-id> \
                                  --reason '<why this candidate can continue>'` (the requeue can \
                                  refuse when the task specification changed or no handoff receipt \
                                  binds the candidate)"
-                                .to_string(),
+                                    .to_string(),
+                            ));
+                        }
+                        return Err(skip(
+                            "no_pull_request",
+                            "the run did not open a pull request".to_string(),
                         ));
                     }
-                    return Err(skip(
-                        "no_pull_request",
-                        "the run did not open a pull request".to_string(),
-                    ));
                 }
             }
-        }
-        Ok(None) => {
-            return Err(skip(
-                "no_pull_request",
-                "the run kept no checkpoints".to_string(),
-            ));
-        }
-        Err(error) => {
-            return Err(skip(
-                "store_unreadable",
-                format!("read the run's checkpoints: {error}"),
-            ));
-        }
-    };
+            Ok(None) => {
+                return Err(skip(
+                    "no_pull_request",
+                    "the run kept no checkpoints".to_string(),
+                ));
+            }
+            Err(error) => {
+                return Err(skip(
+                    "store_unreadable",
+                    format!("read the run's checkpoints: {error}"),
+                ));
+            }
+        };
     if number != pr_number {
         return Err(skip(
             "pull_request_not_recorded",
@@ -468,7 +508,7 @@ fn observe_pull_request(
             format!("the run recorded pull request '{number}'"),
         ));
     };
-    let branch_template = &rt.settings().pr_settings().conventions.branch_name;
+    let branch_template = &rt.base().settings().pr_settings().conventions.branch_name;
     if !branch_template.branch_names_task(&head, DEFAULT_BRANCH_PREFIX, task_id) {
         return Err(skip(
             "not_orbit_pull_request",
@@ -520,8 +560,8 @@ fn observe_pull_request(
         ));
     }
     let authors = reads.authors.get_or_insert_with(|| {
-        let repo_root = rt.paths().repo_root.clone();
-        task::delivery_authors(rt, rt.task_pr_forge(), &repo_root)
+        let repo_root = rt.base().paths().repo_root.clone();
+        task::delivery_authors(rt.base(), rt.task_pr_forge(), &repo_root)
             .map_err(|error| error.to_string())
     });
     match authors {
@@ -552,20 +592,18 @@ fn observe_pull_request(
     })
 }
 
-/// The repair or hand-back `pull` earns for `leaf`: a blocker repair
-/// through the attempt ledger, a held hand-back for completion, or
-/// `no_blocker`. Emits the repair marker for a repair.
-fn repair_or_hand_back(
-    rt: &OrbitRuntime,
+/// Refuse `pull` when `leaf` may be reconsidered only on its own published
+/// head and the pull request carries another one that no Orbit-audited
+/// clean refresh produced.
+fn guard_publication_identity(
+    rt: &Host,
     run: &JobRun,
     task_id: &str,
     authority: &RepairAuthority<'_>,
-    leaf: LocalLeaf,
-    pull: ObservedPull,
-    observation: &mut RepairObservation,
-) -> Verdict {
+    leaf: &LocalLeaf,
+    pull: &ObservedPull,
+) -> Result<(), Verdict> {
     let LocalLeaf {
-        status,
         history,
         held,
         ended_at_review,
@@ -573,19 +611,12 @@ fn repair_or_hand_back(
     } = leaf;
     let ObservedPull {
         number,
-        pull_number,
         head,
         base,
         published_sha,
         blockers,
+        ..
     } = pull;
-    let blocker = if blockers.conflicting {
-        Some(PrAutoFixBlocker::Conflict)
-    } else if !blockers.failed_required_checks.is_empty() {
-        Some(PrAutoFixBlocker::FailedChecks)
-    } else {
-        None
-    };
     // A blocker is repaired through the ledger, whether the leaf stopped
     // or held. A held leaf with none is handed back for completion to
     // read the forge again, within its own ceiling.
@@ -604,32 +635,32 @@ fn repair_or_hand_back(
     // Orbit-audited clean refresh of it. Any other head is
     // `publication_identity_changed`. An operator's Fix PR names the task
     // and takes the head as it is.
-    let unwatched_review = ended_at_review && authority.drain_run_id.is_some();
+    let unwatched_review = *ended_at_review && authority.drain_run_id.is_some();
     let identity_guarded = unwatched_review
         || held.auto_fix_hold
         || held.unrepaired_repair_hold
         || check_runs_absent_hold
         || held.stale_check_hold;
     let published_sha = if identity_guarded {
-        match resolve_held_published_sha(rt, run, &history, &number, published_sha) {
+        match resolve_held_published_sha(rt.stored(), run, history, number, published_sha.clone()) {
             Ok(sha) => sha,
             Err(error) => {
-                return skip(
+                return Err(skip(
                     "store_unreadable",
                     format!("read the run's lineage: {error}"),
-                );
+                ));
             }
         }
     } else {
-        published_sha
+        published_sha.clone()
     };
     if identity_guarded && published_sha.as_deref() != Some(blockers.head_sha.as_str()) {
         let audit = match (base.as_deref(), published_sha.as_deref()) {
             (Some(base), Some(published)) => crate::app::task::audited_delivery_refreshes(
-                rt,
+                rt.stored(),
                 task_id,
-                &number,
-                &head,
+                number,
+                head,
                 base.strip_prefix("origin/").unwrap_or(base),
                 published,
                 &blockers.head_sha,
@@ -639,19 +670,113 @@ fn repair_or_hand_back(
         match audit {
             Ok(heads) if !heads.is_empty() => {}
             Ok(_) => {
-                return skip(
+                return Err(skip(
                     "publication_identity_changed",
                     format!("#{number} no longer matches the run's published head"),
-                );
+                ));
             }
             Err(error) => {
-                return skip(
+                return Err(skip(
                     "store_unreadable",
                     format!("read the PR refresh audit: {error}"),
-                );
+                ));
             }
         }
     }
+    Ok(())
+}
+
+/// [ORB-36562] A head whose failures its delivery recorded as inherited from
+/// the base is refreshed once the base is green, and waits while it is red,
+/// without spending a repair attempt. Behind a held successor only that
+/// route, or a conflict once the base is green, is taken. `Ok(true)` routes
+/// an inherited conflict to the ledger repair; `Ok(false)` leaves `pull` to
+/// the ordinary path.
+fn route_inherited(
+    rt: &Host,
+    task_id: &str,
+    leaf: &LocalLeaf,
+    pull: &ObservedPull,
+    observation: &mut RepairObservation,
+    reads: &mut PassReads,
+) -> Result<bool, Verdict> {
+    let blocker = if pull.blockers.conflicting {
+        Some(PrAutoFixBlocker::Conflict)
+    } else {
+        (!pull.blockers.failed_required_checks.is_empty()).then_some(PrAutoFixBlocker::FailedChecks)
+    };
+    let successor = leaf.successor.as_deref();
+    let route = inherited_route(
+        rt,
+        &RouteCandidate {
+            task_id,
+            status: leaf.status,
+            number: &pull.number,
+            base: pull.base.as_deref(),
+            successor,
+        },
+        &leaf.history,
+        &pull.blockers,
+        reads,
+    );
+    match route {
+        InheritedRoute::Refresh(refresh) => {
+            observation.blocker = blocker;
+            Err(Verdict::Refresh(Box::new(refresh)))
+        }
+        InheritedRoute::Wait(reason, detail) => {
+            observation.blocker = blocker;
+            Err(skip(reason, detail))
+        }
+        InheritedRoute::RepairConflict => Ok(true),
+        InheritedRoute::Ordinary(why) => match successor {
+            Some(successor) => {
+                observation.blocker = blocker;
+                Err(skip(
+                    "held_successor",
+                    format!(
+                        "its newest delivery run {successor} held before it published; only a \
+                         failure inherited from a base that has since turned green is routed \
+                         past it, and {why}"
+                    ),
+                ))
+            }
+            None => Ok(false),
+        },
+    }
+}
+
+/// The repair or hand-back `pull` earns for `leaf`: a blocker repair
+/// through the attempt ledger, a held hand-back for completion, or
+/// `no_blocker`. Emits the repair marker for a repair.
+fn repair_or_hand_back(
+    rt: &Host,
+    run: &JobRun,
+    task_id: &str,
+    authority: &RepairAuthority<'_>,
+    leaf: LocalLeaf,
+    pull: ObservedPull,
+    observation: &mut RepairObservation,
+) -> Verdict {
+    let LocalLeaf {
+        status,
+        history,
+        held,
+        ..
+    } = leaf;
+    let ObservedPull {
+        number,
+        pull_number,
+        blockers,
+        ..
+    } = pull;
+    let blocker = if blockers.conflicting {
+        Some(PrAutoFixBlocker::Conflict)
+    } else if !blockers.failed_required_checks.is_empty() {
+        Some(PrAutoFixBlocker::FailedChecks)
+    } else {
+        None
+    };
     // An auto-fix stop is reconsidered only after positive, complete check
     // evidence. Red, pending, unreported or absent checks must not trigger
     // another repair: a configured required check that has not reported
@@ -783,7 +908,7 @@ fn pipeline_published_sha(state: &PipelineState) -> Option<String> {
 /// Advance `published_sha` through contiguous `pr_auto_fix_pushed` records
 /// written by `system` within `run`'s retry ancestry.
 fn resolve_held_published_sha(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     history: &[TaskHistoryEntry],
     pr_number: &str,
@@ -812,57 +937,16 @@ fn resolve_held_published_sha(
     Ok(Some(sha))
 }
 
-/// Whether `state` carries the failure handoff that published `pr_number`
-/// for `task_id` instead of a `pr_open` checkpoint: activity
-/// `pr_failure_handoff` with a blocked-PR decision naming this task and
-/// its recorded pull request. The number may be recorded as a string or
-/// a JSON number, as the handoff receipt accepts both.
-fn run_published_failure_handoff_pr(state: &PipelineState, task_id: &str, pr_number: &str) -> bool {
-    let Some(checkpoint) = state.failure_activity_checkpoint.as_ref() else {
-        return false;
-    };
-    if checkpoint.activity_name != "pr_failure_handoff" {
-        return false;
-    }
-    let output = &checkpoint.output;
-    if !FailureHandoffDecision::from_output(output)
-        .is_some_and(FailureHandoffDecision::is_blocked_pull_request)
-    {
-        return false;
-    }
-    if output.get("task_id").and_then(Value::as_str) != Some(task_id) {
-        return false;
-    }
-    let published = output
-        .get("pr_number")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .or_else(|| {
-            output
-                .get("pr_number")
-                .and_then(Value::as_u64)
-                .map(|number| number.to_string())
-        });
-    if published.as_deref() != Some(pr_number) {
-        return false;
-    }
-    true
-}
-
 /// The forge's answer for `number`, or why it was not read. A genuine
 /// forge failure is latched for the pass; unknown mergeability is local
 /// to one pull request.
-fn read_blockers(
-    rt: &OrbitRuntime,
-    number: u64,
-    reads: &mut PassReads,
-) -> Result<BlockerRead, String> {
+fn read_blockers(rt: &Host, number: u64, reads: &mut PassReads) -> Result<BlockerRead, String> {
     if let Some(error) = &reads.forge_error {
         return Err(format!(
             "not read after this pass's earlier forge failure: {error}"
         ));
     }
-    let repo_root = rt.paths().repo_root.clone();
+    let repo_root = rt.base().paths().repo_root.clone();
     let _span = tracing::debug_span!("pr_repair_forge").entered();
     match rt.task_pr_forge().pull_request_blockers(&repo_root, number) {
         Ok(blockers) => Ok(BlockerRead::Complete(blockers.map(Box::new))),

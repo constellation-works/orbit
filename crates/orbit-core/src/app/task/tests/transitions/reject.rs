@@ -14,9 +14,11 @@ fn dashboard_archive_rechecks_run_ownership_after_its_guard_and_preserves_force(
 
     // A local run starts owning the task after the operator archive's outer
     // ownership pre-check and before the archive write commits.
-    runtime.set_transition_run_hook_task(Some(&task.id));
+    runtime
+        .stored()
+        .set_transition_run_hook_task(Some(&task.id));
     let result = task::archive_task_as_operator(&runtime, &task.id, false);
-    runtime.set_transition_run_hook_task(None);
+    runtime.stored().set_transition_run_hook_task(None);
 
     let refusal = result
         .expect_err("a run inserted after the guard must refuse the archive")
@@ -33,7 +35,7 @@ fn dashboard_archive_rechecks_run_ownership_after_its_guard_and_preserves_force(
         .clone()
         .expect("the refusal names the owning run");
     assert_eq!(
-        task::get_task(&runtime, &task.id)
+        task::get_task(runtime.stored(), &task.id)
             .expect("task must survive")
             .status,
         TaskStatus::Proposed,
@@ -43,13 +45,13 @@ fn dashboard_archive_rechecks_run_ownership_after_its_guard_and_preserves_force(
     task::archive_task_as_operator(&runtime, &task.id, true)
         .expect("force archives despite the owning run");
     assert_eq!(
-        task::get_task(&runtime, &task.id)
+        task::get_task(runtime.stored(), &task.id)
             .expect("archived task")
             .status,
         TaskStatus::Archived
     );
     assert!(
-        task::get_task_history(&runtime, &task.id)
+        task::get_task_history(runtime.stored(), &task.id)
             .expect("history")
             .iter()
             .any(|entry| entry.event == "forced"),
@@ -81,9 +83,11 @@ fn delete_rechecks_a_status_changed_after_its_guard_and_preserves_force() {
         }
         // Commit a competing transition after deletion's initial allowed
         // check, before it acquires the task write lock.
-        runtime.set_transition_read_hook_status(Some(&task.id), Some(TaskStatus::InProgress));
-        let result = task::delete_task_guarded(&runtime, &task.id, false);
-        runtime.set_transition_read_hook_status(None, None);
+        runtime
+            .stored()
+            .set_transition_read_hook_status(Some(&task.id), Some(TaskStatus::InProgress));
+        let result = task::delete_task_guarded(runtime.stored(), &task.id, false);
+        runtime.stored().set_transition_read_hook_status(None, None);
 
         assert!(
             matches!(result, Err(orbit_common::OrbitError::ForceOverridable(_))),
@@ -98,16 +102,16 @@ fn delete_rechecks_a_status_changed_after_its_guard_and_preserves_force() {
             "the delete refusal carries its guard kind"
         );
         assert_eq!(
-            task::get_task(&runtime, &task.id)
+            task::get_task(runtime.stored(), &task.id)
                 .expect("task must survive")
                 .status,
             TaskStatus::InProgress
         );
 
-        task::delete_task_guarded(&runtime, &task.id, true)
+        task::delete_task_guarded(runtime.stored(), &task.id, true)
             .expect("force permits deletion of the newer status");
         assert!(matches!(
-            task::get_task(&runtime, &task.id),
+            task::get_task(runtime.stored(), &task.id),
             Err(orbit_common::OrbitError::NotFound { .. })
         ));
 
@@ -115,10 +119,10 @@ fn delete_rechecks_a_status_changed_after_its_guard_and_preserves_force() {
         if status != TaskStatus::Proposed {
             set_status(&runtime, &allowed.id, status);
         }
-        task::delete_task_guarded(&runtime, &allowed.id, false)
+        task::delete_task_guarded(runtime.stored(), &allowed.id, false)
             .expect("unchanged proposed or rejected tasks remain deletable");
         assert!(matches!(
-            task::get_task(&runtime, &allowed.id),
+            task::get_task(runtime.stored(), &allowed.id),
             Err(orbit_common::OrbitError::NotFound { .. })
         ));
     }

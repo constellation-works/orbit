@@ -1,10 +1,13 @@
 ---
 title: Run Orbit across hosts
 description: "Register another Orbit host, reach its tasks by ID prefix or with --host, and fix routing errors."
+reader: "an operator who runs Orbit on more than one machine"
+question: "how do I reach another machine's tasks and workspaces, and fix routing errors?"
 ---
 
 Register a remote host once on the machine that needs to reach it. Task
-commands, federated MCP, pull drains and the dashboard's host picker then
+commands, [federated MCP](/how-to/mcp-integration/#register-the-federated-mux),
+[pull drains](/how-to/distributed-drain/) and the dashboard's host picker then
 route to it over SSH. SSH supplies the authentication.
 
 ## Add another host
@@ -30,11 +33,13 @@ writes nothing on the remote, so registering A on B does not register B on A.
 
 `host list` shows this machine first, then each registered host with its
 reachability, Orbit version, pull protocol and workspaces. **SKEW** marks a
-host whose version or protocol differs from this machine's. `host show` adds
-the replica checkouts on this machine that use the host, and the pull drains
-recorded as pending or running that target it. Those drain records are the
-stored state. `host show` does not check whether their process is still alive,
-so a stale pending or running drain can appear.
+host whose version or protocol differs from this machine's.
+
+`host show` adds the replica checkouts on this machine that use the host. A
+replica checkout pulls work from another machine's backlog. It also lists the
+pull drains recorded as pending or running that target the host. Those drain
+records are the stored state. `host show` does not check whether their process
+is still alive, so a stale pending or running drain can appear.
 
 ```bash
 orbit host list --no-probe    # stored fields only; contacts no host
@@ -80,10 +85,11 @@ orbit task show BOX-123
 
 A task command that names one ID goes to the host that owns its prefix. This
 machine's prefix runs locally and a registered remote prefix goes over SSH.
-The rule covers `show`, `update`, `artifact get` and `put`, `review-reset`
-and `reconcile-review`, and the same tools through `orbit tool run`.
-[Federated MCP](/how-to/mcp-integration/#register-the-federated-mux) routes
-ID-only calls the same way.
+The rule covers `show`, `update`, `artifact get` and `put`, `review-reset`,
+`reconcile-review`, `repilot` and `requeue`, and the same operations through
+`orbit tool run`. Over `orbit tool run` and
+[Federated MCP](/how-to/mcp-integration/#register-the-federated-mux),
+`reject`, `delete` and `resume_delivery` route the same way.
 
 If the owning host is unreachable, the call fails with `owner_unreachable`.
 It never falls back to a local mirror. To read a mirror, knowing it may be
@@ -102,8 +108,9 @@ orbit task show BOX-123 --host owner --workspace project
 ```
 
 `project` is a workspace name or `ws_*` ID on that host. Pass `--host` after
-the subcommand. The prefix-routed task commands, `orbit tool run` and
-`orbit run auto --pull` accept it.
+the subcommand. The prefix-routed task commands (`show`, `update`,
+`artifact get` and `put`, `review-reset`, `reconcile-review`, `repilot` and
+`requeue`), `orbit tool run` and `orbit run auto --pull` accept it.
 
 Host-local commands such as `orbit workspace`, `orbit config`, `orbit doctor`,
 `orbit task list` and `orbit task add` do not. Run those on the remote over
@@ -113,7 +120,7 @@ SSH, or use the task tools through the federated MCP server.
 
 A registered host appears in the dashboard's **Host** picker. Select it to
 see its tasks, runs and logs without opening a second dashboard. See
-[Switch hosts](/how-to/dashboard/#switch-hosts).
+[Switch hosts](/how-to/dashboard/fleet/#switch-hosts).
 
 ## Pull work from another host
 
@@ -126,11 +133,6 @@ replicate each workspace and offers a registration command for a new replica.
 
 ## Rename or remove a host
 
-```bash
-orbit host rename owner build-box
-orbit host remove build-box
-```
-
 Rename changes only the local name. Remove refuses with `host_in_use` while a
 replica checkout on this machine depends on the host, or while a pull drain
 recorded as pending or running targets it. Remove reads those drain records as
@@ -138,24 +140,31 @@ stored, without checking whether their process is alive, so a stale record can
 block removal. `orbit host show` lists those dependents. `--force` removes the
 entry anyway and leaves them without a route.
 
+```bash
+orbit host rename owner build-box
+orbit host remove build-box
+```
+
 This machine is always listed and cannot be removed. Rename it with
 `orbit config set --global machine.name <value>`. You can also manage hosts
-in the dashboard's [Observe › Fleet](/how-to/dashboard/#fleet) page.
+in the dashboard's [Observe › Fleet](/how-to/dashboard/fleet/#fleet) page.
 
 ## Troubleshoot by error code
 
 Start with `orbit host list` and `orbit doctor` on the calling machine. `host
 list` is a report: an unreachable host does not make it fail. The `hosts` row
 in `orbit doctor` is the health check. It warns on unreachable transports
-(`unreachable_destination`) and on local probe failures (`probe_failed`). For
-example, `probe failed (probe_failed): write SSH defaults …` means the local
-SSH setup failed before Orbit contacted the destination; check the local path
-and error in the diagnostic. It does not establish whether the destination is
-reachable. By contrast, `… is unreachable (unreachable_destination)` reports a
-failed transport probe. An identity mismatch (`host_identity_mismatch`) means
-the remote answered but its machine ID or task prefix differs from the
-registered entry; this is an error, as is version or protocol skew with a
-replica's owner.
+(`unreachable_destination`) and on local probe failures (`probe_failed`).
+
+- `probe failed (probe_failed): write SSH defaults …` means the local SSH setup
+  failed before Orbit contacted the destination. Check the local path and error
+  in the diagnostic. It does not establish whether the destination is
+  reachable.
+- `… is unreachable (unreachable_destination)` reports a failed transport
+  probe.
+- An identity mismatch (`host_identity_mismatch`) means the remote answered but
+  its machine ID or task prefix differs from the registered entry. This is an
+  error, as is version or protocol skew with a replica's owner.
 
 | Code | What to do |
 |---|---|

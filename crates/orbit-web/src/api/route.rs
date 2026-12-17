@@ -24,9 +24,13 @@ pub(crate) fn request_shutdown() {
 
 pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state::DashboardState> {
     let remote_access = state.remote_access();
+    let press_state = state.clone();
     Router::new()
         .merge(leases::lease_router(leases::RuntimeLeaseBackend { state }).with_state(()))
         .route("/host/resources", get(host::resources))
+        // "Add a browser": an enrolled browser mints a ticket for another,
+        // so it sits inside the press gate below.
+        .route("/session/ticket", post(press_gate::mint_ticket))
         // Observe › Fleet › Remote access: trusted hosts, the Tailscale Serve
         // check, and what came through them since start. Read-only.
         .route("/remote-access", get(remote_access::remote_access))
@@ -125,6 +129,7 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
         .route("/tasks/{id}/approve", post(tasks::approve_task_action))
         .route("/tasks/{id}/reject", post(tasks::reject_task_action))
         .route("/tasks/{id}/archive", post(tasks::archive_task_action))
+        .route("/tasks/{id}/close", post(tasks::close_task_action))
         .route("/decisions", get(decisions::list_decisions))
         .route("/decisions/{id}", get(decisions::show_decision))
         .route("/decisions/{id}/answer", post(decisions::answer_decision))
@@ -144,6 +149,13 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
             post(tasks::triage::triage_task_action),
         )
         .route("/tasks/{id}/requeue", post(tasks::requeue_task_action))
+        // A blocked task's next step from the "why stuck" panel: the card a
+        // press shows, and the run its confirm makes as the operator.
+        .route("/tasks/{id}/next-steps/{step}", get(tasks::next_step_card))
+        .route(
+            "/tasks/{id}/next-steps/{step}/run",
+            post(tasks::run_next_step),
+        )
         .route(
             "/tasks/{id}/settle-merged",
             post(tasks::settle_merged_task_action),
@@ -320,9 +332,11 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
         // `orbit.experiment.readout` plus the primary metric's cumulative
         // series).
         // Operator authoring: create a draft, edit a draft, start one, and
-        // pause or resume a running or paused one. Each handler authorizes its
-        // `experiment.*` dashboard operation and then calls the same core
-        // lifecycle function as the CLI.
+        // pause or resume a running or paused one. Each handler extracts its
+        // body first, then the experiment app authorizes the `experiment.*`
+        // dashboard operation before the malformed response; a valid write
+        // declares the same requirement and audit row in the experiment app
+        // and calls the same core lifecycle function as the CLI.
         .route(
             "/diagnostics/experiments",
             get(diagnostics::diagnostics_experiments)
@@ -349,8 +363,8 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
             "/diagnostics/experiments/{id}/readout",
             get(diagnostics::diagnostics_experiment_readout),
         )
-        // Operator conclusion. The handler authorizes `experiment.conclude`
-        // and then calls the same `change_experiment` path as the CLI.
+        // Operator conclusion. The experiment app authorizes and audits
+        // `experiment.conclude` around the same `change_experiment` path as the CLI.
         .route(
             "/diagnostics/experiments/{id}/conclude",
             post(diagnostics::diagnostics_experiment_conclude),
@@ -376,9 +390,26 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
         .route("/agents/ci-failures", get(agents::agent_ci_failures))
         .route("/agents/{role}/scorecard", get(agents::agent_scorecard))
         .route("/agents/{role}/detail", get(agents::agent_detail))
+        // `orbit attention` for the selected host and workspace scope,
+        // including other registered hosts, plus the direct operator press
+        // for any item whose `next` is a registered write (operator acts §9,
+        // stage 6).
+        .route("/attention", get(attention::list_attention))
+        .route("/attention/items/{id}/next", get(attention::next_card))
+        .route("/attention/items/{id}/next/run", post(attention::run_next))
         // `orbit doctor` for the selected workspace: read-only, on demand and
         // cached [ORB-14830]. GET only; repairs stay on the CLI.
         .route("/doctor", get(doctor::doctor))
+        // A doctor remediation that is one Orbit call: the card a press
+        // shows, and the run its confirm makes as the operator.
+        .route(
+            "/doctor/remediations/{check}",
+            get(doctor::remediation_card),
+        )
+        .route(
+            "/doctor/remediations/{check}/run",
+            post(doctor::run_remediation),
+        )
         // Installed plugins and their declared panels [§4.7]. Panel reads
         // remain safe for every session; operator-only enable/disable writes
         // preserve recorded consent. Install and grant decisions stay on CLI.
@@ -427,6 +458,18 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
             post(plugins::cancel_page_action),
         )
         .layer(middleware::map_response(json_client_error))
+        // The press gate: every route above, and none below. It runs inside
+        // the origin guard, so a cross-origin write is refused as one first.
+        .layer(middleware::from_fn_with_state(
+            press_state,
+            press_gate::require_press_token,
+        ))
+        // A browser trades its ticket for a press token here, before it holds
+        // one: behind the origin guard, outside the press gate.
+        .route(
+            "/session",
+            post(press_gate::trade_ticket).layer(middleware::map_response(json_client_error)),
+        )
         .layer(middleware::from_fn_with_state(
             remote_access,
             require_localhost_origin,

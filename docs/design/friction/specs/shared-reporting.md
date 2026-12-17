@@ -3,6 +3,7 @@ type: design
 status: Draft
 summary: "Proposed owner-hub Friction ledger, reference resolution and migration contract."
 last_validated: 2026-12-03
+created_date: 2026-12-03
 ---
 
 # Shared Friction reporting

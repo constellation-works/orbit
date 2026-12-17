@@ -6,6 +6,9 @@ pub mod compatibility;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 pub mod timestamp;
+mod wal_pin;
+
+pub use wal_pin::SqliteWalPin;
 
 #[cfg(test)]
 mod tests;

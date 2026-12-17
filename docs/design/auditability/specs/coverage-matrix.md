@@ -1,8 +1,8 @@
 ---
 type: design
 summary: "Spec: Audit Coverage Matrix"
-last_updated: 2026-11-03
 last_validated: 2026-11-03
+created_date: 2026-04-25
 ---
 
 # Spec: Audit Coverage Matrix

@@ -9,18 +9,20 @@ use orbit_types::task::{
 };
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 
 /// Resolve an audit sealed by a pilot comment. Older receipts contain the
 /// audit itself; new ones bind an artifact's exact bytes, so replacing an
 /// ordinary task artifact cannot change a pilot's admission evidence.
 pub(crate) fn task_pilot_audit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     receipt: CommentReceipt<'_>,
 ) -> Result<Value, OrbitError> {
-    task_pilot_audit_with_reader(rt, task_id, receipt, &|path| {
+    task_pilot_audit_with_reader(rt.base(), task_id, receipt, &|path| {
         task::get_task_artifact(rt, task_id, path)
     })
 }
@@ -28,11 +30,11 @@ pub(crate) fn task_pilot_audit(
 /// Resolve a pilot receipt for an observational caller, using the
 /// settled artifact read for any referenced audit.
 pub(crate) fn observe_task_pilot_audit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     receipt: CommentReceipt<'_>,
 ) -> Result<Value, OrbitError> {
-    task_pilot_audit_with_reader(rt, task_id, receipt, &|path| {
+    task_pilot_audit_with_reader(rt.base(), task_id, receipt, &|path| {
         rt.stores()
             .task_artifacts()
             .observe_task_artifact(task_id, path)
@@ -41,7 +43,7 @@ pub(crate) fn observe_task_pilot_audit(
 
 /// Resolve a receipt using an aggregate's already loaded manifest.
 pub(crate) fn task_pilot_audit_with_reader(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     task_id: &str,
     receipt: CommentReceipt<'_>,
     artifact: &dyn Fn(&str) -> Result<Option<TaskArtifact>, OrbitError>,
@@ -79,12 +81,12 @@ pub(crate) fn task_pilot_audit_with_reader(
 /// sha256, then the receipt's `assessment_sha256`, without hashing the
 /// rest of the bundle.
 pub(crate) fn task_pilot_audit_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     receipt: CommentReceipt<'_>,
     manifest: Option<&[ArtifactManifestFileV2]>,
 ) -> Result<Value, OrbitError> {
-    task_pilot_audit_with_reader(rt, task_id, receipt, &|path| {
+    task_pilot_audit_with_reader(rt.base(), task_id, receipt, &|path| {
         Ok(Some(receipt_artifact(rt, task_id, path, manifest)?))
     })
 }
@@ -92,7 +94,7 @@ pub(crate) fn task_pilot_audit_with(
 /// Resolve pilot audits for readers that also consume ordinary comments.
 /// Raw task/comment projections continue returning the compact messages.
 pub(crate) fn resolve_task_pilot_comments(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     comments: &[TaskComment],
 ) -> Result<Vec<TaskComment>, OrbitError> {
@@ -100,7 +102,7 @@ pub(crate) fn resolve_task_pilot_comments(
 }
 
 pub(crate) fn observe_task_pilot_comments(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     comments: &[TaskComment],
 ) -> Result<Vec<TaskComment>, OrbitError> {
@@ -110,7 +112,7 @@ pub(crate) fn observe_task_pilot_comments(
 }
 
 pub(crate) fn get_task_pilot_comments(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
 ) -> Result<Vec<TaskComment>, OrbitError> {
     resolve_task_pilot_comments(rt, task_id, &task::get_task_comments(rt, task_id)?)
@@ -123,7 +125,7 @@ pub(crate) fn get_task_pilot_comments(
 /// read yields no notes, as the pilot readout degrades beside it
 /// (`pilot_assessment_unavailable`), and never fails the task's read.
 pub(crate) fn pilot_notes_readout(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     comments: &[TaskComment],
     observational: bool,
@@ -161,7 +163,7 @@ pub(crate) fn pilot_notes_readout(
 /// pointing at evidence that has not been persisted. Replays use the same
 /// operation path and skip this write once their receipt exists.
 pub(super) fn persist_pilot_audit(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task_id: &str,
     operation_id: &str,
     summary: &str,
@@ -178,17 +180,25 @@ pub(super) fn persist_pilot_audit(
         created_by: None,
     };
     artifact.validate_inline_size(task_id)?;
-    rt.stores().task_artifacts().upsert_task_artifacts(
-        task_id,
-        TaskArtifactUpdateParams {
-            write_provenance: None,
-            origin: None,
-            actor: super::PILOT_ACTOR.into(),
-            owner_run_id: None,
-            writer: Some(ArtifactWriter::System),
-            upsert_artifacts: vec![artifact],
-        },
-    )?;
+    rt.base().ensure_registered_record_workspace()?;
+    let mut provenance = crate::app::task::current_task_write_provenance().unwrap_or_default();
+    if provenance.actor.is_none() {
+        provenance.actor = Some(Box::new(rt.automated_record_actor(None)));
+    }
+    rt.stored()
+        .stores()
+        .task_artifacts()
+        .upsert_task_artifacts(
+            task_id,
+            TaskArtifactUpdateParams {
+                write_provenance: Some(provenance),
+                origin: None,
+                actor: super::PILOT_ACTOR.into(),
+                owner_run_id: None,
+                writer: Some(ArtifactWriter::System),
+                upsert_artifacts: vec![artifact],
+            },
+        )?;
     Ok(json!({
         "summary": redact_all(summary),
         "assessment_artifact": path,
@@ -199,7 +209,7 @@ pub(super) fn persist_pilot_audit(
 }
 
 fn receipt_artifact(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     path: &str,
     manifest: Option<&[ArtifactManifestFileV2]>,

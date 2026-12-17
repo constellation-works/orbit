@@ -188,4 +188,6 @@ pub enum McpInputDecoration {
     Friction,
     /// Nonempty search filters and the query/tag/friction-kind constraint.
     Search,
+    /// Notice-post title length and the evidence entry shape and types.
+    NoticePost,
 }

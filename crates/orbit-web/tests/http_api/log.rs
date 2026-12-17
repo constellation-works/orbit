@@ -497,8 +497,9 @@ fn diagnostics_errors_join_steps_deduplicate_and_keep_windows_separate() {
                 body["run_id"] = json!(run);
                 fixture
                     .runtime
+                    .stored()
                     .insert_v2_audit_event(&V2AuditEventInsertParams {
-                        workspace_id: fixture.runtime.workspace_id().unwrap(),
+                        workspace_id: fixture.runtime.base().workspace_id().unwrap(),
                         event_id: id.into(),
                         source: "v2_envelope".into(),
                         schema_version: 1,
@@ -529,7 +530,9 @@ fn diagnostics_errors_join_steps_deduplicate_and_keep_windows_separate() {
                     json!({"body_kind":"step_finished", "step_id":"fulfil", "outcome":"error", "error_message":message}),
                 );
             }
-            let blobs = BlobStore::new(fixture.runtime.data_root().join("state/audit/blobs"));
+            let blobs = BlobStore::new(
+                orbit_core::runtime::data_root(fixture.runtime.base()).join("state/audit/blobs"),
+            );
             for (id, ts) in [("agent-recent", recent), ("agent-old", old)] {
                 let ts_text = ts.to_rfc3339();
                 let stderr = format!(
@@ -636,7 +639,7 @@ fn diagnostics_errors_scope_process_rows_to_the_selected_workspaces_runs() {
         "log::diagnostics_errors_scope_process_rows_to_the_selected_workspaces_runs",
         || {
             use chrono::{Duration, Utc};
-            use orbit_core::runtime::OrbitRuntime;
+            use orbit_core::runtime::Run;
             use orbit_core::test_support::V2AuditEventInsertParams;
             use orbit_types::workspace::WorkspaceCheckout;
             const OTHER: &str = "ws_http_other";
@@ -667,11 +670,11 @@ fn diagnostics_errors_scope_process_rows_to_the_selected_workspaces_runs() {
                 &workspace,
                 &checkout,
             )
-            .map(orbit_core::composition::Opening::into_runtime)
+            .and_then(orbit_core::composition::Opening::into_run)
             .unwrap();
 
             let recent = Utc::now() - Duration::minutes(2);
-            let finish = |runtime: &OrbitRuntime, run: &str, message: &str| {
+            let finish = |runtime: &Run, run: &str, message: &str| {
                 for (suffix, body) in [
                     (
                         "start",
@@ -688,8 +691,9 @@ fn diagnostics_errors_scope_process_rows_to_the_selected_workspaces_runs() {
                     body["ts"] = json!(recent.to_rfc3339());
                     body["run_id"] = json!(run);
                     runtime
+                        .stored()
                         .insert_v2_audit_event(&V2AuditEventInsertParams {
-                            workspace_id: runtime.workspace_id().unwrap(),
+                            workspace_id: runtime.base().workspace_id().unwrap(),
                             event_id: id,
                             source: "v2_envelope".into(),
                             schema_version: 1,
@@ -876,7 +880,9 @@ fn diagnostics_errors_report_the_stderr_blob_cap_as_the_coverage_start() {
             const INVOCATIONS: i64 = 257;
             let fixture = Fixture::new();
             let now = Utc::now();
-            let blobs = BlobStore::new(fixture.runtime.data_root().join("state/audit/blobs"));
+            let blobs = BlobStore::new(
+                orbit_core::runtime::data_root(fixture.runtime.base()).join("state/audit/blobs"),
+            );
             let invoked_at = |index: i64| now - Duration::minutes(index + 1);
             for index in 0..INVOCATIONS {
                 let ts = invoked_at(index);
@@ -888,8 +894,9 @@ fn diagnostics_errors_report_the_stderr_blob_cap_as_the_coverage_start() {
                     "ts":ts.to_rfc3339(), "run_id":"run-a", "stderr_blob_ref":blob});
                 fixture
                     .runtime
+                    .stored()
                     .insert_v2_audit_event(&V2AuditEventInsertParams {
-                        workspace_id: fixture.runtime.workspace_id().unwrap(),
+                        workspace_id: fixture.runtime.base().workspace_id().unwrap(),
                         event_id: id,
                         source: "v2_envelope".into(),
                         schema_version: 1,
@@ -991,4 +998,43 @@ fn log_stream_gate_caps_concurrent_acquisitions() {
         let streams = (0..cap).map(|_| wait_open()).collect::<Vec<_>>();
         drop(streams);
     });
+}
+
+/// A fresh stream anchors both feeds before the response is returned, so a
+/// record appended once the client holds the response is delivered however the
+/// worker thread is scheduled.
+#[test]
+fn fresh_stream_delivers_records_appended_after_the_response_in_both_feeds() {
+    isolated(
+        "log::fresh_stream_delivers_records_appended_after_the_response_in_both_feeds",
+        || {
+            let fixture = Fixture::new();
+            let path = fixture.path("orbit.jsonl");
+            let agent = fixture.path("orbit-agent.jsonl");
+            let relay = |text: &str| {
+                format!(
+                    "{}\n",
+                    json!({
+                        "timestamp":"2026-10-07T01:00:00Z", "level":"INFO",
+                        "target":"orbit_engine::activity_job::cli_runner::supervisor",
+                        "fields":{"provider":"codex", "stream":"stdout", "line":text},
+                    })
+                )
+            };
+            fs::write(&path, line("old-operational")).unwrap();
+            fs::write(&agent, relay("old-agent")).unwrap();
+            let server = fixture.split_log_server();
+            // No cursors: both feeds start at their current end.
+            let mut live = stream(server.get("/api/log/stream"));
+            append(&path, &line("new-operational"));
+            append(&agent, &relay("new-agent"));
+            let (_, first) = feed_event(&mut live);
+            let (_, second) = feed_event(&mut live);
+            let rendered = format!("{} {}", first["message_html"], second["message_html"]);
+            assert!(
+                rendered.contains("new-operational") && rendered.contains("new-agent"),
+                "both feeds deliver their post-response record: {rendered}"
+            );
+        },
+    );
 }

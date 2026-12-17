@@ -3,6 +3,7 @@
 
 /// Prefix bytes inspected per blob for binary NUL detection.
 const BINARY_SNIFF_BYTES: usize = 8192;
+
 /// Leading lines scanned for generated-file header markers.
 const GENERATED_HEADER_LINES: usize = 10;
 
@@ -28,14 +29,6 @@ impl PathExclusion {
 #[derive(Debug, Default)]
 pub(super) struct GitAttributeRules {
     rules: Vec<GitAttributeRule>,
-}
-
-#[derive(Debug)]
-struct GitAttributeRule {
-    pattern: String,
-    binary: Option<bool>,
-    generated: Option<bool>,
-    vendored: Option<bool>,
 }
 
 impl GitAttributeRules {
@@ -103,6 +96,14 @@ impl GitAttributeRules {
             None
         }
     }
+}
+
+#[derive(Debug)]
+struct GitAttributeRule {
+    pattern: String,
+    binary: Option<bool>,
+    generated: Option<bool>,
+    vendored: Option<bool>,
 }
 
 pub(super) fn classify_path_exclusion(

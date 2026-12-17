@@ -2,7 +2,7 @@
 title: Workspace Rename — Decisions
 owner: daniel
 created_date: 2026-12-07
-updated_date: 2026-12-07
+updated_date: 2026-12-08
 last_validated: 2026-12-07
 status: Accepted
 feature: workspace-rename
@@ -19,7 +19,9 @@ related_artifacts: [ORB-33412]
 
 ## Keep the workspace id fixed and forward retired names instead of migrating the key
 
-**Recorded:** 2026-12-07 · ORB-33412
+**Recorded:** 2026-12-07 · [ORB-33412]
+
+**Principles:** CP-1 and CP-2 decided it. CP-1 over CP-3: no record is rewritten to follow a rename, so an id keeps the spelling of a name the workspace no longer carries.
 
 **Code anchors:**
 - `crates/orbit-types/src/workspace/registry.rs::Workspace`
@@ -43,7 +45,9 @@ Cost: the raw `ws_<old>` identifier keeps its original spelling permanently acro
 
 ## Update host routine state on rename rather than switching routine source_workspace to workspace id
 
-**Recorded:** 2026-12-07 · ORB-33412
+**Recorded:** 2026-12-07 · [ORB-33412]
+
+**Principles:** CP-1, CP-2 and CP-4 decided it. CP-1 over CP-3: breakers and attention items must match their routine at once, though other machines keep their local name until reconciled.
 
 **Code anchors:**
 - `crates/orbit-core/src/app/workspace/registry.rs::rename`
@@ -66,4 +70,6 @@ Cost: any host-local routine state on another machine that was not renamed local
 
 ## Task References
 
-- ORB-33412: recorded and implemented both workspace-rename decisions.
+- [ORB-33412] — recorded and implemented both workspace-rename decisions.
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

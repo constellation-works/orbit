@@ -5,6 +5,5 @@ pub(super) mod chase;
 pub(super) mod claim;
 pub(super) mod obsolescence;
 pub(super) mod refresh;
-
 #[cfg(test)]
 mod tests;

@@ -3,14 +3,14 @@
 
 use orbit_common::OrbitError;
 
-use super::super::super::lifecycle::FAIL_TREE_DELETE;
-use super::super::super::{
+use crate::app::plugin::build::build_log_path;
+use crate::app::plugin::lifecycle::FAIL_TREE_DELETE;
+use crate::app::plugin::tests::build::{attach_build, build_record};
+use crate::app::plugin::tests::fixture::{PluginFixture, PluginSpecFixture};
+use crate::app::plugin::{
     PluginAddOptions, PluginEnableOptions, PluginRemoveOptions, enable_plugin, install_plugin,
     remove_plugin,
 };
-use super::super::build::{attach_build, build_record};
-use super::super::fixture::{PluginFixture, PluginSpecFixture};
-use crate::app::plugin::build::build_log_path;
 use crate::runtime::plugin::build_witness::plugin_build_witness_path;
 use crate::runtime::plugin::grants::plugin_grant_witness_path;
 use crate::runtime::plugin::paths::plugin_namespace_dir;
@@ -21,7 +21,7 @@ use crate::runtime::plugin::paths::plugin_namespace_dir;
 /// and the build log.
 #[test]
 fn a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it() {
-    if !super::super::fixture::enter_isolated_child(
+    if !crate::app::plugin::tests::fixture::enter_isolated_child(
         module_path!(),
         "a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it",
     ) {
@@ -32,12 +32,17 @@ fn a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it() {
         let fixture = PluginFixture::new();
         let source = fixture.write_plugin(PluginSpecFixture::new("demo", "demo"));
         install_plugin(
-            &fixture.runtime,
+            fixture.runtime.host(),
             source.to_str().expect("utf8 path"),
             &PluginAddOptions::default(),
         )
         .expect("install");
-        enable_plugin(&fixture.runtime, "demo", &PluginEnableOptions::default()).expect("enable");
+        enable_plugin(
+            fixture.runtime.host(),
+            "demo",
+            &PluginEnableOptions::default(),
+        )
+        .expect("enable");
         attach_build(&fixture, &build_record(Vec::new()));
 
         let namespace = plugin_namespace_dir(&fixture.global_root, "demo");
@@ -54,12 +59,17 @@ fn a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it() {
         };
         FAIL_TREE_DELETE.with(|armed| *armed.borrow_mut() = Some(doomed));
 
-        let error = remove_plugin(&fixture.runtime, "demo", &PluginRemoveOptions::default())
-            .expect_err("the injected tree delete must fail the removal");
+        let error = remove_plugin(
+            fixture.runtime.host(),
+            "demo",
+            &PluginRemoveOptions::default(),
+        )
+        .expect_err("the injected tree delete must fail the removal");
         assert!(matches!(error, OrbitError::Io(_)), "{error}");
         assert!(
             fixture
                 .runtime
+                .stored()
                 .stores()
                 .host_store()
                 .read()
@@ -77,8 +87,12 @@ fn a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it() {
             "the build witness must outlive a failed tree delete"
         );
 
-        remove_plugin(&fixture.runtime, "demo", &PluginRemoveOptions::default())
-            .expect("a retry must finish the removal");
+        remove_plugin(
+            fixture.runtime.host(),
+            "demo",
+            &PluginRemoveOptions::default(),
+        )
+        .expect("a retry must finish the removal");
         assert!(
             !namespace.exists(),
             "the retry must delete the install tree"
@@ -87,6 +101,7 @@ fn a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it() {
         assert!(
             fixture
                 .runtime
+                .stored()
                 .stores()
                 .host_store()
                 .read()

@@ -1,8 +1,5 @@
-//! A resumed run whose deferred footprint stays held past its wait ends
-//! held through the public worker and its real run finalizer: no editor
-//! starts, the run does not fail, and its task returns to the backlog for a
-//! later admission. `footprint_wait_seconds: 0` makes the wait expire on
-//! the first poll, so nothing here sleeps or depends on load.
+//! Tests how deferred-footprint contention affects worker and recovery outcomes.
+//! Zero wait bounds and pending runs avoid sleeps and timing dependence.
 #![cfg(unix)]
 
 use chrono::Utc;
@@ -57,10 +54,11 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
-    let jobs_dir = fx.runtime.global_root().join("resources/jobs");
+    let jobs_dir = fx.runtime.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs_dir).unwrap();
     let mut job = implementation_job(Provider::Codex);
     job.steps.remove(0);
@@ -97,7 +95,7 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input),
     )
@@ -133,7 +131,7 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
     assert_eq!(fx.status(&task), TaskStatus::Backlog);
 
     let deferred = orbit_core::app::audit::audit_failure_incidents(
-        &fx.runtime,
+        fx.runtime.stored(),
         &orbit_store::contract::FailureIncidentQuery::default(),
     )
     .unwrap()
@@ -147,12 +145,16 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
     .collect::<Vec<_>>();
     assert_eq!(deferred, [orbit_store::contract::FailureClass::Deferred]);
 
-    let replay_count = task::get_task_history(&fx.runtime, &task).unwrap().len();
+    let replay_count = task::get_task_history(fx.runtime.stored(), &task)
+        .unwrap()
+        .len();
     orbit_core::test_support::EngineHost::new(&fx.runtime)
         .finalize_job_run(&run.run_id, JobRunState::Held, Utc::now(), Some(1))
         .unwrap();
     assert_eq!(
-        task::get_task_history(&fx.runtime, &task).unwrap().len(),
+        task::get_task_history(fx.runtime.stored(), &task)
+            .unwrap()
+            .len(),
         replay_count,
         "held cleanup is idempotent"
     );
@@ -423,9 +425,9 @@ fn init_candidate_repo(
     (base_sha, candidate_sha)
 }
 
-fn install_activities(runtime: &orbit_core::runtime::OrbitRuntime) {
+fn install_activities(runtime: &orbit_core::runtime::Run) {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/activities");
-    let activities = runtime.global_root().join("resources/activities");
+    let activities = runtime.base().global_root().join("resources/activities");
     std::fs::create_dir_all(&activities).unwrap();
     for name in [
         "git_rebase.yaml",
@@ -459,6 +461,7 @@ fn setup_fake_codex(fx: &super::provider_failure_hold::Fixture, marker: &Path, e
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 }
@@ -520,7 +523,7 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
         let marker = fx.repo.join("editor-started");
         setup_fake_codex(&fx, &marker, 1);
 
-        let jobs_dir = fx.runtime.global_root().join("resources/jobs");
+        let jobs_dir = fx.runtime.base().global_root().join("resources/jobs");
         std::fs::create_dir_all(&jobs_dir).unwrap();
         let step = if conflict {
             json!({
@@ -585,7 +588,7 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
             .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
             .unwrap();
         orbit_core::app::run::write_run_state(
-            &fx.runtime,
+            fx.runtime.stored(),
             &run.run_id,
             &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input),
         )
@@ -634,7 +637,7 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
             TaskStatus::Backlog,
             "{recovery_activity}: task must return to backlog"
         );
-        let history = task::get_task_history(&fx.runtime, &task).unwrap();
+        let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
         assert!(
             history
                 .iter()
@@ -642,21 +645,22 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
             "{recovery_activity}: expected footprint_unavailable_requeued in {history:?}"
         );
 
-        let events: Vec<V2AuditEventKind> = fx
-            .runtime
-            .list_v2_audit_events(orbit_store::V2AuditEventFilter {
-                workspace_id: fx.runtime.workspace_id().unwrap(),
+        let events: Vec<V2AuditEventKind> = orbit_core::runtime::list_v2_audit_events(
+            fx.runtime.stored(),
+            orbit_store::V2AuditEventFilter {
+                workspace_id: fx.runtime.base().workspace_id().unwrap(),
                 run_id: Some(run.run_id.clone()),
                 ..Default::default()
-            })
-            .unwrap()
-            .into_iter()
-            .map(|row| {
-                serde_json::from_str::<V2AuditEvent>(&row.payload_json)
-                    .unwrap()
-                    .kind
-            })
-            .collect();
+            },
+        )
+        .unwrap()
+        .into_iter()
+        .map(|row| {
+            serde_json::from_str::<V2AuditEvent>(&row.payload_json)
+                .unwrap()
+                .kind
+        })
+        .collect();
         assert!(
             events.iter().any(|kind| matches!(
                 kind,
@@ -704,7 +708,7 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
         );
 
         let deferred = orbit_core::app::audit::audit_failure_incidents(
-            &fx.runtime,
+            fx.runtime.stored(),
             &orbit_store::contract::FailureIncidentQuery::default(),
         )
         .unwrap()
@@ -759,10 +763,11 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
     executor.spec.command = Some(fx.repo.join("missing-codex").display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
-    let jobs_dir = fx.runtime.global_root().join("resources/jobs");
+    let jobs_dir = fx.runtime.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs_dir).unwrap();
     std::fs::write(
         jobs_dir.join("task_pr_pipeline.yaml"),
@@ -798,7 +803,7 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input),
     )
@@ -831,6 +836,34 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
         "expected original candidate_validate error: {diagnostic:?}"
     );
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
+    let events: Vec<V2AuditEventKind> = orbit_core::runtime::list_v2_audit_events(
+        fx.runtime.stored(),
+        orbit_store::V2AuditEventFilter {
+            workspace_id: fx.runtime.base().workspace_id().unwrap(),
+            run_id: Some(run.run_id.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .into_iter()
+    .map(|row| {
+        serde_json::from_str::<V2AuditEvent>(&row.payload_json)
+            .unwrap()
+            .kind
+    })
+    .collect();
+    assert!(
+        events.iter().any(|kind| matches!(
+            kind,
+            V2AuditEventKind::StepRecoveryAttempted {
+                recovery_activity,
+                recovery_succeeded: false,
+                failure_phase: Some(phase),
+                ..
+            } if recovery_activity == STEP_FAILURE_RECOVERY_ACTIVITY && phase == "dispatch"
+        )),
+        "expected a step-recovery dispatch attempt that failed at dispatch: {events:?}"
+    );
 
     // 2. A run stopped while step recovery waits for its deferred footprint
     //    returns the permanent run-stopped refusal, so the run keeps the
@@ -860,7 +893,7 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &stopped_run.run_id,
         &PipelineState::new(
             stopped_run.run_id.clone(),
@@ -898,12 +931,12 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
         }],
     }))
     .unwrap();
-    let catalog = fx.runtime.v2_activity_catalog().unwrap();
+    let catalog = fx.runtime.host().v2_activity_catalog().unwrap();
     orbit_engine::resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
     let audit = V2AuditWriter::with_disk_sinks(
         &fx.repo.join("audit"),
-        fx.runtime.stores().host_store().clone(),
-        fx.runtime.workspace_id().unwrap(),
+        fx.runtime.stored().stores().host_store().clone(),
+        fx.runtime.base().workspace_id().unwrap(),
         &stopped_run.run_id,
         "fixture",
         Some(&fx.repo),

@@ -1,10 +1,8 @@
 //! Report counts and denominators for grouped audit failure evidence.
 
-use orbit_types::telemetry::{
-    AuditEvent,
-    incident::{
-        FailureClass, FailureIncidentReport, classify, group_failure_incidents, has_tool_identity,
-    },
+use orbit_types::telemetry::AuditEvent;
+use orbit_types::telemetry::incident::{
+    FailureClass, FailureIncidentReport, classify, group_failure_incidents, has_tool_identity,
 };
 use std::collections::{BTreeMap, BTreeSet};
 

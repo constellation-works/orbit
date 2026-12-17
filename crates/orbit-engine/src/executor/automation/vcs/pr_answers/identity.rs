@@ -4,11 +4,12 @@
 //! module. Publication settling stays with its caller and uses these
 //! projections so refused-read evidence stays the same.
 
-use orbit_common::{security::redaction::redact_all, text::floor_char_boundary};
+use orbit_common::security::redaction::redact_all;
+use orbit_common::text::floor_char_boundary;
 use orbit_types::workflow::SourceRepairBinding;
 use serde_json::{Value, json};
 
-use super::answers::PullRequestStatus;
+use super::answer::PullRequestStatus;
 
 /// Compare before projecting/redacting evidence. Missing GraphQL merge metadata
 /// cannot establish absence of a merge; REST provisional merge SHAs are ignored.

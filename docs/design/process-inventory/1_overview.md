@@ -12,7 +12,7 @@ doc_role: overview
 type: design
 summary: "Proposal for one answer to which Orbit processes run on a machine and what they listen on: the process list is read from the existing generation participant registry, and three host-store tables hold endpoint rows and bind-order metadata"
 tags: [process-inventory, host-registry, process-supervision, operator-attention]
-paths: ["crates/orbit-common/src/fs/generation/registry.rs", "crates/orbit-common/src/process/identity.rs", "crates/orbit-store/src/driver/sqlite/host/schema/**", "crates/orbit-web/src/serve.rs", "crates/orbit-mcp/src/listener.rs"]
+paths: ["crates/orbit-common/src/fs/generation/registry.rs", "crates/orbit-common/src/process/identity/mod.rs", "crates/orbit-store/src/driver/sqlite/host/schema/**", "crates/orbit-web/src/serve.rs", "crates/orbit-mcp/src/listener.rs"]
 related_features: [process-inventory, state-compatibility, host-registry, process-supervision, remote-access, policy-sandbox]
 related_artifacts: [ORB-32340, ORB-10594, ORB-10496, ORB-32469, ORB-32543, ORB-32555, ORB-32558, ORB-32589, ORB-32708]
 ---
@@ -106,7 +106,7 @@ code the concern builds on.
 | Concern | File | Task |
 |---------|------|------|
 | Live process list and `orbit ps` | [participant registry](../../../crates/orbit-common/src/fs/generation/registry.rs), [core read](../../../crates/orbit-core/src/app/inventory/list.rs), [CLI command](../../../crates/orbit-cli/src/command/inventory.rs) | [ORB-32469], [ORB-32555], [ORB-32558], [ORB-32589], [ORB-32708] |
-| Identity token for child holders and the `job_runs` join | [process/identity.rs](../../../crates/orbit-common/src/process/identity.rs) | [ORB-10594], [ORB-10496] |
+| Identity token for child holders and the `job_runs` join | [process/identity/mod.rs](../../../crates/orbit-common/src/process/identity/mod.rs) | [ORB-10594], [ORB-10496] |
 | Three host-store tables for endpoint rows and ordering metadata | [host/schema/](../../../crates/orbit-store/src/driver/sqlite/host/schema/) | — |
 | Dashboard server records its TCP listener and its private forwarding socket | [serve.rs](../../../crates/orbit-web/src/serve.rs) | — |
 | TCP MCP server records its listener | [listener.rs](../../../crates/orbit-mcp/src/listener.rs) | — |

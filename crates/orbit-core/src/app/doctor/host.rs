@@ -13,11 +13,18 @@ use std::path::{Path, PathBuf};
 use super::{OrphanTaskStoreRemoval, WorkspaceDoctorResult};
 use crate::app::routine::RoutineStatusReport;
 
+pub use orbit_runtime::host::service_environment::CrewSourceWarnings;
+
 /// What the doctor reads from the host through the composition tier.
 pub trait Host: Send + Sync {
     /// The `hosts` row: every registered remote host and its reachability, or
     /// with `owner` set only that machine as the host this one pulls from.
-    fn hosts_row(&self, global_root: &Path, owner: Option<&str>) -> WorkspaceDoctorResult;
+    fn hosts_row(
+        &self,
+        env: &orbit_common::Env,
+        global_root: &Path,
+        owner: Option<&str>,
+    ) -> WorkspaceDoctorResult;
 
     /// The MCP clients that register Orbit for this workspace, as labels.
     fn registered_mcp_clients(
@@ -29,16 +36,21 @@ pub trait Host: Send + Sync {
     ) -> Vec<String>;
 
     /// The routine status report across every registered workspace.
-    fn routine_statuses(&self, global_root: &Path) -> Result<RoutineStatusReport, OrbitError>;
+    fn routine_statuses(
+        &self,
+        env: &orbit_common::Env,
+        global_root: &Path,
+    ) -> Result<RoutineStatusReport, OrbitError>;
 
-    /// Warnings for declared crew sources missing from the current shell or a
-    /// managed service.
+    /// Declared crew sources missing from the current shell or a managed
+    /// service, split into those verified absent and those this process could
+    /// not check.
     fn crew_source_environment_warnings(
         &self,
         global_root: &Path,
         crews: &[(String, Vec<CrewEnvVar>)],
         env: &Env,
-    ) -> Vec<String>;
+    ) -> CrewSourceWarnings;
 
     /// The browser kit under `layout` and what is wrong with it.
     fn browser_kit(&self, layout: &KitLayout, env: &Env) -> BrowserKit;

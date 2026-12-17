@@ -8,8 +8,8 @@ use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
 
 use super::json::serialize_task_artifact_read;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Read one stored artifact's bytes through the task's own artifact owner.
 ///
@@ -19,7 +19,7 @@ use crate::app::task;
 /// store, so this handler adds no second access rule of its own — a caller can
 /// only ever reach an artifact through the task that owns it.
 pub(super) fn artifact_get(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     session: &ToolSessionContext,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {

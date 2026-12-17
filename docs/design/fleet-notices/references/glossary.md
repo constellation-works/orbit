@@ -2,6 +2,7 @@
 type: design
 summary: "Glossary: fleet notices"
 last_validated: 2026-11-14
+created_date: 2026-11-01
 ---
 
 # Glossary: Fleet Notices

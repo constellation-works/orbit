@@ -1,58 +1,105 @@
 # Written by canon sync; do not edit.
-format = 1
+format = 2
 tool = "canon 0.1.0"
 
 [canon]
-url = "https://github.com/constellation-works/constellation.git"
+url = "https://github.com/constellation-works/constellation-hub.git"
 name = "constellation"
-commit = "b51efc4480436d769caf580f26f730c4bfdaa8b8"
+commit = "8711d51b09fac14e649d2efcf0887469a2e12a00"
+
+[principles]
+version = 1
+tree = "cd44563cad5958737c677846ecf7e5ee894b8e5c"
+
+[forward]
+"STD-08 §R1" = { successors = ["STD-06 §R17"], relocated = [] }
+"STD-08 §R10" = { successors = ["STD-01 §R40"], relocated = [] }
+"STD-08 §R11" = { successors = ["STD-02 §R56"], relocated = [] }
+"STD-08 §R12" = { successors = ["CP-8"], relocated = [] }
+"STD-08 §R2" = { successors = ["CP-4"], relocated = [] }
+"STD-08 §R3" = { successors = ["STD-11 §R29"], relocated = [] }
+"STD-08 §R4" = { successors = ["STD-11 §R30"], relocated = [] }
+"STD-08 §R5" = { successors = ["STD-01 §R39"], relocated = [] }
+"STD-08 §R6" = { successors = [], relocated = ["codebases/orbit/docs/principles/08-orbit-design-rules.md#records-agents-read-and-write — delta-only cycle and run records"] }
+"STD-08 §R7" = { successors = [], relocated = ["codebases/orbit/docs/principles/08-orbit-design-rules.md#records-agents-read-and-write — machine bookkeeping stays out of a record's readable body"] }
+"STD-08 §R8" = { successors = [], relocated = ["docs/domain/DM-01-formation-house/DM-01.md#request-routing and codebases/orbit/docs/principles/08-orbit-design-rules.md#records-agents-read-and-write — an ask for a person goes through its channel once"] }
+"STD-08 §R9" = { successors = ["CP-4"], relocated = [] }
+"STD-10 §R1" = { successors = ["STD-11 §R20"], relocated = [] }
+"STD-10 §R10" = { successors = ["STD-11 §R16", "STD-11 §R25"], relocated = [] }
+"STD-10 §R11" = { successors = ["STD-11 §R18"], relocated = [] }
+"STD-10 §R12" = { successors = ["STD-11 §R18"], relocated = [] }
+"STD-10 §R13" = { successors = ["STD-11 §R17"], relocated = [] }
+"STD-10 §R2" = { successors = ["STD-11 §R21"], relocated = [] }
+"STD-10 §R3" = { successors = ["STD-11 §R22", "STD-11 §R7"], relocated = [] }
+"STD-10 §R4" = { successors = ["STD-11 §R14"], relocated = [] }
+"STD-10 §R5" = { successors = ["STD-11 §R7"], relocated = [] }
+"STD-10 §R6" = { successors = ["STD-11 §R7"], relocated = [] }
+"STD-10 §R7" = { successors = ["STD-11 §R23"], relocated = [] }
+"STD-10 §R8" = { successors = ["STD-11 §R11", "STD-11 §R23"], relocated = [] }
+"STD-10 §R9" = { successors = ["STD-11 §R24"], relocated = [] }
+"STD-13 §R1" = { successors = ["STD-09 §R28"], relocated = [] }
+"STD-13 §R2" = { successors = ["STD-09 §R29"], relocated = [] }
+"STD-13 §R3" = { successors = ["STD-09 §R30"], relocated = [] }
+"STD-14 §R1" = { successors = ["STD-03 §R33"], relocated = [] }
+"STD-14 §R2" = { successors = ["STD-03 §R34"], relocated = [] }
+"STD-15 §R1" = { successors = [], relocated = ["docs/standards/task-pilot.md#classify-performance-tasks — classify performance tasks before admitting them"] }
+"STD-15 §R2" = { successors = ["STD-04 §R29"], relocated = [".claude/skills/orchestration-session/SKILL.md#performance-work — owner-side design certification before optimization or harness work"] }
+"STD-15 §R3" = { successors = ["STD-04 §R26"], relocated = [] }
+"STD-15 §R4" = { successors = ["STD-04 §R27"], relocated = [] }
+"STD-15 §R5" = { successors = ["STD-04 §R30"], relocated = [".claude/skills/orchestration-session/SKILL.md#performance-work — owner-side measurement worker budgets and overrun decisions"] }
+"STD-15 §R6" = { successors = ["STD-04 §R28"], relocated = [] }
 
 [[standard]]
 id = "STD-01"
-version = 6
-tree = "3f55d44b60ff06fe53b2738d642e4de7ad2b1097"
+version = 7
+tree = "c7e563d5b8f7f587c77269a9430a3fc1ee383c57"
 
 [[standard]]
 id = "STD-02"
-version = 11
-tree = "10256738e795ab0e36072ec680b963722f06138f"
+version = 16
+tree = "09edc4bc202bceba0495fed6d678ec3d2b4beb1a"
 
 [[standard]]
 id = "STD-03"
-version = 2
-tree = "6410e5b72811c1742cae07e759caac5e5815203f"
+version = 3
+tree = "9f9ed3c511332f2f3c3aa0bad15718504109dd01"
 
 [[standard]]
 id = "STD-04"
-version = 2
-tree = "34d7087d771974671bd1a78e45463e82e3ced4fd"
+version = 6
+tree = "744350cb93a500b19b4c8ca9b1a8bb5e7d4ae7cc"
 
 [[standard]]
 id = "STD-05"
-version = 1
-tree = "691d0939cccdcae61703950d9fb16f1b7fdc6373"
+version = 3
+tree = "a0a6da27a3f86c9b53005bfb2da2a1afd47653b6"
 
 [[standard]]
 id = "STD-06"
-version = 5
-tree = "4605f994230e22f3b1f2650cab6e11b32450b4b2"
+version = 7
+tree = "f03b28b1085785254653badb4c16447af7caa52d"
 
 [[standard]]
 id = "STD-07"
 version = 20
-tree = "154cc0bc3f088d995df3a04a43295f210233994b"
+tree = "810412569cf761b7cb662d29c2fdecc1b3a3c330"
 
 [[standard]]
-id = "STD-08"
-version = 4
-tree = "b0574ffcbef215b2e5586223f77e4cce9f967477"
+id = "STD-09"
+version = 8
+tree = "b9ab72c31436619e9c6698ae89c749ffdfe15cbc"
 
 [[standard]]
 id = "STD-11"
-version = 6
-tree = "60e087ecdde7c8670ae2a96861b0941db6d04b7a"
+version = 7
+tree = "266b38a536e134a57e3307513a3e558e6f328b1b"
 
 [[standard]]
 id = "STD-12"
-version = 7
-tree = "d55053bd2b384fc920c050c76407105c5eb3cfdc"
+version = 12
+tree = "b7f703b7845f650d16b40dd8708f83d85a1bcd79"
+
+[[standard]]
+id = "STD-16"
+version = 3
+tree = "64b69fef157534a67713a90268e1540df0aabd29"

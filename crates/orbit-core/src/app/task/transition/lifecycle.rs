@@ -15,9 +15,10 @@ use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use std::collections::HashSet;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskRunReadPort, TaskUpdateParams};
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::context::ActorKind;
 use crate::runtime::run_input::recorded_task_ids;
 
@@ -120,7 +121,7 @@ pub(crate) fn run_ownership_recovery_for_identity(
 /// The run's submitted selection is authoritative even when admission has
 /// not yet bound `task.job_run_id`, and local runs need no execution claim.
 pub(crate) fn ensure_status_change_not_run_owned(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     id: &str,
     recovery: RunOwnershipRecovery,
 ) -> Result<(), OrbitError> {
@@ -145,8 +146,17 @@ pub(crate) fn ensure_status_change_not_run_owned(
 /// The id and state of a non-terminal local run whose submitted selection
 /// names the task, if any.
 pub(crate) fn live_local_run_owning(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     id: &str,
+) -> Result<Option<(String, JobRunState)>, OrbitError> {
+    live_local_run_owning_except(runtime, id, None)
+}
+
+/// The selecting coordinator has named the task but has not admitted a leaf.
+pub(crate) fn live_local_run_owning_except(
+    runtime: &Stored,
+    id: &str,
+    selecting_run: Option<&str>,
 ) -> Result<Option<(String, JobRunState)>, OrbitError> {
     // Observe stored state without orphan reconciliation or step hydration.
     // Do not cap history: a newer terminal (or singular-task) run must not
@@ -163,6 +173,11 @@ pub(crate) fn live_local_run_owning(
         .into_iter()
         .find(|run| {
             !run.state.is_terminal()
+                && Some(run.run_id.as_str()) != selecting_run
+                // An act council reads the task that holds its request and
+                // never works it: the operator's answer completes the task
+                // while the council still sits.
+                && run.job_id != orbit_types::task::ACT_COUNCIL_JOB
                 && run
                     .input
                     .as_ref()
@@ -224,7 +239,7 @@ pub fn task_status_transition_allowed(from: TaskStatus, to: TaskStatus) -> bool 
 /// projections use it to collect evidence before submitting a mutation while
 /// the guarded update path remains the authority that accepts or refuses it.
 pub fn task_status_transition_required_field(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     target: TaskStatus,
 ) -> Result<Option<&'static str>, OrbitError> {
@@ -258,10 +273,20 @@ pub fn task_status_transition_required_field(
 /// precondition is read from the task the write would produce, not from the
 /// one it started with.
 pub(crate) fn ensure_status_change_allowed(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     params: &TaskUpdateParams,
     target: TaskStatus,
+) -> Result<(), OrbitError> {
+    ensure_status_change_allowed_after_stopping(runtime, task, params, target, &[])
+}
+
+pub(super) fn ensure_status_change_allowed_after_stopping(
+    runtime: &Run,
+    task: &Task,
+    params: &TaskUpdateParams,
+    target: TaskStatus,
+    stopping: &[String],
 ) -> Result<(), OrbitError> {
     let from = task.status;
     if from == target {
@@ -273,12 +298,13 @@ pub(crate) fn ensure_status_change_allowed(
     }
 
     if target == TaskStatus::Done {
-        ensure_post_deploy_criteria_met(runtime, task)?;
-        ensure_completion_run_stopped(
+        ensure_post_deploy_criteria_met(runtime.stored(), task)?;
+        ensure_completion_run_stopped_except(
             runtime,
             task,
             params.job_run_id.as_ref().and_then(|id| id.as_deref()),
             None,
+            stopping,
         )?;
     }
 
@@ -302,7 +328,7 @@ pub(crate) fn ensure_status_change_allowed(
 /// the lifecycle table allows from the task's status, with `done` only when
 /// it would pass the ordinary completion gates now. Advisory for a picker:
 /// the guarded recovery stays the authority that accepts or refuses.
-pub(crate) fn claim_recovery_targets(runtime: &OrbitRuntime, task: &Task) -> Vec<TaskStatus> {
+pub(crate) fn claim_recovery_targets(runtime: &Run, task: &Task) -> Vec<TaskStatus> {
     CLAIM_RECOVERY_STATUSES
         .into_iter()
         .filter(|target| task_status_transition_allowed(task.status, *target))
@@ -319,7 +345,7 @@ pub(crate) fn claim_recovery_targets(runtime: &OrbitRuntime, task: &Task) -> Vec
 /// completion evidence, owed post-deploy criteria, a stopped run and applied
 /// mutation proposals. Recovery never bypasses them.
 pub(crate) fn ensure_claim_recovery_target(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     target: TaskStatus,
 ) -> Result<(), OrbitError> {
@@ -334,7 +360,7 @@ pub(crate) fn ensure_claim_recovery_target(
     }
     ensure_status_change_allowed(runtime, task, &TaskUpdateParams::default(), target)?;
     if target == TaskStatus::Done {
-        task::ensure_mutation_proposals_applied(runtime, task)?;
+        task::ensure_mutation_proposals_applied(runtime.stored(), task)?;
     }
     Ok(())
 }
@@ -342,10 +368,7 @@ pub(crate) fn ensure_claim_recovery_target(
 /// Check the shared completion preconditions under the task write lock.
 /// Run ownership remains a separate gate because each writer has its own
 /// replacement and calling-run exemptions.
-pub(crate) fn ensure_completion_gates(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Result<(), OrbitError> {
+pub(crate) fn ensure_completion_gates(runtime: &Stored, task: &Task) -> Result<(), OrbitError> {
     ensure_post_deploy_criteria_met(runtime, task)?;
     task::ensure_mutation_proposals_applied(runtime, task)?;
     task::ensure_resolves_are_workspace_local(runtime, task)
@@ -356,7 +379,7 @@ pub(crate) fn ensure_completion_gates(
 /// for an operator's post-deploy result, including on a reused candidate.
 /// Only the explicitly audited human force path may bypass this precondition.
 pub(crate) fn ensure_post_deploy_criteria_met(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task: &Task,
 ) -> Result<(), OrbitError> {
     let owed = task::outstanding_owed_criteria(runtime, &task.id, None)?;
@@ -378,18 +401,30 @@ pub(crate) fn ensure_post_deploy_criteria_met(
 /// its own run: that run necessarily remains Running until its last step exits.
 /// A simultaneous replacement of `job_run_id` cannot hide the original link.
 pub(crate) fn ensure_completion_run_stopped(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     replacement_run_id: Option<&str>,
     calling_run_id: Option<&str>,
 ) -> Result<(), OrbitError> {
+    ensure_completion_run_stopped_except(runtime, task, replacement_run_id, calling_run_id, &[])
+}
+
+pub(super) fn ensure_completion_run_stopped_except(
+    runtime: &Run,
+    task: &Task,
+    replacement_run_id: Option<&str>,
+    calling_run_id: Option<&str>,
+    stopping: &[String],
+) -> Result<(), OrbitError> {
     let mut pending = Vec::new();
-    if runtime.task_run_is_local(task) {
+    if runtime.stored().task_run_is_local(task) {
         pending.extend(task.job_run_id.clone());
     }
     pending.extend(
         replacement_run_id
-            .filter(|id| runtime.task_run_is_local(task) || task.job_run_id.as_deref() != Some(*id))
+            .filter(|id| {
+                runtime.stored().task_run_is_local(task) || task.job_run_id.as_deref() != Some(*id)
+            })
             .map(str::to_string),
     );
     let mut visited = HashSet::new();
@@ -403,6 +438,7 @@ pub(crate) fn ensure_completion_run_stopped(
             continue;
         };
         if Some(run_id) != calling_run_id
+            && !stopping.iter().any(|id| id == run_id)
             && crate::app::port::TaskJob(runtime).run_owner_verified(&run)
         {
             return Err(OrbitError::TaskCompletionLiveRun {
@@ -457,7 +493,7 @@ fn refused(id: &str, from: TaskStatus, to: TaskStatus, reason: &str) -> OrbitErr
 /// actually performed: an execution summary someone wrote, or a job run that
 /// finished successfully.
 fn completion_evidence_present(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     params: &TaskUpdateParams,
 ) -> Result<bool, OrbitError> {
@@ -471,12 +507,12 @@ fn completion_evidence_present(
 
     let job_run_id = match &params.job_run_id {
         Some(replacement) => replacement.as_deref().filter(|id| {
-            runtime.task_run_is_local(task) || task.job_run_id.as_deref() != Some(*id)
+            runtime.stored().task_run_is_local(task) || task.job_run_id.as_deref() != Some(*id)
         }),
         None => task
             .job_run_id
             .as_deref()
-            .filter(|_| runtime.task_run_is_local(task)),
+            .filter(|_| runtime.stored().task_run_is_local(task)),
     };
     let Some(job_run_id) = job_run_id.map(str::trim).filter(|id| !id.is_empty()) else {
         return Ok(false);

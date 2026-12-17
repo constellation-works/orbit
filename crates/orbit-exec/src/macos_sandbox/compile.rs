@@ -17,6 +17,7 @@ const HOST_SCRATCH_WRITE_ROOTS: [&str; 3] = ["/tmp", "/private/tmp", "/private/v
 /// snapshot and passes them together to the profile renderer.
 #[derive(Default, Clone, Copy)]
 struct SandboxCompileEnv<'a> {
+    app: Option<&'a orbit_common::env::GithubApp>,
     home: Option<&'a OsStr>,
     codex_home: Option<&'a OsStr>,
     claude_config_dir: Option<&'a OsStr>,
@@ -69,10 +70,15 @@ pub enum MacosNetworkAccess {
 /// `sandbox-exec -p`.
 ///
 /// `provider` is the canonical provider name of the CLI this profile will
-/// confine (`claude`, `codex`, ...). It only selects the credential-store
-/// carve-out described in [`macos_login_keychain_access`]; every other
-/// clause is provider-independent. An unknown name compiles with the full
-/// default credential denylist, so a typo fails closed.
+/// confine (`claude`, `codex`, ...). It selects the provider-gated state
+/// directory write grants (Copilot's state and package-extraction directories
+/// and Muse's config, data, and Application Support directories) and the
+/// login-keychain read carve-out described in
+/// [`macos_login_keychain_access`]; the baseline per-provider state
+/// directories (`codex`, `claude`, `gemini`/`antigravity`, `grok`) and other
+/// clauses are emitted unconditionally. An unknown name receives neither the
+/// provider-gated state grants nor any credential carve-out, so a typo fails
+/// closed.
 ///
 /// The emitted profile:
 /// - denies everything by default;
@@ -132,6 +138,7 @@ pub fn compile_macos_scoped_sandbox_profile(
         provider,
         scope,
         SandboxCompileEnv {
+            app: env.protected_github_app(),
             home: env.home(),
             codex_home: env.codex_home(),
             claude_config_dir: env.claude_config_dir(),
@@ -191,6 +198,7 @@ fn compile_macos_sandbox_profile_with_env(
     env: SandboxCompileEnv<'_>,
 ) -> Result<String, OrbitError> {
     let SandboxCompileEnv {
+        app,
         home,
         codex_home,
         claude_config_dir,
@@ -266,12 +274,13 @@ fn compile_macos_sandbox_profile_with_env(
     {
         emit_cargo_download_cache_write_allows(&cargo_home, &mut out);
     }
-    // Per-provider state directories. Each `backend: cli` agent CLI writes
-    // setup state (sessions, settings, history, etc.) before it reads
-    // Orbit's envelope. Active provider is not threaded through SBPL
-    // compilation, and per-provider allowances do not widen attack surface,
-    // so emit narrow allows for every supported provider's state dir
-    // unconditionally.
+    // Baseline per-provider state directories (`codex`, `claude`,
+    // `gemini`/`antigravity`, and `grok`). Each `backend: cli` agent CLI
+    // writes setup state (sessions, settings, history, etc.) before it reads
+    // Orbit's envelope, so these per-tool configuration directories are
+    // emitted unconditionally. Providers with broader extraction or
+    // credential-bearing state roots (Copilot, Muse) are gated on the active
+    // `provider` below.
     for state_dir in
         super::provider_dirs::provider_state_dirs(home, codex_home, claude_config_dir, grok_home)
     {
@@ -281,9 +290,8 @@ fn compile_macos_sandbox_profile_with_env(
         ));
     }
     // [ORB-10946] Copilot's directories are granted only when Copilot is the
-    // provider actually being confined. The comment above explains why the
-    // four original providers are emitted unconditionally: their entries are
-    // per-tool configuration directories. Copilot's second entry is a
+    // provider actually being confined. Unlike the baseline per-tool
+    // configuration directories above, Copilot's second entry is a
     // package-*extraction* directory — the launcher unpacks and executes code
     // from it — so it is not something an unrelated provider should be handed
     // just because both run under the same profile compiler.
@@ -336,7 +344,7 @@ fn compile_macos_sandbox_profile_with_env(
     // and the activity's negated `read` rules come last — an operator who
     // writes `denyRead` for a credential path gets that denial even when the
     // provider would otherwise be granted it. [ORB-10931]
-    emit_default_credential_read_denies(home, cargo_home, &mut out);
+    emit_default_credential_read_denies(home, cargo_home, xdg_config_home, app, &mut out);
     emit_provider_credential_read_reallow(provider, home, &mut out);
     for rule in &rules.read {
         if let Some(deny_path) = rule.strip_prefix('!') {
@@ -410,14 +418,14 @@ pub fn macos_login_keychain_access(
 /// Re-allow the confined provider's own credential store after
 /// [`emit_default_credential_read_denies`], so last-match-wins grants it.
 ///
-/// Without this, a sandboxed Claude, Copilot, or Antigravity CLI cannot
+/// Without this, a sandboxed Claude, Copilot, Antigravity, or Muse CLI cannot
 /// see its Keychain item and reports a fake login failure (Claude: OAuth
 /// expiry; Copilot: no authentication information; Antigravity:
-/// authentication required) —
+/// authentication required; Muse: missing meta credentials) —
 /// an authentication failure no re-login can clear, because the credential is
 /// present and simply unreadable. The carve-out is deliberately narrow:
-/// - it applies only to those providers, so a Codex or Grok agent still cannot
-///   read any keychain;
+/// - it applies only to those providers, so a Codex, Gemini, or Grok agent
+///   still cannot read any keychain;
 /// - it covers only the *user* keychain directory; `/Library/Keychains` and
 ///   `/System/Library/Keychains` stay denied for every provider;
 /// - it grants reads only. Nothing here makes the login keychain writable, so a
@@ -456,14 +464,18 @@ fn emit_provider_credential_read_reallow(provider: &str, home: Option<&OsStr>, o
 fn emit_default_credential_read_denies(
     home: Option<&OsStr>,
     cargo_home: Option<&OsStr>,
+    xdg_config_home: Option<&OsStr>,
+    app: Option<&orbit_common::env::GithubApp>,
     out: &mut String,
 ) {
-    for deny in credential_read_denies(home, cargo_home) {
+    for deny in credential_read_denies(home, cargo_home, xdg_config_home, app) {
         let path = crate::path_identity::physical_with_missing_tail(&deny.path)
             .display()
             .to_string();
         if deny.file {
             emit_read_deny_literal(&path, out);
+        } else if deny.unix_sockets {
+            emit_subpath_mask(&path, out);
         } else {
             emit_read_deny_subpath(&path, out);
         }
@@ -705,23 +717,41 @@ fn emit_read_deny_literal(path: &str, out: &mut String) {
     ));
 }
 
+fn emit_subpath_mask(path: &str, out: &mut String) {
+    out.push_str(&format!(
+        "(deny file-read* file-write* (subpath \"{0}\"))\n\
+         (deny network-outbound (remote unix-socket (subpath \"{0}\")))\n",
+        super::sbpl_filter::sbpl_escape(path)
+    ));
+}
+
 /// Append the plugin network clause to a compiled profile.
 ///
 /// [`compile_macos_sandbox_profile`] allows the network unconditionally, which
 /// is right for an agent CLI that must reach its provider. A plugin backend
 /// gets what its manifest declared and the operator granted, so the narrower
 /// modes are appended *after* the broad allow: SBPL is last-match-wins, so
-/// the deny takes effect and the loopback re-allows sit on top of it.
+/// the deny takes effect and the loopback re-allows sit on top of it, followed
+/// by any outbound Unix-socket masks already compiled into the profile.
 pub fn append_macos_network_access(profile: &mut String, access: MacosNetworkAccess) {
     match access {
         MacosNetworkAccess::Any => {}
         MacosNetworkAccess::None => profile.push_str("(deny network*)\n"),
         MacosNetworkAccess::Loopback => {
+            let socket_denies: Vec<String> = profile
+                .lines()
+                .filter(|line| line.starts_with("(deny network-outbound "))
+                .map(str::to_owned)
+                .collect();
             profile.push_str("(deny network*)\n");
             profile.push_str("(allow network* (local ip \"localhost:*\"))\n");
             profile.push_str("(allow network* (remote ip \"localhost:*\"))\n");
             profile.push_str("(allow network* (local unix-socket))\n");
             profile.push_str("(allow network* (remote unix-socket))\n");
+            for deny in socket_denies {
+                profile.push_str(&deny);
+                profile.push('\n');
+            }
         }
     }
 }
@@ -737,11 +767,7 @@ pub fn append_macos_network_access(profile: &mut String, access: MacosNetworkAcc
 pub fn append_macos_subpath_mask(profile: &mut String, subpaths: &[PathBuf]) {
     for path in subpaths {
         let physical = crate::path_identity::physical_with_missing_tail(path);
-        profile.push_str(&format!(
-            "(deny file-read* file-write* (subpath \"{0}\"))\n\
-             (deny network-outbound (remote unix-socket (subpath \"{0}\")))\n",
-            super::sbpl_filter::sbpl_escape(&physical.display().to_string())
-        ));
+        emit_subpath_mask(&physical.display().to_string(), profile);
     }
 }
 

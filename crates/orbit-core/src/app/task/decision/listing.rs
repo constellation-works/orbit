@@ -3,12 +3,15 @@
 use orbit_common::{DecisionRefusalCode, NotFoundKind, OrbitError};
 use orbit_store::contract::TaskDecisionSnapshot;
 use orbit_types::task::{
-    DecisionGate, DecisionHistoryProjection, DecisionRequest, DecisionRequestState,
+    ActCouncilState, DecisionGate, DecisionHistoryProjection, DecisionRequest, DecisionRequestState,
 };
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// The page size of a listing that includes a closed state when the caller
 /// names none.
@@ -106,7 +109,7 @@ impl DecisionListPlan {
             .map(|name| {
                 DecisionGate::from_name(name).ok_or_else(|| {
                     OrbitError::InvalidInput(format!(
-                        "unknown decision gate `{name}`; expected agent_request, block_triage, consensus_call, consensus_decision, model_answer_review, pilot_admission, plugin_request, proposed_approval, resident_authority, review_approval or script_grant"
+                        "unknown decision gate `{name}`; expected act_request, agent_request, block_triage, consensus_call, consensus_decision, model_answer_review, pilot_admission, plugin_request, proposed_approval, resident_authority, review_approval or script_grant"
                     ))
                 })
             })
@@ -182,7 +185,7 @@ struct ScannedDecisions {
     warnings: Vec<String>,
 }
 
-pub(crate) struct DecisionWakeReads<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct DecisionWakeReads<'a>(pub(crate) &'a Run);
 
 impl DecisionWakeReads<'_> {
     /// Open requests that may address a seat, using only local records.
@@ -216,7 +219,7 @@ impl DecisionWakeReads<'_> {
 /// Strict: any unreadable bundle fails the call. Listing surfaces use
 /// [`list_decision_requests_with_warnings`] for partial results.
 pub fn list_decision_requests(
-    rt: &OrbitRuntime,
+    rt: &Run,
     gate: Option<DecisionGate>,
     task_id: Option<&str>,
     include_closed: bool,
@@ -227,7 +230,7 @@ pub fn list_decision_requests(
 /// List readable requests and warn for corrupt bundles in a workspace
 /// scan. An explicit `task_id` stays strict, as do non-corruption errors.
 pub fn list_decision_requests_with_warnings(
-    rt: &OrbitRuntime,
+    rt: &Run,
     gate: Option<DecisionGate>,
     task_id: Option<&str>,
     include_closed: bool,
@@ -253,7 +256,7 @@ pub fn list_decision_requests_with_warnings(
 /// `truncated`, and the Tool envelope's `total`, the count of all
 /// matches. A non-empty `warnings` list is added to either.
 pub fn list_decision_requests_projected(
-    rt: &OrbitRuntime,
+    rt: &Run,
     query: &DecisionListQuery,
     profile: DecisionListProfile,
 ) -> Result<Value, OrbitError> {
@@ -342,7 +345,7 @@ pub fn list_decision_requests_projected(
 /// It reads the closed-request projections [`list_decision_requests_projected`]
 /// reads, writes nothing, and tolerates corrupt bundles into `warnings`.
 pub(crate) fn search_decision_history(
-    rt: &OrbitRuntime,
+    rt: &Run,
     query: &str,
     states: &[DecisionRequestState],
     limit: usize,
@@ -392,7 +395,7 @@ pub(crate) fn search_decision_history(
 /// "unavailable", reason}`, so the prompt and the answers that need no such
 /// evidence stay available.
 pub fn decision_request_shown(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request_id: &str,
     task_hint: Option<&str>,
 ) -> Result<Value, OrbitError> {
@@ -402,7 +405,31 @@ pub fn decision_request_shown(
         Ok(requests) => requests
             .into_iter()
             .find(|request| request.id == request_id)
-            .map(|request| decision_request_json(&request))
+            .map(|request| {
+                let mut value = decision_request_json(&request);
+                super::act::attach_act_cards(
+                    rt.host(),
+                    &crate::app::port::TaskJob(rt),
+                    &request,
+                    &mut value,
+                    &|act| {
+                        let session = super::act::operator_session(rt.base());
+                        rt.dry_run_tool(&act.tool, &act.input, session)
+                    },
+                    // From local records; `None` when they cannot be read.
+                    &|digest| {
+                        let scan = DecisionScan {
+                            include_closed: true,
+                            tolerate_corrupt: true,
+                            derive: false,
+                        };
+                        scan_decision_projections(rt, &[DecisionGate::ActRequest], None, scan)
+                            .ok()
+                            .map(|scanned| approvals_of_act(&scanned, digest))
+                    },
+                );
+                value
+            })
             .ok_or_else(|| decision_request_not_found(request_id)),
         Err(
             error @ OrbitError::NotFound {
@@ -441,7 +468,7 @@ fn decision_request_not_found(request_id: &str) -> OrbitError {
 /// native platform must not reuse a pilot
 /// request's closed state from another runtime. Bump the version when
 /// changing decision folding semantics across binary versions.
-pub(crate) fn decision_projection_key(rt: &OrbitRuntime) -> String {
+pub(crate) fn decision_projection_key(rt: &Host) -> String {
     let mut tools = rt.allowlist_known_tool_names();
     tools.sort();
     orbit_common::security::release::sha256_hex(
@@ -451,7 +478,7 @@ pub(crate) fn decision_projection_key(rt: &OrbitRuntime) -> String {
     )
 }
 
-pub(crate) fn record_decision_snapshots(rt: &OrbitRuntime, records: &[TaskDecisionSnapshot]) {
+pub(crate) fn record_decision_snapshots(rt: &Stored, records: &[TaskDecisionSnapshot]) {
     if !records.is_empty()
         && let Err(error) = rt.stores().tasks().record_task_decision_snapshots(records)
     {
@@ -473,8 +500,25 @@ pub(crate) fn open_decision_summaries_json(requests: &[DecisionRequest]) -> Valu
     )
 }
 
+/// How many of the scanned act requests were approved with an act of
+/// `digest`.
+fn approvals_of_act(scanned: &ScannedDecisions, digest: &str) -> usize {
+    scanned
+        .requests
+        .iter()
+        .filter(|scanned| {
+            let request = &scanned.request;
+            request
+                .resolution
+                .as_ref()
+                .and_then(|resolution| request.answer(&resolution.answer_id))
+                .is_some_and(|answer| answer.acts.iter().any(|act| act.digest() == digest))
+        })
+        .count()
+}
+
 fn scan_decision_requests(
-    rt: &OrbitRuntime,
+    rt: &Run,
     gate: Option<DecisionGate>,
     task_id: Option<&str>,
     include_closed: bool,
@@ -504,7 +548,7 @@ fn scan_decision_requests(
 /// Requests in the scope with their history projections, oldest first.
 /// An empty `gates` admits every gate.
 fn scan_decision_projections(
-    rt: &OrbitRuntime,
+    rt: &Run,
     gates: &[DecisionGate],
     task_id: Option<&str>,
     scan: DecisionScan,
@@ -516,18 +560,19 @@ fn scan_decision_projections(
     } = scan;
     let ids: Vec<String> = match task_id {
         Some(task_id) => vec![task_id.to_string()],
-        None => decision_scan_task_ids(rt)?,
+        None => decision_scan_task_ids(rt.stored())?,
     };
     // Proofs are per partition and cover the whole bundle, including
     // terminal tasks. Only clean, closed projections can skip a read.
     let use_cache = task_id.is_none() && !rt.stored().task().held_by_owner();
     let stamps = if use_cache {
-        task::task_bundle_stamps(rt, &ids)
+        task::task_bundle_stamps(rt.stored(), &ids)
     } else {
         Default::default()
     };
     let mut snapshots = if use_cache {
-        rt.stores()
+        rt.stored()
+            .stores()
             .tasks()
             .task_decision_snapshots()
             .unwrap_or_else(|error| {
@@ -538,7 +583,7 @@ fn scan_decision_projections(
         Default::default()
     };
     let projection_key = if use_cache {
-        decision_projection_key(rt)
+        decision_projection_key(rt.host())
     } else {
         String::new()
     };
@@ -547,6 +592,8 @@ fn scan_decision_projections(
     let mut observed = Vec::new();
     for id in ids {
         let stamp = stamps.get(&id);
+        // A plugin apply, a consensus route or a pending act can read as
+        // changed without a bundle write, so such a snapshot is read again.
         let cached = snapshots.remove(&id).filter(|snapshot| {
             stamp == Some(&snapshot.stamp)
                 && snapshot.projection_key == projection_key
@@ -555,6 +602,7 @@ fn scan_decision_projections(
                     request.state != DecisionRequestState::Open
                         && request.gate != DecisionGate::PluginRequest
                         && request.consensus_route().is_none()
+                        && !request.has_pending_act()
                 })
         });
         let (requests, history) = match cached {
@@ -606,7 +654,7 @@ fn scan_decision_projections(
             listing.requests.push(ScannedDecision { request, history });
         }
     }
-    record_decision_snapshots(rt, &observed);
+    record_decision_snapshots(rt.stored(), &observed);
     listing.requests.sort_by(|a, b| {
         (a.request.raised_at, &a.request.id).cmp(&(b.request.raised_at, &b.request.id))
     });
@@ -619,9 +667,9 @@ fn scan_decision_projections(
 /// scan's whole-bundle proofs and reads supply freshness and validation,
 /// without a second envelope-index freshness pass. Other backends fall
 /// back to metadata, as do workers whose reads must route through the owner.
-fn decision_scan_task_ids(rt: &OrbitRuntime) -> Result<Vec<String>, OrbitError> {
-    if !rt.stored().task().held_by_owner() {
-        if !rt.stored().task().reads_visible() {
+fn decision_scan_task_ids(rt: &Stored) -> Result<Vec<String>, OrbitError> {
+    if !rt.task().held_by_owner() {
+        if !rt.task().reads_visible() {
             return Ok(Vec::new());
         }
         if let Some(ids) = rt.stores().tasks().registered_task_bundle_ids()? {
@@ -637,7 +685,7 @@ fn decision_scan_task_ids(rt: &OrbitRuntime) -> Result<Vec<String>, OrbitError> 
 /// One decision request by id, with its effective state, or `None`
 /// when no task in the workspace carries it.
 pub fn get_decision_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request_id: &str,
 ) -> Result<Option<DecisionRequest>, OrbitError> {
     Ok(find_decision_request(rt, request_id, None, true)?.map(|(_, request)| request))
@@ -652,7 +700,7 @@ pub fn get_decision_request(
 /// owner's candidate, review and forge evidence makes eligible; without it,
 /// no remote read runs.
 pub(crate) fn find_decision_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request_id: &str,
     task_hint: Option<&str>,
     derive: bool,
@@ -678,7 +726,8 @@ pub(crate) fn find_decision_request(
     let indexed = if rt.stored().task().held_by_owner() || !rt.stored().task().reads_visible() {
         None
     } else {
-        rt.stores()
+        rt.stored()
+            .stores()
             .tasks()
             .decision_request_task_id(request_id)
             .unwrap_or_else(|error| {
@@ -712,7 +761,7 @@ pub(crate) fn find_decision_request(
 
 /// The task's open decision requests in the compact show form: id,
 /// gate, answer ids and expiry per request.
-pub fn open_decisions_json(rt: &OrbitRuntime, task_id: &str) -> Result<Value, OrbitError> {
+pub fn open_decisions_json(rt: &Run, task_id: &str) -> Result<Value, OrbitError> {
     Ok(open_decisions_compact_json(
         &super::query::get_task_decision_requests(rt, task_id)?,
     ))
@@ -732,7 +781,10 @@ pub(crate) fn open_decisions_compact_json(requests: &[DecisionRequest]) -> Value
 /// JSON for one request as the decision surfaces serve it: the stored
 /// record with its effective (derived) state. An answered plugin request
 /// also carries its derived `apply_state`, with the plugin's `apply_code`
-/// and `apply_summary` once the apply step recorded them.
+/// and `apply_summary` once the apply step recorded them. An act council's
+/// ballots are sealed until the request closes: while it is open the panel
+/// shows `votes_cast` in their place, and the tally only once a council
+/// that is not in shadow has handed the request to the operator.
 pub(crate) fn decision_request_json(request: &DecisionRequest) -> Value {
     let mut value = serde_json::to_value(request).unwrap_or_else(|_| {
         json!({
@@ -753,6 +805,18 @@ pub(crate) fn decision_request_json(request: &DecisionRequest) -> Value {
             fields.insert("apply_summary".into(), json!(summary));
         }
     }
+    if request.state == DecisionRequestState::Open
+        && let Some(council) = &request.act_council
+        && let Some(panel) = value
+            .pointer_mut("/act_council/panel")
+            .and_then(Value::as_object_mut)
+    {
+        panel.remove("ballots");
+        if council.shadow || council.state != ActCouncilState::ToOperator {
+            panel.remove("tally");
+        }
+        panel.insert("votes_cast".into(), json!(council.panel.ballots.len()));
+    }
     value
 }
 
@@ -771,6 +835,12 @@ pub(crate) fn board_decision_json(request: &DecisionRequest) -> Value {
     });
     if let Some(summary) = &request.summary {
         entry["summary"] = json!(summary);
+    }
+    if !request.wait_history.is_empty() {
+        entry["wait_history"] = json!(request.wait_history);
+    }
+    if let Some(act) = request.act {
+        entry["act"] = json!(act);
     }
     if let Some(action) = &request.human_action {
         entry["human_action"] = json!(action);
@@ -817,6 +887,12 @@ pub(crate) fn open_decision_json(request: &DecisionRequest) -> Value {
     });
     if let Some(summary) = &request.summary {
         entry["summary"] = json!(summary);
+    }
+    if !request.wait_history.is_empty() {
+        entry["wait_history"] = json!(request.wait_history);
+    }
+    if let Some(act) = request.act {
+        entry["act"] = json!(act);
     }
     if let Some(action) = &request.human_action {
         entry["human_action"] = json!(action);

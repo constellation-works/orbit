@@ -5,12 +5,12 @@ use orbit_common::OrbitError;
 use orbit_types::record::Notice;
 
 use super::{NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices};
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationNoticePort;
+use crate::runtime::Stored;
 
 /// Binds the `notice_standing` consumer's notice reads to the current
 /// workspace runtime.
-pub(crate) struct AutomationPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct AutomationPort<'a>(pub(crate) &'a Stored);
 
 impl AutomationNoticePort for AutomationPort<'_> {
     fn effective_notices(&self) -> Result<Vec<Notice>, OrbitError> {

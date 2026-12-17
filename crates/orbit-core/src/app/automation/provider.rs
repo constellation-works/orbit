@@ -1,6 +1,7 @@
 //! Provider identities establish grouping; first-parent commits establish ordering.
 
-use orbit_automation::{AutomationError, DeferredReason, delivery::digest};
+use orbit_automation::delivery::digest;
+use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::OrbitError;
 use orbit_types::task::ExternalRef;
 use orbit_types::workflow::automation::*;
@@ -8,10 +9,10 @@ use orbit_types::workflow::handoff::{AcceptedHandoff, HandoffDelivery};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
 use crate::app::task::TaskListFilter;
+use crate::runtime::Stored;
 
 const PR_KEY_PREFIX: &str = "pr:";
 
@@ -159,7 +160,7 @@ pub(crate) fn group(
 /// unattributed rather than left looking like a fact recorded before
 /// attribution existed.
 pub(super) fn attribute(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     deliveries: &mut [Delivery],
 ) -> Result<(), AutomationError> {
     let mut handoffs: Option<Vec<AcceptedHandoff>> = None;
@@ -170,7 +171,7 @@ pub(super) fn attribute(
         let Some(number) = pull_request_number(&delivery.key) else {
             continue;
         };
-        if !runtime.stored().task().reads_visible() {
+        if !runtime.task().reads_visible() {
             delivery.unattributed = Some(UNATTRIBUTED_TASKS_UNREADABLE.into());
             continue;
         }

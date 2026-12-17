@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::{AgentFacts, ExecutionMode, MODEL_UNKNOWN, WindowBounds};
+use crate::app::agent::{AgentFacts, ExecutionMode, MODEL_UNKNOWN, WindowBounds};
 
 /// Managed, interactive and unclassified task counts.
 #[derive(Clone, Default)]

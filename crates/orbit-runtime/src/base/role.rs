@@ -1,4 +1,4 @@
-//! The process's role, resolved once when [`Base`](super::Base) is built.
+//! The process's role, resolved once when [`Base`] is built.
 
 use orbit_common::OrbitError;
 use orbit_types::tool::WorkerInvocation;
@@ -6,9 +6,15 @@ use orbit_types::workspace::WorkspaceCheckoutRole;
 use std::sync::Arc;
 
 use super::binding::WorkspaceRuntimeBinding;
-use crate::RuntimeKernel;
+use crate::base::Base;
 
-/// What kind of process this runtime serves, resolved once when [`Base`](super::Base)
+/// A claimed worker's authenticated invocation. Its field is private to this
+/// module, so code outside `orbit-runtime` asks the role's facts
+/// ([`Role::claimed_run`], [`Role::claimed_task`]) instead of reading it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerBinding(Arc<WorkerInvocation>);
+
+/// What kind of process this runtime serves, resolved once when [`Base`]
 /// is built from the workspace binding and the worker invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Role {
@@ -17,7 +23,7 @@ pub enum Role {
     /// A registered owner checkout that serves local commands and drains.
     DrainOwner,
     /// A claimed managed worker, carrying its authenticated invocation.
-    Worker(Arc<WorkerInvocation>),
+    Worker(WorkerBinding),
     /// A replica checkout whose coordination state belongs to another machine.
     Replica {
         /// Stable machine id of the host that owns this workspace.
@@ -35,20 +41,6 @@ impl Role {
         Self::resolve_inputs(binding, worker_invocation, None)
     }
 
-    /// Re-resolve through [`Self::resolve_inputs`] when a compatibility builder
-    /// supplies or clears an explicit replica owner.
-    pub(crate) fn with_replica_owner_override(
-        &self,
-        binding: Option<&WorkspaceRuntimeBinding>,
-        owner_machine_id: Option<String>,
-    ) -> Self {
-        let worker_invocation = match self {
-            Self::Worker(invocation) => Some(Arc::clone(invocation)),
-            Self::Operator | Self::DrainOwner | Self::Replica { .. } => None,
-        };
-        Self::resolve_inputs(binding, worker_invocation, Some(owner_machine_id))
-    }
-
     /// The single function that computes [`Role`] from the workspace binding,
     /// the worker invocation, and any explicit replica-owner override.
     fn resolve_inputs(
@@ -57,7 +49,7 @@ impl Role {
         replica_owner_override: Option<Option<String>>,
     ) -> Self {
         if let Some(invocation) = worker_invocation {
-            return Self::Worker(invocation);
+            return Self::Worker(WorkerBinding(invocation));
         }
         match replica_owner_override {
             Some(Some(owner_machine_id)) => Self::Replica {
@@ -84,12 +76,26 @@ impl Role {
         }
     }
 
+    /// Re-resolve through [`Self::resolve_inputs`] when a compatibility builder
+    /// supplies or clears an explicit replica owner.
+    pub(crate) fn with_replica_owner_override(
+        &self,
+        binding: Option<&WorkspaceRuntimeBinding>,
+        owner_machine_id: Option<String>,
+    ) -> Self {
+        let worker_invocation = match self {
+            Self::Worker(WorkerBinding(invocation)) => Some(Arc::clone(invocation)),
+            Self::Operator | Self::DrainOwner | Self::Replica { .. } => None,
+        };
+        Self::resolve_inputs(binding, worker_invocation, Some(owner_machine_id))
+    }
+
     /// The bound worker invocation when this process is a claimed worker.
     /// Outside this crate a caller asks a fact below, the task access or the
     /// run's claim owner.
     pub(crate) fn invocation(&self) -> Option<&WorkerInvocation> {
         match self {
-            Self::Worker(invocation) => Some(invocation.as_ref()),
+            Self::Worker(WorkerBinding(invocation)) => Some(invocation.as_ref()),
             Self::Operator | Self::DrainOwner | Self::Replica { .. } => None,
         }
     }
@@ -131,7 +137,9 @@ impl Role {
     ) -> CoordinationAccess<W> {
         match self {
             Self::Operator | Self::DrainOwner => CoordinationAccess::Local,
-            Self::Worker(invocation) => CoordinationAccess::Claimed(bind_worker(invocation)),
+            Self::Worker(WorkerBinding(invocation)) => {
+                CoordinationAccess::Claimed(bind_worker(invocation))
+            }
             Self::Replica { owner_machine_id } => {
                 CoordinationAccess::Replica(owner_machine_id.clone())
             }
@@ -176,15 +184,10 @@ impl<W> CoordinationAccess<W> {
     }
 }
 
-impl RuntimeKernel {
-    /// The process's resolved role.
-    pub fn role(&self) -> &Role {
-        self.base().role()
-    }
-
+impl Base {
     /// The owner machine id when this runtime is a replica checkout, so a
     /// surface can tell that owner-only drain controls are not offered here.
     pub fn replica_owner_machine(&self) -> Option<&str> {
-        self.base().role().replica_owner()
+        self.role().replica_owner()
     }
 }

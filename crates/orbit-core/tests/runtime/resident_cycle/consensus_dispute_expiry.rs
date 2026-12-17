@@ -25,8 +25,8 @@ const AUTH_PASS: &str = concat!(
 /// A `no_approval` settlement disputed onto the leader list at a controlled
 /// time, after its original 72-hour expiry had already passed.
 struct Disputed {
-    peers: Vec<OrbitRuntime>,
-    home_rt: OrbitRuntime,
+    peers: Vec<Run>,
+    home_rt: Run,
     home: String,
     watched: String,
     requester: String,
@@ -75,6 +75,7 @@ impl Disputed {
             raised_at,
         );
         self.peers[0]
+            .stored()
             .stores()
             .task_history()
             .update_task_history(
@@ -103,7 +104,7 @@ impl Disputed {
 }
 
 fn dispute_after_expiry(fx: &mut Fixture, dispute_age: Duration) -> Disputed {
-    let home_seat = fx.runtime.workspace_label();
+    let home_seat = fx.runtime.base().workspace_label();
     std::fs::write(
         fx.global.join("config.toml"),
         format!(
@@ -111,7 +112,7 @@ fn dispute_after_expiry(fx: &mut Fixture, dispute_age: Duration) -> Disputed {
         ),
     )
     .unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, root) = super::drain_status_read::add_host_workspaces(fx, &["other", "swing"]);
     let home_rt = fx.runtime.clone();
 
@@ -231,7 +232,7 @@ fn a_disputed_request_keeps_its_channel_token_after_it_is_answered() {
         assert_eq!(open.expires_at, disputed.extended_expiry());
     }
     task::register_decision_channel(
-        rt,
+        rt.base(),
         CHANNEL,
         "human:operator",
         PLUGIN,
@@ -306,6 +307,7 @@ fn reversing_a_leader_settlement_after_the_original_expiry_stays_open() {
     fx.begin_cycle(&home_run, disputed.leader_started + Duration::minutes(11));
     let term = disputed
         .home_rt
+        .stored()
         .sqlite_store()
         .unwrap()
         .consensus_lease()
@@ -335,8 +337,8 @@ fn reversing_a_leader_settlement_after_the_original_expiry_stays_open() {
     assert_eq!(reversed.expires_at, disputed.extended_expiry());
 
     // The window the dispute opened still ends at its extended expiry.
-    let task_record = task::get_task(&disputed.peers[0], &disputed.requester).unwrap();
-    let history = task::get_task_history(&disputed.peers[0], &disputed.requester).unwrap();
+    let task_record = task::get_task(disputed.peers[0].stored(), &disputed.requester).unwrap();
+    let history = task::get_task_history(disputed.peers[0].stored(), &disputed.requester).unwrap();
     let read = |at| {
         orbit_types::task::decision_requests_from_history(&task_record, &history, None, at)
             .into_iter()
@@ -401,6 +403,7 @@ fn later_disputes_extend_each_escalation_across_original_expiry() {
         );
         let append_dispute = |dispute: &Value, at| {
             fixture.peers[0]
+                .stored()
                 .stores()
                 .task_history()
                 .update_task_history(
@@ -455,8 +458,9 @@ fn later_disputes_extend_each_escalation_across_original_expiry() {
         if source == ConsensusList::LeaderApproval {
             assert_eq!(route.list, ConsensusList::QuorumApproval);
             assert_eq!(route.panel.as_ref().unwrap().opened_at, latest);
-            let record = task::get_task(&fixture.peers[0], &fixture.requester).unwrap();
-            let history = task::get_task_history(&fixture.peers[0], &fixture.requester).unwrap();
+            let record = task::get_task(fixture.peers[0].stored(), &fixture.requester).unwrap();
+            let history =
+                task::get_task_history(fixture.peers[0].stored(), &fixture.requester).unwrap();
             let later = orbit_types::task::decision_requests_from_history(
                 &record,
                 &history,

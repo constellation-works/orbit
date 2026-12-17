@@ -5,11 +5,11 @@ use orbit_common::protocol::tool_input::{optional_string, optional_u32_alias, re
 use orbit_types::identity::normalize_optional_attribution_label;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::runtime::command_exec::RemoteCommandParams;
 
 pub(super) fn exec(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -27,7 +27,7 @@ pub(super) fn exec(
         model.as_deref().or(agent.as_deref()),
         model.as_deref(),
     )
-    .unwrap_or_else(|| runtime.actor_label().to_string());
+    .unwrap_or_else(|| runtime.base().actor_label().to_string());
 
     let result = runtime.execute_remote_command(RemoteCommandParams {
         argv,

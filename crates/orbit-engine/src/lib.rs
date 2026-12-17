@@ -13,9 +13,7 @@
 //!   crate root
 //! - [`RuntimeHost`] — the single capability boundary used by job execution,
 //!   the supertrait of [`RunLifecycle`], [`ReviewGate`], [`HostEnvironment`],
-//!   [`Dispatch`] and [`Recovery`]
-//! - [`RuntimeHostProcessEnvironment`] — the required process environment
-//!   capability inherited by [`RuntimeHost`]
+//!   [`Dispatch`], and [`Recovery`]
 //! - [`RuntimeHostRunSettings`] — the [`RunSettings`] a host resolved once
 //!   when it was built, a supertrait of [`HostEnvironment`]
 //! - [`execute_deterministic_action`] — the built-in automation actions
@@ -45,7 +43,6 @@ mod context;
 mod executor;
 mod sandbox_spawn;
 mod template;
-
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
@@ -60,24 +57,27 @@ pub use activity_job::{
 pub use context::{
     AGENT_STALL_MINUTES, AutoTaskAdmission, AutoTaskObservation, AutoTaskReadiness,
     AutoTaskStepRequest, ClaimExecutionContext, CompletionObservationAdmission,
-    CompletionOwnerLiveness, CrewConfig, FinalRecoveryAdmission, FinalRecoveryAdmissionRequest,
-    FinalRecoveryApplication, FinalRecoveryApplied, GeneratedPath, HandoffLandingContext,
-    HandoffLandingStep, HandoffLandingUpdate, PLUGIN_BROKER_ENV, PluginBrokerHandle,
-    PluginBrokerRun, PrAutoFixAdmission, PrAutoFixRequest, PrConfig,
-    PublishedCompletionObservation, RebaseRecoveryAttemptScope, ResolvedActivityTools,
-    ReviewLandingRequest, ReviewReleaseRequest, ReviewReportCorrectionRequest,
-    ReviewerInvocationRequest, RuntimeHost, RuntimeHostProcessEnvironment, RuntimeHostRunSettings,
-    STEP_RECOVERY_DECISION_SCHEMA_VERSION, ScratchGcEntry, ScratchGcReport, ScriptStepEnd,
+    CompletionOwnerLiveness, CrewConfig, DeliverySettings, ExecutionSettings,
+    FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
+    FinalRecoveryApplied, GeneratedPath, HandoffLandingContext, HandoffLandingStep,
+    HandoffLandingUpdate, PLUGIN_BROKER_ENV, PluginBrokerHandle, PluginBrokerRun,
+    PrAutoFixAdmission, PrAutoFixRequest, PrConfig, PublishedCompletionObservation,
+    RebaseRecoveryAttemptScope, ResolvedActivityTools, ReviewLandingRequest, ReviewReleaseRequest,
+    ReviewReportCorrectionRequest, ReviewerInvocationRequest, RuntimeHost, RuntimeHostRunSettings,
+    STEP_RECOVERY_DECISION_SCHEMA_VERSION, SUPERVISION_VARIABLES, ScratchGcEntry, ScratchGcReport,
+    ScriptActEnd, ScriptActLoaded, ScriptActRefusal, ScriptStepEnd, ScriptStepLine,
     ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun, SteeringGateReading,
     SteeringRoundAdmission, StepRecoveryDecisionRead, StepRecoveryDecisionRequest,
     StepRecoveryDecisionSlot, StepRecoveryVerdict, TaskActivityUpdate, TaskAutomationUpdate,
-    UnlockedPathValidation, ValidatedTree, WORKFLOW_RUN_FAILED_EVENT,
-    WORKFLOW_RUN_INTERRUPTED_EVENT, WORKTREE_PARKED_RECLAIM_AFTER_HOURS, WorktreeGcTaskLookup,
-    admit_published_completion_observation, baseline_red_hold_update,
+    UnlockedPathValidation, ValidatedTree, VcsEnvironment, WORKFLOW_RUN_FAILED_EVENT,
+    WORKFLOW_RUN_INTERRUPTED_EVENT, WORKTREE_PARKED_RECLAIM_AFTER_HOURS, WorkerClaim,
+    WorktreeGcTaskLookup, admit_published_completion_observation, baseline_red_hold_update,
     blocked_workflow_failure_update, blocked_workflow_interruption_update,
     blocked_workflow_owner_signoff_update,
 };
-pub use context::{Dispatch, HostEnvironment, Recovery, ReviewGate, RunLifecycle, RunSettings};
+pub use context::{
+    CompletionPollWait, Dispatch, HostEnvironment, Recovery, ReviewGate, RunLifecycle, RunSettings,
+};
 pub use executor::automation::ci::log_signature as ci_log_signature;
 pub use executor::automation::ci::run_event as ci_run_event;
 pub use executor::automation::execute_action as execute_deterministic_action;
@@ -99,8 +99,9 @@ pub use executor::automation::vcs::{
     BaselineHoldStatus, CheckState, ClaimedKnownRed, DependencyDeliveryEvidence,
     DependencyDeliveryScan, KnownRedUnconfirmed, PullRequestStatus, WORKTREE_IDENTITY_INPUT_KEYS,
     WorktreeGcOptions, WorktreeGcRecovery, WorktreeGcResult, WorktreeReclaimReport,
-    baseline_hold_status, classify_rollup_context, collect_worktrees, compose_squash_merge_message,
-    fetch_remote_base, judge_light_delivery, judge_light_delivery_with_key,
+    baseline_hold_status, capture_uncommitted_diff, classify_owed_rollup_context,
+    classify_rollup_context, collect_worktrees, compose_squash_merge_message, fetch_remote_base,
+    judge_light_delivery, judge_light_delivery_with_key, paths_have_unresolved_adoption_conflicts,
     recorded_baseline_hold_status, review_skip_decision, run_deferral_probe, run_review_skip_guard,
     run_worktree_has_reclaim_output, run_worktree_paths, undelivered_dependency_for_admission,
     validate_claim_new_paths, verify_claimed_known_red, verify_claimed_known_red_base,
@@ -108,12 +109,13 @@ pub use executor::automation::vcs::{
 };
 pub use executor::automation::vcs::{MergedBaseRefresh, verify_merged_base_refresh};
 pub use executor::automation::vcs::{PR_MERGE_ATTRIBUTION_FIELD, PRIVATE_VCS_PR_MERGE};
-pub use executor::automation::vcs::{bind_completion_core_hold, completion_core_capacity_restored};
+pub use executor::automation::vcs::{
+    bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
+};
 pub use orbit_agent::provider_supports_continuity;
 
 #[cfg(test)]
 #[path = "../tests/support/git.rs"]
 mod git_test_support;
-
 #[cfg(test)]
 mod tests;

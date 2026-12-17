@@ -419,7 +419,6 @@ fn antigravity_quota_command_ignores_unknown_and_invalid_control_data() {
         ("remaining_fraction", json!(1.1)),
         ("remaining_fraction", Value::Null),
         ("reset_time", json!("invalid")),
-        ("reset_time", Value::Null),
         ("disabled", json!(true)),
         ("disabled", json!("false")),
     ] {
@@ -448,8 +447,30 @@ fn antigravity_quota_command_ignores_unknown_and_invalid_control_data() {
             now,
         )
     };
+    let body = json!({
+        "status":"SUCCESS",
+        "command":{"name":"usage", "data":{"groups":[{"buckets":[
+            {"id":"3p-weekly", "window":"weekly", "remaining_fraction":1.0},
+            {"id":"3p-5h", "window":"5h", "remaining_fraction":1.0, "reset_time":null},
+            {"id":"gemini-5h", "window":"5h", "remaining_fraction":1.0, "reset_time":""}
+        ]}]}}
+    });
+    let no_reset_snapshot = provider_usage_snapshot(
+        Provider::Antigravity,
+        body.to_string().as_bytes(),
+        None,
+        now,
+    );
+    assert!(no_reset_snapshot.complete);
+    assert_eq!(no_reset_snapshot.observations.len(), 5);
+    assert!(no_reset_snapshot.observations.iter().all(|reading| {
+        !reading.exhausted && reading.used_percent == Some(0.0) && reading.resets_at.is_none()
+    }));
     let mut unreadable = bucket.clone();
     unreadable["reset_time"] = json!("invalid");
+    assert!(!snapshot(unreadable).complete);
+    let mut unreadable = bucket.clone();
+    unreadable["reset_time"] = json!(42);
     assert!(!snapshot(unreadable).complete);
     assert!(snapshot(bucket.clone()).complete);
     let mut other = bucket.clone();
@@ -496,6 +517,39 @@ fn grok_billing_records_the_reported_weekly_window_without_invocation_tokens() {
     assert!(reading.gating && !reading.exhausted);
     assert_eq!(reading.account, None);
     assert_eq!(reading.model, None);
+}
+
+#[test]
+fn grok_weekly_reset_requires_a_matching_active_unified_billing_period() {
+    use serde_json::{Value, json};
+    let now = Utc.with_ymd_and_hms(2026, 10, 24, 5, 0, 0).unwrap();
+    let mut reset: Value = serde_json::from_slice(GROK_BILLING).unwrap();
+    let config = reset["config"].as_object_mut().unwrap();
+    config.remove("creditUsagePercent");
+    let products = config.remove("productUsage").unwrap();
+    let read = |body: &Value| {
+        provider_usage_windows(Provider::Grok, body.to_string().as_bytes(), None, now)
+    };
+    let windows = read(&reset);
+    assert_eq!(windows.len(), 1);
+    assert_eq!(windows[0].used_percent, Some(0.0));
+    assert!(windows[0].gating && !windows[0].exhausted);
+    for (key, value) in [
+        ("productUsage", products),
+        ("creditUsagePercent", Value::Null),
+        ("isUnifiedBillingUser", json!(false)),
+        ("billingPeriodEnd", json!("2026-11-01T02:17:29.354Z")),
+        ("billingPeriodStart", Value::Null),
+    ] {
+        let mut invalid = reset.clone();
+        invalid["config"][key] = value;
+        assert!(read(&invalid).is_empty(), "{key}");
+    }
+    let later = now + chrono::Duration::days(7);
+    assert!(
+        provider_usage_windows(Provider::Grok, reset.to_string().as_bytes(), None, later)
+            .is_empty()
+    );
 }
 
 #[test]

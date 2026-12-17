@@ -8,10 +8,14 @@ Arguments:
 
 Options:
       --first-party
-          Treat the source as a verified first-party checkout, so an `origin: orbit` manifest is validated as it would be on install
+          Treat the source as a verified first-party checkout
+          
+          An `origin: orbit` manifest is then validated as it would be on install.
 
       --render
-          Print the effective sandbox profile and child environment for the registered workspace without executing the backend. Outside one, render with host config; use `--workspace` for workspace config
+          Print the effective sandbox profile and child environment without running the backend
+          
+          Uses the registered workspace's config. Outside one, renders with host config; use `--workspace` for workspace config.
 
   -h, --help
           Print help (see a summary with '-h')

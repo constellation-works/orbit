@@ -24,7 +24,7 @@
 //! Operator capability is enforced uniformly across every entry point by the
 //! ORB-10453 governed-operation chokepoint before this method is ever reached;
 //! this method owns the rest of the gate the capability check cannot see —
-//! the workspace claim ([`RuntimeKernel::require_workspace_claim`]), the
+//! the workspace claim ([`Stored::require_workspace_claim`]), the
 //! working-directory confinement, and the
 //! audit record naming what actually ran.
 
@@ -38,7 +38,7 @@ use serde_json::json;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use crate::RuntimeKernel;
+use crate::stored::Stored;
 use crate::stored::audit::coordination::{
     CoordinationAuditEvent, CoordinationAuditOutcome, record_coordination_audit_event_with_outcome,
 };
@@ -77,7 +77,7 @@ const OUTPUT_LIMIT_BYTES: usize = 4 * 1024 * 1024;
 /// exceeded the limit.
 const ARG_LIST_TOO_LONG_MESSAGE: &str = "command could not start: its arguments or environment exceed the OS size limit; reduce argument size or count, or move the input to a file or stdin the program reads";
 
-/// Parameters for [`RuntimeKernel::execute_remote_command`], already parsed and
+/// Parameters for [`Stored::execute_remote_command`], already parsed and
 /// typed by the tool-dispatch layer.
 pub struct RemoteCommandParams {
     pub argv: Vec<String>,
@@ -88,7 +88,7 @@ pub struct RemoteCommandParams {
     pub timeout_ms: Option<u64>,
 }
 
-impl RuntimeKernel {
+impl Stored {
     /// Run `params.argv` in `params.working_directory` after the workspace
     /// claim admits the caller, and audit the attempt regardless of outcome.
     ///
@@ -99,8 +99,9 @@ impl RuntimeKernel {
         params: RemoteCommandParams,
     ) -> Result<ExecutionResult, OrbitError> {
         self.require_workspace_claim(COMMAND_TOOL_NAME, params.claim_token.as_deref())?;
-        let working_directory =
-            self.resolve_workspace_cwd("working_directory", &params.working_directory)?;
+        let working_directory = self
+            .base()
+            .resolve_workspace_cwd("working_directory", &params.working_directory)?;
 
         let mut argv = params.argv.into_iter();
         let program = argv
@@ -111,7 +112,7 @@ impl RuntimeKernel {
             .chain(args.clone())
             .collect();
 
-        let env_pairs = command_exec_child_env(self.env());
+        let env_pairs = command_exec_child_env(self.base().env());
 
         let timeout_ms = params
             .timeout_ms
@@ -214,7 +215,7 @@ impl RuntimeKernel {
                     "argv": argv_redacted,
                     "working_directory": working_directory.display().to_string(),
                     "caller": params.actor,
-                    "workspace": self.paths().repo_root.to_string_lossy(),
+                    "workspace": self.base().paths().repo_root.to_string_lossy(),
                 }),
             },
             Some(outcome),

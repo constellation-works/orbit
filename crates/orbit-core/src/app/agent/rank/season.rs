@@ -12,7 +12,7 @@ use std::io::Read as _;
 use std::path::PathBuf;
 
 use super::measures::{MEASURE_COUNT, MEASURES};
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Bumped whenever a measure's definition, weight or attribution rule
 /// changes, which starts a new season: scales calibrated under an older
@@ -109,9 +109,7 @@ impl RankSeasons {
 /// The workspace's calibrated ranking seasons; none before the first
 /// `orbit agents rank calibrate`. An unreadable file is an error rather
 /// than an empty history, so a calibration never overwrites it.
-pub(in crate::app::agent) fn agent_rank_seasons(
-    rt: &OrbitRuntime,
-) -> Result<RankSeasons, OrbitError> {
+pub(in crate::app::agent) fn agent_rank_seasons(rt: &Base) -> Result<RankSeasons, OrbitError> {
     let path = path(rt);
     let mut text = String::new();
     match open_read_only_no_follow(&path).and_then(|mut file| file.read_to_string(&mut text)) {
@@ -129,16 +127,13 @@ pub(in crate::app::agent) fn agent_rank_seasons(
     })
 }
 
-pub(super) fn write_agent_rank_seasons(
-    rt: &OrbitRuntime,
-    seasons: &RankSeasons,
-) -> Result<(), OrbitError> {
+pub(super) fn write_agent_rank_seasons(rt: &Base, seasons: &RankSeasons) -> Result<(), OrbitError> {
     let path = path(rt);
     let text = serde_json::to_string_pretty(seasons)
         .map_err(|error| OrbitError::Store(format!("serialize ranking seasons: {error}")))?;
     atomic_write_text(&path, &text).map_err(|error| OrbitError::from_write_io(&path, error))
 }
 
-fn path(runtime: &OrbitRuntime) -> PathBuf {
+fn path(runtime: &Base) -> PathBuf {
     runtime.paths().state_dir.join(SEASONS_FILE)
 }

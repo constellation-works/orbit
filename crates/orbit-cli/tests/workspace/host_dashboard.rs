@@ -4,7 +4,8 @@
 //!
 //! The dashboard and `orbit host … --json` agree on shared row fields, typed
 //! refusals, and `hosts.toml` bytes. The operator dashboard also advertises a
-//! local Unix socket.
+//! local Unix socket, and takes writes only from a browser enrolled with a
+//! ticket from `orbit web open`.
 
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use serde_json::{Value, json};
@@ -19,10 +20,14 @@ use crate::child_guard::ChildGuard;
 use crate::git_repo;
 use crate::host_fleet::{Fleet, host_row};
 
+const PRESS_TOKEN_HEADER: &str = "x-orbit-press-token";
+
 pub(crate) struct Dashboard {
     _server: ChildGuard,
     client: Client,
     origin: String,
+    /// The press token this client enrolled with on an operator dashboard.
+    press_token: Option<String>,
 }
 
 impl Dashboard {
@@ -55,7 +60,7 @@ impl Dashboard {
             .strip_prefix("Dashboard listening on http://")
             .unwrap_or_else(|| panic!("dashboard announcement: {announcement:?}"))
             .to_string();
-        Self {
+        let mut dashboard = Self {
             _server: server,
             client: Client::builder()
                 .no_proxy()
@@ -63,7 +68,12 @@ impl Dashboard {
                 .build()
                 .expect("HTTP client"),
             origin: format!("http://{authority}"),
+            press_token: None,
+        };
+        if operator {
+            dashboard.press_token = Some(dashboard.enrol(fleet, &authority));
         }
+        dashboard
     }
 
     pub(crate) fn get(&self, path: &str) -> (u16, Value) {
@@ -73,10 +83,44 @@ impl Dashboard {
     /// A mutation from the dashboard's own page: Origin matches the server.
     pub(crate) fn send(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
         let mut request = self.request(method, path).header("origin", &self.origin);
+        if let Some(token) = &self.press_token {
+            request = request.header(PRESS_TOKEN_HEADER, token);
+        }
         if let Some(body) = body {
             request = request.json(&body);
         }
         reply(request.send().expect("mutation"))
+    }
+
+    /// Enrol this client as the operator's browser: a ticket from
+    /// `orbit web open --no-open`, traded at `POST /api/session`.
+    fn enrol(&self, fleet: &Fleet, authority: &str) -> String {
+        let port = authority.rsplit_once(':').expect("a port").1;
+        let output = fleet
+            .process(
+                &fleet.local.home,
+                &fleet.local_repo,
+                &["web", "open", "--no-open", "--port", port],
+            )
+            .stderr(Stdio::null())
+            .output()
+            .expect("run orbit web open");
+        assert!(output.status.success(), "orbit web open: {output:?}");
+        let url = String::from_utf8(output.stdout).expect("UTF-8 ticket URL");
+        let ticket = url
+            .trim()
+            .split_once("#press-ticket=")
+            .unwrap_or_else(|| panic!("a ticket URL: {url:?}"))
+            .1;
+        let (status, body) = reply(
+            self.request("POST", "/api/session")
+                .header("origin", &self.origin)
+                .json(&json!({ "ticket": ticket }))
+                .send()
+                .expect("trade the ticket"),
+        );
+        assert_eq!(status, 200, "ticket trade: {body}");
+        body["token"].as_str().expect("a press token").to_string()
     }
 
     fn request(&self, method: &str, path: &str) -> RequestBuilder {
@@ -140,6 +184,9 @@ fn assert_operator_host_list_matches_cli(dashboard: &Value, cli: &Value) {
 #[test]
 fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() {
     let fleet = Fleet::new();
+    if !fleet.has_forward_socket() {
+        return;
+    }
     let alpha = fleet.install("alpha", "alpha", "AL");
     let beta = fleet.install("beta", "beta", "BE");
     fleet.route("alpha", &alpha, "plain");
@@ -199,7 +246,31 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
     assert!(fleet.hosts_bytes().is_none(), "and writes nothing");
     let listing = ok(dashboard.get("/api/hosts?probe=false"));
     assert_eq!(listing["host_edit"]["authorized"], true, "{listing}");
-    assert!(host_edit_rows(&fleet).is_empty());
+    let denied_rows = host_edit_rows(&fleet);
+    assert_eq!(
+        denied_rows.len(),
+        3,
+        "each denied edit records a dashboard.operations row: {denied_rows:?}"
+    );
+    for (row, (operation, target)) in
+        denied_rows
+            .iter()
+            .zip([("add", "unread"), ("rename", "alpha"), ("remove", "alpha")])
+    {
+        assert_eq!(row["command"], "dashboard.operations", "{row}");
+        assert_eq!(row["status"], "denied", "{row}");
+        assert_eq!(row["target_id"], target, "{row}");
+        assert!(
+            row["error_message"]
+                .as_str()
+                .is_some_and(|message| !message.is_empty()),
+            "{row}"
+        );
+        let arguments: Value =
+            serde_json::from_str(row["arguments_json"].as_str().unwrap()).unwrap();
+        assert_eq!(arguments["operation"], operation, "{row}");
+    }
+    let denied_count = denied_rows.len();
 
     // The ssh value is an SSH destination and nothing else, refused before
     // any process starts; the body takes no command or extra fields.
@@ -219,8 +290,16 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
         );
     }
     let edit_rows = host_edit_rows(&fleet);
-    assert_eq!(edit_rows.len(), 7, "each invalid SSH edit is audited");
-    assert!(edit_rows.iter().all(|row| row["status"] == "failure"));
+    assert_eq!(
+        edit_rows.len() - denied_count,
+        7,
+        "each invalid SSH edit is audited"
+    );
+    assert!(
+        edit_rows[denied_count..]
+            .iter()
+            .all(|row| row["status"] == "failure")
+    );
     for body in [
         json!({ "ssh": "alpha", "command": "orbit mcp serve" }),
         json!({ "ssh": "alpha", "options": ["-oProxyCommand=evil"] }),
@@ -418,7 +497,8 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
 
     // Every edit that reached the host file left one row, oldest first: its
     // operation, the host, how it ended and the dashboard session.
-    let rows = host_edit_rows(&fleet);
+    let all_rows = host_edit_rows(&fleet);
+    let rows = &all_rows[denied_count..];
     let row = |operation: &str, target: &str, force: Option<bool>| -> &Value {
         let matching: Vec<_> = rows
             .iter()
@@ -463,7 +543,7 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
     refused_with(row("remove", "local-box", None), "host_is_local");
     let session = rows[0]["session_id"].as_str().expect("session");
     assert!(session.starts_with("web-operator"), "{session}");
-    for row in &rows {
+    for row in rows {
         assert_eq!(row["command"], "dashboard.operations", "{row}");
         assert_eq!(row["session_id"], session, "one dashboard session: {row}");
         assert_ne!(

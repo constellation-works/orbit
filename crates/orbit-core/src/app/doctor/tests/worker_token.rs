@@ -6,6 +6,7 @@ use crate::app::doctor::worker_token::{
 };
 
 const OAUTH_TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
+
 const API_KEY: &str = "ANTHROPIC_API_KEY";
 
 fn names(list: &[&str]) -> Vec<String> {

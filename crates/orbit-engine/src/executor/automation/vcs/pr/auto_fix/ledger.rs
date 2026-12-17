@@ -6,9 +6,9 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::super::super::push::record_published_pr_head;
 use super::{admission, verdict};
 use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate};
+use crate::executor::automation::vcs::push::record_published_pr_head;
 
 /// Retain the failed and passing exact-head evidence before refreshing.
 pub(in crate::executor::automation::vcs::pr) fn record_landed_repair<

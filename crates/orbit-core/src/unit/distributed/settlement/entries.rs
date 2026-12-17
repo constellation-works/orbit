@@ -1,15 +1,14 @@
 //! The reports a pull drain's run pages print: refused settlements, pending
 //! deliveries and a leaf's owner claim. The settle-only pass's per-admission
-//! entry and a drain's claimed leaves are contracts in
-//! `application::contracts`.
+//! entry and a drain's claimed leaves are contracts in `app::run`.
 
 use chrono::{DateTime, Utc};
 use orbit_store::contract::{LocalPullAdmission, LocalPullPhase};
 use serde::Serialize;
 
-use crate::application::contracts::SETTLEMENT_REFUSAL_REMEDY;
+use crate::app::run::SETTLEMENT_REFUSAL_REMEDY;
 
-pub use crate::application::contracts::{PullLeafClaim, RefusedPullSettlement};
+pub use crate::app::run::{PullLeafClaim, RefusedPullSettlement};
 
 /// The first wait after the owner refuses a pending settlement while it still
 /// holds the claim [ORB-13979]. Each further refusal doubles it, up to

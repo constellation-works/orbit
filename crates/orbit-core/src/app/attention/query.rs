@@ -1,9 +1,9 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_common::governance::attention::{
-    cursor,
-    filter::{AttentionFilter, attention_strings},
-    page::{AttentionPageCursor, AttentionPageInput, attention_order, attention_public_page},
+use orbit_common::governance::attention::cursor;
+use orbit_common::governance::attention::filter::{AttentionFilter, attention_strings};
+use orbit_common::governance::attention::page::{
+    AttentionPageCursor, AttentionPageInput, attention_order, attention_public_page,
 };
 use orbit_types::identity::AcknowledgedHost;
 use orbit_types::tool::{
@@ -12,88 +12,148 @@ use orbit_types::tool::{
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::{host, provider_source, runtime_source, source};
-use crate::{
-    OrbitRuntime,
-    runtime::authorization::resolved_caller_capabilities,
-    runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope},
-};
+use crate::runtime::Run;
+use crate::runtime::Stored;
+use crate::runtime::authorization::resolved_caller_capabilities;
+use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
 /// Strictly increasing severity age thresholds, in hours.
 ///
 /// The former `attention.age_bump_hours` default, fixed when the key was removed [ORB-22808].
 pub(super) const ATTENTION_AGE_BUMP_HOURS: [u32; 2] = [24, 72];
+
 /// Failed-run lookback, in hours.
 ///
 /// The former `attention.run_window_hours` default, fixed when the key was removed [ORB-22808].
 pub(super) const ATTENTION_RUN_WINDOW_HOURS: u32 = 48;
+
 /// Wall-clock minutes after which a running run counts as stuck.
 ///
 /// The former `attention.run_stuck_after_minutes` default, fixed when the key was removed [ORB-22808].
 pub(super) const ATTENTION_RUN_STUCK_AFTER_MINUTES: u32 = 120;
+
 /// Provider CI read cache lifetime, in seconds.
 ///
 /// The former `attention.ci_cache_seconds` default, fixed when the key was removed [ORB-22808].
 pub(super) const ATTENTION_CI_CACHE_SECONDS: u64 = 60;
+
 /// Per-source read deadline, in seconds.
 ///
 /// The former `attention.source_timeout_seconds` default, fixed when the key was removed [ORB-22808].
 pub(super) const ATTENTION_SOURCE_TIMEOUT_SECONDS: u64 = 10;
+
 /// Maximum candidates one workspace contributes.
 ///
 /// The former `attention.per_workspace_item_cap` default, fixed when the key was removed [ORB-22808].
 const ATTENTION_PER_WORKSPACE_ITEM_CAP: usize = 200;
 
+/// Workspaces one attention read reads at once.
+///
+/// A fixed count, not the CPU count: a workspace read mostly waits on its
+/// store, and one host's whole fleet (16 workspaces on the busiest) must fit
+/// the federated fan-out budget together [ORB-35142].
+const ATTENTION_WORKSPACE_READ_WORKERS: usize = 16;
+
+/// Outer per-workspace fan-out bound inside one attention query, in seconds.
+///
+/// Sits above [`ATTENTION_SOURCE_TIMEOUT_SECONDS`] so a single slow source inside
+/// a healthy workspace still yields its per-source degraded entry, and well
+/// below the 20s federated fan-out budget so a stalled workspace in a batch
+/// returns completed workspaces before the outer deadline.
+const ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS: u64 = 12;
+
 /// Read-only candidate attention query for resident due checks: reads runtime
 /// sources for covered workspaces and reads forge-backed kinds (`ci_red`,
 /// `review_delivery_stalled`) only from cached observations, without calling
 /// any provider.
-pub struct ResidentDueAttention<'a>(pub &'a OrbitRuntime);
+pub struct ResidentDueAttention<'a>(pub &'a Run);
 
 impl ResidentDueAttention<'_> {
     /// Execute a cache-only resident due attention read scoped to
-    /// `covered_workspaces`.
+    /// `covered_workspaces` at the current clock time, returning the full
+    /// candidate envelope including `degraded` and `counts.truncated`.
+    #[cfg(feature = "test-support")]
     pub fn query(
+        &self,
+        input: Value,
+        covered_workspaces: &BTreeSet<String>,
+    ) -> Result<AttentionEnvelope, OrbitError> {
+        self.query_at(input, covered_workspaces, Utc::now())
+    }
+
+    /// Execute a cache-only resident due attention read scoped to
+    /// `covered_workspaces` at `now`, returning the full candidate envelope
+    /// including `degraded` and `counts.truncated`.
+    pub fn query_at(
         &self,
         mut input: Value,
         covered_workspaces: &BTreeSet<String>,
-    ) -> Result<Vec<orbit_types::tool::AttentionItem>, OrbitError> {
+        now: DateTime<Utc>,
+    ) -> Result<AttentionEnvelope, OrbitError> {
         if let Some(object) = input.as_object_mut() {
             object.insert("candidate_read".into(), Value::Bool(true));
         }
-        let response = AttentionQueryExec(self.0).envelope(
+        AttentionQueryExec(self.0).envelope(
             input,
             &ToolSessionContext::default(),
             Some(covered_workspaces),
             source::ProviderRead::CacheOnly,
-        )?;
-        Ok(response.items)
+            Duration::from_secs(ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS),
+            now,
+        )
     }
 }
 
-struct AttentionQueryExec<'a>(&'a OrbitRuntime);
+struct AttentionQueryExec<'a>(&'a Run);
 
 impl AttentionQueryExec<'_> {
+    fn query_json(
+        &self,
+        input: Value,
+        session_context: &ToolSessionContext,
+        resident_scope: Option<&BTreeSet<String>>,
+        workspace_read_timeout: Duration,
+    ) -> Result<Value, OrbitError> {
+        let response = self.envelope(
+            input,
+            session_context,
+            resident_scope,
+            source::ProviderRead::Live,
+            workspace_read_timeout,
+            Utc::now(),
+        )?;
+        serde_json::to_value(response).map_err(|error| {
+            OrbitError::Execution(format!("serialize attention response: {error}"))
+        })
+    }
+
     fn envelope(
         &self,
         input: Value,
         session_context: &ToolSessionContext,
         resident_scope: Option<&BTreeSet<String>>,
         provider_read: source::ProviderRead,
+        workspace_read_timeout: Duration,
+        now: DateTime<Utc>,
     ) -> Result<AttentionEnvelope, OrbitError> {
         let runtime = self.0;
         let filter = AttentionFilter::parse(input)?;
-        let operator = resolved_caller_capabilities(runtime.env(), session_context)
+        let operator = resolved_caller_capabilities(runtime.base().env(), session_context)
             .contains(&McpCapability::Operator);
-        let machine = orbit_config::load_machine_settings(&runtime.global_root())?;
+        let machine = orbit_config::load_machine_settings(&runtime.base().global_root())?;
         let host = AttentionHost {
             machine_id: runtime
+                .stored()
                 .automation_machine_identity()
                 .map(str::to_owned)
                 .or(machine.id)
                 .unwrap_or_else(|| "local".into()),
             name: runtime
+                .stored()
                 .automation_execution_location()
                 .and_then(|location| location.machine_name.clone())
                 .or(machine.name)
@@ -101,6 +161,7 @@ impl AttentionQueryExec<'_> {
         };
         let hosts = attention_strings(&filter.input, "host");
         let known_hosts = runtime
+            .stored()
             .workspace_catalog()
             .map(|catalog| catalog.attention_registered_hosts())
             .transpose()?
@@ -123,15 +184,15 @@ impl AttentionQueryExec<'_> {
         let selectors = attention_strings(&filter.input, "workspace");
         let all = filter.input["all"] == true
             || (selectors.is_empty()
-                && runtime.workspace_runtime_binding().is_none()
-                && runtime.workspace_catalog().is_some());
+                && runtime.base().workspace_runtime_binding().is_none()
+                && runtime.stored().workspace_catalog().is_some());
         let scope = WorkspaceScope::from_inputs(selectors.clone(), all);
         // An unbound host runtime lends the registry, but has no task partition.
-        let current = if runtime.workspace_runtime_binding().is_some()
+        let current = if runtime.base().workspace_runtime_binding().is_some()
             || !scope.is_federated()
-            || runtime.workspace_catalog().is_none()
+            || runtime.stored().workspace_catalog().is_none()
         {
-            Some(attention_local_workspace(runtime)?)
+            Some(attention_local_workspace(runtime.stored())?)
         } else {
             None
         };
@@ -141,7 +202,7 @@ impl AttentionQueryExec<'_> {
                 .map(|current| FederatedWorkspaceTarget {
                     workspace_id: current.id.clone(),
                     name: current.name.clone(),
-                    repo_root: runtime.paths().repo_root.clone(),
+                    repo_root: runtime.base().paths().repo_root.clone(),
                 })
                 .ok_or_else(|| {
                     OrbitError::InvalidInput(
@@ -150,11 +211,9 @@ impl AttentionQueryExec<'_> {
                     )
                 })
         };
-        let mut opened = Vec::new();
         let mut workspaces = Vec::new();
         let mut items = Vec::new();
         let mut degraded = Vec::new();
-        let now = Utc::now();
         let acknowledged = known_hosts
             .into_iter()
             .filter(|peer| {
@@ -175,12 +234,20 @@ impl AttentionQueryExec<'_> {
         let mut source_costs = BTreeMap::new();
         let mut matching_before_cap = 0usize;
         let mut capped = false;
+        let mut stale_selectors = Vec::new();
         let targets = if matches!(scope, WorkspaceScope::Current) {
             vec![current_target()?]
-        } else if let Some(catalog) = runtime.workspace_catalog() {
-            catalog
-                .resolve_scope(&scope)
-                .map_err(|error| OrbitError::InvalidInput(format!("unknown_workspace: {error}")))?
+        } else if let Some(catalog) = runtime.stored().workspace_catalog() {
+            match &scope {
+                WorkspaceScope::Selectors(selectors) if filter.candidate_read => {
+                    let partial = catalog.resolve_selectors_partial(selectors)?;
+                    stale_selectors = partial.failed;
+                    partial.targets
+                }
+                _ => catalog.resolve_scope(&scope).map_err(|error| {
+                    OrbitError::InvalidInput(format!("unknown_workspace: {error}"))
+                })?,
+            }
         } else if !all
             && current.as_ref().is_some_and(|current| {
                 selectors
@@ -188,6 +255,22 @@ impl AttentionQueryExec<'_> {
                     .all(|selector| selector == &current.id || selector == &current.name)
             })
         {
+            vec![current_target()?]
+        } else if filter.candidate_read
+            && !all
+            && let Some(current_ws) = current.as_ref()
+            && selectors
+                .iter()
+                .any(|selector| selector == &current_ws.id || selector == &current_ws.name)
+        {
+            for selector in &selectors {
+                if selector != &current_ws.id && selector != &current_ws.name {
+                    stale_selectors.push((
+                        selector.clone(),
+                        OrbitError::unknown_workspace_selector(selector),
+                    ));
+                }
+            }
             vec![current_target()?]
         } else {
             return Err(OrbitError::InvalidInput(
@@ -211,116 +294,84 @@ impl AttentionQueryExec<'_> {
             .cloned()
             .collect::<Vec<_>>();
         let targets = if !hosts.is_empty() && !names_local_host {
+            stale_selectors.clear();
             Vec::new()
         } else {
             targets
         };
+        for (selector, error) in stale_selectors {
+            let workspace = AttentionWorkspace::local(selector, "");
+            degraded.extend(workspace_unavailable_degraded(
+                &workspace,
+                &filter,
+                "source_unavailable",
+                format!("unknown_workspace: {error}"),
+            ));
+        }
         let mut seen_workspaces = BTreeSet::new();
+        let targets = targets
+            .into_iter()
+            .filter(|target| seen_workspaces.insert(target.workspace_id.clone()))
+            .collect::<Vec<_>>();
+        // Each workspace is read on its own worker up to the workspace read
+        // deadline; a stalled workspace cannot withhold completed siblings
+        // through the outer federated fan-out deadline. Everything that depends
+        // on read order runs below, in target order.
+        let reader = Arc::new(WorkspaceRead {
+            runtime: runtime.clone(),
+            current: current.clone(),
+            session_context: session_context.clone(),
+            resident_scope: resident_scope.cloned(),
+            host: host.clone(),
+            filter: filter.clone(),
+            now,
+            operator,
+            provider_read,
+        });
+        let deadline = Instant::now() + workspace_read_timeout;
+        let reads = crate::fan_out::fan_out_until_with_workers(
+            targets.clone(),
+            ATTENTION_WORKSPACE_READ_WORKERS,
+            deadline,
+            move |target| reader.read(&target),
+        );
         let mut host_health_withheld = false;
         let mut seen_notice_items = BTreeSet::new();
-        for target in targets {
-            if !seen_workspaces.insert(target.workspace_id.clone()) {
-                continue;
-            }
+        for (target, read) in targets.iter().zip(reads) {
             let workspace =
                 AttentionWorkspace::local(target.workspace_id.clone(), target.name.clone());
-            workspaces.push(workspace.clone());
-            let selected = if current
-                .as_ref()
-                .is_some_and(|current| target.workspace_id == current.id)
-            {
-                runtime
-            } else {
-                let Some(catalog) = runtime.workspace_catalog() else {
-                    continue;
-                };
-                match catalog.open_observational(&target) {
-                    Ok(kernel) => {
-                        opened.push(OrbitRuntime::from_kernel(kernel));
-                        &opened[opened.len() - 1]
-                    }
-                    Err(error) => {
-                        for kind in &filter.kinds {
-                            degraded.push(source::workspace_degraded(
-                                &workspace,
-                                kind.as_str(),
-                                "source_unavailable",
-                                error.to_string(),
-                            ));
-                        }
-                        continue;
-                    }
-                }
-            };
-            // One open-task listing shared by every task-backed source for
-            // this workspace, loaded lazily by whichever source needs it first.
-            let open_tasks = source::SharedOpenTasks::default();
-            let source_context = source::AttentionSourceContext {
-                runtime: selected,
-                workspace: &workspace,
-                host: &host,
-                filter: &filter,
-                now,
-            };
-            let mut candidates = match source::read_attention_sources(
-                selected,
-                &workspace,
-                &host,
-                &filter,
-                now,
-                &open_tasks,
-                provider_read,
-            ) {
-                Ok(candidates) => candidates,
-                Err(error) => {
-                    for kind in filter.kinds.iter().filter(|kind| {
-                        AttentionKind::TASK_LEVEL_NAMES.contains(&kind.as_str())
-                            || **kind == AttentionKind::NoticeOpen
-                    }) {
-                        degraded.push(source::workspace_degraded(
-                            &workspace,
-                            kind.as_str(),
-                            "source_unavailable",
-                            error.to_string(),
-                        ));
-                    }
-                    source::AttentionCandidates {
-                        items: Vec::new(),
-                        degraded: Vec::new(),
-                        timings: BTreeMap::new(),
-                    }
-                }
-            };
-            let reads_runtime = operator
-                || resident_scope.is_some_and(|covered| covered.contains(&target.workspace_id));
-            host_health_withheld |= !reads_runtime;
-            runtime_source::read_runtime_attention(
-                &source_context,
-                reads_runtime,
-                &mut candidates,
-                &open_tasks,
-            );
-            super::stale_base_source::read(&source_context, reads_runtime, &mut candidates);
-            provider_source::read_ci_attention(
-                &source_context,
-                session_context,
-                &mut candidates,
-                &open_tasks,
-                provider_read == source::ProviderRead::CacheOnly,
-            );
-            if reads_runtime && filter.selected(AttentionKind::HostUnhealthy) {
-                let owner = selected.stored().task().reads_visible();
-                match host::read_doctor_host_item(runtime, selected, &workspace, &host, owner) {
-                    Ok(Some(item)) => candidates.items.push(item),
-                    Ok(None) => {}
-                    Err(error) => candidates.degraded.push(source::workspace_degraded(
+            let mut candidates = match read {
+                None => {
+                    let label = if target.name.is_empty() {
+                        target.workspace_id.as_str()
+                    } else {
+                        target.name.as_str()
+                    };
+                    degraded.extend(workspace_unavailable_degraded(
                         &workspace,
-                        AttentionKind::HostUnhealthy.as_str(),
-                        "source_unavailable",
-                        error.to_string(),
-                    )),
+                        &filter,
+                        "source_timeout",
+                        format!(
+                            "workspace '{label}' attention read did not complete within {}s",
+                            workspace_read_timeout.as_secs_f64()
+                        ),
+                    ));
+                    continue;
                 }
-            }
+                Some(WorkspaceCandidates::Unopened(unopened)) => {
+                    workspaces.push(workspace);
+                    degraded.extend(unopened);
+                    continue;
+                }
+                Some(WorkspaceCandidates::Read {
+                    candidates,
+                    reads_runtime,
+                }) => {
+                    workspaces.push(workspace.clone());
+                    host_health_withheld |= !reads_runtime;
+                    candidates
+                }
+            };
             source_costs.insert(workspace.id.clone(), candidates.timings);
             candidates.items.retain(|item| filter.matches(item));
             // A global notice is listed by every workspace read; keep the first.
@@ -409,19 +460,178 @@ impl AttentionQueryExec<'_> {
     }
 }
 
-fn attention_local_workspace(runtime: &OrbitRuntime) -> Result<AttentionWorkspace, OrbitError> {
-    let id = match runtime.workspace_runtime_binding() {
+/// One workspace's candidates, before the read-wide filter, notice dedupe
+/// and per-workspace cap, which depend on read order.
+enum WorkspaceCandidates {
+    /// The checkout could not be opened: one entry per selected kind.
+    Unopened(Vec<AttentionDegraded>),
+    Read {
+        candidates: source::AttentionCandidates,
+        /// Whether the runtime kinds and host health were read.
+        reads_runtime: bool,
+    },
+}
+
+/// What one workspace's read needs, shared by every worker of a read.
+struct WorkspaceRead {
+    /// The runtime that answers the call and lends the catalog.
+    runtime: Run,
+    /// The call's own checkout, read through `runtime` without reopening it.
+    current: Option<AttentionWorkspace>,
+    session_context: ToolSessionContext,
+    resident_scope: Option<BTreeSet<String>>,
+    host: AttentionHost,
+    filter: AttentionFilter,
+    now: chrono::DateTime<Utc>,
+    operator: bool,
+    provider_read: source::ProviderRead,
+}
+
+impl WorkspaceRead {
+    fn read(&self, target: &FederatedWorkspaceTarget) -> WorkspaceCandidates {
+        let Self {
+            runtime,
+            current,
+            session_context,
+            resident_scope,
+            host,
+            filter,
+            now,
+            operator,
+            provider_read,
+        } = self;
+        let workspace = AttentionWorkspace::local(target.workspace_id.clone(), target.name.clone());
+        let opened;
+        let selected = if current
+            .as_ref()
+            .is_some_and(|current| target.workspace_id == current.id)
+        {
+            runtime
+        } else {
+            let Some(catalog) = runtime.stored().workspace_catalog() else {
+                return WorkspaceCandidates::Unopened(Vec::new());
+            };
+            match catalog.open_observational(target).and_then(Run::open) {
+                Ok(run) => {
+                    opened = run;
+                    &opened
+                }
+                Err(error) => {
+                    return WorkspaceCandidates::Unopened(workspace_unavailable_degraded(
+                        &workspace,
+                        filter,
+                        "source_unavailable",
+                        error.to_string(),
+                    ));
+                }
+            }
+        };
+        // One open-task listing shared by every task-backed source for
+        // this workspace, loaded lazily by whichever source needs it first.
+        let open_tasks = source::SharedOpenTasks::default();
+        let source_context = source::AttentionSourceContext {
+            runtime: selected,
+            workspace: &workspace,
+            host,
+            filter,
+            now: *now,
+        };
+        let mut candidates = match source::read_attention_sources(
+            &source_context,
+            &open_tasks,
+            session_context,
+            *provider_read,
+        ) {
+            Ok(candidates) => candidates,
+            Err(error) => source::AttentionCandidates {
+                items: Vec::new(),
+                degraded: filter
+                    .kinds
+                    .iter()
+                    .filter(|kind| {
+                        AttentionKind::TASK_LEVEL_NAMES.contains(&kind.as_str())
+                            || **kind == AttentionKind::NoticeOpen
+                    })
+                    .map(|kind| {
+                        source::workspace_degraded(
+                            &workspace,
+                            kind.as_str(),
+                            "source_unavailable",
+                            error.to_string(),
+                        )
+                    })
+                    .collect(),
+                timings: BTreeMap::new(),
+            },
+        };
+        let reads_runtime = *operator
+            || resident_scope
+                .as_ref()
+                .is_some_and(|covered| covered.contains(&target.workspace_id));
+        runtime_source::read_runtime_attention(
+            &source_context,
+            reads_runtime,
+            &mut candidates,
+            &open_tasks,
+        );
+        super::stale_base_source::read(&source_context, reads_runtime, &mut candidates);
+        provider_source::read_ci_attention(
+            &source_context,
+            session_context,
+            &mut candidates,
+            &open_tasks,
+            *provider_read == source::ProviderRead::CacheOnly,
+        );
+        if reads_runtime && filter.selected(AttentionKind::HostUnhealthy) {
+            let owner = selected.stored().task().reads_visible();
+            match host::read_doctor_host_item(runtime, selected, &workspace, host, owner) {
+                Ok(Some(item)) => candidates.items.push(item),
+                Ok(None) => {}
+                Err(error) => candidates.degraded.push(source::workspace_degraded(
+                    &workspace,
+                    AttentionKind::HostUnhealthy.as_str(),
+                    "source_unavailable",
+                    error.to_string(),
+                )),
+            }
+        }
+        WorkspaceCandidates::Read {
+            candidates,
+            reads_runtime,
+        }
+    }
+}
+
+fn workspace_unavailable_degraded(
+    workspace: &AttentionWorkspace,
+    filter: &AttentionFilter,
+    code: &str,
+    message: impl Into<String>,
+) -> Vec<AttentionDegraded> {
+    let message = message.into();
+    if filter.kinds.is_empty() {
+        return vec![source::workspace_degraded(workspace, "all", code, message)];
+    }
+    filter
+        .kinds
+        .iter()
+        .map(|kind| source::workspace_degraded(workspace, kind.as_str(), code, message.clone()))
+        .collect()
+}
+
+fn attention_local_workspace(runtime: &Stored) -> Result<AttentionWorkspace, OrbitError> {
+    let id = match runtime.base().workspace_runtime_binding() {
         Some(binding) => binding.logical_workspace_id.clone(),
-        None => runtime.workspace_id()?,
+        None => runtime.base().workspace_id()?,
     };
     let name = if let Some(catalog) = runtime.workspace_catalog() {
         catalog
             .resolve_scope(&WorkspaceScope::Selectors(vec![id.clone()]))?
             .first()
             .map(|target| target.name.clone())
-            .unwrap_or_else(|| runtime.workspace_label())
+            .unwrap_or_else(|| runtime.base().workspace_label())
     } else {
-        runtime.workspace_label()
+        runtime.base().workspace_label()
     };
     Ok(AttentionWorkspace::local(id, name))
 }
@@ -439,19 +649,28 @@ fn attention_local_workspace(runtime: &OrbitRuntime) -> Result<AttentionWorkspac
 /// `resident_scope` (canonical workspace IDs its mandate covers). The session
 /// gains no capability: every write stays operator-only.
 pub(crate) fn attention_query(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     session_context: &ToolSessionContext,
     resident_scope: Option<&BTreeSet<String>>,
 ) -> Result<Value, OrbitError> {
-    let response = AttentionQueryExec(runtime).envelope(
+    AttentionQueryExec(runtime).query_json(
         input,
         session_context,
         resident_scope,
-        source::ProviderRead::Live,
-    )?;
-    serde_json::to_value(response)
-        .map_err(|error| OrbitError::Execution(format!("serialize attention response: {error}")))
+        Duration::from_secs(ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS),
+    )
+}
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn query_with_workspace_timeout_for_test(
+    runtime: Run,
+    input: Value,
+    session_context: &ToolSessionContext,
+    workspace_read_timeout: Duration,
+) -> Result<Value, OrbitError> {
+    AttentionQueryExec(&runtime).query_json(input, session_context, None, workspace_read_timeout)
 }
 
 /// The candidate read: every post-filter item, bounded only by the

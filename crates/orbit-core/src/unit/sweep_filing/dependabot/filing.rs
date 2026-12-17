@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::code_groups;
 use super::code_groups::{
-    CodeGroupTaskRequest, CoveredAlert, alert_key, cause_key, code_group_task_params,
-    group_alert_numbers, group_code_alerts, group_paths,
+    CodeGroupTaskRequest, CodeScanningFilingAlert, CoveredAlert, alert_key, cause_key,
+    code_group_task_params, group_alert_numbers, group_code_alerts, group_paths,
 };
 use super::codeql_bundle::{
     BundleHold, LocalCodeqlBundle, hold_section, open_prerequisite, prerequisite_task_params,
@@ -24,11 +24,12 @@ use super::duplicates::{
     CodeScanningDeferralChecker, CompletedRepairEnv, code_duplicate_candidate,
     dependabot_duplicate_candidate, duplicate_lookup_error, secret_duplicate_candidate,
 };
-use crate::OrbitRuntime;
+use super::snapshot::SecurityAlertFilingSnapshot;
 use crate::app::task;
 use crate::app::task::{SourceGit, TaskAddParams, TaskAutomationPort};
-use crate::application::contracts::DEPENDABOT_TAG;
-use crate::unit::sweep_filing::duplicate_tasks::{
+use crate::runtime::Run;
+use crate::unit::crew_pool::DEPENDABOT_TAG;
+use crate::unit::sweep_filing::duplicate_task::{
     DuplicateMatchKind, DuplicateTaskLookup, DuplicateTaskMatch, SnapshotDuplicateLookup,
     find_covering_task,
 };
@@ -36,16 +37,24 @@ use crate::unit::sweep_filing::{
     bounded_u64, digest, display, seeded_file_selectors, truncate_chars,
 };
 
-const SUPPORTED_SCHEMA_VERSION: u64 = 2;
 pub(super) const DEPENDABOT_KEY_PREFIX: &str = "dependabot:";
+
 const DEPENDABOT_TITLE_PREFIX: &str = "[dependabot-sweep] ";
+
 pub(super) const CODE_KEY_PREFIX: &str = "code-scanning:";
+
 pub(super) const CODE_GROUP_KEY_PREFIX: &str = "code-scanning-group:";
+
 pub(super) const CODE_TITLE_PREFIX: &str = "[code-scanning-sweep] ";
+
 const SECRET_TAG: &str = "secret-scanning-sweep";
+
 pub(super) const SECRET_KEY_PREFIX: &str = "secret-scanning:";
+
 const SECRET_TITLE_PREFIX: &str = "[secret-scanning-sweep] ";
+
 const DEFAULT_MAX_TASKS: u64 = 10;
+
 const MAX_TASKS: u64 = 50;
 
 /// Minimum Dependabot and code-scanning severity the security sweep files
@@ -70,17 +79,17 @@ struct PlannedBundleHold {
 }
 
 struct RuntimeRepairEnv<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     source: Box<dyn SourceGit + 'a>,
 }
 
 impl CompletedRepairEnv for RuntimeRepairEnv<'_> {
     fn get_task_history(&self, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
-        task::get_task_history(self.runtime, task_id)
+        task::get_task_history(self.runtime.stored(), task_id)
     }
 
     fn read_disposition_artifact(&self, task_id: &str) -> Result<Option<Vec<u8>>, OrbitError> {
-        let manifest = task::get_task_artifact_manifest(self.runtime, task_id)?;
+        let manifest = task::get_task_artifact_manifest(self.runtime.stored(), task_id)?;
         // A listed but missing blob is unreadable evidence, not a legacy record.
         let Some(file) = manifest
             .iter()
@@ -88,7 +97,7 @@ impl CompletedRepairEnv for RuntimeRepairEnv<'_> {
         else {
             return Ok(None);
         };
-        let artifact = task::get_task_artifact(self.runtime, task_id, &file.path)?
+        let artifact = task::get_task_artifact(self.runtime.stored(), task_id, &file.path)?
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::Artifact, &file.path))?;
         verify_sha256_digest(
             &sha256_hex(&artifact.content),
@@ -106,7 +115,7 @@ impl CompletedRepairEnv for RuntimeRepairEnv<'_> {
     }
 
     fn read_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError> {
-        crate::app::run::read_run_state(self.runtime, run_id)
+        crate::app::run::read_run_state(self.runtime.stored(), run_id)
     }
 
     fn is_ancestor(&self, older: &str, newer: &str) -> bool {
@@ -115,40 +124,21 @@ impl CompletedRepairEnv for RuntimeRepairEnv<'_> {
 }
 
 pub(crate) fn file_dependabot_alert_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     file_dependabot_alert_tasks_with_lookup(runtime, input, runtime)
 }
 
 fn file_dependabot_alert_tasks_with_lookup<L>(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
     lookup: &L,
 ) -> Result<Value, OrbitError>
 where
     L: DuplicateTaskLookup + ?Sized,
 {
-    let snapshot = input.get("dependabot_snapshot").ok_or_else(|| {
-        OrbitError::InvalidInput(
-            "file_dependabot_alert_tasks requires the `dependabot_snapshot` produced by collect_dependabot_alerts"
-                .to_string(),
-        )
-    })?;
-    if !snapshot.is_object() {
-        return Err(OrbitError::InvalidInput(
-            "dependabot_snapshot must be an object".to_string(),
-        ));
-    }
-    let version = snapshot
-        .get("schema_version")
-        .and_then(Value::as_u64)
-        .unwrap_or(1);
-    if version > SUPPORTED_SCHEMA_VERSION {
-        return Err(OrbitError::InvalidInput(format!(
-            "security-alert snapshot schema version {version} is newer than supported version {SUPPORTED_SCHEMA_VERSION}"
-        )));
-    }
+    let snapshot = SecurityAlertFilingSnapshot::from_input(input)?;
 
     let (floor_name, floor_source) = severity_floor(input)?;
     let floor = severity_rank(&floor_name).ok_or_else(|| {
@@ -171,14 +161,9 @@ where
     let mut awaiting_post_fix_scan = Vec::new();
     let mut candidate_count = 0usize;
 
-    if snapshot.get("collected").and_then(Value::as_bool) == Some(true) {
-        let alerts = snapshot
-            .get("open_alerts")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+    if snapshot.dependabot.report.collected {
         let mut grouped: BTreeMap<(String, String, String), Vec<Value>> = BTreeMap::new();
-        for alert in alerts {
+        for alert in &snapshot.dependabot.open_alerts {
             let severity = field(alert, "severity").to_ascii_lowercase();
             let rank = severity_rank(&severity).unwrap_or(0);
             if rank < floor {
@@ -203,11 +188,7 @@ where
             grouped.entry(key).or_default().push(alert.clone());
         }
 
-        let pull_requests = snapshot
-            .get("open_dependabot_pull_requests")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let pull_requests = &snapshot.open_dependabot_pull_requests;
         candidate_count += grouped.len();
         for ((ecosystem, package, manifest_path), mut cluster_alerts) in grouped {
             cluster_alerts
@@ -217,6 +198,7 @@ where
                 task_id,
                 match_kind,
                 evidence,
+                ..
             }) = find_covering_task(
                 &lookup,
                 &dependabot_duplicate_candidate(&key, &package, &manifest_path),
@@ -260,12 +242,12 @@ where
             // widening still add the real repair site on top of this seed.
             let context_files = seeded_file_selectors(
                 dependabot_seed_paths(&manifest_path, &cluster_alerts),
-                &runtime.paths().repo_root,
+                &runtime.base().paths().repo_root,
             );
             let params = TaskAddParams {
                 title: dependabot_task_title(&package, &manifest_path),
                 description: dependabot_task_description(
-                    snapshot,
+                    &snapshot,
                     &ecosystem,
                     &package,
                     &manifest_path,
@@ -303,16 +285,18 @@ where
         }
     }
 
-    let repository = snapshot
-        .pointer("/repository/full_name")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown repository");
+    let repository = snapshot.repository_name();
     // Code scanning: one lookup per alert decides coverage, then the alerts
     // nobody owns are grouped by shared cause into bounded remediation tasks.
     // Coverage stays per alert, so an existing per-alert task keeps covering
     // its alert and a newly reported sibling becomes explicit delta work.
-    let mut code_alerts = family_alerts(snapshot, "code_scanning");
-    code_alerts.sort_by_key(alert_number);
+    let mut code_alerts = snapshot
+        .code_scanning
+        .open_alerts
+        .iter()
+        .map(CodeScanningFilingAlert::from_row)
+        .collect::<Vec<_>>();
+    code_alerts.sort_by_key(|alert| alert.number);
     let mut uncovered_code_alerts = Vec::new();
     let mut covered_by_cause: BTreeMap<String, Vec<CoveredAlert>> = BTreeMap::new();
     let mut suppressed_code_alerts = 0usize;
@@ -323,18 +307,18 @@ where
     };
     let mut completed_deferrals = CodeScanningDeferralChecker::new(&repair_env);
     for alert in code_alerts {
-        let number = alert_number(&alert);
+        let number = alert.number;
         if number == 0 {
             continue;
         }
-        let security_severity = field(&alert, "security_severity").to_ascii_lowercase();
+        let security_severity = alert.security_severity.to_ascii_lowercase();
         let rank = severity_rank(&security_severity);
         if rank.is_none_or(|rank| rank < floor) {
             excluded_below_min_severity.push(json!({
                 "family": "code_scanning",
                 "alert_number": number,
-                "rule_id": field(&alert, "rule_id"),
-                "path": field(&alert, "path"),
+                "rule_id": alert.rule_id,
+                "path": alert.path,
                 "security_severity": security_severity,
                 "reason": if rank.is_some() {
                     "below_min_severity"
@@ -349,6 +333,7 @@ where
             task_id,
             match_kind,
             evidence,
+            ..
         }) = find_covering_task(&lookup, &code_duplicate_candidate(&key, &alert))
             .map_err(|error| duplicate_lookup_error("code_scanning", &key, &error))?
         {
@@ -407,23 +392,25 @@ where
             .get(&group.cause_key)
             .unwrap_or(&no_siblings);
         let mut params = code_group_task_params(&CodeGroupTaskRequest {
-            snapshot,
+            repository: snapshot.repository.as_deref(),
+            collection_bounds: snapshot.code_scanning.truncation.as_ref(),
             group,
             covered_siblings,
-            repo_root: &runtime.paths().repo_root,
+            repo_root: &runtime.base().paths().repo_root,
         });
+        let lead = &group.alerts[0];
         let mut result = json!({
             "family": "code_scanning", "key": group.cause_key,
-            "rule_id": field(&group.alerts[0], "rule_id"),
+            "rule_id": lead.rule_id,
             "paths": group_paths(group),
             "alert_numbers": alert_numbers,
             "alert_count": group.alerts.len(),
             "delta_covered_by": covered_alert_owners(covered_siblings),
         });
-        let hold = if field(&group.alerts[0], "tool_name").eq_ignore_ascii_case("codeql") {
+        let hold = if lead.tool_name.eq_ignore_ascii_case("codeql") {
             local_bundle
-                .get_or_insert_with(|| LocalCodeqlBundle::probe(runtime))
-                .hold_for(&group.alerts[0])
+                .get_or_insert_with(|| LocalCodeqlBundle::probe(runtime.stored()))
+                .hold_for(lead)
         } else {
             None
         };
@@ -438,7 +425,7 @@ where
                 });
                 let key = hold.prerequisite_key();
                 if !bundle_holds.contains_key(&key) {
-                    let existing = open_prerequisite(runtime, &key)?;
+                    let existing = open_prerequisite(runtime.stored(), &key)?;
                     bundle_holds.insert(
                         key.clone(),
                         PlannedBundleHold {
@@ -461,7 +448,7 @@ where
         });
     }
 
-    let mut secret_alerts = family_alerts(snapshot, "secret_scanning");
+    let mut secret_alerts = snapshot.secret_scanning.open_alerts.clone();
     secret_alerts.sort_by_key(alert_number);
     candidate_count += secret_alerts.len();
     for alert in secret_alerts {
@@ -474,6 +461,7 @@ where
             task_id,
             match_kind,
             evidence,
+            ..
         }) = find_covering_task(&lookup, &secret_duplicate_candidate(&key, &alert))
             .map_err(|error| duplicate_lookup_error("secret_scanning", &key, &error))?
         {
@@ -493,7 +481,7 @@ where
         let secret_type = field(&alert, "secret_type");
         let params = TaskAddParams {
             title: secret_task_title(&secret_type, number),
-            description: secret_task_description(snapshot, &alert),
+            description: secret_task_description(&snapshot, &alert),
             acceptance_criteria: vec![
                 "Remove the exposed credential from tracked content and repository history wherever applicable, without copying the credential into task updates, logs, commits, or artifacts.".to_string(),
                 "Replace the credential use with the repository's approved secret-management or configuration mechanism.".to_string(),
@@ -547,8 +535,12 @@ where
                 true,
             ),
         };
-        let friction_id =
-            report_bundle_drift(runtime, &planned.hold, &task_id.to_string(), &planned.rules)?;
+        let friction_id = report_bundle_drift(
+            runtime.host(),
+            &planned.hold,
+            &task_id.to_string(),
+            &planned.rules,
+        )?;
         codeql_bundle_prerequisites.push(json!({
             "task_id": task_id, "created": created,
             "host": planned.hold.host,
@@ -575,28 +567,17 @@ where
         filed.push(result);
     }
 
-    let family_outcomes = json!({
-        "dependabot": legacy_family_outcome(snapshot),
-        "code_scanning": nested_family_outcome(snapshot, "code_scanning"),
-        "secret_scanning": nested_family_outcome(snapshot, "secret_scanning"),
-    });
-    let collection_outcome = snapshot
-        .get("collection_status")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| {
-            if snapshot.get("collected").and_then(Value::as_bool) == Some(true) {
-                "partially_collected"
-            } else {
-                "capability_unavailable"
-            }
-        });
-    let outcome = overall_finding_outcome(&family_outcomes);
+    let family_outcomes = snapshot
+        .family_reports()
+        .into_iter()
+        .map(|(family, report)| (family.to_string(), report.to_json()))
+        .collect::<serde_json::Map<_, _>>();
 
     Ok(json!({
-        "outcome": outcome,
-        "collection_outcome": collection_outcome,
+        "outcome": snapshot.overall_finding_outcome(),
+        "collection_outcome": snapshot.collection_outcome(),
         "family_outcomes": family_outcomes,
-        "capability": snapshot.get("capability").cloned().unwrap_or(Value::Null),
+        "capability": snapshot.dependabot.report.capability,
         "clusters": candidate_count,
         "filed_count": filed.len(),
         "filed": filed,
@@ -640,64 +621,6 @@ fn covered_alert_owners(covered: &[CoveredAlert]) -> Value {
     )
 }
 
-fn family_alerts(snapshot: &Value, family: &str) -> Vec<Value> {
-    snapshot
-        .get(family)
-        .filter(|value| value.get("collected").and_then(Value::as_bool) == Some(true))
-        .and_then(|value| value.get("open_alerts"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-}
-
-fn legacy_family_outcome(snapshot: &Value) -> Value {
-    let collected = snapshot.get("collected").and_then(Value::as_bool) == Some(true);
-    json!({
-        "collected": collected,
-        "collection": if collected {
-            if snapshot.get("query_errors").and_then(Value::as_array).is_some_and(|errors| !errors.is_empty()) {
-                "partially_collected"
-            } else { "fully_collected" }
-        } else { "capability_unavailable" },
-        "outcome": snapshot.get("outcome_hint").and_then(Value::as_str).unwrap_or("capability_unavailable"),
-        "capability": snapshot.get("capability").cloned().unwrap_or(Value::Null),
-    })
-}
-
-fn nested_family_outcome(snapshot: &Value, family: &str) -> Value {
-    let Some(value) = snapshot.get(family) else {
-        return json!({
-            "collected": false,
-            "collection": "capability_unavailable",
-            "outcome": "capability_unavailable",
-            "capability": null,
-        });
-    };
-    json!({
-        "collected": value.get("collected").and_then(Value::as_bool).unwrap_or(false),
-        "collection": value.get("collection_status").and_then(Value::as_str).unwrap_or("capability_unavailable"),
-        "outcome": value.get("outcome_hint").and_then(Value::as_str).unwrap_or("capability_unavailable"),
-        "capability": value.get("capability").cloned().unwrap_or(Value::Null),
-    })
-}
-
-fn overall_finding_outcome(families: &Value) -> &'static str {
-    let outcomes = ["dependabot", "code_scanning", "secret_scanning"].map(|family| {
-        families
-            .get(family)
-            .and_then(|value| value.get("outcome"))
-            .and_then(Value::as_str)
-            .unwrap_or("capability_unavailable")
-    });
-    if outcomes.contains(&"open_alerts") {
-        "open_alerts"
-    } else if outcomes.contains(&"no_open_alerts") {
-        "no_open_alerts"
-    } else {
-        "capability_unavailable"
-    }
-}
-
 fn dependabot_task_title(package: &str, manifest_path: &str) -> String {
     let budget = 120usize.saturating_sub(DEPENDABOT_TITLE_PREFIX.chars().count());
     let body = format!("Update {package} in {manifest_path}");
@@ -739,7 +662,7 @@ fn secret_task_title(secret_type: &str, number: u64) -> String {
 }
 
 fn dependabot_task_description(
-    snapshot: &Value,
+    snapshot: &SecurityAlertFilingSnapshot,
     ecosystem: &str,
     package: &str,
     manifest_path: &str,
@@ -757,7 +680,7 @@ fn dependabot_task_description(
     } else {
         patched.join(", ")
     };
-    let repository = repository_name(snapshot);
+    let repository = snapshot.repository_name();
     let mut out = format!(
         "This task was filed from a bounded, redacted Dependabot snapshot collected on the host before the task existed. The implementing agent does not need GitHub credentials.\n\n## Dependency bump\n\n- Repository: `{repository}`\n- Ecosystem: `{ecosystem}`\n- Package: `{package}`\n- Manifest path: `{manifest_path}`\n- First patched version: `{patched}`\n\n## Open alerts\n\n"
     );
@@ -780,15 +703,15 @@ fn dependabot_task_description(
             display(&field(alert, "html_url")),
         ));
     }
-    append_collection_bounds(&mut out, snapshot.get("truncation"));
+    append_collection_bounds(&mut out, snapshot.dependabot.truncation.as_ref());
     out.push_str("\nUpdate the dependency and regenerate the lockfile through the repository's normal package-manager workflow. Verify that the manifest and lockfile agree and run the documented pre-handoff checks.\n");
     out
 }
 
-fn secret_task_description(snapshot: &Value, alert: &Value) -> String {
+fn secret_task_description(snapshot: &SecurityAlertFilingSnapshot, alert: &Value) -> String {
     let mut out = format!(
         "This task was filed from a secret-scanning projection that structurally excluded the credential value on the engine-private host boundary. Do not attempt to recover or record the credential.\n\n## Non-secret alert evidence\n\n- Repository: `{}`\n- Alert: `#{}`\n- Secret type: `{}` ({})\n- Validity: `{}`\n- Publicly leaked: `{}`\n- Multi-repository: `{}`\n- Created: `{}`\n- Updated: `{}`\n- Alert URL: {}\n\n## Locations\n\n",
-        repository_name(snapshot),
+        snapshot.repository_name(),
         field(alert, "number"),
         display(&field(alert, "secret_type")),
         display(&field(alert, "secret_type_display_name")),
@@ -827,7 +750,7 @@ fn secret_task_description(snapshot: &Value, alert: &Value) -> String {
             "- Location collection reached its configured cap; further locations may exist.\n",
         );
     }
-    append_collection_bounds(&mut out, snapshot.pointer("/secret_scanning/truncation"));
+    append_collection_bounds(&mut out, snapshot.secret_scanning.truncation.as_ref());
     out.push_str("\nClean the repository and its history where applicable, migrate use to the approved secret mechanism, and rotate or revoke the credential. Confirm rotation or revocation without recording the credential value.\n");
     out
 }
@@ -866,13 +789,6 @@ pub(super) fn line_suffix(value: &Value) -> String {
         (false, true, _) | (false, false, true) => format!(" line {start}"),
         (false, false, false) => format!(" lines {start}-{end}"),
     }
-}
-
-pub(super) fn repository_name(snapshot: &Value) -> &str {
-    snapshot
-        .pointer("/repository/full_name")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown repository")
 }
 
 /// Match a candidate open Dependabot PR against an alert cluster using

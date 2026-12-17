@@ -1139,8 +1139,9 @@ export function retryHandoff(claim, reason, requestId) {
   // 4xx below) proves this key recorded no dispatch to replay: the owner
   // checks such refusals before or instead of reserving a receipt, so its
   // key can go. Everything else is uncertain and keeps the key for an
-  // identical replay: a transport failure (fetch or response body, no
-  // HTTP status) may follow a received request, a 408/429/5xx reply does
+  // identical replay: a fetch failure has no HTTP status, while an unreadable
+  // successful response body carries its 2xx status and accepted flag. Either
+  // may follow a received request; a 408/429/5xx reply does
   // not prove no reservation happened, and an authorization refusal
   // (401/403/404) on a retained key is checked before the receipt lookup,
   // so it says nothing about an earlier uncertain attempt. The same holds

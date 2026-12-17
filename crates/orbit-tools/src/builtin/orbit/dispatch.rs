@@ -31,22 +31,63 @@ pub(super) fn reject_unknown_tool_arguments(
     reject_unknown_tool_fields(input, &allowed)
 }
 
-/// Warn about and audit each undeclared field an operation call carried.
+/// Format how the caller invokes `operation` on its surface: the public family
+/// tool and action rather than only the internal operation id.
+fn public_unknown_field_tool_label(ctx: &ToolContext, operation: &str) -> String {
+    let mcp = ctx.session_context.origin_session_id.is_some();
+    match orbit_types::tool::tool_family_of_operation(operation) {
+        Some((family, action)) => {
+            let public_name = if mcp {
+                orbit_types::tool::mcp_advertised_tool_name(family.name)
+            } else {
+                family.name.to_string()
+            };
+            format!("`{public_name}` action `{}`", action.action)
+        }
+        None => {
+            if mcp {
+                format!(
+                    "`{}`",
+                    orbit_types::tool::mcp_advertised_tool_name(operation)
+                )
+            } else {
+                format!("`{operation}`")
+            }
+        }
+    }
+}
+
+/// Warn about and audit each undeclared field a Warn-mode operation call carried.
 ///
-/// Unknown fields are accepted during the compatibility window; this is how
-/// callers that send them are found before they are refused. The call goes
-/// ahead even when the audit row cannot be written.
-pub(super) fn report_unknown_fields(ctx: &ToolContext, tool_name: &str, input: &OperationInput) {
+/// Returns the formatted warning lines so the tool entry can attach them to the
+/// call's JSON object response too. The call goes ahead even when the audit row
+/// cannot be written.
+pub(super) fn report_unknown_fields(
+    ctx: &ToolContext,
+    tool_name: &str,
+    input: &OperationInput,
+    suggest: impl Fn(&str) -> Option<&'static str>,
+) -> Vec<String> {
     let fields = input.unknown_fields();
     if fields.is_empty() {
-        return;
+        return Vec::new();
     }
+    let public_label = public_unknown_field_tool_label(ctx, tool_name);
+    let mut warnings = Vec::with_capacity(fields.len());
     for field in fields {
-        tracing::warn!(
-            tool = tool_name,
-            field = field.as_str(),
-            "{tool_name} ignored unknown input field `{field}`; it will be refused in a later release"
+        let hint = suggest(field)
+            .map(|suggestion| format!(" (did you mean '{suggestion}'?)"))
+            .unwrap_or_default();
+        let warning = format!(
+            "{public_label} ignored unknown input field `{field}`{hint}; it will be refused in a later release"
         );
+        tracing::warn!(
+            tool = public_label.as_str(),
+            operation = tool_name,
+            field = field.as_str(),
+            "{warning}"
+        );
+        warnings.push(warning);
     }
     let actor = resolve_identity(ctx, input.as_value())
         .ok()
@@ -55,10 +96,39 @@ pub(super) fn report_unknown_fields(ctx: &ToolContext, tool_name: &str, input: &
         && let Err(error) = host.record_unknown_input_fields(tool_name, fields, actor.as_deref())
     {
         tracing::warn!(
-            tool = tool_name,
+            tool = public_label.as_str(),
+            operation = tool_name,
             error = %error,
             "could not audit unknown input fields"
         );
+    }
+    warnings
+}
+
+/// Attach unknown-field warnings to a Warn-mode JSON object result so callers
+/// see ignored fields in the response itself, not only on server stderr.
+/// Non-object payloads (such as legacy array responses) keep their wire shape.
+pub(super) fn attach_unknown_field_warnings(output: &mut Value, warnings: Vec<String>) {
+    if warnings.is_empty() {
+        return;
+    }
+    let Some(object) = output.as_object_mut() else {
+        return;
+    };
+    match object.get_mut("warnings") {
+        Some(Value::Array(existing)) => {
+            for warning in warnings {
+                if !existing.iter().any(|item| item.as_str() == Some(&warning)) {
+                    existing.push(Value::String(warning));
+                }
+            }
+        }
+        _ => {
+            object.insert(
+                "warnings".to_string(),
+                Value::Array(warnings.into_iter().map(Value::String).collect()),
+            );
+        }
     }
 }
 

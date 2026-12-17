@@ -175,6 +175,10 @@ refusal. It carries the script, the digest it would grant, the refused grant's
 digest, the diff against the last granted bytes, and requested against granted
 capabilities.
 
+An agent needing an ungranted or stale script raises a `script` act via
+`orbit.decision` action `raise` instead of asking the operator to run `orbit
+script grant <name>`: the card shows the same diff and offers "Grant and run".
+
 A refusal at the same digest and capability set reuses the open request; after
 an edit, the next refusal raises a new one superseding it. Requests live on a
 `someday` task per script, titled ``Script grant requests: `<name>` ``, which

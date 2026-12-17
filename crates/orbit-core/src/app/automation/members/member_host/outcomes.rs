@@ -5,9 +5,9 @@ use orbit_types::workflow::{GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, is_git_object_lin
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::super::{Host, stale_tasks};
 use super::pilot_steps::{PilotStep, PilotSteps, checkpoint, is_apply_output, member_evidence};
-use crate::application::contracts::SUPERSEDED_BY_SOURCE;
+use crate::app::automation::members::{Host, stale_tasks};
+use crate::app::task::SUPERSEDED_BY_SOURCE;
 
 impl Host<'_> {
     pub(super) fn outcome_for(
@@ -42,9 +42,14 @@ impl Host<'_> {
             return self.escalation_outcome(attempt, id, stopped);
         }
 
-        if self.trigger.kind
-            == orbit_types::workflow::automation::members::StateTriggerKind::DecisionRequested
-        {
+        // A council run settles as a decision notification does: applied once
+        // it completed (the council sat, whatever it came to), superseded
+        // once the request left open, failed when it stopped short.
+        if matches!(
+            self.trigger.kind,
+            orbit_types::workflow::automation::members::StateTriggerKind::DecisionRequested
+                | orbit_types::workflow::automation::members::StateTriggerKind::ActRequested
+        ) {
             return self.decision_outcome(attempt, id, stopped, run.state);
         }
 
@@ -61,7 +66,10 @@ impl Host<'_> {
         }
 
         let git_hold = is_git_object_link_escape_held(&run);
-        if git_hold && (!stopped || self.runtime.git_protection_unresolved().is_some()) {
+        if git_hold
+            && (!stopped
+                || crate::runtime::git_protection_unresolved(self.runtime.base()).is_some())
+        {
             // Keep the batch pending until a rescan of the registered
             // checkout succeeds; a scan that fails for another reason proves
             // nothing about the escape. A later sweep releases it for fresh
@@ -71,8 +79,8 @@ impl Host<'_> {
 
         // Only the exact canonical deterministic apply steps can provide this
         // record. Agent prose and unrelated output keys are never searched.
-        let steps = PilotSteps::of(self.runtime, &run, self.trigger.kind)?;
-        let state = crate::app::run::read_run_state(self.runtime, id)?;
+        let steps = PilotSteps::of(self.runtime.host(), &run, self.trigger.kind)?;
+        let state = crate::app::run::read_run_state(self.runtime.stored(), id)?;
         let checkpoint = |step: Option<PilotStep>| checkpoint(state.as_ref(), step);
         let Some(initial) = checkpoint(steps.apply).filter(|output| is_apply_output(output)) else {
             if !stopped {
@@ -98,7 +106,7 @@ impl Host<'_> {
             // one is better claimed afresh at the head [ORB-14476].
             let prepared = checkpoint(steps.prepare).unwrap_or(&Value::Null);
             let stale = stale_tasks(
-                self.runtime,
+                self.runtime.stored(),
                 attempt,
                 &self.policy,
                 prepared,

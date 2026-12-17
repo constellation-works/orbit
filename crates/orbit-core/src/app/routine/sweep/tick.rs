@@ -10,12 +10,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use super::super::RoutineMachineIdentity;
-use super::super::loader::{
-    DiscoveredWorkspaces, OwnerOnlyRoutine, RoutineCollection, RoutineLoadError,
-    RoutineWorkspaceProvider, apply_peer_name_collisions, collect_host_routines,
-};
 use super::dispatch::RuntimeDispatch;
+use super::provider_usage;
 use super::{
     AutoTaskSweepReport, ExternalMergeSweepReport, RoutineSweepReport, SweepOptions, SweepOutcome,
     workspaces,
@@ -24,17 +20,24 @@ use crate::app::auto_task::SchedulerOptions;
 use crate::app::auto_task::run_auto_task_scheduler_with_cache;
 use crate::app::automation::SourceCache;
 use crate::app::resident;
+use crate::app::routine::RoutineMachineIdentity;
 use crate::app::routine::lease::sweep_owner_lease_lifetimes;
+use crate::app::routine::loader::{
+    DiscoveredWorkspaces, OwnerOnlyRoutine, RoutineCollection, RoutineLoadError,
+    RoutineWorkspaceProvider, apply_peer_name_collisions, collect_host_routines,
+};
 use crate::app::task;
-use crate::application::store_opener::StoreOpener;
 use crate::runtime::host_signal::{HostSignalProbe, default_host_signal_probe};
 use crate::unit::landing;
 use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
+use crate::unit::store_opener::StoreOpener;
 
 /// What one sweep pass reads, and the clock and host probe it judges due work
 /// against. Production builds it with [`SweepContext::production`]; a test
 /// sets the instant or the probe it needs.
 pub struct SweepContext<'a> {
+    /// Entry snapshot for the scheduler store and clock child defaults.
+    pub env: &'a orbit_common::Env,
     /// The global root. The sweep lock and the host's scheduler state live
     /// under it.
     pub global_root: &'a Path,
@@ -50,10 +53,12 @@ impl<'a> SweepContext<'a> {
     /// The default context: this host's shutdown probe and the wall clock.
     #[must_use]
     pub fn production(
+        env: &'a orbit_common::Env,
         global_root: &'a Path,
         workspace_provider: &'a dyn RoutineWorkspaceProvider,
     ) -> Self {
         Self {
+            env,
             global_root,
             workspace_provider,
             host_signals: default_host_signal_probe(),
@@ -105,7 +110,7 @@ pub fn run_sweep(
     );
     run_sweep_pass(
         opener,
-        SweepContext::production(&global_root, workspace_provider),
+        SweepContext::production(env, &global_root, workspace_provider),
         options,
         local_machine,
     )
@@ -120,6 +125,7 @@ pub fn run_sweep_pass(
     local_machine: RoutineMachineIdentity,
 ) -> Result<SweepOutcome, OrbitError> {
     let SweepContext {
+        env,
         global_root,
         workspace_provider,
         host_signals,
@@ -147,7 +153,12 @@ pub fn run_sweep_pass(
         });
     };
 
-    let store = crate::app::routine::store::open_routine_store(opener, global_root)?;
+    let store = crate::app::routine::RoutineStore {
+        env,
+        opener,
+        global_root,
+    }
+    .open()?;
     // The OS unit and due calculation share this host-local setting. A
     // configured five-minute clock therefore keeps a slot natural for two
     // five-minute intervals instead of retaining the old 120-second default.
@@ -191,8 +202,8 @@ pub fn run_sweep_pass(
                     .chain(&discovered.replicas)
                     .map(|(workspace, _)| workspace.name.clone()),
             );
-            super::super::loader::HostRoutines {
-                collection: super::super::loader::RoutineCollection::default(),
+            crate::app::routine::loader::HostRoutines {
+                collection: crate::app::routine::loader::RoutineCollection::default(),
                 owner_only: Vec::new(),
             }
         }
@@ -204,8 +215,8 @@ pub fn run_sweep_pass(
                 .chain(&discovered.replicas)
                 .map(|(workspace, _)| workspace.name.clone()),
         );
-        super::super::loader::HostRoutines {
-            collection: super::super::loader::RoutineCollection::default(),
+        crate::app::routine::loader::HostRoutines {
+            collection: crate::app::routine::loader::RoutineCollection::default(),
             owner_only: Vec::new(),
         }
     };
@@ -216,6 +227,7 @@ pub fn run_sweep_pass(
         clock_env_loaded,
         external_merge_settlements,
     } = run_pre_admission_maintenance(
+        env,
         global_root,
         scope,
         &mut discovered,
@@ -309,6 +321,7 @@ pub fn run_sweep_pass(
 /// lease-lifetime sweeps happen here, and the external-merge settlements it
 /// makes are returned for the outcome. Skips and load errors update in place.
 fn run_pre_admission_maintenance(
+    env: &orbit_common::Env,
     global_root: &Path,
     scope: TickScope,
     discovered: &mut DiscoveredWorkspaces,
@@ -342,8 +355,11 @@ fn run_pre_admission_maintenance(
     );
 
     // Lifetime maintenance starts no work and must also run during an
-    // admission hold. Load the clock credentials before checking the forge.
-    report.clock_env_loaded = workspaces::load_clock_env_for(global_root, discovered, load_errors);
+    // admission hold. Load the clock credentials before checking the forge or
+    // reading provider usage.
+    report.clock_env_loaded =
+        workspaces::load_clock_env_for(env, global_root, discovered, load_errors);
+    provider_usage::refresh_direct_provider_usage(global_root, discovered, now_utc, deadline);
     sweep_owner_lease_lifetimes(discovered, deadline, skipped_workspaces);
 
     // Settle owner tasks whose delivery PR merged outside Orbit. Runs after
@@ -406,7 +422,7 @@ fn run_pre_admission_maintenance(
         skipped_workspaces,
         Some("sweep.notice_closure_failed"),
         |_, runtime| {
-            if !runtime.role().is_replica() {
+            if !runtime.base().role().is_replica() {
                 crate::app::notice::run_notice_closure_tick(runtime)?;
             }
             Ok(())
@@ -480,7 +496,7 @@ fn run_work_admission(
             .entries
             .iter()
             .chain(&discovered.replicas)
-            .map(|(_, runtime)| (runtime.shared_root(), runtime))
+            .map(|(_, runtime)| (runtime.base().shared_root(), runtime))
             .collect(),
         shown_runs: RefCell::new(HashMap::new()),
         source_cache: SourceCache::default(),

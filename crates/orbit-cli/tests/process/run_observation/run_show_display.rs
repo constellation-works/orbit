@@ -943,7 +943,7 @@ fn run_show_reports_the_failed_step_before_a_later_skip() {
         .expect("seed cascade audit event");
     }
 
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &fixture.home.join(".orbit"),
         &fixture.work.join(".orbit"),
     )
@@ -970,7 +970,7 @@ fn run_show_reports_the_failed_step_before_a_later_skip() {
         false,
         now,
     ));
-    orbit_core::app::run::write_run_state(&runtime, PARENT, &parent_state)
+    orbit_core::app::run::write_run_state(runtime.stored(), PARENT, &parent_state)
         .expect("seed parent state");
     seed_audit_steps(&fixture, PARENT, &["dispatch_children", "pipeline_guard"]);
     seed_provider_process(
@@ -1181,9 +1181,11 @@ fn run_show_failed_leaf_uses_root_cause_and_current_task_status() {
     use orbit_types::workflow::{ChildDispatch, PipelineState};
 
     let fixture = Fixture::terminal();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let task = |title: &str, status: TaskStatus| {
         task::add_task(
             &runtime,
@@ -1259,7 +1261,7 @@ fn run_show_failed_leaf_uses_root_cause_and_current_task_status() {
             false,
             now,
         ));
-        orbit_core::app::run::write_run_state(&runtime, leaf, &state).unwrap();
+        orbit_core::app::run::write_run_state(runtime.stored(), leaf, &state).unwrap();
     }
     const DRAIN: &str = "jrun-show-drain";
     insert(DRAIN, "workspace_auto_pipeline", "success", None);
@@ -1278,7 +1280,7 @@ fn run_show_failed_leaf_uses_root_cause_and_current_task_status() {
             now,
         ));
     }
-    orbit_core::app::run::write_run_state(&runtime, DRAIN, &drain).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), DRAIN, &drain).unwrap();
 
     let output = fixture
         .orbit()
@@ -1446,9 +1448,10 @@ fn run_show_prints_a_settled_leaf_terminal_status() {
     const PILOT: &str = "jrun-leaf-dispatch-pilot";
     let (_seeded, mut state) =
         fixture.seed_running(DRAIN, "workspace_auto_pipeline", serde_json::json!({}));
-    let runtime = fixture
-        .runtime()
-        .with_host_resource_probe(std::sync::Arc::new(CalmHost));
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        fixture.runtime(),
+        std::sync::Arc::new(CalmHost),
+    );
     let now = chrono::Utc::now();
     let stamp = now.to_rfc3339();
     let workspace_id = fixture.workspace_id();
@@ -1468,7 +1471,7 @@ fn run_show_prints_a_settled_leaf_terminal_status() {
             .unwrap();
         dispatch(&mut state, id, job, "invoke_detached", now);
     }
-    orbit_core::app::run::write_run_state(&runtime, DRAIN, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), DRAIN, &state).unwrap();
 
     let before = fixture.show_text(DRAIN);
     let failed_before = dispatch_line(&before, FAILED_LEAF);
@@ -1542,7 +1545,7 @@ fn run_show_settles_a_leaf_that_finished_after_the_drain_ended() {
             .unwrap();
         dispatch(&mut state, id, job, "invoke_detached", now);
     }
-    orbit_core::app::run::write_run_state(&runtime, DRAIN, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), DRAIN, &state).unwrap();
     // The drain ends with its leaves still live, so no admission pass ever
     // sees them finish. Then the leaf and the pilot end.
     fixture.set_run_state(DRAIN, "success");
@@ -1587,12 +1590,270 @@ fn dispatch_line(text: &str, run_id: &str) -> String {
         .to_string()
 }
 
+fn successful_wrapper_reports_held_delivery() {
+    let fixture = Fixture::terminal();
+    let runtime = fixture.registered_runtime();
+    let task_id = fixture.add_backlog(&runtime, "Held shipment");
+    const PARENT: &str = "jrun-ship-parent";
+    const WRAPPER: &str = "jrun-ship-wrapper";
+    const HELD: &str = "jrun-ship-held";
+    const SUCCESS: &str = "jrun-ship-success";
+    fixture.insert_run(PARENT, "fixture_job", "success", None, None);
+    fixture.insert_run(WRAPPER, "fixture_job", "success", None, None);
+    fixture.insert_run(
+        HELD,
+        LEAF_PR,
+        "held",
+        Some(&json!({"task_ids": [task_id]})),
+        None,
+    );
+    fixture.insert_run(
+        SUCCESS,
+        LEAF_PR,
+        "success",
+        Some(&json!({"task_ids": ["TASK-2"]})),
+        None,
+    );
+    fixture.db().execute(
+        "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, ?2, 0, 'activity', 'worktree_setup', 'held', 'delivery_stale_branch', 'worktree setup refusing stale base: no checkout holds ''agent-main'', which is at abc')",
+        params![fixture.workspace_id(), HELD],
+    ).expect("seed held setup");
+    for (parent, children) in [(PARENT, vec![WRAPPER, SUCCESS]), (WRAPPER, vec![HELD])] {
+        let mut state = PipelineState::new(parent.into(), "fixture_job".into(), json!({}));
+        for child in children {
+            state.record_child_dispatch(orbit_types::workflow::ChildDispatch::submitted(
+                child.into(),
+                "fixture_job".into(),
+                "invoke_and_wait".into(),
+                true,
+                false,
+                chrono::Utc::now(),
+            ));
+        }
+        fixture.store(&runtime, parent, &state);
+    }
+    let (json, text) = fixture.show_pair(PARENT);
+    assert_eq!(json["delivery_holds"].as_array().unwrap().len(), 1);
+    assert_eq!(json["delivery_holds"][0]["run_id"], HELD);
+    assert_eq!(json["delivery_holds"][0]["task_ids"][0], task_id);
+    assert!(text.contains("delivery_stale_branch"), "{text}");
+    assert!(text.contains("reconcile"), "{text}");
+    let wait_input = json!({"run_ids": [PARENT], "timeout_seconds": 0}).to_string();
+    let waited = fixture.json(&["tool", "run", "orbit.pipeline.wait", "--input", &wait_input]);
+    assert_eq!(waited["results"][0]["delivery_holds"][0]["run_id"], HELD);
+    fixture.insert_run(
+        "jrun-no-diagnostic",
+        LEAF_PR,
+        "held",
+        Some(&json!({"task_ids": ["TASK-3"]})),
+        None,
+    );
+    let (undocumented, _) = fixture.show_pair("jrun-no-diagnostic");
+    assert_eq!(undocumented["delivery_holds"][0]["code"], "held");
+    let (json, _) = fixture.show_pair(SUCCESS);
+    assert!(json["delivery_holds"].as_array().unwrap().is_empty());
+    let (json, _) = fixture.show_pair(WRAPPER);
+    assert_eq!(json["delivery_holds"].as_array().unwrap().len(), 1);
+    let clean = fixture.json(&[
+        "tool",
+        "run",
+        "orbit.pipeline.wait",
+        "--input",
+        &json!({"run_ids": [SUCCESS], "timeout_seconds": 0}).to_string(),
+    ]);
+    assert!(
+        clean["results"][0]
+            .get("delivery_hold_scan_errors")
+            .is_none()
+    );
+    assert!(clean["results"][0].get("delivery_holds").is_none());
+    assert!(
+        json["delivery_hold_scan_errors"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    // A readable sibling remains visible even when the wrapper's subtree cannot be scanned.
+    fixture.set_run_state(SUCCESS, "held");
+    fixture
+        .db()
+        .execute(
+            "UPDATE job_run_states SET pipeline_state_json='{' WHERE workspace_id=?1 AND run_id=?2",
+            params![fixture.workspace_id(), WRAPPER],
+        )
+        .expect("corrupt wrapper checkpoint");
+    let (incomplete, text) = fixture.show_pair(PARENT);
+    assert_eq!(incomplete["run"]["state"], "success");
+    assert_eq!(incomplete["delivery_holds"][0]["run_id"], SUCCESS);
+    assert_eq!(
+        incomplete["delivery_hold_scan_errors"][0]["run_id"],
+        WRAPPER
+    );
+    assert!(
+        !incomplete["delivery_hold_scan_errors"][0]["error"]
+            .as_str()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        text.contains(&format!("Delivery hold scan incomplete for {WRAPPER}")),
+        "{text}"
+    );
+    let waited = fixture.json(&["tool", "run", "orbit.pipeline.wait", "--input", &wait_input]);
+    assert_eq!(waited["results"][0]["status"], "success");
+    assert_eq!(waited["results"][0]["delivery_holds"][0]["run_id"], SUCCESS);
+    assert_eq!(
+        waited["results"][0]["delivery_hold_scan_errors"][0]["run_id"],
+        WRAPPER
+    );
+    assert_eq!(
+        waited["results"][0]["delivery_hold_scan_errors"][0]["error"],
+        incomplete["delivery_hold_scan_errors"][0]["error"]
+    );
+    fixture.set_run_state(SUCCESS, "success");
+    let readiness = fixture.json(&["run", "readiness", &task_id, "--json"]);
+    assert_eq!(
+        readiness["tasks"][0]["latest_delivery_hold"]["run_id"],
+        HELD
+    );
+    let text = fixture.text(&["run", "readiness", &task_id]);
+    assert!(text.contains("delivery_stale_branch"), "{text}");
+    // The owner-base refusal is cleared by another task's later local setup,
+    // but a retained candidate or a subsequent unrelated hold is not.
+    fixture.db().execute(
+        "UPDATE job_run_steps SET error_message=?1, started_at='2026-10-08T00:00:01+00:00', finished_at='2026-10-08T00:00:02+00:00' WHERE run_id=?2",
+        params![concat!("worktree setup refusing stale base: no checkout holds ",
+            "'agent-main', which is at abc"), HELD],
+    ).expect("seed owner divergence");
+    fixture.insert_run(
+        "jrun-other-setup",
+        LEAF_PR,
+        "success",
+        Some(
+            &json!({"task_ids": ["TASK-OTHER"], "base_sync": "local", "base_branch": "agent-main"}),
+        ),
+        None,
+    );
+    fixture.db().execute(
+        "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, started_at, finished_at) VALUES (?1, 'jrun-other-setup', 0, 'activity', 'worktree_setup', 'success', '2026-10-08T00:00:03+00:00', '2026-10-08T00:00:04+00:00')",
+        params![fixture.workspace_id()],
+    ).expect("seed later setup");
+    let readiness = fixture.json(&["run", "readiness", &task_id, "--json"]);
+    assert!(
+        readiness["tasks"][0]["latest_delivery_hold"].is_null(),
+        "{readiness}"
+    );
+    fixture
+        .db()
+        .execute(
+            "UPDATE job_run_steps SET error_message='worktree setup refusing stale branch: retained candidate' WHERE run_id=?1",
+            params![HELD],
+        )
+        .expect("seed retained branch");
+    let readiness = fixture.json(&["run", "readiness", &task_id, "--json"]);
+    assert!(
+        readiness["tasks"][0]["latest_delivery_hold"]["next"]
+            .as_str()
+            .unwrap()
+            .contains("retained branch")
+    );
+    fixture.set_run_state(HELD, "success");
+    let readiness = fixture.json(&["run", "readiness", &task_id, "--json"]);
+    assert!(readiness["tasks"][0]["latest_delivery_hold"].is_null());
+    fixture.insert_run(
+        "jrun-later-hold",
+        LEAF_PR,
+        "held",
+        Some(&json!({"task_ids": [task_id]})),
+        None,
+    );
+    fixture.db().execute(
+        "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, 'jrun-later-hold', 0, 'activity', 'worktree_setup', 'held', 'delivery_origin_unavailable', 'origin unavailable')",
+        params![fixture.workspace_id()],
+    ).expect("seed later unrelated hold");
+    let readiness = fixture.json(&["run", "readiness", &task_id, "--json"]);
+    assert_eq!(
+        readiness["tasks"][0]["latest_delivery_hold"]["code"],
+        "delivery_origin_unavailable"
+    );
+}
+
+fn readiness_isolates_unreadable_delivery_history() {
+    let fixture = Fixture::terminal();
+    let runtime = fixture.registered_runtime();
+    let good = fixture.add_backlog(&runtime, "Readable hold");
+    let bad = fixture.add_backlog(&runtime, "Unreadable hold");
+    for (run, task_id) in [
+        ("jrun-readable-hold", &good),
+        ("jrun-unreadable-hold", &bad),
+    ] {
+        fixture.insert_run(
+            run,
+            LEAF_PR,
+            "held",
+            Some(&json!({"task_ids": [task_id]})),
+            None,
+        );
+        fixture.db().execute(
+            "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, ?2, 0, 'activity', 'worktree_setup', 'held', 'delivery_origin_unavailable', 'origin unavailable')",
+            params![fixture.workspace_id(), run],
+        ).unwrap();
+    }
+    let before = fixture.json(&["run", "readiness", "--json"]);
+    fixture
+        .db()
+        .execute(
+            "UPDATE job_run_steps SET agent_response_json='{' WHERE run_id='jrun-unreadable-hold'",
+            [],
+        )
+        .unwrap();
+    let after = fixture.json(&["run", "readiness", "--json"]);
+    let find = |value: &Value, id: &str| {
+        value["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["task_id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let good_after = find(&after, &good);
+    let bad_after = find(&after, &bad);
+    assert_eq!(
+        good_after["latest_delivery_hold"]["run_id"],
+        "jrun-readable-hold"
+    );
+    assert_eq!(bad_after["latest_delivery_hold_error"]["task_id"], bad);
+    assert!(
+        !bad_after["latest_delivery_hold_error"]["error"]
+            .as_str()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(bad_after["latest_delivery_hold"].is_null());
+    for id in [&good, &bad] {
+        assert_eq!(find(&before, id)["eligible"], find(&after, id)["eligible"]);
+        assert_eq!(find(&before, id)["reason"], find(&after, id)["reason"]);
+    }
+    let text = fixture.text(&["run", "readiness"]);
+    assert!(text.contains("Latest delivery hold unavailable:"), "{text}");
+    assert!(text.contains("jrun-readable-hold"), "{text}");
+}
+
 #[test]
 fn run_show_contracts() {
     if !isolated_run_observation("run_observation::run_show_display::run_show_contracts") {
         return;
     }
     for (name, check) in [
+        (
+            "readiness_isolates_unreadable_delivery_history",
+            readiness_isolates_unreadable_delivery_history as fn(),
+        ),
+        (
+            "successful_wrapper_reports_held_delivery",
+            successful_wrapper_reports_held_delivery as fn(),
+        ),
         (
             "run_show_omits_empty_build_budget_waits_and_deduplicates_per_step",
             run_show_omits_empty_build_budget_waits_and_deduplicates_per_step as fn(),
@@ -1641,4 +1902,64 @@ fn run_show_contracts() {
         tracing::info!(case = name, "CLI contract row");
         check();
     }
+}
+
+#[test]
+fn terminal_pipeline_compression_preserves_legacy_run_observation() {
+    if !isolated_run_observation(
+        "run_observation::run_show_display::terminal_pipeline_compression_preserves_legacy_run_observation",
+    ) {
+        return;
+    }
+    let fixture = Fixture::terminal();
+    let id = "jrun-legacy-terminal";
+    fixture.insert_run(id, LEAF_PR, "success", None, None);
+    let raw = include_str!(
+        "../../../../orbit-types/tests/contracts/workflow/fixtures/pipeline-sparse-before-grouping.json"
+    );
+    let mut legacy: Value = serde_json::from_str(raw).unwrap();
+    legacy["run_id"] = json!(id);
+    legacy["job_id"] = json!(LEAF_PR);
+    legacy["pipeline"] = json!({
+        "_orbit_zstd_pipeline_v1": "ordinary legacy step output",
+        "commit": {"decision": "commit", "committed": true},
+        "push": {"local_sha": "abc123"},
+        "pr_open": {"pr_number": "42"},
+        "pilots": {"output": "large batch ".repeat(10000)}
+    });
+    let old = legacy.to_string();
+    fixture.db().execute(
+        "INSERT INTO job_run_states (workspace_id, run_id, pipeline_state_json) VALUES (?1, ?2, ?3)",
+        params![fixture.workspace_id(), id, old],
+    ).unwrap();
+    let before = fixture.show_json(id);
+    let rt = fixture.runtime();
+    let loaded = fixture.load_state(&rt, id);
+    assert_eq!(loaded.pipeline, legacy["pipeline"]);
+    fixture.store(&rt, id, &loaded);
+    let stored: String = fixture.db().query_row(
+        "SELECT pipeline_state_json FROM job_run_states WHERE workspace_id = ?1 AND run_id = ?2",
+        params![fixture.workspace_id(), id], |row| row.get(0),
+    ).unwrap();
+    assert!(
+        stored.len() * 4 < old.len(),
+        "terminal batch should be compressed"
+    );
+    let reloaded = fixture.load_state(&rt, id);
+    assert_eq!(reloaded.pipeline, loaded.pipeline);
+    assert_eq!(fixture.show_json(id), before);
+    assert!(reloaded.published_through_pipeline());
+    let mut cancelled = loaded.clone();
+    assert!(cancelled.compact_for_terminal(orbit_types::workflow::JobRunState::Cancelled));
+    let encoded = serde_json::to_string(&cancelled).unwrap();
+    let decoded: PipelineState = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded.pipeline, loaded.pipeline);
+    let mut failed = loaded.clone();
+    assert!(!failed.compact_for_terminal(orbit_types::workflow::JobRunState::Failed));
+    assert!(!failed.terminal_pipeline_compressed);
+    let retained_commit: (String, bool) = fixture.db().query_row(
+        "SELECT commit_decision, commit_committed FROM job_runs WHERE workspace_id = ?1 AND run_id = ?2",
+        params![fixture.workspace_id(), id], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).unwrap();
+    assert_eq!(retained_commit, ("commit".to_string(), true));
 }

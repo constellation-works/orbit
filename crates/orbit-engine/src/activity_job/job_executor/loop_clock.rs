@@ -3,8 +3,11 @@
 #[cfg(feature = "test-support")]
 mod fixture {
     use super::*;
-    use std::{cell::RefCell, rc::Rc};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     pub(super) type Clock = Rc<(Box<dyn Fn() -> Instant>, Box<dyn Fn(Duration)>)>;
+
     thread_local! {
         static CLOCK: RefCell<Option<Clock>> = const { RefCell::new(None) };
     }

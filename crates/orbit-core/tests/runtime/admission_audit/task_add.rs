@@ -66,11 +66,11 @@ fn task_add_redacts_secrets_in_stored_fields() {
     // The returned (just-created) record is redacted...
     check(&task, "returned");
     // ...and so is the persisted record read back from the store.
-    let reloaded = task::get_task(&runtime, &task.id).expect("get task");
+    let reloaded = task::get_task(runtime.stored(), &task.id).expect("get task");
     check(&reloaded, "reloaded");
 
     // The creation comment is persisted separately — it must be redacted too.
-    let comments = task::get_task_comments(&runtime, &task.id).expect("get comments");
+    let comments = task::get_task_comments(runtime.stored(), &task.id).expect("get comments");
     assert!(
         !comments.iter().any(|c| c.message.contains(sk_key)),
         "creation comment leaked key: {comments:?}"

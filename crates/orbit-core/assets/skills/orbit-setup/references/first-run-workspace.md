@@ -69,7 +69,8 @@ What it seeded and how to finalize:
   tracks an older `.orbit/` tree, `orbit doctor` names `git rm -r --cached .orbit`.
 
 Ordinary `orbit mcp init` installs agent-only authority. Re-registering a client
-never implicitly preserves or grants operator authority. For federated setup use
+never implicitly grants operator authority; an existing operator registration
+keeps its entry (below). For federated setup use
 `mcp init --federated` and [remote-access-mcp.md](remote-access-mcp.md).
 
 Targeting specific clients, or a later second pass:
@@ -82,7 +83,7 @@ orbit mcp init --all --scope home                    # user-level rather than re
 Existing operator registrations keep their complete server entry, including
 `--operator` and workspace binding, on explicit and automatic setup. To replace
 one with agent authority, run `orbit mcp remove` for the same client and scope,
-then `orbit mcp init`. New `mcp init` entries get agent authority;
+then `orbit mcp init`. New `mcp init` entries get agent authority, and `mcp init --operator` registers operator authority;
 `workspace init --mcp` creates operator registrations.
 
 Each client config write or removal logs an `mcp_config_write` event to

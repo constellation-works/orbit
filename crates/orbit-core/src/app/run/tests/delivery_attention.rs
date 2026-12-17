@@ -2,7 +2,7 @@ use chrono::Utc;
 use orbit_types::task::{ExternalRef, Task, TaskHistoryEntry, TaskPriority, TaskStatus, TaskType};
 use orbit_types::workflow::{JobRun, JobRunState};
 
-use super::super::delivery_attention::{delivery_attention_value, landing_review_gate_facts};
+use crate::app::run::delivery_attention::{delivery_attention_value, landing_review_gate_facts};
 
 fn task(status: TaskStatus, with_pr: bool) -> Task {
     Task {
@@ -80,6 +80,7 @@ fn run(state: JobRunState) -> JobRun {
 
 fn attempt_history(blocker: &str) -> Vec<TaskHistoryEntry> {
     vec![TaskHistoryEntry {
+        actor: None,
         at: Utc::now(),
         by: "system".to_string(),
         event: "pr_auto_fix_admitted".to_string(),

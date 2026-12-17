@@ -245,10 +245,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for ScriptBranchHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ScriptBranchHost {}
-}
-
 fn kept_set(run_id: &str, step_id: &str) -> ScriptOutputSet {
     let files = vec![ScriptOutputFile {
         name: "shot.png".to_string(),

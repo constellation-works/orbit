@@ -19,7 +19,9 @@ use crate::app::run::WorkerScopeCgroup;
 use crate::app::run::pipeline_worker_file_name;
 
 const LIFETIME_MARKER: &str = "orbit pipeline worker lifetime: ";
+
 const REAPED_MARKER: &str = "orbit pipeline worker reaped: ";
+
 const LOG_WINDOW_BYTES: u64 = 16 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -60,6 +62,7 @@ impl WorkerLifetime {
             parent_start_time: parent_pid.and_then(process_start_identity_token),
             entered_at: Utc::now(),
             scope: WorkerScopeCgroup::of_current_process()
+                .filter(|scope| scope.belongs_to_run(run_id))
                 .map(|scope| ScopeEvidence::read(&scope, false)),
             returned_at: None,
             error: None,
@@ -95,6 +98,7 @@ impl Drop for WorkerLifetime {
 }
 
 pub(crate) struct WorkerLogProvenance {
+    pub(crate) entered_at: DateTime<Utc>,
     pub(crate) description: String,
     pub(crate) reaped: Option<WorkerExit>,
 }
@@ -233,6 +237,7 @@ pub(crate) fn worker_log_provenance(logs_dir: &Path, run: &JobRun) -> Option<Wor
         ));
     }
     Some(WorkerLogProvenance {
+        entered_at: lifetime.entered_at,
         description: details,
         reaped,
     })

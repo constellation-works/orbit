@@ -23,7 +23,7 @@ use orbit_core::app::task;
 use orbit_core::app::task::TaskWriteScreen;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::JobRunStepParams;
@@ -45,7 +45,7 @@ use tempfile::TempDir;
 struct Workspace {
     // Shared with the worker guard, which keeps it if a worker outlives teardown.
     _root: Arc<TempDir>,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo: PathBuf,
 }
 
@@ -97,10 +97,14 @@ impl Workspace {
             let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/activities");
             std::fs::copy(source.join(&file), activities.join(file)).unwrap();
         }
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-        let runtime = runtime
-            .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
-            .with_automation_machine_identity(Some("fixture-machine".into()));
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+        let runtime = orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::runtime::with_host_resource_probe(
+                runtime,
+                super::dispatch_admission::PressureProbe::calm(),
+            ),
+            Some("fixture-machine".into()),
+        );
         Self {
             _root: Arc::new(root),
             runtime,
@@ -207,8 +211,8 @@ impl Workspace {
 
     fn jobs(&self) -> std::sync::Arc<JobRuns> {
         orbit_core::runtime::JobRuns::shared(
-            self.runtime.sqlite_store().unwrap(),
-            self.runtime.workspace_id().unwrap(),
+            self.runtime.stored().sqlite_store().unwrap(),
+            self.runtime.base().workspace_id().unwrap(),
         )
     }
 
@@ -217,7 +221,7 @@ impl Workspace {
     }
 
     fn run_state(&self, run_id: &str) -> PipelineState {
-        orbit_core::app::run::read_run_state(&self.runtime, run_id)
+        orbit_core::app::run::read_run_state(self.runtime.stored(), run_id)
             .unwrap()
             .unwrap()
     }
@@ -227,7 +231,7 @@ impl Workspace {
     }
 
     fn history(&self, task: &Task) -> Vec<orbit_types::task::TaskHistoryEntry> {
-        task::get_task_history(&self.runtime, &task.id).unwrap()
+        task::get_task_history(self.runtime.stored(), &task.id).unwrap()
     }
 
     fn approval_entry(&self, task: &Task) -> orbit_types::task::TaskHistoryEntry {
@@ -238,7 +242,7 @@ impl Workspace {
     }
 
     fn last_comment(&self, task: &Task) -> orbit_types::task::TaskComment {
-        task::get_task_comments(&self.runtime, &task.id)
+        task::get_task_comments(self.runtime.stored(), &task.id)
             .unwrap()
             .pop()
             .unwrap()
@@ -289,7 +293,7 @@ impl Workspace {
 
     /// Catalog job the observation reads when a run has no pinned snapshot.
     fn install_delivery_job(&self) {
-        let resources = self.runtime.paths().global_dir.join("resources");
+        let resources = self.runtime.base().paths().global_dir.join("resources");
         std::fs::create_dir_all(resources.join("activities")).unwrap();
         std::fs::create_dir_all(resources.join("jobs")).unwrap();
         for activity in ["git_commit", "pr_complete"] {
@@ -323,11 +327,12 @@ impl Workspace {
             .unwrap();
         run.state = JobRunState::Success;
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&self.runtime.workspace_id().unwrap(), &run, None)
+                    .put(&self.runtime.base().workspace_id().unwrap(), &run, None)
             })
             .unwrap();
         let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({}));
@@ -357,7 +362,7 @@ impl Workspace {
             state.record_step(index, JobRunState::Success, Some(output.clone()), None);
             state.record_pipeline_output(step_id, output);
         }
-        orbit_core::app::run::write_run_state(&self.runtime, &run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), &run.run_id, &state).unwrap();
     }
 
     /// The same delivery job, pinned as a present file that does not parse.
@@ -374,6 +379,7 @@ impl Workspace {
             .unwrap();
         let path = self
             .runtime
+            .base()
             .paths()
             .job_runs_dir
             .join(format!("{}.job.yaml", run.run_id));
@@ -396,6 +402,7 @@ impl Workspace {
         std::fs::copy(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/activities/git_merge.yaml"),
             self.runtime
+                .base()
                 .paths()
                 .global_dir
                 .join("resources/activities/git_merge.yaml"),
@@ -403,6 +410,7 @@ impl Workspace {
         .unwrap();
         std::fs::write(
             self.runtime
+                .base()
                 .paths()
                 .global_dir
                 .join("resources/jobs/fixture_local_delivery.yaml"),
@@ -422,11 +430,12 @@ impl Workspace {
             .unwrap();
         run.state = JobRunState::Success;
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&self.runtime.workspace_id().unwrap(), &run, None)
+                    .put(&self.runtime.base().workspace_id().unwrap(), &run, None)
             })
             .unwrap();
         let mut merge = json!({
@@ -461,7 +470,7 @@ impl Workspace {
             state.record_step(index, JobRunState::Success, Some(output.clone()), None);
             state.record_pipeline_output(step_id, output);
         }
-        orbit_core::app::run::write_run_state(&self.runtime, &run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), &run.run_id, &state).unwrap();
     }
 
     fn task_with_crew(
@@ -492,18 +501,25 @@ impl Workspace {
         .task
     }
 
-    fn foreign_runtime(&self) -> OrbitRuntime {
+    fn foreign_runtime(&self) -> Run {
         let root = self.repo.parent().unwrap().join("foreign");
         std::fs::create_dir_all(root.join(".orbit")).unwrap();
         let foreign_config = root.join(".orbit/config.toml");
         if !foreign_config.exists() {
             std::fs::copy(self.repo.join(".orbit/config.toml"), foreign_config).unwrap();
         }
-        let runtime =
-            OrbitRuntime::from_roots(&self.runtime.global_root(), &root.join(".orbit")).unwrap();
-        runtime
-            .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
-            .with_automation_machine_identity(Some("fixture-machine".into()))
+        let runtime = orbit_core::composition::from_roots(
+            &self.runtime.base().global_root(),
+            &root.join(".orbit"),
+        )
+        .unwrap();
+        orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::runtime::with_host_resource_probe(
+                runtime,
+                super::dispatch_admission::PressureProbe::calm(),
+            ),
+            Some("fixture-machine".into()),
+        )
     }
 
     fn complete_foreign_task(&self, task: &Task) {
@@ -589,7 +605,9 @@ impl Workspace {
     }
 
     fn status(&self, task: &Task) -> TaskStatus {
-        task::get_task(&self.runtime, &task.id).unwrap().status
+        task::get_task(self.runtime.stored(), &task.id)
+            .unwrap()
+            .status
     }
 
     fn action(&self, action: &str, input: Value) -> Result<Value, String> {
@@ -623,7 +641,7 @@ impl Workspace {
             .insert_job_run(job, 1, Utc::now(), Some(input), None)
             .unwrap();
         let state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
-        orbit_core::app::run::write_run_state(&self.runtime, &run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), &run.run_id, &state).unwrap();
         jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
             .unwrap();
         run.run_id
@@ -640,7 +658,7 @@ impl Workspace {
             false,
             Utc::now(),
         ));
-        orbit_core::app::run::write_run_state(&self.runtime, drain, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), drain, &state).unwrap();
         pilot
     }
 
@@ -703,13 +721,13 @@ impl Workspace {
     fn set_trigger(&self, run_id: &str, trigger: JobRunTrigger) {
         let mut state = self.run_state(run_id);
         state.trigger = Some(trigger);
-        orbit_core::app::run::write_run_state(&self.runtime, run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), run_id, &state).unwrap();
     }
 
     fn checkpoint_prepare(&self, run_id: &str, prepared: &Value) {
         let mut state = self.run_state(run_id);
         state.record_step(0, JobRunState::Success, Some(prepared.clone()), None);
-        orbit_core::app::run::write_run_state(&self.runtime, run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), run_id, &state).unwrap();
     }
 
     fn prepare_named(&self, run_id: &str, task_ids: &[String]) -> Value {
@@ -1064,7 +1082,7 @@ fn a_legacy_note_only_drain_approval_is_still_attributed_to_its_drain() {
     assert_eq!(recorded["approved_count"], 1, "{recorded}");
 }
 
-fn tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pass() {
+fn tasks_filed_mid_window_are_approved_by_fields_and_admitted_the_same_pass() {
     let (ws, drain) = harness_for(3600);
     let tagged = ws.task(
         "tagged",
@@ -1074,7 +1092,10 @@ fn tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pa
     );
     let scoped = ws.readme_task("scoped");
     let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[&tagged, &scoped]);
+    // The exempt task is no candidate, hold or warning; its sibling is
+    // still assessed.
+    assert_task_ids(&selection, &[&scoped]);
+    assert_eq!(held_reason(&selection, &tagged), None, "{selection}");
     assert_eq!(selection["drain_promotion"], json!({"run_id": drain}));
     assert_eq!(selection["pilot_active"], true, "this pass starts a pilot");
     assert_eq!(selection["pilot_live"], false);
@@ -1087,16 +1108,11 @@ fn tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pa
     assert_eq!(during["live_pilot_run_ids"], json!([pilot]));
     assert_eq!(during["pilot_active"], true);
     assert_eq!(during["deferred_candidates"], 1, "{during}");
-    for task in [&tagged, &scoped] {
-        assert_held(&during, task, "pilot_running");
-    }
-    let mut no_diff = assessment(&tagged);
-    no_diff["context_files_after"] = json!([]);
-    no_diff["disposition"] = json!("verified_no_diff");
-    no_diff["evidence"] = json!("The result is a filed report outside the repository.");
+    assert_held(&during, &scoped, "pilot_running");
+    assert_eq!(held_reason(&during, &tagged), None, "{during}");
     let applied = ws.apply_ok(
         &pilot,
-        vec![no_diff, assessment(&scoped)],
+        vec![assessment(&scoped)],
         json!({"drain_promotion": {"run_id": drain}}),
     );
     let decisions = applied["drain_approval"].as_array().unwrap();
@@ -1106,7 +1122,8 @@ fn tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pa
             .all(|d| d["decision"] == "promote" && d["approved"] == true),
         "{applied}"
     );
-    assert_approved_by_drain(&ws, &[&tagged, &scoped], &drain);
+    assert_approved_by_drain(&ws, &[&scoped], &drain);
+    assert_status(&ws, &tagged, TaskStatus::Proposed);
     let still_running = ws.select(&drain);
     assert_eq!(still_running["pilot_finished"], false, "{still_running}");
     assert_task_ids(&still_running, &[]);
@@ -1120,11 +1137,11 @@ fn tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pa
         "the next pilot starts"
     );
     let recorded = ws.record(&drain);
-    assert_eq!(recorded["approved"], json!([tagged.id, scoped.id]));
-    assert_eq!(recorded["approved_count"], 2);
+    assert_eq!(recorded["approved"], json!([scoped.id]));
+    assert_eq!(recorded["approved_count"], 1);
     assert_eq!(recorded["pilots"][0]["run_id"], json!(pilot));
     assert_eq!(recorded["pilots"][0]["status"], "success");
-    assert_eq!(ws.drain_report(&drain).approved_total, 2);
+    assert_eq!(ws.drain_report(&drain).approved_total, 1);
     let input = json!({"run_id": drain, "max_active_leaf_runs": 4});
     let admitted = ws.action("classify_workspace_auto_tasks", input).unwrap();
     let loose = admitted["loose_task_ids"].as_array().unwrap();
@@ -1134,7 +1151,33 @@ fn tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pa
     );
     assert_eq!(ws.select(&drain)["pilot_finished"], false);
     assert_eq!(ws.record(&drain)["approved"], json!([]));
-    assert_eq!(ws.drain_report(&drain).approved_total, 2);
+    assert_eq!(ws.drain_report(&drain).approved_total, 1);
+}
+
+fn a_drain_with_only_no_diff_exempt_tasks_starts_no_pilot() {
+    let (ws, drain) = harness_for(3600);
+    let tagged = ws.task(
+        "tagged",
+        &["no-diff-expected"],
+        &[],
+        TaskComplexity::Unassessed,
+    );
+    let alias = ws.task(
+        "alias",
+        &["no-diff-needed"],
+        &[],
+        TaskComplexity::Unassessed,
+    );
+    let selection = ws.select(&drain);
+    assert_task_ids(&selection, &[]);
+    assert_eq!(selection["candidate_count"], 0, "{selection}");
+    assert_eq!(selection["pilot_active"], false, "{selection}");
+    for task in [&tagged, &alias] {
+        assert_eq!(held_reason(&selection, task), None, "{selection}");
+        assert_status(&ws, task, TaskStatus::Proposed);
+    }
+    let held = ws.tagged_task("opted out", &["no-drain", "no-diff-expected"]);
+    assert_held(&ws.select(&drain), &held, "no-drain");
 }
 
 fn unqualified_and_pilot_held_tasks_stay_proposed_with_their_reasons() {
@@ -1263,29 +1306,41 @@ fn a_legacy_note_only_undecided_pilot_still_holds_with_its_run() {
 }
 
 fn a_task_independent_pilot_failure_does_not_hold_the_task() {
-    let ws = Workspace::new();
-    let ordinary = ws.readme_task("ordinary");
-    let drain = ws.drain();
-    let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[&ordinary]);
-    let pilot = ws.pilot_child(&drain, &selection["task_ids"]);
-    fail_pilot_prepare_step(
-        &ws,
-        &pilot,
-        "job executor: invalid input: inspection_crew_unavailable: no inspection-capable crew is configured",
-    );
-    ws.record(&drain);
-    let history = ws.history(&ordinary);
-    assert!(
-        !history
-            .iter()
-            .any(|entry| entry.event == "task_pilot_unresolved")
-    );
-    append_unresolved_pilot_entry(&ws, &ordinary, &pilot);
-    // The failure is task-independent, so the hold releases with no
-    // executor or crew configuration change.
-    let later = ws.drain();
-    assert_task_ids(&ws.select(&later), &[&ordinary]);
+    for (error_code, error_message) in [
+        // A step recorded before the typed code: no code, the token only in
+        // the wrapped executor diagnostic.
+        (
+            None,
+            "job executor: invalid input: inspection_crew_unavailable: no inspection-capable crew \
+             is configured",
+        ),
+        (
+            Some("inspection_crew_unavailable"),
+            "job validation failed: activity crew drawn from `workflow.purpose_crews.task_pilot` \
+             cannot be resolved or used",
+        ),
+    ] {
+        let ws = Workspace::new();
+        let ordinary = ws.readme_task("ordinary");
+        let drain = ws.drain();
+        let selection = ws.select(&drain);
+        assert_task_ids(&selection, &[&ordinary]);
+        let pilot = ws.pilot_child(&drain, &selection["task_ids"]);
+        fail_pilot_prepare_step(&ws, &pilot, error_code, error_message);
+        ws.record(&drain);
+        let history = ws.history(&ordinary);
+        assert!(
+            !history
+                .iter()
+                .any(|entry| entry.event == "task_pilot_unresolved"),
+            "{error_code:?}"
+        );
+        append_unresolved_pilot_entry(&ws, &ordinary, &pilot);
+        // The failure is task-independent, so the hold releases with no
+        // executor or crew configuration change.
+        let later = ws.drain();
+        assert_task_ids(&ws.select(&later), &[&ordinary]);
+    }
 
     // Contrast: an ordinary pilot failure with no independent cause keeps
     // its task held after the same drain cycle.
@@ -1298,6 +1353,7 @@ fn a_task_independent_pilot_failure_does_not_hold_the_task() {
     fail_pilot_prepare_step(
         &ws,
         &pilot,
+        None,
         "job executor: invalid input: task pilot returned no usable assessment",
     );
     ws.record(&drain);
@@ -1305,9 +1361,14 @@ fn a_task_independent_pilot_failure_does_not_hold_the_task() {
     assert_held(&ws.select(&later), &ordinary, "pilot_unresolved");
 }
 
-/// Finishes `pilot`'s prepare step as failed with `error_message`, the way the
-/// executor reports a failed pilot.
-fn fail_pilot_prepare_step(ws: &Workspace, pilot: &str, error_message: &str) {
+/// Finishes `pilot`'s prepare step as failed with `error_code` and
+/// `error_message`, the way the executor reports a failed pilot.
+fn fail_pilot_prepare_step(
+    ws: &Workspace,
+    pilot: &str,
+    error_code: Option<&str>,
+    error_message: &str,
+) {
     let now = Utc::now();
     ws.jobs()
         .complete_job_run_step(
@@ -1323,7 +1384,7 @@ fn fail_pilot_prepare_step(ws: &Workspace, pilot: &str, error_message: &str) {
                 exit_code: None,
                 agent_response_json: None,
                 state: JobRunState::Failed,
-                error_code: None,
+                error_code: error_code.map(Into::into),
                 error_message: Some(error_message.into()),
             },
         )
@@ -1845,16 +1906,19 @@ fn append_history(
     note: String,
 ) {
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-        &orbit_store::maintenance::task_registry::task_registry_path(&ws.runtime.global_root()),
+        &orbit_store::maintenance::task_registry::task_registry_path(
+            &ws.runtime.base().global_root(),
+        ),
     )
     .unwrap();
     let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
-        ws.runtime.workspace_id().unwrap(),
-        ws.runtime.sqlite_store().unwrap(),
+        ws.runtime.base().workspace_id().unwrap(),
+        ws.runtime.stored().sqlite_store().unwrap(),
     )
     .unwrap();
     let entry = orbit_types::task::TaskHistoryEntry {
+        actor: None,
         at,
         by: actor.into(),
         event: event.into(),
@@ -1980,13 +2044,14 @@ fn record_execution_claim(ws: &Workspace, task: &Task) {
         phase: orbit_store::contract::ExecutionClaimPhase::Running,
         repair: None,
     };
-    let connection = rusqlite::Connection::open(ws.runtime.global_root().join("orbit.db")).unwrap();
+    let connection =
+        rusqlite::Connection::open(ws.runtime.base().global_root().join("orbit.db")).unwrap();
     connection
         .execute(
             "INSERT OR REPLACE INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
              VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
             rusqlite::params![
-                ws.runtime.workspace_id().unwrap(),
+                ws.runtime.base().workspace_id().unwrap(),
                 claim.claim_id,
                 serde_json::to_string(&claim).unwrap(),
                 Utc::now().to_rfc3339()
@@ -2082,8 +2147,9 @@ crate::scenario_table!(
 );
 
 crate::scenario_table!(
-    tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pass_scenarios,
-    tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pass,
+    tasks_filed_mid_window_are_approved_by_fields_and_admitted_the_same_pass_scenarios,
+    tasks_filed_mid_window_are_approved_by_fields_and_admitted_the_same_pass,
+    a_drain_with_only_no_diff_exempt_tasks_starts_no_pilot,
     a_legacy_note_only_drain_approval_is_still_attributed_to_its_drain,
     unqualified_and_pilot_held_tasks_stay_proposed_with_their_reasons,
     no_auto_approve_is_held_by_every_promotion_authority,

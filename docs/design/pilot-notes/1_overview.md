@@ -31,7 +31,7 @@ table, prompt section, audit event and `doctor` check. Slice 2 ([ORB-29588]) add
 | Observed | Cause |
 |---|---|
 | An adopter workspace wants the pilot to pick, for each task, the few items of a long checklist that the change can break. The checklist is the workspace's own and is served by a plugin tool | The pilot is the one run that reads every task and its files before admission. It reports through a fixed assessment, and nothing in that assessment is the workspace's to define |
-| The ways to get such an answer today are a local copy of the pilot activity, or a second model run after the pilot | The shipped activity is 1,424 lines and changes with releases, so a copy needs a re-merge at each one and a stale copy pilots by old instructions. A second run costs a model call per task and can finish after the task has started |
+| The ways to get such an answer today are a local copy of the pilot activity, or a second model run after the pilot | The shipped activity is 1,567 lines and changes with releases, so a copy needs a re-merge at each one and a stale copy pilots by old instructions. A second run costs a model call per task and can finish after the task has started |
 | `[workflow.tag_instructions]` cannot carry the question | It has no role for the pilot, and the pilot runs before a task's tags are settled |
 
 **Goal.** A workspace gets a per-task answer from the pilot run that already exists, by

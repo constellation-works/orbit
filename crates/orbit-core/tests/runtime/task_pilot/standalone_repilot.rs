@@ -31,15 +31,14 @@ fn stale_task(workspace: &Workspace, status: TaskStatus) -> Task {
         )
         .unwrap();
     }
-    workspace
-        .runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task.id, "model": "codex", "description": "Changed requirements."
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.update",
+        json!({
+            "id": task.id, "model": "codex", "description": "Changed requirements."
+        }),
+    )
+    .unwrap();
     task
 }
 
@@ -76,7 +75,7 @@ fn standalone_task_dependent_failures_hold_proposed_and_backlog_repilots() {
                 json!([]),
                 "an unchanged {status:?} task must stay held after standalone failure"
             );
-            let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
+            let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
             let holds = history
                 .iter()
                 .filter(|entry| entry.event == "task_pilot_unresolved")
@@ -98,26 +97,24 @@ fn standalone_task_dependent_failures_hold_proposed_and_backlog_repilots() {
                 json!([task.id]),
                 "an explicit operator request can retry unchanged requirements"
             );
-            workspace
-                .runtime
-                .run_tool(
-                    "orbit.task.update",
-                    json!({
-                        "id": task.id, "model": "codex", "plan": "Administrative update."
-                    }),
-                )
-                .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &workspace.runtime,
+                "orbit.task.update",
+                json!({
+                    "id": task.id, "model": "codex", "plan": "Administrative update."
+                }),
+            )
+            .unwrap();
             assert_eq!(discover(&workspace)["task_ids"], json!([]));
             // An envelope-only update writes empty typed documents and does not release the hold.
-            workspace
-                .runtime
-                .run_tool(
-                    "orbit.task.update",
-                    json!({
-                        "id": task.id, "model": "codex", "priority": "low"
-                    }),
-                )
-                .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &workspace.runtime,
+                "orbit.task.update",
+                json!({
+                    "id": task.id, "model": "codex", "priority": "low"
+                }),
+            )
+            .unwrap();
             assert_eq!(discover(&workspace)["task_ids"], json!([]));
             let mut edit = json!({"id": task.id, "model": "codex"});
             let expected_spec_doc = if malformed_partition {
@@ -127,15 +124,18 @@ fn standalone_task_dependent_failures_hold_proposed_and_backlog_repilots() {
                 edit["description"] = json!("Requirements changed again.");
                 TaskDocumentKind::Description
             };
-            workspace
-                .runtime
-                .run_tool("orbit.task.update", edit)
-                .unwrap();
-            let updated_entries: Vec<_> = task::get_task_history(&workspace.runtime, &task.id)
-                .unwrap()
-                .into_iter()
-                .filter(|entry| entry.event == TASK_FIELDS_UPDATED_EVENT)
-                .collect();
+            orbit_core::adapter::tool_execution::run_tool(
+                &workspace.runtime,
+                "orbit.task.update",
+                edit,
+            )
+            .unwrap();
+            let updated_entries: Vec<_> =
+                task::get_task_history(workspace.runtime.stored(), &task.id)
+                    .unwrap()
+                    .into_iter()
+                    .filter(|entry| entry.event == TASK_FIELDS_UPDATED_EVENT)
+                    .collect();
             let tail = &updated_entries[updated_entries.len() - 3..];
             assert_eq!(
                 tail[0].decision,
@@ -181,9 +181,23 @@ fn standalone_partition_failure_holds_only_task_dependent_repilots() {
             false,
         ),
         (
+            "inspection_crew_unavailable",
+            "job validation failed: activity crew drawn from `workflow.purpose_crews.task_pilot` \
+             cannot be resolved or used",
+            false,
+        ),
+        // A step recorded before the typed code carried the token only in its
+        // message, under the generic code.
+        (
+            "pipeline_step_failed",
+            "job validation failed: invalid input: inspection_crew_unavailable: no inspection crew",
+            false,
+        ),
+        // Any other code names its own failure; a quoted token is not read.
+        (
             "executor_failed",
             "inspection_crew_unavailable: no inspection crew",
-            false,
+            true,
         ),
         (
             "invalid_response",
@@ -198,11 +212,12 @@ fn standalone_partition_failure_holds_only_task_dependent_repilots() {
         assert_eq!(prepared["task_ids"], json!([task.id]));
         workspace
             .runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run().put_step(
-                    &workspace.runtime.workspace_id().unwrap(),
+                    &workspace.runtime.base().workspace_id().unwrap(),
                     &run_id,
                     &orbit_types::workflow::JobRunStep {
                         step_index: 1,
@@ -237,7 +252,7 @@ fn standalone_partition_failure_holds_only_task_dependent_repilots() {
             "{code}"
         );
         assert_eq!(
-            task::get_task_history(&workspace.runtime, &task.id)
+            task::get_task_history(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .iter()
                 .any(|entry| entry.event == "task_pilot_unresolved"),
@@ -260,6 +275,7 @@ fn a_legacy_note_only_hold_still_dedupes_the_replay_of_its_run() {
         &workspace,
         &task,
         TaskHistoryEntry {
+            actor: None,
             at: Utc::now(),
             by: "system".into(),
             event: "task_pilot_unresolved".into(),
@@ -278,7 +294,7 @@ fn a_legacy_note_only_hold_still_dedupes_the_replay_of_its_run() {
     let failed = workspace.action("apply_task_pilot_results", input);
     assert_eq!(failed["status"], "failed", "{failed}");
     finish_failed_run(&workspace, &run_id);
-    let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
+    let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
     let holds = history
         .iter()
         .filter(|entry| entry.event == "task_pilot_unresolved")
@@ -311,6 +327,7 @@ fn legacy_note_only_updated_entries_preserve_repilot_hold_semantics() {
                 &workspace,
                 &task,
                 TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now() + chrono::Duration::seconds(offset_secs),
                     by: "codex".into(),
                     event: TASK_FIELDS_UPDATED_EVENT.into(),

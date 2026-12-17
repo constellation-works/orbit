@@ -1,6 +1,8 @@
 use super::scan_worker::{forced_pool_size, spawn_scan_worker};
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
-use crate::{OrbitError, OrbitRuntime};
+use crate::OrbitError;
+use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// A directory with at least this many child directories has its subtrees
 /// split across threads; the task store holds one per task.
@@ -25,11 +27,11 @@ pub(super) type ScanReport = (
 
 /// Report Orbit-owned state directories whose write bits let another local
 /// principal replace or unlink private files held beneath them.
-pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn state_directory_permissions_row(runtime: &Run) -> WorkspaceDoctorResult {
     #[cfg(unix)]
     {
         let scan =
-            match inspect_state_directories(runtime) {
+            match inspect_state_directories(runtime.base()) {
                 Ok(scan) => scan,
                 Err(error) => return WorkspaceDoctorResult {
                     check_name: "state-directory-permissions".to_string(),
@@ -39,6 +41,7 @@ pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> Workspa
                         "Fix the directory access error named above, then rerun `orbit doctor`."
                             .to_string(),
                     ),
+                    call: None,
                     duration_ms: 0,
                 },
             };
@@ -48,6 +51,7 @@ pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> Workspa
                 status: WorkspaceDoctorStatus::Ok,
                 message: "all Orbit state directories deny group/world write access".to_string(),
                 remediation: None,
+                call: None,
                 duration_ms: 0,
             };
         }
@@ -66,6 +70,7 @@ pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> Workspa
                 "Run `orbit doctor --fix-state-directory-permissions` to restrict writable Orbit state directories to owner-only access, excluding run worktrees and target trees, then rerun `orbit doctor`."
                     .to_string(),
             ),
+            call: None,
             duration_ms: 0,
         }
     }
@@ -73,6 +78,7 @@ pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> Workspa
     {
         let _ = runtime;
         WorkspaceDoctorResult {
+            call: None,
             duration_ms: 0,
             check_name: "state-directory-permissions".to_string(),
             status: WorkspaceDoctorStatus::Skipped,
@@ -84,10 +90,10 @@ pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> Workspa
 
 /// Tighten only the directories reported by the read-only probe. Worktrees,
 /// targets and child symlinks share the scanner's exclusions.
-pub fn repair_state_directory_permissions(runtime: &OrbitRuntime) -> Result<usize, OrbitError> {
+pub fn repair_state_directory_permissions(runtime: &Run) -> Result<usize, OrbitError> {
     #[cfg(unix)]
     {
-        let scan = inspect_state_directories(runtime)?;
+        let scan = inspect_state_directories(runtime.base())?;
         let mut repaired = 0;
         for (path, _) in scan.writable {
             repaired += usize::from(tighten_directory(&path).map_err(|error| {
@@ -109,7 +115,7 @@ pub fn repair_state_directory_permissions(runtime: &OrbitRuntime) -> Result<usiz
 }
 
 #[cfg(unix)]
-fn inspect_state_directories(runtime: &OrbitRuntime) -> Result<PermissionScan, OrbitError> {
+fn inspect_state_directories(runtime: &Base) -> Result<PermissionScan, OrbitError> {
     let mut seen = std::collections::BTreeSet::new();
     // One worker budget per scan, read on the first wide directory it meets.
     let thread_budget = std::cell::OnceCell::new();

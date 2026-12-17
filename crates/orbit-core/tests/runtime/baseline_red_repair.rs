@@ -5,11 +5,12 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::BaselineHoldStatus;
 use orbit_engine::RunLifecycle;
 use orbit_engine::baseline_red_hold_update;
 use orbit_engine::review_gate::{ReplayBudget, verify_base_failure};
+use orbit_types::task::TaskArtifact;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{
     ExternalRef, Task, TaskDecision, TaskHistoryEntry, TaskPriority, TaskRelationType,
@@ -32,7 +33,7 @@ const REPAIR_REF_SYSTEM: &str = "baseline-red";
 /// A check that passes on any tree.
 const PASSING: &str = "#!/bin/sh\nexit 0\n";
 
-fn tick(runtime: &OrbitRuntime) -> orbit_core::app::task::BaselineHoldRefresh {
+fn tick(runtime: &Run) -> orbit_core::app::task::BaselineHoldRefresh {
     task::run_baseline_hold_tick(runtime, Instant::now() + Duration::from_secs(60))
         .expect("the tick runs")
 }
@@ -73,7 +74,9 @@ fn held_task_with(
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&fixture.runtime, &task.id).unwrap().status,
+        task::get_task(fixture.runtime.stored(), &task.id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog,
         "the task is held"
     );
@@ -83,7 +86,7 @@ fn held_task_with(
 /// Every repair task the tick filed, oldest first.
 fn repairs(fixture: &Fixture) -> Vec<Task> {
     let mut repairs = task::list_tasks_filtered(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         None,
         None,
@@ -107,7 +110,7 @@ fn related(repair: &Task) -> Vec<String> {
 
 /// The reason of the latest verdict recorded on `task_id`'s hold.
 fn latest_verdict(fixture: &Fixture, task_id: &str) -> String {
-    let history = task::get_task_history(&fixture.runtime, task_id).unwrap();
+    let history = task::get_task_history(fixture.runtime.stored(), task_id).unwrap();
     let entry = history
         .iter()
         .rev()
@@ -195,7 +198,7 @@ fn the_first_hold_files_one_repair_task_and_later_holds_link_to_it_across_tasks_
     let filed = repairs(&fixture);
     assert_eq!(filed.len(), 1, "{filed:?}");
     assert_eq!(related(&filed[0]), vec![first.clone(), second.clone()]);
-    let comments = task::get_task_comments(&fixture.runtime, &filed[0].id).unwrap();
+    let comments = task::get_task_comments(fixture.runtime.stored(), &filed[0].id).unwrap();
     assert!(
         comments
             .iter()
@@ -342,6 +345,20 @@ fn diagnostic_fingerprints_file_one_repair_and_link_later_holds() {
     let filed = repairs(&fixture);
     assert_eq!(filed.len(), 1);
     assert_eq!(related(&filed[0]), vec![first, second]);
+    assert!(
+        hold.failures
+            .tail
+            .iter()
+            .any(|line| line.contains("policy denied widget")),
+        "the fingerprinted hold keeps the output tail: {:?}",
+        hold.failures
+    );
+    assert!(
+        filed[0].description.contains("policy denied widget")
+            && filed[0].description.contains(&hold.failures.identities[0]),
+        "the repair names the fingerprint and quotes the readable tail: {}",
+        filed[0].description
+    );
 
     let other_command = make_hold("sh ./check.sh");
     assert_eq!(other_command.failures.identities, hold.failures.identities);
@@ -351,6 +368,206 @@ fn diagnostic_fingerprints_file_one_repair_and_link_later_holds() {
         repairs(&fixture).len(),
         2,
         "command is part of the repair key"
+    );
+}
+
+/// Attach `path` to `task_id` as the base run's log would be.
+fn attach(fixture: &Fixture, task_id: &str, path: &str, content: &str) {
+    task::update_task_with_identity(
+        &fixture.runtime,
+        task_id,
+        task::TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(path, content)],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
+}
+
+fn artifact_paths(fixture: &Fixture, task_id: &str) -> Vec<String> {
+    let mut paths = task::get_task_artifact_manifest(fixture.runtime.stored(), task_id)
+        .unwrap()
+        .into_iter()
+        .map(|file| file.path)
+        .collect::<Vec<_>>();
+    paths.sort();
+    paths
+}
+
+/// The repair task carries the held task's base run log for its hold's run,
+/// and is filed without one when the held task has none [F2026-12-223].
+fn the_repair_task_copies_the_held_tasks_baseline_log_when_present() {
+    let (fixture, legacy) = held_on_red_base();
+    let hold = |run_id: &str, tests: &[&str]| BaselineRedHold {
+        base_ref: "main".into(),
+        base_sha: legacy.base_sha.clone(),
+        command: CHECK.into(),
+        run_id: run_id.into(),
+        selection: None,
+        failures: failing(tests),
+    };
+
+    let with_log = held_task(
+        &fixture,
+        "Held with a base log",
+        &hold("jrun-log-1", &["suite::one"]),
+    );
+    attach(
+        &fixture,
+        &with_log,
+        "validation/jrun-log-1/0.baseline.json",
+        r#"{"output":"base output"}"#,
+    );
+    attach(&fixture, &with_log, "validation/jrun-log-1/0.json", "{}");
+    attach(
+        &fixture,
+        &with_log,
+        "validation/jrun-other/0.baseline.json",
+        "{}",
+    );
+    let without_log = held_task(
+        &fixture,
+        "Held without a base log",
+        &hold("jrun-log-2", &["suite::two"]),
+    );
+
+    let refresh = tick(&fixture.runtime);
+    assert_eq!(refresh.repairs_filed.len(), 2, "{refresh:?}");
+    let filed = repairs(&fixture);
+    let repair_for = |held: &str| {
+        filed
+            .iter()
+            .find(|repair| related(repair) == vec![held.to_string()])
+            .unwrap_or_else(|| panic!("no repair for {held}: {filed:?}"))
+    };
+
+    let copied = repair_for(&with_log);
+    assert_eq!(
+        artifact_paths(&fixture, &copied.id),
+        vec!["validation/jrun-log-1/0.baseline.json".to_string()],
+        "only this run's base log is copied"
+    );
+    let artifact = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &copied.id,
+        "validation/jrun-log-1/0.baseline.json",
+    )
+    .unwrap()
+    .expect("the copied log is readable");
+    assert_eq!(artifact.content, br#"{"output":"base output"}"#);
+
+    let bare = repair_for(&without_log);
+    assert!(
+        artifact_paths(&fixture, &bare.id).is_empty(),
+        "no base log, nothing to copy, and the repair is still filed"
+    );
+}
+
+/// [ORB-35648] A claimed run's base log sits under its claim namespace,
+/// `validation/<claim_id>/<n>.baseline.json`, and names its run in its JSON.
+/// The repair task copies that log for its own run, and no other log.
+fn the_repair_task_copies_a_claimed_runs_baseline_log_by_its_recorded_run_id() {
+    let (fixture, legacy) = held_on_red_base();
+    let hold = |run_id: &str, tests: &[&str]| BaselineRedHold {
+        base_ref: "main".into(),
+        base_sha: legacy.base_sha.clone(),
+        command: CHECK.into(),
+        run_id: run_id.into(),
+        selection: None,
+        failures: failing(tests),
+    };
+    let claimed_log =
+        r#"{"role":"baseline","run_id":"jrun-claimed-1","output":"claimed base output"}"#;
+
+    let claimed = held_task(
+        &fixture,
+        "Held by a claimed run",
+        &hold("jrun-claimed-1", &["suite::claimed"]),
+    );
+    attach(
+        &fixture,
+        &claimed,
+        "validation/claim-1/0.baseline.json",
+        claimed_log,
+    );
+    // Another run's base log, other kinds of log and an unreadable log stay put.
+    attach(
+        &fixture,
+        &claimed,
+        "validation/claim-1/1.baseline.json",
+        r#"{"role":"baseline","run_id":"jrun-claimed-other"}"#,
+    );
+    attach(
+        &fixture,
+        &claimed,
+        "validation/claim-1/2.failed.json",
+        r#"{"role":"candidate","run_id":"jrun-claimed-1"}"#,
+    );
+    attach(
+        &fixture,
+        &claimed,
+        "validation/claim-1/3.json",
+        r#"{"run_id":"jrun-claimed-1"}"#,
+    );
+    attach(
+        &fixture,
+        &claimed,
+        "validation/claim-1/4.baseline.json",
+        "not json",
+    );
+    // A different claim's log for another run stays out too.
+    attach(
+        &fixture,
+        &claimed,
+        "validation/claim-9/0.baseline.json",
+        r#"{"role":"baseline","run_id":"jrun-claimed-9"}"#,
+    );
+
+    // A claim's log that records another run is not this hold's log, even
+    // under the same claim namespace.
+    let other_run = held_task(
+        &fixture,
+        "Held by another claimed run",
+        &hold("jrun-claimed-2", &["suite::other"]),
+    );
+    attach(
+        &fixture,
+        &other_run,
+        "validation/claim-1/0.baseline.json",
+        r#"{"role":"baseline","run_id":"jrun-claimed-1"}"#,
+    );
+
+    let refresh = tick(&fixture.runtime);
+    assert_eq!(refresh.repairs_filed.len(), 2, "{refresh:?}");
+    let filed = repairs(&fixture);
+    let repair_for = |held: &str| {
+        filed
+            .iter()
+            .find(|repair| related(repair) == vec![held.to_string()])
+            .unwrap_or_else(|| panic!("no repair for {held}: {filed:?}"))
+    };
+
+    let copied = repair_for(&claimed);
+    assert_eq!(
+        artifact_paths(&fixture, &copied.id),
+        vec!["validation/claim-1/0.baseline.json".to_string()],
+        "only this run's claimed base log is copied"
+    );
+    let artifact = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &copied.id,
+        "validation/claim-1/0.baseline.json",
+    )
+    .unwrap()
+    .expect("the copied log is readable");
+    assert_eq!(artifact.content, claimed_log.as_bytes());
+
+    let bare = repair_for(&other_run);
+    assert!(
+        artifact_paths(&fixture, &bare.id).is_empty(),
+        "another run's log under the claim namespace is not copied"
     );
 }
 
@@ -581,7 +798,7 @@ fn holds_and_verdicts_written_as_notes_alone_still_hold_and_lift() {
     let typed_note = typed_update.status_note.clone();
     let typed = held_task_with(&fixture, "Typed hold", typed_update);
     let hold_entry = |task_id: &str| {
-        task::get_task_history(&fixture.runtime, task_id)
+        task::get_task_history(fixture.runtime.stored(), task_id)
             .unwrap()
             .into_iter()
             .rev()
@@ -614,6 +831,7 @@ fn holds_and_verdicts_written_as_notes_alone_still_hold_and_lift() {
         &note_lifted,
         orbit_engine::TaskAutomationUpdate {
             append_history: vec![TaskHistoryEntry {
+                actor: None,
                 at: chrono::Utc::now(),
                 by: "system".into(),
                 event: BASELINE_RED_HOLD_VERDICT_EVENT.into(),
@@ -641,7 +859,7 @@ fn holds_and_verdicts_written_as_notes_alone_still_hold_and_lift() {
         !refresh.held.contains(&note_lifted) && !refresh.lifted.contains(&note_lifted),
         "a note-only lifting verdict is read: {refresh:?}"
     );
-    let verdict = task::get_task_history(&fixture.runtime, &note_held)
+    let verdict = task::get_task_history(fixture.runtime.stored(), &note_held)
         .unwrap()
         .into_iter()
         .rev()
@@ -668,6 +886,8 @@ crate::scenario_table!(
     the_first_hold_files_one_repair_task_and_later_holds_link_to_it_across_tasks_and_bases,
     a_command_that_names_no_test_files_one_repair_from_its_output_tail,
     diagnostic_fingerprints_file_one_repair_and_link_later_holds,
+    the_repair_task_copies_the_held_tasks_baseline_log_when_present,
+    the_repair_task_copies_a_claimed_runs_baseline_log_by_its_recorded_run_id,
     complete_failure_sets_key_repairs_before_display_truncation,
     persisted_holds_without_a_digest_find_their_existing_repair,
     a_cached_green_base_lifts_a_hold_without_filing_its_repair,

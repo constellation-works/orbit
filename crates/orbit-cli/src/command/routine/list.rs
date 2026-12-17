@@ -34,8 +34,10 @@ const ROUTINE_COLUMNS: &[(&str, RoutineField)] = &[
 
 #[derive(Args)]
 pub struct RoutineListArgs {
-    /// Also list routines seeded by a plugin that is switched off in their
-    /// workspace or on the host, marked inactive with the reason
+    /// Also list routines seeded by a plugin that is switched off
+    ///
+    /// Covers a plugin switched off in the routine's workspace or on the
+    /// host; each is marked inactive with the reason.
     #[arg(long, visible_alias = "all")]
     pub include_inactive_plugins: bool,
 }
@@ -43,12 +45,13 @@ pub struct RoutineListArgs {
 impl RoutineListArgs {
     pub fn execute_without_runtime(
         self,
+        env: &orbit_common::Env,
         global_root: &Path,
         workspace_selector: Option<&str>,
     ) -> CommandOut {
         let report = match workspace_selector {
-            Some(selector) => routine_statuses_for_workspace(global_root, selector)?,
-            None => routine_statuses(global_root)?,
+            Some(selector) => routine_statuses_for_workspace(env, global_root, selector)?,
+            None => routine_statuses(env, global_root)?,
         };
         // A routine a plugin seeded never fires while that plugin is off where
         // it lives, so it is hidden unless asked for.

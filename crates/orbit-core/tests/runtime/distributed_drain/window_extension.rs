@@ -31,21 +31,21 @@ fn timed_drain(pair: &Pair, deadline: DateTime<Utc>) -> String {
     drain
 }
 
-fn stamp_window(follower: &OrbitRuntime, drain: &str, deadline: DateTime<Utc>) {
-    let mut state = orbit_core::app::run::read_run_state(follower, drain)
+fn stamp_window(follower: &Run, drain: &str, deadline: DateTime<Utc>) {
+    let mut state = orbit_core::app::run::read_run_state(follower.stored(), drain)
         .unwrap()
         .unwrap();
     state.record_pipeline_output("open_window", json!({"deadline": stamp(deadline)}));
-    orbit_core::app::run::write_run_state(follower, drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(follower.stored(), drain, &state).unwrap();
 }
 
 fn extend(
-    follower: &OrbitRuntime,
+    follower: &Run,
     drain: &str,
     concurrency: Option<u32>,
 ) -> Result<DrainWindowExtensionChange, OrbitError> {
     orbit_core::app::run::extend_drain_window(
-        follower,
+        follower.host(),
         DrainWindowExtensionRequest {
             run_id: drain,
             for_seconds: 3600,
@@ -71,7 +71,7 @@ fn window(pair: &Pair, drain: &str, echoed: DateTime<Utc>) -> Value {
 }
 
 fn state(pair: &Pair, drain: &str) -> PipelineState {
-    orbit_core::app::run::read_run_state(&pair.follower, drain)
+    orbit_core::app::run::read_run_state(pair.follower.stored(), drain)
         .unwrap()
         .unwrap()
 }

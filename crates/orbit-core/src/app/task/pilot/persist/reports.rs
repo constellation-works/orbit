@@ -6,17 +6,17 @@ use orbit_types::workflow::automation::members::PreparationPolicy;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-use super::super::apply::admission::PreparedTaskSnapshot;
 use super::apply_task::{CONTEXT_CREATION_CHANGED, CONTEXT_CREATION_CHANGED_DETAIL};
 use super::drift::task_snapshot_drift;
 use super::history::{material_change_detail, status_only_fingerprint};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::SUPERSEDED_BY_SOURCE;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::legacy_decision;
-use crate::application::contracts::SUPERSEDED_BY_SOURCE;
+use crate::app::task::pilot::apply::admission::PreparedTaskSnapshot;
+use crate::runtime::Run;
 
-pub(in super::super) fn stale_task(task_id: &str, reason: &str, detail: &str) -> Value {
+pub(in crate::app::task::pilot) fn stale_task(task_id: &str, reason: &str, detail: &str) -> Value {
     json!({
         "task_id": task_id,
         "outcome": "stale",
@@ -28,8 +28,8 @@ pub(in super::super) fn stale_task(task_id: &str, reason: &str, detail: &str) ->
 /// A newer owner can make a prepared assessment unnecessary without making
 /// the pilot fail. Durable task edits still refuse the stale write, but settle
 /// it as superseded, as do admission, execution claims and terminal decisions.
-pub(in super::super) fn superseded_task(
-    runtime: &OrbitRuntime,
+pub(in crate::app::task::pilot) fn superseded_task(
+    runtime: &Run,
     task_id: &str,
     snapshot: &PreparedTaskSnapshot,
     policy: &PreparationPolicy,
@@ -38,12 +38,12 @@ pub(in super::super) fn superseded_task(
     if !matches!(snapshot.status, TaskStatus::Proposed | TaskStatus::Backlog) {
         return Ok(None);
     }
-    let current = match task::get_task(runtime, task_id) {
+    let current = match task::get_task(runtime.stored(), task_id) {
         Ok(task) => task,
         Err(OrbitError::NotFound { .. }) => return Ok(None),
         Err(error) => return Err(error),
     };
-    let history = task::get_task_history(runtime, task_id)?;
+    let history = task::get_task_history(runtime.stored(), task_id)?;
     superseded_with_current(runtime, &current, &history, snapshot, policy, ci_sweep)
 }
 
@@ -52,8 +52,8 @@ pub(in super::super) fn superseded_task(
 /// between the fetch and these checks; sharing the fetch removes one task
 /// read and two history reads per locked application without changing the
 /// decision.
-pub(in super::super) fn superseded_with_current(
-    runtime: &OrbitRuntime,
+pub(in crate::app::task::pilot) fn superseded_with_current(
+    runtime: &Run,
     current: &Task,
     history: &[TaskHistoryEntry],
     snapshot: &PreparedTaskSnapshot,
@@ -65,7 +65,7 @@ pub(in super::super) fn superseded_with_current(
     }
     let task_id = current.id.as_str();
     let superseded = |reason: &str, detail: &str| {
-        super::super::superseded_outcome(task_id, reason, current.status, detail)
+        crate::app::task::pilot::superseded_outcome(task_id, reason, current.status, detail)
     };
     if ci_sweep && matches!(current.status, TaskStatus::Rejected | TaskStatus::Archived) {
         return Ok(Some(superseded(
@@ -92,7 +92,7 @@ pub(in super::super) fn superseded_with_current(
         )));
     }
     if matches!(current.status, TaskStatus::InProgress | TaskStatus::Review)
-        && task::inspect_task_execution_claims(runtime, task_id)?
+        && task::inspect_task_execution_claims(runtime.stored(), task_id)?
             .iter()
             .any(|inspection| inspection.claim.phase.protects_footprint())
     {
@@ -202,14 +202,18 @@ fn records_workflow_admission(entry: &TaskHistoryEntry) -> bool {
     }
 }
 
-pub(in super::super) fn task_outcome(task_id: &str, outcome: &str, error: Option<String>) -> Value {
+pub(in crate::app::task::pilot) fn task_outcome(
+    task_id: &str,
+    outcome: &str,
+    error: Option<String>,
+) -> Value {
     json!({ "task_id": task_id, "outcome": outcome, "error": error })
 }
 
 /// The branch changed this task's material after its claim froze the
 /// source: the assessment is not applied, and the member is claimed afresh
 /// at the head rather than retried or retired [ORB-14476].
-pub(in super::super) fn source_superseded(task_id: &str, detail: &str) -> Value {
+pub(in crate::app::task::pilot) fn source_superseded(task_id: &str, detail: &str) -> Value {
     json!({
         "task_id": task_id,
         "outcome": "superseded",
@@ -220,7 +224,7 @@ pub(in super::super) fn source_superseded(task_id: &str, detail: &str) -> Value 
 
 /// A partition whose result is unusable fails its tasks as invalid, except
 /// those `superseded` by a source move, which settle superseded instead.
-pub(in super::super) fn failed_partition(
+pub(in crate::app::task::pilot) fn failed_partition(
     partition_index: u64,
     task_ids: &[String],
     error: String,

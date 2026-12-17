@@ -13,6 +13,7 @@
 // Gantt click-to-steps behavior) and fetchAndRenderRunEvents for event paging.
 // The run-action builders come straight from runs.js.
 
+import { recordActorValue } from './record-actor.js';
 import { el, syncNodes, stateCell, positiveIntParam, makeToggleRow, getWorkspace, getWorkspaceRevision, onWorkspaceChange, fmtDuration, formatDate, formatDateTime, formatClock, elapsedDurationInfo, bindRunLink, bindTaskLink, reviewLayerText, infoHint } from './common.js';
 import { buildExecutionProvenance } from './distributed.js';
 import { drainWaitBadge } from './drain-waits.js';
@@ -39,6 +40,7 @@ let activeRunRetriesLoaded = false;
 let activeRunRetriesTruncated = false;
 let activeRunRetriesError = null;
 let activeRunLogs = [];
+let activeRunLogsLoaded = false;
 let activeRunLogsError = null;
 let activeRunSubtab = "steps";
 let expandedStepIndices = new Set();
@@ -71,9 +73,9 @@ function setRunDetailSubtab(name) {
 }
 
 
-function setActiveTab(tab) {
+function setActiveTab(tab, opts) {
   if (hasCtx("setActiveTab")) {
-    try { _runDetailCtx.setActiveTab(tab); } catch (_) {}
+    try { _runDetailCtx.setActiveTab(tab, opts); } catch (_) {}
   }
 }
 
@@ -148,6 +150,7 @@ function retireRunDetailView() {
   activeRunRetriesTruncated = false;
   activeRunRetriesError = null;
   activeRunLogs = [];
+  activeRunLogsLoaded = false;
   activeRunLogsError = null;
   expandedStepIndices = new Set();
   expandedRunEvents = new Set();
@@ -223,10 +226,14 @@ export function setActiveRunRetriesError(message) {
 
 export function setActiveRunLogs(v) {
   activeRunLogs = v || [];
+  activeRunLogsLoaded = true;
   activeRunLogsError = null;
 }
 
-export function setActiveRunLogsError(v) { activeRunLogsError = v || null; }
+export function setActiveRunLogsError(v) {
+  activeRunLogsError = v || null;
+  if (v) activeRunLogsLoaded = false;
+}
 
 export function getActiveRunSubtab() { return activeRunSubtab; }
 export function setActiveRunSubtab(v) { activeRunSubtab = v || "steps"; }
@@ -273,7 +280,7 @@ export function renderRunDetailMeta() {
   const meta = $("run-detail-meta");
   if (!meta) return;
   const detail = activeRunDetail || {};
-  const run = detail.run || {};
+  const run = { ...detail.run, workspace_id: detail.workspace_id || detail.run?.workspace_id };
   $("run-detail-title").textContent = `Run ${run.run_id || activeRunId || "?"}`;
   const stepCount = Array.isArray(detail.steps) ? detail.steps.length : 0;
   $("run-detail-count").textContent = `${stepCount} ${stepCount === 1 ? "step" : "steps"}`;
@@ -303,6 +310,12 @@ export function renderRunDetailMeta() {
   const launches = Array.isArray(run.agent_executions) ? run.agent_executions : [];
   addCell("reasoning effort", launches.length ? [...new Set(launches.map(launch =>
     `${launch.crew || launch.provider || "agent"} · ${launch.model || "unknown model"} · ${launch.reasoning_effort === null ? "provider default" : launch.reasoning_effort || "unknown"}`))].join("; ") : "unknown");
+  if (run.trigger?.actor) {
+    grid.appendChild(el("div", {}, [
+      el("div", { class: "label", text: "Started by" }),
+      recordActorValue(run.trigger.actor),
+    ]));
+  }
   addCell("started", run.started_at ? formatDateTime(run.started_at) : "-");
   addCell("finished", run.finished_at ? formatDateTime(run.finished_at) : "-");
   addCell("duration", recordDurationText(run));
@@ -550,33 +563,43 @@ const CREW_EXCLUSION_SOURCES = {
   provider_limit: "provider limit",
 };
 
-// A pull drain's crew window: the crews its provider preflight found
-// runnable, and each crew it excluded for the window with the source and
-// reason; a provider-limit exclusion lasts only until its `until`. Mirrors
-// the `Crews:` lines of `orbit run show`.
+// A pull drain's crew window: host suppression, busy-owner backoff,
+// `--allow-crew` restriction, runnable crews, and each excluded crew with the
+// source and reason; a provider-limit exclusion lasts only until its `until`.
+// Mirrors the `Crews:` lines of `orbit run show`.
 function buildCrewWindow(window) {
   if (!window) return null;
   const excluded = Array.isArray(window.excluded) ? window.excluded : [];
   const runnable = Array.isArray(window.runnable) ? window.runnable : null;
   const auth = Array.isArray(window.auth_exclusions) ? window.auth_exclusions : [];
-  if (!runnable && excluded.length === 0 && auth.length === 0) return null;
+  const hostSuppressed = typeof window.host_suppressed === "string" && window.host_suppressed ? window.host_suppressed : null;
+  const backoff = window.owner_busy_backoff && typeof window.owner_busy_backoff === "object" ? window.owner_busy_backoff : null;
+  const allowed = Array.isArray(window.allowed) ? window.allowed : null;
+  if (!runnable && excluded.length === 0 && auth.length === 0 && !hostSuppressed && !backoff && !allowed) return null;
   const panel = el("div", { class: "child-dispatch-panel crew-window" });
   const summary = runnable
     ? `crews runnable: ${runnable.length > 0 ? runnable.join(", ") : "none"}`
     : "crews: no preflight recorded";
   panel.appendChild(el("div", { class: "label", text: summary }));
+  const addRow = (className, text) => panel.appendChild(el("div", { class: `child-dispatch-row ${className}` }, [
+    el("span", { class: "child-dispatch-meta", text }),
+  ]));
+  if (hostSuppressed) addRow("crew-host-suppressed", `host suppressed: ${hostSuppressed}`);
+  if (backoff) {
+    const until = backoff.until ? formatDateTime(backoff.until) : "-";
+    const episodes = backoff.episodes != null ? ` (${backoff.episodes} of 3 episodes)` : "";
+    const reason = backoff.reason ? `: ${backoff.reason}` : "";
+    addRow("crew-owner-backoff", `owner busy: backed off until ${until}${episodes}${reason}`);
+  }
+  if (allowed) addRow("crew-allowed", `allowed (--allow-crew): ${allowed.length > 0 ? allowed.join(", ") : "none"}`);
   for (const exclusion of excluded) {
     const source = CREW_EXCLUSION_SOURCES[exclusion.source] || "preflight";
     const until = exclusion.until ? ` until ${formatDateTime(exclusion.until)}` : "";
-    panel.appendChild(el("div", { class: "child-dispatch-row crew-exclusion" }, [
-      el("span", { class: "child-dispatch-meta", text: `excluded ${exclusion.crew} (${source})${until}: ${exclusion.reason}` }),
-    ]));
+    addRow("crew-exclusion", `excluded ${exclusion.crew} (${source})${until}: ${exclusion.reason}`);
   }
   for (const exclusion of auth) {
-    panel.appendChild(el("div", { class: "child-dispatch-row auth-exclusion" }, [
-      el("span", { class: "child-dispatch-meta", text:
-        `${exclusion.provider}${exclusion.account ? `/${exclusion.account}` : ""} auth failed on ${exclusion.host} at ${exclusion.excluded_at} (${exclusion.error_class}; credentials: ${exclusion.credential_source}); ${exclusion.relogin_hint}; next probe: ${exclusion.next_probe_at || "not declared; start a new drain after re-login"}` }),
-    ]));
+    addRow("auth-exclusion",
+      `${exclusion.provider}${exclusion.account ? `/${exclusion.account}` : ""} auth failed on ${exclusion.host} at ${exclusion.excluded_at} (${exclusion.error_class}; credentials: ${exclusion.credential_source}); ${exclusion.relogin_hint}; next probe: ${exclusion.next_probe_at || "not declared; start a new drain after re-login"}`);
   }
   return panel;
 }
@@ -733,9 +756,9 @@ function buildPilotWarning(run) {
 
 const FAILED_RUN_STATES = new Set(["failed", "timeout", "interrupted"]);
 const FAILED_STEP_STATES = new Set(["error", "failed", "timeout", "interrupted"]);
-// Task ids are a 2–5 letter prefix plus digits, outside the ADR, L, and F
-// artifact namespaces. Anything else that looks similar has no task to open.
-const NON_TASK_PREFIX = new Set(["ADR", "L", "F"]);
+// Task ids are a 2–5 letter prefix plus digits, outside the ADR artifact
+// namespace. Anything else that looks similar has no task to open.
+const NON_TASK_PREFIX = new Set(["ADR"]);
 const FAILURE_ID = /\bjrun-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*\b|\b[A-Z]{2,5}-\d+\b/g;
 
 function navigableTaskId(token) {
@@ -968,7 +991,7 @@ export function renderRunSteps() {
   const notices = activeRunLogsError ? [el("div", {
     class: "action-error",
     role: "alert",
-    text: `Unable to load agent logs: ${activeRunLogsError}. Reload the page to retry.`,
+    text: `Unable to load agent logs: ${activeRunLogsError}. Retrying automatically.`,
   })] : [];
   const steps = (activeRunDetail && activeRunDetail.steps) || [];
   if (steps.length === 0) {
@@ -1078,12 +1101,17 @@ function observeGanttWidth(panel) {
 export function renderRunGantt() {
   const panel = $("run-gantt-panel");
   if (!panel) return;
+  const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+  const focusedStepIndex = activeEl && panel.contains(activeEl) && activeEl.classList?.contains("gantt-bar")
+    ? activeEl.dataset.stepIndex
+    : null;
   const detail = activeRunDetail || {};
   const run = detail.run || {};
   const steps = Array.isArray(detail.steps) ? detail.steps : [];
   if (steps.length === 0) {
     panel.style.display = "none";
     panel.innerHTML = "";
+    hideGanttTooltip();
     return;
   }
   panel.style.display = "block";
@@ -1176,6 +1204,7 @@ export function renderRunGantt() {
   svg.appendChild(axisEnd);
 
   // Bars per step.
+  let refocusBar = null;
   steps.forEach((step, i) => {
     const sStart = step.started_at ? new Date(step.started_at).getTime() : derivedStart;
     const sEnd = step.finished_at ? new Date(step.finished_at).getTime() : derivedEnd;
@@ -1185,6 +1214,8 @@ export function renderRunGantt() {
     const y = PAD_TOP + i * ROW_H + (ROW_H - BAR_H) / 2;
     const bar = document.createElementNS(svgNS, "rect");
     bar.setAttribute("class", "gantt-bar");
+    bar.dataset.stepIndex = String(step.step_index);
+    if (focusedStepIndex != null && bar.dataset.stepIndex === focusedStepIndex) refocusBar = bar;
     bar.setAttribute("x", String(x1));
     bar.setAttribute("y", String(y));
     bar.setAttribute("width", String(w));
@@ -1216,7 +1247,10 @@ export function renderRunGantt() {
         expandedStepIndices.add(step.step_index);
       }
       setRunDetailSubtab("steps");
-      if (activeRunId) setActiveTab(`runs/${encodeURIComponent(activeRunId)}`);
+      // Events to Steps is one run's views, as with the Steps button: rewrite
+      // the run's entry so Back still returns to the Jobs or task view that
+      // opened the run. renderRunSteps below paints the change, so no refetch.
+      if (activeRunId) setActiveTab(`runs/${encodeURIComponent(activeRunId)}`, { refresh: false, replace: true });
       renderRunSteps();
       const target = document.querySelector(`[data-key="step-${step.step_index}"]`);
       if (target && target.scrollIntoView) {
@@ -1274,13 +1308,18 @@ export function renderRunGantt() {
   }
   panel.appendChild(legend);
   const retryNotice = activeRunRetriesError
-    ? `Retry markers unavailable: ${activeRunRetriesError}. Reload the page to retry.`
+    ? `Retry markers unavailable: ${activeRunRetriesError}. Retrying automatically.`
     : activeRunRetriesTruncated
       ? `Showing the first ${RUN_RETRIES_LIMIT} retries; later retry markers are omitted.`
       : !activeRunRetriesLoaded ? "Loading retry markers…" : null;
   if (retryNotice) panel.appendChild(el("div", {
     class: "gantt-retry-status muted", role: "status", text: retryNotice,
   }));
+  if (refocusBar && typeof refocusBar.focus === "function") {
+    refocusBar.focus({ preventScroll: true });
+  } else if (focusedStepIndex != null) {
+    hideGanttTooltip();
+  }
 }
 
 function ganttStepName(step) {
@@ -1319,7 +1358,7 @@ function hideGanttTooltip() {
 function logsForStep(step) {
   const stepId = step.target_id == null ? null : String(step.target_id);
   return (activeRunLogs || []).filter((record) => {
-    if (record.step_index != null && Number(record.step_index) === Number(step.step_index)) return true;
+    if (record.step_index != null) return Number(record.step_index) === Number(step.step_index);
     return stepId != null && record.step_id === stepId;
   });
 }
@@ -1381,6 +1420,7 @@ function stepDetailHash(step, logs) {
   return JSON.stringify({
     step,
     logs,
+    logsLoaded: activeRunLogsLoaded,
     logsError: activeRunLogsError,
     knowledge: knowledgeMetricsForStep(step),
   });
@@ -1410,8 +1450,12 @@ function buildStepDetail(step) {
     section.appendChild(el("div", { class: "label", text: "agent logs" }));
     for (const block of blocks) section.appendChild(block);
     wrap.appendChild(section);
+  } else if (activeRunLogsError) {
+    wrap.appendChild(el("div", { class: "step-logs-empty", text: "Logs unavailable; retrying automatically." }));
+  } else if (!activeRunLogsLoaded) {
+    wrap.appendChild(el("div", { class: "step-logs-empty", role: "status", text: "Loading logs…" }));
   } else {
-    wrap.appendChild(el("div", { class: "step-logs-empty", text: activeRunLogsError ? "Logs unavailable. Reload the page to retry." : "No logs recorded for this step" }));
+    wrap.appendChild(el("div", { class: "step-logs-empty", text: "No logs recorded for this step" }));
   }
   const km = knowledgeMetricsForStep(step);
   if (km) addBlock("knowledge_metrics (run)", km);
@@ -1483,7 +1527,7 @@ export function renderRunEvents() {
     syncNodes(body, [el("div", { class: "empty-state" }, [
       el("div", { class: "icon", text: "!" }),
       el("div", { class: "text", text: activeRunEventsError }),
-      el("div", { class: "text", text: "Reload the page to retry loading events." }),
+      el("div", { class: "text", text: "Retrying automatically." }),
     ])]);
     return;
   }

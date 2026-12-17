@@ -16,10 +16,12 @@ use orbit_types::workflow::{AutoTaskAcceptedHistory, AutoTaskDefinition, JobRunS
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::AutomationBoardPort;
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// The board-independent inputs: the definition's own minted tasks, which
 /// `board` leaves out, and its `self` history.
@@ -53,7 +55,7 @@ pub(crate) struct HistoryFacts {
 /// `last_succeeded_at` absent; unreadable history is recorded apart, so a read
 /// of the field is unknown rather than "never succeeded".
 pub(crate) fn with_accepted_history(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     definition: Option<&AutoTaskDefinition>,
     mut facts: SelfFacts,
 ) -> SelfFacts {
@@ -89,7 +91,7 @@ pub(crate) fn unreadable_history_note(facts: &SelfFacts) -> Option<String> {
 /// are unavailable, never "never succeeded"; a readable history with no
 /// accepted result leaves `last_succeeded_at` absent.
 pub(crate) fn named_accepted_history(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     names: &BTreeSet<String>,
 ) -> BTreeMap<String, AcceptedHistoryFacts> {
     names
@@ -98,7 +100,7 @@ pub(crate) fn named_accepted_history(
         .collect()
 }
 
-fn accepted_history_of(runtime: &OrbitRuntime, name: &str) -> AcceptedHistoryFacts {
+fn accepted_history_of(runtime: &Host, name: &str) -> AcceptedHistoryFacts {
     let unavailable = |why: String| AcceptedHistoryFacts {
         last_succeeded_at: None,
         unavailable: Some(why),
@@ -138,23 +140,23 @@ pub(crate) fn unavailable_history_notes(
 }
 
 pub(crate) fn gather(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     reads: &ConditionReads,
     now: DateTime<Utc>,
     inputs: &FactInputs,
 ) -> Result<GatheredFacts, OrbitError> {
-    let tasks = task::list_task_metadata(runtime)?
+    let tasks = task::list_task_metadata(runtime.stored())?
         .into_iter()
         .map(|task| (task.id.clone(), task))
         .collect::<BTreeMap<_, _>>();
     let mut unavailable = Vec::new();
     let board = board_facts(runtime, reads, &tasks, &inputs.own_tasks, &mut unavailable);
-    let auto_tasks = named_accepted_history(runtime, &reads.auto_task_histories);
+    let auto_tasks = named_accepted_history(runtime.host(), &reads.auto_task_histories);
     unavailable.extend(unavailable_history_notes(&auto_tasks));
     let mut cross_reads = BTreeMap::new();
     for id in &reads.task_ids {
         if let Some(task) = tasks.get(id) {
-            cross_reads.insert(id.clone(), task_facts(runtime, task, reads)?.0);
+            cross_reads.insert(id.clone(), task_facts(runtime.stored(), task, reads)?.0);
         }
     }
     Ok(GatheredFacts {
@@ -215,10 +217,7 @@ pub(crate) fn origin_of(history: &[TaskHistoryEntry]) -> Option<ConditionOrigin>
         .find_map(|entry| entry.note.as_deref().and_then(ConditionOrigin::from_note))
 }
 
-pub(crate) fn history_facts(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Result<HistoryFacts, OrbitError> {
+pub(crate) fn history_facts(runtime: &Stored, task: &Task) -> Result<HistoryFacts, OrbitError> {
     let history = task::get_task_history(runtime, &task.id)?;
     let status_since = history
         .iter()
@@ -235,7 +234,7 @@ pub(crate) fn history_facts(
 /// One task's readable fields, reading its history only when the expression
 /// reads `status_since` or `origin`; the history facts come back when read.
 pub(crate) fn task_facts(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task: &Task,
     reads: &ConditionReads,
 ) -> Result<(TaskFacts, Option<HistoryFacts>), OrbitError> {
@@ -276,7 +275,7 @@ pub(crate) fn task_facts_with(task: &Task, history: Option<&HistoryFacts>) -> Ta
 }
 
 fn board_facts(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     reads: &ConditionReads,
     tasks: &BTreeMap<String, Task>,
     own_tasks: &BTreeSet<String>,
@@ -349,8 +348,9 @@ fn board_facts(
 
 /// Pending, running and retrying job runs, and whether the local drain is
 /// running.
-fn open_runs(runtime: &OrbitRuntime) -> Result<(i64, bool), OrbitError> {
+fn open_runs(runtime: &Run) -> Result<(i64, bool), OrbitError> {
     let runs = runtime
+        .stored()
         .stores()
         .jobs()
         .list_job_runs_filtered(&JobRunQuery {

@@ -9,7 +9,7 @@ feature: auto-concurrency
 tags: [auto-concurrency, spec, drain, admission]
 related_features: [auto-concurrency, distributed-drain, review-gate]
 related_artifacts: [ORB-25844, ORB-15194, ORB-15757]
-last_updated: 2026-11-19
+created_date: 2026-11-19
 ---
 
 # Spec: Completion-wait credit

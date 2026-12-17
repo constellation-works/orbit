@@ -38,6 +38,7 @@
 mod caller_env;
 mod crew_env;
 mod dependency_delivery;
+mod disabled_crew;
 mod follower_claims;
 mod gap_fit;
 mod human_crew;
@@ -56,11 +57,11 @@ mod unlocked_context;
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
+use orbit_core::app::run::DrainEntryPoint;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::application::contracts::DrainEntryPoint;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::host_resource::{DiskSample, HostResourceProbe, HostResourceSample};
 use orbit_core::unit::distributed::DrainEntryAdmission;
 use orbit_engine::Dispatch;
@@ -168,11 +169,11 @@ impl PressureProbe {
 
     /// Hold `set` above its high mark across the ten-second sustain window:
     /// one sample twelve seconds ago, then one now.
-    pub(super) fn sustain(&self, runtime: &OrbitRuntime, set: impl Fn(&Self)) {
+    pub(super) fn sustain(&self, runtime: &Run, set: impl Fn(&Self)) {
         set(self);
         self.reading.lock().unwrap().2 = Utc::now() - chrono::Duration::seconds(12);
         assert!(
-            runtime.resource_admission().throttle.is_none(),
+            runtime.host().resource_admission().throttle.is_none(),
             "one sample is not sustained"
         );
         self.reading.lock().unwrap().2 = Utc::now();
@@ -185,6 +186,20 @@ impl PressureProbe {
         reading.2 = at;
     }
 
+    /// Hold memory above its 90% high mark across the ten-second sustain
+    /// window, so the next admission check throttles. Returns when the
+    /// pressure began.
+    pub(super) fn sustain_memory(&self, runtime: &Run, percent: f64) -> DateTime<Utc> {
+        let since = Utc::now() - chrono::Duration::seconds(12);
+        self.memory(percent, since);
+        assert!(
+            runtime.host().resource_admission().throttle.is_none(),
+            "one sample is not sustained"
+        );
+        self.memory(percent, Utc::now());
+        since
+    }
+
     /// Disk I/O stall share at `percent`, observed at `at`; `None` is no PSI.
     fn io(&self, percent: Option<f64>, at: DateTime<Utc>) {
         *self.io.lock().unwrap() = percent;
@@ -193,20 +208,6 @@ impl PressureProbe {
 
     pub(super) fn cpu(&self, percent: Option<f64>) {
         self.reading.lock().unwrap().0 = percent;
-    }
-
-    /// Hold memory above its 90% high mark across the ten-second sustain
-    /// window, so the next admission check throttles. Returns when the
-    /// pressure began.
-    pub(super) fn sustain_memory(&self, runtime: &OrbitRuntime, percent: f64) -> DateTime<Utc> {
-        let since = Utc::now() - chrono::Duration::seconds(12);
-        self.memory(percent, since);
-        assert!(
-            runtime.resource_admission().throttle.is_none(),
-            "one sample is not sustained"
-        );
-        self.memory(percent, Utc::now());
-        since
     }
 
     fn samples(&self) -> usize {
@@ -298,10 +299,7 @@ fn isolated_with_ignored(test: &str, ignored: bool) -> bool {
     false
 }
 
-fn open_roots(
-    config: Option<&str>,
-    files: &[&str],
-) -> (TempDir, OrbitRuntime, PathBuf, Arc<PressureProbe>) {
+fn open_roots(config: Option<&str>, files: &[&str]) -> (TempDir, Run, PathBuf, Arc<PressureProbe>) {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let repo = root.path().join("repo");
@@ -313,20 +311,21 @@ fn open_roots(
         std::fs::write(global.join("config.toml"), toml).unwrap();
     }
     let probe = PressureProbe::calm();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .expect("build runtime")
-        .with_host_resource_probe(probe.clone());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).expect("build runtime"),
+        probe.clone(),
+    );
     (root, runtime, repo, probe)
 }
 
-fn runtime() -> (TempDir, OrbitRuntime, PathBuf) {
+fn runtime() -> (TempDir, Run, PathBuf) {
     crate::scenarios::require_isolated_mutable_fixture("dispatch_admission::runtime");
     let (root, runtime, repo, _probe) = open_roots(None, &[]);
     (root, runtime, repo)
 }
 
 /// Open a calm runtime with fixture configuration and workspace files in place.
-fn configured_runtime(config: &str, files: &[&str]) -> (TempDir, OrbitRuntime, Arc<PressureProbe>) {
+fn configured_runtime(config: &str, files: &[&str]) -> (TempDir, Run, Arc<PressureProbe>) {
     crate::scenarios::require_isolated_mutable_fixture("dispatch_admission::configured_runtime");
     let (root, runtime, _repo, probe) = open_roots(Some(config), files);
     (root, runtime, probe)
@@ -343,20 +342,20 @@ fn write_files(repo: &Path, files: &[&str]) {
 
 /// The readiness view dispatch and ship share: no explicit tasks, the default
 /// page, and no tag filter.
-fn default_readiness(runtime: &OrbitRuntime) -> Value {
+fn default_readiness(runtime: &Run) -> Value {
     orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, &[], None, 50, &[])
         .expect("workspace auto readiness")
 }
 
-fn seed(runtime: &OrbitRuntime, seed: Seed<'_>) -> Task {
+fn seed(runtime: &Run, seed: Seed<'_>) -> Task {
     let context_files = match seed.context_files {
         Some(selectors) => selectors.iter().map(ToString::to_string).collect(),
         None => {
             let name = format!(
                 "fixture-{}.txt",
-                task::list_task_metadata(runtime).unwrap().len()
+                task::list_task_metadata(runtime.stored()).unwrap().len()
             );
-            std::fs::write(runtime.paths().repo_root.join(&name), "fixture\n").unwrap();
+            std::fs::write(runtime.base().paths().repo_root.join(&name), "fixture\n").unwrap();
             vec![format!("file:{name}")]
         }
     };
@@ -380,7 +379,7 @@ fn seed(runtime: &OrbitRuntime, seed: Seed<'_>) -> Task {
     .expect("seed task")
 }
 
-fn seed_active(runtime: &OrbitRuntime, title: &str, files: &[&str]) -> Task {
+fn seed_active(runtime: &Run, title: &str, files: &[&str]) -> Task {
     seed(
         runtime,
         Seed::named(title)
@@ -389,12 +388,12 @@ fn seed_active(runtime: &OrbitRuntime, title: &str, files: &[&str]) -> Task {
     )
 }
 
-fn seed_files(runtime: &OrbitRuntime, title: &str, files: &[&str]) -> Task {
+fn seed_files(runtime: &Run, title: &str, files: &[&str]) -> Task {
     seed(runtime, Seed::named(title).files(files))
 }
 
 fn run_det(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     activity: &str,
     input: Value,
 ) -> Result<Value, orbit_engine::DispatchError> {
@@ -406,11 +405,11 @@ fn run_det(
     )
 }
 
-fn list_backlog_tasks(runtime: &OrbitRuntime, input: Value) -> Value {
+fn list_backlog_tasks(runtime: &Run, input: Value) -> Value {
     run_det(runtime, "list_backlog_tasks", input).expect("list backlog tasks")
 }
 
-fn backlog(runtime: &OrbitRuntime) -> Value {
+fn backlog(runtime: &Run) -> Value {
     list_backlog_tasks(runtime, json!({}))
 }
 
@@ -424,7 +423,7 @@ fn admitted(output: &Value) -> Vec<String> {
 }
 
 /// Move an active holder out of the lock surface, as a finished delivery does.
-fn release(runtime: &OrbitRuntime, task_id: &str) {
+fn release(runtime: &Run, task_id: &str) {
     for status in [TaskStatus::Review, TaskStatus::Done] {
         task::update_task_as_human(
             runtime,
@@ -458,7 +457,7 @@ fn assert_excl<'a>(output: &'a Value, task: &str, reason: &str, holder: Option<&
     entry
 }
 
-fn reserve_locks(runtime: &OrbitRuntime, task_id: &str) -> Value {
+fn reserve_locks(runtime: &Run, task_id: &str) -> Value {
     run_det(
         runtime,
         "reserve_locks",
@@ -467,7 +466,7 @@ fn reserve_locks(runtime: &OrbitRuntime, task_id: &str) -> Value {
     .expect("reserve locks")
 }
 
-fn as_operator(runtime: &OrbitRuntime, tool: &str, input: Value) -> Value {
+fn as_operator(runtime: &Run, tool: &str, input: Value) -> Value {
     orbit_core::test_support::EngineHost::new(runtime)
         .run_tool_with_context(
             tool,
@@ -483,11 +482,7 @@ fn as_operator(runtime: &OrbitRuntime, tool: &str, input: Value) -> Value {
         .unwrap_or_else(|error| panic!("{tool}: {error}"))
 }
 
-fn ship_tasks(
-    runtime: &OrbitRuntime,
-    task_ids: &[String],
-    claim_token: Option<&str>,
-) -> OrbitError {
+fn ship_tasks(runtime: &Run, task_ids: &[String], claim_token: Option<&str>) -> OrbitError {
     orbit_core::app::run::submit_ship_run(
         runtime,
         orbit_core::app::run::ShipRunRequest {
@@ -507,13 +502,13 @@ fn ship_tasks(
 
 /// Submit a discovery-mode ship run. This fixture deploys no job asset, so a
 /// submission that passes the claim gate fails next on the missing asset.
-fn ship(runtime: &OrbitRuntime, claim_token: Option<&str>) -> OrbitError {
+fn ship(runtime: &Run, claim_token: Option<&str>) -> OrbitError {
     ship_tasks(runtime, &[], claim_token)
 }
 
-fn ship_entry(runtime: &OrbitRuntime, ids: &[String]) -> DrainEntryAdmission {
+fn ship_entry(runtime: &Run, ids: &[String]) -> DrainEntryAdmission {
     orbit_core::unit::distributed::drain_entry_admission(
-        runtime,
+        runtime.host(),
         DrainEntryPoint::ExplicitShip,
         ids,
     )
@@ -521,16 +516,16 @@ fn ship_entry(runtime: &OrbitRuntime, ids: &[String]) -> DrainEntryAdmission {
 }
 
 /// A running `job` run, as its worker leaves it, with `input`.
-fn running_run(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
+fn running_run(runtime: &Run, job: &str, input: Value) -> String {
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(job, 1, Utc::now(), Some(input), None)
         .expect("run");
     orbit_core::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -540,12 +535,12 @@ fn running_run(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
     run.run_id
 }
 
-fn auto_drain(runtime: &OrbitRuntime) -> String {
+fn auto_drain(runtime: &Run) -> String {
     running_run(runtime, "workspace_auto_pipeline", json!({}))
 }
 
-fn last_pass(runtime: &OrbitRuntime, drain: &str) -> orbit_types::workflow::DrainAdmissionPass {
-    orbit_core::app::run::read_run_state(runtime, drain)
+fn last_pass(runtime: &Run, drain: &str) -> orbit_types::workflow::DrainAdmissionPass {
+    orbit_core::app::run::read_run_state(runtime.stored(), drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -553,7 +548,7 @@ fn last_pass(runtime: &OrbitRuntime, drain: &str) -> orbit_types::workflow::Drai
         .expect("last pass")
 }
 
-fn classify(runtime: &OrbitRuntime, drain: &str) -> Value {
+fn classify(runtime: &Run, drain: &str) -> Value {
     run_det(
         runtime,
         "classify_workspace_auto_tasks",
@@ -577,7 +572,7 @@ fn assert_reason<'a>(readiness: &'a Value, task: &str, reason: &str) -> &'a Valu
     entry
 }
 
-fn readiness_is(runtime: &OrbitRuntime, task: &str, reason: &str) -> Value {
+fn readiness_is(runtime: &Run, task: &str, reason: &str) -> Value {
     assert_reason(&default_readiness(runtime), task, reason).clone()
 }
 
@@ -585,7 +580,7 @@ fn readiness_is(runtime: &OrbitRuntime, task: &str, reason: &str) -> Value {
 /// workspace's `name` consumer, due `remaining` from now — the state delivery
 /// automation leaves after minting the batch's task.
 pub(super) fn admitted_frozen_batch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     name: &str,
     task_id: &str,
     remaining: chrono::Duration,
@@ -595,8 +590,8 @@ pub(super) fn admitted_frozen_batch(
     };
     let consumer = format!(
         "{}/{}/auto-task/{name}",
-        runtime.automation_machine_identity().unwrap(),
-        runtime.workspace_id().unwrap()
+        runtime.stored().automation_machine_identity().unwrap(),
+        runtime.base().workspace_id().unwrap()
     );
     let rev = |commit: &str| SourceRevision {
         commit: commit.to_string(),
@@ -620,10 +615,12 @@ pub(super) fn admitted_frozen_batch(
         unresolved: Default::default(),
         associations: Default::default(),
         lookup_retries: Default::default(),
+        risk_classifications: Default::default(),
+        security_lookahead: None,
         active: None,
         stall: None,
     };
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     assert!(
         store
             .write(|tx| orbit_automation::checkpoint::initialize(tx, &baseline))
@@ -650,6 +647,7 @@ pub(super) fn admitted_frozen_batch(
             created_at: Utc::now() - chrono::Duration::hours(8),
             max_attempts: 1,
             retry_until: Utc::now() + remaining,
+            security: None,
         },
         input_digest: "input-digest".into(),
         attempt: 1,
@@ -729,7 +727,7 @@ fn doc_duties_mints_an_admissible_locking_context() {
     // Unrelated work in flight: a whole-tree lock conflicts with it on every
     // admission pass and starves the chore [ORB-18264].
     let _holder = seed_active(&rt, "holder", &["file:crates/foo/src/lib.rs"]);
-    let defs = rt.paths().local_dir.join("auto_tasks");
+    let defs = rt.base().paths().local_dir.join("auto_tasks");
     std::fs::create_dir_all(&defs).unwrap();
     std::fs::write(
         defs.join("doc-duties.yaml"),
@@ -1051,8 +1049,8 @@ fn surface_reservations_are_bounded_by_priority_count_and_rank() {
 }
 
 /// An in-progress `no-diff-expected` task does not exclude overlapping backlog
-/// work. An ordinary holder still does, and the tagged task still waits on
-/// its own dependency and on that ordinary lock [ORB-14247].
+/// work. An ordinary holder still excludes a writer, while a tagged task
+/// bypasses that lock and still waits on its own dependency [ORB-14247].
 fn no_diff_expected_does_not_hold_a_context_lock() {
     let (_root, rt, repo) = runtime();
     write_files(
@@ -1075,7 +1073,7 @@ fn no_diff_expected_does_not_hold_a_context_lock() {
     let ord_overlap = seed_files(&rt, "ordinary overlap", &["file:crates/ordinary/lib.rs"]);
     let tagged_overlap = seed(
         &rt,
-        Seed::named("tagged waits on lock")
+        Seed::named("tagged overlaps lock")
             .tags(&["no-diff-expected"])
             .files(&["file:crates/ordinary/lib.rs"]),
     );
@@ -1092,7 +1090,11 @@ fn no_diff_expected_does_not_hold_a_context_lock() {
     );
 
     let out = list_backlog_tasks(&rt, json!({}));
-    assert_eq!(admitted(&out), vec![repair.id.clone()], "{out}");
+    assert_eq!(
+        admitted(&out),
+        vec![repair.id.clone(), tagged_overlap.id.clone()],
+        "{out}"
+    );
     let excluded = out["excluded"].as_array().expect("excluded");
     assert!(
         excluded.iter().all(|entry| entry["id"] != repair.id),
@@ -1118,15 +1120,12 @@ fn no_diff_expected_does_not_hold_a_context_lock() {
         ord_excl["conflicts"],
         json!([{"requested_file": ord_overlap.context_files[0], "locking_task_id": ordinary.id}])
     );
-    assert_excl(
-        &out,
-        &tagged_overlap.id,
-        "context_lock_conflict",
-        Some(&ordinary.id),
-    );
-
     let rd = default_readiness(&rt);
     assert_eq!(assert_reason(&rd, &repair.id, "ready")["eligible"], true);
+    assert_eq!(
+        assert_reason(&rd, &tagged_overlap.id, "ready")["eligible"],
+        true
+    );
     let ord_wait = assert_reason(&rd, &ord_overlap.id, "context_lock_conflict");
     assert_eq!(ord_wait["conflicts"][0]["locking_task_id"], ordinary.id);
     assert_reason(&rd, &tagged_dep.id, "unmet_dependency");
@@ -1216,7 +1215,8 @@ fn a_held_workspace_claim_gates_dispatch_to_its_holder() {
 fn a_replica_refuses_foreground_and_detached_replay_before_persisting_a_run() {
     let (_root, rt, _repo) = runtime();
     let source = running_run(&rt, "replay_fixture", json!({"task_ids": ["some-task"]}));
-    let replica = rt.with_coordination_write_owner(Some("owner-machine".into()));
+    let replica =
+        orbit_core::runtime::with_coordination_write_owner(rt, Some("owner-machine".into()));
     let before = orbit_core::app::run::list_job_runs(&replica, Default::default()).unwrap();
     for err in [
         orbit_core::app::run::replay_job_run(&replica, &source).unwrap_err(),
@@ -1294,9 +1294,10 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
              [operation]\nreview_crew = \"reviewers\"\n[review]\nbefore_pr = true\n",
         )
         .unwrap();
-        let rt = OrbitRuntime::from_roots(&global, &workspace)
-            .unwrap()
-            .with_actor(ActorIdentity::human("human:daniel"));
+        let rt = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+            ActorIdentity::human("human:daniel"),
+        );
         let git = |args: &[&str]| {
             let out = crate::git_test_support::command()
                 .args(args)
@@ -1339,7 +1340,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
         std::fs::write(repo.join("src.txt"), "implemented\n").unwrap();
         git(&["add", "src.txt"]);
         git(&["commit", "-m", &format!("feat: implement [{}]", task.id)]);
-        let policy = rt.operation_policy();
+        let policy = rt.base().operation_policy();
         let admission = ReviewAdmission {
             contract_version: REVIEW_CONTRACT_VERSION,
             policy_version: policy.version,
@@ -1349,8 +1350,10 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             crew_pool: Vec::new(),
             crew_source: policy.review_crew.source.label().into(),
             budget: policy.review_budget(),
-            required_validation_commands: Some(rt.workflow_required_validation_commands().to_vec()),
-            baseline_commands: rt.review_baseline_commands().to_vec(),
+            required_validation_commands: Some(
+                rt.base().workflow_required_validation_commands().to_vec(),
+            ),
+            baseline_commands: orbit_core::runtime::review_baseline_commands(rt.base()).to_vec(),
             selective_before_landing: None,
             captured_at: Utc::now(),
             host_evidence: Vec::new(),
@@ -1375,7 +1378,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             None,
         )
         .unwrap();
-        let history_before = task::get_task_history(&rt, &task.id).unwrap();
+        let history_before = task::get_task_history(rt.stored(), &task.id).unwrap();
         let mut input = json!({
             "job_run_id": run.run_id, "completed_task_ids": [task.id],
             "workspace_path": repo.canonicalize().unwrap(), "base": "main",
@@ -1421,7 +1424,8 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
         std::fs::create_dir_all(&scratch).unwrap();
         let report_path = scratch.join(REVIEW_REPORT_ARTIFACT);
         std::fs::write(&report_path, report.to_string()).unwrap();
-        rt.run_tool(
+        orbit_core::adapter::tool_execution::run_tool(
+            &rt,
             "orbit.task.artifact.put",
             json!({
                 "id": task.id, "model": "codex",
@@ -1429,7 +1433,8 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             }),
         )
         .unwrap();
-        rt.run_tool(
+        orbit_core::adapter::tool_execution::run_tool(
+            &rt,
             "orbit.task.update",
             json!({"id": task.id, "model": "codex", "comment": "Reviewer report ready."}),
         )
@@ -1440,7 +1445,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             assert_eq!(settled.is_ok(), verdict.passed(), "{settled:?}");
         }
         let cert: ReviewCertificate = serde_json::from_slice(
-            &task::get_task_artifact(&rt, &task.id, REVIEW_GATE_ARTIFACT)
+            &task::get_task_artifact(rt.stored(), &task.id, REVIEW_GATE_ARTIFACT)
                 .unwrap()
                 .unwrap()
                 .content,
@@ -1459,7 +1464,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             Vec::new()
         };
         assert_eq!(cert.selectors_widened, expected_vec);
-        let manifest = task::get_task_artifact_manifest(&rt, &task.id).unwrap();
+        let manifest = task::get_task_artifact_manifest(rt.stored(), &task.id).unwrap();
         for (path, author) in [
             (REVIEW_MANIFEST_ARTIFACT, "system"),
             (REVIEW_GATE_ARTIFACT, "system"),
@@ -1470,12 +1475,12 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
                 entry.created_by, author,
                 "ORB-13916: {path} must retain its actual writer"
             );
-            let art = task::get_task_artifact(&rt, &task.id, path)
+            let art = task::get_task_artifact(rt.stored(), &task.id, path)
                 .unwrap()
                 .unwrap();
             assert_eq!(art.created_by.as_deref(), Some(author));
         }
-        let comments = task::get_task_comments(&rt, &task.id).unwrap();
+        let comments = task::get_task_comments(rt.stored(), &task.id).unwrap();
         assert_eq!(comments.len(), 2, "replay must not duplicate settlement");
         assert_eq!(comments[0].by, "codex");
         assert_eq!(
@@ -1486,7 +1491,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
         // human creation history must survive without new human entries; a
         // repair outside the selectors records the semantic scope update and
         // the widening provenance, both attributed to the system.
-        let history = task::get_task_history(&rt, &task.id).unwrap();
+        let history = task::get_task_history(rt.stored(), &task.id).unwrap();
         assert_eq!(history[..history_before.len()], history_before[..]);
         let added = &history[history_before.len()..];
         let (settled, added) = added.split_last().expect("typed settlement row");
@@ -1527,7 +1532,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             assert_eq!(widening.activity, "review_gate_settle");
             assert_eq!(widening.selectors, widened_expected);
             assert_eq!(
-                task::get_task(&rt, &task.id).unwrap().context_files,
+                task::get_task(rt.stored(), &task.id).unwrap().context_files,
                 [
                     "file:src.txt",
                     "file:coupled.txt",
@@ -1654,7 +1659,7 @@ fn sustained_host_pressure(kind: HostPressure) {
             .run_tool_with_context(
                 "orbit.workflow.auto",
                 json!({
-                    "workspace": rt.workspace_id().unwrap(),
+                    "workspace": rt.base().workspace_id().unwrap(),
                     "action": "status",
                     "task": [queued.id.clone(), queued.id.clone()],
                     "limit": 1,
@@ -1694,8 +1699,8 @@ fn sustained_host_pressure(kind: HostPressure) {
 
     // Running work was never touched.
     let jobs = orbit_core::runtime::JobRuns::shared(
-        rt.sqlite_store().unwrap(),
-        rt.workspace_id().unwrap(),
+        rt.stored().sqlite_store().unwrap(),
+        rt.base().workspace_id().unwrap(),
     );
     assert_eq!(
         jobs.get_job_run(&child).unwrap().unwrap().state,
@@ -1754,7 +1759,7 @@ fn a_disabled_throttle_admits_under_pressure_without_sampling() {
 // ---------------------------------------------------------------------------
 
 fn assert_cpu_light_split(
-    rt: &OrbitRuntime,
+    rt: &Run,
     drain: &str,
     admitted_ids: &[&str],
     held_ids: &[&str],
@@ -1845,7 +1850,7 @@ fn a_cpu_only_throttle_admits_light_auto_tasks_within_the_reserved_budget() {
 /// a review auto-task is admitted from the light reservation [ORB-15766].
 fn a_cpu_only_throttle_holds_qa_sweep_while_admitting_review_auto_tasks() {
     let (_root, rt, probe) = configured_runtime("", &[]);
-    let defs = rt.paths().local_dir.join("auto_tasks");
+    let defs = rt.base().paths().local_dir.join("auto_tasks");
     std::fs::create_dir_all(&defs).unwrap();
     for (name, body) in [
         (
@@ -1930,7 +1935,8 @@ fn memory_and_disk_pressure_still_hold_light_auto_tasks() {
 /// expire in the queue; one further from its deadline keeps its place.
 fn a_frozen_batch_near_its_deadline_sorts_ahead_of_same_priority_backlog() {
     let (_root, rt, _repo) = runtime();
-    let rt = rt.with_automation_machine_identity(Some("hm_fixture".to_string()));
+    let rt =
+        orbit_core::runtime::with_automation_machine_identity(rt, Some("hm_fixture".to_string()));
     let older = seed(&rt, Seed::named("older chore"));
     let corrective = seed(&rt, Seed::named("corrective").kind(TaskType::Bug));
     let high = seed(
@@ -1997,7 +2003,10 @@ fn surface_reservations_follow_frozen_batch_expiry_order() {
         (TaskType::Bug, TaskPriority::High),
     ] {
         let (_root, rt, repo) = runtime();
-        let rt = rt.with_automation_machine_identity(Some("hm_fixture".to_string()));
+        let rt = orbit_core::runtime::with_automation_machine_identity(
+            rt,
+            Some("hm_fixture".to_string()),
+        );
         write_files(&repo, &["held.rs", "foo/expiring.rs", "foo/ordinary.rs"]);
         let holder = seed_active(&rt, "lock holder", &["held.rs"]);
         let reserver = seed(
@@ -2064,22 +2073,25 @@ fn surface_reservations_follow_frozen_batch_expiry_order() {
 fn a_shutdown_inside_the_hold_horizon_holds_local_admission_and_one_beyond_it_admits() {
     let (_root, rt, _probe) = configured_runtime("", &["src/queued.rs"]);
     assert_eq!(
-        rt.host_shutdown_hold_minutes(),
+        rt.base().host_shutdown_hold_minutes(),
         orbit_runtime::host_signal::HOST_SHUTDOWN_HOLD_MINUTES
     );
     let queued = seed_files(&rt, "queued", &["file:src/queued.rs"]);
 
     // 180 minutes is inside the horizon and holds; 181 admits. Both still name the schedule.
     for (minutes, holding) in [(180_i64, true), (181, false)] {
-        let rt = rt.clone().with_host_signal_probe(Arc::new(
-            orbit_core::runtime::host_signal::FixedHostSignals::scheduled(
-                orbit_core::runtime::host_signal::ScheduledShutdown {
-                    mode: "reboot".into(),
-                    scheduled_at: Utc::now() + chrono::Duration::minutes(minutes),
-                    source: "fixture".into(),
-                },
+        let rt = orbit_core::runtime::with_host_signal_probe(
+            rt.clone(),
+            Arc::new(
+                orbit_core::runtime::host_signal::FixedHostSignals::scheduled(
+                    orbit_core::runtime::host_signal::ScheduledShutdown {
+                        mode: "reboot".into(),
+                        scheduled_at: Utc::now() + chrono::Duration::minutes(minutes),
+                        source: "fixture".into(),
+                    },
+                ),
             ),
-        ));
+        );
         let drain = auto_drain(&rt);
         let wave = classify(&rt, &drain);
         let case = format!("{minutes} minutes");
@@ -2102,8 +2114,7 @@ fn a_shutdown_inside_the_hold_horizon_holds_local_admission_and_one_beyond_it_ad
         if holding {
             assert_reason(&rd, &queued.id, "host_shutdown_scheduled");
         } else {
-            let entry = assert_reason(&rd, &queued.id, "ready");
-            assert_ne!(entry["reason"], "host_shutdown_scheduled", "{entry}");
+            assert_reason(&rd, &queued.id, "ready");
         }
     }
 }
@@ -2162,11 +2173,13 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
     if let Some(root) = std::env::var_os(WARM_ROOT) {
         let root = PathBuf::from(root);
         let probe = PressureProbe::calm();
-        let rt = OrbitRuntime::from_roots(&root.join("global"), &root.join("repo/.orbit"))
-            .unwrap()
-            .with_host_resource_probe(probe.clone());
+        let rt = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&root.join("global"), &root.join("repo/.orbit"))
+                .unwrap(),
+            probe.clone(),
+        );
         probe.sustain_memory(&rt, 95.0);
-        assert!(rt.resource_admission().throttle.is_some());
+        assert!(rt.host().resource_admission().throttle.is_some());
         return;
     }
 
@@ -2191,9 +2204,10 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
     let probe = PressureProbe::calm();
     probe.memory(95.0, Utc::now());
     let open = |ws: &Path| {
-        OrbitRuntime::from_roots(&global, ws)
-            .unwrap()
-            .with_host_resource_probe(probe.clone())
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, ws).unwrap(),
+            probe.clone(),
+        )
     };
     let rt = open(&workspace);
     let queued = seed(&rt, Seed::default());
@@ -2216,8 +2230,8 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
     );
     for inst in [&rt, &other] {
         let jobs = orbit_core::runtime::JobRuns::shared(
-            inst.sqlite_store().unwrap(),
-            inst.workspace_id().unwrap(),
+            inst.stored().sqlite_store().unwrap(),
+            inst.base().workspace_id().unwrap(),
         );
         for job in [
             "task_auto_pipeline",
@@ -2237,9 +2251,21 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
 
     // Hysteresis survives a fresh open but recovery is immediate below resume.
     probe.memory(87.0, Utc::now());
-    assert!(open(&workspace).resource_admission().throttle.is_some());
+    assert!(
+        open(&workspace)
+            .host()
+            .resource_admission()
+            .throttle
+            .is_some()
+    );
     probe.memory(70.0, Utc::now());
-    assert!(open(&workspace).resource_admission().throttle.is_none());
+    assert!(
+        open(&workspace)
+            .host()
+            .resource_admission()
+            .throttle
+            .is_none()
+    );
 
     // Re-establish a hold, then prove unknown/stale readings clear shared history.
     let clear_reading: fn(&PressureProbe) = |pr| {
@@ -2255,9 +2281,10 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
     ] {
         probe.cpu(Some(10.0));
         probe.sustain_memory(&rt, 95.0);
-        assert!(rt.resource_admission().throttle.is_some());
+        assert!(rt.host().resource_admission().throttle.is_some());
         reset(&probe);
-        let cleared = orbit_core::unit::distributed::admission_resource_throttle(&open(&workspace));
+        let cleared =
+            orbit_core::unit::distributed::admission_resource_throttle(open(&workspace).host());
         assert!(cleared.throttle.is_none());
         assert!(
             cleared

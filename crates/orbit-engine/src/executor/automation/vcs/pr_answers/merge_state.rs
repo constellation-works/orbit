@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 
-use super::answers::{CheckState, PullRequestStatus, ReviewDecision, StatusCheck};
+use super::answer::{CheckState, PullRequestStatus, ReviewDecision, StatusCheck};
 
 /// What GitHub's reported PR state means for a completion or landing attempt.
 pub(in crate::executor::automation::vcs) enum PrMergeState {

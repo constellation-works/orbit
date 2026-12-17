@@ -43,7 +43,7 @@ about missing predicates or edge state describe the motivation, not current gaps
   unknown fields.
 - **Typed state kinds.** `StateTriggerKind`
   (`crates/orbit-types/src/workflow/automation/members.rs`) has these kinds:
-  `preparation_eligible`, `decision_requested`, `resident_due`, `notice_standing`, and the
+  `preparation_eligible`, `decision_requested`, `act_requested`, `resident_due`, `notice_standing`, and the
   retired `block_escalated`,
   `execution_failed`, `finding_unverified` and `pilot_warnings_held` (the last two retired
   in [ORB-22844]). Each
@@ -59,7 +59,7 @@ about missing predicates or edge state describe the motivation, not current gaps
   in `crates/orbit-automation/src/routines/sweep/core.rs`).
 - **Fenced checkpoints.** Consumer state is committed with a generation
   compare-and-swap. A losing writer defers with `ConcurrentEvaluation`
-  (`crates/orbit-automation/src/checkpoint.rs`).
+  (`crates/orbit-automation/src/checkpoint/operation.rs`).
 - **Keyed actions.** Members claim attempts with an `action_key`. Before a job is
   submitted, the job store resolves that key to any existing run
   (`automation_job_for_key`,

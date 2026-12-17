@@ -5,21 +5,20 @@
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
-use super::super::branch_observation::{note_branch_retention, retain_branch_observations};
 use super::OUTCOME_DEFERRED;
 use super::assess::{ClusterAssessments, assess_clusters};
 use super::file_clusters::{dependency_fold, file_clusters};
 use super::report::{current_failures_outcome, empty_clusters_outcome};
 use super::snapshot::{SnapshotPreparation, prepare_snapshot, register_clusters};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
-use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
+use crate::runtime::Run;
+use crate::unit::sweep_filing::ci_failure::branch_observation::{
+    note_branch_retention, retain_branch_observations,
+};
+use crate::unit::sweep_filing::duplicate_task::DuplicateTaskLookup;
 
-pub(crate) fn file_ci_failure_tasks(
-    runtime: &OrbitRuntime,
-    input: &Value,
-) -> Result<Value, OrbitError> {
+pub(crate) fn file_ci_failure_tasks(runtime: &Run, input: &Value) -> Result<Value, OrbitError> {
     let output = file_ci_failure_tasks_with_ops(runtime, input, runtime, |params| {
         task::add_task(runtime, params).map(|task| task.id)
     })?;
@@ -31,7 +30,7 @@ pub(crate) fn file_ci_failure_tasks(
             .find_map(|key| input.get(key).and_then(Value::as_str));
         if output.get("stage").and_then(Value::as_str) == Some("collection_or_investigation") {
             crate::app::run::record_run_deferral(
-                runtime,
+                runtime.stored(),
                 run_id,
                 OUTCOME_DEFERRED,
                 "ci_failure_sweep deferred because collection was incomplete due to \
@@ -44,7 +43,7 @@ pub(crate) fn file_ci_failure_tasks(
             );
         } else if output["rate_limit"].is_object() {
             crate::app::run::record_run_deferral(
-                runtime,
+                runtime.stored(),
                 run_id,
                 OUTCOME_DEFERRED,
                 "ci_failure_sweep deferred to GitHub's rate-limit reset",
@@ -52,7 +51,7 @@ pub(crate) fn file_ci_failure_tasks(
             );
         } else {
             crate::app::run::record_run_deferral(
-                runtime,
+                runtime.stored(),
                 run_id,
                 OUTCOME_DEFERRED,
                 "ci_failure_sweep deferred current failures with incomplete evidence to a later \
@@ -68,7 +67,7 @@ pub(crate) fn file_ci_failure_tasks(
 }
 
 pub(crate) fn file_ci_failure_tasks_with_ops<L, F>(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
     lookup: &L,
     mut add_task: F,
@@ -77,7 +76,12 @@ where
     L: DuplicateTaskLookup + ?Sized,
     F: FnMut(TaskAddParams) -> Result<String, OrbitError>,
 {
-    let mut snapshot = match prepare_snapshot(runtime, input, lookup, &mut add_task)? {
+    let now = runtime
+        .base()
+        .ci_failure_time()
+        .unwrap_or_else(chrono::Utc::now);
+    let mut snapshot = match prepare_snapshot(runtime.stored(), input, lookup, &mut add_task, now)?
+    {
         SnapshotPreparation::Finished(output) => return Ok(output),
         SnapshotPreparation::Ready(snapshot) => *snapshot,
     };
@@ -86,7 +90,7 @@ where
     // Retain before either return. One claimed owner or one bad receipt must
     // not drop landing repairs, and a later lookup failure must not lose the
     // observations already classified.
-    let retention = retain_branch_observations(runtime, &snapshot.branch_observations);
+    let retention = retain_branch_observations(runtime.stored(), &snapshot.branch_observations);
     note_branch_retention(&mut snapshot.audit, &retention);
 
     if clusters.is_empty() {
@@ -100,7 +104,7 @@ where
     let fold = dependency_fold(&clusters, &owners, snapshot.max_tasks);
     let mut deferred_attribution = retention.deferred_attribution;
     let filed = file_clusters(
-        runtime,
+        runtime.stored(),
         &clusters,
         owners,
         &fold,

@@ -79,6 +79,11 @@ impl CommitType {
             .unwrap_or(Self::Chore)
     }
 
+    /// Parse a subject spelling.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == text)
+    }
+
     /// The subject spelling (`feat`, `fix`, …).
     pub fn as_str(self) -> &'static str {
         match self {
@@ -88,11 +93,6 @@ impl CommitType {
             Self::Chore => "chore",
             Self::Docs => "docs",
         }
-    }
-
-    /// Parse a subject spelling.
-    pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.as_str() == text)
     }
 }
 
@@ -156,6 +156,13 @@ impl TrailerKey {
         Self::CoAuthoredBy,
     ];
 
+    /// Parse a key, ignoring ASCII case as Git does (`Co-Authored-By`).
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.as_str().eq_ignore_ascii_case(key.trim()))
+    }
+
     /// The key as Orbit writes it.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -174,13 +181,6 @@ impl TrailerKey {
             Self::OrchestratedBy => "Orchestrated-By",
             Self::CoAuthoredBy => "Co-authored-by",
         }
-    }
-
-    /// Parse a key, ignoring ASCII case as Git does (`Co-Authored-By`).
-    pub fn parse(key: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|candidate| candidate.as_str().eq_ignore_ascii_case(key.trim()))
     }
 }
 

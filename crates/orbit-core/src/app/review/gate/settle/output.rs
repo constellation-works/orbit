@@ -11,11 +11,13 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::model::Settled;
-use crate::OrbitRuntime;
 use crate::app::review::gate::context::GateContext;
 use crate::app::review::gate::judgement::review_fixes_section;
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// The settlement of a gate that did not apply, for `reason`.
 pub(super) fn not_required(reason: Option<String>) -> Value {
@@ -30,6 +32,7 @@ pub(super) fn not_required(reason: Option<String>) -> Value {
         "reviewed_base_sha": "",
         "reviewer_fixed": false,
         "review_fixes": "",
+        "owed_hosted_checks": [],
         // Always present: a claimed leaf's handoff forwards it typed.
         "handoff_evidence": null,
     })
@@ -40,7 +43,7 @@ pub(super) fn not_required(reason: Option<String>) -> Value {
 /// for no decision, so its refusal omits the pending-decision marker that
 /// would hold the run for one.
 pub(super) fn candidate_standing(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     context: &GateContext,
     admitted: &ReviewGateAdmitted,
 ) -> String {
@@ -63,7 +66,7 @@ pub(super) fn candidate_standing(
 }
 
 pub(super) fn settled_outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &GateContext,
     certificate: ReviewCertificate,
 ) -> Result<Settled, OrbitError> {
@@ -78,21 +81,23 @@ pub(super) fn settled_outcome(
             .is_none_or(|admission| !admission.gates_landing());
     if !certificate.verdict.passed() {
         for task_id in context.task_ids.iter().filter(|_| holds_evidence) {
-            if let Some(hold) = crate::app::review::evidence::evidence_hold(runtime, task_id)?
-                .filter(|hold| {
-                    hold.schema_version == 1
-                        && crate::app::review::evidence::evidence_only(
-                            &certificate,
-                            &hold.requirements,
-                            &crate::app::review::CargoOwners::at(
-                                &context.workspace_path,
-                                &certificate.final_candidate.tree,
-                            ),
-                        )
-                        && hold.attempt_id == certificate.attempt_id
-                        && hold.candidate == certificate.final_candidate
-                        && hold.task_meaning_digest == certificate.task_meaning_digest
-                })
+            if let Some(hold) =
+                crate::app::review::evidence::evidence_hold(runtime.stored(), task_id)?.filter(
+                    |hold| {
+                        hold.schema_version == 1
+                            && crate::app::review::evidence::evidence_only(
+                                &certificate,
+                                &hold.requirements,
+                                &crate::app::review::CargoOwners::at(
+                                    &context.workspace_path,
+                                    &certificate.final_candidate.tree,
+                                ),
+                            )
+                            && hold.attempt_id == certificate.attempt_id
+                            && hold.candidate == certificate.final_candidate
+                            && hold.task_meaning_digest == certificate.task_meaning_digest
+                    },
+                )
             {
                 runtime.engine_host().apply_task_automation_update(
                     task_id,
@@ -119,12 +124,14 @@ pub(super) fn settled_outcome(
         return Ok(Settled::Blocked(Box::new(certificate)));
     }
     apply_mutation_proposals(runtime, context, &certificate)?;
-    let mut output = passed_output(&certificate);
+    let published = published_head(runtime.stored(), context)?;
+    let mut output = passed_output(&certificate, published.as_deref());
     if context.claimed {
         output["handoff_evidence"] =
-            serde_json::to_value(handoff_evidence(runtime, context, &certificate)?).map_err(
-                |error| OrbitError::Execution(format!("serialize review evidence: {error}")),
-            )?;
+            serde_json::to_value(handoff_evidence(runtime.stored(), context, &certificate)?)
+                .map_err(|error| {
+                    OrbitError::Execution(format!("serialize review evidence: {error}"))
+                })?;
     }
     Ok(Settled::Passed(output))
 }
@@ -135,7 +142,7 @@ pub(super) fn settled_outcome(
 /// receipt covers. A claimed leaf applies nothing: its review read none, and
 /// a live change is never made from a follower.
 fn apply_mutation_proposals(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &GateContext,
     certificate: &ReviewCertificate,
 ) -> Result<(), OrbitError> {
@@ -145,7 +152,7 @@ fn apply_mutation_proposals(
     let Some(task_id) = context.task_ids.first() else {
         return Ok(());
     };
-    let reviewed = task::get_task_artifact(runtime, task_id, REVIEW_MANIFEST_ARTIFACT)?
+    let reviewed = task::get_task_artifact(runtime.stored(), task_id, REVIEW_MANIFEST_ARTIFACT)?
         .and_then(|artifact| serde_json::from_slice::<ReviewManifest>(&artifact.content).ok())
         .filter(|manifest| manifest.attempt_id == certificate.attempt_id)
         .map(|manifest| manifest.mutation_proposals)
@@ -164,7 +171,7 @@ fn apply_mutation_proposals(
 /// verdict and the digests of the certificate, manifest and report the
 /// owner holds for its task, which it re-reads and checks at acceptance.
 fn handoff_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     context: &GateContext,
     certificate: &ReviewCertificate,
 ) -> Result<HandoffReviewEvidence, OrbitError> {
@@ -228,10 +235,68 @@ fn handoff_evidence(
     })
 }
 
+/// The head a before-landing review's pull request already publishes: the
+/// `push` step's recorded head. Read from the run's checkpoint, not a step
+/// input, so a run that skipped `push` (a checked no-diff exemption) renders
+/// no reference to it. `None` for any other review or a run with no record.
+///
+/// `None` too once completion recorded `re_review_required`: a completion
+/// re-review reviews the head completion rebased or repaired, not the
+/// initially pushed one, so ownership and `reviewer_fixed` follow that
+/// round's reviewed candidate and its own repair commits.
+fn published_head(runtime: &Stored, context: &GateContext) -> Result<Option<String>, OrbitError> {
+    if !context
+        .admission
+        .as_ref()
+        .is_some_and(|admission| admission.gates_landing())
+    {
+        return Ok(None);
+    }
+    Ok(runtime
+        .stores()
+        .jobs()
+        .read_run_state(&context.run_id)?
+        .and_then(|state| {
+            let re_reviewing = ["complete_pr", "complete_reviewed_pr"].iter().any(|step| {
+                state
+                    .pipeline
+                    .get(*step)
+                    .and_then(|output| output.get("re_review_required"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+            });
+            if re_reviewing {
+                return None;
+            }
+            state
+                .pipeline
+                .get("push")?
+                .get("local_sha")?
+                .as_str()
+                .map(str::trim)
+                .filter(|sha| !sha.is_empty())
+                .map(ToOwned::to_owned)
+        }))
+}
+
 /// What the PR steps read from an accept. `reviewer_fixed` gates the owner
-/// revalidation of the reviewer's commit, whose paths are checked from
-/// `implementation_head_sha`; `review_fixes` is the PR body section.
-fn passed_output(certificate: &ReviewCertificate) -> Value {
+/// revalidation and push of a head the pull request does not publish yet,
+/// whose paths are checked from `implementation_head_sha`; `review_fixes` is
+/// the PR body section.
+///
+/// With the published head supplied, that head is `implementation_head_sha` and
+/// `reviewer_fixed` holds whenever the reviewed head differs from it, so an
+/// earlier attempt's reviewer commit that this attempt only accepted is still
+/// validated and pushed. Without it, the reviewed candidate and this attempt's
+/// own repair commits decide.
+fn passed_output(certificate: &ReviewCertificate, published_head: Option<&str>) -> Value {
+    let (implementation_head, unpublished) = match published_head {
+        Some(published) => (published, published != certificate.final_candidate.commit),
+        None => (
+            certificate.reviewed_candidate.commit.as_str(),
+            !certificate.repair_commits.is_empty(),
+        ),
+    };
     json!({
         "gate": "passed",
         "verdict": certificate.verdict.as_str(),
@@ -243,12 +308,17 @@ fn passed_output(certificate: &ReviewCertificate) -> Value {
         "selective_selection_head_sha": "",
         "selective_receipt": null,
         "reviewed_base_sha": certificate.base.commit,
-        "implementation_head_sha": certificate.reviewed_candidate.commit,
+        "implementation_head_sha": implementation_head,
         "final_candidate_tree": certificate.final_candidate.tree,
         "implementation_commits": certificate.implementation_commits.iter().map(|c| &c.commit).collect::<Vec<_>>(),
         "repair_commits": certificate.repair_commits.iter().map(|c| &c.commit).collect::<Vec<_>>(),
-        "reviewer_fixed": !certificate.repair_commits.is_empty(),
+        "reviewer_fixed": unpublished,
         "review_fixes": review_fixes_section(certificate).unwrap_or_default(),
+        "owed_hosted_checks": certificate
+            .owner_owed_evidence
+            .iter()
+            .filter_map(|owed| owed.hosted_check.as_deref())
+            .collect::<Vec<_>>(),
         "findings": certificate.findings.len(),
         "consumed": certificate.consumed,
         "certificate_artifact": REVIEW_GATE_ARTIFACT,

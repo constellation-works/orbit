@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, commit_sha, git_output, resolve_worktree_start_point,
 };
@@ -33,7 +34,7 @@ pub(in crate::executor::automation::vcs) enum PrBaseError {
 
 /// Resolve a pull request base tip and, when requested, its fork from the head.
 pub(in crate::executor::automation::vcs) fn resolve_pr_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     input: &serde_json::Value,
     base_name: &str,

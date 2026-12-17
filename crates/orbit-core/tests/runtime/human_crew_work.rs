@@ -13,7 +13,7 @@ use orbit_core::app::run::TaskPilotSubmitError;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::app::task::{TaskUpdateAuthority, TaskWriteScreen};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::engine::crew::BundleCrews;
 use orbit_core::unit::crew_pool;
 use orbit_engine::Dispatch;
@@ -37,7 +37,7 @@ const HUMAN_CREW_CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
 struct HumanCrewFixture {
     _root: TempDir,
     repo: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl HumanCrewFixture {
@@ -67,7 +67,7 @@ impl HumanCrewFixture {
         ] {
             human_crew_git(&repo, args);
         }
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         Self {
             _root: root,
             repo,
@@ -121,7 +121,7 @@ impl HumanCrewFixture {
     }
 
     fn update(&self, input: Value) -> Result<Value, orbit_common::OrbitError> {
-        self.runtime.run_tool("orbit.task.update", input)
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
     }
 
     fn prepare_pilot(&self, task_ids: Option<&[&str]>) -> Value {
@@ -180,14 +180,14 @@ fn an_agent_cannot_close_a_human_crew_task_and_an_operator_can() {
         "{refusal}"
     );
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Review
     );
 
     fx.update(json!({ "id": task, "status": "done" }))
         .expect("the operator closes it");
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Done
     );
 }
@@ -230,7 +230,7 @@ fn an_operator_moves_a_human_crew_task_to_any_status_and_an_agent_cannot() {
         let refusal = attempt.expect_err("the tool surface keeps the lifecycle");
         assert!(refusal.to_string().contains(expected), "{refusal}");
         assert_eq!(
-            task::get_task(&fx.runtime, &task).unwrap().status,
+            task::get_task(fx.runtime.stored(), &task).unwrap().status,
             TaskStatus::Proposed
         );
     }
@@ -239,7 +239,7 @@ fn an_operator_moves_a_human_crew_task_to_any_status_and_an_agent_cannot() {
         .operator_status(&task, TaskStatus::Done)
         .expect("the operator closes a proposed human-crew task directly");
     assert_eq!(done.status, TaskStatus::Done);
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     let entry = history
         .iter()
         .rev()
@@ -301,7 +301,7 @@ fn the_task_pilot_never_assesses_a_human_crew_task() {
     assert_eq!(refusal.code(), "task_pilot_human_crew");
     // Nothing was recorded on the task: no assessment, warning or hold.
     assert!(
-        task::get_task_comments(&fx.runtime, &human)
+        task::get_task_comments(fx.runtime.stored(), &human)
             .unwrap()
             .is_empty()
     );
@@ -317,6 +317,7 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
     // hold the agent task as `pilot_running` and hide this drain's own choice.
     let drain = fx
         .runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run(
@@ -328,7 +329,7 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &drain.run_id,
         &PipelineState::new(
             drain.run_id.clone(),
@@ -362,7 +363,7 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
         .expect("the human task is reported as excluded");
     assert_eq!(held["reason"], "human_crew", "{held}");
     assert!(
-        task::get_task_history(&fx.runtime, &human)
+        task::get_task_history(fx.runtime.stored(), &human)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "task_pilot_unresolved"),
@@ -383,6 +384,7 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
     let record = |input: &Value, yaml: &Path, job: &str| {
         let run = fx
             .runtime
+            .stored()
             .stores()
             .jobs()
             .insert_job_run(job, 1, Utc::now(), Some(input.clone()), None)
@@ -398,10 +400,39 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
     };
 
     let human_input = json!({ "task_ids": [human] });
+    // The holder identifies the decision. Only the seated members dispatch.
+    let council = orbit_types::task::ACT_COUNCIL_JOB;
+    let council_yaml =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/act_council_pipeline.yaml");
+    let (council_run, result) = record(&human_input, &council_yaml, council);
+    result.expect("a human decision holder must not prevent seating");
+    let stored = fx
+        .runtime
+        .stored()
+        .stores()
+        .jobs()
+        .get_job_run(&council_run)
+        .unwrap()
+        .unwrap();
+    assert!(stored.resolved_crew.is_none());
+    let (_, denied) = record(
+        &json!({"task_ids": [human], "crew": "dk"}),
+        &council_yaml,
+        council,
+    );
+    assert!(matches!(denied, Err(OrbitError::PolicyDenied(_))));
+    let (_, spoofed) = record(
+        &json!({"task_ids": [human], "automation_origin": "act_council"}),
+        &other_yaml,
+        "task_local_pipeline",
+    );
+    assert!(matches!(spoofed, Err(OrbitError::PolicyDenied(_))));
+
     let (human_run, resolved) = record(&human_input, &pilot_yaml, "task_pilot_pipeline");
     resolved.expect("a human task crew does not deny the pilot run");
     let stored = fx
         .runtime
+        .stored()
         .stores()
         .jobs()
         .get_job_run(&human_run)
@@ -431,6 +462,7 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
     );
     let override_stored = fx
         .runtime
+        .stored()
         .stores()
         .jobs()
         .get_job_run(&override_run)
@@ -454,6 +486,7 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
     agent_resolved.expect("an agent task crew still resolves");
     assert_eq!(
         fx.runtime
+            .stored()
             .stores()
             .jobs()
             .get_job_run(&agent_run)
@@ -481,7 +514,7 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
         "the agent task is still selected: {prepared:#}"
     );
     assert!(
-        task::get_task_comments(&fx.runtime, &human)
+        task::get_task_comments(fx.runtime.stored(), &human)
             .unwrap()
             .is_empty(),
         "pilot records nothing on the human-crew task"
@@ -490,6 +523,7 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
     let mixed = json!({ "task_ids": [human, agent] });
     let mixed_run = fx
         .runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run(
@@ -510,6 +544,7 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
     .expect("a partition whose first crew is human keeps the agent crew");
     assert_eq!(
         fx.runtime
+            .stored()
             .stores()
             .jobs()
             .get_job_run(&mixed_run.run_id)
@@ -549,7 +584,7 @@ fn an_experiment_arm_cannot_draw_a_human_crew() {
     };
     let overlay = json!({ "crew": { "pool": [{ "crew": "sol", "weight": 1 }, { "crew": "dk", "weight": 1 }] } });
     let experiment = experiment::create_experiment(
-        &fx.runtime,
+        fx.runtime.stored(),
         "human-arm",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -608,19 +643,18 @@ fn crew_analytics_leave_human_crew_tasks_out() {
 fn filing_a_human_crew_task_warns_unless_the_body_is_short_with_steps_commands_and_verify() {
     let fx = HumanCrewFixture::new();
     let file = |crew: &str, description: &str| -> Vec<String> {
-        let added = fx
-            .runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "workspace": "test",
-                    "title": "Rotate the expired token",
-                    "description": description,
-                    "complexity": "low",
-                    "crew": crew,
-                }),
-            )
-            .expect("task add");
+        let added = orbit_core::adapter::tool_execution::run_tool(
+            &fx.runtime,
+            "orbit.task.add",
+            json!({
+                "workspace": "test",
+                "title": "Rotate the expired token",
+                "description": description,
+                "complexity": "low",
+                "crew": crew,
+            }),
+        )
+        .expect("task add");
         added["warnings"]
             .as_array()
             .map(|warnings| {

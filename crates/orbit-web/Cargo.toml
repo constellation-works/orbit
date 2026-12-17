@@ -11,7 +11,7 @@ stability = "internal"
 [features]
 # Test-only hooks for HTTP fixture servers. Enable it only from
 # `[dev-dependencies]`, never in a shipped build.
-test-support = ["orbit-common/test-support"]
+test-support = ["orbit-common/test-support", "orbit-core/test-support"]
 
 [lints]
 workspace = true
@@ -37,6 +37,8 @@ orbit-config = { path = "../orbit-config" }
 orbit-types = { path = "../orbit-types" }
 orbit-core = { path = "../orbit-core" }
 orbit-registry = { path = "../orbit-registry" }
+# "Add a browser": the ticket URL as a code a phone can scan.
+qrcodegen.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Plugin page frame policy: one script-src hash per script written.

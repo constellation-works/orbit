@@ -6,14 +6,14 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::super::OwnedChild;
-use super::super::stopped_descendants::{StoppedDescendant, StoppedDescendantWatch};
 use super::drain::{DrainEvent, DrainStop, PipeFd, StopWatch, spawn_sink_drain, spawn_stdin_write};
 use super::seam;
 #[cfg(unix)]
 use super::signal_guard::SignalHandlerGuard;
 use super::{Outcome, ProcessStopCause, Stdin, Stream, Supervision, Termination};
 use crate::OrbitError;
+use crate::process::OwnedChild;
+use crate::process::stopped_descendants::{StoppedDescendant, StoppedDescendantWatch};
 
 const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -119,15 +119,6 @@ impl SupervisedChild {
         self.signal_guard
             .as_ref()
             .and_then(SignalHandlerGuard::take_signal)
-    }
-}
-
-impl Drop for SupervisedChild {
-    fn drop(&mut self) {
-        self.process.kill_and_reap();
-        // Release the slot before dropping the signal guard: its last drop
-        // can re-raise a pending signal and terminate the supervisor itself.
-        self.mark_reaped();
     }
 }
 
@@ -493,6 +484,15 @@ impl SupervisedChild {
             stopped_descendants,
             drain_stopped,
         })
+    }
+}
+
+impl Drop for SupervisedChild {
+    fn drop(&mut self) {
+        self.process.kill_and_reap();
+        // Release the slot before dropping the signal guard: its last drop
+        // can re-raise a pending signal and terminate the supervisor itself.
+        self.mark_reaped();
     }
 }
 

@@ -1,11 +1,10 @@
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
-use super::super::super::operations;
 use crate::context::HostEnvironment;
-use crate::executor::automation::vcs::pr_answers::answers::{
-    PullRequestStatus, PullRequestSummary,
-};
+use crate::executor::automation::vcs::freshness::BranchFreshness;
+use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr_answers::answer::{PullRequestStatus, PullRequestSummary};
 
 pub(super) struct PrOutput<'a> {
     pub(super) decision: &'a str,
@@ -17,7 +16,7 @@ pub(super) struct PrOutput<'a> {
     pub(super) head: &'a str,
     pub(super) base_ref: &'a str,
     pub(super) base_sha: &'a str,
-    pub(super) freshness: &'a super::super::super::freshness::BranchFreshness,
+    pub(super) freshness: &'a BranchFreshness,
 }
 
 pub(super) fn view_pr<H: HostEnvironment + ?Sized>(

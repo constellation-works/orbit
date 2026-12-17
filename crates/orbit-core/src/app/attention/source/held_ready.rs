@@ -60,7 +60,7 @@ pub(super) fn held_ready_item(
     if task.status != TaskStatus::Backlog
         || no_drain_exclusion(task, hold).is_none()
         || !dependencies.ready(task)
-        || human_crew_exclusion(runtime, task).is_some()
+        || human_crew_exclusion(runtime.host(), task).is_some()
         || scheduled_exclusion_from_history(task, history).is_some()
     {
         return None;
@@ -105,7 +105,7 @@ pub(super) fn ready_since(subject: &Subject<'_>, history: &[TaskHistoryEntry]) -
         .dependencies()
         .iter()
         .filter_map(|id| {
-            task::observe_listed_task_row(subject.runtime, id)
+            task::observe_listed_task_row(subject.runtime.stored(), id)
                 .ok()
                 .flatten()
         })
@@ -139,8 +139,8 @@ fn held_ready_next(subject: &Subject<'_>, recorded: bool) -> AttentionNext {
     let mut also = vec![
         AttentionNext {
             summary: "Run the task once; the hold stays".into(),
-            tool: None,
-            input: None,
+            tool: Some("orbit.workflow".into()),
+            input: Some(json!({"action": "ship", "task_ids": [id], "workspace": workspace})),
             command: format!("orbit --workspace '{workspace}' run ship {id}"),
             needs: Vec::new(),
             also: Vec::new(),

@@ -24,11 +24,24 @@ the owner-local task hold.
 | `[provider_refusal]` | Content policy refused the task. | `held` (`provider_refusal`) | Every crew of the refusing provider. | 24 hours |
 | `[provider_limit]` | Account hit a usage limit. | `held` (`provider_limit`) | The failing account's crews on that provider; if the failure names a model and some of them run a model containing it (case-insensitive), only those. | Until the reported reset (below) |
 
-Capacity, unavailability and refusal backoffs double per earlier hold on the
-task in the last 24 hours, up to 24 hours. A usage-limit hold lasts until the
-provider's reset, clamped to 5 minutes–7 days; with no readable reset it
-starts at 30 minutes and doubles per earlier usage-limit hold on that
-provider account in the last 24 hours, up to 6 hours.
+Capacity starts at 15 minutes and doubles per earlier provider-failure hold on
+the task in the last 24 hours, with the exponent capped at six. Six earlier
+holds give `15 minutes × 2^6 = 960 minutes` (16 hours); seven give the same
+16-hour capacity maximum. Unavailability starts at 30 minutes and the same
+doubling reaches the 24-hour cap. Refusal lasts 24 hours.
+
+A new hold keeps exclusions from a still-standing earlier hold and uses the
+later `not_before`. A usage-limit reset later than 16 hours can therefore keep
+a task held beyond a capacity failure's calculated backoff.
+
+A usage-limit hold lasts until the provider's reset, clamped to 5 minutes–7
+days; with no readable reset it starts at 30 minutes and doubles per earlier
+usage-limit hold on that provider account in the last 24 hours, up to 6 hours.
+
+On a host where a newer gating reading below 100% of the same provider account
+is stored after the hold (with no live exhausted window covering those crews),
+the usage-limit hold stops excluding the covered crews without changing task
+status; capacity, unavailability and refusal holds are unaffected.
 
 A crew with its own credentials is its own account (`account=<crew>` in the
 marker): a limit, capacity or unavailability failure excludes it alone.
@@ -89,12 +102,16 @@ A provider usage-budget wait reports `reason: "provider_limit"` with a `Provider
 limits:` line naming each gated window, its gate deadline (`until`), and skipped
 crews; `orbit doctor` warns on the provider's `provider-limits` row.
 
-Nothing failed: admission retries the crews after the gate deadline (at the
-calculated spend expiry for a ledger budget reading, at the provider reset or
-lifetime for an exhausted reading, or at the earlier of reset/lifetime and six
-hours after observation for a stored non-exhausted reading so a run refreshes
-usage, without claiming the account has already reset). Ledger readings are
-recomputed on each read and are not subject to the six-hour cap.
+Nothing failed: admission retries the crews after the gate deadline (at spend
+expiry for a ledger budget reading, at reset or lifetime for an exhausted
+reading unless a newer covering reading below 100% removes an older `error` row
+sooner, or at the earlier of lifetime and six hours after observation for a
+stored non-exhausted reading).
+
+The sweep clock reads Antigravity (`agy usage --json`) and Grok (its billing API)
+directly at most once every five minutes while the host has an enabled crew on
+them; Claude, Codex and Muse refresh after runs. Ledger readings are recomputed
+on each read and are not subject to the six-hour cap.
 
 A stored non-exhausted reading stays visible (with `gated` false) until its
 reset or lifetime, and stops steering weekly usage pressure at that same

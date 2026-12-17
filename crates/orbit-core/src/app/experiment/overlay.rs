@@ -22,11 +22,13 @@ use serde_json::Value;
 
 use super::capture::validate_experiment_capture;
 use super::definition::{ExperimentOverlay, InstructionOverlay, OverlayRole};
-use crate::OrbitRuntime;
 use crate::app::run::granted_tool_refusal;
 use crate::app::task;
-use crate::application::tag_instructions::{LazyRevision, TagInstructionFailure, read_blob_at};
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::run_input::singular_task_id_from_input;
+use crate::unit::tag_instruction::{LazyRevision, TagInstructionFailure, read_blob_at};
 
 /// The experiment mode whose overlays apply.
 pub(crate) const LIVE: &str = "live";
@@ -50,7 +52,7 @@ struct ArmTreatment {
 /// receipt's capture and refuses without one; every other run reads the
 /// admitted capture and reads arm files at the run's base.
 pub(crate) fn experiment_overlays_for_activity(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     activity_name: &str,
     input: &Value,
@@ -61,14 +63,14 @@ pub(crate) fn experiment_overlays_for_activity(
     let Some(task_id) = singular_task_id_from_input(input) else {
         return Ok(Vec::new());
     };
-    if rt.role().is_worker() {
+    if rt.base().role().is_worker() {
         return claimed_experiment_overlays(rt, task_id, role);
     }
     // A run's admitted capture remains authoritative after lifecycle or
     // operator changes. Legacy invocations without a run capture use the
     // current effective policy, never terminal treatment.
-    let run =
-        crate::app::run::get_job_run_backend(rt, run_id).map_err(TagInstructionFailure::Store)?;
+    let run = crate::app::run::get_job_run_backend(rt.stored(), run_id)
+        .map_err(TagInstructionFailure::Store)?;
     let capture = run
         .as_ref()
         .and_then(|run| run.input.as_ref())
@@ -95,15 +97,22 @@ pub(crate) fn experiment_overlays_for_activity(
             None => ArmInstruction::None,
             Some(InstructionOverlay::Suppress(_)) => ArmInstruction::Suppress,
             Some(InstructionOverlay::File(path)) => ArmInstruction::Text(
-                experiment_instruction(rt, &assignment.experiment, &arm, path, role, &mut revision)
-                    .map_err(TagInstructionFailure::Refused)?,
+                experiment_instruction(
+                    rt.base(),
+                    &assignment.experiment,
+                    &arm,
+                    path,
+                    role,
+                    &mut revision,
+                )
+                .map_err(TagInstructionFailure::Refused)?,
             ),
         };
         let skills = overlay
             .skills
             .as_ref()
             .filter(|skills| skills.roles.contains(&overlay_role(role)))
-            .map(|skills| super::skill::resolve_experiment_skills(rt, skills, &mut revision))
+            .map(|skills| super::skill::resolve_experiment_skills(rt.base(), skills, &mut revision))
             .transpose()
             .map_err(TagInstructionFailure::Store)?
             .unwrap_or_default();
@@ -124,7 +133,7 @@ pub(crate) fn experiment_overlays_for_activity(
 
 /// The live arms a claimed leaf applies, from the owner's capture alone.
 fn claimed_experiment_overlays(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     role: TagInstructionRole,
 ) -> Result<Vec<ExperimentActivityOverlay>, TagInstructionFailure> {
@@ -217,12 +226,13 @@ fn claimed_experiment_overlays(
 /// cannot be admitted is captured as a refusal, so the leaf refuses the
 /// role it applies to rather than running without it.
 pub(super) fn capture_claimed_task_experiments(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
     ship: &AdmissionShipContract,
 ) -> Result<CapturedExperiments, OrbitError> {
     let mut capture = super::capture::capture_task_experiments(rt, task)?;
-    let mut revision = LazyRevision::new(|| rt.claim_base_revision(ship));
+    let mut revision =
+        LazyRevision::new(|| crate::unit::tag_instruction::claim_base_revision(rt.base(), ship));
     for entry in &mut capture.assignments {
         let overlay = ExperimentOverlay::parse(
             &entry.arm,
@@ -239,7 +249,7 @@ pub(super) fn capture_claimed_task_experiments(
             };
             let role = instruction_role(*role);
             let resolved = experiment_instruction(
-                rt,
+                rt.base(),
                 &entry.experiment,
                 &entry.arm,
                 path,
@@ -253,7 +263,8 @@ pub(super) fn capture_claimed_task_experiments(
             });
         }
         if let Some(skills) = &overlay.skills {
-            entry.skills = super::skill::resolve_experiment_skills(rt, skills, &mut revision)?;
+            entry.skills =
+                super::skill::resolve_experiment_skills(rt.base(), skills, &mut revision)?;
         }
     }
     validate_experiment_capture(Some(&capture), &task.id)?;
@@ -265,25 +276,32 @@ pub(super) fn capture_claimed_task_experiments(
 /// tool a task requirement could not name, or a removed tool that is
 /// unknown or that the agent activity contract requires.
 pub(crate) fn validate_experiment_overlays(
-    rt: &OrbitRuntime,
+    rt: &Host,
     name: &str,
     arms: &[(String, ExperimentOverlay)],
 ) -> Result<(), OrbitError> {
     let refuse = |detail: String| {
         OrbitError::InvalidInput(format!("experiment `{name}` cannot start: {detail}"))
     };
-    let mut revision = LazyRevision::new(|| current_base_revision(rt));
+    let mut revision = LazyRevision::new(|| current_base_revision(rt.base()));
     for (arm, overlay) in arms {
         if let Some(skills) = &overlay.skills {
-            super::skill::resolve_experiment_skills(rt, skills, &mut revision)
+            super::skill::resolve_experiment_skills(rt.base(), skills, &mut revision)
                 .map_err(|error| refuse(format!("arm `{arm}`: {error}")))?;
             super::skill::validate_experiment_skill_providers(rt, overlay)
                 .map_err(|error| refuse(format!("arm `{arm}`: {error}")))?;
         }
         for (role, instruction) in &overlay.instructions {
             if let InstructionOverlay::File(path) = instruction {
-                experiment_instruction(rt, name, arm, path, instruction_role(*role), &mut revision)
-                    .map_err(|error| refuse(format!("arm `{arm}`: {error}")))?;
+                experiment_instruction(
+                    rt.base(),
+                    name,
+                    arm,
+                    path,
+                    instruction_role(*role),
+                    &mut revision,
+                )
+                .map_err(|error| refuse(format!("arm `{arm}`: {error}")))?;
             }
         }
         let Some(tools) = &overlay.tools else {
@@ -327,7 +345,7 @@ pub(crate) fn validate_experiment_overlays(
 /// An arm's instruction file for `role`, read at `revision` and admitted
 /// under the tag-instruction rules.
 fn experiment_instruction(
-    rt: &OrbitRuntime,
+    rt: &Base,
     experiment: &str,
     arm: &str,
     path: &str,
@@ -359,7 +377,7 @@ fn experiment_instruction(
 
 /// The workspace's current base: its base branch as last fetched from
 /// `origin`, else the local branch, else this checkout's `HEAD`.
-fn current_base_revision(rt: &OrbitRuntime) -> Result<String, String> {
+fn current_base_revision(rt: &Base) -> Result<String, String> {
     task::workspace_base_revision(rt)
 }
 

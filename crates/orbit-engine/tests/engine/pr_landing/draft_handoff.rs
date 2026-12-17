@@ -25,6 +25,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for DraftLanding<'_> {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 pr_config: RuntimeHostRunSettings::run_settings(self.follower).pr_config.clone(),
                 ..orbit_engine::RunSettings::default()
             })
@@ -55,10 +56,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for DraftLanding<'_> {}
-}
-
 fn hand_off<'a>(fx: &Fixture, follower: &'a DeliveryHost, spent: bool) -> DraftLanding<'a> {
     follower.ship_pr();
     let mut input = fx.claim_input();
@@ -83,6 +80,7 @@ fn hand_off<'a>(fx: &Fixture, follower: &'a DeliveryHost, spent: bool) -> DraftL
             unresolved_merge_intent: None,
             owed_hosted_checks: vec!["test".into()],
             automatic_repair_spent: spent,
+            operator_approved: false,
             owner_distributed_completion_done: false,
             candidate: follower.handoffs().last().unwrap().candidate.clone(),
         },

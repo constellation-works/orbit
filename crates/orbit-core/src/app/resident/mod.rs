@@ -21,74 +21,46 @@
 //!
 //! Tier: composing. Names: task, run, automation, notice.
 
+mod archive;
 mod assignment;
-
 mod attention_port;
-
 mod automation_port;
-
 mod blind;
-
 mod classify;
-
 mod comment;
-
 mod config_call;
-
 mod consensus_hold;
-
 mod control;
-
-mod decision;
-
 mod create;
-
 mod cycle;
-
 mod cycle_tool;
-
 mod dashboard;
-
+mod decision;
 mod default_right;
-
 mod digest;
-
 mod dispute;
-
 mod due;
-
 mod grant;
-
 mod guard;
 mod leader;
-
 mod mandate;
-
+mod metric;
+mod notice_brief;
+mod notice_port;
+mod operation;
 mod read;
 mod reader;
-
-mod metric;
-
-mod notice_port;
-
-mod operation;
-
 mod routine_status_port;
-
 mod seat;
-
 mod shift_handoff;
-
+mod shortfall;
+mod standing_warn;
+mod state_file;
 mod step;
-
 mod task_port;
-
 mod view;
-
 mod wake;
-
 mod worktree;
-
 mod would_wake;
 
 use orbit_common::governance::resident::ResidentVerb;
@@ -139,6 +111,7 @@ pub(crate) use read::{resident_cycle_routine_disabled, resident_stall_of, reside
 pub(crate) use reader::ConsensusReader;
 pub(crate) use routine_status_port::ResidentRoutineStatusPort;
 pub(crate) use seat::{RESIDENT_SEATS_KEY, ResidentKeeperDecision, ResidentSeats};
+pub(crate) use shortfall::ShortfallHolds;
 pub(crate) use step::{ResidentCycleEvent, record_resident_cycle_event_for_run, resident_cycle_id};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use step::{begin_resident_cycle, finish_resident_cycle};
@@ -305,7 +278,9 @@ struct ResidentApp;
 
 impl App for ResidentApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
@@ -329,7 +304,7 @@ impl App for ResidentApp {
                 |runtime, input, caller| operation::dispatch(runtime, verb, input, caller),
             )?),
             Command::Cards { include_ended } => {
-                Outcome::Cards(Box::new(dashboard::cards(core.runtime(), include_ended)?))
+                Outcome::Cards(Box::new(dashboard::cards(core.run()?, include_ended)?))
             }
             Command::Card { task_id, operator } => {
                 Outcome::Value(dashboard::card(core, task_id, operator)?)
@@ -356,3 +331,6 @@ impl App for ResidentApp {
 pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
     exec::run::<ResidentApp>(core, command)
 }
+
+#[cfg(test)]
+mod tests;

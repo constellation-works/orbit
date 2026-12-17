@@ -1,9 +1,9 @@
-//! Directional application operations, adapters, bootstrap, and composition
-//! over the `orbit-runtime` kernel.
+//! Directional apps, units, adapters, bootstrap, and composition over the
+//! `orbit-runtime` kernel.
 //!
-//! This crate assembles all subsystems into the `OrbitRuntime` and owns the
-//! use cases. Composition loads resolved config and joins bootstrap,
-//! application operations, adapters, and the runtime kernel.
+//! This crate composes runtime layers on demand and owns the
+//! use cases. Composition loads resolved config and joins bootstrap, apps,
+//! adapters, and the runtime kernel.
 //!
 //! # Public face
 //! The crate exports three things: [`app`], one module per subject; [`Core`],
@@ -13,12 +13,12 @@
 //! audits it, and renders the `Outcome`. A type or function a surface or
 //! `orbit-cmd` names is re-exported from the app that owns its subject.
 //!
-//! Shared use cases live in `unit` and `application`, protocol translation in
-//! `adapter`, and the runtime kernel is the `orbit-runtime` crate, which
-//! `runtime` re-exports inside this crate beside the `OrbitRuntime` that owns
-//! it. The kernel never calls an application method: a mechanism that needs
-//! a use case's answer takes it as an argument, and a flow that needs both
-//! lives here. These modules are crate-private in a shipped build.
+//! Shared use cases live in `unit`, one-shot data migrations in `migrate`,
+//! protocol translation in `adapter`, and the four runtime layers in the
+//! `orbit-runtime` crate, re-exported internally by `runtime`. A
+//! mechanism that needs a use case's answer takes it as an argument, and a
+//! flow that needs both lives here. These modules are crate-private in a
+//! shipped build.
 //!
 //! # Dependency direction
 //! orbit-common, orbit-store, orbit-policy, orbit-tools, orbit-search, orbit-engine
@@ -38,7 +38,7 @@
 #[cfg(test)]
 orbit_common::isolate_test_process!();
 
-// `adapter`, `application`, `bootstrap`, `composition` and `runtime` are
+// `adapter`, `bootstrap`, `composition`, `migrate`, `runtime` and `unit` are
 // crate-private in a shipped build and public under the dev-only
 // `test-support` feature, so integration fixtures can seed and inspect them.
 // A shipped build has no such consumer, so an item only a fixture reaches is
@@ -47,50 +47,38 @@ orbit_common::isolate_test_process!();
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod adapter;
-
 #[cfg(not(feature = "test-support"))]
 #[allow(dead_code, unused_imports)]
 pub(crate) mod adapter;
 pub mod app;
-
-mod fan_out;
-
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub mod application;
-
-#[cfg(not(feature = "test-support"))]
-#[allow(dead_code, unused_imports)]
-pub(crate) mod application;
-
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod bootstrap;
-
 #[cfg(not(feature = "test-support"))]
 #[allow(dead_code, unused_imports)]
 pub(crate) mod bootstrap;
-
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod composition;
-
 #[cfg(not(feature = "test-support"))]
 #[allow(dead_code, unused_imports)]
 pub(crate) mod composition;
-
+mod fan_out;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod migrate;
+#[cfg(not(feature = "test-support"))]
+#[allow(dead_code, unused_imports)]
+pub(crate) mod migrate;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod runtime;
-
 #[cfg(not(feature = "test-support"))]
 #[allow(dead_code, unused_imports)]
 pub(crate) mod runtime;
-
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod unit;
-
 #[cfg(not(feature = "test-support"))]
 pub(crate) mod unit;
 
@@ -105,6 +93,7 @@ pub mod test_support {
             release, reserve, review_reset, settle, update_reconciliation,
         };
     }
+
     /// Checkpoint operations for CLI lifecycle fixtures.
     pub mod automation_checkpoint {
         pub use orbit_automation::checkpoint::{commit_state, initialize, stall};
@@ -137,6 +126,10 @@ pub mod test_support {
     /// must install one: a test harness has no production entry-point marker,
     /// so an unsubstituted submission fails.
     pub use crate::app::run::install_substitute_pipeline_worker;
+    #[cfg(target_os = "linux")]
+    pub use crate::app::run::install_worker_scope_hook;
+    /// Run drain merge-quota recovery passes on this thread at a fixed time.
+    pub use crate::app::run::with_merge_quota_recovery_time;
     #[cfg(unix)]
     pub use crate::app::run::with_pipeline_worker_log_open_hook;
     pub use crate::app::run::with_run_root_cause_write_hook;
@@ -144,19 +137,17 @@ pub mod test_support {
     pub use crate::app::run::{WorkerReapPhase, install_worker_reap_hook};
     pub use crate::app::run::{pipeline_worker_observer_completed, pipeline_workers_spawned};
     pub use crate::app::task::install_candidate_selection_checkpoint;
+    pub use crate::app::task::with_artifact_put_after_write_hook;
     pub use crate::app::task::{
-        with_decision_answer_checkpoint, with_decision_dkim_resolver,
-        with_decision_raise_checkpoint, with_handoff_landing_lock_probe,
-        with_handoff_landing_merge_checkpoint,
+        with_decision_answer_checkpoint, with_decision_channel_store_write_hook,
+        with_decision_dkim_resolver, with_decision_raise_checkpoint,
+        with_handoff_landing_lock_probe, with_handoff_landing_merge_checkpoint,
     };
-    /// Fail this thread's next plugin-manifest digest record as a store error.
-    pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::fail_next_plugin_digest_upsert;
-    /// Fail this thread's next rollback after a plugin digest record fails.
-    pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::fail_next_plugin_manifest_restore;
-    /// Run a competing plugin migration before this thread publishes a manifest.
-    pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::with_plugin_manifest_publish_hook;
     /// Fail this thread's next managed auto-task manifest digest write.
-    pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::{
+    use crate::migrate::tool_name::plugin_manifest_publish_hook as publish_hook;
+    /// Fail this thread's next plugin-manifest digest record as a store error.
+    pub use crate::migrate::tool_name::plugin_manifest_publish_hook::fail_next_plugin_digest_upsert;
+    pub use crate::migrate::tool_name::plugin_manifest_publish_hook::{
         fail_next_auto_task_manifest_restore, fail_next_auto_task_manifest_write,
         with_auto_task_publish_hook,
     };
@@ -182,6 +173,7 @@ pub mod test_support {
     pub use crate::unit::pull_drain::{
         deliver_recorded_pull_settlements, pending_pull_settlements, settle_orphaned_pulls,
     };
+    pub use crate::unit::workspace_auto::with_post_forecast_checkpoint;
     /// Fail the next drain pass's release of its unadmitted gap-fit reservations.
     pub use crate::unit::workspace_auto::with_reservation_release_failure;
     /// The engine crate, for a fixture that drives an engine mechanism directly.
@@ -205,12 +197,19 @@ pub mod test_support {
     pub use orbit_store::test_support::lightweight_bundle_reads;
     /// Listing-path task-bundle reads on this thread.
     pub use orbit_store::test_support::listing_bundle_reads;
+    /// Retention payload-measuring queries (size sums over a partition or the
+    /// host store, page accounting by object) on this thread.
+    pub use orbit_store::test_support::retention_payload_scans;
     /// Treat every pending landing repair's owner fallback window as passed
     /// on this thread, for tests of the owner drain taking a repair.
     pub use orbit_store::test_support::with_repair_owner_fallback_elapsed;
     /// Shorten the task-commit lock deadline of the boundary sections entered
     /// on this thread, for tests of what follows a lock timeout.
     pub use orbit_store::test_support::with_task_commit_lock_timeout;
+    /// Fail this thread's next rollback after a plugin digest record fails.
+    pub use publish_hook::fail_next_plugin_manifest_restore;
+    /// Run a competing plugin migration before this thread publishes a manifest.
+    pub use publish_hook::with_plugin_manifest_publish_hook;
 
     use crate::app::routine::{
         RoutineMachineIdentity, RoutineWorkspaceProvider, SweepOptions, SweepOutcome,
@@ -218,11 +217,43 @@ pub mod test_support {
 
     /// The workspace handle a fixture seeds and inspects directly, beneath
     /// the `Core` its server is given.
-    pub type FixtureRuntime = crate::OrbitRuntime;
+    pub type FixtureRuntime = crate::runtime::Run;
+
+    /// Whether a persisted CI sweep provides resolution evidence.
+    pub fn has_ci_sweep_resolution(
+        runtime: &crate::runtime::Stored,
+    ) -> Result<bool, orbit_common::OrbitError> {
+        Ok(crate::app::task::ci_sweep_resolution::CiSweepResolution::load(runtime)?.is_some())
+    }
+
+    /// Exercise the persisted CI sweep resolution used by admission.
+    pub fn ci_sweep_resolution(
+        runtime: &crate::runtime::Stored,
+        candidate: &orbit_types::task::Task,
+    ) -> Result<Option<orbit_types::task::Task>, orbit_common::OrbitError> {
+        match crate::app::task::ci_sweep_resolution::CiSweepResolution::load(runtime)? {
+            Some(resolution) => resolution.archive_if_green(runtime, candidate, None),
+            None => Ok(None),
+        }
+    }
+
+    /// Exercise the singular ship admission refusal for a CI repair.
+    pub fn refuse_resolved_ci_repair(
+        runtime: &crate::runtime::Stored,
+        id: &str,
+    ) -> Result<(), orbit_common::OrbitError> {
+        crate::app::task::ci_sweep_resolution::refuse_resolved_repair(runtime, id)
+    }
 
     /// Delivery repository identity reads on this thread.
     pub fn delivery_repository_reads() -> u64 {
         crate::app::run::delivery_repository_reads()
+    }
+
+    /// The digest of the shipped pilot feasibility rules that a current
+    /// task-pilot receipt seals; a receipt without it is stale.
+    pub fn pilot_feasibility_rules_digest() -> &'static str {
+        crate::app::task::pilot::feasibility_rules_digest()
     }
 
     /// The `Core` a service opens over a fixture's workspace handle. It
@@ -232,8 +263,10 @@ pub mod test_support {
     }
 
     /// The workspace handle beneath `core`, for a fixture's assertions.
-    pub fn fixture_runtime(core: &crate::Core) -> &FixtureRuntime {
-        core.runtime()
+    pub fn fixture_runtime(core: &crate::Core) -> FixtureRuntime {
+        core.run()
+            .unwrap_or_else(|err| panic!("open fixture run: {err}"))
+            .clone()
     }
 
     /// Open a runtime over `global_root` and the workspace `.orbit` directory
@@ -241,34 +274,32 @@ pub mod test_support {
     pub fn runtime_from_roots(
         global_root: &std::path::Path,
         workspace_root: &std::path::Path,
-    ) -> Result<crate::OrbitRuntime, crate::OrbitError> {
-        crate::OrbitRuntime::from_roots(global_root, workspace_root)
+    ) -> Result<crate::runtime::Run, crate::OrbitError> {
+        crate::composition::from_roots(global_root, workspace_root)
     }
 
     /// Supply a different caller snapshot while keeping the fixture's runtime state.
     pub fn with_runtime_env(
-        runtime: crate::OrbitRuntime,
+        runtime: crate::runtime::Run,
         env: orbit_common::Env,
-    ) -> crate::OrbitRuntime {
-        crate::OrbitRuntime::from_kernel(runtime.into_kernel().with_test_env(env))
+    ) -> crate::runtime::Run {
+        runtime.map_host(|host| host.with_test_env(env))
     }
 
     /// Serve the production broker dispatch in an isolated test whose peer is the test process.
     #[cfg(unix)]
     pub fn start_test_run_broker(
-        runtime: &crate::OrbitRuntime,
+        runtime: &crate::runtime::Run,
         run: orbit_engine::PluginBrokerRun,
     ) -> Result<crate::runtime::plugin::broker::PluginBroker, orbit_common::OrbitError> {
-        use crate::runtime::plugin::broker::{PeerAnchor, PluginBroker};
+        use crate::runtime::plugin::broker::PeerAnchor;
         let peer = orbit_common::process::ancestry::process_start_key(std::process::id())
             .ok_or_else(|| orbit_common::OrbitError::Execution("test process has exited".into()))?;
         let run_id = run.run_id.clone();
         let dispatch = crate::adapter::command::RunDispatch::new(runtime.clone(), run);
-        let broker = PluginBroker::start(
-            &runtime.global_root(),
-            &run_id,
-            std::sync::Arc::new(dispatch),
-        )?;
+        let broker = runtime
+            .host()
+            .plugin_broker(&run_id, std::sync::Arc::new(dispatch))?;
         broker.bind_anchor(PeerAnchor::Ancestor(peer));
         Ok(broker)
     }
@@ -279,7 +310,7 @@ pub mod test_support {
     /// the gate must cross here and keep the agent's writes on the agent
     /// route.
     pub fn route_worker_host_tool(
-        runtime: &crate::OrbitRuntime,
+        runtime: &crate::runtime::Run,
         name: &str,
         input: serde_json::Value,
     ) -> Result<serde_json::Value, crate::OrbitError> {
@@ -299,7 +330,11 @@ pub mod test_support {
             crate::composition::store_opener(),
             crate::app::routine::SweepContext {
                 now_utc: now,
-                ..crate::app::routine::SweepContext::production(global_root, workspace_provider)
+                ..crate::app::routine::SweepContext::production(
+                    &orbit_common::Env::capture(),
+                    global_root,
+                    workspace_provider,
+                )
             },
             options,
             local_machine,
@@ -319,11 +354,10 @@ pub(crate) use app::run::{
     PipelineWaitStatus, ShipModeResolutionProfile, ShipRunRequest,
 };
 pub(crate) use app::run::{
-    DrainAdmissionsStopRequest, DrainWindowExtensionRequest, DrainWorkerLimitRequest,
+    CompletionPolicy, DrainEntryPoint, ShipMode, find_workflow, resolved_ship_mode,
 };
-pub(crate) use application::contracts::DrainEntryPoint;
-pub(crate) use application::workflow::{
-    CompletionPolicy, ShipMode, find_workflow, resolved_ship_mode,
+pub(crate) use app::run::{
+    DrainAdmissionsStopRequest, DrainWindowExtensionRequest, DrainWorkerLimitRequest,
 };
 pub(crate) use orbit_common::security::redaction::redact_sensitive_env_text;
 pub(crate) use orbit_common::{NotFoundKind, OrbitError};
@@ -332,18 +366,15 @@ pub(crate) use orbit_store::V2AuditEventFilter;
 pub(crate) use orbit_store::skill_store as skill_catalog;
 pub(crate) use orbit_types::task::{DEFAULT_TASK_LIST_LIMIT, Task, TaskStatus};
 pub(crate) use orbit_types::workflow::{JobRun, JobRunState, JobRunStep};
-pub(crate) use runtime::OrbitRuntime;
 pub(crate) use runtime::engine::ResolvedCrewProjection;
 pub(crate) use unit::workspace_auto::{IDLE_WITH_WORK_DAYS, IdleWithWork};
 
 #[cfg(test)]
 #[path = "../tests/support/admission.rs"]
 mod admission_test_support;
-
 #[cfg(test)]
 #[path = "../tests/support/git.rs"]
 mod git_test_support;
-
 #[cfg(test)]
 #[path = "../tests/support/task_params.rs"]
 mod task_params_test_support;

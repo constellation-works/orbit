@@ -31,21 +31,25 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::task::{
-    ExternalRef, Task, TaskComment, TaskComplexity, TaskPriority, TaskRelation, TaskRelationType,
-    TaskStatus, TaskType,
+    ExternalRef, Task, TaskArtifact, TaskComment, TaskComplexity, TaskPriority, TaskRelation,
+    TaskRelationType, TaskStatus, TaskType,
 };
 use orbit_types::workflow::BaselineRedHold;
+use serde_json::Value;
 use std::collections::HashMap;
 
 use super::{TaskAddParams, TaskRecordUpdateParams};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecords;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// External ref system that keys a repair task by its command and failures.
 const BASELINE_RED_REF_SYSTEM: &str = "baseline-red";
+
 /// Tag on every repair task the tick files.
 pub(crate) const BASELINE_RED_REPAIR_TAG: &str = "baseline-red-repair";
+
 /// Hex digits of the key digest kept in the external ref.
 const KEY_DIGITS: usize = 24;
 
@@ -69,7 +73,7 @@ pub(super) struct RepairIndex(HashMap<String, Option<String>>);
 /// that names `held`: file it when none is open, link `held` to it
 /// otherwise.
 pub(super) fn link_baseline_red_repair(
-    rt: &OrbitRuntime,
+    rt: &Run,
     held: &Task,
     hold: &BaselineRedHold,
     index: &mut RepairIndex,
@@ -80,14 +84,14 @@ pub(super) fn link_baseline_red_repair(
     let repair_id = match index.0.get(&key) {
         Some(found) => found.clone(),
         None => {
-            let found = open_repair_task(rt, &key)?;
+            let found = open_repair_task(rt.stored(), &key)?;
             index.0.insert(key.clone(), found.clone());
             found
         }
     };
     match repair_id {
         Some(repair_id) if repair_id == held.id => Ok(RepairLink::Unchanged),
-        Some(repair_id) => Ok(if link_held_task(rt, &repair_id, held, hold)? {
+        Some(repair_id) => Ok(if link_held_task(rt.stored(), &repair_id, held, hold)? {
             RepairLink::Linked(repair_id)
         } else {
             RepairLink::Unchanged
@@ -100,14 +104,84 @@ pub(super) fn link_baseline_red_repair(
                 command = hold.command,
                 "filed a repair task for a red base"
             );
+            copy_baseline_artifacts(rt.stored(), held, hold, &repair.id);
             index.0.insert(key, Some(repair.id.clone()));
             Ok(RepairLink::Filed(repair.id))
         }
     }
 }
 
+/// Copy the base run's logs from the held task onto its new repair task, so
+/// the pilot sees the failing output without opening the held task
+/// [F2026-12-223]. The logs are the owner-local run's
+/// `validation/<run_id>/<n>.baseline.json` and a claimed run's
+/// `validation/<claim_id>/<n>.baseline.json` whose JSON `run_id` is the
+/// hold's ([`records_run`]). Best effort: a held task without such a log, or
+/// a failed copy, leaves the repair task as filed.
+fn copy_baseline_artifacts(rt: &Stored, held: &Task, hold: &BaselineRedHold, repair_id: &str) {
+    if let Err(error) = try_copy_baseline_artifacts(rt, held, hold, repair_id) {
+        tracing::warn!(
+            task_id = %held.id,
+            repair_id,
+            %error,
+            "could not copy the base run's logs onto the repair task"
+        );
+    }
+}
+
+fn try_copy_baseline_artifacts(
+    rt: &Stored,
+    held: &Task,
+    hold: &BaselineRedHold,
+    repair_id: &str,
+) -> Result<(), OrbitError> {
+    let run_id = hold.run_id.trim();
+    if run_id.is_empty() {
+        return Ok(());
+    }
+    let mut copied = Vec::new();
+    for file in task::get_task_artifact_manifest(rt, &held.id)? {
+        let Some(dir) = baseline_log_dir(&file.path) else {
+            continue;
+        };
+        let Some(artifact) = task::get_task_artifact(rt, &held.id, &file.path)? else {
+            continue;
+        };
+        if dir == run_id || records_run(&artifact.content, run_id) {
+            copied.push(TaskArtifact {
+                created_by: None,
+                ..artifact
+            });
+        }
+    }
+    if copied.is_empty() {
+        return Ok(());
+    }
+    rt.stores().task_records().update(
+        repair_id,
+        TaskRecordUpdateParams {
+            actor: "system".into(),
+            upsert_artifacts: copied,
+            ..Default::default()
+        },
+    )?;
+    Ok(())
+}
+
+/// The `<dir>` of a `validation/<dir>/<n>.baseline.json` artifact path.
+fn baseline_log_dir(path: &str) -> Option<&str> {
+    let (dir, name) = path.strip_prefix("validation/")?.split_once('/')?;
+    (!name.contains('/') && name.ends_with(".baseline.json")).then_some(dir)
+}
+
+/// Whether a base log's JSON names `run_id` as its run. A claimed run stores
+/// its log under the claim's namespace, so the run is read from the log.
+fn records_run(content: &[u8], run_id: &str) -> bool {
+    serde_json::from_slice::<Value>(content).is_ok_and(|log| log["run_id"].as_str() == Some(run_id))
+}
+
 /// The open repair task keyed `key`, if any.
-fn open_repair_task(rt: &OrbitRuntime, key: &str) -> Result<Option<String>, OrbitError> {
+fn open_repair_task(rt: &Stored, key: &str) -> Result<Option<String>, OrbitError> {
     let reference = repair_ref(key)?;
     Ok(
         task::list_tasks_filtered(rt, None, None, None, None, Some(&reference), None)?
@@ -121,7 +195,7 @@ fn open_repair_task(rt: &OrbitRuntime, key: &str) -> Result<Option<String>, Orbi
 /// Relate `held` to the repair task and comment its hold, unless the
 /// repair task already relates it. `true` when it was linked here.
 fn link_held_task(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     repair_id: &str,
     held: &Task,
     hold: &BaselineRedHold,
@@ -151,6 +225,7 @@ fn link_held_task(
                     actor: "system".into(),
                     relations: Some(relations),
                     append_comments: vec![TaskComment {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         message: format!(
@@ -220,11 +295,8 @@ fn repair_task_params(
         }
         None => format!("`{}`", hold.command),
     };
-    let listed = if failures.identities.is_empty() {
-        format!(
-            "The base run names no failing test. Its output ends:\n\n```text\n{}\n```\n",
-            failures.tail.join("\n")
-        )
+    let mut listed = if failures.identities.is_empty() {
+        String::from("The base run names no failing test.")
     } else {
         let mut listed = failures
             .identities
@@ -234,8 +306,17 @@ fn repair_task_params(
         if failures.omitted > 0 {
             listed.push(format!("- and {} more", failures.omitted));
         }
-        listed.join("\n") + "\n"
+        listed.join("\n")
     };
+    // A diagnostic fingerprint names nothing readable, so the output excerpt
+    // is shown beside every identity set that kept one [F2026-12-223].
+    if !failures.tail.is_empty() {
+        listed.push_str(&format!(
+            "\n\nThe base run's output ends:\n\n```text\n{}\n```",
+            failures.tail.join("\n")
+        ));
+    }
+    listed.push('\n');
     let description = format!(
         "## Red base\n\n\
          Required validation `{command}` fails on {base_ref} exactly as it fails on the \
@@ -248,8 +329,9 @@ fn repair_task_params(
          - Held tasks: {held_id} (each later hold with the same failures is added as a related \
          task and a comment)\n\n\
          ## Failing on the base\n\n{listed}\n\
-         The base run's log is attached to each held task as \
-         `validation/<run_id>/<n>.baseline.json`.\n",
+         The base run's log is attached to each held task, and copied onto this task when \
+         present: `validation/<run_id>/<n>.baseline.json`, or a claimed run's \
+         `validation/<claim_id>/<n>.baseline.json` whose `run_id` is this run.\n",
         command = hold.command,
         base_sha = hold.base_sha,
         run_id = hold.run_id,

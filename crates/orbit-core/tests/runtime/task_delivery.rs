@@ -4,13 +4,13 @@
 mod local_landing;
 mod resume;
 #[path = "source_repair.rs"]
-mod source_repair;
+pub(crate) mod source_repair;
 
 use chrono::{Duration, TimeZone, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{CommitObservationStatus, JobRun, JobRunState};
@@ -29,7 +29,7 @@ use resume::{
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     task: String,
     other_task: String,
 }
@@ -59,7 +59,7 @@ impl Fixture {
             )).unwrap();
         }
         crate::fixture_template::seed_store(&global);
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
         let task = |title: &str| {
             task::add_task(
                 &runtime,
@@ -95,8 +95,8 @@ impl Fixture {
         // Explicit creation times make ordering deterministic without sleeps.
         run.run_id = name.into();
         run.created_at = at;
-        let store = self.runtime.sqlite_store().unwrap();
-        let workspace = self.runtime.workspace_id().unwrap();
+        let store = self.runtime.stored().sqlite_store().unwrap();
+        let workspace = self.runtime.base().workspace_id().unwrap();
         // The inserted template is not part of the fixture's history.
         store
             .write(|tx| tx.job_run().delete(&workspace, &original_id))
@@ -160,11 +160,11 @@ fn newest_delivery_uses_submitted_task_bindings() {
         Some(json!({"task_ids": [fixture.task]})),
     );
     tie.finished_at = Some(tie.created_at + Duration::days(1));
-    let store = fixture.runtime.sqlite_store().unwrap();
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
     store
         .write(|tx| {
             tx.job_run()
-                .put(&fixture.runtime.workspace_id().unwrap(), &tie, None)
+                .put(&fixture.runtime.base().workspace_id().unwrap(), &tie, None)
         })
         .unwrap();
     tie.run_id = "foreign".into();
@@ -211,7 +211,7 @@ fn newest_delivery_uses_submitted_task_bindings() {
 
     // An unrelated row that cannot be hydrated proves selection does not
     // deserialize every workspace run before applying task membership.
-    let store = fixture.runtime.sqlite_store().unwrap();
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
     store
         .with_transaction(|tx| {
             tx.connection()
@@ -229,7 +229,8 @@ fn newest_delivery_uses_submitted_task_bindings() {
 #[test]
 fn task_show_delivery_refuses_mixed_fields_and_returns_the_delivery_observation() {
     let fixture = Fixture::new();
-    let refusal = fixture.runtime.run_tool(
+    let refusal = orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
         "orbit.task.show",
         json!({
             "id": fixture.task,
@@ -253,13 +254,12 @@ fn task_show_delivery_refuses_mixed_fields_and_returns_the_delivery_observation(
         1,
         Some(json!({"task_ids": [fixture.task]})),
     );
-    let shown = fixture
-        .runtime
-        .run_tool(
-            "orbit.task.show",
-            json!({"id": fixture.task, "field": "delivery", "model": "codex"}),
-        )
-        .expect("the delivery-only projection returns its observation");
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.task.show",
+        json!({"id": fixture.task, "field": "delivery", "model": "codex"}),
+    )
+    .expect("the delivery-only projection returns its observation");
     assert_eq!(shown["run_id"], "selected");
 }
 
@@ -317,7 +317,7 @@ fn direct_path_run_is_observed_through_its_pinned_definition() {
 
     // The commit step is the second step of the pinned definition and the
     // first of the catalog asset.
-    let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
+    let mut state = orbit_core::app::run::read_run_state(fixture.runtime.stored(), &run_id)
         .unwrap()
         .unwrap();
     let output = json!({
@@ -332,7 +332,7 @@ fn direct_path_run_is_observed_through_its_pinned_definition() {
     state.step_states.insert(1, JobRunState::Success);
     state.step_outputs.insert(1, output.clone());
     state.pipeline = json!({"commit": output});
-    orbit_core::app::run::write_run_state(&fixture.runtime, &run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run_id, &state).unwrap();
 
     for run in [Some(run_id.as_str()), None] {
         let observed =
@@ -453,13 +453,12 @@ fn repository_identity_failure_and_single_read_cache() {
     let broken_repo = broken._root.path().join("repo");
     let backup = break_git_checkout(&broken_repo);
     let before = orbit_core::test_support::delivery_repository_reads();
-    let shown = broken
-        .runtime
-        .run_tool(
-            "orbit.task.show",
-            json!({"id": broken.task, "field": "delivery", "model": "codex"}),
-        )
-        .unwrap();
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        &broken.runtime,
+        "orbit.task.show",
+        json!({"id": broken.task, "field": "delivery", "model": "codex"}),
+    )
+    .unwrap();
     assert_eq!(
         orbit_core::test_support::delivery_repository_reads() - before,
         1
@@ -500,8 +499,8 @@ fn measure_delivery_lookup() {
     const RUNS: usize = 4096;
     const SAMPLES: usize = 31;
     let payload = "x".repeat(384);
-    let store = fixture.runtime.sqlite_store().unwrap();
-    let workspace = fixture.runtime.workspace_id().unwrap();
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
+    let workspace = fixture.runtime.base().workspace_id().unwrap();
     let mut template = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run("fixture_delivery", 1, Utc::now(), None, None)
         .unwrap();

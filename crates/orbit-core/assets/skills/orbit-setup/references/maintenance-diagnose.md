@@ -34,12 +34,12 @@ toggling the consumer alone does not permit automatic removal.
 definition. It works by content provenance: changes to template-owned fields are
 local edits and are preserved.
 
-For routines, two settings Orbit's own surfaces change are not edits: flipping
-`enabled` (the documented opt-in, and what the dashboard toggle writes) and
-deleting the retired `hosts:` key. Comparison parses the routine, so comments are
-not modifications either. A routine differing from a shipped template only there
-still counts as Orbit-written, so an upgraded workspace converges without moving
-files by hand.
+Orbit compares a managed routine to the shipped template while ignoring
+comments, `enabled` (the dashboard toggle), and the retired top-level `hosts:`
+key. That lets `orbit workspace sync` and doctor recognize historical
+Orbit-written files for refresh or retirement under the existing provenance
+rules. Starting in 0.61.0, live loading rejects `hosts:`. If a routine you keep
+still has that top-level key after sync, delete it to load the routine.
 
 Orbit deletes outright only bytes it can prove it wrote; anything else it copies
 to `.retired-managed/routines/` before removing it from the active catalog.

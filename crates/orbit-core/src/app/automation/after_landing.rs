@@ -22,10 +22,13 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 
 use super::{AutomationReviewPort, inspect};
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::{RemoteObservation, Source};
 use crate::app::task;
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::unit::crew_pool::seeded_crew_ticket;
 
 /// The auto-task definition after-landing review runs through.
@@ -240,14 +243,14 @@ impl AfterLandingHealth {
 /// Whether `definition` is enabled here: its own `enabled` flag. Every
 /// delivery evaluation, inspection and listing reads this rather than
 /// the raw field, so they cannot disagree.
-pub fn auto_task_enabled(_rt: &OrbitRuntime, definition: &AutoTaskDefinition) -> bool {
+pub fn auto_task_enabled(_rt: &Base, definition: &AutoTaskDefinition) -> bool {
     definition.enabled
 }
 
 /// The crews a review task minted for `definition` is drawn from instead of
 /// the template's crew: `workflow.purpose_crews.review`, when this is the
 /// after-landing consumer and the crew is set. Empty otherwise.
-fn review_crew_pool(runtime: &OrbitRuntime, definition: &AutoTaskDefinition) -> Vec<String> {
+fn review_crew_pool(runtime: &Base, definition: &AutoTaskDefinition) -> Vec<String> {
     if definition.name != AFTER_LANDING_CONSUMER {
         return Vec::new();
     }
@@ -255,17 +258,17 @@ fn review_crew_pool(runtime: &OrbitRuntime, definition: &AutoTaskDefinition) -> 
 }
 
 fn eligible_review_pool(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
 ) -> Result<ReviewPool, OrbitError> {
-    let pool = review_crew_pool(runtime, definition);
+    let pool = review_crew_pool(runtime.base(), definition);
     if pool.is_empty() {
         return Ok(ReviewPool::default());
     }
     let members = crate::app::port::AutomationReview(runtime)
         .review_pool_members(&pool, orbit_config::REVIEW_CREW_KEY)?;
     let (by_os, os_excluded) = crate::app::port::AutomationReview(runtime)
-        .review_pool_split_by_os(members, &minted_tags(runtime, definition)?)?;
+        .review_pool_split_by_os(members, &minted_tags(runtime.host(), definition)?)?;
     let (eligible, model_refused) = crate::app::port::AutomationReview(runtime)
         .review_pool_without_refused_models(by_os, Utc::now())?;
     Ok(ReviewPool {
@@ -276,10 +279,7 @@ fn eligible_review_pool(
 }
 
 /// The tags a review task minted for `definition` carries.
-fn minted_tags(
-    runtime: &OrbitRuntime,
-    definition: &AutoTaskDefinition,
-) -> Result<Vec<String>, OrbitError> {
+fn minted_tags(runtime: &Host, definition: &AutoTaskDefinition) -> Result<Vec<String>, OrbitError> {
     Ok(crate::app::port::AutomationAutoTask(runtime)
         .auto_task_template_task_params(definition)?
         .tags)
@@ -293,15 +293,15 @@ fn minted_tags(
 /// template's crew. The evaluator holds the claimed batch on this rather than
 /// failing its mint every tick.
 pub(super) fn review_crew_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
 ) -> Result<Option<CrewOsHold>, OrbitError> {
     let pool = eligible_review_pool(runtime, definition)?;
-    crew_os_hold(runtime, definition, &pool)
+    crew_os_hold(runtime.host(), definition, &pool)
 }
 
 fn crew_os_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     definition: &AutoTaskDefinition,
     pool: &ReviewPool,
 ) -> Result<Option<CrewOsHold>, OrbitError> {
@@ -331,23 +331,23 @@ fn crew_os_hold(
 /// pool and tags are unchanged. With no eligible member this refuses, naming
 /// the hold, and never substitutes another crew.
 pub(crate) fn minted_review_crew(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     attempt: &BatchAttempt,
 ) -> Result<Option<String>, OrbitError> {
-    let pool = review_crew_pool(runtime, definition);
+    let pool = review_crew_pool(runtime.base(), definition);
     if pool.is_empty() {
         return Ok(None);
     }
     let review_pool = eligible_review_pool(runtime, definition)?;
-    if let Some(hold) = crew_os_hold(runtime, definition, &review_pool)? {
+    if let Some(hold) = crew_os_hold(runtime.host(), definition, &review_pool)? {
         return Err(OrbitError::PolicyDenied(hold.summary()));
     }
     let eligible = review_pool.eligible;
     if let ([only], [_]) = (eligible.as_slice(), pool.as_slice()) {
         return Ok(Some(only.name.clone()));
     }
-    let implementers = delivery_implementers(runtime, &attempt.batch.deliveries);
+    let implementers = delivery_implementers(runtime.stored(), &attempt.batch.deliveries);
     crate::app::port::AutomationReview(runtime)
         .draw_after_landing_reviewer(
             &eligible,
@@ -361,7 +361,7 @@ pub(crate) fn minted_review_crew(
 /// names a crew that `workflow.purpose_crews.review` replaces on every review
 /// task it mints, or `None` when the definition's crew takes effect.
 pub(crate) fn review_crew_overrides_definition(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     definition: &AutoTaskDefinition,
 ) -> Option<String> {
     let crew = definition.template.crew.as_deref()?;
@@ -380,7 +380,7 @@ pub(crate) fn review_crew_overrides_definition(
 
 /// The crews recorded on the tasks `deliveries` landed. A task this checkout
 /// cannot read adds nothing: independence is a preference, not a gate.
-fn delivery_implementers(runtime: &OrbitRuntime, deliveries: &[Delivery]) -> BTreeSet<String> {
+fn delivery_implementers(runtime: &Stored, deliveries: &[Delivery]) -> BTreeSet<String> {
     deliveries
         .iter()
         .flat_map(|delivery| delivery.task_ids.iter())
@@ -391,7 +391,7 @@ fn delivery_implementers(runtime: &OrbitRuntime, deliveries: &[Delivery]) -> BTr
 
 /// Whether after-landing review is on here, and why.
 pub(crate) fn after_landing_switch(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
 ) -> Result<(bool, AfterLandingSource), OrbitError> {
     let Some(definition) = after_landing_definition(runtime)? else {
         return Ok((false, AfterLandingSource::Missing));
@@ -399,9 +399,7 @@ pub(crate) fn after_landing_switch(
     Ok((definition.enabled, AfterLandingSource::AutoTask))
 }
 
-fn after_landing_definition(
-    runtime: &OrbitRuntime,
-) -> Result<Option<AutoTaskDefinition>, OrbitError> {
+fn after_landing_definition(runtime: &Host) -> Result<Option<AutoTaskDefinition>, OrbitError> {
     Ok(crate::app::port::AutomationAutoTask(runtime)
         .listed_auto_task_definitions()?
         .into_iter()
@@ -415,12 +413,12 @@ fn is_false(value: &bool) -> bool {
 /// The after-landing consumer's health on this host, or `None` when
 /// after-landing review is off.
 pub(crate) fn after_landing_health(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     now: DateTime<Utc>,
 ) -> Result<Option<AfterLandingHealth>, OrbitError> {
-    let definition = after_landing_definition(runtime)?;
+    let definition = after_landing_definition(runtime.host())?;
     let requested = match &definition {
-        Some(definition) => auto_task_enabled(runtime, definition),
+        Some(definition) => auto_task_enabled(runtime.base(), definition),
         None => false,
     };
     if !requested {
@@ -472,7 +470,7 @@ pub(crate) fn after_landing_health(
         return Ok(Some(health));
     };
     health.present = true;
-    health.enabled = auto_task_enabled(runtime, &definition);
+    health.enabled = auto_task_enabled(runtime.base(), &definition);
     health.branch = Some(declared.branch.clone());
     if declared.coverage != CoverageClass::LandedCodeReviewV1 {
         health.problems.push(format!(
@@ -481,32 +479,33 @@ pub(crate) fn after_landing_health(
         ));
     }
 
-    let ownership = super::ownership::resolve(runtime, declared.owner_machine.as_deref());
+    let ownership = super::ownership::resolve(runtime.stored(), declared.owner_machine.as_deref());
     health.owned_here = ownership.owned_here;
     health.owner_machine = ownership.owner_machine.clone();
-    if let Some(refusal) = inspect::delivery_ownership_refusal(runtime, &definition) {
+    if let Some(refusal) = inspect::delivery_ownership_refusal(runtime.stored(), &definition) {
         health.problems.push(refusal.mismatch());
     }
 
     health.branch_error = inspect::branch_unavailable(
         &Source::new(
-            &runtime.paths().repo_root,
-            runtime.execution_env_policy().process_env(),
+            &runtime.base().paths().repo_root,
+            runtime.base().environment().delivery_environment(),
         ),
         &declared.branch,
     );
     if let Some(error) = &health.branch_error {
+        refuse_descriptor_shortage(error)?;
         health.problems.push(format!(
             "branch `{}` does not resolve: {error}",
             declared.branch
         ));
     }
 
-    let pool = review_crew_pool(runtime, &definition);
+    let pool = review_crew_pool(runtime.base(), &definition);
     let mut crew_hold = None;
     if pool.len() > 1 {
         let candidates = eligible_review_pool(runtime, &definition).and_then(|pool| {
-            crew_hold = crew_os_hold(runtime, &definition, &pool)?;
+            crew_hold = crew_os_hold(runtime.host(), &definition, &pool)?;
             match crew_hold {
                 Some(_) => Ok(Vec::new()),
                 None => crate::app::port::AutomationReview(runtime)
@@ -514,6 +513,7 @@ pub(crate) fn after_landing_health(
             }
         });
         if let Err(error) = candidates {
+            refuse_descriptor_shortage(&error.to_string())?;
             health.crew_error = Some(error.to_string());
             health
                 .problems
@@ -530,9 +530,10 @@ pub(crate) fn after_landing_health(
                     .or_else(|| pool.os_excluded.first().map(|crew| crew.crew.clone()))
                     .or_else(|| pool.model_refused.first().map(|crew| crew.crew.clone()))
                     .or(definition.template.crew.clone());
-                crew_hold = crew_os_hold(runtime, &definition, &pool)?;
+                crew_hold = crew_os_hold(runtime.host(), &definition, &pool)?;
             }
             Err(error) => {
+                refuse_descriptor_shortage(&error.to_string())?;
                 health.crew_error = Some(error.to_string());
                 health
                     .problems
@@ -540,8 +541,9 @@ pub(crate) fn after_landing_health(
             }
         }
         if let Some(crew) = &health.crew
-            && let Err(error) = runtime.resolve_crew_for_task(Some(crew), None)
+            && let Err(error) = runtime.host().resolve_crew_for_task(Some(crew), None)
         {
+            refuse_descriptor_shortage(&error.to_string())?;
             health.crew_error = Some(error.to_string());
             health
                 .problems
@@ -560,7 +562,7 @@ pub(crate) fn after_landing_health(
 
     // Consumer state is keyed by this host's machine identity; without one
     // the ownership problem above already says why nothing is admitted.
-    if runtime.automation_machine_identity().is_none() {
+    if runtime.stored().automation_machine_identity().is_none() {
         health.problems.extend(crew_hold_problem);
         return Ok(Some(health));
     }
@@ -654,7 +656,7 @@ pub(crate) fn after_landing_health(
             .receipts
             .iter()
             .max_by_key(|receipt| receipt.accepted_at)
-        && let Ok(task) = task::get_task(runtime, &receipt.action_id)
+        && let Ok(task) = task::get_task(runtime.stored(), &receipt.action_id)
     {
         health.last_batch_minted_at = Some(task.created_at);
     }
@@ -672,7 +674,7 @@ pub(crate) fn after_landing_health(
     });
     apply_remote_trail(
         &mut health,
-        &runtime.paths().repo_root,
+        &runtime.base().paths().repo_root,
         &declared.branch,
         declared.max_wait_minutes,
         diagnostic
@@ -680,10 +682,21 @@ pub(crate) fn after_landing_health(
             .as_ref()
             .map(|state| state.observed.commit.as_str()),
         now,
-        runtime.execution_env_policy().process_env(),
-    );
+        runtime.base().environment().delivery_environment(),
+    )?;
 
     Ok(Some(health))
+}
+
+/// A check that failed because this process ran out of file descriptors says
+/// nothing about the consumer, and its error chain names internal reads, so
+/// the report fails as a whole rather than list it as a problem; the caller
+/// words the shortage plainly.
+fn refuse_descriptor_shortage(error: &str) -> Result<(), OrbitError> {
+    if orbit_common::fs::descriptor::exhausted_in(error) {
+        return Err(OrbitError::Io(error.to_string()));
+    }
+    Ok(())
 }
 
 /// Compare the consumer's cursor with the remote-tracking head already in
@@ -697,18 +710,19 @@ fn apply_remote_trail(
     observed: Option<&str>,
     now: DateTime<Utc>,
     env: &orbit_common::Env,
-) {
+) -> Result<(), OrbitError> {
     let observation = match Source::new(root, env).remote_observation(branch, observed) {
         Ok(observation) => observation,
         Err(error) => {
+            refuse_descriptor_shortage(&error.to_string())?;
             health.problems.push(format!(
                 "could not compare the observed source with origin/{branch}: {error}"
             ));
-            return;
+            return Ok(());
         }
     };
     let Some(observation) = observation else {
-        return;
+        return Ok(());
     };
     record_remote_observation(health, &observation);
     if observation.diverged {
@@ -730,6 +744,7 @@ fn apply_remote_trail(
             "observed source trails origin/{branch} by {behind} commits past max_wait_minutes ({max_wait_minutes})"
         ));
     }
+    Ok(())
 }
 
 fn record_remote_observation(health: &mut AfterLandingHealth, observation: &RemoteObservation) {

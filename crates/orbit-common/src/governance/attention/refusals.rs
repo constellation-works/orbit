@@ -10,7 +10,7 @@ pub fn attention_scope_refusal() -> crate::OrbitError {
 pub fn attention_candidate_read_refusal() -> crate::OrbitError {
     attention_wire_refusal(
         "candidate_read_not_permitted",
-        "Candidate reads are reserved for the federated aggregator",
+        "Omit candidate_read; it is reserved for the federated aggregator",
     )
 }
 

@@ -8,7 +8,7 @@ use orbit_types::workflow::{CrewExclusion, CrewExclusionSource, PullAuthExclusio
 
 use super::entries::RefusedPullSettlement;
 
-pub use crate::application::contracts::{OwnerBusyBackoff, PullCrewWindow};
+pub use crate::app::run::{OwnerBusyBackoff, PullCrewWindow};
 
 /// How long a drain requests no claim after a claimed leaf was released for
 /// the owner's busy store. Long enough for the owner's lock holder to finish,
@@ -27,6 +27,7 @@ pub(crate) const OWNER_BUSY_EPISODE_LIMIT: u32 = 3;
 /// off; each further one in the same window doubles it, up to
 /// [`CAPACITY_BACKOFF_CAP_MINUTES`], well below a drain's window.
 const CAPACITY_BACKOFF_MINUTES: i64 = 10;
+
 const CAPACITY_BACKOFF_CAP_MINUTES: i64 = 60;
 
 impl PullCrewWindow {

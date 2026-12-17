@@ -15,23 +15,14 @@
 //! Tier: composing. Names: task, automation.
 
 mod audit;
-
-mod automation_port;
-
 mod authority;
-
+mod automation_port;
 mod close;
-
 mod limit;
-
 mod operation;
-
 mod post;
-
 mod read;
-
 mod resident_port;
-
 #[cfg(feature = "test-support")]
 mod test_support;
 
@@ -57,8 +48,8 @@ pub(crate) use close::TaskPort;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use close::run_notice_closure_tick;
 pub(crate) use limit::{BRIEF_BODY_CHARS, BRIEF_MAX_ITEMS, BRIEF_READ_TIMEOUT_MS};
-pub(crate) use post::post_resident_control_line;
 pub use post::{NoticePostRawFields, NoticePostRequest, NoticePostResult};
+pub(crate) use post::{ResidentNoticeClient, post_resident_control_line};
 pub(crate) use read::{
     list_notices, notice_linked_task, resident_status_line, resident_status_lines,
 };
@@ -253,7 +244,9 @@ struct NoticeApp;
 
 impl App for NoticeApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
@@ -271,7 +264,6 @@ impl App for NoticeApp {
     }
 
     fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
             Command::Operation(verb, input) => Outcome::Value(tool_call::run(
                 core,
@@ -279,13 +271,13 @@ impl App for NoticeApp {
                 input,
                 |runtime, input, caller| operation::dispatch(runtime, verb, input, caller),
             )?),
-            Command::List(filter) => Outcome::Listed(read::list_notices(runtime, &filter)?),
+            Command::List(filter) => Outcome::Listed(read::list_notices(core.stored()?, &filter)?),
             Command::Post { caller, fields } => {
                 let request = NoticePostRequest::parse_raw(fields)?;
-                Outcome::Posted(post::post_notice(runtime, &caller, request)?)
+                Outcome::Posted(post::post_notice(core.run()?, &caller, request)?)
             }
             Command::Close { caller, id, reason } => Outcome::Closed(close::close_notice(
-                runtime,
+                core.run()?,
                 &caller,
                 NoticeSelector::Id(id),
                 &reason,

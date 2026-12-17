@@ -358,10 +358,9 @@ async fn run_owner_action(
         Ok(review::Outcome::Dashboard(DashboardWritten::Refused { refusal, message })) => {
             refusal_response(refusal, message)
         }
-        Ok(review::Outcome::Dashboard(DashboardWritten::Failed(error))) => match error {
-            OrbitError::InvalidInput(message) => bad_request(message),
-            other => server_error(OrbitError::Execution(other.to_string())),
-        },
+        Ok(review::Outcome::Dashboard(DashboardWritten::Failed(error))) => {
+            owner_action_error(error)
+        }
         Ok(_) => unexpected_outcome(label),
         Err(response) => *response,
     }
@@ -424,4 +423,13 @@ fn capabilities(operator_session: bool) -> Value {
         "handoff_revoke": action_capability(&DASHBOARD_HANDOFF_REVOKE, operator_session),
         "claim_recover": action_capability(&DASHBOARD_CLAIM_RECOVER, operator_session),
     })
+}
+
+fn owner_action_error(error: OrbitError) -> Response {
+    match error {
+        OrbitError::PolicyDenied(message) | OrbitError::CapabilityRefused(message) => {
+            (StatusCode::FORBIDDEN, Json(json!({"error": message}))).into_response()
+        }
+        other => super::map_runtime_error(other),
+    }
 }

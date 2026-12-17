@@ -5,8 +5,8 @@ use orbit_tools::ToolContext;
 use orbit_types::tool::ToolSessionContext;
 use std::cell::Cell;
 
-use super::super::audit::managed_run_context;
-use super::super::callback::read_activity_tool_policy_from_env;
+use crate::adapter::command::dispatch::audit::managed_run_context;
+use crate::adapter::command::dispatch::callback::read_activity_tool_policy_from_env;
 
 /// Where a tool invocation arrived from. Captured in the audit row so a single
 /// audit table can attribute tool calls back to their origin (CLI vs MCP).

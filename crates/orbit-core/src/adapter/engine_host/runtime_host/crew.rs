@@ -4,7 +4,8 @@ use orbit_types::task::TaskComplexity;
 use orbit_types::workflow::CrewPurpose;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::BundleCrews;
 use crate::unit::crew_pool::{
     self, complexity_crews_key, complexity_of_crews_key, random_crew_ticket,
@@ -20,17 +21,40 @@ const RETIRED_SYSTEM_CREW_KEY: &str = "workflow.system_crew";
 /// (recovery, the pilot) is not known to be low.
 const RETIRED_SYSTEM_CREW_COMPLEXITY: TaskComplexity = TaskComplexity::Medium;
 
+/// Activity input key carrying the provider the caller requires the resolved
+/// crew to run on [ORB-37945].
+///
+/// Scribe's provider-only mode binds only crew names, and a crew renamed or
+/// remapped to another provider still resolves by name. The name is not
+/// enough: the resolved `assignment.provider` must match before launch.
+const REQUIRED_PROVIDER_INPUT_KEY: &str = "required_provider";
+
 pub(super) fn agent_crew_config_for_input(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &serde_json::Value,
 ) -> Result<Option<CrewConfig>, DispatchError> {
+    let required_provider = required_provider_from_input(input)?;
+    // An explicit empty `crew` alongside `required_provider` refuses instead
+    // of falling back to the run's crew: the caller scoped this activity to
+    // one provider, and a silent fallback could spend another.
+    if let Some(required) = required_provider.as_deref()
+        && input
+            .get("crew")
+            .and_then(Value::as_str)
+            .is_some_and(|value| value.trim().is_empty())
+    {
+        return Err(DispatchError::JobValidation(format!(
+            "activity requires provider `{required}` but names an empty `crew`; \
+             refusing to fall back to the run's crew"
+        )));
+    }
     let named = input
         .get("crew")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty());
     let names_retired = named.is_some_and(|crew| {
-        orbit_config::names_retired_system_crew(crew, runtime.settings().crews())
+        orbit_config::names_retired_system_crew(crew, runtime.base().settings().crews())
     });
     // An explicit crew is used as it is: no purpose or pool draw overrides it
     // [ORB-16511]. A retired `system` name this host does not define is not
@@ -58,6 +82,7 @@ pub(super) fn agent_crew_config_for_input(
     let config_key = config_key.as_deref().filter(|_| explicit.is_none());
     let crew = match (explicit, config_key) {
         (Some(crew_name), _) => runtime
+            .host()
             .resolve_crew_for_task(Some(crew_name), None)
             .map_err(|error| {
                 DispatchError::JobValidation(format!(
@@ -67,10 +92,11 @@ pub(super) fn agent_crew_config_for_input(
         (None, Some(orbit_types::workflow::FINAL_RECOVERY_CREWS_KEY)) => {
             crew_pool::final_recovery_crew(runtime, input, &mut random_crew_ticket).map_err(
                 |error| {
-                    DispatchError::JobValidation(format!(
+                    crew_unresolved(
                         "activity crew drawn from `workflow.purpose_crews.final_recovery` cannot \
-                         be resolved or used: {error}"
-                    ))
+                         be resolved or used",
+                        error,
+                    )
                 },
             )?
         }
@@ -78,9 +104,10 @@ pub(super) fn agent_crew_config_for_input(
             Some(purpose) => {
                 crew_pool::purpose_activity_crew(runtime, input, purpose, &mut random_crew_ticket)
                     .map_err(|error| {
-                    DispatchError::JobValidation(format!(
-                        "activity crew drawn from `{key}` cannot be resolved or used: {error}"
-                    ))
+                    crew_unresolved(
+                        format!("activity crew drawn from `{key}` cannot be resolved or used"),
+                        error,
+                    )
                 })?
             }
             None => {
@@ -96,9 +123,10 @@ pub(super) fn agent_crew_config_for_input(
                     &mut random_crew_ticket,
                 )
                 .map_err(|error| {
-                    DispatchError::JobValidation(format!(
-                        "activity crew drawn from `{key}` cannot be resolved or used: {error}"
-                    ))
+                    crew_unresolved(
+                        format!("activity crew drawn from `{key}` cannot be resolved or used"),
+                        error,
+                    )
                 })?
             }
         },
@@ -118,11 +146,14 @@ pub(super) fn agent_crew_config_for_input(
     // the only one that sees the crew *after* alias and default resolution.
     // A pool draw, an explicit activity crew, and the run's own crew
     // all arrive here, so one check covers every route into a provider.
-    let allowlist = runtime.crew_allowlist_from_input(input).map_err(|error| {
-        DispatchError::JobValidation(format!(
-            "run crew allowlist cannot be resolved for activity dispatch: {error}"
-        ))
-    })?;
+    let allowlist = runtime
+        .host()
+        .crew_allowlist_from_input(input)
+        .map_err(|error| {
+            DispatchError::JobValidation(format!(
+                "run crew allowlist cannot be resolved for activity dispatch: {error}"
+            ))
+        })?;
     let origin = match (explicit, config_key) {
         (Some(_), _) => "an explicit activity crew".to_string(),
         (None, Some(key)) => format!("`{key}`"),
@@ -130,13 +161,83 @@ pub(super) fn agent_crew_config_for_input(
     };
     crate::runtime::engine::crew::enforce_crew_allowlist(allowlist.as_ref(), &crew, &origin)
         .map_err(|error| DispatchError::JobValidation(error.to_string()))?;
+    if let Some(required) = required_provider.as_deref() {
+        enforce_required_provider(required, &crew, &origin)?;
+    }
     Ok(Some(
         crate::runtime::engine::environment_host::typed_crew_config(&crew),
     ))
 }
 
+/// Read the caller's required provider off an activity input.
+///
+/// Absent, null, or blank means the caller placed no restriction, so behavior
+/// is unchanged. Any other non-string shape refuses: silently ignoring a
+/// provider scope would spend a provider the caller excluded.
+fn required_provider_from_input(input: &Value) -> Result<Option<String>, DispatchError> {
+    let Some(raw) = input.get(REQUIRED_PROVIDER_INPUT_KEY) else {
+        return Ok(None);
+    };
+    match raw {
+        Value::Null => Ok(None),
+        Value::String(value) => {
+            let trimmed = value.trim();
+            Ok((!trimmed.is_empty()).then(|| trimmed.to_string()))
+        }
+        other => Err(DispatchError::JobValidation(format!(
+            "`{REQUIRED_PROVIDER_INPUT_KEY}` must be a provider name, got {other}"
+        ))),
+    }
+}
+
+/// Refuse a resolved crew that runs on another provider than the caller
+/// requires [ORB-37945].
+///
+/// Runs next to `enforce_crew_allowlist`: an explicit activity crew, a pool
+/// draw, and the run's own crew all arrive here after alias and default
+/// resolution, so one check covers a crew renamed or remapped to another
+/// provider. There is deliberately no fallback: quietly re-routing would
+/// spend a provider the caller excluded.
+fn enforce_required_provider(
+    required: &str,
+    crew: &orbit_types::identity::Crew,
+    origin: &str,
+) -> Result<(), DispatchError> {
+    if crew
+        .assignment
+        .provider
+        .trim()
+        .eq_ignore_ascii_case(required.trim())
+    {
+        return Ok(());
+    }
+    Err(DispatchError::JobValidation(format!(
+        "activity requires provider `{}` but {origin} resolved to crew `{}` on provider `{}`; \
+         refusing to launch on another provider",
+        required.trim(),
+        crew.name,
+        crew.assignment.provider,
+    )))
+}
+
+/// The dispatch error for an activity crew `context` could not resolve.
+///
+/// An inspection-crew refusal stays typed across this boundary as
+/// [`DispatchError::InspectionCrewUnavailable`], so its step records the
+/// `inspection_crew_unavailable` code; every other failure is a plain
+/// [`DispatchError::JobValidation`]. Both display `context: error`.
+fn crew_unresolved(context: impl std::fmt::Display, error: OrbitError) -> DispatchError {
+    let message = format!("{context}: {error}");
+    match error {
+        OrbitError::InspectionCrewUnavailable(_) => {
+            DispatchError::InspectionCrewUnavailable(message)
+        }
+        _ => DispatchError::JobValidation(message),
+    }
+}
+
 pub(super) fn resolved_crew_model(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
 ) -> Result<Option<String>, OrbitError> {
     Ok(crate::app::run::get_job_run_backend(runtime, run_id)?

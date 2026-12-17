@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::PILOT_ACTOR;
-use crate::OrbitRuntime;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 
 /// What a task's task-pilot receipts record, before the newest one is
 /// attributed to a run: kept with the task's stored facts, since only its
@@ -29,7 +30,7 @@ pub(in crate::app::codebase) struct PilotInputs {
 
 /// Apply step ids paired with their pilot worker ids, in pipeline order.
 /// Read the job definition so renaming a worker or apply step preserves attribution.
-pub(super) fn pilot_steps(runtime: &OrbitRuntime) -> Vec<(String, String)> {
+pub(super) fn pilot_steps(runtime: &Host) -> Vec<(String, String)> {
     let job = match crate::app::run::resolved_job_spec(runtime, TASK_PILOT_PIPELINE_JOB) {
         Ok(job) => job,
         Err(error) => {
@@ -81,7 +82,7 @@ fn strings(value: &Value) -> Option<Vec<String>> {
 /// Read a task's task-pilot receipts: `None` when no receipt carries the
 /// pilot's final selectors, an error when the comments cannot be read.
 pub(in crate::app::codebase) fn inputs(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     id: &str,
 ) -> Result<Option<PilotInputs>, OrbitError> {
     let comments = crate::app::task::pilot::get_task_pilot_comments(runtime, id)?;

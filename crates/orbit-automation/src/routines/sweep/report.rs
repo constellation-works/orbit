@@ -1,8 +1,8 @@
 use chrono::Duration;
 use orbit_common::OrbitError;
 
-use super::super::loader::LoadedRoutine;
 use super::contract::RoutineSweepReport;
+use crate::routines::loader::LoadedRoutine;
 
 pub(super) fn duration_from_minutes(minutes: u64, field: &str) -> Result<Duration, OrbitError> {
     let minutes = i64::try_from(minutes).map_err(|_| {

@@ -22,7 +22,7 @@ use orbit_common::security::release::sha256_hex;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::bootstrap::task_migration::seed_task_id_start;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::DispatchError;
 use orbit_engine::RunLifecycle;
@@ -71,15 +71,15 @@ fn orbit_dirs() -> (TempDir, PathBuf, PathBuf) {
     (root, g, ws)
 }
 
-fn bare_runtime() -> (TempDir, OrbitRuntime) {
+fn bare_runtime() -> (TempDir, Run) {
     let (root, g, ws) = orbit_dirs();
-    (root, OrbitRuntime::from_roots(&g, &ws).unwrap())
+    (root, orbit_core::composition::from_roots(&g, &ws).unwrap())
 }
 
-fn configured_runtime(cfg: &str) -> (TempDir, OrbitRuntime) {
+fn configured_runtime(cfg: &str) -> (TempDir, Run) {
     let (root, g, ws) = orbit_dirs();
     std::fs::write(ws.join("config.toml"), cfg).unwrap();
-    (root, OrbitRuntime::from_roots(&g, &ws).unwrap())
+    (root, orbit_core::composition::from_roots(&g, &ws).unwrap())
 }
 
 /// One migrated `orbit.db`, captured after its connection closed.
@@ -109,13 +109,13 @@ fn seed_migrated_store(global: &Path) {
     }
 }
 
-fn seeded_golden_runtime() -> (TempDir, OrbitRuntime) {
+fn seeded_golden_runtime() -> (TempDir, Run) {
     let (root, g, ws) = orbit_dirs();
     seed_migrated_store(&g);
-    (root, OrbitRuntime::from_roots(&g, &ws).unwrap())
+    (root, orbit_core::composition::from_roots(&g, &ws).unwrap())
 }
 
-fn operator_commits(config: &str, count: usize) -> (TempDir, OrbitRuntime, Vec<String>) {
+fn operator_commits(config: &str, count: usize) -> (TempDir, Run, Vec<String>) {
     let root = TempDir::new().unwrap();
     let (g, repo) = (root.path().join("home/.orbit"), root.path().join("repo"));
     let ws = repo.join(".orbit");
@@ -123,14 +123,18 @@ fn operator_commits(config: &str, count: usize) -> (TempDir, OrbitRuntime, Vec<S
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("config.toml"), config).unwrap();
     let commits = commit_chain(&repo, count);
-    (root, OrbitRuntime::from_roots(&g, &ws).unwrap(), commits)
+    (
+        root,
+        orbit_core::composition::from_roots(&g, &ws).unwrap(),
+        commits,
+    )
 }
 
-fn operator_fixture(config: &str) -> (TempDir, OrbitRuntime, Vec<String>) {
+fn operator_fixture(config: &str) -> (TempDir, Run, Vec<String>) {
     operator_commits(config, 3)
 }
 
-fn fixture_owner(log: &str) -> (TempDir, OrbitRuntime, Vec<String>, Value, String) {
+fn fixture_owner(log: &str) -> (TempDir, Run, Vec<String>, Value, String) {
     let (root, rt, c) = operator_fixture("");
     let first = file_one(&rt, log, 0, &c[0]);
     let owner = filed_id(&first, 0).to_string();
@@ -157,36 +161,36 @@ fn filed_key(out: &Value, idx: usize) -> &str {
     out["filed"][idx]["failure_key"].as_str().unwrap()
 }
 
-fn get_task(rt: &OrbitRuntime, id: &str) -> Task {
-    task::get_task(rt, id).unwrap()
+fn get_task(rt: &Run, id: &str) -> Task {
+    task::get_task(rt.stored(), id).unwrap()
 }
 
-fn task_desc(rt: &OrbitRuntime, id: &str) -> String {
+fn task_desc(rt: &Run, id: &str) -> String {
     get_task(rt, id).description
 }
 
-fn task_status(rt: &OrbitRuntime, id: &str) -> TaskStatus {
+fn task_status(rt: &Run, id: &str) -> TaskStatus {
     get_task(rt, id).status
 }
 
-fn comments(rt: &OrbitRuntime, id: &str) -> Vec<TaskComment> {
-    task::get_task_comments(rt, id).unwrap()
+fn comments(rt: &Run, id: &str) -> Vec<TaskComment> {
+    task::get_task_comments(rt.stored(), id).unwrap()
 }
 
-fn artifacts(rt: &OrbitRuntime, id: &str) -> Vec<TaskArtifact> {
-    task::get_task_artifacts(rt, id).unwrap()
+fn artifacts(rt: &Run, id: &str) -> Vec<TaskArtifact> {
+    task::get_task_artifacts(rt.stored(), id).unwrap()
 }
 
-fn arts_len(rt: &OrbitRuntime, id: &str) -> usize {
+fn arts_len(rt: &Run, id: &str) -> usize {
     artifacts(rt, id).len()
 }
 
-fn cmts_len(rt: &OrbitRuntime, id: &str) -> usize {
+fn cmts_len(rt: &Run, id: &str) -> usize {
     comments(rt, id).len()
 }
 
-fn history(rt: &OrbitRuntime, id: &str) -> Vec<TaskHistoryEntry> {
-    task::get_task_history(rt, id).unwrap()
+fn history(rt: &Run, id: &str) -> Vec<TaskHistoryEntry> {
+    task::get_task_history(rt.stored(), id).unwrap()
 }
 
 fn art_json(a: &TaskArtifact) -> Value {
@@ -218,7 +222,7 @@ fn sandbox_win_pair() -> (String, String) {
     )
 }
 
-fn set_status(rt: &OrbitRuntime, id: &str, status: TaskStatus) {
+fn set_status(rt: &Run, id: &str, status: TaskStatus) {
     let u = TaskAutomationUpdate {
         status: Some(status),
         ..Default::default()
@@ -228,14 +232,7 @@ fn set_status(rt: &OrbitRuntime, id: &str, status: TaskStatus) {
         .unwrap();
 }
 
-fn add_task(
-    rt: &OrbitRuntime,
-    title: &str,
-    desc: &str,
-    plan: &str,
-    tags: Vec<String>,
-    sys: bool,
-) -> Task {
+fn add_task(rt: &Run, title: &str, desc: &str, plan: &str, tags: Vec<String>, sys: bool) -> Task {
     let p = TaskAddParams {
         title: title.into(),
         description: desc.into(),
@@ -247,11 +244,11 @@ fn add_task(
     task::add_task(rt, p).unwrap()
 }
 
-fn add_titled(rt: &OrbitRuntime, title: &str) -> Task {
+fn add_titled(rt: &Run, title: &str) -> Task {
     add_task(rt, title, "", "", vec![], false)
 }
 
-fn add_planned(rt: &OrbitRuntime, title: &str) -> Task {
+fn add_planned(rt: &Run, title: &str) -> Task {
     add_task(
         rt,
         title,
@@ -262,7 +259,7 @@ fn add_planned(rt: &OrbitRuntime, title: &str) -> Task {
     )
 }
 
-fn add_sweep_task(rt: &OrbitRuntime, title: &str, desc: &str, key: &str) -> Task {
+fn add_sweep_task(rt: &Run, title: &str, desc: &str, key: &str) -> Task {
     let tags = vec![
         "ci-failure-sweep".into(),
         format!("{CI_FAILURE_KEY_TAG_PREFIX}{key}"),
@@ -270,13 +267,13 @@ fn add_sweep_task(rt: &OrbitRuntime, title: &str, desc: &str, key: &str) -> Task
     add_task(rt, title, desc, "", tags, true)
 }
 
-fn patch_task(rt: &OrbitRuntime, id: &str, f: impl FnOnce(&mut TaskUpdateParams)) {
+fn patch_task(rt: &Run, id: &str, f: impl FnOnce(&mut TaskUpdateParams)) {
     let mut p = TaskUpdateParams::default();
     f(&mut p);
     task::update_task_as_human(rt, id, p, "human:fixture".into()).unwrap();
 }
 
-fn set_desc(rt: &OrbitRuntime, id: &str, d: &str) {
+fn set_desc(rt: &Run, id: &str, d: &str) {
     patch_task(rt, id, |p| p.description = Some(d.into()));
 }
 
@@ -319,7 +316,7 @@ fn evidence_input(runs: Vec<Value>, extra: Value) -> Value {
     json!({ "ci_evidence": ev })
 }
 
-fn file_input(rt: &OrbitRuntime, input: Value) -> Result<Value, DispatchError> {
+fn file_input(rt: &Run, input: Value) -> Result<Value, DispatchError> {
     orbit_core::test_support::EngineHost::new(rt).run_deterministic(
         "file_ci_failure_tasks",
         &json!({}),
@@ -328,23 +325,23 @@ fn file_input(rt: &OrbitRuntime, input: Value) -> Result<Value, DispatchError> {
     )
 }
 
-fn file_result(rt: &OrbitRuntime, runs: Vec<Value>) -> Result<Value, DispatchError> {
+fn file_result(rt: &Run, runs: Vec<Value>) -> Result<Value, DispatchError> {
     file_input(rt, evidence_input(runs, json!({})))
 }
 
-fn file(rt: &OrbitRuntime, runs: Vec<Value>) -> Value {
+fn file(rt: &Run, runs: Vec<Value>) -> Value {
     file_result(rt, runs).expect("file CI")
 }
 
-fn file_one(rt: &OrbitRuntime, log: &str, idx: usize, c: &str) -> Value {
+fn file_one(rt: &Run, log: &str, idx: usize, c: &str) -> Value {
     file(rt, vec![failure(log, idx, c)])
 }
 
-fn file_err(rt: &OrbitRuntime, run: Value) -> DispatchError {
+fn file_err(rt: &Run, run: Value) -> DispatchError {
     file_result(rt, vec![run]).unwrap_err()
 }
 
-fn branch_file(rt: &OrbitRuntime, pr: Value) -> Value {
+fn branch_file(rt: &Run, pr: Value) -> Value {
     file_input(rt, evidence_input(vec![], json!({"branch_failures": [pr]}))).unwrap()
 }
 
@@ -356,16 +353,16 @@ fn retryable_error_payload(err: DispatchError) -> Value {
     serde_json::from_str(p).unwrap()
 }
 
-fn release_claim(rt: &OrbitRuntime, owner: &str, cid: &str, mach: &str, key: &str, sum: &str) {
+fn release_claim(rt: &Run, owner: &str, cid: &str, mach: &str, key: &str, sum: &str) {
     let inv = ClaimInvocation::trusted_worker(owner.into(), cid.into(), mach.into(), None);
     let ev = ClaimEvidence {
         summary: Some(sum.into()),
         ..Default::default()
     };
-    task::mutate_execution_claim(rt, Some(&inv), key, &ClaimMutation::Release(ev)).unwrap();
+    task::mutate_execution_claim(rt.host(), Some(&inv), key, &ClaimMutation::Release(ev)).unwrap();
 }
 
-fn release(rt: &OrbitRuntime, claim: &ExecutionClaim, key: &str) {
+fn release(rt: &Run, claim: &ExecutionClaim, key: &str) {
     release_claim(
         rt,
         &claim.task_id,
@@ -376,19 +373,19 @@ fn release(rt: &OrbitRuntime, claim: &ExecutionClaim, key: &str) {
     );
 }
 
-fn open_db(rt: &OrbitRuntime) -> rusqlite::Connection {
-    rusqlite::Connection::open(rt.global_root().join("orbit.db")).unwrap()
+fn open_db(rt: &Run) -> rusqlite::Connection {
+    rusqlite::Connection::open(rt.base().global_root().join("orbit.db")).unwrap()
 }
 
-fn insert_coordination_row(rt: &OrbitRuntime, kind: &str, row_id: &str, payload: &str) {
-    let ws = rt.workspace_id().unwrap();
+fn insert_coordination_row(rt: &Run, kind: &str, row_id: &str, payload: &str) {
+    let ws = rt.base().workspace_id().unwrap();
     let sql = "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at) VALUES (?1, ?2, ?3, ?4, 'fixture', ?5)";
     let p = rusqlite::params![ws, kind, row_id, payload, chrono::Utc::now().to_rfc3339()];
     open_db(rt).execute(sql, p).unwrap();
 }
 
-fn deferred_rows(rt: &OrbitRuntime) -> Vec<DeferredBranchObservation> {
-    let (ws, db) = (rt.workspace_id().unwrap(), open_db(rt));
+fn deferred_rows(rt: &Run) -> Vec<DeferredBranchObservation> {
+    let (ws, db) = (rt.base().workspace_id().unwrap(), open_db(rt));
     let sql = "SELECT payload_json FROM task_coordination_rows WHERE workspace_id=?1 AND kind=?2 ORDER BY row_id";
     let mut stmt = db.prepare(sql).unwrap();
     let args = rusqlite::params![ws, DEFERRED_BRANCH_OBSERVATION_KIND];
@@ -397,7 +394,7 @@ fn deferred_rows(rt: &OrbitRuntime) -> Vec<DeferredBranchObservation> {
         .collect()
 }
 
-fn description_only_owner(rt: &OrbitRuntime, owner: &str) -> String {
+fn description_only_owner(rt: &Run, owner: &str) -> String {
     let t = get_task(rt, owner);
     let keep: Vec<_> = t
         .description
@@ -406,7 +403,9 @@ fn description_only_owner(rt: &OrbitRuntime, owner: &str) -> String {
         .collect();
     let legacy = add_task(rt, &t.title, &keep.join("\n"), &t.plan, t.tags, true);
     set_status(rt, owner, TaskStatus::Done);
-    let re = OrbitRuntime::from_roots(&rt.global_root(), &rt.shared_root()).unwrap();
+    let re =
+        orbit_core::composition::from_roots(&rt.base().global_root(), &rt.base().shared_root())
+            .unwrap();
     assert_eq!(task_desc(&re, &legacy.id), legacy.description);
     // Creation records its crew assignment [ORB-24023]; the legacy shape has no CI-failure decision.
     let no_ci =
@@ -415,7 +414,7 @@ fn description_only_owner(rt: &OrbitRuntime, owner: &str) -> String {
     legacy.id
 }
 
-fn archive_owner(rt: &OrbitRuntime, id: &str, status: TaskStatus, cover: Option<&str>) {
+fn archive_owner(rt: &Run, id: &str, status: TaskStatus, cover: Option<&str>) {
     let rels = cover.map(|t| {
         vec![TaskRelation {
             relation_type: TaskRelationType::CoveredBy,
@@ -487,9 +486,10 @@ fn assert_archive_suppresses(
             .find(|e| e.to_status == Some(status))
             .unwrap()
             .at;
-        let before = rt
-            .clone()
-            .with_ci_failure_time(at + Duration::hours(6) - Duration::nanoseconds(1));
+        let before = orbit_core::runtime::with_ci_failure_time(
+            rt.clone(),
+            at + Duration::hours(6) - Duration::nanoseconds(1),
+        );
         let withheld = file_one(&before, later, 1, &c[idx]);
         assert_filed(&withheld, 0, &format!("{label} ({status:?})"));
         assert_eq!(withheld["pilot_candidate_count"], 0, "{label}");
@@ -509,7 +509,7 @@ fn assert_archive_suppresses(
                 "{label}"
             );
         }
-        let after = rt.with_ci_failure_time(at + Duration::hours(6));
+        let after = orbit_core::runtime::with_ci_failure_time(rt, at + Duration::hours(6));
         let released = file_one(&after, later, 2, &c[2]);
         assert_filed(&released, 1, &format!("{label} ({status:?})"));
         assert_empty(&released, "withheld", label);
@@ -523,8 +523,22 @@ fn compiler_observation(
     key: &str,
 ) -> (String, String, String) {
     let url = run["url"].as_str().unwrap();
+    let created = run["created_at"]
+        .as_str()
+        .unwrap()
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap();
+    let check = orbit_types::task::CiFailureCheck {
+        branch: run["head_branch"].as_str().unwrap().into(),
+        workflow: run["workflow"].as_str().unwrap().into(),
+        job: run["failed_jobs"][0]["name"].as_str().unwrap().into(),
+        run_id: run["run_id"].as_u64().unwrap(),
+        job_id: run["job_id"].as_u64().unwrap(),
+        created_at: created,
+    };
     let body = format!(
-        "{{\"run_id\":\"{rid}\",\"run_url\":\"{url}\",\"checkout\":\"{checkout}\",\"failure_key\":\"{key}\"}}"
+        "{{\"run_id\":\"{rid}\",\"run_url\":\"{url}\",\"checkout\":\"{checkout}\",\"failure_key\":\"{key}\",\"check\":{}}}",
+        serde_json::to_string(&check).unwrap(),
     );
     let path = format!(
         "ci-compiler-observations/{}.json",
@@ -536,18 +550,13 @@ fn compiler_observation(
     (path, body, cmt)
 }
 
-fn assert_retained_branch_failure(
-    rt: &OrbitRuntime,
-    out: &Value,
-    owner_id: &str,
-    pr: &Value,
-) -> String {
+fn assert_retained_branch_failure(rt: &Run, out: &Value, owner_id: &str, pr: &Value) -> String {
     assert_str(&out["attributed"][0], "task_id", owner_id);
     let path = out["attributed"][0]["artifact"]
         .as_str()
         .unwrap()
         .to_string();
-    let receipt = task::get_task_artifact(rt, owner_id, &path)
+    let receipt = task::get_task_artifact(rt.stored(), owner_id, &path)
         .unwrap()
         .unwrap();
     assert_eq!(art_json(&receipt)["failure"], *pr);
@@ -660,7 +669,7 @@ fn ci_snapshot_wide_retryable_errors_defer_without_filing() {
     assert_empty(&out, "filed", "snapshot_wide");
     assert_eq!(out["audit"]["retryable_errors"], 1, "{out}");
     assert_str(&out["retryable_errors"][0], "operation", "list_runs");
-    let no_sweep = task::list_tasks(&rt)
+    let no_sweep = task::list_tasks(rt.stored())
         .unwrap()
         .iter()
         .all(|t| !t.tags.iter().any(|g| g == "ci-failure-sweep"));
@@ -699,7 +708,7 @@ fn ci_array_retryable_error_rows_defer_both_snapshot_shapes() {
         assert_empty(&out, "filed", key);
         assert_eq!(out["retryable_errors"][0]["run_id"], json!(null), "{out}");
         assert_eq!(out["retryable_errors"][0]["job_id"], json!(null), "{out}");
-        assert!(task::list_tasks(&rt).unwrap().is_empty(), "{out}");
+        assert!(task::list_tasks(rt.stored()).unwrap().is_empty(), "{out}");
     }
 }
 
@@ -883,7 +892,10 @@ fn ci_dependency_only_aggregate_folds_into_failed_sibling() {
             operations.contains(&"dependency_log_pending".to_string()),
             "{payload}"
         );
-        assert!(task::list_tasks(&rt).unwrap().is_empty(), "{payload}");
+        assert!(
+            task::list_tasks(rt.stored()).unwrap().is_empty(),
+            "{payload}"
+        );
     }
     for (old, new, same) in [
         ("\"job_id\":911", "\"job_id\":999", false),
@@ -1062,13 +1074,14 @@ fn ci_open_compiler_owner_survives_checkout_and_coordinate_changes() {
             a.path.starts_with("ci-compiler-observations/") && art_json(a)["run_id"] == "12"
         };
         let rcpt = arts.iter().find(is_r12).unwrap();
-        let exp = json!({"run_id": "12", "run_url": leg_run["url"], "checkout": c[1], "failure_key": mkey});
+        let (_, body, _) = compiler_observation("12", &leg_run, &c[1], mkey);
+        let exp: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(art_json(rcpt), exp);
         file(&rt, vec![leg_run]);
         assert_eq!(comments(&rt, owner), cmts_leg);
         assert_eq!(artifacts(&rt, owner), arts);
         assert_eq!(
-            task::list_tasks(&rt).unwrap().len(),
+            task::list_tasks(rt.stored()).unwrap().len(),
             1 + usize::from(legacy)
         );
     }
@@ -1083,6 +1096,41 @@ fn ci_open_compiler_owner_survives_checkout_and_coordinate_changes() {
         snap["filed"][0]["task_id"]
     );
     assert!(comments(&rt, filed_id(&snap, 0))[0].message.contains(&c[1]));
+}
+
+#[test]
+fn ci_wrapped_compiler_error_appends_to_the_open_owner() {
+    if !isolated("ci_wrapped_compiler_error_appends_to_the_open_owner") {
+        return;
+    }
+    let message = "missing field `actor` in initializer of `TaskHistoryEntry`";
+    let bare = compiler_log("E0063", message, ENTRY_NIX, 28, 5);
+    let wrapped = format!(
+        "Test build\tBuild tests\t2026-12-09T10:44:40Z check-ci-macos: workspace test build failed (exit 101): error[E0063]: {message}\n\
+         Test build\tBuild tests\t2026-12-09T10:44:40Z    --> {ENTRY_NIX}:32:5\n"
+    );
+    let (_root, rt, commits, first, owner) = fixture_owner(&bare);
+    let run = with_job(failure(&wrapped, 1, &commits[1]), "Test build");
+    let second = file(&rt, vec![run.clone()]);
+    assert_filed(&second, 0, "same error emitted by a different job");
+    assert_skipped(&second, &owner, "wrapped compiler diagnostic");
+    assert_ne!(
+        second["skipped_existing"][0]["failure_key"],
+        first["filed"][0]["failure_key"]
+    );
+    assert_eq!(
+        second["skipped_existing"][0]["match_kind"],
+        "open_compiler_diagnostics"
+    );
+    let observations = comments(&rt, &owner);
+    assert_eq!(observations.len(), 1);
+    assert!(
+        observations[0]
+            .message
+            .contains(run["url"].as_str().unwrap())
+    );
+    assert_filed(&file(&rt, vec![run]), 0, "replayed observation");
+    assert_eq!(comments(&rt, &owner), observations);
 }
 
 #[test]
@@ -1107,7 +1155,11 @@ fn ci_compiler_observation_receipt_without_comment_is_appended_once() {
     patch_task(&rt, &owner, |p| {
         p.upsert_artifacts = vec![TaskArtifact::from_text(&p3, &c3)]
     });
-    assert!(task::get_task_artifact(&rt, &owner, &p3).unwrap().is_some());
+    assert!(
+        task::get_task_artifact(rt.stored(), &owner, &p3)
+            .unwrap()
+            .is_some()
+    );
     let cmts1 = comments(&rt, &owner);
     assert!(!cmts1.iter().any(|x| x.message.contains("run `12`")));
     assert_filed(&file(&rt, vec![run3.clone()]), 0, "recovered");
@@ -1162,7 +1214,7 @@ fn ci_operator_cover_on_a_compiler_owner_holds_at_a_later_checkout() {
     let (_root, rt, c, first, owner) = fixture_owner(&log1);
     let cover = add_titled(&rt, "Hand fix");
     archive_owner(&rt, &owner, TaskStatus::Archived, Some(&cover.id));
-    let tasks_before = task::list_tasks(&rt).unwrap().len();
+    let tasks_before = task::list_tasks(rt.stored()).unwrap().len();
     for (idx, checkout) in [(1, &c[1]), (2, &c[2])] {
         let held = file_one(&rt, &later, idx, checkout);
         assert_filed(&held, 0, "compiler_cover");
@@ -1173,7 +1225,7 @@ fn ci_operator_cover_on_a_compiler_owner_holds_at_a_later_checkout() {
             "exact key"
         );
     }
-    assert_eq!(task::list_tasks(&rt).unwrap().len(), tasks_before);
+    assert_eq!(task::list_tasks(rt.stored()).unwrap().len(), tasks_before);
     assert_filed(&file_one(&rt, &other, 3, &c[2]), 1, "unrelated_diag");
 }
 
@@ -1302,7 +1354,7 @@ fn ci_operator_failed_cover_preserves_a_second_landed_repair() {
     }
     for (cover_matches, other_job) in [(false, false), (false, true), (true, false)] {
         let (_root, rt, mut c) = operator_fixture("");
-        c.extend(commit_chain(&rt.paths().repo_root, 2));
+        c.extend(commit_chain(&rt.base().paths().repo_root, 2));
         let log = "error: store GC invariant broken";
         let owner = filed_id(&file_one(&rt, log, 0, &c[0]), 0).to_string();
         let desc = if cover_matches {
@@ -1357,8 +1409,10 @@ fn ci_operator_pr_cover_reports_open_landed_closed_and_unavailable_states() {
         return;
     }
     use std::os::unix::fs::PermissionsExt;
-    let (root, rt, c) = operator_fixture("");
-    let bin = root.path().join("bin");
+    // The runtime captures `PATH` when it opens and gives `gh` only that, so the
+    // fake `gh` goes on `PATH` first.
+    let bin_root = tempfile::tempdir().unwrap();
+    let bin = bin_root.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let (resp, gh) = (bin.join("response.json"), bin.join("gh"));
     std::fs::write(&gh, format!("#!/bin/sh\ncat '{}'\n", resp.display())).unwrap();
@@ -1370,6 +1424,7 @@ fn ci_operator_pr_cover_reports_open_landed_closed_and_unavailable_states() {
     unsafe {
         std::env::set_var("PATH", new_path);
     }
+    let (_root, rt, c) = operator_fixture("");
     let log = "error: store GC invariant broken";
     let owner = filed_id(&file_one(&rt, log, 0, &c[0]), 0).to_string();
     let cover = "github-pr:https://github.com/acme/orbit/pull/3854";
@@ -1523,7 +1578,7 @@ fn expand_parts(parts: &Value) -> String {
     out
 }
 
-fn filed_result(rt: &OrbitRuntime, output: &Value) -> Value {
+fn filed_result(rt: &Run, output: &Value) -> Value {
     let mut tasks = Vec::new();
     for entry in arr(output, "filed") {
         let d = task_desc(rt, entry["task_id"].as_str().unwrap());
@@ -1680,7 +1735,7 @@ fn ci_failure_branch_routing_retains_evidence_for_configurable_task_prefixes() {
     for prefix in ["DE", "ORBA", "ORBX", "ABCDE"] {
         let (_root, g, ws) = orbit_dirs();
         seed_task_id_start(&g, Some(prefix), 1).unwrap();
-        let rt = OrbitRuntime::from_roots(&g, &ws).unwrap();
+        let rt = orbit_core::composition::from_roots(&g, &ws).unwrap();
         let owner = add_titled(&rt, "Task branch owner");
         assert_eq!(task_id_prefix(&owner.id), Some(prefix));
         let pr = pr_for(&owner.id, "error: task branch regression", 0, '3');
@@ -1712,7 +1767,7 @@ fn ci_failure_branch_routing_retains_evidence_for_configurable_task_prefixes() {
     assert_retained_branch_failure(&rt, &out, &owner.id, &pr);
 }
 
-fn protecting_branch_claim(rt: &OrbitRuntime, owner_id: &str) -> ExecutionClaim {
+fn protecting_branch_claim(rt: &Run, owner_id: &str) -> ExecutionClaim {
     let note = json!({ "machine_id": "follower-mac", "run_context": {"run_id": "jrun-follower-claim"}, "claim_id": format!("claim-{owner_id}"), "request_id": format!("request-{owner_id}") }).to_string();
     let u = TaskAutomationUpdate {
         expected_status: Some(TaskStatus::Proposed),
@@ -1728,7 +1783,7 @@ fn protecting_branch_claim(rt: &OrbitRuntime, owner_id: &str) -> ExecutionClaim 
 }
 
 /// Insert the follower's claim row, leaving the owner's status alone.
-fn insert_protecting_claim(rt: &OrbitRuntime, id: &str) -> ExecutionClaim {
+fn insert_protecting_claim(rt: &Run, id: &str) -> ExecutionClaim {
     let executed_on = ExecutionLocation {
         machine_id: "follower-mac".into(),
         machine_name: None,
@@ -1818,7 +1873,7 @@ fn ci_failure_claimed_branch_defers_attribution_until_the_claim_settles() {
     assert_def(&file(&rt, vec![pr.clone(), push.clone()]), 0, 1);
     release(&rt, &claim, "release-orb-x");
     assert_eq!(task_status(&rt, &owner.id), TaskStatus::Backlog);
-    let claims = task::inspect_execution_claims(&rt).unwrap();
+    let claims = task::inspect_execution_claims(rt.stored()).unwrap();
     let settled = claims
         .into_iter()
         .find(|i| i.claim.claim_id == claim.claim_id)
@@ -1903,7 +1958,7 @@ fn ci_failure_branch_receipt_retains_after_settlement_precedes_insertion() {
         let (_root, rt) = bare_runtime();
         let owner = add_planned(&rt, "Branch owner settled before receipt insertion");
         let claim = protecting_branch_claim(&rt, &owner.id);
-        let snap = task::resolve_execution_claims(&rt).unwrap();
+        let snap = task::resolve_execution_claims(rt.stored()).unwrap();
         let obs_claim = snap.iter().find(|i| i.claim.task_id == owner.id).unwrap();
         assert!(obs_claim.claim.phase.protects_footprint());
         let pr = pr_for(&owner.id, "error: receipt arrived after settlement", 0, '3');
@@ -1915,7 +1970,7 @@ fn ci_failure_branch_receipt_retains_after_settlement_precedes_insertion() {
             sha256_hex(content.as_bytes())
         );
         assert!(
-            task::get_task_artifact(&rt, &owner.id, &path)
+            task::get_task_artifact(rt.stored(), &owner.id, &path)
                 .unwrap()
                 .is_none()
         );
@@ -1932,11 +1987,11 @@ fn ci_failure_branch_receipt_retains_after_settlement_precedes_insertion() {
             applied: false,
         };
         release(&rt, &claim, "release-before-receipt");
-        let reg = TaskRegistryStore::open(&task_registry_path(&rt.global_root())).unwrap();
-        let db = orbit_store::Store::open(&rt.global_root().join("orbit.db")).unwrap();
+        let reg = TaskRegistryStore::open(&task_registry_path(&rt.base().global_root())).unwrap();
+        let db = orbit_store::Store::open(&rt.base().global_root().join("orbit.db")).unwrap();
         let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
             reg,
-            rt.workspace_id().unwrap(),
+            rt.base().workspace_id().unwrap(),
             db,
         )
         .unwrap();
@@ -2021,7 +2076,7 @@ fn ci_failure_sweep_tags_repairs_with_the_failing_runner_os() {
     std::fs::create_dir_all(&workflows).unwrap();
     let yml = "name: macOS CI\non: push\njobs:\n  sandbox:\n    name: Sandbox\n    runs-on: macos-14\n    steps:\n      - run: make test\n";
     std::fs::write(workflows.join("ci-macos.yml"), yml).unwrap();
-    let rt = OrbitRuntime::from_roots(&g, &ws).unwrap();
+    let rt = orbit_core::composition::from_roots(&g, &ws).unwrap();
     let checkout = sha('3');
     let cases = json!([ {"name": "macos", "labels": ["macos-latest"], "tag": "os:macos", "source": "job_labels"}, {"name": "ubuntu", "labels": ["ubuntu-24.04"], "tag": "os:linux", "source": "job_labels"}, {"name": "windows", "labels": ["windows-latest"], "source": "job_labels"}, {"name": "self-hosted", "labels": ["self-hosted", "gpu"], "source": "job_labels"}, {"name": "runs-on", "workflow": "macOS CI", "tag": "os:macos", "source": "workflow_runs_on"}, {"name": "unknown", "source": "unknown"} ]);
     let cases = cases.as_array().unwrap();
@@ -2113,9 +2168,10 @@ fn commit_chain(repo: &Path, count: usize) -> Vec<String> {
 }
 
 /// Record the owner's verified landing of a pull follower's delivery.
-fn record_owner_landing(rt: &OrbitRuntime, task_id: &str, landed: &str) {
+fn record_owner_landing(rt: &Run, task_id: &str, landed: &str) {
     let note = json!({ "delivery": {"pr_number": 7392, "merged_at": "2026-11-01T01:20:00Z", "head_sha": sha('a'), "merge_commit": landed}, "pull_request": 7392, "candidate": sha('b') }).to_string();
     let entry = TaskHistoryEntry {
+        actor: None,
         at: chrono::Utc::now(),
         by: "owner-landing".into(),
         event: "landing_completed".into(),
@@ -2146,8 +2202,8 @@ fn record_owner_landing(rt: &OrbitRuntime, task_id: &str, landed: &str) {
 }
 
 /// Record a successful delivery run that committed and merged `task_id` at `landed`.
-fn record_landing(rt: &OrbitRuntime, task_id: &str, base: &str, landed: &str) {
-    let res = rt.paths().global_dir.join("resources");
+fn record_landing(rt: &Run, task_id: &str, base: &str, landed: &str) {
+    let res = rt.base().paths().global_dir.join("resources");
     std::fs::create_dir_all(res.join("activities")).unwrap();
     std::fs::create_dir_all(res.join("jobs")).unwrap();
     for act in ["git_commit", "pr_complete"] {
@@ -2162,9 +2218,13 @@ fn record_landing(rt: &OrbitRuntime, task_id: &str, base: &str, landed: &str) {
         .insert_job_run("fixture_delivery", 1, chrono::Utc::now(), tids, None)
         .unwrap();
     run.state = JobRunState::Success;
-    rt.sqlite_store()
+    rt.stored()
+        .sqlite_store()
         .unwrap()
-        .write(|tx| tx.job_run().put(&rt.workspace_id().unwrap(), &run, None))
+        .write(|tx| {
+            tx.job_run()
+                .put(&rt.base().workspace_id().unwrap(), &run, None)
+        })
         .unwrap();
     let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({}));
     let c_out = json!({ "phase": "commit", "decision": "performed", "committed": true, "commit_sha": landed, "base_sha": base, "job_run_id": run.run_id, "task_id": task_id });
@@ -2173,7 +2233,7 @@ fn record_landing(rt: &OrbitRuntime, task_id: &str, base: &str, landed: &str) {
         state.record_step(idx, JobRunState::Success, Some(output.clone()), None);
         state.record_pipeline_output(step_id, output);
     }
-    orbit_core::app::run::write_run_state(rt, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(rt.stored(), &run.run_id, &state).unwrap();
 }
 
 /// A red run that completes after its repair landed is not filed again [ORB-14422] / [ORB-20664].

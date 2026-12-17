@@ -8,12 +8,13 @@
 //! Read-only and informational: it reports, and nothing acts on it.
 
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
-use crate::{IDLE_WITH_WORK_DAYS, IdleWithWork, OrbitRuntime};
+use crate::runtime::Host;
+use crate::{IDLE_WITH_WORK_DAYS, IdleWithWork};
 
 const CHECK: &str = "standing-drain";
 
-pub(super) fn standing_drain_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
-    if let Some(owner) = runtime.role().replica_owner() {
+pub(super) fn standing_drain_row(runtime: &Host) -> WorkspaceDoctorResult {
+    if let Some(owner) = runtime.base().role().replica_owner() {
         return row(
             WorkspaceDoctorStatus::Skipped,
             format!(
@@ -22,7 +23,7 @@ pub(super) fn standing_drain_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResul
         );
     }
     let mut intent_unreadable = false;
-    let intent = match crate::app::run::workspace_drain_intent(runtime) {
+    let intent = match crate::app::run::workspace_drain_intent(runtime.stored()) {
         Ok(None) => "off".to_string(),
         Ok(Some(record)) => {
             let at = record
@@ -46,7 +47,7 @@ pub(super) fn standing_drain_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResul
         }
     };
     let keeper = keeper_sentence(runtime);
-    match crate::unit::workspace_auto::drain_idle_with_work(runtime, IDLE_WITH_WORK_DAYS) {
+    match crate::unit::workspace_auto::drain_idle_with_work(runtime.stored(), IDLE_WITH_WORK_DAYS) {
         // An intent this binary cannot read is never a healthy row, even when
         // the idle measure reads (ORB-26041).
         Ok(idle) => row(
@@ -66,7 +67,7 @@ pub(super) fn standing_drain_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResul
 
 /// The keeper's state and effective flags, with a leading space; empty while
 /// the keeper is off, so the off row reads as before.
-fn keeper_sentence(runtime: &OrbitRuntime) -> String {
+fn keeper_sentence(runtime: &Host) -> String {
     let view = match crate::app::run::standing_drain_keeper_view(runtime) {
         Ok(view) => view,
         Err(error) => return format!(" Standing-drain keeper: unreadable ({error})."),
@@ -145,6 +146,7 @@ fn row(status: WorkspaceDoctorStatus, message: String) -> WorkspaceDoctorResult 
         status,
         message,
         remediation: None,
+        call: None,
         duration_ms: 0,
     }
 }

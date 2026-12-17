@@ -43,16 +43,6 @@ struct Counts {
     origin: [u64; ORIGINS.len()],
 }
 
-impl Default for Counts {
-    fn default() -> Self {
-        Self {
-            total: 0,
-            lineage: [0; LINEAGES.len()],
-            origin: [0; ORIGINS.len()],
-        }
-    }
-}
-
 impl Counts {
     fn record(&mut self, regression_from_types: &[Option<TaskType>], tags: &[String]) {
         self.total += 1;
@@ -78,6 +68,16 @@ impl Counts {
             "lineage": series(&LINEAGES, &self.lineage),
             "origin": series(&ORIGINS, &self.origin),
         })
+    }
+}
+
+impl Default for Counts {
+    fn default() -> Self {
+        Self {
+            total: 0,
+            lineage: [0; LINEAGES.len()],
+            origin: [0; ORIGINS.len()],
+        }
     }
 }
 

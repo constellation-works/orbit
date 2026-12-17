@@ -9,7 +9,6 @@ use orbit_config::ResourceThrottleSettings;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -19,7 +18,27 @@ use super::{
 };
 
 /// Background sampling stops once admission has not been consulted this long.
-const RESOURCE_TICK_IDLE: Duration = Duration::from_secs(300);
+pub(super) const RESOURCE_TICK_IDLE: Duration = Duration::from_secs(300);
+
+#[derive(Default)]
+pub(super) struct SamplingState {
+    pub(super) demand: Option<Instant>,
+    pub(super) sampling: bool,
+}
+
+impl SamplingState {
+    pub(super) fn retire_if_idle(&mut self, now: Instant) -> bool {
+        if self
+            .demand
+            .is_none_or(|at| now.duration_since(at) > RESOURCE_TICK_IDLE)
+        {
+            self.sampling = false;
+            true
+        } else {
+            false
+        }
+    }
+}
 
 /// Shared probe and evaluator for one runtime or serving host.
 pub struct HostResourceMonitor {
@@ -30,9 +49,8 @@ pub struct HostResourceMonitor {
     /// Whether admission checks keep the evaluator fed between drain passes.
     /// Off for injected probes, whose fixtures drive every sample themselves.
     background: bool,
-    /// Last admission consult, read by the background sampler to retire.
-    demand: Mutex<Option<Instant>>,
-    sampling: AtomicBool,
+    /// Demand and sampler ownership change together, including spawn failures.
+    pub(super) sampling: Mutex<SamplingState>,
     /// The last reported admission, so each transition is logged once.
     reported: Mutex<ResourceAdmission>,
     /// The sample (identity and path set) last synced through the shared
@@ -50,8 +68,7 @@ impl HostResourceMonitor {
             evaluator: Mutex::new(ResourcePressureEvaluator::default()),
             history_path: None,
             background: false,
-            demand: Mutex::new(None),
-            sampling: AtomicBool::new(false),
+            sampling: Mutex::new(SamplingState::default()),
             reported: Mutex::new(ResourceAdmission::default()),
             shared_synced: Mutex::new(None),
         }
@@ -60,13 +77,6 @@ impl HostResourceMonitor {
     /// Share bounded, freshness-checked hysteresis across processes on this host.
     pub fn with_shared_history(mut self, global_root: &std::path::Path) -> Self {
         self.history_path = Some(global_root.join("cache/host-resource-pressure.json"));
-        self
-    }
-
-    /// Keep sampling in the background while admission is being consulted.
-    #[must_use]
-    pub fn sampled_in_background(mut self) -> Self {
-        self.background = true;
         self
     }
 
@@ -81,75 +91,6 @@ impl HostResourceMonitor {
         let admission = ResourceAdmission::from_status(&self.snapshot(paths));
         self.report_transition(&admission);
         admission
-    }
-
-    fn report_transition(&self, admission: &ResourceAdmission) {
-        let mut reported = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
-        match (&reported.throttle, &admission.throttle) {
-            (None, Some(throttle)) => tracing::warn!(
-                target: "orbit.core.host_resource",
-                "admissions throttled: {}",
-                throttle.describe()
-            ),
-            (Some(_), None) => tracing::info!(
-                target: "orbit.core.host_resource",
-                "admissions resumed: host resources are back below their resume marks"
-            ),
-            _ => {}
-        }
-        if reported.unknown.is_empty() && !admission.unknown.is_empty() {
-            tracing::warn!(
-                target: "orbit.core.host_resource",
-                "resource telemetry unknown ({}); admission fails open",
-                admission.unknown.join(", ")
-            );
-        } else if !reported.unknown.is_empty() && admission.unknown.is_empty() {
-            tracing::info!(
-                target: "orbit.core.host_resource",
-                "resource telemetry available again"
-            );
-        }
-        *reported = admission.clone();
-    }
-
-    fn keep_sampling(self: &Arc<Self>, paths: &[PathBuf]) {
-        if !self.background {
-            return;
-        }
-        *self.demand.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
-        if self.sampling.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let monitor: Weak<Self> = Arc::downgrade(self);
-        let paths = paths.to_vec();
-        let spawned = std::thread::Builder::new()
-            .name("orbit-host-resource".into())
-            .spawn(move || {
-                loop {
-                    std::thread::sleep(RESOURCE_TICK_INTERVAL);
-                    let Some(monitor) = monitor.upgrade() else {
-                        return;
-                    };
-                    let idle = monitor
-                        .demand
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .is_none_or(|at| at.elapsed() > RESOURCE_TICK_IDLE);
-                    if idle {
-                        monitor.sampling.store(false, Ordering::Release);
-                        return;
-                    }
-                    monitor.snapshot(&paths);
-                }
-            });
-        if let Err(error) = spawned {
-            self.sampling.store(false, Ordering::Release);
-            tracing::warn!(
-                target: "orbit.core.host_resource",
-                %error,
-                "background resource sampling unavailable; pressure is evaluated per admission pass"
-            );
-        }
     }
 
     pub fn snapshot(&self, paths: &[PathBuf]) -> HostResourceStatus {
@@ -236,6 +177,83 @@ impl HostResourceMonitor {
             }
         }
         evaluator.evaluate(self.probe.sample(paths), &self.settings, Utc::now())
+    }
+
+    fn report_transition(&self, admission: &ResourceAdmission) {
+        let mut reported = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
+        match (&reported.throttle, &admission.throttle) {
+            (None, Some(throttle)) => tracing::warn!(
+                target: "orbit.core.host_resource",
+                "admissions throttled: {}",
+                throttle.describe()
+            ),
+            (Some(_), None) => tracing::info!(
+                target: "orbit.core.host_resource",
+                "admissions resumed: host resources are back below their resume marks"
+            ),
+            _ => {}
+        }
+        if reported.unknown.is_empty() && !admission.unknown.is_empty() {
+            tracing::warn!(
+                target: "orbit.core.host_resource",
+                "resource telemetry unknown ({}); admission fails open",
+                admission.unknown.join(", ")
+            );
+        } else if !reported.unknown.is_empty() && admission.unknown.is_empty() {
+            tracing::info!(
+                target: "orbit.core.host_resource",
+                "resource telemetry available again"
+            );
+        }
+        *reported = admission.clone();
+    }
+
+    fn keep_sampling(self: &Arc<Self>, paths: &[PathBuf]) {
+        if !self.background {
+            return;
+        }
+        let mut sampling = self.sampling.lock().unwrap_or_else(PoisonError::into_inner);
+        sampling.demand = Some(Instant::now());
+        if sampling.sampling {
+            return;
+        }
+        sampling.sampling = true;
+        let monitor: Weak<Self> = Arc::downgrade(self);
+        let paths = paths.to_vec();
+        let spawned = std::thread::Builder::new()
+            .name("orbit-host-resource".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(RESOURCE_TICK_INTERVAL);
+                    let Some(monitor) = monitor.upgrade() else {
+                        return;
+                    };
+                    let idle = monitor
+                        .sampling
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .retire_if_idle(Instant::now());
+                    if idle {
+                        return;
+                    }
+                    monitor.snapshot(&paths);
+                }
+            });
+        if let Err(error) = spawned {
+            sampling.sampling = false;
+            tracing::warn!(
+                target: "orbit.core.host_resource",
+                %error,
+                "background resource sampling unavailable; pressure is evaluated per admission pass"
+            );
+        }
+    }
+
+    /// Keep sampling in the background while admission is being consulted.
+    #[must_use]
+    pub fn sampled_in_background(mut self) -> Self {
+        self.background = true;
+        self
     }
 }
 

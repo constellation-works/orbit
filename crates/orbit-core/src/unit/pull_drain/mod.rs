@@ -4,15 +4,10 @@
 //! runs over are adapters (`adapter::engine_host::actions::pull`).
 
 mod candidate;
-
 mod crew_health;
-
 mod drain;
-
 mod job_port;
-
 mod refill;
-
 mod settle;
 
 pub(crate) use crew_health::record_pool_crew_health;

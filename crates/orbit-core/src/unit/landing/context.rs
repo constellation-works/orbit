@@ -3,14 +3,16 @@
 use orbit_common::OrbitError;
 use orbit_engine::{HandoffLandingContext, HandoffLandingStep, HandoffLandingUpdate};
 use orbit_store::contract::{ClaimMutation, HandoffObservation, LandingStopDisposition};
-use orbit_types::workflow::handoff::AcceptedHandoff;
 use orbit_types::workflow::handoff::HandoffDelivery;
+use orbit_types::workflow::handoff::{AcceptedHandoff, HandoffAuthorizationSource};
 use serde_json::{Value, json};
 
 use super::attempt;
 use super::attempt::missing_attempt;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// The owner state one landing attempt runs against.
 ///
@@ -18,7 +20,7 @@ use crate::app::task;
 /// merge intent this owner has not resolved. The activity treats none of it
 /// as evidence that anything merged.
 pub(crate) fn handoff_landing_context(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     handoff_id: &str,
 ) -> Result<HandoffLandingContext, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
@@ -45,7 +47,10 @@ pub(crate) fn handoff_landing_context(
     let security_state_review_required = orbit_types::task::requires_security_state_review(
         &task::get_task(rt, &accepted.handoff.task_id)?.tags,
     );
+    let authorization =
+        crate::unit::distributed::admission_claims(rt)?.current_landing_authorization(&accepted)?;
     Ok(HandoffLandingContext {
+        operator_approved: matches!(authorization.source, HandoffAuthorizationSource::Operator),
         security_state_review_required,
         handoff_id: accepted.handoff_id,
         task_id: accepted.handoff.task_id,
@@ -53,12 +58,14 @@ pub(crate) fn handoff_landing_context(
         producing_run_id: accepted.handoff.run_id,
         candidate: accepted.handoff.candidate,
         unresolved_merge_intent: claim.unresolved_merge_intent,
-        workspace_path: rt.paths().repo_root.clone(),
+        workspace_path: rt.base().paths().repo_root.clone(),
         owed_hosted_checks,
         // [ORB-15956] A repair claim has spent the one automatic repair.
         automatic_repair_spent: claim.claim.repair.is_some() || requeued,
-        owner_distributed_completion_done: crate::unit::distributed::owner_completion_authority(rt)
-            .is_some(),
+        owner_distributed_completion_done: crate::unit::distributed::owner_completion_authority(
+            rt.base(),
+        )
+        .is_some(),
     })
 }
 
@@ -69,18 +76,18 @@ pub(crate) fn handoff_landing_context(
 /// of reaching an external merge. The required validation commands are the
 /// owner's own, captured at acceptance — never anything the step supplied.
 pub(crate) fn record_handoff_landing(
-    rt: &OrbitRuntime,
+    rt: &Run,
     update: &HandoffLandingUpdate,
 ) -> Result<(), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
-    let (claim, accepted) = task::landing_claim(rt, &update.handoff_id)?;
-    let mut context = attempt::landing_invocation(rt, &claim);
-    let attempt = attempt::landing_attempt(rt, &update.handoff_id)?
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let (claim, accepted) = task::landing_claim(rt.stored(), &update.handoff_id)?;
+    let mut context = attempt::landing_invocation(rt.base(), &claim);
+    let attempt = attempt::landing_attempt(rt.stored(), &update.handoff_id)?
         .ok_or_else(|| missing_attempt(&update.handoff_id))?
         .attempt;
     let completing = matches!(update.step, HandoffLandingStep::Complete);
     let previous_task = completing
-        .then(|| task::get_task(rt, &accepted.handoff.task_id))
+        .then(|| task::get_task(rt.stored(), &accepted.handoff.task_id))
         .transpose()?;
     // Retain the exact delivery identity in the durable completion note,
     // including paths with no external merge, so failed friction writes
@@ -172,9 +179,9 @@ pub(crate) fn record_handoff_landing(
     {
         context = context.with_handoff_observation(landing_observation(rt, update, &accepted)?);
     }
-    task::mutate_execution_claim(rt, Some(&context), &mutation_id, &mutation)?;
+    task::mutate_execution_claim(rt.host(), Some(&context), &mutation_id, &mutation)?;
     if let Some(previous_task) = previous_task {
-        let task = task::get_task(rt, &previous_task.id)?;
+        let task = task::get_task(rt.stored(), &previous_task.id)?;
         task::record_resolves_side_effects(rt, previous_task.status, &task);
     }
     Ok(())
@@ -183,14 +190,14 @@ pub(crate) fn record_handoff_landing(
 /// Record that the live attempt of `handoff_id` waits for its base, as
 /// a claim-scoped history event. The same reason replays its receipt.
 pub(crate) fn record_handoff_landing_wait(
-    rt: &OrbitRuntime,
+    rt: &Host,
     handoff_id: &str,
     reason: &str,
 ) -> Result<(), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
-    let (claim, _) = task::landing_claim(rt, handoff_id)?;
-    let context = attempt::landing_invocation(rt, &claim);
-    let attempt = attempt::landing_attempt(rt, handoff_id)?
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
+    let context = attempt::landing_invocation(rt.base(), &claim);
+    let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
         .ok_or_else(|| missing_attempt(handoff_id))?
         .attempt;
     let digest = orbit_common::security::release::sha256_hex(reason.as_bytes());
@@ -209,15 +216,15 @@ pub(crate) fn record_handoff_landing_wait(
 /// Append a narrowly permitted CI observation through the current landing
 /// claim. The store validates both the event and the live attempt.
 pub(crate) fn record_handoff_landing_history(
-    rt: &OrbitRuntime,
+    rt: &Host,
     handoff_id: &str,
     event: &str,
     note: &str,
 ) -> Result<(), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
-    let (claim, _) = task::landing_claim(rt, handoff_id)?;
-    let context = attempt::landing_invocation(rt, &claim);
-    let attempt = attempt::landing_attempt(rt, handoff_id)?
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
+    let context = attempt::landing_invocation(rt.base(), &claim);
+    let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
         .ok_or_else(|| missing_attempt(handoff_id))?
         .attempt;
     let digest = orbit_common::security::release::sha256_hex(note.as_bytes());
@@ -240,15 +247,15 @@ pub(crate) fn record_handoff_landing_history(
 /// The store admits it only while the claim is handed off to that attempt,
 /// so the owner's landing never sends an unscoped task write.
 pub(crate) fn record_handoff_landing_completion_hold(
-    rt: &OrbitRuntime,
+    rt: &Host,
     handoff_id: &str,
     history: &orbit_types::task::TaskHistoryEntry,
     comment: &str,
 ) -> Result<(), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
-    let (claim, _) = task::landing_claim(rt, handoff_id)?;
-    let context = attempt::landing_invocation(rt, &claim);
-    let attempt = attempt::landing_attempt(rt, handoff_id)?
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
+    let context = attempt::landing_invocation(rt.base(), &claim);
+    let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
         .ok_or_else(|| missing_attempt(handoff_id))?
         .attempt;
     let digest = orbit_common::security::release::sha256_hex(comment.as_bytes());
@@ -266,7 +273,7 @@ pub(crate) fn record_handoff_landing_completion_hold(
 }
 
 fn landing_observation(
-    rt: &OrbitRuntime,
+    rt: &Run,
     update: &HandoffLandingUpdate,
     accepted: &AcceptedHandoff,
 ) -> Result<HandoffObservation, OrbitError> {
@@ -294,7 +301,7 @@ fn landing_observation(
         footprint_widening: accepted.handoff.footprint_widening.clone(),
         candidate: accepted.handoff.candidate.clone(),
         required_commands: accepted.required_commands.clone(),
-        owner_completion_authority: crate::unit::distributed::owner_completion_authority(rt),
+        owner_completion_authority: crate::unit::distributed::owner_completion_authority(rt.base()),
         // Acceptance observed the review's base and repository; the store
         // rechecks the review evidence the handoff pinned without them.
         review: None,

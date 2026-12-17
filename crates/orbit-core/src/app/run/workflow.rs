@@ -11,17 +11,20 @@ use super::{
     Command, Operation, ResumeSubmissionProfile, ResumeSubmissionReceipt, RunListFilter,
     RunListProfile,
 };
+use crate::ShipMode;
 use crate::app::run::{
     ActivityInvocationEvidence, JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run,
     run_display_steps, run_execution_progress_to_json, trim_full_show_agent_invocation_answer,
 };
 use crate::app::run::{ShipModeResolutionProfile, ShipSubmissionProfile};
 use crate::app::tool_fields::serialize_error;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::audit::run::{
     MAX_RECOVERY_ATTEMPTS, RECOVERY_FETCH_PER_RUN, RunExecutionProgress, RunRecoveryAttempts,
 };
 use crate::runtime::audit::tag_instructions::RunTagInstructions;
-use crate::{OrbitRuntime, ShipMode};
 
 const DEFAULT_RUN_LIST_LIMIT: usize = 25;
 
@@ -48,7 +51,7 @@ impl<'a> Command<'a, Value> {
         trigger: JobRunTrigger,
     ) -> Self {
         Self::new(Operation::of(verb, &input), move |core| {
-            dispatch(core.runtime(), session, verb, input, agent, model, trigger)
+            dispatch(core.run()?, session, verb, input, agent, model, trigger)
         })
     }
 }
@@ -56,7 +59,7 @@ impl<'a> Command<'a, Value> {
 /// Run a workflow operation. `trigger` is the provenance of a run this call
 /// submits.
 fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &orbit_types::tool::ToolSessionContext,
     verb: WorkflowVerb,
     input: Value,
@@ -74,7 +77,7 @@ fn dispatch(
             runtime,
             input,
             trigger,
-            &actor(runtime, agent.as_deref(), model.as_deref()),
+            &actor(runtime.base(), agent.as_deref(), model.as_deref()),
         ),
         WorkflowVerb::RunList => list(runtime, input),
         WorkflowVerb::RunResume if input.get("source_repair").is_some() => {
@@ -90,7 +93,7 @@ fn dispatch(
                 &["task_id"],
                 "task_id",
             )?;
-            let actor = actor(runtime, agent.as_deref(), model.as_deref());
+            let actor = actor(runtime.base(), agent.as_deref(), model.as_deref());
             let landing = crate::app::task::land_task_pull_request(runtime, &id, Some(&actor))?;
             serde_json::to_value(landing).map_err(serialize_error("serialize landing"))
         }
@@ -100,15 +103,16 @@ fn dispatch(
                 &["task_id"],
                 "task_id",
             )?;
-            let actor = actor(runtime, agent.as_deref(), model.as_deref());
-            let refresh = crate::app::task::refresh_task_pull_request(runtime, &id, Some(&actor))?;
+            let actor = actor(runtime.base(), agent.as_deref(), model.as_deref());
+            let refresh =
+                crate::app::task::refresh_task_pull_request(runtime.host(), &id, Some(&actor))?;
             serde_json::to_value(refresh).map_err(serialize_error("serialize refresh"))
         }
     }
 }
 
 fn ship(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -125,13 +129,13 @@ fn ship(
         .map(|raw| ShipMode::parse(&raw))
         .transpose()?;
     let mode = crate::app::run::resolve_ship_mode(
-        runtime,
+        runtime.base(),
         explicit,
         ShipModeResolutionProfile::BoundRuntimeOnly,
     )?;
     let base = optional_string(&input, "base")?;
     let allowed_crews = parse_optional_string_array_field(&input, "allowed_crews")?;
-    let actor = actor(runtime, agent.as_deref(), model.as_deref());
+    let actor = actor(runtime.base(), agent.as_deref(), model.as_deref());
     let claim_token = optional_string(&input, "claim_token")?;
     let review = review_layer(&input)?;
     let receipt = super::submission::submit_ship(
@@ -142,7 +146,7 @@ fn ship(
             task_ids: &task_ids,
             // [ORB-11187] Completion authority is an operator decision made at the
             // CLI; this tool surface does not advertise or accept it.
-            completion: crate::application::workflow::CompletionPolicy::Review,
+            completion: crate::app::run::CompletionPolicy::Review,
             allowed_crews: &allowed_crews,
             actor: Some(&actor),
             claim_token: claim_token.as_deref(),
@@ -181,24 +185,27 @@ pub(super) fn review_layer(
 /// dashboard about lineage instead of each reader seeing a different half of
 /// the truth. An unreadable state degrades to an empty list rather than
 /// failing the read.
-fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, OrbitError> {
+fn show(runtime: &Run, input: Value, observed: bool) -> Result<Value, OrbitError> {
     let id = orbit_common::protocol::tool_input::required_string(&input, &["id"], "id")?;
     let run = if observed {
-        crate::app::run::show_job_run_observed(runtime, &id)?
+        crate::app::run::show_job_run_observed(runtime.stored(), &id)?
     } else {
         crate::app::run::show_job_run(runtime, &id)?
     };
-    let state = crate::app::run::read_run_state(runtime, &run.run_id)
+    let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
         .ok()
         .flatten();
-    let recovery = runtime.collect_run_recovery_attempts(&run.run_id).ok();
+    let recovery = runtime
+        .stored()
+        .collect_run_recovery_attempts(&run.run_id)
+        .ok();
     // An unreadable invocation store shows every activity as `unavailable`,
     // never as a failed read of the run.
-    let evidence =
-        crate::app::run::activity_invocation_evidence(runtime, &run.run_id).unwrap_or_default();
-    let url = runtime.run_permalink_url(&run);
+    let evidence = crate::app::run::activity_invocation_evidence(runtime.stored(), &run.run_id)
+        .unwrap_or_default();
+    let url = crate::runtime::run_permalink_url(runtime.stored(), &run);
     let mut value = run_json_enriched(
-        runtime,
+        runtime.stored(),
         &run,
         state.as_ref(),
         Some(&evidence),
@@ -206,6 +213,7 @@ fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, O
         url.as_deref(),
     );
     let progress = runtime
+        .stored()
         .collect_run_execution_progress(&run.run_id)
         .unwrap_or_else(|_| RunExecutionProgress::unavailable());
     // [ORB-13899] One run, so the invocation also gets its child's evidence:
@@ -222,6 +230,7 @@ fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, O
     // reader can tell why an agent followed them; `unavailable` when the
     // audit trail cannot be read.
     value["tag_instructions"] = runtime
+        .stored()
         .collect_run_tag_instructions(&run.run_id)
         .unwrap_or_else(|_| RunTagInstructions::unavailable())
         .to_json();
@@ -241,7 +250,7 @@ fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, O
 /// `list` deliberately does not carry `execution_progress` [ORB-11752]:
 /// that evidence costs an audit scan plus a liveness probe per open child,
 /// the right price for one deliberate `show` and the wrong one for a page.
-fn list(runtime: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> {
+fn list(runtime: &Run, input: Value) -> Result<Value, OrbitError> {
     let states = optional_string(&input, "state")?
         .map(|token| RunListProfile::Workflow.parse_state(&token))
         .transpose()
@@ -268,12 +277,12 @@ fn list(runtime: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> {
     )?;
     // Default list stays the enriched projection. A summary mode, if added,
     // must be an explicit opt-in and cannot replace this path [ORB-11625].
-    let (items, _reads) = project_workflow_run_list(runtime, &runs)?;
+    let (items, _reads) = project_workflow_run_list(runtime.stored(), &runs)?;
     Ok(json!({ "items": items }))
 }
 
 fn project_workflow_run_list(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     runs: &[JobRun],
 ) -> Result<(Vec<Value>, RunListProjectionReads), OrbitError> {
     let reads = RunListProjectionReads {
@@ -313,13 +322,13 @@ fn project_workflow_run_list(
 }
 
 fn resume(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
 ) -> Result<Value, OrbitError> {
     let id = orbit_common::protocol::tool_input::required_string(&input, &["id"], "id")?;
-    let actor = actor(runtime, agent.as_deref(), model.as_deref());
+    let actor = actor(runtime.base(), agent.as_deref(), model.as_deref());
     let claim_token = optional_string(&input, "claim_token")?;
     let invoke =
         crate::app::run::submit_resume_run(runtime, &id, Some(&actor), claim_token.as_deref())?;
@@ -330,7 +339,7 @@ fn optional_string(input: &Value, field: &str) -> Result<Option<String>, OrbitEr
     orbit_common::protocol::tool_input::optional_string(input, field)
 }
 
-fn actor(runtime: &OrbitRuntime, agent: Option<&str>, model: Option<&str>) -> String {
+fn actor(runtime: &Base, agent: Option<&str>, model: Option<&str>) -> String {
     normalize_optional_attribution_label(model.or(agent), model)
         .unwrap_or_else(|| runtime.actor_label().to_string())
 }
@@ -361,7 +370,7 @@ fn parse_limit(input: &Value) -> Result<usize, OrbitError> {
 /// [ORB-12255] A worker that left the record empty still has its steps in
 /// the audit trail; `steps_source` names which one answered.
 fn run_json_enriched(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run: &JobRun,
     state: Option<&PipelineState>,
     evidence: Option<&[ActivityInvocationEvidence]>,

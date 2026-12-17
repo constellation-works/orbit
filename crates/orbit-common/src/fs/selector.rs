@@ -413,6 +413,31 @@ pub fn canonical_selector_in_workspace(
     }
 }
 
+/// Extract the unnormalized path from a context-file selector without allocating.
+///
+/// The boolean is true only for `dir:` selectors. Pathless `module:` and
+/// `command:` selectors, and symbols without a nonempty path followed by `#`,
+/// return `None`. Bare paths are returned unchanged. This is extraction, not
+/// full selector validation; file and directory paths may be empty.
+pub fn selector_path(selector: &str) -> Option<(&str, bool)> {
+    if let Some(path) = selector.strip_prefix("file:") {
+        Some((path, false))
+    } else if let Some(path) = selector.strip_prefix("dir:") {
+        Some((path, true))
+    } else if let Some(remainder) = selector.strip_prefix("symbol:") {
+        let (path, _) = remainder.split_once('#')?;
+        if path.is_empty() {
+            None
+        } else {
+            Some((path, false))
+        }
+    } else if selector.starts_with("module:") || selector.starts_with("command:") {
+        None
+    } else {
+        Some((selector, false))
+    }
+}
+
 /// Return the filesystem anchor path for a selector or legacy path-like input.
 ///
 /// For `symbol:` selectors this strips the symbol metadata and returns only the

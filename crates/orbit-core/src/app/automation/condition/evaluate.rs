@@ -11,8 +11,10 @@ use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, RoutineDefinit
 
 use super::facts;
 use super::host::{self, Target};
-use crate::OrbitRuntime;
 use crate::app::automation::consumer_key;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// A definition carrying a condition, with what it fires.
 pub(crate) struct ConditionDefinition<'a> {
@@ -73,16 +75,16 @@ impl<'a> ConditionDefinition<'a> {
 }
 
 /// The clock cadence a hold's continuity limit is measured against.
-fn cadence_seconds(runtime: &OrbitRuntime) -> u64 {
-    crate::application::contracts::load_clock_settings(&runtime.global_root())
+fn cadence_seconds(runtime: &Base) -> u64 {
+    orbit_clock::load_clock_settings(&runtime.global_root())
         .map(|settings| settings.cadence_seconds)
         .unwrap_or(60)
 }
 
 /// Why this checkout may not fire a workspace or task condition: a replica,
 /// a workspace owned by another host, or an unresolved owner (§4).
-pub(crate) fn condition_refusal(runtime: &OrbitRuntime) -> Option<&'static str> {
-    if runtime.role().is_replica() {
+pub(crate) fn condition_refusal(runtime: &Stored) -> Option<&'static str> {
+    if runtime.base().role().is_replica() {
         return Some("replica_checkout");
     }
     crate::app::automation::resolve_delivery_ownership(runtime, None).refusal()
@@ -90,7 +92,7 @@ pub(crate) fn condition_refusal(runtime: &OrbitRuntime) -> Option<&'static str> 
 
 /// The consumer key of a condition definition.
 pub(crate) fn condition_consumer(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     carrier: ConditionCarrier,
     name: &str,
 ) -> Result<String, OrbitError> {
@@ -99,13 +101,13 @@ pub(crate) fn condition_consumer(
 
 /// One firing pass for a condition definition on this host.
 pub(crate) fn evaluate_condition_definition(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &ConditionDefinition<'_>,
     dry_run: bool,
     now: DateTime<Utc>,
 ) -> Result<ConditionDiagnostic, OrbitError> {
     let checked = definition.checked()?;
-    let consumer = condition_consumer(runtime, definition.carrier, definition.name)?;
+    let consumer = condition_consumer(runtime.stored(), definition.carrier, definition.name)?;
     let epoch = definition.epoch()?;
     let host = host::Host {
         runtime,
@@ -115,24 +117,24 @@ pub(crate) fn evaluate_condition_definition(
         consumer: &consumer,
     };
     evaluate_condition(
-        &runtime.sqlite_store()?,
+        &runtime.stored().sqlite_store()?,
         &host,
         ConditionEvaluation {
             consumer: &consumer,
             epoch: &epoch,
             trigger: definition.condition,
             enabled: definition.enabled,
-            refusal: condition_refusal(runtime),
+            refusal: condition_refusal(runtime.stored()),
             dry_run,
             now,
-            cadence_seconds: cadence_seconds(runtime),
+            cadence_seconds: cadence_seconds(runtime.base()),
         },
     )
     .map_err(automation_error_to_orbit)
 }
 
 pub(crate) fn evaluate_routine_condition(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -143,7 +145,7 @@ pub(crate) fn evaluate_routine_condition(
 }
 
 pub(crate) fn evaluate_auto_task_condition(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -156,7 +158,7 @@ pub(crate) fn evaluate_auto_task_condition(
 /// Evaluate a `when:` guard over the workspace at a due moment. A guard that
 /// does not check or cannot be read is unknown, which holds the fire.
 pub(crate) fn evaluate_guard(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     source: &str,
     clause: &str,
     carrier: ConditionCarrier,

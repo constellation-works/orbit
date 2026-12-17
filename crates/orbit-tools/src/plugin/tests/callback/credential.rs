@@ -1,7 +1,7 @@
 #[cfg(unix)]
-use super::super::super::callback::resolve_plugin_callback;
-#[cfg(unix)]
 use super::{mint, present_descriptor};
+#[cfg(unix)]
+use crate::plugin::callback::resolve_plugin_callback;
 
 /// A backend can put any file it likes on the number, so the record has to
 /// prove the host wrote it: its own token must name the very inode the caller

@@ -58,13 +58,16 @@ use orbit_common::OrbitError;
 use orbit_store::contract::{AuditEventFilter, JobRunOrder, JobRunQuery};
 use orbit_types::task::TaskStatus;
 use orbit_types::telemetry::AuditEventStatus;
-use orbit_types::workflow::{self, DeliveryRefusal, JobRun, JobRunState};
+use orbit_types::workflow::{
+    self, DeliveryRefusal, JobRun, JobRunState, RunCompletion, run_completion,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Audit tool name of every adoption decision about an interrupted leaf.
@@ -152,14 +155,14 @@ enum Verdict {
 /// runs, and the pass's own error when it could not read its candidates.
 /// Never fails: the drain step that calls it must not end the drain.
 pub(crate) fn adopt_orphaned_deliveries(
-    rt: &OrbitRuntime,
+    rt: &Run,
     authority: &AdoptionAuthority<'_>,
     now: DateTime<Utc>,
 ) -> Value {
-    if rt.is_write_free() || authority.budget == 0 {
+    if rt.stored().is_write_free() || authority.budget == 0 {
         return json!({ "adopted": [], "skipped": [] });
     }
-    if let Some(throttle) = rt.resource_admission().throttle {
+    if let Some(throttle) = rt.host().resource_admission().throttle {
         return json!({ "adopted": [], "skipped": [], "resource_throttle": throttle });
     }
     // A worker that died since the last pass still reads as running.
@@ -172,14 +175,18 @@ pub(crate) fn adopt_orphaned_deliveries(
             "could not reconcile delivery leaves before adoption; using stored states",
         );
     }
-    let interrupted = match rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        job_id: Some(workflow::TASK_PR_PIPELINE_JOB.to_string()),
-        states: vec![JobRunState::Interrupted, JobRunState::Held],
-        order_by: JobRunOrder::Recency,
-        limit: Some(ADOPTION_SCAN_LIMIT),
-        include_steps: true,
-        ..JobRunQuery::default()
-    }) {
+    let interrupted = match rt
+        .stored()
+        .stores()
+        .jobs()
+        .list_job_runs_filtered(&JobRunQuery {
+            job_id: Some(workflow::TASK_PR_PIPELINE_JOB.to_string()),
+            states: vec![JobRunState::Interrupted, JobRunState::Held],
+            order_by: JobRunOrder::Recency,
+            limit: Some(ADOPTION_SCAN_LIMIT),
+            include_steps: true,
+            ..JobRunQuery::default()
+        }) {
         Ok(runs) => runs,
         Err(error) => {
             tracing::warn!(
@@ -217,7 +224,7 @@ pub(crate) fn adopt_orphaned_deliveries(
         // A run an earlier pass decided, or a retry resumed, is not this
         // pass's to consider: spare it the audit read below. A failed
         // read falls through, so the verdict reports it as before.
-        if adoption_already_resolved(rt, &run) {
+        if adoption_already_resolved(rt.stored(), &run) {
             continue;
         }
         // Outside the window and upgrade interruptions are not this
@@ -236,7 +243,7 @@ pub(crate) fn adopt_orphaned_deliveries(
         // adoption's activity window independent of when a reader happened
         // to discover a dead worker, and never extend an older terminal row.
         let activity_at = if run.state == JobRunState::Interrupted {
-            match rt.latest_run_audit_timestamp(&run.run_id) {
+            match rt.stored().latest_run_audit_timestamp(&run.run_id) {
                 Ok(activity) => activity,
                 Err(error) => {
                     tracing::warn!(
@@ -291,7 +298,7 @@ pub(crate) fn adopt_orphaned_deliveries(
                         "drain left an interrupted delivery leaf alone",
                     );
                     audit_orphan_adoption(
-                        rt,
+                        rt.stored(),
                         &run,
                         authority.drain_run_id,
                         json!({
@@ -329,18 +336,18 @@ pub(crate) fn adopt_orphaned_deliveries(
 
 /// Whether `run` is adopted, and if not, why.
 fn adoption_verdict(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     authority: &AdoptionAuthority<'_>,
     reads: &mut PassReads,
 ) -> Verdict {
     let skip = |skip: Skip| Verdict::Skip(skip);
-    match rt.stores().jobs().job_run_retries(&run.run_id, 1) {
+    match rt.stored().stores().jobs().job_run_retries(&run.run_id, 1) {
         Ok(retries) if !retries.is_empty() => return Verdict::Ignore,
         Ok(_) => {}
         Err(error) => return skip(Skip::unreadable("read the run's retries", &error)),
     }
-    match orphan_adoption_decided(rt, &run.run_id) {
+    match orphan_adoption_decided(rt.stored(), &run.run_id) {
         Ok(true) => return Verdict::Ignore,
         Ok(false) => {}
         Err(error) => return skip(Skip::unreadable("read earlier decisions", &error)),
@@ -359,7 +366,7 @@ fn adoption_verdict(
             ),
         ));
     }
-    match claimed_execution_in_pass(rt, &run.run_id, reads) {
+    match claimed_execution_in_pass(rt.stored(), &run.run_id, reads) {
         Ok(false) => {}
         Ok(true) => {
             return skip(Skip::decided(
@@ -374,7 +381,7 @@ fn adoption_verdict(
             ));
         }
     }
-    let state = match crate::app::run::read_run_state(rt, &run.run_id) {
+    let state = match crate::app::run::read_run_state(rt.stored(), &run.run_id) {
         Ok(Some(state)) => state,
         Ok(None) => {
             return skip(Skip::decided(
@@ -402,10 +409,10 @@ fn adoption_verdict(
     if task_ids.is_empty() {
         return skip(Skip::decided("no_task", "the run carries no task"));
     }
-    if let Err(skip) = tasks_wait_on_run(rt, &task_ids) {
+    if let Err(skip) = tasks_wait_on_run(rt.stored(), &task_ids) {
         return Verdict::Skip(skip);
     }
-    let wants_done = input.get("completion").and_then(Value::as_str) == Some("done");
+    let wants_done = run_completion(&input) == Some(RunCompletion::Done);
     let wants_fix = input.get("auto_fix").and_then(Value::as_bool) == Some(true);
     if (wants_done && !authority.completion_done) || (wants_fix && !authority.auto_fix) {
         return skip(Skip::deferred(
@@ -423,8 +430,12 @@ fn adoption_verdict(
             format!("not read after this pass's earlier forge failure: {error}"),
         ));
     }
-    let repo_root = rt.paths().repo_root.clone();
-    match rt.task_pr_forge().open_pull_request(&repo_root, number) {
+    let repo_root = rt.base().paths().repo_root.clone();
+    match rt
+        .host()
+        .task_pr_forge()
+        .open_pull_request(&repo_root, number)
+    {
         Ok(Some(pull)) if pull.head_branch == head => {}
         Ok(_) => {
             return skip(Skip::decided(
@@ -443,7 +454,8 @@ fn adoption_verdict(
     // validation refusal, which would read as final. Load it first so
     // that case defers.
     let catalog = reads.catalog.get_or_insert_with(|| {
-        rt.v2_activity_catalog()
+        rt.host()
+            .v2_activity_catalog()
             .map(|_| ())
             .map_err(|error| error.to_string())
     });
@@ -467,7 +479,7 @@ fn adoption_verdict(
 
 /// Whether a retry already resumed `run` or an earlier pass decided it,
 /// each a reason the pass ignores it. A read that fails is not an answer.
-fn adoption_already_resolved(rt: &OrbitRuntime, run: &JobRun) -> bool {
+fn adoption_already_resolved(rt: &Stored, run: &JobRun) -> bool {
     matches!(
         rt.stores().jobs().job_run_retries(&run.run_id, 1),
         Ok(retries) if !retries.is_empty()
@@ -477,7 +489,7 @@ fn adoption_already_resolved(rt: &OrbitRuntime, run: &JobRun) -> bool {
 /// Whether `run_id` is a claimed execution: its local pull is indexed by
 /// run, and the claims bound to runs are resolved once per pass.
 fn claimed_execution_in_pass(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     reads: &mut PassReads,
 ) -> Result<bool, String> {
@@ -509,13 +521,13 @@ fn claimed_execution_in_pass(
 /// Submit the resume of `run`, re-checking its tasks first: an operator
 /// or the recovery backstop may have moved one since the verdict.
 fn submit_adoption(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     authority: &AdoptionAuthority<'_>,
     pull_request: u64,
 ) -> Verdict {
     let task_ids = run.input.as_ref().map(carried_task_ids).unwrap_or_default();
-    if let Err(skip) = tasks_wait_on_run(rt, &task_ids) {
+    if let Err(skip) = tasks_wait_on_run(rt.stored(), &task_ids) {
         return Verdict::Skip(skip);
     }
     match crate::app::run::submit_resume_run(rt, &run.run_id, Some(authority.drain_run_id), None) {
@@ -528,7 +540,7 @@ fn submit_adoption(
                 "drain adopted the pull request of an interrupted delivery leaf",
             );
             audit_orphan_adoption(
-                rt,
+                rt.stored(),
                 run,
                 authority.drain_run_id,
                 json!({
@@ -550,7 +562,7 @@ fn submit_adoption(
 /// `Err` with the skip when one of `task_ids` no longer waits on its
 /// interrupted run in `review`. A task that no longer exists has moved
 /// on for good; any other unreadable task defers the run.
-fn tasks_wait_on_run(rt: &OrbitRuntime, task_ids: &BTreeSet<String>) -> Result<(), Skip> {
+fn tasks_wait_on_run(rt: &Stored, task_ids: &BTreeSet<String>) -> Result<(), Skip> {
     for task_id in task_ids {
         let task = match task::get_task(rt, task_id) {
             Ok(task) => task,
@@ -576,7 +588,7 @@ fn tasks_wait_on_run(rt: &OrbitRuntime, task_ids: &BTreeSet<String>) -> Result<(
 }
 
 /// Whether an earlier pass already adopted or skipped `run_id`.
-fn orphan_adoption_decided(rt: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
+fn orphan_adoption_decided(rt: &Stored, run_id: &str) -> Result<bool, OrbitError> {
     let decisions = rt
         .stores()
         .host_store()
@@ -592,7 +604,7 @@ fn orphan_adoption_decided(rt: &OrbitRuntime, run_id: &str) -> Result<bool, Orbi
     Ok(!decisions.is_empty())
 }
 
-fn audit_orphan_adoption(rt: &OrbitRuntime, run: &JobRun, drain_run_id: &str, decision: Value) {
+fn audit_orphan_adoption(rt: &Stored, run: &JobRun, drain_run_id: &str, decision: Value) {
     let mut arguments = json!({
         "run_id": run.run_id,
         "job_id": run.job_id,

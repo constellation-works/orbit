@@ -4,10 +4,11 @@
 //! two arms, and the chi-square test of observed arm counts against their
 //! weights.
 
-use crate::application::statistics::{self, SplitMix64};
+use crate::unit::statistics::{self, SplitMix64};
 
 /// Bootstrap resamples per interval.
 const RESAMPLES: usize = 2_000;
+
 /// Every bootstrap stream starts from this seed, mixed with the label of what
 /// it resamples, so a readout is reproducible and its streams independent.
 const SEED: u64 = 0x0e57_a11e_2026_1026;

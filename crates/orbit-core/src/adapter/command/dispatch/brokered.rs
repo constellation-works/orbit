@@ -29,9 +29,9 @@ use std::path::{Path, PathBuf};
 
 use super::audit::{AuditContext, brokered_agent_identity, brokered_role_label};
 use super::execute::{BrokeredAudit, ToolEntryPoint};
-use crate::OrbitRuntime;
 use crate::adapter::tool_host::{ToolHostRun, build_orbit_tool_host};
 use crate::app::resident;
+use crate::runtime::Run;
 use crate::runtime::authorization::{
     is_resident_drain_observation_call, resident_workspace_write_right,
 };
@@ -46,7 +46,7 @@ use crate::runtime::tool_exec::CapabilityEnforcement;
 
 /// Executes a broker's requests for the one run it serves.
 pub(crate) struct RunDispatch {
-    runtime: OrbitRuntime,
+    runtime: Run,
     run: PluginBrokerRun,
     /// The run's worktree, resolved once so a request `cwd` is compared
     /// against the real directory rather than a spelling of it.
@@ -55,7 +55,7 @@ pub(crate) struct RunDispatch {
 }
 
 impl RunDispatch {
-    pub(crate) fn new(runtime: OrbitRuntime, run: PluginBrokerRun) -> Self {
+    pub(crate) fn new(runtime: Run, run: PluginBrokerRun) -> Self {
         let worktree = run
             .caller
             .worktree
@@ -98,8 +98,9 @@ impl RunDispatch {
             .filter(|resolved| resolved.starts_with(&self.worktree))
             .ok_or_else(|| {
                 OrbitError::PolicyDenied(format!(
-                    "the plugin broker runs calls only from within this run's worktree; `{}` is \
-                     not",
+                    "the plugin broker runs calls only from within this run's worktree `{}`; `{}` \
+                     is not",
+                    self.worktree.display(),
                     cwd.display()
                 ))
             })?;
@@ -131,7 +132,9 @@ impl RunDispatch {
         }
         let mut spellings = BTreeSet::from([recorded.to_string()]);
         let registry = orbit_registry::workspace_registry::load_registry_from_read_only(
-            &orbit_registry::workspace_registry::registry_path_for(&self.runtime.global_root()),
+            &orbit_registry::workspace_registry::registry_path_for(
+                &self.runtime.base().global_root(),
+            ),
         )
         .ok()
         .map(|load| load.registry);
@@ -153,10 +156,10 @@ impl RunDispatch {
         // The host runtime serves this run, so its own identities are the
         // run's too, but only once the run's recorded workspace is one of them.
         let mut runtime_identities = Vec::new();
-        if let Ok(id) = self.runtime.workspace_id() {
+        if let Ok(id) = self.runtime.base().workspace_id() {
             runtime_identities.push(id);
         }
-        if let Some(binding) = self.runtime.workspace_runtime_binding() {
+        if let Some(binding) = self.runtime.base().workspace_runtime_binding() {
             runtime_identities.push(binding.logical_workspace_id.clone());
             runtime_identities.push(binding.task_partition_id.clone());
         }
@@ -186,7 +189,7 @@ impl RunDispatch {
         self.run
             .job_run_id
             .as_deref()
-            .filter(|run_id| self.runtime.is_resident_cycle_run(run_id))
+            .filter(|run_id| self.runtime.stored().is_resident_cycle_run(run_id))
             .ok_or_else(|| {
                 OrbitError::CapabilityDenied(format!(
                     "only a resident cycle's run may call '{tool}' through its broker"
@@ -198,14 +201,14 @@ impl RunDispatch {
         let run = &self.run;
         let agent = brokered_agent_identity(run.agent_name.as_deref(), run.model_name.as_deref());
         let mut tool_context = ToolContext {
-            env: self.runtime.env().clone(),
+            env: self.runtime.base().env().clone(),
             cwd: Some(cwd.to_string_lossy().into_owned()),
             session_context,
             allowed_tools: run.allowed_tools.clone(),
             tool_deny_policy: run.tool_deny_policy.clone(),
             agent_name: agent.clone(),
             model_name: agent,
-            proc_spawn_environment: Some(self.runtime.agent_environment(&[])),
+            proc_spawn_environment: Some(self.runtime.base().agent_environment(&[])),
             fs_profile: Some(run.caller.fs_profile.name.clone()),
             activity_binding: run.job_run_id.clone().map(|job_run_id| ActivityBinding {
                 job_run_id,
@@ -285,9 +288,7 @@ impl BrokerDispatch for RunDispatch {
             EntryPoint::Mcp => ToolEntryPoint::Mcp,
         };
         crate::app::resident::clear_failed_resident_action_key();
-        let result = self
-            .runtime
-            .execute_brokered_dispatch(
+        let result = super::execute::execute_brokered_dispatch(self.runtime.host(),
                 &tool,
                 input,
                 entry_point,
@@ -295,14 +296,31 @@ impl BrokerDispatch for RunDispatch {
                 audit,
                 |input| {
                     checked?;
+                    // Owner routes and broker built-ins can return before the
+                    // registered-tool dispatcher. Apply the same ceiling first.
+                    if self.runtime.host().tool_registry().plugin_binding(&tool).is_none()
+                        && let Some(id) = &run.job_run_id {
+                        let activity = ActivityBinding {
+                            job_run_id: id.clone(),
+                            task_id: run.task_id.clone(),
+                        };
+                        crate::app::run::plugin_call_binding(
+                            &self.runtime, Some(&activity), None,
+                            orbit_types::tool::tool_operation_name(&tool, &input),
+                            crate::adapter::command::stamp_plugin_call_binding,
+                        )?;
+                    }
                     let notice_write = super::is_notice_mutation(&tool);
                     // A claimed worker's owner calls reach the owner over
                     // the claim's route, which the sandbox cannot open; the
                     // broker carries exactly the closed allowlist of them.
                     if is_claimed_owner_tool(&tool)
-                        && (!notice_write || self.runtime.run().claim_owner().is_some())
+                        && (!notice_write || self.runtime.claim_owner().is_some())
                     {
-                        self.runtime.ensure_tool_agent_facing(&tool)?;
+                        crate::adapter::command::ensure_tool_agent_facing(
+                            self.runtime.host(),
+                            &tool,
+                        )?;
                         self.refuse_outside_activity_policy(&tool)?;
                         if let Some(policy) = &run.tool_deny_policy
                             && policy.denies(&tool)
@@ -317,6 +335,37 @@ impl BrokerDispatch for RunDispatch {
                             session_context,
                         );
                     }
+                    // An act council member's ballot. Only a run the host
+                    // dispatched as a council gets here, and the run and the
+                    // provider and model it dispatched are what this broker
+                    // authenticated, never what the request names. Whether
+                    // that run is the request's council, and which member
+                    // it seats, is the ballot's own admission. The run is
+                    // the one this broker serves: a member reads a pinned
+                    // source inspection, which carries no `job_run_id`, and
+                    // the ballot is the one write it has. The answer stays
+                    // inactive on the agent surface, so no activity
+                    // allowlist can name it: being the council run's broker
+                    // is what admits it.
+                    if tool == BROKERED_RESIDENT_ANSWER_TOOL
+                        && self.runtime.stored().is_act_council_run(&run.run_id)
+                    {
+                        let run_id = run.run_id.as_str();
+                        self.runtime.stored().check_tool_enabled(&tool)?;
+                        if let Some(policy) = &run.tool_deny_policy
+                            && policy.denies(&tool)
+                        {
+                            return Err(OrbitError::PolicyDenied(policy.denial_message(&tool)));
+                        }
+                        return crate::app::task::ActCouncils(&self.runtime).cast_ballot(
+                            &crate::app::task::CouncilCaller {
+                                run_id,
+                                provider: run.agent_name.as_deref(),
+                                model: run.model_name.as_deref(),
+                            },
+                            &input,
+                        );
+                    }
                     // A resident cycle's leaf runs start on the host, its
                     // decision raise locks and writes there, and its landing
                     // and move to `done` read the forge there. Only a run the
@@ -325,11 +374,14 @@ impl BrokerDispatch for RunDispatch {
                     // call needs and the workspace, for that run and never one
                     // the request names. The filer is the run's identity too.
                     if let Some(action) = brokered_resident_action(&tool, &input) {
-                        self.runtime.check_tool_enabled(&tool)?;
+                        self.runtime.stored().check_tool_enabled(&tool)?;
                         // The answer stays inactive on the agent surface; a
                         // cycle reaches it only here, under its guard.
                         if tool != BROKERED_RESIDENT_ANSWER_TOOL {
-                            self.runtime.ensure_tool_agent_facing(&tool)?;
+                            crate::adapter::command::ensure_tool_agent_facing(
+                                self.runtime.host(),
+                                &tool,
+                            )?;
                         }
                         self.refuse_outside_activity_policy(&tool)?;
                         if let Some(policy) = &run.tool_deny_policy
@@ -341,7 +393,7 @@ impl BrokerDispatch for RunDispatch {
                         // registry's admission, so its operator-only input
                         // fields are authorized here: a right never carries
                         // them.
-                        self.runtime.authorize_input_floors(
+                        self.runtime.host().authorize_input_floors(
                             &tool,
                             &input,
                             &session_context,
@@ -370,13 +422,19 @@ impl BrokerDispatch for RunDispatch {
                         );
                     }
                     if is_resident_drain_observation_call(&tool, &input) {
-                        self.runtime.ensure_tool_agent_facing(&tool)?;
+                        crate::adapter::command::ensure_tool_agent_facing(
+                            self.runtime.host(),
+                            &tool,
+                        )?;
                         self.refuse_outside_activity_policy(&tool)?;
                         let run_id = self.resident_run_id(&tool)?;
                         // The broker serves the launch's workspace. The nested
                         // client still reads other covered workspaces there.
                         if let Some(selector) = input.get("workspace").and_then(Value::as_str)
-                            && !resident::resident_workspace_is_local(&self.runtime, selector)
+                            && !resident::resident_workspace_is_local(
+                                self.runtime.stored(),
+                                selector,
+                            )
                         {
                             return Err(OrbitError::PolicyDenied(format!(
                                 "resident_scope_refused: workspace '{selector}' is outside this broker's workspace"
@@ -390,7 +448,8 @@ impl BrokerDispatch for RunDispatch {
                         );
                         let mut context = self.tool_context(&cwd, session_context);
                         context.orbit_host = Some(host);
-                        return self.runtime.run_tool_with_context_and_capability(
+                        return crate::adapter::tool_execution::run_tool_with_context_and_capability(
+                            &self.runtime,
                             &tool,
                             input,
                             context,
@@ -403,7 +462,7 @@ impl BrokerDispatch for RunDispatch {
                             "this activity has no host-attested job run",
                         ));
                     }
-                    if self.runtime.tool_registry().plugin_binding(&tool).is_none()
+                    if self.runtime.host().tool_registry().plugin_binding(&tool).is_none()
                         && !is_host_credentialed_read(&tool)
                         && !notice_write
                     {
@@ -414,9 +473,13 @@ impl BrokerDispatch for RunDispatch {
                              only; '{tool}' is none of these"
                         )));
                     }
-                    self.runtime.ensure_tool_agent_facing(&tool)?;
+                    crate::adapter::command::ensure_tool_agent_facing(
+                        self.runtime.host(),
+                        &tool,
+                    )?;
                     self.refuse_outside_activity_policy(&tool)?;
-                    self.runtime.run_tool_with_context_and_capability(
+                    crate::adapter::tool_execution::run_tool_with_context_and_capability(
+                        &self.runtime,
                         &tool,
                         input,
                         {

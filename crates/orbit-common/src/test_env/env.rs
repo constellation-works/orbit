@@ -1,8 +1,6 @@
 use std::cell::Cell;
-use std::sync::{
-    Mutex, MutexGuard, OnceLock,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::env_vars;
 
@@ -91,6 +89,11 @@ pub const INHERITED_AUTHORITY_ENV: &[&str] = &[
     // Actor identity and audit role attributed to the child's writes.
     env_vars::ORBIT_AGENT_NAME,
     env_vars::ORBIT_AGENT_MODEL,
+    env_vars::ORBIT_AGENT_CREW,
+    env_vars::ANTIGRAVITY_CONVERSATION_ID,
+    env_vars::CLAUDE_CODE_SESSION_ID,
+    env_vars::CODEX_SESSION_ID,
+    env_vars::CODEX_THREAD_ID,
     env_vars::ORBIT_ACTOR,
     env_vars::ORBIT_OPERATOR,
     env_vars::ORBIT_TASK_ACTOR_KIND,
@@ -112,6 +115,14 @@ pub const INHERITED_AUTHORITY_ENV: &[&str] = &[
     // Routes plugin tool calls to the enclosing run's host broker instead of
     // the fixture's own install; a fixture that needs a broker sets its own.
     env_vars::ORBIT_PLUGIN_BROKER,
+    // The host's GitHub credential: a fixture's `gh` child, `orbit doctor`'s
+    // GitHub probes included, must never act as the host's account.
+    env_vars::GH_TOKEN,
+    env_vars::GITHUB_TOKEN,
+    env_vars::GH_ENTERPRISE_TOKEN,
+    env_vars::GITHUB_ENTERPRISE_TOKEN,
+    env_vars::GH_HOST,
+    env_vars::GH_CONFIG_DIR,
 ];
 
 struct ScopedEnvThreadOwner;

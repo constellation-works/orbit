@@ -1,6 +1,6 @@
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_store;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{Task, TaskType};
@@ -20,7 +20,7 @@ const OTHER: &str = "ws_http_pagination";
 /// The dashboard Tasks board's default grouped read.
 const BOARD: &str = "group=status&status=in-progress,review,blocked,proposed,backlog&limit=2&status_limit=backlog:3";
 
-fn add_workspace(fixture: &Fixture) -> OrbitRuntime {
+fn add_workspace(fixture: &Fixture) -> Run {
     let path = orbit_registry::workspace_registry::registry_path_for(&fixture.global);
     let mut registry = orbit_registry::workspace_registry::load_registry_from(&path).unwrap();
     let mut workspace = registry.workspaces[0].clone();
@@ -39,7 +39,7 @@ fn add_workspace(fixture: &Fixture) -> OrbitRuntime {
     registry.checkouts.push(checkout.clone());
     orbit_registry::workspace_registry::save_registry_to(&registry, &path).unwrap();
     orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .unwrap()
 }
 
@@ -54,7 +54,7 @@ fn matching_task() -> TaskAddParams {
     }
 }
 
-fn seed(fixture: &Fixture, other: &OrbitRuntime) -> Vec<(String, Task)> {
+fn seed(fixture: &Fixture, other: &Run) -> Vec<(String, Task)> {
     let mut matches = Vec::new();
     // Interleave creation across workspaces so the aggregate must regroup
     // rows by workspace, and a page boundary falls inside a workspace.
@@ -107,6 +107,78 @@ fn ids(page: &Value) -> Vec<String> {
         .collect()
 }
 
+// Compare all full projections across polls, not only against the first poll:
+// the first itself may have missed its deadline. Summary fields that are
+// available on both sides still have to agree, including ordered identity.
+pub(super) fn task_pages_match(left: &serde_json::Value, right: &serde_json::Value) -> bool {
+    let (Some(left_rows), Some(right_rows)) = (left["items"].as_array(), right["items"].as_array())
+    else {
+        return false;
+    };
+    let mut left_page = left.clone();
+    let mut right_page = right.clone();
+    left_page["items"] = serde_json::Value::Null;
+    right_page["items"] = serde_json::Value::Null;
+    left_page == right_page
+        && left_rows.len() == right_rows.len()
+        && left_rows.iter().zip(right_rows).all(|(a, b)| {
+            let degraded = |row: &serde_json::Value| row["degraded"] == true;
+            if !degraded(a) && !degraded(b) {
+                return a == b;
+            }
+            for row in [a, b].into_iter().filter(|row| degraded(row)) {
+                if row["projection"] != "summary" {
+                    return false;
+                }
+            }
+            [
+                "id",
+                "status",
+                "workspace_id",
+                "workspace_name",
+                "workspace_root",
+            ]
+            .into_iter()
+            .all(|key| a.get(key).is_some() && a.get(key) == b.get(key))
+                && a["created_at"]
+                    .as_str()
+                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                    .zip(
+                        b["created_at"]
+                            .as_str()
+                            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok()),
+                    )
+                    .is_some_and(|(a, b)| a == b)
+                && (a.get("title").is_none()
+                    || b.get("title").is_none()
+                    || a["title"] == b["title"])
+        })
+}
+
+#[test]
+fn pagination_page_comparison_rejects_real_changes() {
+    let page = json!({"total": 2, "items": [
+        {"id":"a", "status":"backlog", "workspace_id":"ws", "workspace_name":"ws",
+         "workspace_root":"/ws", "created_at":"2026-01-01T00:00:00Z",
+         "title":"first", "payload":1},
+        {"id":"b", "status":"backlog", "workspace_id":"ws", "workspace_name":"ws",
+         "workspace_root":"/ws", "created_at":"2026-01-01T00:00:00Z",
+         "title":"second", "payload":2}
+    ]});
+    let mut changed = page.clone();
+    changed["items"].as_array_mut().unwrap().swap(0, 1);
+    assert!(!task_pages_match(&page, &changed));
+    changed = page.clone();
+    changed["items"][0]["id"] = json!("other");
+    assert!(!task_pages_match(&page, &changed));
+    changed = page.clone();
+    changed["total"] = json!(3);
+    assert!(!task_pages_match(&page, &changed));
+    changed = page.clone();
+    changed["items"][0]["payload"] = json!(42);
+    assert!(!task_pages_match(&page, &changed));
+}
+
 #[test]
 fn filtered_pages_reach_every_match_and_continue_stably_on_both_endpoints() {
     isolated(
@@ -122,7 +194,14 @@ fn filtered_pages_reach_every_match_and_continue_stably_on_both_endpoints() {
                     "/api/tasks"
                 };
                 let filter = format!("{FILTER}&workspace={WORKSPACE}");
-                let server = fixture.server(true);
+                let expire_projection = fixture.path("expire-projection");
+                let server = fixture.server_with_envs(
+                    true,
+                    &[(
+                        "ORBIT_HTTP_TEST_EXPIRE_PROJECTION",
+                        expire_projection.as_os_str(),
+                    )],
+                );
                 // The aggregate reads workspace by workspace, in the order the
                 // workspace picker lists them, so a status section never shows
                 // one workspace's rows on both sides of another's across pages.
@@ -145,7 +224,29 @@ fn filtered_pages_reach_every_match_and_continue_stably_on_both_endpoints() {
                     .collect();
                 let mut current = page(&server, endpoint, &filter, None);
                 assert_eq!(current["total"], expected.len());
-                assert_eq!(current, page(&server, endpoint, &filter, None));
+                if aggregate {
+                    let replay = page(&server, endpoint, &filter, None);
+                    assert!(
+                        task_pages_match(&current, &replay),
+                        "aggregate replay differs: {current:#} vs {replay:#}"
+                    );
+                    fs::write(&expire_projection, "expire").unwrap();
+                    let replay = page(&server, endpoint, &filter, None);
+                    fs::remove_file(&expire_projection).unwrap();
+                    assert!(
+                        replay["items"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .all(|row| row["degraded"] == true)
+                    );
+                    assert!(
+                        task_pages_match(&current, &replay),
+                        "aggregate replay differs: {current:#} vs {replay:#}"
+                    );
+                } else {
+                    assert_eq!(current, page(&server, endpoint, &filter, None));
+                }
 
                 // A newer matching insert must not shift a keyset continuation.
                 let inserted = json_ok(server.send(
@@ -181,10 +282,14 @@ fn filtered_pages_reach_every_match_and_continue_stably_on_both_endpoints() {
                         break;
                     };
                     let next = page(&server, endpoint, &filter, Some(cursor));
-                    assert_eq!(
-                        next,
-                        page(&server, endpoint, &filter, Some(cursor)),
-                        "replaying a continuation is stable"
+                    let replay = page(&server, endpoint, &filter, Some(cursor));
+                    assert!(
+                        if aggregate {
+                            task_pages_match(&next, &replay)
+                        } else {
+                            next == replay
+                        },
+                        "replaying a continuation is stable: {next:#} vs {replay:#}"
                     );
                     current = next;
                 }
@@ -222,16 +327,16 @@ fn refused(server: &Server, endpoint: &str, filter: &str, cursor: &str) {
     assert!(body["error"].is_string(), "structured refusal: {body}");
 }
 
-fn snapshot(runtime: &OrbitRuntime) -> Value {
+fn snapshot(runtime: &Run) -> Value {
     json!(
-        task::list_tasks(runtime)
+        task::list_tasks(runtime.stored())
             .unwrap()
             .iter()
             .map(|task| json!({
                 "task": task,
-                "comments": task::get_task_comments(runtime, &task.id).unwrap(),
-                "history": task::get_task_history(runtime, &task.id).unwrap(),
-                "artifacts": task::get_task_artifacts(runtime, &task.id).unwrap(),
+                "comments": task::get_task_comments(runtime.stored(), &task.id).unwrap(),
+                "history": task::get_task_history(runtime.stored(), &task.id).unwrap(),
+                "artifacts": task::get_task_artifacts(runtime.stored(), &task.id).unwrap(),
             }))
             .collect::<Vec<_>>()
     )
@@ -278,7 +383,12 @@ fn invalid_filter_workspace_and_endpoint_cursors_are_refused_without_state_chang
                         cursor,
                     );
                 }
-                assert_eq!(page(&server, endpoint, &filter, None), first[index]);
+                let replay = page(&server, endpoint, &filter, None);
+                assert!(if *endpoint == "/api/tasks/all" {
+                    task_pages_match(&replay, &first[index])
+                } else {
+                    replay == first[index]
+                });
                 let continuation = page(&server, endpoint, &filter, Some(cursor));
                 assert_eq!(
                     continuation["offset"], 3,
@@ -300,7 +410,11 @@ fn invalid_filter_workspace_and_endpoint_cursors_are_refused_without_state_chang
                 &filter,
                 first[1]["next_cursor"].as_str().unwrap(),
             );
-            assert!(task::list_tasks(&single.runtime).unwrap().is_empty());
+            assert!(
+                task::list_tasks(single.runtime.stored())
+                    .unwrap()
+                    .is_empty()
+            );
         },
     );
 }
@@ -352,6 +466,10 @@ fn grouped_task_sections_share_one_index_freshness_validation() {
             add("Elsewhere", TaskStatus::Backlog);
             let detail = &backlog[4].id;
             let server = fixture.counted_task_server();
+            for filter in ["status=none,backlog", "status=none&status=backlog"] {
+                let page = json_ok(server.get(&format!("/api/tasks?{filter}")));
+                assert_eq!(page["total"], 6, "{filter}: {page}");
+            }
             let board = format!("{BOARD}&q=needle&tags=page&detail={detail}");
             let read = || {
                 json_ok(sent(

@@ -303,6 +303,8 @@ fn audit_retention_plans_then_prunes_rows_and_unreferenced_blobs() {
     let sweep = &shown["pipeline_state"]["pipeline"]["sweep"];
     assert_eq!(sweep["audit"]["apply"], true, "{sweep}");
     assert_eq!(sweep["runs"]["apply"], true, "{sweep}");
+    assert_eq!(sweep["journal"]["apply"], true, "{sweep}");
+    assert_eq!(sweep["journal"]["retention_days"], 14, "{sweep}");
     assert!(kept_path.is_file() && step_path.is_file() && pending_path.is_file());
 
     // Deterministic jobs still refuse an unknown configured crew.
@@ -581,6 +583,18 @@ fn journal_retention_plans_then_prunes_applied_rows() {
             .unwrap();
         }
     }
+
+    let doctor = doctor_check(&fixture, "store-retention");
+    let message = doctor["message"].as_str().unwrap();
+    assert!(
+        message.contains("journal for this workspace and unregistered partitions 3 rows"),
+        "{message}"
+    );
+    assert!(message.contains("older than 14 days"), "{message}");
+    assert!(
+        message.contains("host store") && message.contains("Current workspace"),
+        "{message}"
+    );
 
     let plan = fixture.json(&["gc", "journal", "--json"]);
     assert_eq!(plan["apply"], false);

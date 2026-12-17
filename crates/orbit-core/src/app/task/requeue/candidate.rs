@@ -11,14 +11,15 @@ use serde_json::Value;
 use super::authentication::authenticate_published_backlog_return_with;
 use super::operator::unsettled_run_with;
 use super::{HandoffReceipt, operator_discard_hint};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskPublicationPort, TaskRunReadPort};
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Refuse a fresh requeue when the stopped local run recorded a worktree
 /// whose uncommitted candidate has not been carried by a supported route.
-pub(crate) fn guard_uncommitted_requeue(rt: &OrbitRuntime, task: &Task) -> Result<(), OrbitError> {
-    if !rt.task_run_is_local(task) {
+pub(crate) fn guard_uncommitted_requeue(rt: &Run, task: &Task) -> Result<(), OrbitError> {
+    if !rt.stored().task_run_is_local(task) {
         return Ok(());
     }
     let Some(run_id) = task.job_run_id.as_deref() else {
@@ -69,11 +70,8 @@ pub(crate) fn guard_uncommitted_requeue(rt: &OrbitRuntime, task: &Task) -> Resul
 
 /// The pull request `task`'s current run's failure handoff published,
 /// when it published one.
-pub(crate) fn handoff_receipt(
-    rt: &OrbitRuntime,
-    task: &Task,
-) -> Result<Option<HandoffReceipt>, OrbitError> {
-    if !rt.task_run_is_local(task) {
+pub(crate) fn handoff_receipt(rt: &Run, task: &Task) -> Result<Option<HandoffReceipt>, OrbitError> {
+    if !rt.stored().task_run_is_local(task) {
         return Ok(None);
     }
     let Some(run_id) = task.job_run_id.as_deref() else {
@@ -117,11 +115,8 @@ pub(crate) fn handoff_receipt(
 
 /// Whether the task's local run pushed or opened a pull request through
 /// its own pipeline steps (as opposed to its failure handoff).
-pub(crate) fn run_published_through_pipeline(
-    rt: &OrbitRuntime,
-    task: &Task,
-) -> Result<bool, OrbitError> {
-    if !rt.task_run_is_local(task) {
+pub(crate) fn run_published_through_pipeline(rt: &Run, task: &Task) -> Result<bool, OrbitError> {
+    if !rt.stored().task_run_is_local(task) {
         return Ok(false);
     }
     let Some(run_id) = task.job_run_id.as_deref() else {
@@ -146,14 +141,14 @@ pub(crate) fn run_published_through_pipeline(
 /// stopped run held, identified the same way, is what admission offers
 /// instead of an earlier claim settlement.
 pub(crate) fn kept_claim_requeue(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<Option<KeptClaimCandidate>, OrbitError> {
     kept_claim_requeue_with(rt, task, None, false)
 }
 
 pub(super) fn kept_claim_requeue_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     history: Option<&[orbit_types::task::TaskHistoryEntry]>,
     observational: bool,
@@ -211,7 +206,7 @@ pub(super) fn stopped_run_kept_this_candidate(task: &Task, kept: &KeptClaimCandi
 /// discarded it since it was held. A retired hold resumes nothing, as
 /// in `held_candidate_offer`.
 pub(crate) fn held_candidate_requeue(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<Option<HeldCandidate>, OrbitError> {
     let Some((held, held_at)) = stopped_run_held_candidate(rt, task)? else {
@@ -232,25 +227,27 @@ pub(crate) fn held_candidate_requeue(
 /// Whether a task still has a published or retained candidate to discard.
 /// This is a local evidence read, not an authentication of the candidate
 /// for resumption; a changed specification can be the reason for discard.
-pub fn task_has_discardable_candidate(rt: &OrbitRuntime, task: &Task) -> Result<bool, OrbitError> {
+pub fn task_has_discardable_candidate(rt: &Run, task: &Task) -> Result<bool, OrbitError> {
     use orbit_types::task::{CANDIDATE_DISCARDED_EVENT, TaskStatus};
     if matches!(task.status, TaskStatus::Done | TaskStatus::Archived) {
         return Ok(false);
     }
-    let history = task::get_task_history(rt, &task.id)?;
+    let history = task::get_task_history(rt.stored(), &task.id)?;
     let discarded_at = history
         .iter()
         .rev()
         .find(|entry| entry.event == CANDIDATE_DISCARDED_EVENT)
         .map(|entry| entry.at);
-    if let Some((_, held_at)) = stopped_run_held_candidate(rt, task)?
+    if let Some((_, held_at)) = stopped_run_held_candidate(rt.stored(), task)?
         && discarded_at.is_none_or(|at| held_at > at)
     {
         return Ok(true);
     }
-    if let Some(kept) = rt.stores().tasks().kept_claim_candidate(
+    if let Some(kept) = rt.stored().stores().tasks().kept_claim_candidate(
         &task.id,
-        rt.automation_machine_identity().unwrap_or_default(),
+        rt.stored()
+            .automation_machine_identity()
+            .unwrap_or_default(),
     )? && !matches!(
         kept.fresh.as_ref().map(|(reason, _)| *reason),
         Some(CandidateFreshReason::Discarded)
@@ -260,13 +257,17 @@ pub fn task_has_discardable_candidate(rt: &OrbitRuntime, task: &Task) -> Result<
     // A later attempt may have stopped before adopting an older published
     // candidate. Search the task's local delivery history, not just the
     // current binding, and ignore publications retired by a discard.
-    let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.to_string()),
-        task_id: Some(task.id.clone()),
-        created_since: discarded_at,
-        include_steps: false,
-        ..Default::default()
-    })?;
+    let runs = rt
+        .stored()
+        .stores()
+        .jobs()
+        .list_job_runs_filtered(&JobRunQuery {
+            job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.to_string()),
+            task_id: Some(task.id.clone()),
+            created_since: discarded_at,
+            include_steps: false,
+            ..Default::default()
+        })?;
     for run in runs {
         if discarded_at.is_some_and(|at| run.created_at <= at) {
             continue;
@@ -303,7 +304,7 @@ pub fn task_has_discardable_candidate(rt: &OrbitRuntime, task: &Task) -> Result<
 /// specification unchanged, or that no bound or published candidate
 /// implements, is not reported.
 pub(crate) fn rewrite_strands_candidate(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     description: Option<&str>,
     acceptance_criteria: Option<&[String]>,
@@ -312,7 +313,7 @@ pub(crate) fn rewrite_strands_candidate(
 }
 
 pub(crate) fn rewrite_strands_candidate_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: Option<&[orbit_types::task::TaskHistoryEntry]>,
     description: Option<&str>,
@@ -373,7 +374,7 @@ pub(crate) fn rewrite_strands_candidate_with(
 /// claim that has not been discarded. A live run can still be bound; the
 /// caller decides whether that run may be discarded.
 pub(crate) fn preserved_candidate_bound_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: Option<&[orbit_types::task::TaskHistoryEntry]>,
     observational: bool,
@@ -386,16 +387,21 @@ pub(crate) fn preserved_candidate_bound_with(
     }
     // Admission offers a held candidate instead of the kept claim, and a
     // plain requeue does not refuse that hold for a specification change.
-    if stopped_run_holds_candidate_with(rt, task, history)? {
+    if stopped_run_holds_candidate_with(rt.stored(), task, history)? {
         return Ok(false);
     }
-    let machine_id = rt.automation_machine_identity().unwrap_or_default();
+    let machine_id = rt
+        .stored()
+        .automation_machine_identity()
+        .unwrap_or_default();
     let Some(kept) = (match history.filter(|_| observational) {
         Some(history) => rt
+            .stored()
             .stores()
             .tasks()
             .observe_kept_claim_candidate(task, history, machine_id)?,
         None => rt
+            .stored()
             .stores()
             .tasks()
             .kept_claim_candidate(&task.id, machine_id)?,
@@ -412,7 +418,7 @@ pub(crate) fn preserved_candidate_bound_with(
 /// than the latest claim settlement. The run id matches only together
 /// with the machine, the same linkage admission uses.
 fn stopped_run_holds_candidate_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     history: Option<&[orbit_types::task::TaskHistoryEntry]>,
 ) -> Result<bool, OrbitError> {
@@ -423,14 +429,14 @@ fn stopped_run_holds_candidate_with(
 /// linked to that run. The run id matches only together with the
 /// machine, the same linkage admission uses.
 fn stopped_run_held_candidate(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<Option<(HeldCandidate, chrono::DateTime<Utc>)>, OrbitError> {
     stopped_run_held_candidate_with(rt, task, None)
 }
 
 fn stopped_run_held_candidate_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     history: Option<&[orbit_types::task::TaskHistoryEntry]>,
 ) -> Result<Option<(HeldCandidate, chrono::DateTime<Utc>)>, OrbitError> {
@@ -468,24 +474,26 @@ fn stopped_run_held_candidate_with(
     Ok(Some((held, entry.at)))
 }
 
-/// Whether `task`'s current run pushed its own pull request and the
-/// failure handoff kept that publication (`candidate_preserved`).
-fn pipeline_publication_kept(rt: &OrbitRuntime, task: &Task) -> Result<bool, OrbitError> {
+/// Whether `task`'s current run pushed its own pull request and either its
+/// failure handoff or a held completion-retry successor kept that publication.
+fn pipeline_publication_kept(rt: &Run, task: &Task) -> Result<bool, OrbitError> {
     if !run_published_through_pipeline(rt, task)? {
         return Ok(false);
     }
     let Some(run_id) = task.job_run_id.as_deref() else {
         return Ok(false);
     };
-    let Some(state) = crate::app::port::TaskJob(rt).stored_run_state(run_id)? else {
-        return Ok(false);
-    };
-    let Some(checkpoint) = state.failure_activity_checkpoint.as_ref() else {
-        return Ok(false);
-    };
-    let output = &checkpoint.output;
-    Ok(checkpoint.activity_name == "pr_failure_handoff"
-        && FailureHandoffDecision::from_output(output)
-            .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
-        && output.get("candidate_preserved").and_then(Value::as_bool) == Some(true))
+    if let Some(state) = crate::app::port::TaskJob(rt).stored_run_state(run_id)?
+        && let Some(checkpoint) = state.failure_activity_checkpoint.as_ref()
+    {
+        let output = &checkpoint.output;
+        if checkpoint.activity_name == "pr_failure_handoff"
+            && FailureHandoffDecision::from_output(output)
+                .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
+            && output.get("candidate_preserved").and_then(Value::as_bool) == Some(true)
+        {
+            return Ok(true);
+        }
+    }
+    crate::app::port::TaskJob(rt).held_completion_retry_keeps_publication(task)
 }

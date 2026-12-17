@@ -2,6 +2,7 @@
 type: design
 summary: "Glossary: operator attention"
 last_validated: 2026-11-27
+created_date: 2026-11-01
 ---
 
 # Glossary: operator attention

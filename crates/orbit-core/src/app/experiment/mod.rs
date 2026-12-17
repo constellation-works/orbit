@@ -13,39 +13,22 @@
 //! Tier: composing. Names: task, run, codebase, agent.
 
 mod assignment;
-
 mod capture;
-
 mod dashboard;
-
 mod definition;
-
 mod distributed_port;
-
-mod job_port;
-
-mod lifecycle;
-
-mod operation;
-
-mod overlay;
-
 mod enrollment;
-
+mod job_port;
+mod lifecycle;
+mod operation;
+mod overlay;
 mod promotion;
-
 mod readout;
-
 mod record;
-
 mod run_policy;
-
 mod skill;
-
 mod tag_instruction_port;
-
 mod task_port;
-
 mod view;
 
 use chrono::{DateTime, Datelike, Days, Utc};
@@ -63,6 +46,7 @@ use lifecycle::{clone_experiment, delete_experiment, experiment_views};
 
 pub use super::tool_call::Input;
 pub(crate) use capture::validate_experiment_capture;
+pub use dashboard::{DashboardChange, DashboardOperation, admit_malformed_dashboard};
 pub use definition::{EXPERIMENT_COMPLEXITIES, experiment_metric_names, step_local_metric_names};
 pub(crate) use distributed_port::DistributedPort;
 pub use enrollment::ExperimentProgress;
@@ -88,7 +72,7 @@ pub use assignment::{force_experiment_assignment, task_experiments};
 pub use lifecycle::{change_experiment, create_experiment, experiment_view, update_experiment};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use readout::experiment_readout;
+pub use readout::{experiment_readout, experiment_readout_at};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use record::{AssignmentMode, assign_experiments, write_experiment};
@@ -147,7 +131,9 @@ struct ExperimentApp<'a, T>(PhantomData<&'a T>);
 
 impl<'a, T: 'a> App for ExperimentApp<'a, T> {
     type Command = Command<'a, T>;
+
     type Outcome = Outcome<T>;
+
     type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {

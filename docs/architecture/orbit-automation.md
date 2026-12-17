@@ -3,6 +3,7 @@ type: context
 summary: "Architecture map for orbit-automation: what it owns, main modules, dependencies and entry points."
 last_validated: 2026-12-04
 tags: [architecture, orbit-automation]
+created_date: 2026-11-08
 ---
 
 # orbit-automation
@@ -20,7 +21,7 @@ Scheduling domain for routines and auto-tasks: definition validation, due evalua
 - Depends on (internal, production): `orbit-common`, `orbit-store`, `orbit-types`.
 - Depended on by: `orbit-core`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

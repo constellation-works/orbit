@@ -63,8 +63,7 @@ fn the_latest_observation_per_provider_scope_wins() {
         return;
     }
     let root = tempfile::tempdir_in(test_env::canonical_temp_dir()).unwrap();
-    let store =
-        Store::open(&root.path().join("orbit.db")).unwrap();
+    let store = Store::open(&root.path().join("orbit.db")).unwrap();
 
     let first = observation("antigravity", at(14, 0), Some(at(15, 37)));
     assert!(store.write(|tx| tx.provider_limit().put(&first)).unwrap());
@@ -125,7 +124,56 @@ fn the_latest_observation_per_provider_scope_wins() {
         ..reading
     };
     assert!(store.write(|tx| tx.provider_limit().put(&reading)).unwrap());
-    assert_eq!(store.read().unwrap().provider_limit().list().unwrap(), [close, reading]);
+    assert_eq!(
+        store.read().unwrap().provider_limit().list().unwrap(),
+        [close, reading]
+    );
+}
+
+/// A complete, newer Antigravity reading clears a stale account-wide error,
+/// including when its unused windows have no reset instant.
+#[test]
+fn a_complete_antigravity_reading_clears_account_wide_error() {
+    if !provider_limit_observations_isolated(
+        "a_complete_antigravity_reading_clears_account_wide_error",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir_in(test_env::canonical_temp_dir()).unwrap();
+    let store = Store::open(&root.path().join("orbit.db")).unwrap();
+
+    let stale_error = observation("antigravity", at(14, 0), Some(at(23, 25)));
+    store
+        .write(|tx| tx.provider_limit().put(&stale_error))
+        .unwrap();
+
+    let unused_window = |model: &str, window: &str, minutes| ProviderLimitObservation {
+        model: Some(model.to_string()),
+        window: Some(window.to_string()),
+        exhausted: false,
+        source: ProviderLimitSource::Event,
+        resets_at: None,
+        used_percent: Some(0.0),
+        window_minutes: Some(minutes),
+        detail: "Antigravity CLI /usage command.data.groups[].buckets[]".to_string(),
+        ..observation("antigravity", at(14, 30), None)
+    };
+    let reading = [
+        unused_window("claude", "3p-weekly", 10080),
+        unused_window("gpt", "3p-5h", 300),
+    ];
+    store
+        .write(|tx| tx.provider_limit().put_reading(&reading))
+        .unwrap();
+
+    let rows = store.read().unwrap().provider_limit().list().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| {
+        row.source == ProviderLimitSource::Event
+            && !row.exhausted
+            && row.used_percent == Some(0.0)
+            && row.resets_at.is_none()
+    }));
 }
 
 /// [ORB-25967] A complete usage reading retires the same account's older
@@ -139,8 +187,7 @@ fn a_usage_reading_retires_the_event_windows_it_no_longer_reports() {
         return;
     }
     let root = tempfile::tempdir_in(test_env::canonical_temp_dir()).unwrap();
-    let store =
-        Store::open(&root.path().join("orbit.db")).unwrap();
+    let store = Store::open(&root.path().join("orbit.db")).unwrap();
     let window =
         |account: Option<&str>, model: &str, label: &str, hour: u32| ProviderLimitObservation {
             account: account.map(ToOwned::to_owned),
@@ -154,7 +201,10 @@ fn a_usage_reading_retires_the_event_windows_it_no_longer_reports() {
         };
     let keys = |store: &Store| {
         let mut keys = store
-            .read().unwrap().provider_limit().list()
+            .read()
+            .unwrap()
+            .provider_limit()
+            .list()
             .unwrap()
             .into_iter()
             .map(|limit| {
@@ -185,14 +235,22 @@ fn a_usage_reading_retires_the_event_windows_it_no_longer_reports() {
     };
     store.write(|tx| tx.provider_limit().put(&failure)).unwrap();
 
-    store.write(|tx| tx.provider_limit().put_reading(&[])).unwrap();
+    store
+        .write(|tx| tx.provider_limit().put_reading(&[]))
+        .unwrap();
     assert_eq!(keys(&store).len(), 5, "an empty reading retires nothing");
 
     store
-        .write(|tx| tx.provider_limit().put_reading(&[window(None, "gemini", "5h", 11)]))
+        .write(|tx| {
+            tx.provider_limit()
+                .put_reading(&[window(None, "gemini", "5h", 11)])
+        })
         .unwrap();
     store
-        .write(|tx| tx.provider_limit().put_reading(&[window(Some("crew-a"), "gemini", "5h", 11)]))
+        .write(|tx| {
+            tx.provider_limit()
+                .put_reading(&[window(Some("crew-a"), "gemini", "5h", 11)])
+        })
         .unwrap();
     assert_eq!(
         keys(&store),
@@ -209,10 +267,16 @@ fn a_usage_reading_retires_the_event_windows_it_no_longer_reports() {
     // Nor does it restore a window the newer one retired, for the default
     // login or a named account.
     store
-        .write(|tx| tx.provider_limit().put_reading(&[window(None, "flash", "5h", 9)]))
+        .write(|tx| {
+            tx.provider_limit()
+                .put_reading(&[window(None, "flash", "5h", 9)])
+        })
         .unwrap();
     store
-        .write(|tx| tx.provider_limit().put_reading(&[window(Some("crew-a"), "argon", "wtu", 9)]))
+        .write(|tx| {
+            tx.provider_limit()
+                .put_reading(&[window(Some("crew-a"), "argon", "wtu", 9)])
+        })
         .unwrap();
     assert_eq!(
         keys(&store),
@@ -278,7 +342,10 @@ fn an_existing_store_gains_the_provider_limit_table_additively() {
 
         let limit = observation("codex", Utc::now(), None);
         assert!(store.write(|tx| tx.provider_limit().put(&limit)).unwrap());
-        assert_eq!(store.read().unwrap().provider_limit().list().unwrap().len(), 1);
+        assert_eq!(
+            store.read().unwrap().provider_limit().list().unwrap().len(),
+            1
+        );
     }
 }
 
@@ -316,7 +383,14 @@ fn a_v40_table_gains_the_reading_columns_additively() {
     drop(conn);
 
     let store = Store::open(&path).unwrap();
-    let [row] = store.read().unwrap().provider_limit().list().unwrap().try_into().unwrap();
+    let [row] = store
+        .read()
+        .unwrap()
+        .provider_limit()
+        .list()
+        .unwrap()
+        .try_into()
+        .unwrap();
     assert_eq!(row.source, ProviderLimitSource::Error);
     assert_eq!((row.used_percent, row.window_minutes), (None, None));
     assert!(row.gating, "a failure an older binary recorded still gates");
@@ -354,7 +428,14 @@ fn crew_account_readings_are_kept_apart_from_the_default_login() {
     drop(conn);
 
     let store = Store::open(&path).unwrap();
-    let [legacy] = store.read().unwrap().provider_limit().list().unwrap().try_into().unwrap();
+    let [legacy] = store
+        .read()
+        .unwrap()
+        .provider_limit()
+        .list()
+        .unwrap()
+        .try_into()
+        .unwrap();
     assert_eq!(
         (legacy.account, legacy.crew.as_deref()),
         (None, Some("opus-credits")),
@@ -369,7 +450,11 @@ fn crew_account_readings_are_kept_apart_from_the_default_login() {
     let credits = five_hour(Some("opus-credits"), at(14, 10));
     assert!(store.write(|tx| tx.provider_limit().put(&credits)).unwrap());
     let subscription = five_hour(None, at(14, 20));
-    assert!(store.write(|tx| tx.provider_limit().put(&subscription)).unwrap());
+    assert!(
+        store
+            .write(|tx| tx.provider_limit().put(&subscription))
+            .unwrap()
+    );
     assert_eq!(
         store.read().unwrap().provider_limit().list().unwrap(),
         [subscription.clone(), credits.clone()],
@@ -378,8 +463,13 @@ fn crew_account_readings_are_kept_apart_from_the_default_login() {
 
     let older_credits = five_hour(Some("opus-credits"), at(14, 5));
     assert!(
-        !store.write(|tx| tx.provider_limit().put(&older_credits)).unwrap(),
+        !store
+            .write(|tx| tx.provider_limit().put(&older_credits))
+            .unwrap(),
         "an older reading of the account does not replace its newer one"
     );
-    assert_eq!(store.read().unwrap().provider_limit().list().unwrap(), [subscription, credits]);
+    assert_eq!(
+        store.read().unwrap().provider_limit().list().unwrap(),
+        [subscription, credits]
+    );
 }

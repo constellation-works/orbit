@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+use orbit_common::text::unicode_lower;
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::{DecisionRequestState, TaskStatus};
 use std::str::FromStr;
@@ -88,6 +89,86 @@ impl SearchStatusFilters {
         self.friction = Some(status);
         Ok(())
     }
+}
+
+/// The validated `exclude_tag` filter: tags a hit must not carry.
+///
+/// An entry ending in `:*` names a namespace and drops every tag that starts
+/// with the text before the `*`; any other entry drops only that exact tag.
+/// Matching folds case with `unicode_lower`, the fold friction SQL applies to
+/// stored tags, so task and friction searches drop the same tags. Entries are
+/// folded before a trailing `*` is split off, so the namespace prefix folds the
+/// way the tags it matches do.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct ExcludeTags {
+    exact: Vec<String>,
+    /// Lowercase prefixes, each ending in `:`.
+    namespaces: Vec<String>,
+}
+
+impl ExcludeTags {
+    /// Validate `excluded` against the required `tags`. An empty entry, a
+    /// bare `*`, a `*` outside a trailing `<namespace>:*`, or a tag that
+    /// `tags` also requires is invalid input.
+    pub(super) fn parse(tags: &[String], excluded: &[String]) -> Result<Self, OrbitError> {
+        let mut parsed = Self::default();
+        for raw in excluded {
+            let entry = unicode_lower(raw.trim());
+            if let Some(namespace) = entry.strip_suffix('*') {
+                if namespace.len() < 2 || !namespace.ends_with(':') || namespace.contains('*') {
+                    return Err(invalid_exclude_entry(raw));
+                }
+                push_unique(&mut parsed.namespaces, namespace.to_string());
+            } else if entry.is_empty() || entry.contains('*') {
+                return Err(invalid_exclude_entry(raw));
+            } else {
+                push_unique(&mut parsed.exact, entry);
+            }
+        }
+        for tag in tags {
+            let tag = unicode_lower(tag.trim());
+            if tag.is_empty() {
+                continue;
+            }
+            if parsed.matches_tag(&tag) {
+                return Err(OrbitError::InvalidInput(format!(
+                    "tag `{tag}` is both required by `tag` and dropped by `exclude_tag`; remove it from one of them"
+                )));
+            }
+        }
+        Ok(parsed)
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.exact.is_empty() && self.namespaces.is_empty()
+    }
+
+    pub(super) fn exact(&self) -> &[String] {
+        &self.exact
+    }
+
+    pub(super) fn namespaces(&self) -> &[String] {
+        &self.namespaces
+    }
+
+    /// Whether `tags` holds a tag this filter drops.
+    pub(super) fn excludes(&self, tags: &[String]) -> bool {
+        !self.is_empty() && tags.iter().any(|tag| self.matches_tag(&unicode_lower(tag)))
+    }
+
+    fn matches_tag(&self, folded_tag: &str) -> bool {
+        self.exact.iter().any(|exact| exact == folded_tag)
+            || self
+                .namespaces
+                .iter()
+                .any(|namespace| folded_tag.starts_with(namespace.as_str()))
+    }
+}
+
+fn invalid_exclude_entry(raw: &str) -> OrbitError {
+    OrbitError::InvalidInput(format!(
+        "invalid `exclude_tag` entry `{raw}`; use an exact tag such as `design` or a namespace such as `auto-task:*`"
+    ))
 }
 
 pub(super) fn task_has_all_tags(task: &orbit_types::task::Task, tag_filter: &[String]) -> bool {

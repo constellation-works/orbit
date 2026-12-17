@@ -3,11 +3,8 @@
 //! in a per-directory manifest.
 
 mod manifest;
-
 mod reconcile;
-
 mod retired;
-
 #[cfg(feature = "test-support")]
 mod test_support;
 
@@ -156,9 +153,8 @@ pub(crate) struct RoutineAssetProvenance {
 /// routine name plus, only for a template that declares a state trigger, the
 /// owner machine and observed branch that trigger requires [ORB-12745]. A
 /// manifest written before the host pin was retired still carries a `hosts`
-/// entry, which is why `deny_unknown_fields` is off here: the stale entry
-/// loads and its routine reconciles as an ordinary managed refresh. Restore
-/// `deny_unknown_fields` after 2026-12-01.
+/// entry. Manifest deserialization ignores that entry so reconciliation
+/// can recover the binding and refresh the associated routine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RoutineMaterializationBinding {

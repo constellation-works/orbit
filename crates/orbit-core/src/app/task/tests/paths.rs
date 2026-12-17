@@ -10,13 +10,13 @@ use orbit_store::maintenance::task_registry::{
 use tempfile::tempdir;
 
 use super::task::{assert_isolated_child, enter_isolated_child};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 
 /// Run one selector through the operator-surface guard and return the
 /// `InvalidInput` message it must produce.
-fn expect_selector_rejection(runtime: &OrbitRuntime, selector: &str) -> String {
-    match task::ensure_context_selectors_exist(runtime, &[selector.to_string()]) {
+fn expect_selector_rejection(runtime: &Run, selector: &str) -> String {
+    match task::ensure_context_selectors_exist(runtime.base(), &[selector.to_string()]) {
         Err(OrbitError::InvalidInput(message)) => message,
         other => panic!("expected InvalidInput for `{selector}`, got {other:?}"),
     }
@@ -25,7 +25,7 @@ fn expect_selector_rejection(runtime: &OrbitRuntime, selector: &str) -> String {
 /// Shared-root / `--root` layout: tasks are stored for a registered checkout
 /// even when this runtime open has no cwd binding. The guard must use that
 /// checkout, not `parent(orbit-root)`.
-fn explicit_root_runtime() -> (tempfile::TempDir, OrbitRuntime) {
+fn explicit_root_runtime() -> (tempfile::TempDir, Run) {
     assert_isolated_child();
     let root = tempdir().expect("create tempdir");
     let data_dir = root.path().join("orbit-root");
@@ -56,7 +56,7 @@ fn explicit_root_runtime() -> (tempfile::TempDir, OrbitRuntime) {
         .expect("bind stored checkout");
 
     let runtime =
-        OrbitRuntime::from_roots(&data_dir, &data_dir).expect("build explicit-root runtime");
+        crate::composition::from_roots(&data_dir, &data_dir).expect("build explicit-root runtime");
     (root, runtime)
 }
 
@@ -101,7 +101,8 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
         "file:src/main.rs".to_string(),
         "file:src/new.rs".to_string(),
     ];
-    let context_creation = task::authorize_missing_context(&runtime, &declared).expect("declare");
+    let context_creation =
+        task::authorize_missing_context(runtime.base(), &declared).expect("declare");
     let task = task::add_task(
         &runtime,
         crate::app::task::TaskAddParams {
@@ -114,14 +115,22 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
     )
     .expect("add task");
 
-    let (_, screened) =
-        task::ensure_context_selectors_exist_for_task_write(&runtime, &task.id, None, &declared)
-            .expect("the declared target passes the strict check");
+    let (_, screened) = task::ensure_context_selectors_exist_for_task_write(
+        runtime.stored(),
+        &task.id,
+        None,
+        &declared,
+    )
+    .expect("the declared target passes the strict check");
     let revoke = vec!["file:src/main.rs".to_string()];
-    let context_creation =
-        task::ensure_context_selectors_exist_for_task_write(&runtime, &task.id, None, &revoke)
-            .expect("screen revocation")
-            .1;
+    let context_creation = task::ensure_context_selectors_exist_for_task_write(
+        runtime.stored(),
+        &task.id,
+        None,
+        &revoke,
+    )
+    .expect("screen revocation")
+    .1;
     task::update_task(
         &runtime,
         &task.id,
@@ -146,7 +155,7 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
         "{stale:?}"
     );
     assert_eq!(
-        task::get_task(&runtime, &task.id)
+        task::get_task(runtime.stored(), &task.id)
             .expect("task")
             .context_files,
         revoke
@@ -155,5 +164,5 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
     let too_many = (0..=orbit_types::task::MAX_CONTEXT_CREATION_SELECTORS)
         .map(|index| format!("file:src/new_{index}.rs"))
         .collect::<Vec<_>>();
-    assert!(task::authorize_missing_context(&runtime, &too_many).is_err());
+    assert!(task::authorize_missing_context(runtime.base(), &too_many).is_err());
 }

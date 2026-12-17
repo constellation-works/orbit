@@ -1,0 +1,83 @@
+# The act council: the machine approver of one act request.
+#
+# The `act_requested` state routine submits one run per open act request
+# whose approval the host's global `[acts]` table gives to a council, naming
+# the task that holds the request in `task_ids`. Nothing starts while
+# `acts.machine_approval` is `off`, for an act the table or the floor keeps
+# with the operator, or for a `free_form` line the host could only run above
+# `[acts.council_ceiling]` or outside the script sandbox.
+#
+# 1. seat pins the revision the members read and seats the council on the
+#    request for this run: one member for each crew in `acts.council`, except
+#    a crew the raiser runs on, which sits out. The council judges the
+#    request's recommended option at the strictest approval its acts have.
+#    No member starts when the request is the operator's alone, another
+#    council is sitting or a council already settled it.
+# 2. members run in parallel, one per crew, each with read tools only. Each
+#    reads the brief (Orbit's card of every act, then the raiser's words as
+#    quoted data) and casts one ballot through `orbit.decision.answer`:
+#    `approve`, `decline` or `pass_up`, with `checked`. The ballot is admitted
+#    only from this run's broker, as the member the run's crew seats.
+#    Ballots are sealed until the request closes.
+# 3. settle reports where the council stands. The approval is counted
+#    against the members who sat. Any `pass_up`, a split that cannot reach
+#    the approval, or two hours hands the request to the operator with the
+#    tally. Under `acts.machine_approval = "on"` reaching the approval
+#    answers the request as `act:council` and runs its acts; under `shadow`
+#    the ballots are only recorded and the operator decides.
+#
+# The operator's answer wins at any time, and the ballots stay on the record.
+
+schemaVersion: 2
+kind: Job
+metadata:
+  name: act_council_pipeline
+spec:
+  state: enabled
+  kind: workflow
+  max_active_runs: 3
+  default_input:
+    task_ids: []
+    workspace_path: .
+    state_automation: null
+    source_revision: ""
+
+  steps:
+    - id: seat
+      target: activity:act_council_seat
+      default_input:
+        state_automation: "{{ input.state_automation }}"
+        task_ids: "{{ input.task_ids }}"
+        workspace_path: "{{ input.workspace_path }}"
+        base_branch: "{{ input.base_branch }}"
+        source_revision: "{{ input.source_revision }}"
+
+    - id: members
+      when: "{{ steps.seat.output.member_count }} != 0"
+      fan_out:
+        items: "{{ steps.seat.output.members }}"
+        max_workers: 5
+        worker:
+          id: member
+          target: activity:act_council_member
+          default_input:
+            request_id: "{{ item.request_id }}"
+            member: "{{ item.member }}"
+            brief: "{{ item.brief }}"
+            partition_index: "{{ item.partition_index }}"
+            workspace_path: "{{ steps.seat.output.workspace_path }}"
+            base_branch: "{{ steps.seat.output.source.base_branch }}"
+            source_revision: "{{ steps.seat.output.source.source_revision }}"
+            inspection_revision: "{{ steps.seat.output.source.source_revision }}"
+            # The crew this member sits for.
+            crew: "{{ item.crew }}"
+      fan_in:
+        join:
+          mode: any
+        collect: member_results
+        errors: member_errors
+
+    - id: settle
+      target: activity:act_council_settle
+      default_input:
+        task_ids: "{{ input.task_ids }}"

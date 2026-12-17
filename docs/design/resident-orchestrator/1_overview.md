@@ -2,7 +2,7 @@
 title: Resident Orchestrator — Overview
 owner: claude
 created_date: 2026-07-17
-updated_date: 2026-11-27
+updated_date: 2026-12-10
 last_validated: 2026-11-27
 status: Draft
 stage: building
@@ -25,8 +25,11 @@ rather than held in an open chat. It is an Orbit activity, not a daemon and not 
 the mandate's assignment task, runs one bounded **cycle** (check, recover, dispatch, promote,
 merge, only within the authority the human granted), writes a structured **checkpoint** and
 exits. When nothing has changed and only the heartbeat is due, a fire can end as an `unchanged`
-checkpoint core writes without starting a model; a sweep, a change, a deadline, maintenance or an
-open request still runs one cycle. In front
+checkpoint without starting a model if every skip guard passes. A coincident sweep also needs a
+complete qualifying attention read that matches the last complete read; a failed, degraded,
+truncated or unresolved-workspace read starts a model cycle and keeps the last complete digest in
+place. A sweep due alone, a change, new attention, a deadline, maintenance or an open request still
+runs one cycle. In front
 of the residents sits one **manager**: an interactive session of any provider and the human's
 only conversational surface. It files and scopes mandates, relays the human's grants and
 directions verbatim, posts fleet notices and summarises progress. It holds no loop and no state
@@ -81,15 +84,17 @@ resident that quietly works around a gap hides it. The manager digest and fricti
   workspaces, crew and cadence, held as a versioned artifact on an `[orchestration]` assignment
   task ([specs/mandate-and-authority.md](./specs/mandate-and-authority.md)).
 - **Authority** — the rights a mandate grants (`dispatch`, `promote`, `merge`, `plugin_upgrade`,
-  `refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`) over its
+  `refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`, `accept_shortfall`, `archive_superseded`) over its
   covered workspaces. Only the human widens it; the human or the manager narrows it. A model cycle is refused
   `orbit.resident.grant`, relay and control.
 - **Resident** — the mandate's loop, run by Orbit as cycles. It has state (`active`, `paused`,
   `taken_over`, `ended`) but no process between cycles.
 - **Fire** — the clock tick at which a mandate is due: something it acts on changed, its planned
   next wake came, its heartbeat elapsed or its sweep elapsed, never faster than its cadence floor
-  (which defaults to the heartbeat). A heartbeat-only fire over an unchanged baseline records an
-  `unchanged` checkpoint without a model.
+  (which defaults to the heartbeat). A heartbeat fire, or a heartbeat with a coincident sweep, records
+  an `unchanged` checkpoint without a model only when the watched baseline is unchanged, applicable
+  skip guards pass and (for the sweep) a complete qualifying attention read matches the last complete
+  read. An incomplete sweep read starts a model cycle and keeps the last complete digest as baseline.
 - **Cycle** — one bounded run of the `resident_cycle_pipeline` job: observe, one agent loop,
   finalize ([2_design.md §5](./2_design.md#5-the-cycle)).
 - **Checkpoint** — the structured `resident.checkpoint` comment a cycle leaves on the assignment
@@ -137,5 +142,6 @@ Planned code locations are in [2_design.md §12](./2_design.md#12-placement-in-t
 - [ORB-21251] — slice 10: the pilot mandate (archived 2026-11-03, not done; re-file once a bounded mandate with an operator authority grant and a manager session is ready)
 - [ORB-22844] — removed the evolution pass routine, job and proposal filing
 - [ORB-33314] — removed the evolution ledger, cost events and the orbit evolution command; the manager digest stays
+- [ORB-34192] — set aside a resident's repair of a review delivery whose required checks fail; the reason is in [4_decisions.md](./4_decisions.md#recover-does-not-repair-a-review-delivery-whose-required-checks-fail)
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

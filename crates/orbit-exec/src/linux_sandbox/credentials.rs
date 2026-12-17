@@ -1,6 +1,6 @@
 //! Credential locations and per-user runtime IPC hidden from every Bubblewrap child.
 //!
-//! The backend keeps the host filesystem readable (`--ro-bind / /`), so
+//! The backend keeps the host filesystem readable through read-only mounts, so
 //! without this a confined worker could read `~/.ssh`, `~/.aws`, the `gh`
 //! token, a cargo publish token and the default Linux browser profile roots.
 //! The macOS profile denies the same list;
@@ -25,7 +25,7 @@ use super::mask::{MountEntry, host_alias, plan_alias};
 use crate::credential_paths::{CredentialReadDeny, credential_read_denies};
 
 /// Mandatory locations to mask, resolved from this process's `HOME`,
-/// `CARGO_HOME`, UID and `XDG_RUNTIME_DIR`. Empty off Linux, where a plan is
+/// `CARGO_HOME`, `XDG_CONFIG_HOME`, UID and `XDG_RUNTIME_DIR`. Empty off Linux, where a plan is
 /// only ever compiled for tests and never handed to Bubblewrap.
 pub(super) fn host_credential_denies(env: &orbit_common::Env) -> Vec<CredentialReadDeny> {
     if !cfg!(target_os = "linux") {
@@ -33,7 +33,12 @@ pub(super) fn host_credential_denies(env: &orbit_common::Env) -> Vec<CredentialR
     }
     let home = env.home();
     let cargo_home = env.cargo_home();
-    let denies = credential_read_denies(home, cargo_home);
+    let denies = credential_read_denies(
+        home,
+        cargo_home,
+        env.xdg_config_home(),
+        env.protected_github_app(),
+    );
     #[cfg(target_os = "linux")]
     let denies = {
         let mut denies = denies;
@@ -45,12 +50,17 @@ pub(super) fn host_credential_denies(env: &orbit_common::Env) -> Vec<CredentialR
         denies.push(CredentialReadDeny {
             path: PathBuf::from(format!("/run/user/{uid}")),
             file: false,
+            unix_sockets: true,
         });
         if let Some(runtime) = env.xdg_runtime_dir() {
             let path = PathBuf::from(runtime);
             // XDG_RUNTIME_DIR must be absolute; ignore invalid relative values.
             if path.is_absolute() {
-                denies.push(CredentialReadDeny { path, file: false });
+                denies.push(CredentialReadDeny {
+                    path,
+                    file: false,
+                    unix_sockets: true,
+                });
             }
         }
         denies

@@ -2,8 +2,10 @@ use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass, Provid
 use orbit_exec::ExecRequest;
 use serde_json::Value;
 
-use super::super::{StreamedLog, StreamedLogCollector};
-use super::{fallback::*, selection::*, stream::*};
+use super::fallback::*;
+use super::selection::*;
+use super::stream::*;
+use crate::builtin::github::{StreamedLog, StreamedLogCollector};
 
 /// One bounded log read, and where its bytes came from.
 pub struct RunLogRead {
@@ -61,7 +63,7 @@ pub fn read_run_log(
     cached_run_view: Option<&Value>,
 ) -> Result<RunLogRead, OrbitError> {
     read_run_log_guarded(env, requests, bounds, cached_run_view, &|request| {
-        Ok(request.clone())
+        crate::github_auth::bind_gh_environment(env, request)
     })
 }
 
@@ -97,7 +99,7 @@ pub fn read_run_log_guarded(
                 Some(&error.to_string()),
                 cached_run_view,
                 guard,
-            );
+            )?;
             return ensure_selection_found(requests, read);
         }
         Err(error) => return Err(error),
@@ -123,7 +125,7 @@ pub fn read_run_log_guarded(
         }
         // An empty run-scoped read is the known blind spot: the scoped
         // selection may still be present in a verified job log.
-        let read = recover_from_job_logs(env, requests, bounds, log, None, cached_run_view, guard);
+        let read = recover_from_job_logs(env, requests, bounds, log, None, cached_run_view, guard)?;
         return ensure_selection_found(requests, read);
     }
     if !log.text.trim().is_empty() {
@@ -136,15 +138,7 @@ pub fn read_run_log_guarded(
             selection_unsupported: false,
         });
     }
-    Ok(recover_from_job_logs(
-        env,
-        requests,
-        bounds,
-        log,
-        None,
-        cached_run_view,
-        guard,
-    ))
+    recover_from_job_logs(env, requests, bounds, log, None, cached_run_view, guard)
 }
 
 fn ensure_selection_found(

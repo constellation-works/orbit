@@ -142,6 +142,7 @@ pub(super) fn run_update_with_restore(
             converge::require_admission_contract(&executable, environment.probe_timeout)?;
         let digest = orbit_common::fs::generation::executable_generation(&executable)?;
         let admissions = acquire_current_admissions(
+            &environment.env,
             &environment.admission_roots,
             &digest,
             contract.identity.as_ref(),
@@ -198,8 +199,11 @@ pub(super) fn run_update_with_restore(
     // Admission comes only now, once the candidate is staged and verified:
     // knowing what the candidate resumes is what lets a live process that
     // will hand over to it after the rename be admitted beside.
-    let admissions =
-        acquire_candidate_admissions(&environment.admission_roots, &contract.handover)?;
+    let admissions = acquire_candidate_admissions(
+        &environment.env,
+        &environment.admission_roots,
+        &contract.handover,
+    )?;
     report.handover = handover_of(&admissions).iter().map(Into::into).collect();
     let backup = backup_path(&executable);
     staged.commit(&executable, &backup)?;

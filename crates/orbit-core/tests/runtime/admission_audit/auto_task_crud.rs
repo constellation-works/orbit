@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::workflow::{DedupePolicy, auto_task_tag};
 use std::fs;
 use std::path::Path;
@@ -10,8 +10,8 @@ use tempfile::tempdir_in;
 
 use super::interval_params;
 
-fn runtime() -> OrbitRuntime {
-    OrbitRuntime::in_memory().expect("build in-memory runtime")
+fn runtime() -> Run {
+    orbit_core::composition::in_memory().expect("build in-memory runtime")
 }
 
 fn write_external_definition(directory: &Path, name: &str) {
@@ -32,8 +32,8 @@ template:
     .expect("write external definition");
 }
 
-fn assert_lookup_refused(runtime: &OrbitRuntime, name: &str) {
-    let shown = orbit_core::app::auto_task::auto_task_show(runtime, name);
+fn assert_lookup_refused(runtime: &Run, name: &str) {
+    let shown = orbit_core::app::auto_task::auto_task_show(runtime.base(), name);
     assert!(
         matches!(shown, Err(OrbitError::InvalidInput(_))),
         "show {name:?} must refuse the lookup before accepting it, got {shown:?}"
@@ -45,8 +45,10 @@ fn assert_lookup_refused(runtime: &OrbitRuntime, name: &str) {
     );
 }
 
-fn task_count(runtime: &OrbitRuntime) -> usize {
-    task::list_tasks(runtime).expect("list tasks").len()
+fn task_count(runtime: &Run) -> usize {
+    task::list_tasks(runtime.stored())
+        .expect("list tasks")
+        .len()
 }
 
 #[test]
@@ -59,9 +61,9 @@ fn doc_duties_mint_drops_missing_contributing_anchor() {
     }
 
     let runtime = runtime();
-    let definitions = runtime.paths().local_dir.join("auto_tasks");
+    let definitions = runtime.base().paths().local_dir.join("auto_tasks");
     fs::create_dir_all(&definitions).expect("definition directory");
-    let repo = &runtime.paths().repo_root;
+    let repo = &runtime.base().paths().repo_root;
     fs::create_dir_all(repo.join("docs")).expect("docs fixture");
     fs::write(repo.join("README.md"), "fixture\n").expect("README fixture");
     assert!(
@@ -97,10 +99,10 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
     use orbit_types::workflow::AutoTaskDefinition;
 
     let runtime = runtime();
-    let definitions = runtime.paths().local_dir.join("auto_tasks");
+    let definitions = runtime.base().paths().local_dir.join("auto_tasks");
     fs::create_dir_all(&definitions).expect("definition directory");
     // Give the bundled doc-duties selectors real fixture targets.
-    let repo = &runtime.paths().repo_root;
+    let repo = &runtime.base().paths().repo_root;
     fs::create_dir_all(repo.join("docs")).expect("docs fixture");
     for path in ["README.md", "CONTRIBUTING.md"] {
         fs::write(repo.join(path), "fixture").expect("context fixture");
@@ -134,7 +136,7 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
             "minted status for {}",
             definition.name
         );
-        let history = task::get_task_history(&runtime, &task.id).expect("mint history");
+        let history = task::get_task_history(runtime.stored(), &task.id).expect("mint history");
         let created = history
             .iter()
             .find(|entry| entry.event == "created")
@@ -162,7 +164,7 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
         )
         .expect("fork with legacy backlog status");
         assert_eq!(
-            orbit_core::app::auto_task::auto_task_show(&runtime, &definition.name)
+            orbit_core::app::auto_task::auto_task_show(runtime.base(), &definition.name)
                 .expect("show fork")
                 .expect("fork exists")
                 .template
@@ -180,13 +182,13 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
             }
         );
         assert_eq!(
-            task::get_task(&runtime, &forked.id)
+            task::get_task(runtime.stored(), &forked.id)
                 .expect("persisted mint")
                 .status,
             forked.status
         );
         assert!(
-            orbit_core::app::auto_task::open_auto_task_instance(&runtime, &definition)
+            orbit_core::app::auto_task::open_auto_task_instance(runtime.stored(), &definition)
                 .expect("open mint lookup")
                 .is_some()
         );
@@ -229,7 +231,7 @@ fn show_and_mint_reject_absolute_and_traversal_lookups() {
     }
 
     let runtime = runtime();
-    let orbit = runtime.paths().local_dir.clone();
+    let orbit = runtime.base().paths().local_dir.clone();
     write_external_definition(&orbit, "outside");
     let absolute_root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
         .expect("absolute definition root");
@@ -256,7 +258,7 @@ fn show_and_mint_reject_absolute_and_traversal_lookups() {
     orbit_core::app::auto_task::auto_task_add(&runtime, params).expect("add in-scope definition");
     orbit_core::app::auto_task::auto_task_toggle(&runtime, "chore", false)
         .expect("disable definition");
-    let shown = orbit_core::app::auto_task::auto_task_show(&runtime, "chore")
+    let shown = orbit_core::app::auto_task::auto_task_show(runtime.base(), "chore")
         .expect("show regular definition")
         .expect("regular definition is present");
     assert_eq!(shown.name, "chore");
@@ -287,11 +289,15 @@ fn show_and_mint_refuse_symlinked_definition_file() {
     write_external_definition(outside.path(), "linked");
     symlink(
         outside.path().join("linked.yaml"),
-        runtime.paths().local_dir.join("auto_tasks/linked.yaml"),
+        runtime
+            .base()
+            .paths()
+            .local_dir
+            .join("auto_tasks/linked.yaml"),
     )
     .expect("definition symlink");
 
-    let shown = orbit_core::app::auto_task::auto_task_show(&runtime, "local")
+    let shown = orbit_core::app::auto_task::auto_task_show(runtime.base(), "local")
         .expect("show regular sibling")
         .expect("regular sibling is present");
     assert_eq!(shown.name, "local");
@@ -311,7 +317,7 @@ fn show_and_mint_refuse_symlinked_auto_tasks_directory() {
         .expect("outside definitions root");
     let outside_definitions = outside.path().join("auto_tasks");
     write_external_definition(&outside_definitions, "escaped");
-    let definitions = runtime.paths().local_dir.join("auto_tasks");
+    let definitions = runtime.base().paths().local_dir.join("auto_tasks");
     match fs::symlink_metadata(&definitions) {
         Ok(metadata) if metadata.file_type().is_symlink() || metadata.file_type().is_file() => {
             fs::remove_file(&definitions).expect("clear auto_tasks path");
@@ -323,7 +329,7 @@ fn show_and_mint_refuse_symlinked_auto_tasks_directory() {
     symlink(&outside_definitions, &definitions).expect("directory symlink");
 
     assert_lookup_refused(&runtime, "escaped");
-    let missing = orbit_core::app::auto_task::auto_task_show(&runtime, "missing");
+    let missing = orbit_core::app::auto_task::auto_task_show(runtime.base(), "missing");
     assert!(
         matches!(missing, Err(OrbitError::InvalidInput(_))),
         "a symlinked auto_tasks directory is refused before the lookup reads it, got {missing:?}"
@@ -405,7 +411,7 @@ fn shared_mint_admission_refusal_and_receipt_profiles() {
     )
     .expect("unconditional mint succeeds")
     .into_value();
-    let minted = task::list_tasks(&runtime).expect("list tasks");
+    let minted = task::list_tasks(runtime.stored()).expect("list tasks");
     assert_eq!(minted.len(), 1);
     assert_eq!(tool_receipt["id"], json!(minted[0].id));
     assert_eq!(tool_receipt["title"], json!(minted[0].title));

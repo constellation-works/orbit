@@ -13,11 +13,11 @@ use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use super::super::{
+use super::audit::{audit_blob_store, v2_audit_payloads};
+use crate::api::{
     DiagnosticsQuery, Excerpt, HISTORY_DEFAULT_LIMIT, bounded_limit, current_year_month_utc,
     map_runtime_error, message_excerpt, month_bounds_utc, validate_year_month,
 };
-use super::audit::{audit_blob_store, v2_audit_payloads};
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
 use crate::state::{DashboardState, Ws};
 
@@ -38,6 +38,20 @@ struct ScanLinks<'a> {
     step_id: Option<Cow<'a, str>>,
     #[serde(borrow, default, deserialize_with = "lenient_str")]
     ts: Option<Cow<'a, str>>,
+}
+
+impl EnvelopeLinks for ScanLinks<'_> {
+    fn step_id(&self) -> Option<&str> {
+        self.step_id.as_deref()
+    }
+
+    fn parent_event_id(&self) -> Option<&str> {
+        self.parent_event_id.as_deref()
+    }
+
+    fn body_kind(&self) -> Option<&str> {
+        self.body_kind.as_deref()
+    }
 }
 
 struct LenientVisitor<'de>(PhantomData<&'de ()>);
@@ -114,20 +128,6 @@ struct OutcomeFields<'a> {
     timed_out: Option<bool>,
     #[serde(borrow, default, deserialize_with = "lenient_str")]
     outcome: Option<Cow<'a, str>>,
-}
-
-impl EnvelopeLinks for ScanLinks<'_> {
-    fn step_id(&self) -> Option<&str> {
-        self.step_id.as_deref()
-    }
-
-    fn parent_event_id(&self) -> Option<&str> {
-        self.parent_event_id.as_deref()
-    }
-
-    fn body_kind(&self) -> Option<&str> {
-        self.body_kind.as_deref()
-    }
 }
 
 fn diagnostics_friction_from_v2_audit(

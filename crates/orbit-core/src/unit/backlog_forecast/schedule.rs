@@ -38,10 +38,13 @@ use crate::unit::admission::{
 /// Every scenario stops at this many simulated hours (90 days); work still
 /// pending then has not drained.
 pub(super) const HORIZON_HOURS: f64 = 90.0 * 24.0;
+
 /// Events one simulated drain may process before it counts as truncated.
 const MAX_EVENTS: usize = 100_000;
+
 /// Events between checks of a scenario's deadline.
 const DEADLINE_CHECK_EVENTS: usize = 256;
+
 /// One summed wait per [`ForecastWait::ALL`] reason.
 pub(super) const WAITS: usize = ForecastWait::ALL.len();
 
@@ -134,6 +137,13 @@ pub(super) struct Run {
     /// truncated, or without hours to draw.
     pub(super) drained: Option<f64>,
     pub(super) critical_path: Option<f64>,
+    /// The same path with every regression-origin follow-up filed the moment
+    /// its origin finishes (while keeping ordinary arrival timestamps);
+    /// removing filing lag can change which chain is longest.
+    pub(super) critical_path_unfiled: Option<f64>,
+    /// Summed task-hours filed regression follow-ups waited to be filed
+    /// after their origins finished.
+    pub(super) detection_wait: Option<f64>,
     /// Occupied leaf slots integrated over the run, divided by its length.
     pub(super) parallelism: Option<f64>,
     /// Summed task-hours spent waiting, per [`ForecastWait::ALL`] reason.
@@ -161,14 +171,6 @@ pub(super) struct Run {
 #[derive(PartialEq)]
 struct End(f64, usize);
 
-/// How the outstanding wait in [`ScheduleState::returns`] ends.
-#[derive(Clone, Copy)]
-enum ReturnKind {
-    Requeue,
-    Resolve,
-    Absorb,
-}
-
 impl Eq for End {}
 
 impl PartialOrd for End {
@@ -181,6 +183,14 @@ impl Ord for End {
     fn cmp(&self, other: &Self) -> Ordering {
         other.0.total_cmp(&self.0).then(other.1.cmp(&self.1))
     }
+}
+
+/// How the outstanding wait in [`ScheduleState::returns`] ends.
+#[derive(Clone, Copy)]
+enum ReturnKind {
+    Requeue,
+    Resolve,
+    Absorb,
 }
 
 /// Buffers reused across iterations.
@@ -214,6 +224,8 @@ pub(super) struct ScheduleState {
     pub(super) rank: Vec<Option<f64>>,
     pub(super) finished: Vec<bool>,
     filed: Vec<bool>,
+    /// Detection lag of the follow-ups filed this iteration.
+    detection_wait: f64,
 }
 
 impl ScheduleState {
@@ -257,6 +269,7 @@ impl ScheduleState {
             rank: vec![None; len],
             finished: vec![false; len],
             filed: vec![false; len],
+            detection_wait: 0.0,
         }
     }
 }
@@ -268,16 +281,20 @@ fn wait_slot(wait: ForecastWait) -> usize {
         .unwrap_or(0)
 }
 
-/// The longest dependency path through each task's attempts and return
-/// waits, ignoring contention. A task that never finishes ends its path
-/// unresolved, and so does everything behind it.
+/// The longest path through each task's attempts, return waits, arrival
+/// timestamps and the hours a regression follow-up waits to be filed,
+/// ignoring contention; and the same path with regression-origin filing lag
+/// removed. A task that never finishes ends its path unresolved, and so does
+/// everything behind it.
 fn critical_path(
     scenario: &Scenario<'_>,
     scripts: &[Script],
     state: &ScheduleState,
-) -> Option<f64> {
+) -> Option<(f64, f64)> {
     let mut longest: Vec<Option<f64>> = vec![Some(0.0); scripts.len()];
+    let mut unfiled: Vec<f64> = vec![0.0; scripts.len()];
     let mut overall = 0.0f64;
+    let mut overall_unfiled = 0.0f64;
     for &index in &scenario.topological {
         if index >= scenario.initial && !state.filed[index] {
             continue;
@@ -285,23 +302,40 @@ fn critical_path(
         let before = scenario.edges[index]
             .iter()
             .try_fold(0.0f64, |most, dep| Some(most.max(longest[*dep]?)));
-        longest[index] = before.zip(scripts[index].finish_hours()).map(|(a, b)| {
-            let earliest = if scenario.in_progress[index] {
-                0.0
+        let earliest = if scenario.in_progress[index] {
+            0.0
+        } else {
+            scenario.admission.scheduled_deadline(index).unwrap_or(0.0)
+        };
+        let (arrival_lag, filing_lag) = if index >= scenario.initial {
+            let node = &scenario.generated[index - scenario.initial];
+            if node.origin.is_some() {
+                (0.0, node.lag)
             } else {
-                scenario.admission.scheduled_deadline(index).unwrap_or(0.0)
-            };
-            a.max(earliest)
-                + b
-                + if index >= scenario.initial {
-                    scenario.generated[index - scenario.initial].lag
-                } else {
-                    0.0
-                }
-        });
+                (node.lag, 0.0)
+            }
+        } else {
+            (0.0, 0.0)
+        };
+        longest[index] =
+            before
+                .zip(scripts[index].finish_hours())
+                .map(|(prior_hours, task_hours)| {
+                    prior_hours.max(earliest) + task_hours + arrival_lag + filing_lag
+                });
+        // Only regression-origin filing lag is removed here; ordinary arrival
+        // timestamps stay in both recurrences, and removing filing lag can
+        // change which chain is longest.
+        let before_unfiled = scenario.edges[index]
+            .iter()
+            .fold(0.0f64, |most, dep| most.max(unfiled[*dep]));
+        if let Some(finish) = scripts[index].finish_hours() {
+            unfiled[index] = before_unfiled.max(earliest) + finish + arrival_lag;
+        }
         overall = overall.max(longest[index]?);
+        overall_unfiled = overall_unfiled.max(unfiled[index]);
     }
-    Some(overall)
+    Some((overall, overall_unfiled))
 }
 
 fn setback_slot(outcome: EpisodeOutcome) -> Option<usize> {
@@ -328,6 +362,7 @@ pub(super) fn simulate_drain(
     state.rank.fill(None);
     state.finished.fill(false);
     state.filed.fill(false);
+    state.detection_wait = 0.0;
     for (index, deps) in scenario.edges.iter().enumerate() {
         state.indegree[index] = deps.len();
     }
@@ -341,6 +376,8 @@ pub(super) fn simulate_drain(
         stop: None,
         drained: None,
         critical_path: None,
+        critical_path_unfiled: None,
+        detection_wait: None,
         parallelism: None,
         waits: None,
         return_wait: None,
@@ -622,10 +659,13 @@ pub(super) fn simulate_drain(
             ..unavailable
         };
     }
+    let path = critical_path(scenario, scripts, state);
     Run {
         stop: None,
         drained,
-        critical_path: critical_path(scenario, scripts, state),
+        critical_path: path.map(|(filed, _)| filed),
+        critical_path_unfiled: path.map(|(_, unfiled)| unfiled),
+        detection_wait: Some(state.detection_wait),
         parallelism: Some(if length > 0.0 { occupied / length } else { 0.0 }),
         waits: Some(waits),
         return_wait: Some(return_wait),
@@ -692,6 +732,7 @@ fn finish(state: &mut ScheduleState, scenario: &Scenario<'_>, index: usize, at: 
             state.outside_horizon += 1;
         } else {
             state.followup_count += 1;
+            state.detection_wait += scenario.generated[fix - scenario.initial].lag;
             state.filed[fix] = true;
             state.filings.push(End(due, fix));
             added += 1;

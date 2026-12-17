@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::super::source::SourceSnapshot;
 use super::exclusions::{
     GitAttributeRules, PathExclusion, classify_path_exclusion, count_lines,
     has_generated_header_marker, is_binary_bytes,
@@ -24,7 +23,8 @@ use super::{
     BLOB_BATCH_SIZE, COMMENT_HYGIENE_ESCALATION_TAG, COMMENT_HYGIENE_TAG, HoldReason, LINE_BUDGET,
     MAX_BATCH_FILES, MAX_RANKED_CANDIDATES, MAX_REPORTED_EXCLUSIONS, OVERSIZED_LINE_THRESHOLD,
 };
-use crate::OrbitRuntime;
+use crate::app::task::pilot::source::SourceSnapshot;
+use crate::runtime::Stored;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum CandidateBucket {
@@ -114,7 +114,7 @@ pub(in crate::app::task::pilot) fn comment_hygiene_batch_holds(batch: &Value) ->
 /// Deterministically prepare the oldest-first `comment-hygiene` batch for
 /// `task` at the pinned `source` revision.
 pub(in crate::app::task::pilot) fn prepare_comment_hygiene_batch(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     workspace_root: &Path,
     task: &Task,
     source: Option<&SourceSnapshot>,

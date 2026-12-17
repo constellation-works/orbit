@@ -89,6 +89,19 @@ recorded outcome.
 `orbit.drain.claims` lists the workspace's execution claims for inspection and
 deliberate recovery: phase, age, reservation expiry, execution machine, bound
 run, last recorded event, unresolved merge intent, and landing invalidation.
+
+Two optional inputs select claims and leave each claim's rendering unchanged,
+and they combine:
+
+- `task_id`: only that task's claims.
+- `state`: `active` for unsettled claims, `settled`, or `all`.
+
+With no input the tool returns every claim the workspace has ever recorded,
+settled ones included. That answer grows without bound and can exceed a
+brokered caller's response limit, so a recovery read passes `state: active` or
+the `task_id` it is checking. An unknown `state` or a malformed `task_id` is
+refused as invalid input, never read as `all`.
+
 Age, an expired reservation, and an absent local run are diagnostics, not proof
 that a worker died — nothing here reclaims, rebinds, or repairs a claim.
 
@@ -122,6 +135,24 @@ model unknown.
   raster images (PNG, JPEG, GIF, WebP) matching their declared type are also
   returned as viewable image content; SVG, HTML and mismatched payloads return
   opaque base64 only.
+- `orbit.task.artifact` action `get` never writes a file: a write-target field
+  (`dest_path`, `out`, `output_path` and similar) is refused as an unknown field.
+  To save the bytes to a file, use the CLI: `orbit task artifact get <id> <path>
+  --out <file>`.
+- `orbit.task.recover` dispatches recovery operations by `action`. Required
+  fields per action (besides `action`, plus `workspace` when unbound or id-less):
+
+  | Action | Required fields |
+  |---|---|
+  | `recover_claim` | `claim_id`, `expected_phase`, `status`, `reason`, `request_key` |
+  | `requeue` | `id`, `reason` |
+  | `resume_delivery` | `id`, `run_id`, `diagnosis` |
+  | `repilot` | `id` |
+  | `retry_handoff` | `handoff_id`, `expected_candidate_commit`, `expected_base_commit`, `expected_latest_attempt`, `expected_latest_state`, `reason`, `request_key` |
+  | `revoke_handoff` | `handoff_id`, `expected_candidate_commit`, `expected_base_commit`, `reason`, `request_key` |
+  | `review_reset` | `id`, `lineage_key`, `reason` |
+  | `reconcile_review` | `mode`, `id` |
+
 - `orbit.task.recover` action `repilot` (`orbit.task.repilot`) explicitly
   requests one new pilot assessment for a `proposed` or `backlog` task (operator
   authority on the owner, or a trusted live resident cycle holding `dispatch`
@@ -161,8 +192,10 @@ model unknown.
     preserved candidate on the current base and may edit it; it submits the
     candidate to the normal PR pipeline with review as the completion target.
     - Fresh validation and review run where their gates apply, subject to normal
-      light-delivery exemptions. It requires before-PR or before-landing review
-      policy, handoff remains at review, and landing requires separate `merge`
+      light-delivery exemptions. A blocked task requires before-PR or
+      before-landing review policy; a review task whose pull request conflicts
+      is admitted under any policy, including `review.timing = off`. Handoff
+      remains at review, and landing requires separate `merge`
       authority. Limit: one resident recovery per task per rolling 24 hours,
       across mandates.
   - An operator holding the override runs the source-repair route outside a
@@ -198,6 +231,6 @@ model unknown.
     returns the original landing run), and runs the normal landing job, which
     reconciles external intent and rechecks all merge gates.
   - See [distributed-drain-recovery.md](setup/distributed-drain-recovery.md) and
-    [tool-surface-capability-map.md](tool-surface-capability-map.md) for
+    [tool-surface-capability-operations.md](tool-surface-capability-operations.md) for
     `reconcile_review`, `review_reset`, `requeue`, `recover_claim` and
     `revoke_handoff`.

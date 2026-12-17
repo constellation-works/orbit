@@ -197,6 +197,15 @@ pub const DASHBOARD_HANDOFF_REVOKE: GovernedOperation = GovernedOperation {
     rationale: "revocation cancels a pending landing request for work already handed off; only an operator decides that",
 };
 
+/// Stop a task's own runs and close it after an operator confirmation.
+pub const DASHBOARD_TASK_CLOSE: GovernedOperation = GovernedOperation {
+    id: "task.close",
+    surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
+    allowed: &[McpCapability::Operator],
+    rationale: "stopping running work to close its task requires the owner's operator",
+};
+
 /// Requeue a blocked task from the dashboard, keeping or discarding its candidate.
 pub const DASHBOARD_TASK_REQUEUE: GovernedOperation = GovernedOperation {
     id: "task.requeue",
@@ -213,6 +222,37 @@ pub const DASHBOARD_TASK_SETTLE_MERGED: GovernedOperation = GovernedOperation {
     consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "settling a task from a merged pull request completes it without a run; only an operator decides that",
+};
+
+/// Run a blocked task's next step from the dashboard's "why stuck" panel:
+/// the step's Orbit call, made at once as the operator (operator acts §9,
+/// stage 6).
+pub const DASHBOARD_TASK_NEXT_STEP_RUN: GovernedOperation = GovernedOperation {
+    id: "task.next_step_run",
+    surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
+    allowed: &[McpCapability::Operator],
+    rationale: "a press makes a blocked task's next-step call with the operator's authority",
+};
+
+/// Run a doctor remediation that is one Orbit call from the dashboard's
+/// Doctor page, made at once as the operator (operator acts §9, stage 8).
+pub const DASHBOARD_DOCTOR_REMEDIATION_RUN: GovernedOperation = GovernedOperation {
+    id: "doctor.remediation_run",
+    surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
+    allowed: &[McpCapability::Operator],
+    rationale: "a press makes a doctor remediation's call with the operator's authority",
+};
+
+/// Run an attention item's next-step write call from the dashboard's
+/// Attention page, made at once as the operator (operator acts §9, stage 6).
+pub const DASHBOARD_ATTENTION_NEXT_RUN: GovernedOperation = GovernedOperation {
+    id: "attention.next_run",
+    surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
+    allowed: &[McpCapability::Operator],
+    rationale: "a press makes an attention item's next-step call with the operator's authority",
 };
 
 /// Record an operator decision on a task-pilot admission hold from the dashboard.
@@ -358,6 +398,16 @@ pub const DASHBOARD_PLUGIN_PAGE_ACTION: GovernedOperation = GovernedOperation {
     rationale: "a page action runs a plugin's mutating tool with the operator's authority",
 };
 
+/// Approve an act request from the dashboard: the press that makes the
+/// Orbit calls an option carries (operator acts §3.4).
+pub const DASHBOARD_ACT_APPROVE: GovernedOperation = GovernedOperation {
+    id: "decision.act_approve",
+    surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
+    allowed: &[McpCapability::Operator],
+    rationale: "approving an act request makes its option's calls with the operator's authority",
+};
+
 /// Grant a workspace script at the digest the operator reviewed, from the
 /// dashboard Scripts view (script steps §2, route 2).
 pub const DASHBOARD_SCRIPT_GRANT: GovernedOperation = GovernedOperation {
@@ -472,7 +522,7 @@ pub const DESKTOP_TASK_COMPLETE: GovernedOperation = GovernedOperation {
 /// data root directly), not because there are two authorization models.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OperationSurface {
-    /// A registry-backed tool, reached through `OrbitRuntime::run_tool*`.
+    /// A registry-backed tool, reached through `run_tool`.
     Tool,
     /// A CLI command that performs its destruction without a tool.
     CliCommand,

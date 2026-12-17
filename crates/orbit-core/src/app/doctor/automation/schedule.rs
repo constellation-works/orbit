@@ -5,12 +5,13 @@ use orbit_common::storage::timestamp::parse_stored_timestamp;
 
 use super::pull::format_age;
 use crate::app::doctor::*;
+use crate::runtime::Base;
 
 /// Warn when an enabled cron routine's last success is older than three times
 /// its schedule interval. A routine that has never succeeded is judged from
 /// the cursor baseline. Disabled, paused, and non-cron routines are quiet.
 pub(in crate::app::doctor) fn doctor_check_routine_freshness(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     host: &dyn Host,
 ) -> WorkspaceDoctorResult {
     const CHECK: &str = "routine-freshness";
@@ -27,7 +28,9 @@ pub(in crate::app::doctor) fn doctor_check_routine_freshness(
             format!("cannot inspect machine identity: {error}"),
         ),
         Ok(orbit_registry::MachineIdentityState::Present(_)) => match stale_routine_message(
-            &root, host,
+            runtime.env(),
+            &root,
+            host,
         ) {
             Ok(None) => check(
                 CHECK,
@@ -52,6 +55,7 @@ pub(in crate::app::doctor) fn doctor_check_routine_freshness(
 
 /// `None` when every enabled cron routine is inside the window.
 fn stale_routine_message(
+    env: &orbit_common::Env,
     global_root: &std::path::Path,
     host: &dyn Host,
 ) -> Result<Option<String>, OrbitError> {
@@ -60,13 +64,13 @@ fn stale_routine_message(
     // A missing scheduler store has no fires to judge; doctor must not reach the
     // status read, which now refuses to create it (STD-01 R31).
     let database = orbit_config::resolved_audit_db_path(
-        &crate::composition::composition_env(),
+        env,
         &orbit_config::ConfigRoots::global_only(global_root),
     )?;
     if !database.exists() {
         return Ok(None);
     }
-    let report = host.routine_statuses(global_root)?;
+    let report = host.routine_statuses(env, global_root)?;
     let store = crate::composition::store_opener().open_read_only(&database)?;
     let now = chrono::Utc::now();
     let mut stale = Vec::new();
@@ -121,7 +125,7 @@ fn stale_routine_message(
 /// is wrong, and work continues until the horizon. Nothing is
 /// wrong with the workspace either way.
 pub(in crate::app::doctor) fn doctor_check_host_shutdown(
-    runtime: &OrbitRuntime,
+    runtime: &crate::runtime::Host,
 ) -> WorkspaceDoctorResult {
     let Some(shutdown) = runtime.scheduled_host_shutdown() else {
         return check(

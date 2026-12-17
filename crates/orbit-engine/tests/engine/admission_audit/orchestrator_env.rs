@@ -5,12 +5,10 @@ use orbit_types::workflow::activity_job::{ActivityToolPolicyMode, V2AuditEventKi
 use orbit_types::workflow::{
     ExperimentActivityOverlay, ExperimentOverlayRecord, TagInstructionRole,
 };
-use std::{
-    fs,
-    path::Path,
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tempfile::tempdir;
 
 use super::cli_support::{
@@ -49,6 +47,7 @@ printf '%s\n' '{"schemaVersion":1,"status":"success","result":{},"error":null}'
         "orbit.run:observe",
         "orbit.run:list",
         "orbit.decision:list",
+        "orbit.auto_task:list",
     ]);
     let mut spec = test_agent_loop_spec_for("grok", Duration::from_secs(10));
     spec.tool_disallow_list = Some(Vec::new());
@@ -77,10 +76,12 @@ printf '%s\n' '{"schemaVersion":1,"status":"success","result":{},"error":null}'
         .expect("provider stdin blob");
     let effective_tools = events
         .into_iter()
-        .find_map(|event| match event.kind {
-            V2AuditEventKind::ToolAllowlistHarnessDelegated {
-                effective_tools, ..
-            } => Some(effective_tools),
+        .find_map(|event| match &event.kind {
+            V2AuditEventKind::ToolAllowlistHarnessDelegated { tools, .. } => {
+                let payload = serde_json::to_value(&event).expect("delegation payload");
+                assert!(payload.get("effective_tools").is_none());
+                Some(tools.clone())
+            }
             _ => None,
         })
         .expect("effective activity tools");
@@ -89,6 +90,7 @@ printf '%s\n' '{"schemaVersion":1,"status":"success","result":{},"error":null}'
     assert!(effective_tools.contains(&"orbit.run:observe".to_string()));
     assert!(effective_tools.contains(&"orbit.run:list".to_string()));
     assert!(effective_tools.contains(&"orbit.decision:list".to_string()));
+    assert!(effective_tools.contains(&"orbit.auto_task:list".to_string()));
 
     let provider_input = persisted_blobs(&audit_root)
         .read(&stdin_blob_ref)
@@ -118,8 +120,21 @@ printf '%s\n' '{"schemaVersion":1,"status":"success","result":{},"error":null}'
         !tools.contains(&serde_json::json!("orbit.run:list")),
         "{tools:?}"
     );
+    // A `family:action` entry is advertised as its callable family name, once.
+    let advertised = |name: &str| {
+        tools
+            .iter()
+            .filter(|tool| tool.as_str() == Some(name))
+            .count()
+    };
+    assert_eq!(advertised("orbit.decision"), 1, "{tools:?}");
+    assert_eq!(advertised("orbit.auto_task"), 1, "{tools:?}");
     assert!(
-        tools.contains(&serde_json::json!("orbit.decision:list")),
+        !tools.contains(&serde_json::json!("orbit.decision:list")),
+        "{tools:?}"
+    );
+    assert!(
+        !tools.contains(&serde_json::json!("orbit.auto_task:list")),
         "{tools:?}"
     );
     assert!(
@@ -280,11 +295,11 @@ printf '%s\n' '{"schemaVersion":1,"status":"success","result":{"policy":"ok"},"e
         .into_iter()
         .find_map(|event| match event.kind {
             V2AuditEventKind::ToolAllowlistHarnessDelegated {
-                effective_tools,
+                tools,
                 tool_policy,
                 tool_disallow_list,
                 ..
-            } => Some((effective_tools, tool_policy, tool_disallow_list)),
+            } => Some((tools, tool_policy, tool_disallow_list)),
             _ => None,
         })
         .expect("tool allowlist audit event");

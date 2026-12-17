@@ -93,12 +93,6 @@ impl RecordedLandingChecksObservation {
         }
     }
 
-    /// The observation held by the review CI retry path for `reason`.
-    pub fn held(mut self, reason: impl Into<String>) -> Self {
-        self.hold_reason = Some(reason.into());
-        self
-    }
-
     pub fn state(&self) -> LandingChecksObservationState {
         self.state
     }
@@ -140,6 +134,12 @@ impl RecordedLandingChecksObservation {
     /// this observation: its exact note.
     pub fn replay_key(&self) -> Result<LandingChecksObservationReplayKey, serde_json::Error> {
         self.to_note().map(LandingChecksObservationReplayKey)
+    }
+
+    /// The observation held by the review CI retry path for `reason`.
+    pub fn held(mut self, reason: impl Into<String>) -> Self {
+        self.hold_reason = Some(reason.into());
+        self
     }
 }
 

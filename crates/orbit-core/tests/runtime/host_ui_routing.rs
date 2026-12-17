@@ -10,7 +10,7 @@ use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::bootstrap::browser_kit::{KitLayout, PLAYWRIGHT_VERSION};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{HostOs, browser_kit_wait};
@@ -82,7 +82,7 @@ fn set_mode(_: &Path, _: u32) {}
 
 /// A workspace runtime admitting tasks as a host running `os` would, reading
 /// its browser kit from `<root>/kit-home`, which starts empty.
-fn runtime_on(os: HostOs, config: &str) -> (TempDir, OrbitRuntime) {
+fn runtime_on(os: HostOs, config: &str) -> (TempDir, Run) {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let workspace = root.path().join("repo/.orbit");
@@ -91,17 +91,22 @@ fn runtime_on(os: HostOs, config: &str) -> (TempDir, OrbitRuntime) {
         std::fs::create_dir_all(dir).unwrap();
     }
     std::fs::write(workspace.join("config.toml"), config).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .expect("build runtime")
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
-        .with_host_os(Some(os))
-        .with_browser_kit_home(&kit_home);
+    let runtime = orbit_core::runtime::with_browser_kit_home(
+        orbit_core::runtime::with_host_os(
+            orbit_core::runtime::with_host_resource_probe(
+                orbit_core::composition::from_roots(&global, &workspace).expect("build runtime"),
+                super::dispatch_admission::PressureProbe::calm(),
+            ),
+            Some(os),
+        ),
+        &kit_home,
+    );
     (root, runtime)
 }
 
-fn task(runtime: &OrbitRuntime, title: &str, crew: Option<&str>, tags: &[&str]) -> Task {
+fn task(runtime: &Run, title: &str, crew: Option<&str>, tags: &[&str]) -> Task {
     let file = format!("fixture-{title}.txt");
-    std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
+    std::fs::write(runtime.base().paths().repo_root.join(&file), "fixture\n").unwrap();
     task::add_task(
         runtime,
         TaskAddParams {
@@ -120,7 +125,7 @@ fn task(runtime: &OrbitRuntime, title: &str, crew: Option<&str>, tags: &[&str]) 
     .expect("seed task")
 }
 
-fn backlog(runtime: &OrbitRuntime) -> Value {
+fn backlog(runtime: &Run) -> Value {
     orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "list_backlog_tasks",
@@ -155,10 +160,10 @@ fn exclusion(output: &Value, task: &str) -> Option<(String, String)> {
         })
 }
 
-fn running_drain(runtime: &OrbitRuntime) -> String {
+fn running_drain(runtime: &Run) -> String {
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(
@@ -170,7 +175,7 @@ fn running_drain(runtime: &OrbitRuntime) -> String {
         )
         .expect("run");
     orbit_core::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -180,7 +185,7 @@ fn running_drain(runtime: &OrbitRuntime) -> String {
     run.run_id
 }
 
-fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
+fn ship(runtime: &Run, task: &str) -> OrbitError {
     orbit_core::app::run::submit_ship_run(
         runtime,
         orbit_core::app::run::ShipRunRequest {
@@ -237,7 +242,7 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
         .expect("classify");
     assert_eq!(wave["loose_task_ids"], json!([topical.id]), "{wave}");
     // `orbit run show` and the dashboard Drain card read the drain's last pass.
-    let pass = orbit_core::app::run::read_run_state(&linux, &drain)
+    let pass = orbit_core::app::run::read_run_state(linux.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -355,7 +360,7 @@ fn ui_combines_with_os_tags_and_the_crew_os_requirement() {
     let mac_ui = task(&linux, "mac-ui", None, &["os:macos", "ui"]);
     let linux_ui = task(&linux, "linux-ui", None, &["os:linux", "ui"]);
     let muse_ui = task(&linux, "muse-ui", Some("muse-wonder"), &["ui"]);
-    let reason = |runtime: &OrbitRuntime, task: &Task| {
+    let reason = |runtime: &Run, task: &Task| {
         exclusion(&backlog(runtime), &task.id).map(|(reason, detail)| {
             assert!(!detail.is_empty(), "{reason} names its wait");
             reason
@@ -379,7 +384,7 @@ fn ui_combines_with_os_tags_and_the_crew_os_requirement() {
 
     // No kit on macOS: the OS is right for the macOS and muse tasks, so the
     // kit is what they wait for.
-    let mac = linux.clone().with_host_os(Some(HostOs::Macos));
+    let mac = orbit_core::runtime::with_host_os(linux.clone(), Some(HostOs::Macos));
     for task in [&mac_ui, &muse_ui] {
         assert_eq!(reason(&mac, task).as_deref(), Some("browser_kit_missing"));
     }

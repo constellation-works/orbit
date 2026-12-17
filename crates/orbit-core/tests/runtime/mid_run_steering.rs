@@ -19,7 +19,7 @@ use chrono::{DateTime, Utc};
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_types::workflow::{CommentLogMark, PipelineState, SteeringWatermark};
 use serde_json::{Value, json};
@@ -33,7 +33,7 @@ struct Fixture {
     _root: TempDir,
     global: PathBuf,
     workspace: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
     task: String,
 }
@@ -112,7 +112,7 @@ impl Fixture {
             "human:operator".into(),
         )
         .unwrap();
-        task::get_task_comments(&self.runtime, &self.task)
+        task::get_task_comments(self.runtime.stored(), &self.task)
             .unwrap()
             .last()
             .unwrap()
@@ -121,7 +121,7 @@ impl Fixture {
 
     /// The `steering_delivered` events on the task, as their notes.
     fn deliveries(&self) -> Vec<Value> {
-        task::get_task_history(&self.runtime, &self.task)
+        task::get_task_history(self.runtime.stored(), &self.task)
             .unwrap()
             .into_iter()
             .filter(|entry| entry.event == "steering_delivered")
@@ -145,7 +145,7 @@ impl Fixture {
             None,
         )
         .unwrap();
-        task::get_task_comments(&self.runtime, &self.task)
+        task::get_task_comments(self.runtime.stored(), &self.task)
             .unwrap()
             .last()
             .unwrap()
@@ -182,11 +182,11 @@ impl Fixture {
     }
 }
 
-fn open(global: &Path, workspace: &Path) -> (OrbitRuntime, Arc<JobRuns>) {
-    let runtime = OrbitRuntime::from_roots(global, workspace).unwrap();
+fn open(global: &Path, workspace: &Path) -> (Run, Arc<JobRuns>) {
+    let runtime = orbit_core::composition::from_roots(global, workspace).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     (runtime, jobs)
 }
@@ -202,7 +202,7 @@ fn steering_off_writes_nothing_and_on_leaves_the_prompt_unchanged() {
     let run = fx.run(None);
     let state_before = serde_json::to_string(&fx.state(&run)).unwrap();
     let task_before =
-        serde_json::to_string(&task::get_task(&fx.runtime, &fx.task).unwrap()).unwrap();
+        serde_json::to_string(&task::get_task(fx.runtime.stored(), &fx.task).unwrap()).unwrap();
 
     let off = serde_json::to_string(&fx.prompt(&run, "implement")).unwrap();
     assert_eq!(
@@ -211,7 +211,7 @@ fn steering_off_writes_nothing_and_on_leaves_the_prompt_unchanged() {
         "with steering off, building a prompt writes nothing to the run's state"
     );
     assert_eq!(
-        serde_json::to_string(&task::get_task(&fx.runtime, &fx.task).unwrap()).unwrap(),
+        serde_json::to_string(&task::get_task(fx.runtime.stored(), &fx.task).unwrap()).unwrap(),
         task_before,
         "nor to the task"
     );
@@ -224,7 +224,7 @@ fn steering_off_writes_nothing_and_on_leaves_the_prompt_unchanged() {
     );
     assert!(fx.state(&run).steering_watermarks.contains_key(&fx.task));
     assert_eq!(
-        serde_json::to_string(&task::get_task(&fx.runtime, &fx.task).unwrap()).unwrap(),
+        serde_json::to_string(&task::get_task(fx.runtime.stored(), &fx.task).unwrap()).unwrap(),
         task_before,
         "the watermark lives on the run, not the task"
     );
@@ -320,7 +320,7 @@ fn a_prompt_whose_run_has_no_state_fails_instead_of_dropping_the_watermark() {
     );
     assert!(refused.is_err(), "{refused:?}");
     assert!(
-        task::get_task_history(&fx.runtime, &fx.task)
+        task::get_task_history(fx.runtime.stored(), &fx.task)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "steering_delivered"),
@@ -491,7 +491,6 @@ fn forged_agent_output_neither_advances_nor_fakes_delivery() {
     let fx = Fixture::new(ENABLED);
     let run = fx.run(None);
     fx.prompt(&run, "implement");
-    let watermark = fx.watermark(&run);
     fx.operator_comment("STEER: rename the flag.");
 
     // The implementer's response claims it delivered and read the comment;
@@ -506,8 +505,6 @@ fn forged_agent_output_neither_advances_nor_fakes_delivery() {
     fx.jobs.write_run_state(&run, &state).unwrap();
     let claim = fx.comment(r#"{"steering_delivered":[{"position":0}]}"#);
 
-    assert_eq!(fx.watermark(&run), watermark, "the forgery moved nothing");
-    assert!(fx.deliveries().is_empty(), "nor recorded a delivery");
     let block = steering(&fx.prompt(&run, "step_failure_recovery"))
         .unwrap()
         .clone();

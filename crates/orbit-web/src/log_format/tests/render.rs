@@ -1,7 +1,7 @@
 use orbit_common::test_fixtures::TEST_CODEX_MODEL;
 use serde_json::json;
 
-use super::super::render::{format_message_html, render_log_event_for_web};
+use crate::log_format::render::{format_message_html, render_log_event_for_web};
 
 #[test]
 fn format_message_html_escapes_dynamic_field_values() {

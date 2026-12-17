@@ -15,11 +15,11 @@
 use orbit_common::OrbitError;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::pilot::{
     inspection_proof_error, inspection_proof_required, is_commit_id, tree_of,
 };
+use crate::runtime::Run;
 
 /// The proof fields of one triage decision, as the caller passed them.
 #[derive(Debug, Clone, Default)]
@@ -44,7 +44,7 @@ type Pin = Option<String>;
 /// that the decider read the pinned source. Nothing has been recorded
 /// when this refuses.
 pub(crate) fn check_triage_inspection_proof(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     proof: &TriageInspectionProof,
 ) -> Result<(), OrbitError> {
@@ -120,7 +120,7 @@ pub(crate) fn check_triage_inspection_proof(
             }
         }
     };
-    let source_tree = tree_of(&rt.paths().repo_root, &expected)
+    let source_tree = tree_of(&rt.base().paths().repo_root, &expected)
         .map_err(|error| refuse(format!("read the pinned source tree: {error}")))?
         .map_err(|_| {
             refuse(format!(

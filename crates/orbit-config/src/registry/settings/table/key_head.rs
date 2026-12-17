@@ -48,6 +48,16 @@ macro_rules! assemble_config_settings {
         allowed: integers(0, 100, "%"),
         resolve: |raw: Option<u8>| resolve_bounded_range(raw, 10, "machine.github_quota.background_reserve_percent"),
     },
+    machine_github_quota_delivery_reserve_percent: u8 => u8 {
+        key: "machine.github_quota.delivery_reserve_percent", value_type: "integer",
+        description: "Share of the host's GitHub API core quota reserved for delivery \
+                      mutations; agent and background reads with a zero class reserve may spend \
+                      it, and the exhaustion hold still refuses all callers.",
+        section: ConfigSection::Machine, order: 39,
+        allowed: integers(0, 100, "%"),
+        resolve: |raw: Option<u8>|
+            resolve_bounded_range(raw, 2, "machine.github_quota.delivery_reserve_percent"),
+    },
     machine_github_quota_refresh_interval_seconds: u32 => u32 {
         key: "machine.github_quota.refresh_interval_seconds", value_type: "integer",
         description: "Shortest interval between two reads of GitHub's rate-limit endpoint on this host.",
@@ -144,6 +154,48 @@ macro_rules! assemble_config_settings {
         section: ConfigSection::Machine, order: 75,
         tier: ConfigKeyTier::Advanced,
         resolve: |raw: Option<u32>| Ok::<_, OrbitError>(raw.unwrap_or(0)),
+    },
+    github_auth: String => String {
+        key: "github.auth", value_type: "string",
+        description: "GitHub authentication for this workspace: gh or app.",
+        section: ConfigSection::Delivery, order: 142,
+        allowed: one_of(&["gh", "app"]),
+        resolve: |raw: Option<String>| resolve_choice(raw, "gh", "github.auth"),
+    },
+    machine_github_app_client_id: Option<String> => String {
+        key: "machine.github.app.client_id", value_type: "string",
+        description: "Client identifier of the GitHub App.",
+        section: ConfigSection::Machine, order: 90,
+        resolve: |raw: Option<String>| {
+            resolve_optional_non_empty(raw, "machine.github.app.client_id")
+        },
+    },
+    machine_github_app_installation_id: Option<u64> => u64 {
+        key: "machine.github.app.installation_id", value_type: "integer",
+        description: "Positive GitHub App installation identifier.",
+        section: ConfigSection::Machine, order: 91,
+        allowed: integers_from(1, "installation id"),
+        resolve: |raw: Option<u64>| if raw == Some(0) {
+            Err(OrbitError::InvalidInput(
+                "machine.github.app.installation_id must be positive".into()
+            ))
+        } else { Ok(raw) },
+    },
+    machine_github_app_private_key: Option<String> => String {
+        key: "machine.github.app.private_key", value_type: "string",
+        description: "Absolute or ~/ path to the owner-only GitHub App RSA private key file.",
+        section: ConfigSection::Machine, order: 92,
+        resolve: |raw: Option<String>| {
+            let path = resolve_optional_non_empty(raw, "machine.github.app.private_key")?;
+            if path.as_ref().is_some_and(|p| {
+                (!Path::new(p).is_absolute() && !p.starts_with("~/")) || p.contains(['\r','\n'])
+            }) {
+                return Err(OrbitError::InvalidInput(
+                    "machine.github.app.private_key must be an absolute or ~/ file path".into()
+                ));
+            }
+            Ok(path)
+        },
     },
     pr_delivery_authors: Vec<String> => Vec<String> {
         key: "pr.delivery_authors", value_type: "array<string>",
@@ -296,7 +348,7 @@ macro_rules! assemble_config_settings {
         section: ConfigSection::Housekeeping, order: 110,
         allowed: integers(30, 36_500, "days"),
         detail: "A stored value below the minimum loads as the minimum, with a warning.",
-        resolve: |raw: Option<u32>| resolve_retention_days(raw, "retention.runs_days", DEFAULT_RETENTION_DAYS),
+        resolve: |raw: Option<u32>| resolve_retention_days(raw, "retention.runs_days", 30),
     },
     worktree_reclaim: Vec<String> => Vec<String> {
         key: "worktree.reclaim", value_type: "array<string>",

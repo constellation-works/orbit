@@ -3,9 +3,9 @@ use orbit_types::workflow::{ChildDispatch, JobRun, JobRunState, PipelineState};
 use serde_json::json;
 use tempfile::tempdir;
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
-pub(crate) fn test_runtime() -> (tempfile::TempDir, OrbitRuntime) {
+pub(crate) fn test_runtime() -> (tempfile::TempDir, Run) {
     let root = tempdir().expect("create tempdir");
     let global_root = root.path().join("global");
     let repo_root = root.path().join("repo");
@@ -13,12 +13,13 @@ pub(crate) fn test_runtime() -> (tempfile::TempDir, OrbitRuntime) {
     std::fs::create_dir_all(&global_root).expect("create global root");
     std::fs::create_dir_all(&workspace_root).expect("create workspace root");
     let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+        crate::composition::from_roots(&global_root, &workspace_root).expect("build test runtime");
     (root, runtime)
 }
 
-pub(crate) fn insert_pending_run(runtime: &OrbitRuntime, job_id: &str) -> JobRun {
+pub(crate) fn insert_pending_run(runtime: &Run, job_id: &str) -> JobRun {
     runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run(
@@ -31,19 +32,19 @@ pub(crate) fn insert_pending_run(runtime: &OrbitRuntime, job_id: &str) -> JobRun
         .expect("insert run")
 }
 
-pub(crate) fn running_run_without_state(runtime: &OrbitRuntime, job_id: &str) -> JobRun {
-    let jobs = runtime.stores().jobs();
+pub(crate) fn running_run_without_state(runtime: &Run, job_id: &str) -> JobRun {
+    let jobs = runtime.stored().stores().jobs();
     let run = jobs
         .insert_job_run(job_id, 1, Utc::now(), Some(json!({"input": 7})), None)
         .expect("insert drain");
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .expect("mark drain running before its first checkpoint");
-    crate::app::run::get_job_run_backend(runtime, &run.run_id)
+    crate::app::run::get_job_run_backend(runtime.stored(), &run.run_id)
         .unwrap()
         .unwrap()
 }
 
-pub(crate) fn worker_checkpoint(runtime: &OrbitRuntime, run: &JobRun) -> PipelineState {
+pub(crate) fn worker_checkpoint(runtime: &Run, run: &JobRun) -> PipelineState {
     let child = insert_pending_run(runtime, "child");
     let mut state = PipelineState::new(
         run.run_id.clone(),

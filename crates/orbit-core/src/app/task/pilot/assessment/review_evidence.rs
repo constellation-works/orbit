@@ -8,10 +8,10 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::super::CONTEXT_EVIDENCE_DROPPED;
-use super::super::input::required_string;
-use super::super::source::{GitPathKind, SourceSnapshot};
 use super::selectors;
+use crate::app::task::pilot::CONTEXT_EVIDENCE_DROPPED;
+use crate::app::task::pilot::input::required_string;
+use crate::app::task::pilot::source::{GitPathKind, SourceSnapshot};
 
 /// The selectors of a review-filed task's prepared scope that `after` omits
 /// and that still resolve, with their recorded kind, at the pinned source (or
@@ -19,7 +19,7 @@ use super::selectors;
 /// a verified read-only drop; unexplained omissions stay in the lock footprint.
 /// A selector that no longer resolves is not kept: it falls to
 /// the same missing-target handling as any other dropped selector.
-pub(in super::super) fn retained_review_evidence(
+pub(in crate::app::task::pilot) fn retained_review_evidence(
     action: &str,
     before: &[String],
     after: &[String],
@@ -72,7 +72,7 @@ pub(in super::super) fn retained_review_evidence(
 /// evidence. Proposed targets (including retained creation grants) are never
 /// eligible. The agent verifies why a selector needs no substantive change;
 /// apply validates the record, and the assessment audit preserves its reason.
-pub(in super::super) fn reviewed_evidence_drops(
+pub(in crate::app::task::pilot) fn reviewed_evidence_drops(
     action: &str,
     assessment: &Value,
     eligible: &[String],

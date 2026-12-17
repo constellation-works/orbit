@@ -1,6 +1,7 @@
 //! Regression costs must be visible at the public forecast boundary.
 
 use chrono::{DateTime, Duration, Utc};
+use orbit_core::app::gc::test_support as gc;
 use orbit_core::app::task;
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::TaskHistoryUpdateParams;
@@ -21,7 +22,7 @@ const WIDE: [&str; 3] = ["file:risky.rs", "file:risky-a.rs", "file:risky-b.rs"];
 fn bundle_path(fixture: &Fixture, id: &str) -> std::path::PathBuf {
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
+            &fixture.runtime.base().global_root(),
         ),
     )
     .unwrap();
@@ -52,7 +53,7 @@ fn forget_completion(fixture: &Fixture, id: &str) {
 pub(super) fn edit_task(fixture: &Fixture, id: &str, edit: impl FnOnce(&mut TaskEnvelopeV2)) {
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
+            &fixture.runtime.base().global_root(),
         ),
     )
     .unwrap();
@@ -113,6 +114,7 @@ fn seeded_history(fixture: &Fixture, lag: Duration, missing_usd: bool, sized: bo
         if missing_usd {
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .with_transaction(|tx| {
@@ -198,6 +200,23 @@ fn regression_detection_lags_and_unknown_costs_are_not_discarded() {
                     .unwrap()
                     >= 240.0
             );
+            // The lag is reported apart from the backlog's own chain, and the
+            // adjusted totals still include it.
+            let forecast = &delayed["forecast"];
+            let path = forecast["critical_path_hours"]["p50"].as_f64().unwrap();
+            let unfiled = forecast["critical_path_without_filing_hours"]["p50"]
+                .as_f64()
+                .unwrap();
+            assert!(path >= 240.0, "{forecast}");
+            assert!(unfiled < 24.0, "{forecast}");
+            assert!(
+                forecast["wait_hours"]["regression_detection"]["p50"]
+                    .as_f64()
+                    .unwrap()
+                    >= 240.0,
+                "{forecast}"
+            );
+            assert!(path - unfiled >= 240.0 - 1e-6, "{forecast}");
             let outside = risk_forecast(&["file:risky.rs"], Duration::days(100), false);
             // The old origins are outside the risk window, so these tasks use a
             // supported workspace prior, without inventing a UI estimate.
@@ -212,9 +231,151 @@ fn regression_detection_lags_and_unknown_costs_are_not_discarded() {
                 0.0
             );
             assert_eq!(outside["forecast"]["usd"]["p90"], 3.0);
+            // Supported draws whose follow-ups all fall past the horizon have
+            // no filing lag: a measured zero, not an unknown.
+            assert_eq!(
+                outside["forecast"]["wait_hours"]["regression_detection"]["p50"], 0.0,
+                "{outside}"
+            );
             let missing = risk_forecast(&["file:risky.rs"], Duration::hours(1), true);
             assert!(missing["forecast"]["usd"]["p90"].is_null());
             assert!(missing["forecast"]["tokens"]["p90"].as_f64().unwrap() > 0.0);
+        },
+    );
+}
+
+/// Five regressed origins, each with two measured fixes, and five clean
+/// tasks. Every bundle therefore holds two follow-ups.
+fn double_fix_history(fixture: &Fixture, lag: Duration) {
+    let now = Utc::now();
+    for index in 0..5 {
+        let risky = completed(fixture, now - Duration::days(2) - lag);
+        edit_task(fixture, &risky, |task| {
+            task.context_files = vec!["file:risky.rs".into()]
+        });
+        for suffix in ["a", "b"] {
+            let path = format!("file:fix-{index}{suffix}.rs");
+            measured_fix(fixture, &risky, &[path.as_str()]);
+        }
+        let safe = completed(fixture, now - Duration::days(2));
+        edit_task(fixture, &safe, |task| {
+            task.context_files = vec!["file:safe.rs".into()]
+        });
+    }
+}
+
+#[test]
+fn capped_regression_draws_without_arrivals_withhold_their_filing_lag() {
+    isolated(
+        "backlog_rework::capped_regression_draws_without_arrivals_withhold_their_filing_lag",
+        || {
+            let fixture = Fixture::new();
+            double_fix_history(&fixture, Duration::days(10));
+            backlog_task(&fixture, "Future work", &["file:risky.rs"], &[], &[]);
+            // A bound of one generated follow-up cuts every bundle of two.
+            let server = fixture.server_with_envs(
+                false,
+                &[(
+                    orbit_core::test_support::BACKLOG_FORECAST_MAX_GENERATED_ENV,
+                    "1".as_ref(),
+                )],
+            );
+            let read = json_ok(server.get(&format!("{ENDPOINT}&concurrency=1")));
+            let forecast = &read["forecast"];
+            assert!(
+                forecast["simulation_truncated"].as_u64().unwrap() > 0,
+                "{forecast}"
+            );
+            // Only complete draws may sample filing lag. A cut draw holds
+            // about 240 hours of it, which the quantiles must not carry.
+            let detection = &forecast["wait_hours"]["regression_detection"];
+            for quantile in ["p50", "p90"] {
+                assert!(
+                    detection[quantile]
+                        .as_f64()
+                        .is_none_or(|hours| hours == 0.0),
+                    "{quantile} carries a cut draw's filing lag: {forecast}"
+                );
+            }
+            // The same cut draws must not reach the critical path, which
+            // includes filing lag: its complete draws are about one hour.
+            for quantile in ["p50", "p90"] {
+                assert!(
+                    forecast["critical_path_hours"][quantile]
+                        .as_f64()
+                        .is_none_or(|hours| hours < 240.0),
+                    "{quantile} carries a cut draw's filing lag: {forecast}"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn capped_regression_draws_exclude_outside_horizon_followups() {
+    isolated(
+        "backlog_rework::capped_regression_draws_exclude_outside_horizon_followups",
+        || {
+            let fixture = Fixture::new();
+            // Every bundle holds two follow-ups filed 100 days out, past
+            // the 90-day (2160-hour) horizon.
+            double_fix_history(&fixture, Duration::days(100));
+            backlog_task(&fixture, "Future work", &["file:risky.rs"], &[], &[]);
+            // A bound of one generated follow-up cuts every two-fix bundle,
+            // alongside complete draws that sample no regression.
+            let server = fixture.server_with_envs(
+                false,
+                &[(
+                    orbit_core::test_support::BACKLOG_FORECAST_MAX_GENERATED_ENV,
+                    "1".as_ref(),
+                )],
+            );
+            let capped = json_ok(server.get(&format!("{ENDPOINT}&concurrency=1")));
+            drop(server);
+            let forecast = &capped["forecast"];
+            let truncated = forecast["simulation_truncated"].as_u64().unwrap();
+            assert!(
+                truncated > 0 && truncated < 1000,
+                "a subset of draws must be capped: {forecast}"
+            );
+            // Only complete draws sample the horizon: the capped draws'
+            // partial outside-horizon counts must not leak into the mean, so
+            // the zero-follow-up complete draws report a measured zero.
+            assert_eq!(
+                forecast["regression_rework"]["detection_outside_horizon"]
+                    .as_f64()
+                    .unwrap(),
+                0.0,
+                "{forecast}"
+            );
+            if !capped["if_approved"].is_null() {
+                assert_eq!(
+                    capped["if_approved"]["regression_rework"]["detection_outside_horizon"]
+                        .as_f64()
+                        .unwrap(),
+                    0.0,
+                    "{}",
+                    capped["if_approved"]
+                );
+            }
+
+            // The production bound accommodates the full bundle, so the same
+            // history's uncapped draws schedule follow-ups past the horizon.
+            let server = fixture.server(false);
+            let complete = json_ok(server.get(&format!("{ENDPOINT}&concurrency=1")));
+            let forecast = &complete["forecast"];
+            assert_eq!(
+                forecast["simulation_truncated"].as_u64().unwrap(),
+                0,
+                "{forecast}"
+            );
+            assert!(
+                forecast["regression_rework"]["detection_outside_horizon"]
+                    .as_f64()
+                    .unwrap()
+                    > 0.0,
+                "{forecast}"
+            );
         },
     );
 }
@@ -230,7 +391,7 @@ fn regression_bundles_keep_multiplicity_and_donor_lock_contention() {
                 measured_history(&fixture, Duration::hours(1), false);
                 // Each observed regression required two fixes. They either
                 // edit the same surface, or can hold two slots together.
-                let fixes: Vec<_> = task::list_task_metadata(&fixture.runtime)
+                let fixes: Vec<_> = task::list_task_metadata(fixture.runtime.stored())
                     .unwrap()
                     .into_iter()
                     .filter(|task| {
@@ -319,7 +480,7 @@ fn known_proposed_fix_only_suppresses_rework_in_the_approved_scenario() {
 
 /// The seeded regression fixes, in id order.
 fn fixes(fixture: &Fixture) -> Vec<Task> {
-    let mut fixes: Vec<Task> = task::list_task_metadata(&fixture.runtime)
+    let mut fixes: Vec<Task> = task::list_task_metadata(fixture.runtime.stored())
         .unwrap()
         .into_iter()
         .filter(|task| {
@@ -350,6 +511,7 @@ fn widened(fixture: &Fixture, id: &str, at: DateTime<Utc>, selectors: &[&str]) {
             TaskHistoryUpdateParams {
                 actor: "fixture".into(),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at,
                     by: "system".into(),
                     event: CONTEXT_FILES_WIDENED_EVENT.into(),
@@ -425,7 +587,7 @@ fn legacy_empty_fix_footprint_recovers_from_delivery_history() {
             assert_eq!(forecast["coverage"]["regression_history_missing"], 0);
             // Recovery reads history; it never rewrites the historical task.
             assert!(
-                task::get_task(&fixture.runtime, &fix.id)
+                task::get_task(fixture.runtime.stored(), &fix.id)
                     .unwrap()
                     .context_files
                     .is_empty()
@@ -605,14 +767,15 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
                 tasks_json: "[]".into(),
             };
             assert!(
-                record_backlog_forecast(&fixture.runtime, older.clone(), Duration::zero()).unwrap()
+                record_backlog_forecast(fixture.runtime.stored(), older.clone(), Duration::zero())
+                    .unwrap()
             );
             let server = fixture.server(false);
             let live = json_ok(server.get(ENDPOINT));
             assert_eq!(live["served_from"], "live");
-            assert_eq!(live["model_version"], 25);
+            assert_eq!(live["model_version"], 26);
             assert_eq!(live["stored"]["recorded"], true);
-            let rows = backlog_forecasts(&fixture.runtime, 10).unwrap();
+            let rows = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
             assert_eq!(rows.len(), 2);
             assert_eq!(rows[1].result_json, older.result_json, "never rewritten");
             drop(server);
@@ -629,9 +792,9 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
             );
             backlog_task(&fixture, "Origin", &["file:risky.rs"], &[], &[]);
             forecast_tick(&fixture, Utc::now() - Duration::minutes(5), false);
-            let rows = backlog_forecasts(&fixture.runtime, 10).unwrap();
+            let rows = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
             assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0].model_version, 25);
+            assert_eq!(rows[0].model_version, 26);
             let server = fixture.server(false);
             let stored = json_ok(server.get(ENDPOINT));
             assert_eq!(stored["served_from"], "stored");
@@ -648,13 +811,16 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
             assert_eq!(again["generated_at"], stored["generated_at"]);
             assert_eq!(again["inputs"], stored["inputs"]);
             assert_eq!(again["forecast"], stored["forecast"]);
-            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap(), rows);
+            assert_eq!(
+                backlog_forecasts(fixture.runtime.stored(), 10).unwrap(),
+                rows
+            );
 
             // A live refresh recovers the footprint from durable history and
             // keeps the hourly write rule.
             let refreshed = json_ok(server.get(&format!("{ENDPOINT}&refresh=1")));
             assert_eq!(refreshed["served_from"], "live");
-            assert_eq!(refreshed["model_version"], 25);
+            assert_eq!(refreshed["model_version"], 26);
             let support = &refreshed["inputs"]["regression_rework"];
             assert_eq!(support["recovered_footprints"], 1, "{support}");
             assert_eq!(support["missing_fix_history"], 0);
@@ -663,7 +829,10 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
                 true
             );
             assert_eq!(refreshed["stored"]["recorded"], false);
-            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap(), rows);
+            assert_eq!(
+                backlog_forecasts(fixture.runtime.stored(), 10).unwrap(),
+                rows
+            );
         },
     );
 }
@@ -704,6 +873,18 @@ fn missing_regression_evidence_is_not_free_work() {
                 forecast["forecast"]["pre_regression_baseline"]["time_to_drain_hours"]["p50"],
                 1.0
             );
+            // Missing history leaves filing lag unknown, not a measured zero.
+            let unknown = json!({"p50": null, "p90": null});
+            let scenario = &forecast["forecast"];
+            assert_eq!(
+                scenario["wait_hours"]["regression_detection"], unknown,
+                "{forecast}"
+            );
+            let baseline = &scenario["pre_regression_baseline"];
+            assert_eq!(
+                baseline["wait_hours"]["regression_detection"], unknown,
+                "{forecast}"
+            );
         },
     );
 }
@@ -734,20 +915,24 @@ fn rework_calibration_waits_for_the_horizon_and_keeps_mature_snapshots() {
                 tasks_json: stored_tasks.to_string(),
             };
             assert!(
-                record_backlog_forecast(&fixture.runtime, row(snapshot, 9), Duration::zero())
-                    .unwrap()
+                record_backlog_forecast(
+                    fixture.runtime.stored(),
+                    row(snapshot, 9),
+                    Duration::zero()
+                )
+                .unwrap()
             );
             // Push the mature row out of the recent-60 read.
             for hour in 0..65 {
                 record_backlog_forecast(
-                    &fixture.runtime,
+                    fixture.runtime.stored(),
                     row(now - Duration::days(4) + Duration::hours(hour), 1),
                     Duration::zero(),
                 )
                 .unwrap();
             }
             record_backlog_forecast(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 row(now - Duration::hours(1), 9),
                 Duration::zero(),
             )
@@ -779,6 +964,92 @@ fn rework_calibration_waits_for_the_horizon_and_keeps_mature_snapshots() {
                 .find(|row| row["model_version"] == 9)
                 .unwrap();
             assert_eq!(version["regression_rework"]["followups"]["n"], 1);
+        },
+    );
+}
+
+#[test]
+fn confirmed_gc_keeps_the_mature_cohorts_that_live_calibration_reads() {
+    isolated(
+        "backlog_rework::confirmed_gc_keeps_the_mature_cohorts_that_live_calibration_reads",
+        || {
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            let snapshot = now - Duration::days(100);
+            let origin = completed(&fixture, snapshot + Duration::days(1));
+            let fix = completed(&fixture, snapshot + Duration::days(5));
+            edit_task(&fixture, &fix, |task| {
+                task.relations = vec![link(&origin)];
+                task.created_at = snapshot + Duration::days(4);
+            });
+            let stored_tasks =
+                serde_json::json!([{"id": origin, "complexity": "medium", "forecast": {}}]);
+            let one = json!({"p50": 1, "p90": 1});
+            let predicted = json!({
+                "time_to_drain_hours": {"p50": 120, "p90": 120},
+                "usd": {"p50": 2, "p90": 2},
+                "regression_rework": {"followups": one, "work_hours": one, "usd": one},
+            });
+            let row = |at, version| fixture_store::contract::StoredBacklogForecast {
+                workspace_id: String::new(),
+                forecast_at: at,
+                model_version: version,
+                inputs_json: "{}".into(),
+                result_json: predicted.to_string(),
+                tasks_json: stored_tasks.to_string(),
+            };
+            // Oldest first, as a store refuses a row behind a newer one. Mature
+            // rows of two models, an expired
+            // row of a model calibration never reads, and more than 60
+            // younger rows that fill the newest-rows protection.
+            for (at, version) in [
+                (snapshot - Duration::hours(2), 8),
+                (snapshot - Duration::hours(1), 10),
+                (snapshot, 9),
+            ] {
+                assert!(
+                    record_backlog_forecast(
+                        fixture.runtime.stored(),
+                        row(at, version),
+                        Duration::zero()
+                    )
+                    .unwrap()
+                );
+            }
+            for hour in 0..65 {
+                record_backlog_forecast(
+                    fixture.runtime.stored(),
+                    row(now - Duration::days(4) + Duration::hours(hour), 10),
+                    Duration::zero(),
+                )
+                .unwrap();
+            }
+            let server = fixture.server(false);
+            let live = || json_ok(server.get(&format!("{ENDPOINT}&refresh=1")));
+            let mature_versions = |forecast: &Value| {
+                let mut versions = forecast["calibration"]["forecasts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|row| row["provisional"] == false && row["scored_whole"] == true)
+                    .map(|row| row["model_version"].as_u64().unwrap())
+                    .collect::<Vec<_>>();
+                versions.sort_unstable();
+                versions
+            };
+            let before = live();
+            assert_eq!(before["served_from"], "live");
+            assert_eq!(mature_versions(&before), [9, 10]);
+
+            let plan = gc::gc_runs(fixture.runtime.stored(), false, Some(30)).unwrap();
+            assert_eq!(plan.backlog_forecasts.rows, 1, "only the expired v8 row");
+            let applied = gc::gc_runs(fixture.runtime.stored(), true, Some(30)).unwrap();
+            assert_eq!(applied.backlog_forecasts.rows_removed, 1);
+
+            let after = live();
+            assert_eq!(after["served_from"], "live");
+            assert_eq!(after["calibration"]["mature_forecasts"], 2);
+            assert_eq!(mature_versions(&after), [9, 10]);
         },
     );
 }

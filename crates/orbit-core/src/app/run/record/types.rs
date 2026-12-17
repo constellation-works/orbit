@@ -86,9 +86,9 @@ pub struct JobRunCancelResult {
     /// claims are released back to the owner's backlog once no drain carries
     /// them); for a claimed leaf, its own settlement. Empty for every other
     /// run.
-    pub pull_settlements: Vec<crate::application::contracts::PullSettlementEntry>,
+    pub pull_settlements: Vec<crate::app::run::PullSettlementEntry>,
     /// The claimed leaves a `cancelling` pull drain is waiting for.
-    pub waiting_leaves: Vec<crate::application::contracts::DrainClaimedLeaf>,
+    pub waiting_leaves: Vec<crate::app::run::DrainClaimedLeaf>,
     /// Runs a forced cancel stopped besides this one: a pull drain's live
     /// claimed leaves, or a local drain's detached children.
     pub forced_runs: Vec<String>,
@@ -99,6 +99,49 @@ pub struct JobRunCancelResult {
     /// Detached local-drain children whose stop could not be confirmed.
     /// Any entry makes the forced cancel incomplete.
     pub unstopped_children: Vec<UnstoppedChild>,
+}
+
+impl JobRunCancelResult {
+    pub(super) fn with_providers_stopped(mut self, stopped: usize) -> Self {
+        self.provider_processes_stopped = stopped;
+        self
+    }
+
+    /// The shared JSON projection of a cancellation result. Every profile
+    /// carries the same twelve fields; [`JobRunCancelResultProfile::Http`]
+    /// additionally carries `actor` and `source` after `final_state`, in
+    /// the HTTP response's existing field order.
+    #[must_use]
+    pub fn to_json(&self, profile: JobRunCancelResultProfile) -> Value {
+        // [ORB-13663] Cancelling a follower pull drain settles what it
+        // carried: recorded settlements are delivered and claims nothing
+        // will launch go back to the owner's backlog. A gracefully
+        // cancelled pull drain is `cancelling` until its waiting leaves
+        // finish; a forced cancel names what it stopped, and what it
+        // could not confirm stopped (those keep their claims).
+        let mut value = json!({
+            "run_id": self.run_id,
+            "outcome": self.outcome,
+            "previous_state": self.previous_state,
+            "final_state": self.final_state,
+            "signal_attempted": self.signal_attempted,
+            "signal_outcome": self.signal_outcome,
+            "provider_processes_stopped": self.provider_processes_stopped,
+            "pull_settlements": serde_json::to_value(&self.pull_settlements)
+                .unwrap_or_else(|_| Value::Array(Vec::new())),
+            "waiting_leaves": self.waiting_leaves,
+            "forced_runs": self.forced_runs,
+            "unstopped_leaves": self.unstopped_leaves,
+            "unstopped_children": self.unstopped_children,
+        });
+        if profile == JobRunCancelResultProfile::Http
+            && let Value::Object(map) = &mut value
+        {
+            map.shift_insert(4, "actor".to_string(), json!(self.actor));
+            map.shift_insert(5, "source".to_string(), json!(self.source));
+        }
+        value
+    }
 }
 
 /// A detached child a forced local-drain cancel could not confirm stopped.
@@ -148,47 +191,4 @@ pub enum JobRunCancelResultProfile {
     Cli,
     /// The HTTP result: the twelve shared fields plus `actor` and `source`.
     Http,
-}
-
-impl JobRunCancelResult {
-    pub(super) fn with_providers_stopped(mut self, stopped: usize) -> Self {
-        self.provider_processes_stopped = stopped;
-        self
-    }
-
-    /// The shared JSON projection of a cancellation result. Every profile
-    /// carries the same twelve fields; [`JobRunCancelResultProfile::Http`]
-    /// additionally carries `actor` and `source` after `final_state`, in
-    /// the HTTP response's existing field order.
-    #[must_use]
-    pub fn to_json(&self, profile: JobRunCancelResultProfile) -> Value {
-        // [ORB-13663] Cancelling a follower pull drain settles what it
-        // carried: recorded settlements are delivered and claims nothing
-        // will launch go back to the owner's backlog. A gracefully
-        // cancelled pull drain is `cancelling` until its waiting leaves
-        // finish; a forced cancel names what it stopped, and what it
-        // could not confirm stopped (those keep their claims).
-        let mut value = json!({
-            "run_id": self.run_id,
-            "outcome": self.outcome,
-            "previous_state": self.previous_state,
-            "final_state": self.final_state,
-            "signal_attempted": self.signal_attempted,
-            "signal_outcome": self.signal_outcome,
-            "provider_processes_stopped": self.provider_processes_stopped,
-            "pull_settlements": serde_json::to_value(&self.pull_settlements)
-                .unwrap_or_else(|_| Value::Array(Vec::new())),
-            "waiting_leaves": self.waiting_leaves,
-            "forced_runs": self.forced_runs,
-            "unstopped_leaves": self.unstopped_leaves,
-            "unstopped_children": self.unstopped_children,
-        });
-        if profile == JobRunCancelResultProfile::Http
-            && let Value::Object(map) = &mut value
-        {
-            map.shift_insert(4, "actor".to_string(), json!(self.actor));
-            map.shift_insert(5, "source".to_string(), json!(self.source));
-        }
-        value
-    }
 }

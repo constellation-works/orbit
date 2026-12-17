@@ -18,7 +18,7 @@ use super::git::{
     BaseSyncMode, git_failure_error, git_output, git_output_raw, git_run_bytes, git_success,
     git_timeout_error, resolve_worktree_start_point,
 };
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, VcsEnvironment};
 
 pub use super::base::claim::{
     BaseFailureCheck, BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure,
@@ -78,7 +78,7 @@ pub struct RequiredValidationRun {
 
 /// Resolve a commit-ish to its commit and tree ids.
 pub fn revision(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     spec: &str,
 ) -> Result<SourceRevision, OrbitError> {
@@ -109,7 +109,7 @@ pub fn revision(
 /// of HEAD and the configured base ref under the run's sync mode. After the
 /// pipeline's rebase step this is the base tip the candidate sits on.
 pub fn synchronized_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     base: &str,
     base_sync: BaseSyncMode,
@@ -125,7 +125,7 @@ pub fn synchronized_base(
 
 /// The candidate currently checked out, pinned against `base_sha`.
 pub fn candidate_identity(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     base_sha: &str,
 ) -> Result<CandidateIdentity, OrbitError> {
@@ -134,7 +134,7 @@ pub fn candidate_identity(
 
 /// The candidate at commit-ish `head`, pinned against `base_sha`.
 pub fn candidate_identity_at(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     base_sha: &str,
     head: &str,
@@ -151,7 +151,7 @@ pub fn candidate_identity_at(
 
 /// Commits in `base..head` with the attribution Git recorded, oldest first.
 pub fn commits_between(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     base: &str,
     head: &str,
@@ -193,7 +193,7 @@ pub fn commits_between(
 /// Paths the reviewer changed in the worktree and has not committed,
 /// including new files.
 pub fn uncommitted_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<Vec<String>, OrbitError> {
     let status = git_output_raw(
@@ -240,7 +240,7 @@ pub fn uncommitted_paths(
 /// Commit every uncommitted change as one reviewer-attributed repair commit.
 /// Returns `None` when the worktree was clean.
 pub fn commit_reviewer_repairs(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     reviewer_model: &str,
     message: &str,
@@ -273,7 +273,7 @@ pub fn commit_reviewer_repairs(
 /// author and Orbit's committer. Anything else is someone else's change and
 /// yields `None`.
 pub fn review_repair_at_head(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     candidate_commit: &str,
     attempt_id: &str,
@@ -313,7 +313,7 @@ pub fn review_repair_at_head(
 /// [`uncommitted_paths`] reports them before the commit: a rename or copy
 /// by both its source and destination.
 pub fn committed_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     commit: &str,
 ) -> Result<Vec<String>, OrbitError> {
@@ -355,7 +355,7 @@ pub fn committed_paths(
 /// deleted. Rename detection stays off, so a file moved away reads as deleted
 /// at `path`, and `path` is a literal pathspec, never a pattern.
 pub fn path_changed_between(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     from: &str,
     to: &str,
@@ -384,7 +384,7 @@ pub fn path_changed_between(
 /// or `None` when `commit` holds no file there. `path` is a literal
 /// pathspec, never a pattern, and a directory is no file.
 pub fn path_blob_at(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     commit: &str,
     path: &str,
@@ -416,7 +416,7 @@ pub fn path_blob_at(
 /// decoded lossily as UTF-8, or `None` when `commit` holds no file there.
 /// `path` is a literal pathspec, never a pattern.
 pub fn path_text_at(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     commit: &str,
     path: &str,
@@ -448,7 +448,7 @@ pub fn path_text_at(
 /// Whether `ancestor` is `descendant` or in its history. An object the
 /// checkout does not hold is not contained.
 pub fn contains_commit(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     ancestor: &str,
     descendant: &str,
@@ -469,7 +469,7 @@ pub fn contains_commit(
 /// the task pushes its own history unhindered, and the task's next hold
 /// replaces it.
 pub fn publish_held_candidate(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     commit: &str,
 ) -> Result<String, OrbitError> {
@@ -496,7 +496,7 @@ pub fn publish_held_candidate(
 
 /// Preserve a claimed evidence hold at the same durable ref as a failed leaf.
 /// A refused push still names the local candidate and its diagnostic.
-pub fn carry_evidence_candidate<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn carry_evidence_candidate<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     commit: &str,
@@ -505,7 +505,7 @@ pub fn carry_evidence_candidate<H: HostEnvironment + RuntimeHostProcessEnvironme
     published_sha: Option<String>,
 ) -> Result<orbit_types::workflow::ReviewEvidenceCandidateCarry, OrbitError> {
     let branch = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         &["symbolic-ref", "--quiet", "--short", "HEAD"],
     )?;
@@ -523,7 +523,7 @@ pub fn carry_evidence_candidate<H: HostEnvironment + RuntimeHostProcessEnvironme
 /// `head`, taken as one diff so a squash or a rebase of the same change
 /// yields the same id; `None` when the range changes nothing.
 pub fn patch_id(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     base: &str,
     head: &str,
@@ -575,7 +575,7 @@ pub fn patch_id(
 /// Fetch the landed commit from `origin` so it can be read locally. A
 /// failure is reported, never masked: an unreadable landing is uncovered.
 pub fn fetch_landed_commit(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     landed_commit: &str,
 ) -> Result<(), OrbitError> {
@@ -600,7 +600,7 @@ pub fn fetch_landed_commit(
 /// two parents, replayed commits sit on the reviewed base tree, and anything
 /// else is one squash commit on its first parent.
 pub fn landed_candidate_facts(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     landed: &SourceRevision,
     candidate_commit: &str,
@@ -647,7 +647,7 @@ pub fn landed_candidate_facts(
 /// Run one required validation command in `workspace_path` with the shared
 /// validation runner: the same shell, environment, timeout and failure
 /// classification as delivery validation.
-pub fn run_required_validation<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn run_required_validation<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     command: &str,

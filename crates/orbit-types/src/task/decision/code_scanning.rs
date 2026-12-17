@@ -37,12 +37,6 @@ pub struct CodeScanningAlertEvidence {
     pub html_url: String,
 }
 
-/// A creation history entry carries a decision that is not Code scanning
-/// alert evidence, so no legacy text may stand in for it.
-#[derive(Debug, thiserror::Error)]
-#[error("creation history carries a mismatched decision")]
-pub struct CodeScanningAlertEvidenceError;
-
 impl CodeScanningAlertEvidence {
     /// Read the evidence one history entry carries. `Ok(None)` means the
     /// entry carries no decision, so a caller may consult its isolated
@@ -71,6 +65,12 @@ impl CodeScanningAlertEvidence {
         Self::from_entry(created)
     }
 }
+
+/// A creation history entry carries a decision that is not Code scanning
+/// alert evidence, so no legacy text may stand in for it.
+#[derive(Debug, thiserror::Error)]
+#[error("creation history carries a mismatched decision")]
+pub struct CodeScanningAlertEvidenceError;
 
 /// Typed identity of a grouped Code scanning task: the alerts one repair
 /// owns, recorded on its creation history. The description renders the same

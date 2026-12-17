@@ -1,6 +1,6 @@
 #![allow(missing_docs)]
 
-use super::super::condition::*;
+use crate::condition::*;
 use crate::template::TemplateContext;
 
 #[test]

@@ -5,13 +5,13 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use super::super::required::command::{
+use crate::context::HostEnvironment;
+use crate::executor::automation::vcs::required::command::{
     RequiredCommandRun, VALIDATION_TIMEOUT_MS, run_required_command,
 };
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// Reruns of a network-inconclusive failure, after the first attempt.
-pub(in super::super) const NETWORK_RETRIES: u32 = 2;
+pub(in crate::executor::automation::vcs) const NETWORK_RETRIES: u32 = 2;
 
 /// Wait before each rerun of a network-inconclusive failure.
 const NETWORK_RETRY_BACKOFF: [Duration; NETWORK_RETRIES as usize] =
@@ -19,7 +19,7 @@ const NETWORK_RETRY_BACKOFF: [Duration; NETWORK_RETRIES as usize] =
 
 /// Evidence that a failed command could not reach the network. Landing reads
 /// a failed hosted check's log with the same rule [ORB-15956].
-pub(in super::super) fn network_inconclusive(output: &str) -> Option<String> {
+pub(in crate::executor::automation::vcs) fn network_inconclusive(output: &str) -> Option<String> {
     static PATTERN: OnceLock<Option<Regex>> = OnceLock::new();
     let pattern = PATTERN
         .get_or_init(|| {
@@ -37,9 +37,7 @@ pub(in super::super) fn network_inconclusive(output: &str) -> Option<String> {
 /// Run one required command, rerunning a network-inconclusive failure with
 /// backoff. The returned run records how many reruns it took. `selection`,
 /// from a candidate run's summary, is what a base run must test.
-pub(in crate::executor::automation::vcs) fn run_validation_command<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation::vcs) fn run_validation_command<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     command: &str,
@@ -52,7 +50,7 @@ pub(in crate::executor::automation::vcs) fn run_validation_command<
 /// attempt's timeout is shortened to what is left, and no rerun starts after
 /// it.
 pub(in crate::executor::automation::vcs) fn run_validation_command_until<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: HostEnvironment + ?Sized,
 >(
     host: &H,
     workspace_path: &Path,
@@ -90,7 +88,7 @@ pub(in crate::executor::automation::vcs) fn run_validation_command_until<
             "required validation was network-inconclusive; retrying"
         );
         let wait_started = Instant::now();
-        super::super::remote_probe::fixed_wait(backoff);
+        crate::executor::automation::vcs::remote_probe::fixed_wait(backoff);
         backoff_ms = backoff_ms
             .saturating_add(u64::try_from(wait_started.elapsed().as_millis()).unwrap_or(u64::MAX));
         let retries = run.network_retries + 1;

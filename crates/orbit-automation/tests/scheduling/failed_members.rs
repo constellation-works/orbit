@@ -23,6 +23,10 @@ struct FailingHost {
     candidates: RefCell<BTreeSet<String>>,
     withheld: RefCell<BTreeSet<String>>,
     applied: RefCell<BTreeSet<String>>,
+    /// Keys the source still observes although no page lists them.
+    open: RefCell<BTreeSet<String>>,
+    /// The keys each identity read asked about.
+    reads: RefCell<Vec<BTreeSet<String>>>,
 }
 
 impl MemberHost for FailingHost {
@@ -63,10 +67,14 @@ impl MemberHost for FailingHost {
     }
 
     fn observable(&self, keys: &BTreeSet<String>) -> Result<BTreeSet<String>, AutomationError> {
+        self.reads.borrow_mut().push(keys.clone());
         let (candidates, withheld) = (self.candidates.borrow(), self.withheld.borrow());
+        let open = self.open.borrow();
         Ok(keys
             .iter()
-            .filter(|key| candidates.contains(*key) || withheld.contains(*key))
+            .filter(|key| {
+                candidates.contains(*key) || withheld.contains(*key) || open.contains(*key)
+            })
             .cloned()
             .collect())
     }
@@ -412,4 +420,85 @@ fn checkpoint_with_whole_batch_failed_records_resumes_and_compacts() {
         compact.members.unwrap().failed
     );
     assert_eq!(resumed.generation, legacy.generation + 1);
+}
+
+#[test]
+fn closed_holders_retire_exhausted_failures_below_capacity() {
+    if isolated("failed_members::closed_holders_retire_exhausted_failures_below_capacity") {
+        return;
+    }
+    let store = Store::open_in_memory().unwrap();
+    let host = FailingHost::default();
+    let keys = wave(&host);
+    // Two members apply, so the attempt settles partially and mints a receipt.
+    *host.applied.borrow_mut() = keys.iter().take(2).cloned().collect();
+    assert_eq!(failing_tick(&store, &host, 0), "fired");
+    assert_eq!(failing_tick(&store, &host, 1), "needs_attention");
+    let failing = &keys[2..];
+    let receipts = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().receipts(CONSUMER, 10))
+        .unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert!(
+        failing
+            .iter()
+            .all(|key| state(&store).members.unwrap().failed[key].exhausted)
+    );
+    host.reads.borrow_mut().clear();
+
+    // Failing members split three ways: closed (gone from the source), still
+    // open but paged out of the observation, and still listed by a page.
+    let (closed, rest) = failing.split_at(3);
+    let (paged_out, listed) = rest.split_at(2);
+    host.candidates
+        .borrow_mut()
+        .retain(|key| listed.contains(key));
+    *host.open.borrow_mut() = paged_out.iter().cloned().collect();
+
+    // Far below capacity, the closed holders clear on this evaluation; the
+    // others keep their failure and nothing dispatches or retries.
+    assert_eq!(failing_tick(&store, &host, 2), "needs_attention");
+    let members = state(&store).members.unwrap();
+    assert!(members.active.is_none());
+    for key in closed {
+        assert!(!members.failed.contains_key(key), "{key} failed record");
+        assert!(!members.pending.contains_key(key), "{key} pending entry");
+    }
+    for key in paged_out.iter().chain(listed) {
+        assert!(members.failed[key].exhausted, "{key} keeps its failure");
+        assert!(members.pending.contains_key(key), "{key} stays pending");
+    }
+    // One read, naming only failed members the page did not list.
+    let reads = host.reads.borrow();
+    assert_eq!(reads.len(), 1);
+    assert_eq!(
+        reads[0],
+        closed
+            .iter()
+            .chain(paged_out)
+            .cloned()
+            .collect::<BTreeSet<_>>()
+    );
+    drop(reads);
+    // The receipt of the applied members stays durable.
+    let kept = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().receipts(CONSUMER, 10))
+        .unwrap();
+    assert_eq!(kept, receipts);
+
+    // Once every holder closes, the consumer reports nothing to attend.
+    host.candidates.borrow_mut().clear();
+    host.open.borrow_mut().clear();
+    assert_eq!(failing_tick(&store, &host, 3), "fresh");
+    let members = state(&store).members.unwrap();
+    assert!(members.failed.is_empty());
+    assert!(members.pending.is_empty());
+    assert!(members.active.is_none());
+
+    // With no failed record left there is nothing to ask the source about.
+    host.reads.borrow_mut().clear();
+    assert_eq!(failing_tick(&store, &host, 4), "fresh");
+    assert!(host.reads.borrow().is_empty());
 }

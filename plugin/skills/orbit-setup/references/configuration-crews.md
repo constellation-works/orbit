@@ -52,16 +52,21 @@ rather than silently dispatching to the wrong model.
 `enabled = false` keeps a crew defined and listed (`orbit config show` has an
 `ENABLED` column; `orbit.workspace.list` with `include: ["crews"]` returns
 `enabled` per crew) but out of execution. Omitted `enabled` means enabled. A
-disabled crew is never drawn from a complexity pool; a pool whose members are
-all disabled routes to `default_crew`, like an empty pool.
+disabled crew is never drawn from a complexity or purpose pool; a pool whose
+members are all disabled routes to `default_crew`, like an empty pool.
 
-A task `crew`, explicit crew or `default_crew` landing on a disabled crew
-refuses dispatch with an error naming the crew, with no substitution. Config
-still loads; `orbit doctor` warns when a lane key names a disabled crew. Enable
-one with:
+A task whose stored crew was assigned from one of those pools, including a
+pool member later recorded as the task's `crew`, is drawn again from the
+pool's remaining enabled members.
+
+An explicit crew outside those pools, an explicit run or activity crew, or
+`default_crew` landing on a disabled crew refuses dispatch with an error
+naming the crew, with no substitution. A drain skips only that task, names
+the crew, and continues. Config still loads; `orbit doctor` warns when a
+lane key names a disabled crew. Enable one with:
 
 ```bash
-orbit config set crews.argon.enabled true
+orbit config set crews.neon.enabled true
 ```
 
 A crew can opt out of image input with `vision = false`; see
@@ -83,9 +88,9 @@ model = "claude-opus-5-5"
 env = ["ANTHROPIC_API_KEY=ANTHROPIC_CREDITS_API_KEY_1"]   # or a bare "NAME"
 ```
 
-`NAME=SOURCE` gives the agent `NAME` with `SOURCE`'s value from the launching
-shell (or `~/.orbit/clock.env` for clock-started runs); a bare `NAME` passes
-that variable to this crew only.
+`NAME=SOURCE` gives the agent `NAME` from the launching process, or from
+`~/.orbit/clock.env` for clock, dashboard and owner MCP jobs.
+A set process value wins. A bare `NAME` is this crew only.
 
 `NAME=file:/abs/path` (or `file:~/path`) reads the value from an owner-only file
 the host opens at agent start, so no shell, service or `clock.env` has to export
@@ -108,14 +113,13 @@ pull-drain auth exclusions and probes, and
 
 `orbit init` writes every built-in crew (Claude: `opus`, `sonnet`, `haiku`, and
 `fable` pinned to `claude-fable-5-2`; Codex: `astra`, `sol`, `terra`, `luna`;
-Antigravity: `gemini-flash`, `argon`, `neon`, `hydrogen`, `carbon`; Grok:
-`grok`; Copilot: `copilot`; Muse: `muse-spark`, `muse-wonder`,
-`muse-wonder-full`; no built-in Gemini CLI crew; the `cursor`, `pi`, and
-`opencode` lanes were [retired](providers.md#provider-identity-and-resolution)):
+Antigravity: `neon`, `hydrogen`, `carbon`; Grok: `grok`; Copilot: `copilot`;
+Muse: `muse-spark`, `muse-wonder`, `muse-wonder-full`; no built-in Gemini CLI
+crew; the `cursor`, `pi`, and `opencode` lanes were
+[retired](providers.md#provider-identity-and-resolution)):
 - with `enabled = true` on crews whose agent CLI it detects and `enabled =
   false` on the rest, and points `workflow.default_crew` at the preferred
-  family's default (`opus` on a Claude host, `gemini-flash` on an Antigravity
-  host).
+  family's default (`opus` on a Claude host, `neon` on an Antigravity host).
 
 Interactive init offers the enabled crews by name; `--non-interactive` writes
 the recommendation.
@@ -128,8 +132,8 @@ families:
 - Codex only: `luna` / `terra` / `sol` / `astra`;
 - both: `haiku, luna` / `terra, sonnet` / `sol, opus` / `fable, astra`;
 - grok joins `medium`;
-- a detected `agy` appends `gemini-flash` to `low`, `hydrogen` to `medium`,
-  `argon` and `neon` to `hard`, and `carbon` to `xhard`;
+- a detected `agy` appends `hydrogen` to `medium`, `neon` to `hard`, and
+  `carbon` to `xhard` (nothing to `low`);
 - a detected `muse` appends `muse-spark`, `muse-wonder`, and `muse-wonder-full`
   to `low`, `medium`, and `hard`;
 - Copilot and other families leave them `[]`.
@@ -261,7 +265,7 @@ every command that loads configuration, including `orbit config show`,
 `orbit config set` and `orbit doctor`. The refusal names the file:
 
 ```
-error: invalid input: [crews]: crew name 'gpt-5:codex' must not contain ':'; ... The crew is defined in '~/.orbit/config.toml'; Orbit refuses to load that config, so `orbit config set` cannot repair it either. Edit '~/.orbit/config.toml' and rename or remove the [crews."gpt-5:codex"] table, then rerun the command
+error: invalid input: [crews]: crew name 'gpt-5:codex' must not contain ':' or '@'; ... The crew is defined in '~/.orbit/config.toml'; Orbit refuses to load that config, so `orbit config set` cannot repair it either. Edit '~/.orbit/config.toml' and rename or remove the [crews."gpt-5:codex"] table, then rerun the command
 ```
 
 Two apparent repairs fail:

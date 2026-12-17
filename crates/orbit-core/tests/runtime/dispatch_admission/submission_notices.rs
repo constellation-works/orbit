@@ -7,7 +7,7 @@ use orbit_core::app::run::{
     AutoDrainRequest, AutoDrainSubmissionProfile, AutoDrainSubmissionSource, Command,
     SubmissionKind, SubmissionNotices,
 };
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::HostEnvironment;
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{ChildDispatch, PipelineState};
@@ -22,7 +22,7 @@ const UNSET_PASS: &str = "FIXTURE_NOTICE_TOKEN";
 
 /// A Linux host under sustained memory pressure, whose operator passes a
 /// variable this environment does not hold, configured by `extra`.
-fn throttled_runtime(root: &Path, extra: &str) -> OrbitRuntime {
+fn throttled_runtime(root: &Path, extra: &str) -> Run {
     crate::scenarios::require_isolated_mutable_fixture(
         "dispatch_admission::submission_notices::throttled_runtime",
     );
@@ -38,10 +38,13 @@ fn throttled_runtime(root: &Path, extra: &str) -> OrbitRuntime {
     )
     .unwrap();
     let probe = PressureProbe::calm();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .unwrap()
-        .with_host_resource_probe(probe.clone())
-        .with_host_os(Some(HostOs::Linux));
+    let runtime = orbit_core::runtime::with_host_os(
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+            probe.clone(),
+        ),
+        Some(HostOs::Linux),
+    );
     probe.sustain_memory(&runtime, 95.0);
     runtime
 }
@@ -67,7 +70,7 @@ fn each_submission_kind_carries_its_notices() {
             ..Seed::default()
         },
     );
-    let hold = orbit_core::unit::distributed::admission_resource_throttle(&runtime)
+    let hold = orbit_core::unit::distributed::admission_resource_throttle(runtime.host())
         .throttle
         .expect("sustained memory pressure throttles")
         .hold_reason();
@@ -155,6 +158,7 @@ fn a_validation_environment_warning_reaches_every_kind() {
         "[workflow]\nrequired_validation_commands = [\"make ci-fast\"]\n",
     );
     let warning = runtime
+        .base()
         .validation_env_preflight_warning()
         .expect("a failing login-shell probe warns");
     for kind in [
@@ -198,8 +202,8 @@ fn an_mcp_stop_returns_the_shared_projection() {
         false,
         Utc::now(),
     ));
-    orbit_core::app::run::write_run_state(&runtime, &drain, &state).unwrap();
-    let workspace = runtime.workspace_id().unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
+    let workspace = runtime.base().workspace_id().unwrap();
 
     let stopped = as_operator(
         &runtime,
@@ -228,14 +232,10 @@ fn an_mcp_stop_returns_the_shared_projection() {
     );
 }
 
-fn local_drain_start(
-    runtime: &OrbitRuntime,
-    slots: u32,
-    profile: AutoDrainSubmissionProfile,
-) -> Value {
+fn local_drain_start(runtime: &Run, slots: u32, profile: AutoDrainSubmissionProfile) -> Value {
     match profile {
         AutoDrainSubmissionProfile::Tool => {
-            let workspace = runtime.workspace_id().unwrap();
+            let workspace = runtime.base().workspace_id().unwrap();
             orbit_core::test_support::EngineHost::new(runtime)
                 .run_tool_with_context(
                     "orbit.workflow.auto",
@@ -370,7 +370,7 @@ fn a_failed_receipt_assertion_settles_the_worker_before_the_workspace_goes() {
 /// receipt inputs and the catalog path so a test can break the catalog
 /// between admission and the receipt rebuild.
 fn admit_local_drain_for_receipt_rebuild(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     slots: Option<u32>,
 ) -> orbit_core::app::run::PipelineInvokeResult {
     orbit_core::app::run::submit_workspace_auto_run(
@@ -409,7 +409,8 @@ fn tool_receipt_keeps_run_id_when_catalog_unreadable_after_admission() {
     // Break the catalog only after admission committed the run.
     std::fs::write(&catalog_path, "::: not yaml :::\n\t: : :\n").unwrap();
     assert!(
-        orbit_core::app::run::show_job_catalog_entry(&runtime, "workspace_auto_pipeline").is_err(),
+        orbit_core::app::run::show_job_catalog_entry(runtime.host(), "workspace_auto_pipeline")
+            .is_err(),
         "catalog must be unreadable for the receipt rebuild"
     );
 
@@ -463,7 +464,8 @@ fn tool_receipt_reports_notice_only_limit_failure_and_still_succeeds() {
 
     std::fs::write(&catalog_path, "::: not yaml :::\n\t: : :\n").unwrap();
     assert!(
-        orbit_core::app::run::show_job_catalog_entry(&runtime, "workspace_auto_pipeline").is_err(),
+        orbit_core::app::run::show_job_catalog_entry(runtime.host(), "workspace_auto_pipeline")
+            .is_err(),
         "catalog must be unreadable for the receipt rebuild"
     );
 
@@ -517,7 +519,8 @@ fn cli_receipt_reports_recorded_slot_failure_and_still_succeeds() {
 
     std::fs::write(&catalog_path, "::: not yaml :::\n\t: : :\n").unwrap();
     assert!(
-        orbit_core::app::run::show_job_catalog_entry(&runtime, "workspace_auto_pipeline").is_err(),
+        orbit_core::app::run::show_job_catalog_entry(runtime.host(), "workspace_auto_pipeline")
+            .is_err(),
         "catalog must be unreadable for the receipt rebuild"
     );
 

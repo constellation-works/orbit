@@ -213,6 +213,7 @@ fn row(
         status,
         message,
         remediation: remediation.map(ToOwned::to_owned),
+        call: None,
         duration_ms: 0,
     }
 }

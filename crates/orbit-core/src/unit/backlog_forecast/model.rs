@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 
 use super::outcomes::{AwayWait, Episode, EpisodeOutcome, Follow, MAX_ATTEMPTS, ReturnCurve};
 use super::review_modes::ReviewMode;
-use crate::application::statistics::SplitMix64;
 use crate::unit::admission::BacklogTaskExclusion;
+use crate::unit::statistics::SplitMix64;
 
 /// Bumped whenever the sampling or simulation changes what a stored
 /// forecast means, so calibration can tell versions apart. 4: review-mode
@@ -75,7 +75,13 @@ use crate::unit::admission::BacklogTaskExclusion;
 /// window (up to `SCORED_WINDOW_FORECASTS` distinct rows before the newest
 /// `SCORED_FORECASTS`), instead of dropping current-model evidence older
 /// than 60 hourly rows [ORB-31383].
-pub(super) const MODEL_VERSION: u32 = 25;
+/// 26: the held-out p50 gate applies a cohort whose correction strictly
+/// improves both signed median log bias and held-out p50 coverage when
+/// median absolute log error rises by at most `P50_ABS_ERROR_TOLERANCE`
+/// (0.06) or mean p50 pinball loss does not worsen, while keeping cohorts
+/// that degrade error without improving calibration withheld [ORB-35104].
+pub(super) const MODEL_VERSION: u32 = 26;
+
 /// The revision of each backlog-forecast-v2 factor this model applies;
 /// `None` for one not yet modelled.
 pub(super) const ADMISSION_FACTORS: [(&str, Option<u32>); 5] = [
@@ -85,16 +91,20 @@ pub(super) const ADMISSION_FACTORS: [(&str, Option<u32>); 5] = [
     ("resource_fit", Some(1)),
     ("regression_rework", Some(3)),
 ];
+
 /// Simulated drains per forecast.
 pub(super) const ITERATIONS: usize = 1_000;
+
 /// Each mode-preserving pool requires this many completed deliveries.
 pub(super) const MIN_CELL_SAMPLES: usize = 5;
+
 /// A per-metric range (tokens or USD) resting on fewer measured samples
 /// than this is thin: disclosed beside the range and counted in coverage.
 /// It shares the cell minimum, so one measured sample (p50 == p90 by
 /// construction) is always thin. Zero samples are not thin; they are the
 /// separate `uncovered_model` / `uncosted` cases.
 pub(super) const MIN_METRIC_SAMPLES: usize = MIN_CELL_SAMPLES;
+
 pub(super) const FORECAST_SEED: u64 = 0x0b17_f0ec_a57d_2026;
 
 /// One completed delivery: a done task with linked invocations since its
@@ -118,9 +128,11 @@ impl CellRow for Delivery {
     fn complexity(&self) -> &str {
         &self.complexity
     }
+
     fn crew(&self) -> Option<&str> {
         self.crew.as_deref()
     }
+
     fn review_mode(&self) -> ReviewMode {
         self.review_mode
     }
@@ -329,6 +341,7 @@ impl Draw {
         tokens: Some(0.0),
         usd: Some(0.0),
     };
+
     pub(super) const MISSING: Self = Self {
         hours: None,
         tokens: None,

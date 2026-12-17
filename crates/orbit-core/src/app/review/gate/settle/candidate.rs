@@ -4,10 +4,10 @@ use orbit_types::workflow::{CommitIdentity, ReviewCertificate};
 
 use super::model::Settled;
 use super::{output, publication};
-use crate::OrbitRuntime;
 use crate::app::review::gate::baseline;
 use crate::app::review::gate::context::GateContext;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 
 /// Publish a claimed leaf's held candidate on `origin`, where the owner
 /// fetches it to run a named check. Best-effort: a failed push leaves the
@@ -45,14 +45,14 @@ pub(super) fn publish_held_candidate(context: &GateContext, commit: &str) -> Opt
 /// Evidence holds bypass the failure activity, so a failed evidence-branch
 /// push must carry the reviewed tip here, before recording the hold.
 pub(super) fn carry_evidence_candidate(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &GateContext,
     commit: &str,
 ) -> Result<Option<orbit_types::workflow::ReviewEvidenceCandidateCarry>, OrbitError> {
     let Some(task_id) = context.task_ids.first() else {
         return Ok(None);
     };
-    let state = crate::app::run::read_run_state(runtime, &context.run_id)?;
+    let state = crate::app::run::read_run_state(runtime.stored(), &context.run_id)?;
     let published_sha = state.as_ref().and_then(|state| {
         ["landing_push", "push"].into_iter().find_map(|step| {
             state
@@ -104,7 +104,7 @@ pub(in crate::app::review::gate) fn validation_scope(
 }
 
 pub(super) fn reconcile_settled(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &GateContext,
     certificate: ReviewCertificate,
 ) -> Result<Settled, OrbitError> {
@@ -116,8 +116,11 @@ pub(super) fn reconcile_settled(
                  settled certificate {attempt_id}"
             )));
         }
-        let head =
-            orbit_engine::review_gate::revision(runtime.env(), &context.workspace_path, "HEAD")?;
+        let head = orbit_engine::review_gate::revision(
+            runtime.base().env(),
+            &context.workspace_path,
+            "HEAD",
+        )?;
         if head != certificate.final_candidate {
             return Err(OrbitError::Execution(format!(
                 "review_gate_stale: candidate_changed: the worktree head is {} but certificate \
@@ -130,7 +133,7 @@ pub(super) fn reconcile_settled(
     // or its known-red decisions. Both writes reconcile only missing entries.
     publication::publish_certificate(runtime, context, &certificate)?;
     if certificate.verdict.passed() {
-        baseline::record_known_red(runtime, &context.task_ids, &certificate.known_red)?;
+        baseline::record_known_red(runtime.stored(), &context.task_ids, &certificate.known_red)?;
     }
     output::settled_outcome(runtime, context, certificate)
 }

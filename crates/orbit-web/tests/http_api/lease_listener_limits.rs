@@ -26,6 +26,7 @@ struct StalledBody(Arc<tokio::sync::Notify>);
 
 impl hyper::body::Body for StalledBody {
     type Data = Bytes;
+
     type Error = std::io::Error;
 
     fn poll_frame(
@@ -41,6 +42,7 @@ struct OversizedBody(Arc<std::sync::atomic::AtomicUsize>);
 
 impl hyper::body::Body for OversizedBody {
     type Data = Bytes;
+
     type Error = std::io::Error;
 
     fn poll_frame(

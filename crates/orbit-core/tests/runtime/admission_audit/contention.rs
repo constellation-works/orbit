@@ -23,7 +23,8 @@ fn contention_follows_selector_containment_not_string_equality() {
         );
     }
     let report =
-        task::task_lock_contention(&runtime, &[orbit_types::task::TaskStatus::Backlog]).unwrap();
+        task::task_lock_contention(runtime.stored(), &[orbit_types::task::TaskStatus::Backlog])
+            .unwrap();
 
     assert_eq!(
         report.groups, 1,
@@ -59,7 +60,8 @@ fn contention_hotspot_task_ids_are_ascending() {
     }
     created.sort();
     let report =
-        task::task_lock_contention(&runtime, &[orbit_types::task::TaskStatus::Backlog]).unwrap();
+        task::task_lock_contention(runtime.stored(), &[orbit_types::task::TaskStatus::Backlog])
+            .unwrap();
     assert_eq!(report.hotspots.len(), 1, "{:?}", report.hotspots.len());
     assert_eq!(report.hotspots[0].task_ids, created);
 }

@@ -3,10 +3,12 @@ use orbit_common::{OrbitError, ProviderReadThrottle};
 use orbit_exec::{ExecRequest, NoSandbox, run_process_kill_at_once};
 use serde_json::{Value, json};
 
-use super::super::StreamedLog;
-use super::super::log_cache::LogCacheKey;
-use super::super::throttle::{check_read_result, throttle_of};
-use super::{read::*, selection::*, stream::*};
+use super::read::*;
+use super::selection::*;
+use super::stream::*;
+use crate::builtin::github::StreamedLog;
+use crate::builtin::github::log_cache::LogCacheKey;
+use crate::builtin::github::throttle::{check_read_result, throttle_of};
 
 /// One job whose own log may stand in for an empty run-scoped read.
 struct FallbackJob {
@@ -34,19 +36,25 @@ impl FallbackJob {
     }
 }
 
-/// Why one fallback job read produced no log.
-enum JobLogFailure {
-    /// Quota admission refused the job-log read before any download.
-    Admission(OrbitError),
-    /// The read ran, or its metadata check did, and failed.
-    Read(OrbitError),
-}
-
 /// Why the fallback found no job to read, already rendered, and the provider
 /// throttle behind it when one answered.
 struct FallbackGap {
     reason: String,
     throttle: Option<Box<ProviderReadThrottle>>,
+    timeout: Option<Box<OrbitError>>,
+}
+
+impl FallbackGap {
+    fn from_error(error: OrbitError) -> Self {
+        let reason = error.to_string();
+        let throttle = throttle_of(&error).map(Box::new);
+        let timeout = matches!(error, OrbitError::ProcessTimeout { .. }).then(|| Box::new(error));
+        Self {
+            reason,
+            throttle,
+            timeout,
+        }
+    }
 }
 
 impl From<String> for FallbackGap {
@@ -54,6 +62,7 @@ impl From<String> for FallbackGap {
         Self {
             reason,
             throttle: None,
+            timeout: None,
         }
     }
 }
@@ -82,10 +91,17 @@ fn fallback_job_log(
     const LABEL: &str = "gh api job logs";
     let shape = ExcerptShape::TailWeighted;
     let selection = requests.selection.clone();
-    let admit = || guard(request).map_err(JobLogFailure::Admission);
     let plain = || {
-        stream_bounded_log(env, &admit()?, bounds, shape, LABEL, selection.clone())
-            .map_err(JobLogFailure::Read)
+        stream_log_source(
+            env,
+            request,
+            bounds,
+            (shape, LABEL),
+            selection.clone(),
+            false,
+            guard,
+        )
+        .map(|(log, _)| log)
     };
     let Some(cache) = &requests.cache else {
         return plain();
@@ -100,14 +116,13 @@ fn fallback_job_log(
     }
     let read = stream_log_source(
         env,
-        &admit()?,
+        request,
         bounds,
-        shape,
-        LABEL,
+        (shape, LABEL),
         selection.clone(),
         true,
-    )
-    .map_err(JobLogFailure::Read)?;
+        guard,
+    )?;
     Ok(store_completed_log(
         &key, cache, bounds, shape, selection, read,
     ))
@@ -123,7 +138,7 @@ pub(super) fn recover_from_job_logs(
     primary_error: Option<&str>,
     cached_run_view: Option<&Value>,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
-) -> RunLogRead {
+) -> Result<RunLogRead, OrbitError> {
     let unrecovered = |reason: String,
                        selection_unsupported: bool,
                        throttle: Option<ProviderReadThrottle>| RunLogRead {
@@ -142,11 +157,14 @@ pub(super) fn recover_from_job_logs(
     let jobs = match fallback_jobs(env, requests, cached_run_view, guard) {
         Ok(jobs) => jobs,
         Err(gap) => {
-            return unrecovered(
+            if let Some(timeout) = gap.timeout {
+                return Err(*timeout);
+            }
+            return Ok(unrecovered(
                 qualify(gap.reason),
                 false,
                 gap.throttle.map(|throttle| *throttle),
-            );
+            ));
         }
     };
     let considered = jobs.len();
@@ -163,14 +181,14 @@ pub(super) fn recover_from_job_logs(
             guard,
         ) {
             Ok(log) if !log.text.trim().is_empty() => {
-                return RunLogRead {
+                return Ok(RunLogRead {
                     log,
                     source: SOURCE_JOB_API_LOG,
                     source_jobs: vec![job.to_json()],
                     fallback_error: None,
                     fallback_throttle: None,
                     selection_unsupported: false,
-                };
+                });
             }
             Ok(log) if requests.selection.is_some() => {
                 selection_unsupported |= log.selection_unsupported;
@@ -185,10 +203,20 @@ pub(super) fn recover_from_job_logs(
             }
             Ok(_) => attempts.push(format!("{} returned no log text", job.label())),
             Err(JobLogFailure::Admission(error)) => {
+                if matches!(error, OrbitError::ProcessTimeout { .. }) {
+                    return Err(error);
+                }
                 let throttle = throttle_of(&error).or(throttle);
-                return unrecovered(qualify(error.to_string()), selection_unsupported, throttle);
+                return Ok(unrecovered(
+                    qualify(error.to_string()),
+                    selection_unsupported,
+                    throttle,
+                ));
             }
             Err(JobLogFailure::Read(error)) => {
+                if matches!(error, OrbitError::ProcessTimeout { .. }) {
+                    return Err(error);
+                }
                 throttle = throttle.or_else(|| throttle_of(&error));
                 attempts.push(format!("{}: {error}", job.label()));
             }
@@ -206,7 +234,11 @@ pub(super) fn recover_from_job_logs(
             bounds.max_fallback_jobs
         ));
     }
-    unrecovered(qualify(reason), selection_unsupported, throttle)
+    Ok(unrecovered(
+        qualify(reason),
+        selection_unsupported,
+        throttle,
+    ))
 }
 
 /// The jobs whose logs may be read for this request, from verified run
@@ -230,22 +262,14 @@ fn fallback_jobs(
     let view = match cached_run_view {
         Some(view) => view,
         None => {
-            let request = guard(&requests.run_view).map_err(|error| FallbackGap {
-                reason: error.to_string(),
-                throttle: throttle_of(&error).map(Box::new),
-            })?;
-            let deadline =
-                crate::github_quota::gh_request_deadline(&request, std::time::Instant::now());
-            // Budgeted: the child is killed at its deadline, even under SIGTERM.
-            let result = run_process_kill_at_once(env, &request, &NoSandbox)
-                .map_err(|error| format!("gh run view could not run: {error}"))?;
-            crate::github_quota::observe_gh_result_by_deadline(env, &request, &result, deadline);
-            check_read_result(&result, "gh run view").map_err(|error| FallbackGap {
-                reason: error.to_string(),
-                throttle: throttle_of(&error).map(Box::new),
-            })?;
-            owned = super::super::parse_gh_json(&result.stdout, "gh run view")
-                .map(|parsed| super::super::run::view::project_run_view(&parsed))
+            let (result, _) = guarded_log_read(env, &requests.run_view, guard, |request| {
+                run_process_kill_at_once(env, request, &NoSandbox).map(|result| (result, ()))
+            })
+            .map_err(JobLogFailure::into_error)
+            .map_err(FallbackGap::from_error)?;
+            check_read_result(&result, "gh run view").map_err(FallbackGap::from_error)?;
+            owned = crate::builtin::github::parse_gh_json(&result.stdout, "gh run view")
+                .map(|parsed| crate::builtin::github::run::view::project_run_view(&parsed))
                 .map_err(|error| error.to_string())?;
             &owned
         }
@@ -284,28 +308,95 @@ fn fallback_jobs(
             jobs
         }
     };
-    if jobs.is_empty() {
-        return Err(FallbackGap::from(match (&requests.job, requests.scope) {
-            (Some(job), LogScope::Failed) => format!(
-                "job {job} is not a job of run {} that this run reported unsuccessful",
-                requests.run_id
-            ),
-            (Some(job), LogScope::All) => {
-                format!("job {job} is not a job of run {}", requests.run_id)
-            }
-            (None, LogScope::Failed) => format!(
-                "run {} reported no failed job whose log could be read",
-                requests.run_id
-            ),
-            (None, LogScope::All) => {
-                format!(
-                    "run {} reported no job whose log could be read",
-                    requests.run_id
-                )
-            }
-        }));
+    if !jobs.is_empty() {
+        return Ok(jobs);
     }
-    Ok(jobs)
+    match requests.job.as_deref() {
+        // A rerun reports only its latest attempt, yet GitHub still serves an
+        // earlier attempt's job under its own id. A job the attempt lists in
+        // any state stays refused here, as does a run with no narrowed job.
+        Some(job) if !lists_job(view, job) => {
+            earlier_attempt_job(env, requests, job, guard).map(|job| vec![job])
+        }
+        _ => Err(FallbackGap::from(no_job_reason(requests))),
+    }
+}
+
+/// Why the run offers no job for this request's narrowing and scope.
+fn no_job_reason(requests: &RunLogRequests) -> String {
+    match (&requests.job, requests.scope) {
+        (Some(job), LogScope::Failed) => format!(
+            "job {job} is not a job of run {} that this run reported unsuccessful",
+            requests.run_id
+        ),
+        (Some(job), LogScope::All) => {
+            format!("job {job} is not a job of run {}", requests.run_id)
+        }
+        (None, LogScope::Failed) => format!(
+            "run {} reported no failed job whose log could be read",
+            requests.run_id
+        ),
+        (None, LogScope::All) => {
+            format!(
+                "run {} reported no job whose log could be read",
+                requests.run_id
+            )
+        }
+    }
+}
+
+/// Whether the run view lists `job` at all, whatever its state.
+fn lists_job(view: &Value, job: &str) -> bool {
+    view.get("jobs")
+        .and_then(Value::as_array)
+        .is_some_and(|jobs| {
+            jobs.iter().any(|listed| {
+                listed
+                    .get("job_id")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|id| id.to_string() == job)
+            })
+        })
+}
+
+/// One job the latest attempt does not list, verified from its own job API.
+///
+/// The metadata must be completed (parsing refuses any other status), name this
+/// run, have an `html_url` (when present) that does not name another run, and
+/// under `failed` scope carry an unsuccessful conclusion.
+/// Only a provider throttle or a quota refusal is reported as such; every other
+/// failure, identity or scope mismatch refuses with the run-view reason.
+fn earlier_attempt_job(
+    env: &orbit_common::Env,
+    requests: &RunLogRequests,
+    job: &str,
+    guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
+) -> Result<FallbackJob, FallbackGap> {
+    let request = requests.api_request(format!("repos/{}/actions/jobs/{job}", requests.repository));
+    let metadata: GitHubCompletedJobMetadata = read_api_json(env, request, guard)
+        .map_err(FallbackGap::from_error)?
+        .ok_or_else(|| FallbackGap::from(no_job_reason(requests)))?;
+    let other_run = metadata
+        .html_url
+        .as_deref()
+        .and_then(url_run_id)
+        .is_some_and(|run| run != requests.run_id);
+    let scope_ok = requests.scope == LogScope::All
+        || crate::builtin::github::run::view::is_unsuccessful(&metadata.conclusion);
+    if metadata.id.to_string() != job
+        || metadata.run_id.to_string() != requests.run_id
+        || other_run
+        || !scope_ok
+    {
+        return Err(FallbackGap::from(no_job_reason(requests)));
+    }
+    Ok(FallbackJob {
+        id: metadata.id,
+        name: metadata.name,
+        status: "completed".to_string(),
+        conclusion: metadata.conclusion.as_str().unwrap_or_default().to_string(),
+        url: metadata.html_url,
+    })
 }
 
 /// Read one job array out of a projected run view, keeping only jobs this
@@ -324,7 +415,9 @@ fn collect_jobs(
         // A running job's API can serve a partial stream. Only a completed
         // job is evidence complete enough to diagnose or file from.
         .filter(|job| job.get("status").and_then(Value::as_str) == Some("completed"))
-        .filter(|job| super::super::run::view::is_unsuccessful(&job["conclusion"]) == unsuccessful)
+        .filter(|job| {
+            crate::builtin::github::run::view::is_unsuccessful(&job["conclusion"]) == unsuccessful
+        })
         .filter_map(|job| {
             let id = job.get("job_id").and_then(Value::as_u64)?;
             if requests

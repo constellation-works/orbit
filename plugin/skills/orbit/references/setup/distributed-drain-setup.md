@@ -11,9 +11,13 @@ each replica. Use this when the user wants a second machine to execute the same
 logical workspace, or when a claimed attempt needs inspection. Installing
 matching binaries is not a rollout; starting `orbit run auto --pull` is.
 
-The owner serves probe, receipt lookup, task admission, bind and settlement
-through a deterministic internal RPC selected by Orbit's runtime SSH launch.
-These five operations are absent from ordinary MCP discovery and refused by
+The owner serves six operations through a deterministic internal RPC selected
+by Orbit's runtime SSH launch: probe (`orbit.drain.probe`), receipt lookup
+(`orbit.drain.receipt.lookup`), task admission (`orbit.task.pull`), bind
+(`orbit.drain.claim.bind`), settlement (`orbit.drain.claim.settle`) and effort
+(`orbit.drain.claim.effort`).
+
+These six operations are absent from ordinary MCP discovery and refused by
 public tools/call, including their formerly advertised spellings. Client names
 and initialize metadata grant no internal access. Both endpoints must support
 the internal protocol; preflight fails closed without a public fallback.

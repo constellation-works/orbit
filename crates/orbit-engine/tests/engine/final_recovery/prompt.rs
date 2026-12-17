@@ -12,8 +12,8 @@ fn the_recovery_prompt_lists_only_the_steps_admitted_for_this_failure() {
     let primary = root_path.join("primary");
     let assigned = root_path.join("assigned");
     std::fs::create_dir_all(&primary).unwrap();
-    super::super::git_fixture::init(&primary);
-    super::super::git_fixture::run(
+    crate::git_fixture::init(&primary);
+    crate::git_fixture::run(
         &primary,
         &[
             "-c",
@@ -26,7 +26,7 @@ fn the_recovery_prompt_lists_only_the_steps_admitted_for_this_failure() {
             "base",
         ],
     );
-    super::super::git_fixture::run(
+    crate::git_fixture::run(
         &primary,
         &[
             "worktree",

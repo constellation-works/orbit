@@ -158,10 +158,15 @@ mod macos {
     use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr as StdSocketAddr};
 
     const PROC_PIDFDSOCKETINFO: libc::c_int = 3;
+
     const SOCKINFO_TCP: libc::c_int = 2;
+
     const TSI_S_ESTABLISHED: libc::c_int = 4;
+
     const INI_IPV4: u8 = 1;
+
     const INI_IPV6: u8 = 2;
+
     /// `SOCK_MAXADDRLEN` in `<sys/socket.h>`.
     const SOCK_MAXADDRLEN: usize = 255;
 

@@ -1,7 +1,6 @@
 //! Regression for the reproduced per-process decision bundle scan cost.
 
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::Path;
@@ -105,8 +104,8 @@ fn seed_pilot_receipt(fx: &Fixture, task: &str) {
     let registry = TaskRegistryStore::open(&task_registry_path(&fx.global)).unwrap();
     let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
-        fx.runtime.workspace_id().unwrap(),
-        fx.runtime.sqlite_store().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
+        fx.runtime.stored().sqlite_store().unwrap(),
     )
     .unwrap();
     let content = serde_json::to_vec(&json!({"assessment": {"disposition": "ready"}})).unwrap();
@@ -139,6 +138,7 @@ fn seed_pilot_receipt(fx: &Fixture, task: &str) {
             TaskHistoryUpdateParams {
                 actor: "task-pilot".into(),
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: chrono::Utc::now(),
                     by: "task-pilot".into(),
                     message: format!("operation_id=fixture-pilot\n{reference}"),
@@ -157,7 +157,8 @@ fn fresh_processes_reuse_decision_proofs() {
         let spec: Value =
             serde_json::from_slice(&std::fs::read(root.join("listing.json")).unwrap()).unwrap();
         let runtime =
-            OrbitRuntime::from_roots(&root.join("global"), &root.join("repo/.orbit")).unwrap();
+            orbit_core::composition::from_roots(&root.join("global"), &root.join("repo/.orbit"))
+                .unwrap();
         let expected = match phase.as_str() {
             "cold" => 5,
             "warm" => 1,
@@ -166,7 +167,12 @@ fn fresh_processes_reuse_decision_proofs() {
             _ => panic!("unknown phase"),
         };
         let listed = counted(expected, &phase, || {
-            runtime.run_tool("orbit.decision.list", json!({})).unwrap()
+            orbit_core::adapter::tool_execution::run_tool(
+                &runtime,
+                "orbit.decision.list",
+                json!({}),
+            )
+            .unwrap()
         });
         let expected_open = if phase == "changed" || phase == "corrupt" {
             2
@@ -184,9 +190,12 @@ fn fresh_processes_reuse_decision_proofs() {
                 "fresh-process cache preserves the exact tool envelope"
             );
             let closed = counted(1, "include closed", || {
-                runtime
-                    .run_tool("orbit.decision.list", json!({"include_closed": true}))
-                    .unwrap()
+                orbit_core::adapter::tool_execution::run_tool(
+                    &runtime,
+                    "orbit.decision.list",
+                    json!({"include_closed": true}),
+                )
+                .unwrap()
             });
             assert_eq!(closed["count"], 2, "{closed}");
             assert!(
@@ -200,12 +209,12 @@ fn fresh_processes_reuse_decision_proofs() {
             // The history listing is served from the closed projection: only
             // the task with an open request is read again.
             let history = counted(1, "closed history summary", || {
-                runtime
-                    .run_tool(
-                        "orbit.decision.list",
-                        json!({"state": "answered", "projection": "summary", "q": "closed option"}),
-                    )
-                    .unwrap()
+                orbit_core::adapter::tool_execution::run_tool(
+                    &runtime,
+                    "orbit.decision.list",
+                    json!({"state": "answered", "projection": "summary", "q": "closed option"}),
+                )
+                .unwrap()
             });
             assert_eq!(history["total"], 1, "{history}");
             assert_eq!(
@@ -272,7 +281,7 @@ fn fresh_processes_reuse_decision_proofs() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&fx.runtime, &closed).unwrap().status,
+        task::get_task(fx.runtime.stored(), &closed).unwrap().status,
         orbit_types::task::TaskStatus::Done
     );
     let root = fx._root.path();
@@ -301,9 +310,9 @@ fn fresh_processes_reuse_decision_proofs() {
     )
     .unwrap();
     let bundle = registry
-        .canonical_task_bundle_path(&fx.runtime.workspace_id().unwrap(), &empty)
+        .canonical_task_bundle_path(&fx.runtime.base().workspace_id().unwrap(), &empty)
         .unwrap();
-    let file = task::get_task_artifact_manifest(&fx.runtime, &empty)
+    let file = task::get_task_artifact_manifest(fx.runtime.stored(), &empty)
         .unwrap()
         .remove(0);
     std::fs::remove_file(bundle.join("artifacts").join(file.blob)).unwrap();

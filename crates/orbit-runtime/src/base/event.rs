@@ -10,19 +10,13 @@ pub const SESSION_EVENT_CAPACITY: usize = 1024;
 /// In-process, session-scoped event log retaining the newest
 /// [`SESSION_EVENT_CAPACITY`] events. Older events are discarded on append.
 ///
-/// Appended to during the lifetime of a single [`crate::RuntimeKernel`] instance and discarded
+/// Appended to during the lifetime of a single [`crate::Base`] instance and discarded
 /// when the process exits. It is **not persisted** to any store. Agents and callers reading
 /// historical audit data should query the SQLite-backed audit event store via
-/// `OrbitRuntime::list_audit_events` instead.
+/// `app::audit::list_audit_events` instead.
 #[derive(Clone, Default)]
 pub struct EventLog {
     state: Arc<Mutex<EventLogState>>,
-}
-
-#[derive(Default)]
-struct EventLogState {
-    events: VecDeque<(i64, OrbitEvent)>,
-    last_id: i64,
 }
 
 impl EventLog {
@@ -58,4 +52,10 @@ impl EventLog {
             .map(|state| state.events.iter().rev().take(limit).cloned().collect())
             .unwrap_or_default()
     }
+}
+
+#[derive(Default)]
+struct EventLogState {
+    events: VecDeque<(i64, OrbitEvent)>,
+    last_id: i64,
 }

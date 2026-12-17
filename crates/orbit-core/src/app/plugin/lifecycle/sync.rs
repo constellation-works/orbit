@@ -6,8 +6,6 @@ use orbit_types::plugin::{
     parse_archive_digest, parse_grants,
 };
 
-use super::super::inspect::show_plugin;
-use super::super::seed::PluginSeedOutcome;
 use super::enable::{
     PluginEnableOptions, PluginEnableResult, apply_enabled_contributions, enable_plugin,
 };
@@ -16,7 +14,10 @@ use super::workspace::{
     disable_plugin_in_workspace, enable_plugin_in_workspace, workspace_plugin_toggles,
     write_workspace_toggle,
 };
-use crate::OrbitRuntime;
+use crate::app::plugin::inspect::show_plugin;
+use crate::app::plugin::seed::PluginSeedOutcome;
+use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::plugin::build_witness::verify_build_record;
 use crate::runtime::plugin::cache::load_installed_plugin;
 use crate::runtime::plugin::grants::{verify_install_path, verify_recorded_grants};
@@ -93,25 +94,26 @@ pub(crate) fn build_pin_drift(pin: &PluginPin, installed: &InstalledPlugin) -> O
 /// a grant-requesting plugin is enabled only when this invocation supplies
 /// explicit grant consent.
 pub fn sync_plugins(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     dry_run: bool,
     grants: &[String],
 ) -> Result<Vec<PluginSyncOutcome>, OrbitError> {
     // Kept as the parsed set, not a name list: a `--grant fs=<root>` consent
     // has to carry its roots through to the row each pin records.
     let grants = parse_grants(grants)?;
-    let Some(pins) = read_pin_file(&runtime.shared_root())? else {
+    let Some(pins) = read_pin_file(&runtime.base().shared_root())? else {
         return Ok(Vec::new());
     };
     // Pins act on this workspace's toggles; read them once, as they are on
     // disk, rather than from the runtime's build-time snapshot.
-    let toggles = workspace_plugin_toggles(runtime)?;
+    let toggles = workspace_plugin_toggles(runtime.base())?;
     let mut outcomes = Vec::new();
     // Pins whose installed build does not satisfy them; the final projection
     // must keep that visible rather than report the host row as `Active`.
     let mut unsatisfied = std::collections::HashSet::new();
     for pin in &pins.plugins {
         let installed = runtime
+            .stored()
             .stores()
             .host_store()
             .read()
@@ -134,7 +136,7 @@ pub fn sync_plugins(
                     } else if dry_run {
                         "would switch off in this workspace".to_string()
                     } else {
-                        match disable_plugin_in_workspace(runtime, &pin.name) {
+                        match disable_plugin_in_workspace(runtime.stored(), &pin.name) {
                             Ok(_) => "switched off in this workspace by the pin".to_string(),
                             Err(error) => format!(
                                 "cannot switch off in this workspace to match the pin: {error}"
@@ -195,7 +197,7 @@ pub fn sync_plugins(
                             ),
                         )
                     } else {
-                        match disable_plugin_in_workspace(runtime, &pin.name) {
+                        match disable_plugin_in_workspace(runtime.stored(), &pin.name) {
                             Ok(_) => (
                                 PluginStatus::Disabled,
                                 "switched off in this workspace by the pin".to_string(),
@@ -217,7 +219,7 @@ pub fn sync_plugins(
                     match enable_for_sync(runtime, &pin.name, &grants) {
                         Ok(SyncEnable::Enabled(result)) => {
                             let (status, reopened) = reopen_workspace_toggle(
-                                runtime,
+                                runtime.base(),
                                 &pin.name,
                                 toggle,
                                 result.summary.status,
@@ -264,9 +266,9 @@ pub fn sync_plugins(
                         ),
                     }
                 } else {
-                    match verified_install_path(runtime, &installed).and_then(|install_path| {
-                        apply_enabled_contributions(runtime, &install_path, false)
-                    }) {
+                    match verified_install_path(runtime.base(), &installed).and_then(
+                        |install_path| apply_enabled_contributions(runtime, &install_path, false),
+                    ) {
                         Ok(contributions) => (
                             PluginStatus::Active,
                             describe_seeded(
@@ -313,7 +315,7 @@ pub fn sync_plugins(
                     });
                     continue;
                 }
-                let options = super::super::install::PluginAddOptions {
+                let options = crate::app::plugin::install::PluginAddOptions {
                     force: false,
                     // The pin file is the only place an archive's digest is
                     // declared, and the resolver refuses a fetched archive
@@ -328,7 +330,7 @@ pub fn sync_plugins(
                     allow_build: false,
                     show_build_plan: None,
                 };
-                match super::super::install::install_pinned_plugin(
+                match crate::app::plugin::install::install_pinned_plugin(
                     runtime,
                     &pin.name,
                     pin.version.as_deref(),
@@ -339,6 +341,7 @@ pub fn sync_plugins(
                         // §3.7: the fresh install is held to the same build
                         // check as an existing one before anything enables it.
                         let drift = runtime
+                            .stored()
                             .stores()
                             .host_store()
                             .read()
@@ -359,7 +362,7 @@ pub fn sync_plugins(
                         let (status, message) = match enable_for_sync(runtime, &pin.name, &grants) {
                             Ok(SyncEnable::Enabled(result)) => {
                                 let (status, reopened) = reopen_workspace_toggle(
-                                    runtime,
+                                    runtime.base(),
                                     &pin.name,
                                     toggles.get(&pin.name).copied(),
                                     result.summary.status,
@@ -402,7 +405,8 @@ pub fn sync_plugins(
                         // Installed disabled on the host; the pin's `false`
                         // is also recorded as this workspace's toggle, so a
                         // later host enable does not switch it on here.
-                        let message = match disable_plugin_in_workspace(runtime, &pin.name) {
+                        let message = match disable_plugin_in_workspace(runtime.stored(), &pin.name)
+                        {
                             Ok(_) => format!(
                                 "installed v{} from {source} (switched off in this workspace by \
                                  the pin)",
@@ -447,6 +451,7 @@ pub fn sync_plugins(
     // rather than the success of seeding or a pre-toggle enable summary.
     for outcome in &mut outcomes {
         let Some(installed) = runtime
+            .stored()
             .stores()
             .host_store()
             .read()
@@ -454,7 +459,7 @@ pub fn sync_plugins(
         else {
             continue;
         };
-        let (mut status, diagnostic) = sync_effective_status(runtime, &installed)?;
+        let (mut status, diagnostic) = sync_effective_status(runtime.base(), &installed)?;
         if unsatisfied.contains(&outcome.name) {
             // Unsatisfied is not active, and an unsatisfied entry the pin
             // wants enabled stays unsatisfied even though its row is disabled.
@@ -479,7 +484,7 @@ pub fn sync_plugins(
 /// verifies an enabled row before applying the workspace toggle, then checks
 /// the loaded manifest against the effective plugin config.
 fn sync_effective_status(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     installed: &InstalledPlugin,
 ) -> Result<(PluginStatus, Option<String>), OrbitError> {
     if !installed.enabled {
@@ -510,10 +515,13 @@ fn sync_effective_status(
             ));
         }
     };
-    let config = orbit_config::ResolvedConfig::load(
-        runtime.execution_env_policy().process_env(),
-        &orbit_config::ConfigRoots::new(global_root, runtime.shared_root()),
-    )?;
+    let config = runtime
+        .environment()
+        .config()
+        .resolve_layers(&orbit_config::ConfigRoots::new(
+            global_root,
+            runtime.shared_root(),
+        ))?;
     let projection = projected_status(installed, &plugin, &runtime.global_root(), &config.plugins);
     Ok((projection.status, projection.diagnostic))
 }
@@ -522,7 +530,7 @@ fn sync_effective_status(
 /// a `false` workspace toggle too, so the pin's intent holds here. The status
 /// is provisional until sync projects the final stored state for all pins.
 fn reopen_workspace_toggle(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     name: &str,
     toggle: Option<bool>,
     status: PluginStatus,
@@ -548,7 +556,7 @@ fn reopen_workspace_toggle(
 }
 
 fn enable_for_sync(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     name: &str,
     grants: &PluginGrantSet,
 ) -> Result<SyncEnable, OrbitError> {

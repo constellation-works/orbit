@@ -18,8 +18,10 @@ use std::collections::BTreeSet;
 
 use super::completion::contract_admission_hold;
 use super::job_step::{bound_task, parse_frozen_job, resolve_target};
-use crate::OrbitRuntime;
 use crate::app::automation::condition::{evaluate_guard, facts};
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// The observation cadence while a frozen step waits.
 const RECHECK_SECONDS: i64 = 60;
@@ -36,33 +38,7 @@ pub(super) struct StepContext {
 }
 
 impl StepContext {
-    /// A resume can change observation and settlement, but cannot acquire a
-    /// different child's binding or reset either the job or step wait clock.
-    pub(super) fn preserves_step_obligation(&self, continued: &Self) -> bool {
-        let Some((original, next)) = self.record.as_ref().zip(continued.record.as_ref()) else {
-            return false;
-        };
-        !original.status.is_settled()
-            && self.checkpoint.frozen_job == continued.checkpoint.frozen_job
-            && self.checkpoint.started_at == continued.checkpoint.started_at
-            && self.checkpoint.expires_at == continued.checkpoint.expires_at
-            && self.checkpoint.source_revision == continued.checkpoint.source_revision
-            && self.checkpoint.frozen_targets.get(&original.auto_task)
-                == continued.checkpoint.frozen_targets.get(&original.auto_task)
-            && original.auto_task == next.auto_task
-            && original.action_key == next.action_key
-            && original.input_digest == next.input_digest
-            && original.task_id == next.task_id
-            && original.activated_at == next.activated_at
-            && original.reserved_at == next.reserved_at
-            && original.minted == next.minted
-    }
-
-    pub(super) fn load(
-        runtime: &OrbitRuntime,
-        run_id: &str,
-        step_id: &str,
-    ) -> Result<Self, OrbitError> {
+    pub(super) fn load(runtime: &Stored, run_id: &str, step_id: &str) -> Result<Self, OrbitError> {
         let state = crate::app::run::read_run_state(runtime, run_id)?.ok_or_else(|| {
             OrbitError::InvalidInput(format!("run {run_id} has no state; nothing was admitted"))
         })?;
@@ -99,11 +75,33 @@ impl StepContext {
         })
     }
 
+    /// A resume can change observation and settlement, but cannot acquire a
+    /// different child's binding or reset either the job or step wait clock.
+    pub(super) fn preserves_step_obligation(&self, continued: &Self) -> bool {
+        let Some((original, next)) = self.record.as_ref().zip(continued.record.as_ref()) else {
+            return false;
+        };
+        !original.status.is_settled()
+            && self.checkpoint.frozen_job == continued.checkpoint.frozen_job
+            && self.checkpoint.started_at == continued.checkpoint.started_at
+            && self.checkpoint.expires_at == continued.checkpoint.expires_at
+            && self.checkpoint.source_revision == continued.checkpoint.source_revision
+            && self.checkpoint.frozen_targets.get(&original.auto_task)
+                == continued.checkpoint.frozen_targets.get(&original.auto_task)
+            && original.auto_task == next.auto_task
+            && original.action_key == next.action_key
+            && original.input_digest == next.input_digest
+            && original.task_id == next.task_id
+            && original.activated_at == next.activated_at
+            && original.reserved_at == next.reserved_at
+            && original.minted == next.minted
+    }
+
     /// The definition a mint uses: the one this execution froze, or the
     /// current one, which the reservation checkpoint then freezes.
     pub(super) fn minting_definition(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Base,
         now: DateTime<Utc>,
     ) -> Result<Option<AutoTaskDefinition>, OrbitError> {
         match self.checkpoint.frozen_targets.get(&self.checked.auto_task) {
@@ -271,7 +269,7 @@ fn locate_step<'a>(steps: &'a [JobV2Step], id: &str) -> Option<LocatedStep<'a>> 
 }
 
 pub(super) fn observe_with(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     now: DateTime<Utc>,
 ) -> Result<AutoTaskObservation, OrbitError> {
@@ -279,7 +277,7 @@ pub(super) fn observe_with(
     let name = &step.checked.auto_task;
     let frozen = match step.checkpoint.frozen_targets.get(name) {
         Some(frozen) => Some(frozen.clone()),
-        None => resolve_target(runtime, name, now)?.map(|(_, frozen)| frozen),
+        None => resolve_target(runtime.base(), name, now)?.map(|(_, frozen)| frozen),
     };
     let input_digest = step_input_digest(
         name,
@@ -289,7 +287,7 @@ pub(super) fn observe_with(
     );
     let bound = record.and_then(|record| record.task_id.as_deref());
     let (receipt, bound_status) = match bound {
-        Some(task_id) => bound_task(runtime, task_id, now)?,
+        Some(task_id) => bound_task(runtime.stored(), task_id, now)?,
         None => (None, None),
     };
     let facts = wait_facts(runtime, step, now)?;
@@ -368,13 +366,13 @@ pub(super) fn step_input_digest(
 /// file: authority and enablement are current even though the execution
 /// mints from its frozen copy.
 fn definition_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     resolved: bool,
     now: DateTime<Utc>,
 ) -> Option<String> {
     let name = &step.checked.auto_task;
-    let definition = match super::crud::auto_task_show(runtime, name) {
+    let definition = match super::crud::auto_task_show(runtime.base(), name) {
         Ok(Some(definition)) => definition,
         Ok(None) => return Some(format!("auto-task `{name}` is missing")),
         Err(error) => return Some(format!("auto-task `{name}` is unreadable: {error}")),
@@ -410,7 +408,7 @@ fn definition_hold(
 }
 
 fn wait_facts(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     now: DateTime<Utc>,
 ) -> Result<JobWaitFacts, OrbitError> {
@@ -465,7 +463,7 @@ fn wait_facts(
 /// definition with none is missing, never unreadable, and an unreadable
 /// history never reads as missing.
 pub(super) fn reuse_verdict(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     now: DateTime<Utc>,
 ) -> Result<ReuseVerdict, OrbitError> {
@@ -473,7 +471,7 @@ pub(super) fn reuse_verdict(
         return Ok(ReuseVerdict::NoMatch);
     };
     let name = &step.checked.auto_task;
-    let receipt = match super::scheduler::auto_task_accepted_history(runtime, name) {
+    let receipt = match super::scheduler::auto_task_accepted_history(runtime.base(), name) {
         AutoTaskAcceptedHistory::Missing => return Ok(ReuseVerdict::NoMatch),
         AutoTaskAcceptedHistory::Unreadable(why) => {
             return Ok(ReuseVerdict::Held(format!(

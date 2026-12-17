@@ -180,15 +180,18 @@ pub(super) fn read(
     agent_filter: Option<String>,
     scan_limit: usize,
 ) -> Result<DenialsReport, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.stored()?;
     let mut v2_events = Vec::new();
     for event_type in V2_DENIAL_EVENT_TYPES {
-        v2_events.extend(runtime.list_v2_audit_events(V2AuditEventFilter {
-            since,
-            event_type: Some((*event_type).to_string()),
-            limit: Some(scan_limit),
-            ..Default::default()
-        })?);
+        v2_events.extend(crate::runtime::list_v2_audit_events(
+            runtime,
+            V2AuditEventFilter {
+                since,
+                event_type: Some((*event_type).to_string()),
+                limit: Some(scan_limit),
+                ..Default::default()
+            },
+        )?);
     }
     // Preserve the v2 scan limit before applying the agent filter. SQLite
     // filters by role in the store query.

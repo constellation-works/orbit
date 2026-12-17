@@ -5,7 +5,7 @@ use orbit_types::telemetry::{AuditEvent, AuditEventStatus};
 use orbit_types::tool::{McpCapability, McpTransport};
 use std::collections::BTreeSet;
 
-use crate::parse_timestamp;
+use crate::parse_timestamp_column;
 
 /// Canonical `SELECT` column list for a full [`AuditEvent`] row, in the order
 /// [`audit_event_from_row`] indexes. Shared by every query that hydrates whole
@@ -19,12 +19,12 @@ pub(crate) const AUDIT_EVENT_COLUMNS: &str = "id, execution_id, timestamp, comma
      job_run_id, activity_id, step_index, trace_id, caller_ip, \
      self_reported_actor, plugin_name, plugin_version, plugin_manifest_digest, \
      plugin_grants, plugin_secrets, plugin_secret_updates, brokered, peer_pid, \
-     session_model, decision_json";
+     session_model, decision_json, plugin_binding";
 
 pub(crate) fn audit_event_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditEvent> {
     let ts_raw: String = row.get(2)?;
     let status_raw: String = row.get(9)?;
-    let timestamp = parse_timestamp(&ts_raw)?;
+    let timestamp = parse_timestamp_column(&ts_raw, 2)?;
     let status = status_raw
         .parse::<AuditEventStatus>()
         .map_err(|error| invalid_text(9, &status_raw, error))?;
@@ -105,6 +105,9 @@ pub(crate) fn audit_event_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<
                     .map_err(|_| invalid_text(46, "", "invalid decision audit provenance"))
             })
             .transpose()?,
+        plugin_binding: row
+            .get::<_, Option<String>>(47)?
+            .and_then(|raw| serde_json::from_str(&raw).ok()),
     })
 }
 

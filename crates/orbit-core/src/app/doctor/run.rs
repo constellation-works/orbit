@@ -6,7 +6,9 @@ use orbit_types::policy::{DEFAULT_POLICY_NAME, FsOperation};
 use std::time::Instant;
 
 use super::report::{provider_limit_findings, run_doctor_report};
-use super::{Host, Outcome, Providers, Repaired, Repairs};
+use super::{
+    Host, Outcome, Providers, Repaired, Repairs, WorkspaceDoctorResult, WorkspaceDoctorStatus,
+};
 use crate::Core;
 
 /// One `orbit doctor` run's inputs.
@@ -36,8 +38,48 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
                 .to_string(),
         ));
     }
-    let runtime = core.runtime();
-    let cpu_source = runtime.resource_throttle_settings().cpu_source.to_string();
+    let runtime = match core.run() {
+        Ok(runtime) => runtime,
+        Err(error)
+            if !repairs.missing_pr_refs
+                && !repairs.state_directory_permissions
+                && !repairs.stale_locks
+                && !repairs.stale_task_locks
+                && !repairs.graph
+                && !repairs.stale_artifacts
+                && !repairs.orphan_task_stores
+                && !repairs.automation_pins
+                && !repairs.retired_config_keys =>
+        {
+            let message = error.to_string();
+            let remediation = if message.contains("requires a writable migration") {
+                "Run `orbit task list` once from writable storage to migrate the registry, then rerun `orbit doctor`."
+            } else {
+                "Follow the recovery steps in this diagnostic, then rerun `orbit doctor`."
+            };
+            return Ok(Outcome::Report {
+                cpu_source: core
+                    .base()
+                    .resource_throttle_settings()
+                    .cpu_source
+                    .to_string(),
+                rows: vec![WorkspaceDoctorResult {
+                    check_name: "runtime".to_string(),
+                    status: WorkspaceDoctorStatus::Error,
+                    message,
+                    remediation: Some(remediation.to_string()),
+                    call: None,
+                    duration_ms: 0,
+                }],
+            });
+        }
+        Err(error) => return Err(error),
+    };
+    let cpu_source = runtime
+        .base()
+        .resource_throttle_settings()
+        .cpu_source
+        .to_string();
     let mut run = |requested: bool,
                    repair: &dyn Fn() -> Result<Repaired, OrbitError>|
      -> Result<(), OrbitError> {
@@ -55,28 +97,33 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
             .map(Repaired::StateDirectoryPermissions)
     })?;
     run(repairs.stale_locks, &|| {
-        super::remove_stale_lock_files(runtime.paths()).map(Repaired::StaleLocks)
+        super::remove_stale_lock_files(runtime.base().paths()).map(Repaired::StaleLocks)
     })?;
     run(repairs.stale_task_locks, &|| {
-        crate::app::run::release_stale_task_reservations(runtime).map(Repaired::StaleTaskLocks)
+        crate::app::run::release_stale_task_reservations(runtime.stored())
+            .map(Repaired::StaleTaskLocks)
     })?;
     run(repairs.graph, &|| {
-        super::remove_retired_graph_state(&runtime.local_root(), &runtime.shared_root())
-            .map(Repaired::Graph)
+        super::remove_retired_graph_state(
+            &runtime.base().local_root(),
+            &runtime.base().shared_root(),
+        )
+        .map(Repaired::Graph)
     })?;
     run(repairs.stale_artifacts, &|| {
-        super::remove_stale_definition_artifacts(runtime).map(Repaired::StaleArtifacts)
+        super::remove_stale_definition_artifacts(runtime.base()).map(Repaired::StaleArtifacts)
     })?;
     run(repairs.orphan_task_stores, &|| {
-        host.remove_unclaimed_task_stores(&runtime.global_root())
+        host.remove_unclaimed_task_stores(&runtime.base().global_root())
             .map(Repaired::OrphanTaskStores)
     })?;
     run(repairs.automation_pins, &|| {
-        crate::app::automation::release_unreferenced_attempt_pins(runtime)
+        crate::app::automation::release_unreferenced_attempt_pins(runtime.stored())
             .map(Repaired::AutomationPins)
     })?;
     run(repairs.retired_config_keys, &|| {
-        super::retired_config::remove_retired_config_keys(runtime).map(Repaired::RetiredConfigKeys)
+        super::retired_config::remove_retired_config_keys(runtime.base())
+            .map(Repaired::RetiredConfigKeys)
     })?;
     Ok(Outcome::Report {
         cpu_source,
@@ -86,7 +133,7 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
 
 /// The owner's admission receipt storage, compacted first when asked.
 pub(super) fn admission_receipts(core: &Core, compact: bool) -> Result<Outcome, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.stored()?;
     let (compacted_receipts, storage) = if compact {
         let report = crate::unit::distributed::compact_admission_receipts(runtime)?;
         (report.compacted_receipts, report.storage)
@@ -105,8 +152,8 @@ pub(super) fn admission_receipts(core: &Core, compact: bool) -> Result<Outcome, 
 /// Each executor definition with the launcher dispatch would find, one
 /// fresh Bubblewrap probe when any uses it, and the provider-limit rows.
 pub(super) fn providers(core: &Core) -> Result<Providers, OrbitError> {
-    let runtime = core.runtime();
-    let defs = runtime.list_executor_defs()?;
+    let runtime = core.host()?;
+    let defs = runtime.stored().list_executor_defs()?;
     // One fresh user-scoped probe for this diagnostic. The configured executor
     // mode alone does not establish that the host can create the namespace.
     let linux_probe = defs
@@ -125,7 +172,7 @@ pub(super) fn providers(core: &Core) -> Result<Providers, OrbitError> {
             let launcher = def
                 .command
                 .as_deref()
-                .and_then(|program| runtime.locate_provider_launcher(program));
+                .and_then(|program| runtime.base().locate_provider_launcher(program));
             let telemetry = super::provider_telemetry::classify_tool_telemetry(&def);
             (def, launcher, telemetry)
         })
@@ -140,7 +187,7 @@ pub(super) fn providers(core: &Core) -> Result<Providers, OrbitError> {
 /// The default policy's read and modify verdicts for `path` under `profile`.
 pub(super) fn fs_access(core: &Core, profile: &str, path: &str) -> Result<Outcome, OrbitError> {
     let def = core
-        .runtime()
+        .stored()?
         .get_policy_def(DEFAULT_POLICY_NAME)?
         .ok_or_else(|| {
             OrbitError::InvalidInput(format!("policy not found: {DEFAULT_POLICY_NAME}"))

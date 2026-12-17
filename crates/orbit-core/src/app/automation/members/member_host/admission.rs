@@ -3,8 +3,8 @@ use orbit_automation::members::{MemberAdmission, MemberHost};
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::workflow::automation::members::{StateMember, StateTriggerKind};
 
-use super::super::Host;
 use super::host::already_preparing;
+use crate::app::automation::members::Host;
 use crate::app::automation::preparation;
 use crate::app::task::pilot;
 
@@ -36,7 +36,7 @@ impl Host<'_> {
             let active_preparations = self.cached_preparations("task_pilot", || {
                 preparation::active_task_pilot_preparations(self.runtime)
             })?;
-            let execution_claims = pilot::live_execution_claim_tasks(self.runtime)?;
+            let execution_claims = pilot::live_execution_claim_tasks(self.runtime.stored())?;
             for id in &member.task_ids {
                 let task = match self.cached_task(id) {
                     Ok(task) => task,
@@ -63,8 +63,11 @@ impl Host<'_> {
                 // Pending members can be off the observation page when an
                 // explicit pilot settles. Recheck accepted evidence here too,
                 // after the active-holder guard, before creating any run.
-                if crate::app::task::pilot::task_pilot_preparation_assessment(self.runtime, id)?
-                    .is_some()
+                if crate::app::task::pilot::task_pilot_preparation_assessment(
+                    self.runtime.stored(),
+                    id,
+                )?
+                .is_some()
                 {
                     return Ok(MemberAdmission::Retire("assessment_fresh".into()));
                 }
@@ -96,9 +99,10 @@ impl Host<'_> {
             return self.notice_admission(member);
         }
 
-        if self.trigger.kind == StateTriggerKind::DecisionRequested {
+        let act_council = self.trigger.kind == StateTriggerKind::ActRequested;
+        if self.trigger.kind == StateTriggerKind::DecisionRequested || act_council {
             use orbit_types::task::DecisionRequestState;
-            if !self.runtime.decision_channel_enabled() {
+            if !act_council && !self.runtime.base().decision_channel_enabled() {
                 return Ok(MemberAdmission::Retire("decision_channel_disabled".into()));
             }
             for id in &member.task_ids {
@@ -125,6 +129,22 @@ impl Host<'_> {
                     }
                     DecisionRequestState::Expired => {
                         return Ok(MemberAdmission::Retire("request_expired".into()));
+                    }
+                }
+                // A council starts only for a request it may still sit on:
+                // the table may have been turned off, or an earlier council
+                // may have handed the request to the operator.
+                if act_council {
+                    if request.act_council.as_deref().is_some_and(|council| {
+                        council.state != orbit_types::task::ActCouncilState::Open
+                    }) {
+                        return Ok(MemberAdmission::Retire("council_settled".into()));
+                    }
+                    if crate::app::task::ActCouncils(self.runtime)
+                        .plan(&request)
+                        .is_err()
+                    {
+                        return Ok(MemberAdmission::Retire("operator_approval".into()));
                     }
                 }
             }

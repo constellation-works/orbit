@@ -13,15 +13,15 @@ use std::path::Path;
 use std::time::Duration;
 use tempfile::tempdir;
 
-use super::super::super::audit_writer::V2AuditWriter;
-use super::super::super::dispatcher::DispatchError;
-#[cfg(target_os = "linux")]
-use super::super::super::dispatcher::ResolvedSandbox;
-use super::super::run_cli_backend;
 use super::test_support::{
     RefreshFailure, TestHost, persisted_blobs, persisted_writer, test_agent_loop_spec_for,
     write_executable,
 };
+use crate::activity_job::audit_writer::V2AuditWriter;
+use crate::activity_job::cli_runner::run_cli_backend;
+use crate::activity_job::dispatcher::DispatchError;
+#[cfg(target_os = "linux")]
+use crate::activity_job::dispatcher::ResolvedSandbox;
 
 const STDOUT_MARKER: &str = "provider-stdout-marker";
 

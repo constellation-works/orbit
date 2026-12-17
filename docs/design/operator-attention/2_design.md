@@ -60,10 +60,26 @@ scope ─▶ select kinds ─▶ read sources ─▶ derive items ─▶ fold �
 - **Sources** are small adapters, one per kind, each wrapping the predicate the existing
   surface already uses (`held_pilot_warnings`, `pilot_admission_hold`, `triage_candidacy`,
   `decision_requests_from_history`, the claim inspection, the friction store). The adapters
-  call these; they do not re-implement them, so `orbit attention --kind pilot_warning` and
-  `orbit task list --pilot-warnings` can never disagree. Where a source has to be made
-  reusable (some are `pub(crate)` or `pub(super)`), the slice widens it minimally and adds
-  the shared predicate's regression check at the public boundary.
+  call these; they do not re-implement them. For readable pilot evidence both surfaces
+  share the same classifier (`task_pilot_warnings` / `classify_warning_audit` over the
+  resolved receipt audit, reached as `held_pilot_warnings` by the list residual and as
+  `observe_held_pilot_warnings` by `derive_pilot_warning`), so
+  `orbit attention --kind pilot_warning` and `orbit task list --pilot-warnings` agree on
+  every such task. Two documented exceptions remain. One is a task assigned to a configured
+  human crew: `derive_pilot_warning` emits no attention item for it, while
+  `held_pilot_warnings` (`orbit task list --pilot-warnings`) still lists it. The other is
+  unavailable pilot evidence: when a proposed agent-crew task's latest pilot receipt points
+  at an assessment artifact that is missing, unreadable, or does not match the receipt, the
+  explicit `--pilot-warnings` listing residual (`app/task/row.rs`, via
+  `task_pilot_warning_findings` / `observe_task_pilot_warning_findings` in
+  `app/task/pilot/promotion.rs`) keeps the task listed with a per-task
+  `pilot_assessment_unavailable` warning finding, degrading only that task's readout; the
+  Attention task adapter instead fails to hydrate that subject (`hydrate_task_subject` in
+  `app/attention/source/read.rs`, whose `observe_task_pilot_comments` receipt resolution
+  errors) and contributes a `pilot_warning` `source_unavailable` degraded entry for the
+  task instead of an item for it. Where a source has
+  to be made reusable (some are `pub(crate)` or `pub(super)`), the slice widens it minimally
+  and adds the shared predicate's regression check at the public boundary.
 - **Fold** merges decision requests into subject items (one pass over the derived list).
 - **Severity** applies the per-kind rule table; **fingerprint** hashes the per-kind state.
 - Task-level adapters share one pass over the task index: a single task-envelope read gives
@@ -87,10 +103,10 @@ needed, which the slice verifies before it merges.
 | The operation spec: tool `orbit.attention`, CLI `orbit attention`, filter params, description | `crates/orbit-common/src/governance/attention/registry.rs` (operations-as-data; no clap or runtime types) |
 | Derivation, folding, severity, local multi-workspace aggregation and the candidate read | `crates/orbit-core/src/app/attention/` (`source/` for task and shared item/subject reads, with `source/held_ready.rs` for `held_ready` and `source/provider_limit_wait.rs` for `provider_limit_wait`; `runtime_source.rs` for runs and claims; `provider_source.rs` for CI; `notice_source.rs` for notices, friction and residents; `routine_source.rs` for breakers; `drain_keeper_source.rs` for standing drain; `host.rs` for host health) |
 | Filters, cursor codec and fingerprint, and the public page (ordering, delta, limit, cursor minting) | `crates/orbit-common/src/governance/attention/` (`filter.rs`, `cursor.rs`, `page.rs`), beside the operation spec, so the local derivation and the federated aggregator apply one implementation |
-| Default `orbit doctor` workspace checks for `host_unhealthy` | `WorkspaceCatalog::attention_doctor_checks` in `orbit-cmd` calls Core's `app::doctor::kernel_workspace_doctor`. The registry catalog supplies the `DoctorHost` adapter and the environment. |
+| `orbit doctor` workspace checks for `host_unhealthy`, the slow ones left out | `WorkspaceCatalog::attention_doctor_checks` in `orbit-cmd` calls Core's `app::doctor::attention_workspace_doctor`. The registry catalog supplies the `DoctorHost` adapter and the environment. |
 | Tool registration, MCP read-only annotation, scope | the operation spec's `mcp_scope: WorkspaceRequired` for a bound session; `crates/orbit-tools/src/mcp/annotations.rs` lists `orbit.attention` as `READ_ONLY` |
 | Authorization | a catalog entry allowing `Agent` and `Operator`; the runtime kinds check capability themselves and degrade ([attention-item](./specs/attention-item.md#kinds-and-sources-of-truth)) |
-| Cross-host fan-out and merge | `crates/orbit-mcp/src/federated/attention_aggregate.rs` (the same federated client the CLI's routed calls use; `orbit attention` reaches it from `host_route.rs` preflight) |
+| Cross-host fan-out and merge | `crates/orbit-mcp/src/federated/attention_aggregate.rs` (the same federated client the CLI's routed calls use; `orbit attention` reaches it from `host_route/preflight.rs`) |
 | `[attention]` configuration | `crates/orbit-config` |
 
 The core derivation function is a pure function of a runtime handle and a filter. The CLI,
@@ -127,7 +143,7 @@ dashboard reading "the same feed" a later, small step.
 ## 5. Configuration
 
 The bounds below were an `[attention]` table of optional keys. [ORB-22808] fixed each at its
-default; the keys load with a deprecation warning and are ignored until 2026-12-08.
+default; the keys were deprecated and ignored until 2026-12-08 and are now ordinary unknown settings.
 
 | Former key | Fixed value | Meaning |
 |---|---|---|
@@ -140,7 +156,7 @@ default; the keys load with a deprecation warning and are ignored until 2026-12-
 | `fanout_budget_seconds` | `20` | Outer deadline for a cross-host call |
 | `per_workspace_item_cap` | `200` | Items kept per workspace |
 
-The eight former keys are now fixed constants in code (for example `ATTENTION_CURSOR_TTL_HOURS` in `crates/orbit-common/src/governance/attention/cursor.rs` and the `ATTENTION_*` constants in `crates/orbit-core/src/app/attention/query.rs`); [ORB-22808] left each key loading with a deprecation warning and ignored until 2026-12-08. No setting is changed by querying attention, and there is no supported `attention.<key>` readback of an effective value.
+The eight former keys are now fixed constants in code (for example `ATTENTION_CURSOR_TTL_HOURS` in `crates/orbit-common/src/governance/attention/cursor.rs` and the `ATTENTION_*` constants in `crates/orbit-core/src/app/attention/query.rs`); [ORB-22808] left each key deprecated and ignored until 2026-12-08; they are now ordinary unknown settings. No setting is changed by querying attention, and there is no supported `attention.<key>` readback of an effective value.
 
 Slice 1 consumed cursor TTL, severity thresholds and item caps from the former settings; slices 2–4 consume the remaining fixed values for runtime, provider and fan-out behaviour.
 
@@ -250,7 +266,7 @@ unmeasured.
   one-shot trusted-host/reconciliation/source-repair authority, and an interrupted run's owner
   is not confirmed alive. Other runs suggest inspection. The ordinary resume action retains
   all checkpoint, lineage and admission guards; attention never invokes its planner.
-- **`review_waiting` uses settled evidence, or a current review hold.** Status must be `review`. Before the certificate, a newest delivery run that is still live (`pending`, `running`, `retrying`) yields no hold item. A newest delivery run that ended `held` on a `delivery_*` refusal yields one item (`detail.waiting_on`: `delivery_hold`) naming the code, pull request and run, with that code's documented next step; `since` is the run's finish. Otherwise a current `completion.hold` yields one item (`detail.waiting_on`: `completion_hold`) naming the rule, field, pattern and matched value, and `next` is to merge the pull request and approve the task. A delivery hold wins over a completion hold. With no such hold, the review certificate must name the lineage’s latest attempt under its current reset, that attempt must be `Settled`, and no attempt may be `Open` or have `reviewer_running`. A passing verdict awaits approval; a nonpassing verdict with `remaining_at(now).seconds == 0` awaits a budget reset. `since` is the certificate’s `issued_at`. A `review` task with no such hold and no review-gate certificate yields no item and no `degraded` entry: its review has not settled yet (not run, still running, or in owner landing), and a status or approval request alone is insufficient evidence of settlement. A stuck run behind it surfaces through the runtime kinds (`run_stuck`, `claim_stale`), not here. Real read failures still report `source_unavailable`: an unreadable delivery run, an unreadable artifact, an undecodable certificate, or a certificate whose lineage ledger is missing.
+- **`review_waiting` uses settled evidence, or a current review hold.** Status must be `review`. Before the certificate, a newest delivery run that is still live (`pending`, `running`, `retrying`) yields no `delivery_hold` or `completion_hold` item (`current_review_hold` returns no hold), but it does not suppress a current unmet-criteria hold, which is checked separately and can still yield an item. A newest delivery run that ended `held` on a `delivery_*` refusal yields one item (`detail.waiting_on`: `delivery_hold`) naming the code, pull request and run, with that code's documented next step; `since` is the run's finish. Otherwise a current `completion.hold` yields one item (`detail.waiting_on`: `completion_hold`) naming the rule, field, pattern and matched value, and `next` is to merge the pull request and approve the task. Otherwise a current unmet-criteria hold with a readable report yields one item (`detail.waiting_on`: `unmet_criteria_held`) naming the reporting run with its `partial_only`, `landed` and `excluded` flags and the held criteria, and `next` is to inspect the hold and approve (or accept the partial shortfall only when `partial_only && landed && !excluded`; an excluded task keeps the inspect-and-approve prompt). When the unmet-criteria report is unreadable, the item still reports `detail.waiting_on` `unmet_criteria_held` with `partial_only`, `landed` and `excluded` all false, omits `detail.run_id` and `detail.criteria`, and `next` is to inspect the task (`orbit.task.show`). A delivery hold wins over a completion hold, and either wins over an unmet-criteria hold. With none of these holds, the review certificate must name the lineage’s latest attempt under its current reset, that attempt must be `Settled`, and no attempt may be `Open` or have `reviewer_running`. A passing verdict awaits approval; a nonpassing verdict with `remaining_at(now).seconds == 0` awaits a budget reset. `since` is the certificate’s `issued_at`. A `review` task with none of these holds and no review-gate certificate yields no item and no `degraded` entry: its review has not settled yet (not run, still running, or in owner landing), and a status or approval request alone is insufficient evidence of settlement. A stuck run behind it surfaces through the runtime kinds (`run_stuck`, `claim_stale`), not here. Real read failures still report `source_unavailable`: an unreadable delivery run, an unreadable artifact, an undecodable certificate, or a certificate whose lineage ledger is missing.
 - **Pilot hold coverage follows the hold enum.** `pilot_hold` reflects the holds the pilot
   admission code knows. A new hold type that is not added to the adapter is invisible; the
   adapter matches the enum exhaustively so the compiler flags a new variant.

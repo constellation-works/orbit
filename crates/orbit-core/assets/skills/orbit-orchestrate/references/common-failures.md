@@ -117,7 +117,6 @@ Confirm:
 ```bash
 orbit run logs <run_id> --json
 orbit run events <run_id> --json | rg 'Operation not permitted|sandbox'
-rg -n 'Operation not permitted|sandbox' .orbit/state/audit/blobs
 ```
 
 Solution:

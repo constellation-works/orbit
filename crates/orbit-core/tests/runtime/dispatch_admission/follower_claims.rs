@@ -7,27 +7,115 @@ use orbit_store::contract::{
 use super::*;
 
 #[test]
+fn no_diff_and_writer_admission_are_symmetric() {
+    if !isolated("dispatch_admission::follower_claims::no_diff_and_writer_admission_are_symmetric")
+    {
+        return;
+    }
+    for (holder_tags, candidate_tags, expected) in [
+        (&[][..], &["no-diff-expected"][..], true),
+        (&["no-diff-expected"][..], &[][..], true),
+        (&[][..], &[][..], false),
+    ] {
+        let (_root, runtime, repo) = runtime();
+        write_files(&repo, &["shared.rs"]);
+        seed(
+            &runtime,
+            Seed::named("holder")
+                .status(TaskStatus::InProgress)
+                .tags(holder_tags)
+                .files(&["shared.rs"]),
+        );
+        let candidate = seed(
+            &runtime,
+            Seed::named("candidate")
+                .tags(candidate_tags)
+                .files(&["shared.rs"]),
+        );
+        let listing = list_backlog_tasks(&runtime, json!({}));
+        assert_eq!(
+            admitted(&listing).contains(&candidate.id),
+            expected,
+            "{listing:#}"
+        );
+        let readiness = default_readiness(&runtime);
+        assert_eq!(
+            readiness_task(&readiness, &candidate.id)["eligible"],
+            expected,
+            "{readiness:#}"
+        );
+    }
+}
+
+#[test]
 fn follower_claim_holds_admission_and_readiness_until_released() {
     if !isolated(
         "dispatch_admission::follower_claims::follower_claim_holds_admission_and_readiness_until_released",
     ) {
         return;
     }
-    assert_follower_claim_holds_admission_until_released(&[]);
+    assert_follower_claim_holds_admission_until_released();
 }
 
 #[test]
-fn explicit_no_diff_task_waits_for_follower_claim_until_released() {
+fn explicit_no_diff_task_overlaps_follower_claim() {
     if !isolated(
-        "dispatch_admission::follower_claims::explicit_no_diff_task_waits_for_follower_claim_until_released",
+        "dispatch_admission::follower_claims::explicit_no_diff_task_overlaps_follower_claim",
     ) {
         return;
     }
-    assert_follower_claim_holds_admission_until_released(&["no-diff-expected"]);
+    let (_root, runtime, repo) = runtime();
+    write_files(&repo, &["shared.rs", "other.rs"]);
+    let holder = seed(&runtime, Seed::named("writer").files(&["other.rs"]));
+    let queued = seed(
+        &runtime,
+        Seed::named("review")
+            .tags(&["no-diff-expected"])
+            .files(&["shared.rs"]),
+    );
+    seed_follower_claim(&runtime, &holder.id);
+    assert_eq!(
+        admitted(&list_backlog_tasks(
+            &runtime,
+            json!({"task_ids": [queued.id]})
+        )),
+        vec![queued.id.clone()]
+    );
+    assert!(admitted(&list_backlog_tasks(&runtime, json!({}))).contains(&queued.id));
+    assert_eq!(
+        readiness_task(&default_readiness(&runtime), &queued.id)["reason"],
+        "ready"
+    );
+    let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
+    let wave = classify(&runtime, &drain);
+    assert!(
+        wave["loose_task_ids"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(queued.id)),
+        "{wave:#}"
+    );
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
+    let payload: String = connection.query_row(
+        "SELECT payload_json FROM task_coordination_rows WHERE workspace_id=?1 AND kind='owner-wave-admission-v1' AND row_id=?2",
+        rusqlite::params![runtime.base().workspace_id().unwrap(), queued.id],
+        |row| row.get(0),
+    ).unwrap();
+    let reservation: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(reservation["footprint"], json!([]));
+    assert!(
+        RunLifecycle::admit_task_for_workflow(
+            &orbit_core::test_support::EngineHost::new(&runtime),
+            &queued.id,
+            "worktree_setup"
+        )
+        .is_ok()
+    );
     assert_no_diff_follower_claim_allows_admission(&["no-diff-expected"]);
 }
 
-fn assert_follower_claim_holds_admission_until_released(queued_tags: &[&str]) {
+fn assert_follower_claim_holds_admission_until_released() {
     let (_root, runtime, repo) = runtime();
     write_files(&repo, &["shared.rs", "other.rs"]);
     // The frozen claim is authoritative even when its owner's task envelope
@@ -36,15 +124,11 @@ fn assert_follower_claim_holds_admission_until_released(queued_tags: &[&str]) {
         &runtime,
         Seed::named("follower holder").files(&["other.rs"]),
     );
-    let queued = seed(
-        &runtime,
-        Seed::named("queued")
-            .tags(queued_tags)
-            .files(&["shared.rs"]),
-    );
+    let queued = seed(&runtime, Seed::named("queued").files(&["shared.rs"]));
     let mut claim = seed_follower_claim(&runtime, &holder.id);
-    let workspace_id = runtime.workspace_id().unwrap();
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
     let runs_before = orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap();
 
@@ -110,22 +194,6 @@ fn assert_follower_claim_holds_admission_until_released(queued_tags: &[&str]) {
         )),
         vec![queued.id.clone()]
     );
-    if queued_tags.contains(&"no-diff-expected") {
-        let payload: String = connection
-            .query_row(
-                "SELECT payload_json FROM task_coordination_rows
-                 WHERE workspace_id=?1 AND kind='owner-wave-admission-v1' AND row_id=?2",
-                rusqlite::params![workspace_id, queued.id],
-                |row| row.get(0),
-            )
-            .unwrap();
-        let wave: Value = serde_json::from_str(&payload).unwrap();
-        assert_eq!(
-            wave["footprint"],
-            json!([]),
-            "admitting no-diff work must not reserve its declared surface"
-        );
-    }
     assert!(admitted(&list_backlog_tasks(&runtime, json!({}))).contains(&queued.id));
     let wave = classify(&runtime, &drain);
     assert!(
@@ -163,8 +231,9 @@ fn follower_claim_over_unlocked_context_defers_admission_until_settled() {
     );
     let mut claim =
         seed_follower_claim_over(&runtime, &holder.id, &["file:other.rs", "file:design.md"]);
-    let workspace_id = runtime.workspace_id().unwrap();
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
     let runs_before = orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap();
 
@@ -285,6 +354,8 @@ fn assert_no_diff_follower_claim_allows_admission(queued_tags: &[&str]) {
     let entry = readiness_task(&readiness, &queued.id);
     assert_eq!(entry["eligible"], true, "{entry}");
     assert_eq!(entry["reason"], "ready", "{entry}");
+    let grant = reserve_locks(&runtime, &queued.id);
+    assert_eq!(grant["reserved"], true, "{grant}");
     assert_eq!(
         readiness_task(&readiness, &holder.id)["eligible"],
         false,
@@ -350,15 +421,11 @@ fn admission_and_worktree_start_agree_on_claim_holder_tags() {
 
 /// A running follower claim with an expired reservation and a frozen surface
 /// independent of its task's current declaration.
-fn seed_follower_claim(runtime: &OrbitRuntime, task_id: &str) -> ExecutionClaim {
+fn seed_follower_claim(runtime: &Run, task_id: &str) -> ExecutionClaim {
     seed_follower_claim_over(runtime, task_id, &["file:shared.rs"])
 }
 
-fn seed_follower_claim_over(
-    runtime: &OrbitRuntime,
-    task_id: &str,
-    footprint: &[&str],
-) -> ExecutionClaim {
+fn seed_follower_claim_over(runtime: &Run, task_id: &str, footprint: &[&str]) -> ExecutionClaim {
     let claim = ExecutionClaim {
         claim_id: "fixture-follower-claim".into(),
         task_id: task_id.to_string(),
@@ -381,8 +448,9 @@ fn seed_follower_claim_over(
         phase: ExecutionClaimPhase::Running,
         repair: None,
     };
-    let workspace_id = runtime.workspace_id().unwrap();
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     connection.execute(
         "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
          VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",

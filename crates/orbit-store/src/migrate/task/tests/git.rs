@@ -1,4 +1,4 @@
-use super::super::git::GitRunner;
+use crate::migrate::task::git::GitRunner;
 
 /// Credential-bearing arguments cannot reach this runner through inspect's
 /// public boundary anymore, so exercise its diagnostic safeguard directly.

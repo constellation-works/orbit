@@ -68,7 +68,7 @@ fn tool_run_input_misses_return_actionable_suggestions() {
     let tools: Vec<Value> =
         serde_json::from_slice(&listed.get_output().stdout).expect("tool list JSON");
     for (tool, field, input) in [
-        ("orbit.task.list", "all", json!({"all": true})),
+        ("orbit.task.list", "bogus", json!({"bogus": true})),
         ("orbit.search", "verbose", json!({"verbose": true})),
         (
             "github.run.logs",
@@ -98,6 +98,178 @@ fn tool_run_input_misses_return_actionable_suggestions() {
         );
         assert!(error.get("did_you_mean").is_none(), "{error}");
     }
+}
+
+/// `github.ref.checks` takes `branch`. A caller who passes `ref` is pointed at
+/// `branch`, not at the optional `repo` selector that edit distance would pick,
+/// and the refusal stays strict: `ref` is not accepted in place of `branch`.
+#[test]
+fn github_ref_checks_refusal_suggests_branch_not_repo() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "ref-checks-hint"])
+        .assert()
+        .success();
+
+    for input in [
+        json!({"ref": "main"}),
+        json!({"ref": "main", "repo": "owner/name"}),
+    ] {
+        let output = orbit_command(&work, &home)
+            .args([
+                "tool",
+                "run",
+                "github.ref.checks",
+                "--input",
+                &input.to_string(),
+                "--json",
+            ])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+        assert_eq!(error["code"], "invalid_input", "{error}");
+        assert_eq!(error["did_you_mean"], json!(["branch"]), "{error}");
+        assert_eq!(
+            error["error"], "invalid input: unknown field 'ref' (did you mean 'branch'?)",
+            "{error}"
+        );
+    }
+}
+
+/// `orbit.task.list` refuses `all` by name and names the two routes that list
+/// every status. The CLI `--all` flag stays a deprecated no-op: the CLI strips
+/// it before the operation parses its input.
+#[test]
+fn task_list_all_refusal_names_status_omission_and_search() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "task-list-all-hint"])
+        .assert()
+        .success();
+
+    let input = json!({"all": true}).to_string();
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.task.list",
+            "--input",
+            &input,
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    assert!(error.get("did_you_mean").is_none(), "{error}");
+    let message = error["error"].as_str().expect("error string");
+    assert!(message.contains("unknown field 'all'"), "{message}");
+    assert!(
+        message.contains("omit `status` to list every status"),
+        "{message}"
+    );
+    assert!(
+        message.contains("`orbit.search` with `all: true`"),
+        "{message}"
+    );
+
+    tool_stdout_json(&work, &home, &["orbit.task.list", "--input", "{}"]);
+    orbit_command(&work, &home)
+        .args(["task", "list", "--all"])
+        .assert()
+        .success();
+}
+
+/// `orbit.pipeline.wait` takes `run_ids` and `timeout_seconds`. The singular
+/// `run_id` that `orbit.pipeline.invoke` returns and the short `timeout_secs`
+/// are refused by name, with the did-you-mean the caller needs, and a call with
+/// no run field still names `run_ids`.
+#[test]
+fn pipeline_wait_names_run_ids_and_timeout_seconds_on_refusal() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "pipeline-wait-hints"])
+        .assert()
+        .success();
+
+    let run_id = "jrun-20261211-0000-t1";
+    for (input, field, suggestion) in [
+        (
+            json!({"run_id": run_id, "timeout_seconds": 1}),
+            "run_id",
+            "run_ids",
+        ),
+        (
+            json!({"run_ids": [run_id], "timeout_secs": 1}),
+            "timeout_secs",
+            "timeout_seconds",
+        ),
+    ] {
+        let output = orbit_command(&work, &home)
+            .args([
+                "tool",
+                "run",
+                "orbit.pipeline.wait",
+                "--input",
+                &input.to_string(),
+                "--json",
+            ])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+        assert_eq!(error["code"], "invalid_input", "{error}");
+        assert_eq!(error["did_you_mean"], json!([suggestion]), "{error}");
+        let message = error["error"].as_str().expect("error message");
+        assert_eq!(
+            message,
+            format!("invalid input: unknown field '{field}' (did you mean '{suggestion}'?)"),
+        );
+    }
+
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.pipeline.wait",
+            "--input",
+            &json!({"timeout_seconds": 1}).to_string(),
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    assert!(error.get("did_you_mean").is_none(), "{error}");
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("missing `run_ids`")),
+        "{error}"
+    );
 }
 
 #[test]
@@ -518,6 +690,59 @@ fn unknown_task_tools_suggest_visible_registered_tools_without_aliasing() {
     );
 }
 
+/// [ORB-37698] An MCP-advertised spelling (`orbit_task_list`) is refused, and the
+/// hint names the canonical tool it stands for. A `*_list` name never draws a
+/// `*.show` hint, because its `*.list` tool is registered.
+#[test]
+fn advertised_tool_names_are_refused_with_their_canonical_tool() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "advertised-tool-names"])
+        .assert()
+        .success();
+
+    for (advertised, canonical) in [
+        ("orbit_task_list", "orbit.task.list"),
+        ("orbit_experiment_list", "orbit.experiment.list"),
+        ("orbit_notice_list", "orbit.notice.list"),
+        ("orbit_resident_list", "orbit.resident.list"),
+        ("orbit_task_show", "orbit.task.show"),
+    ] {
+        let message = run_tool(&work, &home, &[advertised, "--input", "{}"]);
+        assert_eq!(
+            message,
+            format!("tool not found: {advertised} (did you mean {canonical}?)"),
+        );
+    }
+
+    // Every builtin the agent role advertises, spelled the way MCP advertises
+    // it, names itself. Operator-only tools stay outside this loop.
+    let listed = orbit_command(&work, &home)
+        .args(["tool", "list", "--role", "agent", "--json"])
+        .assert()
+        .success();
+    let surface: Value =
+        serde_json::from_slice(&listed.get_output().stdout).expect("tool list JSON");
+    let tools = surface["tools"].as_array().expect("agent role tools");
+    assert!(!tools.is_empty(), "the agent role advertises builtins");
+    for canonical in tools
+        .iter()
+        .filter_map(|entry| entry["name"].as_str())
+        .filter(|name| name.starts_with("orbit."))
+    {
+        let advertised = orbit_types::tool::mcp_advertised_tool_name(canonical);
+        let message = run_tool(&work, &home, &[advertised.as_str(), "--input", "{}"]);
+        assert_eq!(
+            message,
+            format!("tool not found: {advertised} (did you mean {canonical}?)"),
+        );
+    }
+}
+
 #[test]
 fn search_refuses_unknown_keys_with_did_you_mean_and_omits_friction_without_friction_kind() {
     let root = tempfile::tempdir().expect("fixture");
@@ -671,5 +896,112 @@ fn tool_run_accepts_task_id_alias_and_refuses_conflicting_ids() {
     assert!(
         conflict.contains("id") && conflict.contains("task_id"),
         "conflict refusal must name both `id` and `task_id`: {conflict}"
+    );
+}
+
+#[test]
+fn tool_run_refuses_unknown_fields_and_names_public_tool_in_warnings() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "tool-run-unknown-fields"])
+        .assert()
+        .success();
+
+    let run_operator_refusal = |tool: &str, input: &Value| {
+        let output = orbit_command(&work, &home)
+            .env("ORBIT_OPERATOR", "1")
+            .args(["tool", "run", tool, "--input", &input.to_string(), "--json"])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(output.stdout.is_empty(), "{tool}: {output:?}");
+        serde_json::from_slice::<Value>(&output.stderr).expect("JSON tool error")
+    };
+
+    // `orbit.run` action `list` with `task` refuses and suggests `task_id`.
+    let run_list =
+        run_operator_refusal("orbit.run", &json!({"action": "list", "task": "UXS-99999"}));
+    assert_eq!(run_list["code"], "invalid_input", "{run_list}");
+    assert_eq!(run_list["did_you_mean"], json!(["task_id"]), "{run_list}");
+    let run_list_err = run_list["error"].as_str().expect("error string");
+    assert!(
+        run_list_err.contains("'task'") && run_list_err.contains("did you mean 'task_id'"),
+        "{run_list_err}"
+    );
+
+    // `orbit.run` action `show` with `run_id` refuses and suggests `id`.
+    let run_show = run_operator_refusal(
+        "orbit.run",
+        &json!({"action": "show", "run_id": "jrun-missing"}),
+    );
+    assert_eq!(run_show["code"], "invalid_input", "{run_show}");
+    assert_eq!(run_show["did_you_mean"], json!(["id"]), "{run_show}");
+    let run_show_err = run_show["error"].as_str().expect("error string");
+    assert!(
+        run_show_err.contains("'run_id'") && run_show_err.contains("did you mean 'id'"),
+        "{run_show_err}"
+    );
+
+    // Every switched noun refuses `bogus_field` through `orbit tool run`.
+    for (tool, input) in [
+        ("orbit.run", json!({"action": "list", "bogus_field": 1})),
+        (
+            "orbit.decision",
+            json!({"action": "list", "bogus_field": 1}),
+        ),
+        (
+            "orbit.auto_task",
+            json!({"action": "list", "bogus_field": 1}),
+        ),
+        ("orbit.notice.list", json!({"bogus_field": 1})),
+        ("orbit.agents.ci_failures", json!({"bogus_field": 1})),
+        ("orbit.experiment.list", json!({"bogus_field": 1})),
+        ("orbit.resident.list", json!({"bogus_field": 1})),
+    ] {
+        let error = run_operator_refusal(tool, &input);
+        assert_eq!(error["code"], "invalid_input", "{tool}: {error}");
+        let message = error["error"].as_str().expect("error string");
+        assert!(
+            message.contains("unknown field 'bogus_field'"),
+            "{tool} must refuse `bogus_field`: {message}"
+        );
+    }
+
+    // Remaining Warn-mode `orbit.friction` names the public tool (`orbit.friction`)
+    // in both stderr warning and JSON result `warnings`, not only the internal op id.
+    let warn_output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.friction",
+            "--input",
+            &json!({"action": "stats", "bogus_field": 1}).to_string(),
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let stderr_text = String::from_utf8_lossy(&warn_output.stderr);
+    assert!(
+        stderr_text
+            .contains("`orbit.friction` action `stats` ignored unknown input field `bogus_field`"),
+        "stderr warning must name the public tool `orbit.friction`: {stderr_text}"
+    );
+    let body: Value = serde_json::from_slice(&warn_output.stdout).expect("JSON stats output");
+    let warnings = body["warnings"]
+        .as_array()
+        .expect("warn-mode result must carry warnings");
+    assert!(
+        warnings.iter().any(|warning| {
+            warning.as_str().is_some_and(|text| {
+                text.contains("`orbit.friction` action `stats`") && text.contains("`bogus_field`")
+            })
+        }),
+        "result warnings must name public tool and ignored field: {body}"
     );
 }

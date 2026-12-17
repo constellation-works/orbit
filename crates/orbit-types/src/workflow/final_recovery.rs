@@ -36,6 +36,66 @@ pub const MAX_FAULT_EVIDENCE_CHARS: usize = 500;
 /// The key a decision object carries [`FaultAttribution::judged_by`] under.
 pub const FAULT_JUDGED_BY_FIELD: &str = "fault_judged_by";
 
+/// Who can perform the act a final-recovery escalation asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FinalRecoveryAct {
+    /// An Orbit operation covered by a workspace seat's rights.
+    Reversible,
+    /// An act outside Orbit, reserved to the operator.
+    Authority,
+}
+
+/// A condition that must clear before a final-recovery requeue is admitted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum FinalRecoveryAfter {
+    /// The named `blocked_by` dependency reaches done.
+    Task(String),
+    /// Required checks on the base branch pass.
+    BaseGreen,
+    /// The named provider's hold ends.
+    Provider(String),
+}
+
+impl TryFrom<String> for FinalRecoveryAfter {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value == "base_green" {
+            return Ok(Self::BaseGreen);
+        }
+        if let Some((kind, name)) = value.split_once(": ")
+            && !name.is_empty()
+            && name.len() <= 256
+            && !name.chars().any(char::is_whitespace)
+        {
+            match kind {
+                "task" => return Ok(Self::Task(name.to_owned())),
+                "provider" => return Ok(Self::Provider(name.to_owned())),
+                _ => {}
+            }
+        }
+        Err("expected `base_green`, `task: <id>` or `provider: <name>`")
+    }
+}
+
+impl std::fmt::Display for FinalRecoveryAfter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Task(id) => write!(f, "task: {id}"),
+            Self::BaseGreen => f.write_str("base_green"),
+            Self::Provider(name) => write!(f, "provider: {name}"),
+        }
+    }
+}
+
+impl From<FinalRecoveryAfter> for String {
+    fn from(after: FinalRecoveryAfter) -> Self {
+        after.to_string()
+    }
+}
+
 /// One final-recovery decision, tagged by `decision`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "decision", rename_all = "snake_case", deny_unknown_fields)]
@@ -52,14 +112,20 @@ pub enum FinalRecoveryDecision {
     /// The task is obsolete or superseded.
     Archive { reason: String },
     /// A verified change makes a fresh attempt worthwhile.
-    Requeue { reason: String },
-    /// Only a human action outside Orbit unblocks the task. The applier
+    Requeue {
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<FinalRecoveryAfter>,
+    },
+    /// An act unblocks the task. The applier
     /// blocks it and opens a decision request carrying `summary`, the exact
     /// `human_action` and one "Done — requeue" answer (only a `dismiss`
     /// answer when the run ends held on a completion observation).
     Escalate {
         diagnosis: String,
         human_action: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        act: Option<FinalRecoveryAct>,
         /// One or two plain sentences for the card; the diagnosis's opening
         /// stands in when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,6 +161,8 @@ pub enum FinalRecoveryDecision {
         friction_body: Option<String>,
         human_action: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        act: Option<FinalRecoveryAct>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         summary: Option<String>,
     },
 }
@@ -113,22 +181,6 @@ impl FinalRecoveryDecision {
         "rerun_ci",
         "friction_reported",
     ];
-
-    /// The `decision` tag of this value.
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Resume { .. } => "resume",
-            Self::CompleteNoDiff { .. } => "complete_no_diff",
-            Self::Reject { .. } => "reject",
-            Self::Archive { .. } => "archive",
-            Self::Requeue { .. } => "requeue",
-            Self::Escalate { .. } => "escalate",
-            Self::Decide { .. } => "decide",
-            Self::ResumeRun { .. } => "resume_run",
-            Self::RerunCi { .. } => "rerun_ci",
-            Self::FrictionReported { .. } => "friction_reported",
-        }
-    }
 
     /// Parse an activity result strictly: one known decision, no unknown
     /// fields, every text field non-empty and bounded, and a full or
@@ -207,6 +259,14 @@ impl FinalRecoveryDecision {
                 field: "fault_evidence",
             });
         }
+        if matches!(
+            &decision,
+            Self::Escalate { act: None, .. } | Self::FrictionReported { act: None, .. }
+        ) {
+            return Err(FinalRecoveryError::Malformed {
+                reason: "missing field `act`".to_string(),
+            });
+        }
         Ok((decision, FaultAttribution::new(fault, evidence)))
     }
 
@@ -227,6 +287,46 @@ impl FinalRecoveryDecision {
                 "final recovery returned a malformed decision: {error}"
             )),
         )
+    }
+
+    /// The decision an activity result stands for. A missing or malformed
+    /// result escalates, naming why, so a broken agent never moves a task.
+    pub fn from_output(output: Option<&Value>) -> Self {
+        let error = match output {
+            Some(output) => match Self::parse(output) {
+                Ok(decision) => return decision,
+                Err(error) => error.to_string(),
+            },
+            None => "the activity returned no result".to_string(),
+        };
+        Self::malformed_escalation(&error)
+    }
+
+    fn malformed_escalation(error: &str) -> Self {
+        Self::Escalate {
+            diagnosis: format!("final recovery returned a malformed decision: {error}"),
+            human_action: "Inspect the failed run and its final-recovery output, then move the \
+                           task by hand."
+                .to_string(),
+            summary: None,
+            act: Some(FinalRecoveryAct::Reversible),
+        }
+    }
+
+    /// The `decision` tag of this value.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Resume { .. } => "resume",
+            Self::CompleteNoDiff { .. } => "complete_no_diff",
+            Self::Reject { .. } => "reject",
+            Self::Archive { .. } => "archive",
+            Self::Requeue { .. } => "requeue",
+            Self::Escalate { .. } => "escalate",
+            Self::Decide { .. } => "decide",
+            Self::ResumeRun { .. } => "resume_run",
+            Self::RerunCi { .. } => "rerun_ci",
+            Self::FrictionReported { .. } => "friction_reported",
+        }
     }
 
     /// This decision as an activity result, with `fault` and
@@ -250,29 +350,6 @@ impl FinalRecoveryDecision {
             }
         }
         Ok(value)
-    }
-
-    /// The decision an activity result stands for. A missing or malformed
-    /// result escalates, naming why, so a broken agent never moves a task.
-    pub fn from_output(output: Option<&Value>) -> Self {
-        let error = match output {
-            Some(output) => match Self::parse(output) {
-                Ok(decision) => return decision,
-                Err(error) => error.to_string(),
-            },
-            None => "the activity returned no result".to_string(),
-        };
-        Self::malformed_escalation(&error)
-    }
-
-    fn malformed_escalation(error: &str) -> Self {
-        Self::Escalate {
-            diagnosis: format!("final recovery returned a malformed decision: {error}"),
-            human_action: "Inspect the failed run and its final-recovery output, then move the \
-                           task by hand."
-                .to_string(),
-            summary: None,
-        }
     }
 
     /// The checks a derived `Deserialize` cannot make: option sets, optional
@@ -371,7 +448,7 @@ impl FinalRecoveryDecision {
             Self::Reject { reason, evidence } => {
                 vec![("reason", reason), ("evidence", evidence)]
             }
-            Self::Archive { reason } | Self::Requeue { reason } => vec![("reason", reason)],
+            Self::Archive { reason } | Self::Requeue { reason, .. } => vec![("reason", reason)],
             Self::Escalate {
                 diagnosis,
                 human_action,
@@ -481,14 +558,6 @@ impl FaultAttribution {
         }
     }
 
-    /// This attribution, judged by `judge` when Orbit observed one.
-    pub fn judged_by(mut self, judge: Option<String>) -> Self {
-        self.judged_by = judge
-            .map(|judge| judge.trim().to_string())
-            .filter(|judge| !judge.is_empty());
-        self
-    }
-
     /// An `unknown` fault, with why it could not be determined.
     pub fn unknown(evidence: impl AsRef<str>) -> Self {
         Self::new(RecoveryFault::Unknown, evidence)
@@ -514,6 +583,14 @@ impl FaultAttribution {
                 .and_then(Value::as_str)
                 .map(str::to_string),
         )
+    }
+
+    /// This attribution, judged by `judge` when Orbit observed one.
+    pub fn judged_by(mut self, judge: Option<String>) -> Self {
+        self.judged_by = judge
+            .map(|judge| judge.trim().to_string())
+            .filter(|judge| !judge.is_empty());
+        self
     }
 }
 

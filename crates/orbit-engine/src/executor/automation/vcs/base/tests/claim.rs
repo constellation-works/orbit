@@ -5,22 +5,28 @@ use orbit_common::test_env::{
 #[cfg(unix)]
 use serde_json::json;
 #[cfg(unix)]
+use std::cell::Cell;
+#[cfg(unix)]
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 #[cfg(unix)]
+use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Command;
 #[cfg(unix)]
+use std::rc::Rc;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
-#[cfg(unix)]
-use std::{cell::Cell, path::PathBuf, rc::Rc};
 
+use crate::executor::automation::vcs::base::claim::failure_identities;
 #[cfg(unix)]
-use super::super::super::baseline::{cached_base_check, known_red};
+use crate::executor::automation::vcs::baseline::{cached_base_check, known_red};
 #[cfg(unix)]
-use super::super::super::required::command::{VALIDATION_TIMEOUT_MS, run_required_command};
-use super::super::claim::failure_identities;
+use crate::executor::automation::vcs::required::command::{
+    VALIDATION_TIMEOUT_MS, run_required_command,
+};
 #[cfg(unix)]
 use crate::review_gate::{BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure};
 #[cfg(unix)]
@@ -42,7 +48,7 @@ const RATCHET_DIAGNOSTIC: &str = "orbit_runtime_ref_param_fns 2803 below baselin
 
 #[cfg(unix)]
 const INDEX_DIAGNOSTIC: &str =
-    "error: docs/design/FEATURES.md is stale; run scripts/generate-doc-indexes.sh";
+    "error: docs/design/FEATURES.md is stale; run scripts/docs/generate-doc-indexes.sh";
 
 #[cfg(unix)]
 #[cfg(unix)]
@@ -52,11 +58,6 @@ struct Host;
 impl_test_host! { impl HostEnvironment for Host {} }
 
 impl_test_host! { impl RuntimeHostRunSettings for Host {} }
-
-#[cfg(unix)]
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for Host {}
-}
 
 #[cfg(unix)]
 fn cut_ready_process<T>(ready: PathBuf, operation: impl FnOnce() -> T) -> T {
@@ -1117,7 +1118,7 @@ fn lint_base_replays_confirm_only_the_same_warning() {
     }
 }
 
-/// The stderr `scripts/ci-guardrails.sh` prints: per guard its own lines, its
+/// The stderr `scripts/ci/ci-guardrails.sh` prints: per guard its own lines, its
 /// timing line and, when it failed, the FAILED line; then the phase records.
 #[cfg(unix)]
 fn guard_stderr(guards: &[(&str, &str, &str, bool)]) -> String {

@@ -199,6 +199,7 @@ impl Fixture {
     pub(super) fn environment(&self) -> UpdateEnvironment {
         let cwd = self.workspace.clone();
         UpdateEnvironment {
+            env: orbit_common::Env::capture(),
             admission_roots: vec![self._root.path().join("global")],
             install_channel: InstallChannel::Managed {
                 install_dir: self.executable.parent().expect("bin dir").to_path_buf(),

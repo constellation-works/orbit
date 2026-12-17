@@ -7,7 +7,7 @@ use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::resident;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::task::{TaskArtifact, TaskEnvelopeV2, TaskStatus};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::ResidentLiveCycle;
@@ -17,16 +17,16 @@ use std::path::Path;
 const CONFIG: &str =
     "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n";
 
-fn runtime_at(root: &Path) -> OrbitRuntime {
+fn runtime_at(root: &Path) -> Run {
     let global = root.join("home/.orbit");
     let orbit = root.join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    OrbitRuntime::from_roots(&global, &orbit).unwrap()
+    orbit_core::composition::from_roots(&global, &orbit).unwrap()
 }
 
-fn mandate(runtime: &OrbitRuntime, heartbeat_minutes: u32) -> String {
+fn mandate(runtime: &Run, heartbeat_minutes: u32) -> String {
     let watched = task::add_task(
         runtime,
         TaskAddParams {
@@ -52,7 +52,7 @@ fn mandate(runtime: &OrbitRuntime, heartbeat_minutes: u32) -> String {
         "schema": "resident.mandate/v1",
         "goal": "Keep the watched task moving",
         "exit_criteria": ["The watched task is complete"],
-        "workspaces": [runtime.workspace_id().unwrap()],
+        "workspaces": [runtime.base().workspace_id().unwrap()],
         "watch": {"tasks": [watched]},
         "crew": "sol",
         "cadence": {"floor_minutes": 5, "heartbeat_minutes": heartbeat_minutes}
@@ -80,32 +80,27 @@ fn operator() -> ToolSessionContext {
     }
 }
 
-fn call(runtime: &OrbitRuntime, tool: &str, input: Value) -> Value {
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            tool,
-            input,
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            operator(),
-        )
-        .map(|outcome| outcome.value)
-        .unwrap()
+fn call(runtime: &Run, tool: &str, input: Value) -> Value {
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        tool,
+        input,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        operator(),
+    )
+    .map(|outcome| outcome.value)
+    .unwrap()
 }
 
-fn set_task_creation_time(
-    runtime: &OrbitRuntime,
-    global: &Path,
-    id: &str,
-    at: chrono::DateTime<Utc>,
-) {
+fn set_task_creation_time(runtime: &Run, global: &Path, id: &str, at: chrono::DateTime<Utc>) {
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(global),
     )
     .unwrap();
     let path = registry
-        .canonical_task_bundle_path(&runtime.workspace_id().unwrap(), id)
+        .canonical_task_bundle_path(&runtime.base().workspace_id().unwrap(), id)
         .unwrap()
         .join(orbit_types::task::TASK_ENVELOPE_FILE_NAME);
     let mut envelope: TaskEnvelopeV2 =
@@ -282,7 +277,7 @@ fn digest_and_list_agree_for_a_single_incomplete_checkpoint_and_long_silence() {
 /// One checkpoint carrying a single reversible decision, so the mandate
 /// would be offered a veto in the digest. A checkpoint must name the live
 /// cycle, so the cycle is published for the write and then released.
-fn checkpoint_with_one_veto(runtime: &OrbitRuntime, mandate: &str, decision: &str) {
+fn checkpoint_with_one_veto(runtime: &Run, mandate: &str, decision: &str) {
     let cycle = format!("rcy-{decision}");
     let run_id = format!("jrun-{decision}");
     let live = ResidentLiveCycle {
@@ -357,7 +352,7 @@ fn digest_omits_an_ended_mandate_and_its_vetoes_but_keeps_handed_off_and_active_
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&runtime, &stopped).unwrap().status,
+        task::get_task(runtime.stored(), &stopped).unwrap().status,
         TaskStatus::Review
     );
     assert_eq!(

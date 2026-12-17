@@ -15,10 +15,12 @@ use super::{
     resident_cycle_routine_disabled_reason, resident_mandate_ended, resident_mandate_from_artifact,
     view,
 };
-use crate::OrbitRuntime;
 use crate::app::port::ResidentRoutineStatus;
 use crate::app::task;
 use crate::app::task::decision_request_json;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Judge mandate bytes the way every mandate read does: the
 /// `resident.mandate/v1` field rules, a configured crew, and for a seated
@@ -26,9 +28,10 @@ use crate::app::task::decision_request_json;
 /// workspace, so its one-live-mandate rule is judged there). The error is
 /// the message `orbit resident show` reports as `mandate_error`, so a
 /// form that checks a draft here refuses it with the server's words.
-pub fn check_resident_mandate(rt: &OrbitRuntime, bytes: &[u8]) -> Result<ResidentMandate, String> {
+pub fn check_resident_mandate(rt: &Run, bytes: &[u8]) -> Result<ResidentMandate, String> {
     let mandate = ResidentMandate::parse(bytes).map_err(|error| error.to_string())?;
     if rt
+        .host()
         .canonical_crew_name(Some(&mandate.crew))
         .ok()
         .flatten()
@@ -49,7 +52,7 @@ pub fn check_resident_mandate(rt: &OrbitRuntime, bytes: &[u8]) -> Result<Residen
 /// loaded and its versioned `enabled` is false; `None` when it is
 /// enabled, missing, or its status cannot be read (a failed lookup
 /// never fails the caller's read).
-pub(crate) fn resident_cycle_routine_disabled(rt: &OrbitRuntime) -> Option<String> {
+pub(crate) fn resident_cycle_routine_disabled(rt: &Run) -> Option<String> {
     ResidentRoutineStatus(rt).disabled_resident_cycle_routine_name()
 }
 
@@ -61,7 +64,7 @@ pub(crate) fn resident_cycle_routine_disabled(rt: &OrbitRuntime) -> Option<Strin
 /// recently, because no cycle will ever fire for it until the routine
 /// is enabled or the mandate is stopped.
 pub(crate) fn resident_stall_of(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     view: &ResidentView,
     now: chrono::DateTime<chrono::Utc>,
     cycle_routine_disabled: Option<&str>,
@@ -74,7 +77,7 @@ pub(crate) fn resident_stall_of(
     }
     let comments = task::get_task_comments(rt, &view.task.id)?;
     Ok(resident_stall_in(
-        rt,
+        rt.base(),
         view,
         &comments,
         now,
@@ -83,7 +86,7 @@ pub(crate) fn resident_stall_of(
 }
 
 pub(crate) fn resident_view(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: Task,
     history: &[TaskHistoryEntry],
 ) -> Result<ResidentView, OrbitError> {
@@ -103,7 +106,7 @@ pub(crate) fn resident_view(
 /// [`resident_view`] over records the caller already loaded, so a
 /// list read does not re-read each mandate's bundle for its decisions.
 pub(crate) fn resident_view_in(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: Task,
     history: &[TaskHistoryEntry],
     comments: &[TaskComment],
@@ -127,7 +130,7 @@ pub(crate) fn resident_view_in(
 }
 
 pub(crate) fn resident_stall_in(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     view: &ResidentView,
     comments: &[TaskComment],
     now: chrono::DateTime<chrono::Utc>,
@@ -150,14 +153,8 @@ pub(crate) fn resident_stall_in(
     if stall.is_none()
         && let Some(routine_name) = cycle_routine_disabled
     {
-        let last_checkpoint_at = comments.iter().rev().find_map(|comment| {
-            match ResidentComment::parse(&comment.message).ok()? {
-                ResidentComment::Checkpoint(record) if record.mandate == view.task.id.as_str() => {
-                    Some(comment.at)
-                }
-                _ => None,
-            }
-        });
+        let last_checkpoint_at =
+            due::latest_checkpoint_with_time(view.task.id.as_str(), comments).map(|(at, _)| at);
         stall = Some(due::ResidentStall {
             reason: resident_cycle_routine_disabled_reason(routine_name),
             since: last_checkpoint_at.unwrap_or(view.task.created_at),
@@ -171,7 +168,7 @@ pub(crate) fn resident_stall_in(
 /// of its notice, when it was last posted, when it lapses, and `stale`
 /// once it has lapsed or been closed. `null` before the first line, or
 /// when the notices cannot be read.
-fn resident_status_line_json(rt: &OrbitRuntime, task_id: &str) -> Value {
+fn resident_status_line_json(rt: &Stored, task_id: &str) -> Value {
     match crate::app::notice::resident_status_line(rt, task_id) {
         Ok(Some(notice)) => status_line_notice_json(&notice),
         Ok(None) => Value::Null,
@@ -186,11 +183,11 @@ fn resident_status_line_json(rt: &OrbitRuntime, task_id: &str) -> Value {
 /// authority record with its grant history, open grant requests, live
 /// cycle, latest parsed checkpoint and the mandate's state. Accepts either
 /// a mandate task id or a configured seat name.
-pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, OrbitError> {
+pub fn show_resident_mandate(rt: &Run, task_id: &str) -> Result<Value, OrbitError> {
     super::seat::ResidentSeats(rt).finish_pending_seat_control()?;
     let target = task_id.trim();
     let now = chrono::Utc::now();
-    let row = match task::get_task_row(rt, target) {
+    let row = match task::get_task_row(rt.stored(), target) {
         Ok(row) => row,
         Err(error @ (OrbitError::NotFound { .. } | OrbitError::InvalidInput(_))) => {
             if let Some((seat_rt, seat, settings)) =
@@ -209,13 +206,13 @@ pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, 
     let (view, _requests) = resident_view_in(rt, row.task, &row.history, &row.comments, now)?;
     let cycle_routine_disabled = resident_cycle_routine_disabled(rt);
     let stall = resident_stall_in(
-        rt,
+        rt.base(),
         &view,
         &row.comments,
         now,
         cycle_routine_disabled.as_deref(),
     );
-    let status_line = resident_status_line_json(rt, &view.task.id);
+    let status_line = resident_status_line_json(rt.stored(), &view.task.id);
     let mut shown = resident_show_json(
         &view,
         &row.comments,
@@ -255,14 +252,14 @@ pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, 
 /// phase. `resident`-tagged tasks without a valid `resident/mandate.json`
 /// artifact are omitted.
 pub fn list_resident_mandate_cards(
-    rt: &OrbitRuntime,
+    rt: &Run,
     include_ended: bool,
 ) -> Result<Vec<Value>, OrbitError> {
     super::seat::ResidentSeats(rt).finish_pending_seat_control()?;
     let now = chrono::Utc::now();
-    let cycle_routine_disabled = ResidentRoutineStatus(rt).disabled_resident_cycle_for_cards();
+    let cycle_routine_disabled = resident_cycle_routine_disabled(rt);
     let mut tasks: Vec<Task> = Vec::new();
-    for task in list_resident_task_metadata(rt)? {
+    for task in list_resident_task_metadata(rt.stored())? {
         if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
             continue;
         }
@@ -273,7 +270,7 @@ pub fn list_resident_mandate_cards(
     }
     let ids: Vec<String> = tasks.iter().map(|task| task.id.clone()).collect();
     let status_lines =
-        crate::app::notice::resident_status_lines(rt, &ids).unwrap_or_else(|error| {
+        crate::app::notice::resident_status_lines(rt.stored(), &ids).unwrap_or_else(|error| {
             tracing::warn!(%error, "resident cards could not read status lines");
             Default::default()
         });
@@ -288,7 +285,7 @@ pub fn list_resident_mandate_cards(
         BTreeMap::new();
     for task in tasks {
         let task_id = task.id.clone();
-        let row = match task::get_task_row(rt, &task_id) {
+        let row = match task::get_task_row(rt.stored(), &task_id) {
             Ok(row) => row,
             Err(error) => {
                 tracing::warn!(%error, %task_id, "resident card skipped an unreadable mandate");
@@ -300,7 +297,7 @@ pub fn list_resident_mandate_cards(
             continue;
         }
         let stall = resident_stall_in(
-            rt,
+            rt.base(),
             &view,
             &row.comments,
             now,
@@ -373,7 +370,7 @@ pub fn list_resident_mandate_cards(
 /// [`list_resident_mandate_cards`], through the same projections.
 /// A failed read degrades only its field to `null` with a warning, so the
 /// card can fall back to the grant requests the show payload already carries.
-pub fn attach_resident_card_fields(rt: &OrbitRuntime, shown: &mut Value) {
+pub fn attach_resident_card_fields(rt: &Run, shown: &mut Value) {
     if !shown.is_object() {
         return;
     }
@@ -386,7 +383,7 @@ pub fn attach_resident_card_fields(rt: &OrbitRuntime, shown: &mut Value) {
         return;
     };
     let open_decisions = card_open_decisions(rt, &task_id, shown);
-    let cycle_authority = card_cycle_authority(rt, &task_id, shown);
+    let cycle_authority = card_cycle_authority(rt.stored(), &task_id, shown);
     shown["open_decisions"] = open_decisions;
     shown["cycle_authority"] = cycle_authority;
 }
@@ -394,7 +391,7 @@ pub fn attach_resident_card_fields(rt: &OrbitRuntime, shown: &mut Value) {
 /// The single card's `open_decisions`. A failed read of the mandate's own
 /// decisions is `null`; a failed read of another task's checkpoint decision
 /// drops only that task's entries.
-fn card_open_decisions(rt: &OrbitRuntime, task_id: &str, shown: &Value) -> Value {
+fn card_open_decisions(rt: &Run, task_id: &str, shown: &Value) -> Value {
     let own = match task::list_decision_requests(rt, None, Some(task_id), false) {
         Ok(own) => own,
         Err(error) => {
@@ -423,7 +420,7 @@ fn card_open_decisions(rt: &OrbitRuntime, task_id: &str, shown: &Value) -> Value
 
 /// The single card's `cycle_authority`. The history is read only when the
 /// card names a cycle; a failed read is `null`.
-fn card_cycle_authority(rt: &OrbitRuntime, task_id: &str, shown: &Value) -> Value {
+fn card_cycle_authority(rt: &Stored, task_id: &str, shown: &Value) -> Value {
     if card_cycle_target(shown).is_none() {
         return Value::Null;
     }
@@ -440,33 +437,33 @@ fn card_cycle_authority(rt: &OrbitRuntime, task_id: &str, shown: &Value) -> Valu
 /// index by tag. On a large workspace the full metadata listing was
 /// most of a resident list read (ORB-26324), and only the mandates are
 /// needed. Callers still keep only the exact tag.
-pub(super) fn list_resident_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
+pub(super) fn list_resident_task_metadata(rt: &Stored) -> Result<Vec<Task>, OrbitError> {
     task::list_task_metadata_with_any_tag(rt, &BTreeSet::from([RESIDENT_TAG.to_string()]))
 }
 
 /// `orbit.resident.list`: every task tagged `resident` with a valid
 /// `resident/mandate.json` artifact, ended ones only with `include_ended`,
 /// plus this workspace's configured seat status when present.
-pub fn list_resident_mandates(rt: &OrbitRuntime, include_ended: bool) -> Result<Value, OrbitError> {
+pub fn list_resident_mandates(rt: &Run, include_ended: bool) -> Result<Value, OrbitError> {
     super::seat::ResidentSeats(rt).finish_pending_seat_control()?;
     let now = chrono::Utc::now();
     let cycle_routine_disabled = resident_cycle_routine_disabled(rt);
     let mut rows = Vec::new();
-    for task in list_resident_task_metadata(rt)? {
+    for task in list_resident_task_metadata(rt.stored())? {
         if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
             continue;
         }
         if !include_ended && resident_mandate_ended(task.status) {
             continue;
         }
-        let row = task::get_task_row(rt, &task.id)?;
+        let row = task::get_task_row(rt.stored(), &task.id)?;
         let (view, _requests) = resident_view_in(rt, row.task, &row.history, &row.comments, now)?;
         if view.mandate.is_err() {
             continue;
         }
         let (state, reason) = view.state();
         let stall = resident_stall_in(
-            rt,
+            rt.base(),
             &view,
             &row.comments,
             now,
@@ -555,19 +552,10 @@ fn resident_show_json(
     status_line: Value,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Value, OrbitError> {
-    let latest_checkpoint_pair = comments.iter().rev().find_map(|comment| {
-        match ResidentComment::parse(&comment.message).ok()? {
-            ResidentComment::Checkpoint(record) if record.mandate == view.task.id.as_str() => {
-                Some((
-                    view::to_json(&ResidentComment::Checkpoint(record)),
-                    comment.at,
-                ))
-            }
-            _ => None,
-        }
-    });
-    let latest_checkpoint_at = latest_checkpoint_pair.as_ref().map(|(_, at)| at.to_owned());
-    let latest_checkpoint = latest_checkpoint_pair.map(|(checkpoint, _)| checkpoint);
+    let latest_checkpoint_pair = due::latest_checkpoint_with_time(view.task.id.as_str(), comments);
+    let latest_checkpoint_at = latest_checkpoint_pair.as_ref().map(|(at, _)| *at);
+    let latest_checkpoint = latest_checkpoint_pair
+        .map(|(_, checkpoint)| view::to_json(&ResidentComment::Checkpoint(Box::new(checkpoint))));
     let live_cycle = cycle::live_cycle_from_history(history)?.filter(|live| live.expires_at > now);
     let (state, reason) = view.state();
     let mut value = json!({

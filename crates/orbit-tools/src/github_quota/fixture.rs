@@ -10,7 +10,8 @@ use orbit_common::OrbitError;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// A `gh` script in its own directory that logs every call to `calls`, answers
+/// A `gh` script in its own directory that logs every call to `calls` and the
+/// environment of the latest one to `environment`, answers
 /// `api rate_limit` with an empty object, and answers every other call with
 /// `{}`, or with GitHub's authenticated primary rate-limit diagnostic when
 /// built with `throttled`.
@@ -34,6 +35,7 @@ impl FixtureGh {
                 "#!/bin/sh\n\
                  [ \"$1\" = --warm-up ] && exit 0\n\
                  printf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/calls\"\n\
+                 /usr/bin/env > \"$(dirname \"$0\")/environment\"\n\
                  [ \"$*\" = 'api rate_limit' ] && {{ echo '{{}}'; exit 0; }}\n\
                  {answer}"
             ),
@@ -69,6 +71,34 @@ impl FixtureGh {
     /// The script's absolute path, to run in place of `gh`.
     pub fn program(&self) -> String {
         self.directory.join("gh").to_string_lossy().into_owned()
+    }
+
+    /// The variable names the latest call ran with, sorted.
+    pub fn last_environment_names(&self) -> Vec<String> {
+        let mut names = std::fs::read_to_string(self.directory.join("environment"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.split_once('=').map(|(name, _)| name.to_string()))
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// The names the latest call ran with that neither the baseline, the `gh`
+    /// allowlist nor the shell itself (`PWD`, `SHLVL`, `_`) accounts for:
+    /// empty when the call's environment was the bound `gh` environment.
+    pub fn last_environment_outside_gh_allowlist(&self) -> Vec<String> {
+        self.last_environment_names()
+            .into_iter()
+            .filter(|name| {
+                !orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS
+                    .iter()
+                    .chain(crate::github_auth::GH_ALLOWLIST)
+                    .chain(&["PWD", "OLDPWD", "SHLVL", "_"])
+                    .any(|allowed| allowed == name)
+            })
+            .collect()
     }
 
     /// Every argv the script received, one line each.

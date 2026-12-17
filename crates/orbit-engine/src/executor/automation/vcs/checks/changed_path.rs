@@ -4,11 +4,12 @@ use orbit_common::OrbitError;
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::git_output_paths;
 
 /// Exact paths changed by the candidate, including both sides of renames.
 pub(super) fn candidate_changed_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     base: &str,
     head: &str,

@@ -1,10 +1,10 @@
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
-use super::super::super::super::input::input_string_field;
-use super::super::super::operations;
 use crate::context::HostEnvironment;
-use crate::executor::automation::vcs::pr_answers::answers::{PullRequestSummary, read_pr_status};
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr_answers::answer::{PullRequestSummary, read_pr_status};
 
 /// [ORB-15308] Close the pull request an earlier claim opened for the
 /// candidate this run resumed (`candidate_resume`'s `prior_pull_request`, on

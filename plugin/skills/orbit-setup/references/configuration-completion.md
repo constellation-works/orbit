@@ -80,7 +80,7 @@ Errors found after a rule decodes name its 1-based position
 (`completion.hold[2]`): empty rule, blank name/glob/tag, bad glob, exclude-only
 `paths`, `complexity_at_least = "unassessed"`. Schema errors (unknown key,
 unknown complexity or type value) name only `completion.hold` and the bad field
-or value. Verify with `orbit config show completion.hold` and `orbit config
+or value. Verify with `orbit config get completion.hold` and `orbit config
 keys`.
 
 ## Distributed-drain completion policy
@@ -123,6 +123,60 @@ gate, and owed post-deploy criteria (a handoff with outstanding post-deploy
 measurements settles in `review` until an operator records each criterion
 met). For execution mechanics, see
 [Distributed drain](../../orbit/references/setup/distributed-drain-setup.md).
+
+A report whose only partial is owed to `bubblewrap_tests` is eligible for
+native pre-merge candidate selection, as are reports whose partials are owed
+only to `required_checks` or `merged`. That eligibility does not mean the PR
+is ready to merge. Before requesting a merge, Orbit verifies hosted Linux
+evidence for every named test on the current head; absent or stale evidence,
+or a pass that omits a named test, prevents the merge (direct landing refuses
+and auto-landing skips the candidate).
+
+For a claimed PR handoff without operator approval, the same preflight also
+settles a readable newest report that owes `bubblewrap_tests` as if the
+anticipated evidence were observed: the verified Bubblewrap coverage, `merged`
+and `required_checks`. Any criterion that settlement would still hold refuses
+the merge, so an `unmet` criterion, a `partial` without `owed_to`, or one owed
+to `base_ci` stops it.
+
+That refusal comes before any merge intent is recorded or merge sent: the pull
+request stays open, and it writes no `unmet_criteria_held` entry. The post-merge
+hold below is separate and applies only after a merge has landed. Operator
+approval skips the preflight (see below).
+
+The owner also reads the newest unmet-criteria report when it lands a claimed
+leaf under `workflow.distributed_completion = "done"`. On a claimed PR
+landing (ordinary or intent reconciliation), the owner attaches observed
+post-handoff evidence: `merged`, and `required_checks` when owed and a fresh
+read shows every required check passed on the merged head (a skipped or
+neutral check counts only when complete history shows it never failed there).
+
+It also attaches `bubblewrap_tests` when owed and hosted Linux evidence
+proves the named deferred tests on the exact merged head with all required
+checks explicitly passed. `base_ci` is never observed.
+
+Each `partial` owed to observed evidence is recorded met in
+`unmet_criteria_met_by_pipeline` instead of holding. When every reported
+criterion is met this way, the task reaches `done` unless an independent hold
+such as an outstanding post-deploy measurement still applies.
+
+Outside that preflight, any remaining `unmet` criterion, `partial` without
+`owed_to`, `partial` owed to unobserved or unreadable evidence (`base_ci`,
+absent or malformed `post_handoff_evidence`, or non-PR local, no-diff and
+already-landed owner landings), or unreadable newest report does not stop the
+merge: the owner lands the candidate and leaves the task in `review` with
+`unmet_criteria_held` naming only the remaining criteria or unreadability.
+
+The preflight does not read an unreadable report, so that report follows this
+path. If the evidence observed after a merge falls short of the anticipated
+evidence, the same post-merge hold applies.
+
+An operator's approval of the handoff (`review` policy or **Approve handoff**)
+is exempt from the unmet-criteria hold and writes no
+`unmet_criteria_met_by_pipeline` entry, while outstanding post-deploy
+measurements still hold completion in `review`. It also skips the Bubblewrap
+preflight, though the merge still waits for the forge to report the pull
+request mergeable and for any owed hosted check to pass.
 
 Verify the readback and the effective layer:
 

@@ -108,18 +108,6 @@ pub struct ToolFamily {
     pub actions: &'static [ToolFamilyAction],
 }
 
-/// One action of a [`ToolFamily`] and the operation that serves it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ToolFamilyAction {
-    /// The `action` value, such as `raise`.
-    pub action: &'static str,
-    /// The internal operation name, such as `orbit.decision.raise`.
-    pub operation: &'static str,
-    /// Whether the operation takes its own `action` input, which the family
-    /// carries as [`TOOL_MODE_FIELD`].
-    pub takes_mode: bool,
-}
-
 impl ToolFamily {
     /// The action named `action`, if this family has it.
     pub fn action(&self, action: &str) -> Option<&'static ToolFamilyAction> {
@@ -139,6 +127,18 @@ impl ToolFamily {
     pub fn qualified_action(&self, action: &str) -> String {
         format!("{}{TOOL_ACTION_SEPARATOR}{action}", self.name)
     }
+}
+
+/// One action of a [`ToolFamily`] and the operation that serves it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolFamilyAction {
+    /// The `action` value, such as `raise`.
+    pub action: &'static str,
+    /// The internal operation name, such as `orbit.decision.raise`.
+    pub operation: &'static str,
+    /// Whether the operation takes its own `action` input, which the family
+    /// carries as [`TOOL_MODE_FIELD`].
+    pub takes_mode: bool,
 }
 
 const fn action(action: &'static str, operation: &'static str) -> ToolFamilyAction {

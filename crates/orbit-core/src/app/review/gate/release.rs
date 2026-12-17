@@ -18,20 +18,20 @@ use orbit_types::workflow::{
 };
 use serde_json::json;
 
-use crate::OrbitRuntime;
 use crate::app::review::REVIEW_AUDIT;
+use crate::runtime::Stored;
 
 /// Release every review attempt a terminating run still holds, so no
 /// run ends with an attempt open — whether it failed, was cancelled or
 /// was found dead — and a fresh lineage never leaves the old one open.
 /// Best effort: run finalization never fails on review evidence.
 pub(crate) fn best_effort_release_run_review_attempts(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     finished_at: DateTime<Utc>,
 ) {
     let released = rt.sqlite_store().and_then(|store| {
-        let workspace_id = rt.workspace_id()?;
+        let workspace_id = rt.base().workspace_id()?;
         store.write(|tx| {
             crate::app::review::ledger::release_run(tx, &workspace_id, run_id, finished_at)
         })
@@ -54,11 +54,11 @@ pub(crate) fn best_effort_release_run_review_attempts(
 /// Release the attempt a failing run admitted. An attempt already settled
 /// with a verdict, or unknown to its lineage, is left alone.
 pub(crate) fn release_review_attempt(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     request: &ReviewReleaseRequest,
 ) -> Result<(), OrbitError> {
     let store = runtime.sqlite_store()?;
-    let workspace_id = runtime.workspace_id()?;
+    let workspace_id = runtime.base().workspace_id()?;
     let Some(ledger) = store.read().and_then(|snapshot| {
         snapshot
             .review()
@@ -85,7 +85,7 @@ pub(crate) fn release_review_attempt(
 /// new admission never inherits it open. A reviewer that run left running
 /// is charged up to when the run ended.
 pub(super) fn release_abandoned(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     workspace_id: &str,
     lineage_key: &str,
     admitting_run_id: &str,
@@ -119,14 +119,14 @@ pub(super) fn release_abandoned(
 /// start returns the seconds until the deadline the store bounded by the
 /// review's remaining minutes.
 pub(crate) fn record_reviewer_invocation(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     request: &ReviewerInvocationRequest,
 ) -> Result<Option<u64>, OrbitError> {
     let now = Utc::now();
     let ledger = runtime.sqlite_store()?.write(|tx| {
         crate::app::review::ledger::record_invocation(
             tx,
-            &runtime.workspace_id()?,
+            &runtime.base().workspace_id()?,
             &ReviewInvocationRecord {
                 lineage_key: &request.lineage_key,
                 attempt_id: &request.attempt_id,
@@ -149,7 +149,7 @@ pub(crate) fn record_reviewer_invocation(
 }
 
 fn release(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     workspace_id: &str,
     ledger: &ReviewLedger,
     attempt: &ReviewAttempt,
@@ -172,7 +172,7 @@ fn release(
     Ok(())
 }
 
-fn audit_release(runtime: &OrbitRuntime, run_id: &str, ledger: &ReviewLedger, now: DateTime<Utc>) {
+fn audit_release(runtime: &Stored, run_id: &str, ledger: &ReviewLedger, now: DateTime<Utc>) {
     let released = ledger
         .attempts
         .iter()

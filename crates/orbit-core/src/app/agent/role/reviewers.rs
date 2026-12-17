@@ -5,7 +5,7 @@
 //! Its problems are the ones the one-owner rule gives reviewers. The accept
 //! rate, the reject rate and the number of findings are shown, never scored.
 //!
-//! A review younger than the miss lookback is provisional: a `review_missed`
+//! A gate review within the miss lookback is provisional: a `review_missed`
 //! regression filed later still lowers the row that accepted the work.
 //!
 //! A filed finding is judged by finding verification's verdict, else by its
@@ -30,9 +30,11 @@ use crate::app::agent::fact::{
     Finding, FindingState, RejectOutcome, Review, TaskFacts, filing_attempt,
 };
 use crate::app::agent::score::{Occurrence, RowInput, Stat, Tally, Term, number, sample_units};
-use crate::app::agent::{AgentFacts, AgentRole, ExecutionScope, Problem, WindowBounds};
+use crate::app::agent::{
+    AgentFacts, AgentRole, ExecutionScope, Problem, ReviewScope, WindowBounds,
+};
 use crate::app::task::FindingVerdict;
-use crate::application::statistics;
+use crate::unit::statistics;
 
 pub(super) const ROLE: RoleSpec = RoleSpec {
     unit: "settled reviews",
@@ -43,11 +45,13 @@ pub(super) const ROLE: RoleSpec = RoleSpec {
 };
 
 /// How long after a review a `review_missed` regression is still expected;
-/// a review younger than this is provisional.
-const MISS_LOOKBACK_DAYS: i64 = 30;
+/// a gate review at or after the cutoff is provisional.
+const MISS_LOOKBACK_DAYS: i64 = 14;
+
 /// Accept-rate points above peers on the same tiers that tag a row
 /// `accepts often`.
 const ACCEPTS_OFTEN_POINTS: f64 = 10.0;
+
 const TERMS: &[Term] = &[
     Term {
         key: "findings_held",
@@ -163,18 +167,12 @@ struct Row<'a> {
 }
 
 impl<'a> Row<'a> {
-    fn unit(
-        &mut self,
-        id: String,
-        at: DateTime<Utc>,
-        model: Option<&str>,
-        lookback: DateTime<Utc>,
-    ) {
+    fn unit(&mut self, id: String, model: Option<&str>, provisional: bool) {
         if !self.unit_ids.insert(id) {
             return;
         }
         self.units += 1;
-        if at >= lookback {
+        if provisional {
             self.provisional += 1;
         }
         if model.is_none() {
@@ -262,12 +260,15 @@ struct PeerComparison {
 }
 
 /// One row per reviewer crew and model with a review settled, or a review
-/// job attempt started, in the window.
+/// job attempt started, in the window. `scope` keeps gate settlements, review
+/// jobs or both, with the charges each can carry: a rejected finding belongs
+/// to a review job, every other charge to a gate review.
 fn rows(
     facts: &AgentFacts,
     window: WindowBounds,
     _min_support: usize,
     _execution: ExecutionScope,
+    scope: ReviewScope,
 ) -> Vec<RowInput<'_>> {
     let lookback = facts.computed_at - Duration::days(MISS_LOOKBACK_DAYS);
     let by_id: HashMap<&str, &TaskFacts> = facts
@@ -289,7 +290,7 @@ fn rows(
     }
 
     let mut rows: BTreeMap<ModelEffortKey, Row<'_>> = BTreeMap::new();
-    for task in &facts.tasks {
+    for task in facts.tasks.iter().filter(|_| scope.gate()) {
         for review in task
             .reviews
             .iter()
@@ -328,9 +329,8 @@ fn rows(
             let unit_id = review_unit_id(&task.id, &review.attempt_id);
             row.unit(
                 unit_id.clone(),
-                review.at,
                 runner.model.as_deref(),
-                lookback,
+                review.at >= lookback,
             );
             row.judged = true;
             row.verdicts
@@ -380,7 +380,11 @@ fn rows(
     // Review jobs count through their filed findings: one unit per attempt
     // that filed any.
     let mut jobs: BTreeMap<(&str, usize), Vec<&TaskFacts>> = BTreeMap::new();
-    for task in facts.tasks.iter().filter(|task| task.filed.is_some()) {
+    for task in facts
+        .tasks
+        .iter()
+        .filter(|task| scope.sweep() && task.filed.is_some())
+    {
         if let Some((filer, index)) = filing_attempt(&by_id, task) {
             jobs.entry((filer.id.as_str(), index))
                 .or_default()
@@ -418,12 +422,7 @@ fn rows(
         }
         *row.effort_sources.entry(source.as_str()).or_default() += 1;
         let unit_id = review_job_unit_id(filer, index);
-        row.unit(
-            unit_id.clone(),
-            attempt.start,
-            runner.model.as_deref(),
-            lookback,
-        );
+        row.unit(unit_id.clone(), runner.model.as_deref(), false);
         row.review_jobs += 1;
         let (mut held, mut rejected) = (0, 0);
         for task in findings {
@@ -479,7 +478,13 @@ fn rows(
     }
 
     for charge in facts.charges.iter().filter(|charge| {
-        charge.owner == Owner::Role(AgentRole::Reviewers) && window.admits(charge.anchor)
+        charge.owner == Owner::Role(AgentRole::Reviewers)
+            && window.admits(charge.anchor)
+            && if charge.problem == Problem::RejectedFinding {
+                scope.sweep()
+            } else {
+                scope.gate()
+            }
     }) {
         let key = match charge.problem {
             Problem::DisposedFinding | Problem::RejectedFinding => "rejected_findings",

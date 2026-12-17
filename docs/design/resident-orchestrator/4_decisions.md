@@ -2,17 +2,17 @@
 title: Resident Orchestrator — Decisions
 owner: claude
 created_date: 2026-07-17
-updated_date: 2026-11-29
+updated_date: 2026-12-10
 last_validated: 2026-11-27
 status: Draft
 feature: resident-orchestrator
 doc_role: decisions
 type: design
-summary: "Why the rewrite owns coordination only, rides the clock, keeps loops out of chats and consoles, gates widening on the human, trusts only Orbit state, keeps evolution apart from friction, lets `dispatch` re-pilot and requeue, lets live cycles read drain status, lets cycles update friction without a right or re-homing, lets `refresh` merge base into a delivery PR without re-review, bounds review-only recovery under `recover`, and lets `recover` free an abandoned drain claim"
+summary: "Why the rewrite owns coordination only, rides the clock, keeps loops out of chats and consoles, gates widening on the human, trusts only Orbit state, keeps evolution apart from friction, lets `dispatch` re-pilot and requeue, lets live cycles read drain status, lets cycles update friction without a right or re-homing, lets `refresh` merge base into a delivery PR without re-review, bounds review-only recovery under `recover`, lets `recover` free an abandoned drain claim, lets `accept_shortfall` complete a landed task held on partial criteria, and lets `archive_superseded` archive work the base branch already resolved"
 tags: [resident-orchestrator]
 paths: ["crates/orbit-core/src/app/resident/**", "crates/orbit-core/assets/jobs/**"]
 related_features: [distributed-drain, routines, activity-job, human-decision-channel, fleet-notices]
-related_artifacts: [ORB-21229, ORB-12488, ORB-10815, ORB-10776, ORB-26832, ORB-26833, ORB-26834, ORB-30761]
+related_artifacts: [ORB-21229, ORB-12488, ORB-10815, ORB-10776, ORB-26832, ORB-26833, ORB-26834, ORB-30761, ORB-34717, ORB-34718]
 ---
 
 # Resident Orchestrator — Decisions
@@ -325,7 +325,7 @@ the ability to discard a candidate through requeue.
 
 **Code anchors:** `crates/orbit-runtime/src/tool_exec.rs` `RuntimeKernel::authorize_registered_tool`;
 `crates/orbit-tools/src/builtin/orbit/workflow.rs` `WorkflowVerb::preempt`;
-`crates/orbit-core/src/app/resident/guard.rs` `resident_cycle_drain_status_allowed`;
+`crates/orbit-core/src/app/resident/guard/scope.rs` `resident_cycle_drain_status_allowed`;
 `crates/orbit-core/src/adapter/tool_host/resident_guard.rs` `resident_guard_class`
 
 ### Context
@@ -376,7 +376,7 @@ chief (2026-11-22)
 
 **Code anchors:** `crates/orbit-core/assets/activities/resident_cycle.yaml` `tool_disallow_list`;
 `crates/orbit-core/src/adapter/tool_host/resident_guard.rs` `resident_guard_class`;
-`crates/orbit-core/src/app/resident/guard.rs` `check_resident_cycle_grant_for`
+`crates/orbit-core/src/app/resident/guard/grant.rs` `check_resident_cycle_grant_for`
 
 ### Context
 
@@ -513,7 +513,7 @@ Proposals with stale or warning assessments wait for a fresh pilot or
 human approval.
 
 **Code anchors:** `crates/orbit-core/src/app/task/pilot/promotion.rs::resident_promotion_assessment`,
-`crates/orbit-core/src/app/resident/guard.rs::resident_task_update_audit`.
+`crates/orbit-core/src/app/resident/guard/grant.rs::resident_task_update_audit`.
 
 ## Residents may start review-only delivery recovery under recover
 
@@ -555,6 +555,7 @@ source-repair and review budgets also apply.
 
 ## Recover also repairs a review delivery whose pull request conflicts
 
+**Superseded in part by:** [Conflicting review repair under review timing off](#conflicting-review-repair-under-review-timing-off)
 **Recorded:** 2026-11-28 · [ORB-29981]
 
 ### Context
@@ -577,6 +578,36 @@ refused with nothing written.
 
 - Cost: one more review-state stop leaves the operator queue. Review-state stops
   for any other reason still need the operator.
+
+## Conflicting review repair under review timing off
+
+**Recorded:** 2026-12-10 · [ORB-35422]
+
+**Code anchors:** `crates/orbit-core/src/app/run/resume/source_repair/admission.rs::submit_delivery_recovery`, `crates/orbit-core/src/app/run/resume/source_repair/resident.rs::require_resident_review_conflict`, `crates/orbit-core/tests/runtime/source_repair/held_publication/review_conflict.rs::resident_resumes_conflicting_review_delivery_when_review_timing_is_off`
+
+### Context
+
+The entry above admitted a conflicting review delivery only with before-PR or
+before-landing review policy. A workspace with `review.timing = off` therefore
+stranded an authenticated conflicting review pull request and its footprint
+locks, although the leaf only reconciles that candidate with its base and
+fresh validation and review still run where their gates apply.
+
+### Decision
+
+`resume_delivery` admits a task in `review` whose published pull request the
+forge reports conflicting with its base on exactly the authenticated
+published head under any review policy, including `review.timing = off`. The
+blocked-task route still requires before-PR or before-landing review policy
+(the preflight policy check applies only outside `Review`). The exact-head,
+conflict, `security`/`security-review` exclusion, rolling 24-hour resident
+reservation and pull-request repair-budget requirements still apply: a spent
+budget, a nonconflicting pull request, a moved head and a blocked task without
+a review layer are refused with nothing written.
+
+- Cost: one more timing-off review stop leaves the operator queue for a bounded
+  resident leaf instead of stranding its locks; blocked tasks without a review
+  layer still need the operator.
 
 ## Recover also frees an abandoned drain claim
 
@@ -608,6 +639,143 @@ the decision whenever the evidence is not conclusive.
   that has been silent that long is almost always dead, and leaving the claim
   costs hours of blocked work.
 
+## Recover does not repair a review delivery whose required checks fail
+
+**Recorded:** 2026-12-09 · [ORB-34192] · the operator set this route aside on 2026-12-09 and approved [landing stop requests](../human-decision-channel/specs/landing-stop.md) in its place
+
+**Code anchors:** `crates/orbit-core/src/app/run/resume/source_repair/resident.rs::require_resident_review_conflict`
+
+**Principles:** CP-5 over CP-9: no review pull request with a repair left and no repairer has been observed, so the resident gains no source-changing authority on an expected case. CP-2: the stop is made to ask first, and its answers shape the route.
+
+### Context
+
+A resident with every right watched a review pull request fail its required checks for seventeen
+hours. `resume_delivery` admits a review task only when its pull request conflicts, the wake
+rule sends failed checks to `refresh` alone, and `refresh` changes no source. A design proposed
+admitting failed checks under `recover` too: after a thirty-minute stall on the authenticated
+head, with a green base, once per pull request and inside the shared budget of three repairs.
+
+That route would not have repaired the pull request it came from. Its three repairs were spent
+before the resident's first cycle, and its head was one no repair route authenticates
+([ORB-34198]). Of 4,249 delivery runs in one workspace from 2026-11-24 to 2026-12-09, 4,162
+already ran with automatic repair. The case the route serves, a red review pull request with a
+repair left and nobody to start it, was not counted: the task histories that hold the repair
+ledger were out of reach of the read.
+
+### Decision
+
+`require_resident_review_conflict` keeps admitting a conflict and nothing else. A failed
+required check on a review pull request stays the operator's to repair. Once
+[landing stop requests](../human-decision-channel/specs/landing-stop.md) are built, the stop
+reaches the operator as a request.
+
+The route is deferred, not rejected. The evidence that reopens it is those requests: stops with
+code `required_checks_failed`, a repair left, and the answer that repairs in place. Five in
+thirty days is the starting bar, unmeasured. A reopened design starts from the proposal's
+guards: the stall, settled checks, a green base, one resident check repair per pull request, and
+a request when the repair fails.
+
+### Consequences
+
+- A resident that sees a red review pull request still has `refresh` and a notice, and nothing
+  that changes source.
+- Cost: a red review pull request with a repair left waits for the operator's answer where a
+  bounded leaf could have started the repair, and under a keeper drain with automatic repair
+  off that is every such pull request.
+- Cost: the reopening evidence comes only from deliveries the owner landing records a stop for.
+  A red pull request from a delivery that stopped at `review` raises no request and is not
+  counted.
+
+## A resident may accept a partial shortfall on a landed task
+
+**Recorded:** 2026-12-10 · [ORB-34717] · approved by the operator
+
+**Code anchors:** `crates/orbit-core/src/app/resident/shortfall.rs::resident_task_done_audit`, `crates/orbit-types/src/workflow/unmet_criteria.rs::ShortfallAcceptance`
+
+**Principles:** CP-9 over CP-1: a landed task waiting hours on a person for a recorded partial is the bounded case a resident may settle, and the reason and follow-up it must record keep the waiver honest. CP-1: an unmet criterion, a task not landed and an excluded tag stay with the operator.
+
+### Context
+
+When an implementer reports a criterion unmet or partial, completion holds the task in `review`
+for a person to accept the shortfall. On 2026-12-09 six merged tasks sat held for six to
+seventeen hours until a captain completed them. Their work had landed; only the recorded
+acceptance was missing. A resident holding `merge` could also move such a task to `done`, which
+waived the held criteria without recording why. The
+[decision-routing spec](../human-decision-channel/specs/decision-routing.md) keeps waiving an
+acceptance criterion `operator_only`.
+
+The operator approved the right on 2026-12-10, and its carve-out from the operator-only waiver
+([ORB-34679]).
+
+### Decision
+
+A new right, `accept_shortfall`, lets a cycle complete a task held in review on its
+implementer's report, through `orbit.task.update` with `status: "done"` and one
+`accept_shortfall` entry per held criterion: the criterion, a reason, and a follow-up task or
+`none` with a reason. Core admits it only when every held criterion is partial, the task's
+delivery has landed, the task carries none of `no-auto-approve`, `breaking-change`, `security`
+or `design`, and the cycle's grant covers the task's workspace. The reasons, follow-ups and the
+cycle's ledger key are written to the task's history in the same update that completes it.
+
+The carve-out is exactly this wide. An unmet criterion stays with the operator. Anything wider
+goes back to the operator. `merge` no longer completes a held task: that call is refused and names
+`accept_shortfall`.
+
+### Consequences
+
+- A landed task held on partial criteria completes within a cycle, and the history shows who
+  accepted each shortfall, why, and what follows it.
+- Cost: a resident's acceptance replaces a person's judgment on a partial. The follow-up it
+  names, or its reason for none, is the only check, read after the fact.
+- Cost: a cycle holding `merge` without `accept_shortfall` can no longer complete a held task,
+  so an operator whose mandate relied on that must grant the new right.
+
+## A resident may archive work the base branch already resolved
+
+**Recorded:** 2026-12-10 · [ORB-34718] · approved by the operator
+
+**Code anchors:** `crates/orbit-core/src/app/resident/archive.rs::resident_task_archive_audit`, `crates/orbit-core/src/app/resident/guard/scope.rs::ResidentCallClass::ArchiveTask`
+
+**Principles:** CP-4 over CP-1: a queued repair whose break the base branch already fixed wastes a run when a drain admits it, so a resident may retire it, and the evidence core verifies and records keeps the archive honest. CP-1: a task a person made, holds, crews or tagged for the operator, and any archive without evidence, stay with the operator.
+
+### Context
+
+On 2026-12-09 a resident found five repair tasks superseded: other deliveries had fixed the base
+break they targeted, and the base branch was green. It held no right to archive them, so they sat
+in backlog for sixteen hours, and the drain admitted one the moment its lock freed and spent a
+run on a fixed failure. The CI sweep already retires its own repairs on positive evidence at
+admission; nothing covered superseded work in general. The
+[decision-routing spec](../human-decision-channel/specs/decision-routing.md) makes archiving a
+task `irreversible`, which is operator-only.
+
+The operator approved the right on 2026-12-10, and confirmed its carve-out from the operator-only
+archive on the same day ([ORB-34679]).
+
+### Decision
+
+A new right, `archive_superseded`, lets a cycle archive a task through `orbit.task.update` with
+`status: "archived"`, an `archive_superseded` field naming the superseding evidence (a commit
+on the workspace's base branch, or a `done` task) and a one-line reason as `note`. Core admits it only when
+the task is `proposed`, `backlog` or `blocked`, no run owns it and no open pull request is bound
+to it, it carries no hold, no human crew and none of `no-auto-approve`, `breaking-change`,
+`security` and `design`, it was not created by a human or on an operator's request, and the
+cycle's grant covers its workspace. Core resolves the commit and checks the base branch contains
+it, or checks the task is `done`, and writes the evidence, the reason and the cycle's ledger key
+in the archive note.
+
+The carve-out is exactly this wide. Rejecting a task stays outside the right, and so does any
+archive these conditions do not admit. Anything wider goes back to the operator.
+
+### Consequences
+
+- Superseded work leaves the queue within a cycle, and the history shows what resolved it, why,
+  and which cycle archived it.
+- Cost: a resident's judgment that a commit or a done task resolves the task replaces a
+  person's. Core checks only that the evidence exists on the base branch, not that it fixes the
+  task; the reason is read after the fact, and an operator can reopen an archived task.
+- Cost: a task with no recorded creator, or filed on an operator's request, stays queued until
+  the operator archives it, even when it is superseded.
+
 ## Task References
 
 - [ORB-21229] — rewrote the resident-orchestrator design and recorded these decisions
@@ -619,7 +787,12 @@ the decision whenever the evidence is not conclusive.
 - [ORB-26834] — add the `refresh` right to merge base into a held or review delivery pull request head and re-run required checks without re-review
 - [ORB-26835] — add the `recover` right and bounded review-only recovery of a held delivery
 - [ORB-29981] — let `recover` repair a review delivery whose pull request conflicts with its base
+- [ORB-35422] — let `recover` repair a conflicting review delivery under `review.timing = off`, within the pull request's repair budget
 - [ORB-30761] — let `recover` read the claim inspection and free an abandoned drain claim
+- [ORB-34717] — add the `accept_shortfall` right to complete a landed task held on partial criteria
+- [ORB-34718] — add the `archive_superseded` right to archive a queued task the base branch already resolved
+- [ORB-34679] — records the operator's approval of the `accept_shortfall` and `archive_superseded` carve-outs
+- [ORB-34192] — proposed letting `recover` repair a review delivery whose required checks fail; set aside by the operator
 - [ORB-27598] — add the `promote_held` right for eligible `no-auto-approve` proposals with a clean pilot
 - [ORB-25951] — on-call whose chief ruling delegated and conditioned that change
 - [ORB-12488] — removed the epic pipeline and the earlier resident-orchestrator folder

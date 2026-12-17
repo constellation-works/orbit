@@ -396,7 +396,10 @@ function paintConcreteHostSelect(fleet, workspace) {
 function renderAutoDrainHead(payload) {
   const { capacity, phase, running, label, pulling, pullLabel } = autoDrainPhase(payload);
   updateDrainIndicators(pulling ? "pulling" : phase, pulling ? pullLabel : label);
-  if (!isAggregateView()) paintRailDrainReading({
+  // The rail reads the board's own host. A follower picked in the card, like
+  // an aggregate card, shows its state in the card only; the fleet poll keeps
+  // the rail on the board's row, so a card poll never overwrites it.
+  if (!isAggregateView() && !boardDrainHost) paintRailDrainReading({
     phase: pulling ? "pulling" : phase,
     used: capacity.active_leaf_runs ?? capacity.occupancy?.active_leaf_runs ?? null,
     ceiling: capacity.max_active_leaf_runs ?? null,
@@ -703,9 +706,6 @@ function autoDrainApprovals(approvals) {
   };
 }
 
-// A Start-card field's label with its help as an info hint beside it; `warn`
-// tints the hint amber. The hint sits outside the <label>, so pressing it never
-// focuses or toggles the control.
 // Run and task links follow the host the card is showing, including a
 // modified click or a new tab. The owner's own board leaves them on the rail.
 function retargetDrainLinks(body, scope) {
@@ -735,6 +735,12 @@ function renderUnreachableDrain(payload) {
   clearStartCard("auto-drain-quick-start");
 }
 
+// The status card reads top to bottom: the live window's figures and deadline
+// (`autoDrainWindow`), the slots it competes for and why nothing more starts,
+// any provider or crew hold, the last admission forecast, the run and Stop,
+// the queued windows, then the backlog forecast summary, which is read last so
+// it moves nothing above it [ORB-31466]. Start a window is its own card,
+// hidden in a read-only view.
 function renderAutoDrain(payload, generation = drainScopeGeneration) {
   const scope = aggregateDrainScopes.get(payload) || null;
   if (generation !== drainScopeGeneration || scope?.isCurrent() === false) return;
@@ -839,6 +845,11 @@ registerOperationsReset(() => {
   clearStartCard("auto-drain-quick-start");
 });
 
+// How long a drain panel waits for every host before it paints the hosts that
+// answered: the all-workspaces panel, and a concrete board's remembered follower.
+// The owner's own board does not wait for the fleet.
+const FLEET_SETTLE_MS = 3000;
+
 function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) {
   const generation = drainScopeGeneration;
   const workspace = selectedWorkspace();
@@ -846,8 +857,11 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
     const token = ++operationsState.aggregateFleetToken;
     const revision = getWorkspaceRevision();
     const guard = () => generation === drainScopeGeneration && token === operationsState.aggregateFleetToken && revision === getWorkspaceRevision() && !selectedWorkspace();
-    return requestPanel("auto-drain-body", `aggregate:${aggregateDrainHost || "owner"}:${aggregateDrainWorkspace || "none"}`, async () => {
-      const fleet = await loadFleetSnapshot({ refreshWhenStale: true });
+    // Key the panel by drainScopeGeneration rather than the lazily-resolved
+    // default host/workspace, so resolving defaults on the first paint does
+    // not look like a scope change and blank the card on the next 30 s poll.
+    return requestPanel("auto-drain-body", `aggregate:${generation}`, async () => {
+      const fleet = await loadFleetSnapshot({ refreshWhenStale: true, settleMs: FLEET_SETTLE_MS });
       if (!guard()) return null;
       const options = aggregateWorkspaceOptions(fleet);
       const rememberedWorkspace = rememberedAggregateWorkspace();
@@ -901,7 +915,9 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
       }).catch(error => console.error(error));
       return fetchJson(drainReadinessPath(null, null, detailTaskId));
     }
-    const snapshot = await fleet;
+    // Bounded, so a host that does not answer cannot hold the panel. A follower
+    // whose row has not landed by then resolves to the owner below.
+    const snapshot = await loadFleetSnapshot({ refreshWhenStale: false, settleMs: FLEET_SETTLE_MS });
     if (generation !== drainScopeGeneration) return null;
     const resolved = paintConcreteHostSelect(snapshot, workspace);
     if (!resolved?.follower) {
@@ -932,7 +948,13 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
   // forecast must not delay dashboard refresh or release of action controls.
   // The Tasks page's 30 s tick leaves it to the page's slow reads.
   if (forecast) void refreshBacklogForecast();
-  return Promise.all([readiness, fleet]).then(() => {});
+  // The fleet read covers every registered host, so one that does not answer
+  // would hold the dashboard status on "fetching…" for its whole timeout. The
+  // owner's panel needs only its own readiness, and a remembered follower waits
+  // at most FLEET_SETTLE_MS. The host select and Fleet views paint from the
+  // snapshot as it lands, and an unreachable host shows there.
+  fleet.catch(error => console.error(error));
+  return readiness.then(() => {});
 }
 
 

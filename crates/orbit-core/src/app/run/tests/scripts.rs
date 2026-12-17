@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use crate::app::run::script_step::{script_env, script_launcher_env_from};
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 fn env_value<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
     env.iter()
@@ -125,7 +125,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
 
     use crate::app::task::TaskAddParams;
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes,
     )) {
         return;
@@ -135,7 +135,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     let global = root.path().join("home/.orbit");
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();
     std::fs::create_dir_all(&global).unwrap();
-    let runtime = crate::OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = crate::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let task = |title: &str| {
         task::add_task(
             &runtime,
@@ -150,6 +150,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     let reviewed = task("Review the rendered report");
 
     let row = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run("attach_job", 1, chrono::Utc::now(), Some(json!({})), None)
@@ -157,7 +158,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     let run_id = row.run_id.clone();
     let grant = ScriptGrant {
         grant_id: "sg-fixture".to_string(),
-        workspace_id: runtime.workspace_id().unwrap(),
+        workspace_id: runtime.base().workspace_id().unwrap(),
         name: "render".to_string(),
         digest: "digest".to_string(),
         manifest_digest: "manifest".to_string(),
@@ -197,7 +198,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
         outputs: ScriptStepOutputs::None,
     };
     crate::app::run::script_step::keep_declared_outputs(
-        &runtime,
+        runtime.base(),
         &ScriptFileOutputs {
             max_files: Some(8),
             max_file_bytes: Some(1024),
@@ -214,14 +215,14 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     let yaml = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: attach_job\nspec:\n  state: enabled\n  kind: workflow\n  steps:\n    \
                 - id: render\n      target: script:render\n    - id: attach\n      \
                 target: activity:attach_script_files\n";
-    crate::app::run::write_run_definition_snapshot(&runtime, &run_id, yaml).unwrap();
+    crate::app::run::write_run_definition_snapshot(runtime.base(), &run_id, yaml).unwrap();
     let mut state = PipelineState::new(run_id.clone(), "attach_job".to_string(), json!({}));
     state.record_step(0, JobRunState::Success, Some(json!({})), None);
     state.next_step_index = 1;
     state
         .script_output_sets
         .insert(0, [("render".to_string(), set.clone())].into());
-    crate::app::run::write_run_state(&runtime, &run_id, &state).unwrap();
+    crate::app::run::write_run_state(runtime.stored(), &run_id, &state).unwrap();
     let context = orbit_tools::ToolContext {
         reservation_owner: Some(orbit_tools::ReservationOwnerContext {
             owner_run_id: run_id.clone(),
@@ -242,7 +243,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     let output = attach(json!({"task_id": reviewed, "step": "render", "path_prefix": "render/"}))
         .expect("attach the verified outputs");
     assert_eq!(output["set_id"], set.set_id);
-    let mut artifacts = task::get_task_artifacts(&runtime, &reviewed).unwrap();
+    let mut artifacts = task::get_task_artifacts(runtime.stored(), &reviewed).unwrap();
     artifacts.sort_by(|a, b| a.path.cmp(&b.path));
     let paths: Vec<_> = artifacts.iter().map(|a| a.path.as_str()).collect();
     assert_eq!(paths, ["render/report.json", "render/shot.png"]);
@@ -270,8 +271,126 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
         .to_string();
     assert!(refused.contains("changed"), "{refused}");
     assert!(
-        task::get_task_artifacts(&runtime, &later)
+        task::get_task_artifacts(runtime.stored(), &later)
             .unwrap()
             .is_empty()
     );
+}
+
+// Unit admission (test_strategy criteria 3 and 4, a safety invariant): a
+// council-approved line's mask holds the `.orbit/` of every checkout the host
+// registers and of every directory enclosing its cwd, and a ceiling write
+// root inside any of them runs nothing. A crate-root replay would need a real
+// sandboxed run, which the nested kernel sandbox refuses in agent lanes.
+#[test]
+#[cfg(unix)]
+fn a_council_line_masks_and_refuses_every_registered_workspaces_state() {
+    use crate::app::run::script_step::{ceiling_write_roots_or_message, council_masked_trees};
+    use orbit_config::CouncilCeiling;
+    use orbit_types::workspace::{
+        Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus,
+    };
+
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &a_council_line_masks_and_refuses_every_registered_workspaces_state,
+    )) {
+        return;
+    }
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let root_path = root.path().canonicalize().unwrap();
+    let repo = root_path.join("repo");
+    let other = root_path.join("other");
+    let global = root_path.join("home/.orbit");
+    for dir in [
+        repo.join(".orbit"),
+        other.join(".orbit"),
+        other.join("src"),
+        global.clone(),
+    ] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let runtime = crate::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let base = runtime.base();
+
+    let registry_path = orbit_registry::workspace_registry::registry_path_for(&base.global_root());
+    // With no registry yet, the holding workspace and cwd ancestors remain masked.
+    let nested = repo.join("nested/work");
+    let ancestor_state = repo.join("nested/.orbit");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::create_dir_all(&ancestor_state).unwrap();
+    assert!(!registry_path.exists());
+    let masked = council_masked_trees(base, &nested).unwrap();
+    assert!(masked.contains(&repo.join(".orbit")));
+    assert!(masked.contains(&ancestor_state));
+
+    // A registry that exists but cannot be parsed must refuse the mask.
+    std::fs::write(&registry_path, "this is not a registry").unwrap();
+    assert!(council_masked_trees(base, &nested).is_err());
+
+    let mut registry = WorkspaceRegistry::default();
+    let now = chrono::Utc::now();
+    registry.workspaces.push(Workspace {
+        id: "ws_other".to_string(),
+        name: "other".to_string(),
+        retired_names: Vec::new(),
+        owner_machine_id: None,
+        git_remote: None,
+        ship_mode: None,
+        base_branch: "main".to_string(),
+        status: WorkspaceStatus::Active,
+        created_at: now,
+        updated_at: now,
+    });
+    registry.checkouts.push(WorkspaceCheckout::owner(
+        "ws_other".to_string(),
+        other.clone(),
+        other.join(".orbit"),
+    ));
+    orbit_registry::workspace_registry::save_registry_to(&registry, &registry_path).unwrap();
+
+    // Held in `repo`, a line at the other checkout's `src/`, and one at `repo`.
+    let other_state = other.join(".orbit");
+    for cwd in [other.join("src"), repo.clone()] {
+        let masked = council_masked_trees(base, &cwd).unwrap();
+        assert!(
+            masked.contains(&other_state),
+            "another registered workspace's state is unmasked at {}: {masked:?}",
+            cwd.display()
+        );
+        assert!(
+            masked.contains(&repo.join(".orbit")),
+            "the holding workspace's state is unmasked at {}: {masked:?}",
+            cwd.display()
+        );
+    }
+    let masked = council_masked_trees(base, &other.join("src")).unwrap();
+
+    // A write root inside any registered workspace's state is refused; the
+    // checkout around it is not.
+    let ceiling = |roots: Vec<PathBuf>| CouncilCeiling {
+        write_roots: roots,
+        ..CouncilCeiling::default()
+    };
+    for inside in [other_state.clone(), repo.join(".orbit")] {
+        let refused = ceiling_write_roots_or_message(
+            base.env(),
+            &ceiling(vec![inside.clone()]),
+            &masked,
+            base.env().home(),
+        )
+        .unwrap_err();
+        assert!(
+            refused.contains("inside Orbit's own state"),
+            "{} was not refused: {refused:?}",
+            inside.display()
+        );
+    }
+    let roots = ceiling_write_roots_or_message(
+        base.env(),
+        &ceiling(vec![other.clone()]),
+        &masked,
+        base.env().home(),
+    )
+    .unwrap();
+    assert_eq!(roots, [other]);
 }

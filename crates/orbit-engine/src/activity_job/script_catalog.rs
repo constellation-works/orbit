@@ -528,3 +528,92 @@ pub fn script_load_refusal(error: &ScriptLoadError) -> String {
     };
     format!("{error}. {remedy}, then rerun `orbit doctor`")
 }
+
+/// A direct interpreter consumes the witnessed entry itself. A launcher
+/// may select another program or file outside the grant. Check the resolved
+/// name so a symlink cannot make a launcher look like an interpreter.
+pub fn direct_script_interpreter(program: &Path) -> bool {
+    let Some(name) = program.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    if matches!(
+        name,
+        "sh" | "bash" | "dash" | "zsh" | "ksh" | "fish" | "node" | "nodejs"
+    ) {
+        return true;
+    }
+    ["python", "perl", "ruby", "lua", "php"]
+        .iter()
+        .any(|prefix| {
+            name.strip_prefix(prefix).is_some_and(|suffix| {
+                suffix.is_empty()
+                    || suffix
+                        .split('.')
+                        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            })
+        })
+}
+
+/// Require a canonical host-managed interpreter and immutable ancestry.
+/// Workspace and per-user installations cannot authorize script execution.
+pub fn trusted_script_interpreter(program: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        #[cfg(target_os = "linux")]
+        let worker = private_system_tree(program);
+        program.is_absolute()
+            && program.is_file()
+            && program
+                .canonicalize()
+                .is_ok_and(|resolved| resolved == program)
+            && program.ancestors().all(|path| {
+                std::fs::symlink_metadata(path).is_ok_and(|meta| {
+                    if meta.is_symlink() || meta.mode() & 0o022 != 0 {
+                        return false;
+                    }
+                    #[cfg(target_os = "linux")]
+                    if let Some(uid) = worker {
+                        // Only the private root belongs to the mapped worker.
+                        // Every host component must be unmapped and read-only.
+                        let expected = if path == Path::new("/") { uid } else { 65534 };
+                        return meta.uid() == expected
+                            && orbit_common::storage::sqlite::filesystem_is_read_only(path)
+                                .unwrap_or(false);
+                    }
+                    meta.uid() == 0
+                })
+            })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = program;
+        false
+    }
+}
+
+/// Bubblewrap maps just the worker into its private root. An overflow UID
+/// on its own says nothing about whether an interpreter is protected.
+#[cfg(target_os = "linux")]
+fn private_system_tree(program: &Path) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    if !["/bin", "/usr/bin", "/usr/sbin", "/sbin"]
+        .iter()
+        .any(|root| program.starts_with(root))
+    {
+        return None;
+    }
+    let root = std::fs::symlink_metadata("/").ok()?;
+    let uid = root.uid();
+    // SAFETY: geteuid has no arguments or memory preconditions.
+    if matches!(uid, 0 | 65534) || uid != unsafe { libc::geteuid() } {
+        return None;
+    }
+    let map = std::fs::read_to_string("/proc/self/uid_map").ok()?;
+    let mut fields = map.split_whitespace();
+    (fields.next()?.parse::<u32>().ok()? == uid
+        && fields.next()? == "0"
+        && fields.next()? == "1"
+        && fields.next().is_none())
+    .then_some(uid)
+}

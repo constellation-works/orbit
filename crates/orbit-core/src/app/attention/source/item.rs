@@ -1,17 +1,15 @@
 use orbit_common::governance::attention::cursor;
-use orbit_types::{
-    task::{DecisionGate, DecisionRequest, Task},
-    tool::{
-        AttentionDegraded, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
-        AttentionTask, AttentionWorkspace,
-    },
+use orbit_types::task::{DecisionGate, DecisionRequest, Task};
+use orbit_types::tool::{
+    AttentionDegraded, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
+    AttentionTask, AttentionWorkspace,
 };
 use serde_json::{Value, json};
 
 use super::subject::{self, Subject};
 
 /// The task projection every attention item carries.
-pub(in super::super) fn attention_task(task: &Task) -> AttentionTask {
+pub(in crate::app::attention) fn attention_task(task: &Task) -> AttentionTask {
     AttentionTask {
         status: task.status,
         tags: task.tags.clone(),
@@ -20,8 +18,9 @@ pub(in super::super) fn attention_task(task: &Task) -> AttentionTask {
         title: task.title.clone(),
     }
 }
+
 /// A degraded entry scoped to one workspace.
-pub(in super::super) fn workspace_degraded(
+pub(in crate::app::attention) fn workspace_degraded(
     workspace: &AttentionWorkspace,
     kind: &str,
     code: &str,
@@ -36,7 +35,7 @@ pub(in super::super) fn workspace_degraded(
     }
 }
 
-pub(in super::super) fn attention_reason(source: &str) -> String {
+pub(in crate::app::attention) fn attention_reason(source: &str) -> String {
     let line = source.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= 240 {
         line
@@ -45,7 +44,7 @@ pub(in super::super) fn attention_reason(source: &str) -> String {
     }
 }
 
-pub(in super::super) fn finalize_attention_item(
+pub(in crate::app::attention) fn finalize_attention_item(
     mut item: AttentionItem,
     mut state: Value,
     request: Option<&DecisionRequest>,
@@ -56,20 +55,24 @@ pub(in super::super) fn finalize_attention_item(
     let plugin_request = request.is_some_and(|request| request.gate == DecisionGate::PluginRequest);
     let base = match item.kind {
         AttentionKind::DecisionOpen if plugin_request => S::Low,
-        AttentionKind::Blocked => S::High,
+        // A line ran unattended and did not finish as approved.
+        AttentionKind::Blocked | AttentionKind::ActFailed => S::High,
         AttentionKind::ReviewWaiting
             if item.detail["waiting_on"] == "approval"
-                || item.detail["waiting_on"] == "completion_hold" =>
+                || item.detail["waiting_on"] == "completion_hold"
+                || item.detail["waiting_on"] == "unmet_criteria_held" =>
         {
             S::Low
         }
         // It lifts by itself at the reset; it rises with age like the rest.
-        AttentionKind::ProviderLimitWait => S::Low,
+        AttentionKind::ProviderLimitWait | AttentionKind::FinalRecoveryWait => S::Low,
         _ => S::Medium,
     };
-    // A stated hold never rises: `held_ready` with a record stays low.
-    let stated_hold = item.kind == AttentionKind::HeldReady && !item.detail["task_hold"].is_null();
-    let bumps = super::super::ATTENTION_AGE_BUMP_HOURS
+    // Operator-held warnings and recorded holds stay low regardless of age.
+    let stated_hold = (item.kind == AttentionKind::HeldReady
+        && !item.detail["task_hold"].is_null())
+        || (item.kind == AttentionKind::PilotWarning && item.detail["held"] == true);
+    let bumps = crate::app::attention::ATTENTION_AGE_BUMP_HOURS
         .iter()
         .filter(|hours| {
             item.age_seconds
@@ -87,25 +90,38 @@ pub(in super::super) fn finalize_attention_item(
     };
     if let Some(request) = request {
         item.refs["decision_id"] = json!(request.id);
-        item.expires_at = Some(request.expires_at);
+        if !request.wait_history.is_empty() {
+            item.detail["wait_history"] = json!(request.wait_history);
+        }
+        if let Some(act) = request.act {
+            item.detail["act"] = json!(act);
+            state["act"] = json!(act);
+        }
         state["decision_id"] = json!(request.id);
+        if item.kind == AttentionKind::ActFailed {
+            // Answered: nothing expires and nothing is left to answer.
+            item.next = decision_show_next(subject, request, "Read what the pre-approved line ran");
+            item.fingerprint = cursor::attention_fingerprint(&item, state);
+            return item;
+        }
+        item.expires_at = Some(request.expires_at);
         let mut answers = subject::decision_answers(subject, request);
         if let Some(apply) = &request.plugin_apply {
             item.detail["plugin"] = json!(apply.plugin);
             item.detail["subject"] = json!(apply.subject);
             item.detail["apply_tool"] = json!(apply.tool);
         }
-        if item.kind == AttentionKind::DecisionOpen && !plugin_request {
-            let mut next = subject.show_next();
-            next.summary = "Read the decision options".into();
-            next.tool = Some("orbit.decision".into());
-            next.input = Some(
-                json!({"action": "show", "id": request.id, "workspace": subject.workspace.id}),
-            );
-            next.command = format!(
-                "orbit --workspace '{}' decision show {}",
-                subject.workspace.id, request.id
-            );
+        if matches!(
+            item.kind,
+            AttentionKind::DecisionOpen | AttentionKind::ActOpen
+        ) && !plugin_request
+        {
+            let summary = if item.kind == AttentionKind::ActOpen {
+                "Inspect and answer the act request"
+            } else {
+                "Read the decision options"
+            };
+            let mut next = decision_show_next(subject, request, summary);
             next.also = answers;
             item.next = next;
         } else if !answers.is_empty() {
@@ -114,15 +130,17 @@ pub(in super::super) fn finalize_attention_item(
             next.also.push(subject.show_next());
             item.next = next;
         }
-        if item.kind == AttentionKind::DecisionOpen
-            && ((request.expires_at - subject.now).num_seconds() <= 6 * 3600
-                || (!plugin_request
-                    && matches!(
-                        request.risk_tier,
-                        orbit_types::task::DecisionRiskTier::Irreversible
-                            | orbit_types::task::DecisionRiskTier::Authority
-                            | orbit_types::task::DecisionRiskTier::Spend
-                    )))
+        if matches!(
+            item.kind,
+            AttentionKind::DecisionOpen | AttentionKind::ActOpen
+        ) && ((request.expires_at - subject.now).num_seconds() <= 6 * 3600
+            || (!plugin_request
+                && matches!(
+                    request.risk_tier,
+                    orbit_types::task::DecisionRiskTier::Irreversible
+                        | orbit_types::task::DecisionRiskTier::Authority
+                        | orbit_types::task::DecisionRiskTier::Spend
+                )))
         {
             item.severity = S::High;
         }
@@ -130,6 +148,25 @@ pub(in super::super) fn finalize_attention_item(
     item.fingerprint = cursor::attention_fingerprint(&item, state);
     item
 }
+
+/// The step that shows `request`: `orbit decision show`, then the task.
+fn decision_show_next(
+    subject: &Subject<'_>,
+    request: &DecisionRequest,
+    summary: &str,
+) -> AttentionNext {
+    let mut next = subject.show_next();
+    next.summary = summary.into();
+    next.tool = Some("orbit.decision".into());
+    next.input =
+        Some(json!({"action": "show", "id": request.id, "workspace": subject.workspace.id}));
+    next.command = format!(
+        "orbit --workspace '{}' decision show {}",
+        subject.workspace.id, request.id
+    );
+    next
+}
+
 pub(super) fn review_hold_attention_item(
     subject: &Subject<'_>,
     kind: AttentionKind,
@@ -139,9 +176,7 @@ pub(super) fn review_hold_attention_item(
     let mut hold_next = AttentionNext {
         summary: hold.next_summary.clone(),
         tool: hold.next_tool().map(str::to_owned),
-        input: hold
-            .next_tool()
-            .map(|_| json!({"id": hold.run_id, "workspace": subject.workspace.id})),
+        input: hold.next_input(&subject.workspace.id, &subject.task.id),
         command: hold.next_command(&subject.workspace.id, &subject.task.id),
         needs: vec![],
         also: vec![subject.show_next()],

@@ -180,3 +180,53 @@ fn legacy_marker_only_step_reads_as_image_not_seen_and_coded_steps_keep_their_co
     }));
     assert_eq!(neutralized.failure_code_with_legacy_markers(), None);
 }
+
+#[test]
+fn inspection_crew_unavailable_is_typed_and_legacy_rows_still_classify() {
+    use orbit_types::workflow::{
+        INSPECTION_CREW_UNAVAILABLE_ERROR_CODE, StepFailureCode, is_inspection_crew_unavailable,
+    };
+
+    assert_eq!(
+        StepFailureCode::parse(INSPECTION_CREW_UNAVAILABLE_ERROR_CODE),
+        StepFailureCode::InspectionCrewUnavailable
+    );
+    assert_eq!(
+        StepFailureCode::from(INSPECTION_CREW_UNAVAILABLE_ERROR_CODE.to_string()),
+        StepFailureCode::InspectionCrewUnavailable
+    );
+    assert_eq!(
+        serde_json::to_value(StepFailureCode::InspectionCrewUnavailable).unwrap(),
+        "inspection_crew_unavailable"
+    );
+
+    // A typed code decides alone, whatever the message says.
+    assert!(is_inspection_crew_unavailable(
+        Some("inspection_crew_unavailable"),
+        Some("job validation failed: no crew can inspect"),
+    ));
+    assert!(is_inspection_crew_unavailable(
+        Some("inspection_crew_unavailable"),
+        None
+    ));
+
+    // Old-shape rows: no code, or the generic code, with the token only in
+    // the message.
+    let legacy = "job executor: invalid input: inspection_crew_unavailable: no crew can inspect";
+    assert!(is_inspection_crew_unavailable(None, Some(legacy)));
+    assert!(is_inspection_crew_unavailable(
+        Some("pipeline_step_failed"),
+        Some(legacy)
+    ));
+    assert!(!is_inspection_crew_unavailable(
+        None,
+        Some("agent exited 1")
+    ));
+    assert!(!is_inspection_crew_unavailable(None, None));
+
+    // Any other code names its own failure; the message token is not read.
+    assert!(!is_inspection_crew_unavailable(
+        Some("invalid_response"),
+        Some(legacy)
+    ));
+}

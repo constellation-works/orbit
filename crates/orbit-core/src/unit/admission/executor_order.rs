@@ -15,7 +15,9 @@ use orbit_types::task::{ADMISSION_AFFINITY, ExecutorOsLimit, Task};
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
 /// How one requester orders its candidates: the live census, the
@@ -51,7 +53,7 @@ impl DispatchOrder {
 /// replaced by `capability`, or `None` when the census cannot be read
 /// and carries no usage pressure.
 pub(crate) fn executor_census(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     requester: &str,
     capability: ExecutorCapability,
 ) -> Option<ExecutorCensus> {
@@ -67,18 +69,18 @@ pub(crate) fn executor_census(
         None if pressure => Some(ExecutorCensus::new(requester, capability, Vec::new())),
         None => None,
     }
-    .map(|census| census.with_tag_label_requirements(rt.tag_label_requirements().clone()))
+    .map(|census| census.with_tag_label_requirements(rt.base().tag_label_requirements().clone()))
 }
 
 /// The owner-local dispatch order: the owner is the requester, declared
 /// by its own live census row. Without one, as when no local drain is
 /// running, the order is canonical.
 pub(crate) fn owner_dispatch_order(
-    rt: &OrbitRuntime,
+    rt: &Host,
     limits: &BTreeMap<String, ExecutorOsLimit>,
 ) -> DispatchOrder {
-    let census = rt.automation_machine_identity().and_then(|owner| {
-        let live = live_census(rt)?;
+    let census = rt.stored().automation_machine_identity().and_then(|owner| {
+        let live = live_census(rt.stored())?;
         let own = live
             .iter()
             .find(|entry| entry.machine_id == owner)?
@@ -86,7 +88,7 @@ pub(crate) fn owner_dispatch_order(
             .clone();
         Some(
             ExecutorCensus::new(owner, own, live)
-                .with_tag_label_requirements(rt.tag_label_requirements().clone()),
+                .with_tag_label_requirements(rt.base().tag_label_requirements().clone()),
         )
     });
     DispatchOrder {
@@ -101,7 +103,7 @@ pub(crate) fn owner_dispatch_order(
 /// no claim that would keep it live; a follower's drain is remote, so
 /// its row ages out by `seen_at` and its claims alone. `None`, with a
 /// warning, when the census cannot be read.
-fn live_census(rt: &OrbitRuntime) -> Option<Vec<ExecutorCensusEntry>> {
+fn live_census(rt: &Stored) -> Option<Vec<ExecutorCensusEntry>> {
     let mut live = match rt.stores().tasks().live_executor_census(Utc::now()) {
         Ok(live) => live,
         Err(error) => {
@@ -119,7 +121,7 @@ fn live_census(rt: &OrbitRuntime) -> Option<Vec<ExecutorCensusEntry>> {
     Some(live)
 }
 
-fn drain_running(rt: &OrbitRuntime, run_id: &str) -> bool {
+fn drain_running(rt: &Stored, run_id: &str) -> bool {
     matches!(
         rt.stores().jobs().get_job_run(run_id),
         Ok(Some(run)) if !run.state.is_terminal()
@@ -130,8 +132,8 @@ fn drain_running(rt: &OrbitRuntime, run_id: &str) -> bool {
 /// host's OS and verified browser kit, and the crews the drain's window
 /// can run (its preflight less provider-limit exclusions). Best effort:
 /// a row that cannot be written leaves the last one, which ages out.
-pub(crate) fn record_owner_census(rt: &OrbitRuntime, run_id: &str) {
-    let Some(owner) = rt.automation_machine_identity() else {
+pub(crate) fn record_owner_census(rt: &Run, run_id: &str) {
+    let Some(owner) = rt.stored().automation_machine_identity() else {
         return;
     };
     let crews = match crate::unit::pull_drain::crew_window(rt, run_id) {
@@ -157,15 +159,15 @@ pub(crate) fn record_owner_census(rt: &OrbitRuntime, run_id: &str) {
     let entry = ExecutorCensusEntry {
         machine_id: owner.to_string(),
         capability: ExecutorCapability {
-            os: rt.host_os(),
+            os: crate::runtime::host_os(rt.base()),
             crews,
-            browser_kit: rt.browser_kit_verified(),
-            labels: rt.machine_labels().to_vec(),
+            browser_kit: rt.host().browser_kit_verified(),
+            labels: rt.base().machine_labels().to_vec(),
         },
         run_id: run_id.to_string(),
         seen_at: Utc::now(),
     };
-    if let Err(error) = rt.stores().tasks().record_executor_census(&entry) {
+    if let Err(error) = rt.stored().stores().tasks().record_executor_census(&entry) {
         tracing::warn!(
             target: "orbit.core.admission",
             run_id,

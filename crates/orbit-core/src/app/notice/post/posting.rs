@@ -8,24 +8,104 @@ use orbit_types::record::{
 
 use super::request::{NoticePostRequest, validate_notice_post};
 use super::transaction::{self, NoticePostPlan, NoticePostSnapshot};
-use crate::OrbitRuntime;
 use crate::app::notice::NoticeResidentPort;
 use crate::app::notice::authority::{
-    NoticeCaller, NoticePoster, resident_control_line_poster, resolve_notice_poster,
+    MandateNoticePoster, NoticeCaller, NoticePoster, resident_control_line_poster,
+    resolve_notice_poster,
 };
 use crate::app::notice::{NoticeAudit, limit as limits, parse_notice_row, read, refuse};
+use crate::runtime::Run;
 
 /// What a post did, and the notice it left.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct NoticePostResult {
     pub notice: Notice,
     pub outcome: PostOutcome,
+    /// The post changed a stored global notice to workspace scope, so a read
+    /// of any workspace that listed it as global is stale. The dashboard API
+    /// reports it; tool and CLI output omit it.
+    #[serde(skip)]
+    pub narrowed: bool,
+}
+
+/// Mandate-scoped notice writer bound to a [`Run`].
+pub(crate) struct ResidentNoticeClient<'a>(pub(crate) &'a Run);
+
+impl ResidentNoticeClient<'_> {
+    /// Post one warn notice on behalf of a resident mandate after repeated
+    /// deferrals of an eligible partial-criteria hold (`unmet_criteria_held`).
+    pub(crate) fn post_shortfall_warn(
+        &self,
+        mandate_id: &str,
+        run_id: &str,
+        held_task_id: &str,
+        dedupe_key: &str,
+        consecutive_deferrals: usize,
+        reason: &str,
+    ) -> Result<NoticePostResult, OrbitError> {
+        let title = format!(
+            "Review {held_task_id}: partial shortfall deferred {consecutive_deferrals} cycles"
+        );
+        let body = format!(
+            "Mandate {mandate_id} holds `accept_shortfall` and deferred settling landed \
+             partial-criteria hold {held_task_id} for {consecutive_deferrals} consecutive \
+             cycles. Latest deferral reason: {reason}"
+        );
+        let request = NoticePostRequest {
+            kind: NoticeKind::Warn,
+            title: single_line(&title, limits::MAX_TITLE_CHARS as usize),
+            body: Some(single_line(&body, 1000)),
+            scope: None,
+            dedupe_key: Some(dedupe_key.to_string()),
+            linked_task: Some(held_task_id.to_string()),
+            close_on_linked_done: Some(true),
+            evidence: vec![orbit_types::record::NoticeEvidence {
+                kind: "task".into(),
+                value: held_task_id.to_string(),
+            }],
+            hosts: Vec::new(),
+            expires_in_hours: None,
+            expires_at: None,
+        };
+        let detail = serde_json::json!({
+            "kind": request.kind.as_str(),
+            "dedupe_key": request.dedupe_key,
+            "linked_task": request.linked_task,
+            "cause": "resident_shortfall_deferral",
+        });
+        self.post_with(request, detail, || {
+            MandateNoticePoster(self.0).shortfall_warn_poster(mandate_id, run_id)
+        })
+    }
+
+    fn post_with(
+        &self,
+        request: NoticePostRequest,
+        audit_detail: serde_json::Value,
+        poster: impl FnOnce() -> Result<NoticePoster, OrbitError>,
+    ) -> Result<NoticePostResult, OrbitError> {
+        let mut audit = NoticeAudit::new("post", None);
+        audit.detail = audit_detail;
+        let result = self
+            .0
+            .stored()
+            .ensure_coordination_task_write_permitted()
+            .and_then(|()| poster())
+            .and_then(|poster| post_notice_as(self.0, &poster, request, &mut audit));
+        if !result.as_ref().is_ok_and(|(_, repeated)| *repeated) {
+            audit.record(
+                self.0.stored(),
+                &result.as_ref().map(|(posted, _)| posted.notice.id.clone()),
+            );
+        }
+        result.map(|(posted, _)| posted)
+    }
 }
 
 /// Post a notice for `caller`, recording an audit row for the write or
 /// the refusal.
 pub fn post_notice(
-    rt: &OrbitRuntime,
+    rt: &Run,
     caller: &NoticeCaller,
     request: NoticePostRequest,
 ) -> Result<NoticePostResult, OrbitError> {
@@ -39,7 +119,7 @@ pub fn post_notice(
     let result = post_notice_unaudited(rt, caller, request, &mut audit);
     if !result.as_ref().is_ok_and(|(_, repeated)| *repeated) {
         audit.record(
-            rt,
+            rt.stored(),
             &result.as_ref().map(|(posted, _)| posted.notice.id.clone()),
         );
     }
@@ -47,12 +127,12 @@ pub fn post_notice(
 }
 
 fn post_notice_unaudited(
-    rt: &OrbitRuntime,
+    rt: &Run,
     caller: &NoticeCaller,
     request: NoticePostRequest,
     audit: &mut NoticeAudit,
 ) -> Result<(NoticePostResult, bool), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let poster = resolve_notice_poster(rt, caller)?;
     if let (Some(task_id), Some(status_key), Some(_)) = (
         poster.task_id.as_deref(),
@@ -65,18 +145,31 @@ fn post_notice_unaudited(
         // or observes it and leaves the final line alone.
         let mut request = Some(request);
         let mut posted = None;
-        rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-            let request = request.take().ok_or_else(|| {
-                OrbitError::Execution("the resident status post was already consumed".into())
+        rt.stored()
+            .stores()
+            .tasks()
+            .with_task_write_lock(task_id, &mut || {
+                let request = request.take().ok_or_else(|| {
+                    OrbitError::Execution("the resident status post was already consumed".into())
+                })?;
+                posted = Some(post_notice_as(rt, &poster, request, audit)?);
+                Ok(())
             })?;
-            posted = Some(post_notice_as(rt, &poster, request, audit)?);
-            Ok(())
-        })?;
         return posted.ok_or_else(|| {
             OrbitError::Execution("the resident status post was not executed".into())
         });
     }
     post_notice_as(rt, &poster, request, audit)
+}
+
+fn single_line(text: &str, max_chars: usize) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(max_chars)
+        .collect()
 }
 
 /// Replace a resident mandate's status line with the line a control
@@ -85,21 +178,12 @@ fn post_notice_unaudited(
 /// It is written as the mandate's own assignment: the next cycle's line
 /// replaces it in place once manager control permits cycling again.
 pub(crate) fn post_resident_control_line(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     title: &str,
     body: &str,
     lasting: bool,
 ) -> Result<NoticePostResult, OrbitError> {
-    let single_line = |text: &str, max_chars: usize| -> String {
-        text.split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .take(max_chars)
-            .collect()
-    };
     let request = NoticePostRequest {
         kind: NoticeKind::Info,
         title: single_line(title, limits::MAX_TITLE_CHARS as usize),
@@ -113,27 +197,18 @@ pub(crate) fn post_resident_control_line(
         expires_in_hours: None,
         expires_at: None,
     };
-    let mut audit = NoticeAudit::new("post", None);
-    audit.detail = serde_json::json!({
+    let detail = serde_json::json!({
         "kind": request.kind.as_str(),
         "dedupe_key": request.dedupe_key,
         "cause": "resident_control",
     });
-    let result = rt
-        .ensure_coordination_task_write_permitted()
-        .and_then(|()| resident_control_line_poster(rt, task_id, lasting))
-        .and_then(|poster| post_notice_as(rt, &poster, request, &mut audit));
-    if !result.as_ref().is_ok_and(|(_, repeated)| *repeated) {
-        audit.record(
-            rt,
-            &result.as_ref().map(|(posted, _)| posted.notice.id.clone()),
-        );
-    }
-    result.map(|(posted, _)| posted)
+    ResidentNoticeClient(rt).post_with(request, detail, || {
+        resident_control_line_poster(rt, task_id, lasting)
+    })
 }
 
 fn post_notice_as(
-    rt: &OrbitRuntime,
+    rt: &Run,
     poster: &NoticePoster,
     request: NoticePostRequest,
     audit: &mut NoticeAudit,
@@ -143,7 +218,7 @@ fn post_notice_as(
     let now = crate::app::notice::test_support::notice_post_time();
     #[cfg(not(feature = "test-support"))]
     let now = chrono::Utc::now();
-    let post = validate_notice_post(rt, poster, request)?;
+    let post = validate_notice_post(rt.stored(), poster, request)?;
     audit.detail["dedupe_key"] = serde_json::Value::String(post.dedupe_key.clone());
     if post.status_line
         && poster.run_id.is_some()
@@ -154,7 +229,7 @@ fn post_notice_as(
         // pause, takeover or stop. Keep the manager's final status,
         // including its expiry, rather than making that cycle fail.
         post.resolve_expiry(poster, now)?;
-        let notice = read::resident_status_line(rt, task_id)?.ok_or_else(|| {
+        let notice = read::resident_status_line(rt.stored(), task_id)?.ok_or_else(|| {
             refuse(
                 NoticeRefusalCode::InvalidField,
                 "the controlled resident has no status line to preserve; checkpoint and finish the admitted cycle",
@@ -168,21 +243,22 @@ fn post_notice_as(
             NoticePostResult {
                 notice,
                 outcome: PostOutcome::Updated,
+                narrowed: false,
             },
             false,
         ));
     }
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     let workspace = NoticeWorkspace {
-        name: read::notice_workspace_name(rt, &workspace_id),
+        name: read::notice_workspace_name(rt.base(), &workspace_id),
         id: workspace_id,
     };
-    let store = rt.sqlite_store()?;
+    let store = rt.stored().sqlite_store()?;
     let existing = store
         .read()?
         .notice()
         .list(NoticeScopeFilter::WorkspaceAndGlobal(&workspace.id))?;
-    let linked_done = read::linked_done_tasks(rt, &existing);
+    let linked_done = read::linked_done_tasks(rt.stored(), &existing);
     let events_since = match poster.class {
         // A resident's rate is hourly, like an orchestrator's.
         AuthorClass::Agent if poster.resident.is_some() => now - Duration::hours(1),
@@ -202,7 +278,7 @@ fn post_notice_as(
             AuthorClass::Operator | AuthorClass::Agent | AuthorClass::System => None,
         },
     };
-    let (row, outcome, repeated) = store.write(|tx| {
+    let (row, outcome, repeated, narrowed) = store.write(|tx| {
         let notices = tx.notice();
         let snapshot = NoticePostSnapshot {
             unclosed: notices.list_unclosed(&workspace.id)?,
@@ -215,11 +291,11 @@ fn post_notice_as(
             notices.purge_inactive(&workspace.id, purge_before)?;
         }
         match plan {
-            NoticePostPlan::Unchanged { row } => Ok((row, decided, true)),
+            NoticePostPlan::Unchanged { row } => Ok((row, decided, true, false)),
             NoticePostPlan::Insert { row, event } => {
                 notices.put(&row)?;
                 notices.put_event(&event)?;
-                Ok((row, decided, false))
+                Ok((row, decided, false, false))
             }
             NoticePostPlan::Update {
                 row,
@@ -233,7 +309,12 @@ fn post_notice_as(
                     )));
                 }
                 notices.put_event(&event)?;
-                Ok((row, decided, false))
+                let narrowed = row.scope != "global"
+                    && snapshot
+                        .unclosed
+                        .iter()
+                        .any(|before| before.id == row.id && before.scope == "global");
+                Ok((row, decided, false, narrowed))
             }
         }
     })?;
@@ -242,5 +323,12 @@ fn post_notice_as(
     audit.detail["outcome"] = serde_json::Value::String(outcome.as_str().to_string());
     audit.detail["request_fingerprint"] =
         serde_json::json!(post.request_fingerprint(poster, notice.scope));
-    Ok((NoticePostResult { notice, outcome }, repeated))
+    Ok((
+        NoticePostResult {
+            notice,
+            outcome,
+            narrowed,
+        },
+        repeated,
+    ))
 }

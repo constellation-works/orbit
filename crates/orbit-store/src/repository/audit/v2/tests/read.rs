@@ -10,9 +10,11 @@
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use orbit_common::storage::sqlite::sqlite_store_error;
 
-use super::super::rendezvous::{clear_tail_snapshot_rendezvous, set_tail_snapshot_rendezvous};
 use crate::Store;
 use crate::contract::{V2AuditEventFilter, V2AuditEventInsertParams, V2AuditEventTailPage};
+use crate::repository::audit::v2::rendezvous::{
+    clear_tail_snapshot_rendezvous, set_tail_snapshot_rendezvous,
+};
 
 const WORKSPACE: &str = "ws-tail";
 

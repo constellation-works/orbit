@@ -4,12 +4,13 @@ use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::plugin::is_full_commit_id;
 use orbit_types::task::{LightDeliveryDecision, SKIP_VALIDATION_TAG};
-use orbit_types::workflow::{KnownRedValidation, handoff::*};
+use orbit_types::workflow::KnownRedValidation;
+use orbit_types::workflow::handoff::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::lifecycle::invalid;
 use super::TaskCoordination;
 use super::review::known_red_validation;
+use crate::claim::lifecycle::invalid;
 use crate::contract::*;
 
 #[derive(serde::Deserialize)]

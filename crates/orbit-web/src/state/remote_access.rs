@@ -598,6 +598,7 @@ impl<G> Unpin for AllowanceBody<G> {}
 
 impl<G: Send + 'static> hyper::body::Body for AllowanceBody<G> {
     type Data = Bytes;
+
     type Error = axum::Error;
 
     fn poll_frame(

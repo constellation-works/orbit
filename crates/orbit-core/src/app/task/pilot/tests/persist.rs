@@ -11,22 +11,22 @@ use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
-use super::super::persist::lock_hook::{self, Point};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
+use crate::app::task::pilot::persist::lock_hook::{self, Point};
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
-use crate::application::contracts::EngineHostPort;
-use crate::application::test_support::runtime_with_workspace_config;
+use crate::composition::tests::fixture::runtime_with_workspace_config;
+use crate::runtime::Run;
 
 pub(super) struct Workspace {
     _root: TempDir,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) repo: PathBuf,
 }
 
 pub(super) fn workspace(config_toml: Option<&str>) -> Workspace {
     let (root, runtime, _) = runtime_with_workspace_config(config_toml);
-    let repo = runtime.paths().repo_root.clone();
+    let repo = runtime.base().paths().repo_root.clone();
     git(&repo, &["init"]);
     git(&repo, &["checkout", "-b", "main"]);
     git(&repo, &["config", "user.name", "Orbit Test"]);
@@ -81,7 +81,7 @@ pub(super) fn proof(prepared: &Value) -> (String, String) {
     (revision, tree)
 }
 
-fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
+fn add_task(runtime: &Run, title: &str, status: TaskStatus) -> Task {
     task::add_task(
         runtime,
         TaskAddParams {
@@ -115,7 +115,7 @@ fn prepare(workspace: &Workspace, task_id: &str) -> Value {
 }
 
 fn apply_naming_blockers(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     prepared: &Value,
     blocked_by: &[String],
 ) -> Result<Value, String> {
@@ -191,8 +191,9 @@ fn overlapping_pilot_graphs_lock_in_order_and_refuse_the_closing_edge() {
     let first_prepared = prepare(&workspace, &a);
     let second_prepared = prepare(&workspace, &c);
 
-    let paths = workspace.runtime.paths().clone();
-    let open = || OrbitRuntime::from_roots(&paths.global_dir, &paths.orbit_dir).expect("runtime");
+    let paths = workspace.runtime.base().paths().clone();
+    let open =
+        || crate::composition::from_roots(&paths.global_dir, &paths.orbit_dir).expect("runtime");
     let discovered = Arc::new(Barrier::new(2));
     let (first_locked, first_holds_locks) = mpsc::channel();
     let second_discoveries = Arc::new(AtomicUsize::new(0));
@@ -260,7 +261,7 @@ fn overlapping_pilot_graphs_lock_in_order_and_refuse_the_closing_edge() {
         "the second application rediscovers the graph the first one grew"
     );
     let dependencies = |id: &String| {
-        task::get_task(&workspace.runtime, id)
+        task::get_task(workspace.runtime.stored(), id)
             .expect("task")
             .dependencies()
     };
@@ -338,7 +339,7 @@ fn seeded_scope_is_retained_when_pilot_widens_selectors() {
         .expect("apply pilot widening");
     assert_eq!(output["status"], "succeeded", "{output}");
     assert_eq!(output["applied_count"], 1, "{output}");
-    let updated = task::get_task(&workspace.runtime, &task.id).expect("task");
+    let updated = task::get_task(workspace.runtime.stored(), &task.id).expect("task");
     let mut selectors = updated.context_files.clone();
     selectors.sort();
     assert_eq!(
@@ -348,7 +349,7 @@ fn seeded_scope_is_retained_when_pilot_widens_selectors() {
     );
 }
 
-fn apply_finding_invalid(runtime: &OrbitRuntime, prepared: &Value) -> Value {
+fn apply_finding_invalid(runtime: &Run, prepared: &Value) -> Value {
     let task = &prepared["tasks"][0];
     let (revision, tree) = proof(prepared);
     runtime
@@ -422,7 +423,7 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
         )
         .expect("add finding");
         let prepared = prepare(&workspace, &task.id);
-        let paths = workspace.runtime.paths().clone();
+        let paths = workspace.runtime.base().paths().clone();
         let id = task.id.clone();
         let edit = matches!(change, Change::Edit);
         let settle = matches!(change, Change::Settle);
@@ -430,8 +431,8 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
             if point != Point::BeforeFindingRejection {
                 return;
             }
-            let runtime =
-                OrbitRuntime::from_roots(&paths.global_dir, &paths.orbit_dir).expect("runtime");
+            let runtime = crate::composition::from_roots(&paths.global_dir, &paths.orbit_dir)
+                .expect("runtime");
             if edit {
                 task::update_task(
                     &runtime,
@@ -458,24 +459,26 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
         let applied = apply_finding_invalid(&workspace.runtime, &prepared);
         lock_hook::set(None);
         let rejection = &applied["tasks"][0]["finding_rejection"];
-        let current = task::get_task(&workspace.runtime, &task.id).expect("task");
+        let current = task::get_task(workspace.runtime.stored(), &task.id).expect("task");
         let verdict =
-            task::finding_verification(&workspace.runtime, &task.id).expect("read verdict");
+            task::finding_verification(workspace.runtime.stored(), &task.id).expect("read verdict");
         match change {
             Change::Untouched => {
                 assert_eq!(rejection["recorded"], true, "{applied}");
                 assert_eq!(current.status, TaskStatus::Rejected);
                 assert!(verdict.is_some());
                 // Replaying the same application records nothing twice.
-                let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
+                let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
                 let replay = apply_finding_invalid(&workspace.runtime, &prepared);
                 assert_eq!(
-                    task::get_task_history(&workspace.runtime, &task.id).unwrap(),
+                    task::get_task_history(workspace.runtime.stored(), &task.id).unwrap(),
                     history,
                     "{replay}"
                 );
                 assert_eq!(
-                    task::get_task(&workspace.runtime, &task.id).unwrap().status,
+                    task::get_task(workspace.runtime.stored(), &task.id)
+                        .unwrap()
+                        .status,
                     TaskStatus::Rejected
                 );
             }
@@ -501,12 +504,14 @@ fn a_task_deleted_before_graph_discovery_is_stale() {
     let workspace = workspace(None);
     let task = add_task(&workspace.runtime, "deleted", TaskStatus::Proposed);
     let prepared = prepare(&workspace, &task.id);
-    let paths = workspace.runtime.paths().clone();
+    let paths = workspace.runtime.base().paths().clone();
     let id = task.id.clone();
     lock_hook::set(Some(Box::new(move |point| {
         if point == Point::BeforeDiscovery {
             task::delete_task(
-                &OrbitRuntime::from_roots(&paths.global_dir, &paths.orbit_dir).expect("runtime"),
+                crate::composition::from_roots(&paths.global_dir, &paths.orbit_dir)
+                    .expect("runtime")
+                    .stored(),
                 &id,
             )
             .expect("delete the task");

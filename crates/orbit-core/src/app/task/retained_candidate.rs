@@ -20,13 +20,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
 use super::TaskRunReadPort;
-use crate::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// Changed paths of a retained candidate listed in the agent input and in an
 /// escalation; the rest are counted.
 const MAX_CANDIDATE_PATHS: usize = 20;
+
 /// Bounds on reading a retained candidate's status.
 const CANDIDATE_STATUS_TIMEOUT: StdDuration = StdDuration::from_secs(30);
+
 const CANDIDATE_STATUS_LIMIT: usize = 256 * 1024;
 
 /// Largest retained final-recovery patch an operator can adopt.
@@ -222,7 +225,7 @@ struct CandidatePathListing {
 /// Locate the failed run's worktree by the rule its setup used and list
 /// what it changed, without writing to it.
 pub(crate) fn retained_candidate(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     failed_run_id: Option<&str>,
     failed_run: Option<&JobRun>,
@@ -233,7 +236,7 @@ pub(crate) fn retained_candidate(
     };
     let Some(run) = failed_run else {
         return absent(match &task.job_run_machine {
-            Some(location) if !rt.task_run_is_local(task) => format!(
+            Some(location) if !rt.stored().task_run_is_local(task) => format!(
                 "run {run_id} executed on {} ({}); its worktree is on that machine",
                 location
                     .machine_name
@@ -244,8 +247,8 @@ pub(crate) fn retained_candidate(
             _ => format!("run {run_id} has no record on this machine"),
         });
     };
-    let repo_root = &rt.paths().repo_root;
-    let paths = match run_worktree_paths(rt.env(), repo_root, run) {
+    let repo_root = &rt.base().paths().repo_root;
+    let paths = match run_worktree_paths(rt.base().env(), repo_root, run) {
         Ok(paths) => paths,
         Err(error) => return absent(format!("run {run_id} names no worktree: {error}")),
     };
@@ -291,10 +294,7 @@ pub(crate) fn retained_candidate(
 /// adoption. `Ok(None)` is a clean checkout. Refuses (`Err`) a missing
 /// checkout, untracked or unmerged paths, an incomplete listing and a
 /// patch beyond the adoption limit: none of those is an exact patch.
-pub(crate) fn retained_patch(
-    rt: &OrbitRuntime,
-    run: &JobRun,
-) -> Result<Option<RetainedPatch>, String> {
+pub(crate) fn retained_patch(rt: &Base, run: &JobRun) -> Result<Option<RetainedPatch>, String> {
     let paths = run_worktree_paths(rt.env(), &rt.paths().repo_root, run)
         .map_err(|error| format!("run {} names no worktree: {error}", run.run_id))?;
     let Some(worktree) = paths.into_iter().find(|path| path.is_dir()) else {

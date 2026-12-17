@@ -8,7 +8,7 @@ use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode};
 use orbit_tools::github_quota::{self, FixtureGh, GithubQuotaPolicy, GithubQuotaStore};
 use tempfile::TempDir;
 
-use super::super::process::execute_with_transient_retry;
+use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
 
 const CHECK_RUNS: [&str; 2] = ["api", "repos/o/r/commits/abc/check-runs"];
 
@@ -34,7 +34,8 @@ fn held_core_refuses_a_delivery_read_before_gh_runs() {
         timeout_ms: None,
         stdin_mode: StdinMode::Null,
         environment_mode: EnvironmentMode::ClearAndSet(
-            crate::executor::automation::vcs::git::gh_environment(&orbit_common::Env::capture()),
+            crate::executor::automation::vcs::git::gh_environment(&orbit_common::Env::capture())
+                .unwrap(),
         ),
         debug: false,
     };
@@ -98,4 +99,29 @@ fn rate_limited_private_vcs_read_carries_the_typed_throttle() {
     assert_eq!(throttle.principal.as_deref(), Some("user ID 42"));
     assert_eq!(throttle.local_core_hold, None);
     assert_eq!(gh.calls(), vec![CHECK_RUNS.join(" ")]);
+}
+
+/// Lane L1: a delivery `gh` child gets only the cleared `gh` environment.
+#[cfg(unix)]
+#[test]
+fn delivery_gh_children_get_only_the_gh_environment() {
+    let scratch = TempDir::new().unwrap();
+    let gh = FixtureGh::create(scratch.path(), false).unwrap();
+    let env = orbit_common::Env::from_vars([
+        ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ("HOME".to_string(), scratch.path().display().to_string()),
+        ("GH_TOKEN".to_string(), "operator-token".to_string()),
+        ("ANTHROPIC_API_KEY".to_string(), "provider-key".to_string()),
+        ("ORBIT_TASK_ID".to_string(), "ORB-1".to_string()),
+    ]);
+    execute_with_transient_retry(&env, &gh.program(), &args(), None, 10_000, "check runs").unwrap();
+    assert!(
+        gh.last_environment_names()
+            .iter()
+            .any(|name| name == "GH_TOKEN")
+    );
+    assert_eq!(
+        gh.last_environment_outside_gh_allowlist(),
+        Vec::<String>::new()
+    );
 }

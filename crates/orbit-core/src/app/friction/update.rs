@@ -10,10 +10,10 @@ use serde_json::Value;
 
 use super::record::{parse_status, record_to_json_with_tag_normalizations, rehome_to_json};
 use super::reference::{Target, Write};
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 pub(super) fn update(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &OperationInput,
     hub_granted: bool,
 ) -> Result<Value, OrbitError> {
@@ -65,7 +65,9 @@ pub(super) fn update(
     // A replica's only friction mutation is resolving an existing host-local
     // legacy record. Refuse every other update before reference resolution so
     // a missing ID cannot turn an unauthorized write into a not-found oracle.
-    if runtime.role().is_replica() && !(edits.status == Some(FrictionStatus::Resolved) && !moving) {
+    if runtime.base().role().is_replica()
+        && !(edits.status == Some(FrictionStatus::Resolved) && !moving)
+    {
         runtime.ensure_coordination_task_write_permitted()?;
     }
     let target = Target::resolve(runtime, &id, hub_granted)?;

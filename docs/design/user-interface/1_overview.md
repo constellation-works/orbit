@@ -4,11 +4,11 @@ type: design
 title: "User Interface — Overview"
 owner: gemini
 created_date: 2026-04-26
-updated_date: 2026-12-05
+updated_date: 2026-12-16
 last_validated: 2026-12-05
 status: Draft
 stage: shipped
-next: "Build compact viewports phase 1, the small shell [ORB-29233]"
+next: "File compact viewports phase 4, scope selects in the header at wide (no task yet)"
 feature: user-interface
 doc_role: overview
 tags: ["user-interface"]
@@ -96,8 +96,9 @@ Selecting a row switches host and workspace. Legacy `#drain`, `#drain/start` and
 workspace on the addressed host. Each row includes `workspace_id`, `workspace_name`,
 `phase`, `slots_used`, `slots_ceiling`, `eligible_count`, `top_wait_reason`,
 `holds`, and `queued_drains` (readiness's windows waiting for the live one).
-`drain_phase`, `pull_active`, and `pull_admissions_stopped` preserve independent
-drain/pull states for Settings Hosts, including a pull concurrent with a drain.
+`drain_phase`, `owner_admissions_stopped`, `pull_active`, and `pull_admissions_stopped`
+preserve independent drain/pull states for Settings Hosts, including a pull concurrent with a drain.
+`holds` merges the owner and pull admission stops, so read `owner_admissions_stopped` for the owner's.
 These fields are null on unavailable workspaces. Failed/inactive workspaces stay visible with `phase: "unavailable"`, an
 `error`, and null counts. Counts use the read-only readiness snapshot (up to 500
 tasks); `counts_truncated` marks a lower bound, displayed with `+`. The top wait
@@ -137,12 +138,16 @@ writes are performed.
 | CLI adapter | `crates/orbit-cli/src/command/web.rs` | Delegates `serve` and `connect` to `orbit-web`. |
 | Theme rules | `./specs/theme.md` | Canon Refined tokens and visual invariants. |
 | Workspace navigation across hosts (proposed) | `./specs/workspace-navigation.md` | One entry per logical workspace, owner routing, follower capacity lanes and a multi-workspace scope. Not implemented. |
-| Compact viewports (approved, not built) | `./specs/compact-viewports.md` | Layout below 1316px: icon rail and measured list and pane floors at medium; one header row and a bottom bar at small. Not implemented. |
+| Compact viewports (phases 1–3 built) | `./specs/compact-viewports.md` | Layout below 1316px: icon rail and measured list and pane floors at medium; one header row and a bottom bar at small. [ORB-29230] approved the design; [ORB-29233] built the small shell, [ORB-29234] the small Tasks view and [ORB-29235] the medium tier. Phase 4 (scope selects in the header at wide) is not filed. |
 | Dashboard implementation | [crates/orbit-web/src/serve.rs](../../../crates/orbit-web/src/serve.rs), [assets.rs](../../../crates/orbit-web/src/assets.rs), [state/](../../../crates/orbit-web/src/state/), [api/](../../../crates/orbit-web/src/api/) | HTTP server, embedded dashboard assets, workspace state, and API routing. |
 
 ## Task References
 
 - [T20260427-29] introduced the Canon Refined UI direction.
 - [T20260430-24] tightened the UI design docs against shared conventions.
+- [ORB-29230] designed the compact viewport layout and carried its approval.
+- [ORB-29233] built compact viewports phase 1, the small shell.
+- [ORB-29234] built compact viewports phase 2, the small Tasks view.
+- [ORB-29235] built compact viewports phase 3, the medium tier.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

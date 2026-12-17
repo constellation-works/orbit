@@ -31,6 +31,7 @@ import {
   isAggregateView,
   onWorkspaceChange,
   postJson,
+  pressHeaders,
   requestJson,
   syncNodes,
 } from './common.js';
@@ -363,7 +364,7 @@ async function enableFromDiagnostic(plugin, scope, button) {
   let failure = null;
   try {
     await postJson(`/api/plugins/${encodeURIComponent(plugin.name)}/enable`, { scope });
-    onRefreshRequested();
+    if (enableOriginates(request)) await onRefreshRequested();
   } catch (error) {
     failure = error?.message || String(error);
   }
@@ -738,6 +739,7 @@ async function releaseConfirmation(base, body, confirmation, visit) {
       headers: {
         accept: "application/json",
         "content-type": "application/json",
+        ...(await pressHeaders()),
       },
       body: JSON.stringify({ ...body, confirmation }),
     });

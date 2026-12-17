@@ -146,6 +146,6 @@ retained worktree.
 
 A failed attempt that reached implementation or left work behind is a resume
 candidate, not a successor to set aside
-([stuck job runs](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-18-stuck-job-runs.md#a-cancelled-published-source-repair)).
+([source-repair recovery](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-29-source-repair-recovery.md#a-cancelled-published-source-repair)).
 Diagnose the named missing receipt or identity mismatch, then reinspect; never
 invent a checkpoint, copy another run's admission, or weaken gates.

@@ -5,12 +5,12 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-fn pilot_comment(runtime: &OrbitRuntime, task: &str, rationale: &str) {
+fn pilot_comment(runtime: &Run, task: &str, rationale: &str) {
     let assessment = json!({
         "disposition": "selectors", "confidence": "high", "recommended_crew": "fixture-crew",
         "recommended_complexity": "medium",
@@ -25,7 +25,7 @@ fn pilot_comment(runtime: &OrbitRuntime, task: &str, rationale: &str) {
     comment_as(runtime, task, &message, "task-pilot");
 }
 
-fn comment_as(runtime: &OrbitRuntime, task: &str, message: &str, actor: &str) {
+fn comment_as(runtime: &Run, task: &str, message: &str, actor: &str) {
     task::update_task_as_human(
         runtime,
         task,
@@ -38,9 +38,9 @@ fn comment_as(runtime: &OrbitRuntime, task: &str, message: &str, actor: &str) {
     .unwrap();
 }
 
-fn runtime_at(global: &std::path::Path, workspace: &std::path::Path) -> OrbitRuntime {
+fn runtime_at(global: &std::path::Path, workspace: &std::path::Path) -> Run {
     crate::scenarios::require_isolated_mutable_fixture("task_context_comment_budget::runtime_at");
-    OrbitRuntime::from_roots(global, workspace).unwrap()
+    orbit_core::composition::from_roots(global, workspace).unwrap()
 }
 
 #[test]

@@ -11,7 +11,7 @@ use orbit_core::app::auto_task::{SchedulerOptions, run_auto_task_scheduler_at};
 use orbit_core::app::auto_task::{cursor_state_path, cursor_store};
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::task::{TaskArtifact, TaskStatus, TaskType};
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, SWEEP_CURSOR_ARTIFACT};
 use serde_json::Value;
@@ -239,9 +239,9 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
         ],
     );
     let head = git(&repo, &["rev-parse", "HEAD"]);
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     assert_eq!(
-        runtime.paths().repo_root.canonicalize().unwrap(),
+        runtime.base().paths().repo_root.canonicalize().unwrap(),
         repo.canonicalize().unwrap()
     );
 
@@ -279,7 +279,7 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     )
     .unwrap_or_else(|error| panic!("file the roll-up: {error}"));
     assert_eq!(
-        orbit_core::app::auto_task::open_auto_task_instance(&runtime, &definition)
+        orbit_core::app::auto_task::open_auto_task_instance(runtime.stored(), &definition)
             .unwrap_or_else(|error| panic!("read open instances: {error}")),
         Some(task.id.to_string()),
         "an open roll-up is an open sweep, so skip_if_open mints no second set"
@@ -329,7 +329,7 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     assert!(outcome.errors.is_empty(), "{outcome:?}");
     assert_eq!(outcome.reports.len(), 1);
     assert_eq!(outcome.reports[0].action, "skipped", "{outcome:?}");
-    let state = cursor_store(&cursor_state_path(&runtime.paths().state_dir))
+    let state = cursor_store(&cursor_state_path(&runtime.base().paths().state_dir))
         .read()
         .auto_task()
         .get()
@@ -405,7 +405,7 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     assert_eq!(next_tick.reports.len(), 1, "{next_tick:?}");
     assert_eq!(next_tick.reports[0].action, "fired", "{next_tick:?}");
     assert!(
-        orbit_core::app::auto_task::open_auto_task_instance(&runtime, &definition)
+        orbit_core::app::auto_task::open_auto_task_instance(runtime.stored(), &definition)
             .unwrap()
             .is_some(),
         "an inconclusive symbolic cursor leaves the next sweep eligible to mint"
@@ -445,7 +445,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
-fn complete(runtime: &OrbitRuntime, id: &str) {
+fn complete(runtime: &Run, id: &str) {
     task::force_update_task_with_identity(
         runtime,
         id,
@@ -460,7 +460,7 @@ fn complete(runtime: &OrbitRuntime, id: &str) {
 }
 
 fn scheduler_report(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     now: chrono::DateTime<Utc>,
 ) -> orbit_core::app::auto_task::AutoTaskFireReport {
     let mut outcome =
@@ -474,7 +474,7 @@ fn scheduler_report(
 /// the `ac_specificity` findings. Going through `lint_task` keeps the check on
 /// the public surface the operator sees.
 fn ac_specificity_messages(criteria: &[String]) -> Vec<String> {
-    let runtime = OrbitRuntime::in_memory()
+    let runtime = orbit_core::composition::in_memory()
         .unwrap_or_else(|error| panic!("build in-memory runtime: {error}"));
     let task = task::add_task(
         &runtime,
@@ -485,7 +485,7 @@ fn ac_specificity_messages(criteria: &[String]) -> Vec<String> {
         },
     )
     .unwrap_or_else(|error| panic!("mint a task from the template criteria: {error}"));
-    task::lint_task(&runtime, task.id.as_str())
+    task::lint_task(runtime.stored(), task.id.as_str())
         .unwrap_or_else(|error| panic!("lint the minted task: {error}"))
         .findings
         .into_iter()
@@ -713,5 +713,110 @@ fn escalation_triage_holds_no_operator_only_tool() {
             && !disallowed.contains(&"orbit.friction:add")
             && !disallowed.contains(&"orbit.friction"),
         "the triager records pilot-warning dispositions and Orbit-defect frictions: {disallowed:?}"
+    );
+}
+
+/// The weekly `security-review` default keeps its weekly disabled cadence,
+/// declares artifact and task tools, requires a pinned commit and evidence or
+/// explicit gaps with follow-up owners across all five calibrated trust
+/// boundaries plus prior confirmed misses from private owner records, and
+/// distinguishes clean zero-finding coverage from incomplete coverage.
+#[test]
+fn security_review_template_requires_boundary_evidence_and_prior_miss_guards() {
+    let source = BUNDLED_AUTO_TASKS
+        .iter()
+        .find_map(|(name, source)| (*name == "security-review").then_some(*source))
+        .unwrap_or_else(|| panic!("security-review is a bundled auto-task"));
+    let definition = parse_template("security-review", source);
+    assert!(!definition.enabled, "security-review ships disabled");
+    assert!(
+        matches!(
+            &definition.schedule,
+            AutoTaskSchedule::Cron { cron, .. } if cron == "0 8 * * 1"
+        ),
+        "security-review keeps the weekly Monday 08:00 cadence: {:?}",
+        definition.schedule
+    );
+    for tag in ["security-review", "no-diff-expected"] {
+        assert!(
+            definition
+                .template
+                .tags
+                .iter()
+                .any(|existing| existing == tag),
+            "security-review must carry tag {tag}"
+        );
+    }
+    for tool in [
+        "orbit.search",
+        "orbit.task.add",
+        "orbit.task.artifact:get",
+        "orbit.task.artifact:put",
+        "orbit.task.list",
+        "orbit.task.show",
+    ] {
+        assert!(
+            has_required_tool(&definition, tool),
+            "security-review calls {tool} and must declare it in required_tools"
+        );
+    }
+
+    let description = &definition.template.description;
+    for required_clause in [
+        "source_revision",
+        "role-and-room-authorization",
+        "secret-handling-in-shipped-procedures",
+        "update-provenance",
+        "command-rendering",
+        "generated-context-trust",
+        "follow_up_owner",
+        "prior_misses",
+        "checklist_updated",
+        "guard_status",
+        "security-review-evidence.json",
+        "\"clean\"",
+        "\"incomplete\"",
+        "private",
+    ] {
+        assert!(
+            description.contains(required_clause),
+            "security-review template description must specify {required_clause}"
+        );
+    }
+
+    let criteria = definition.template.acceptance_criteria.join("\n");
+    for required_criterion in [
+        "role-and-room-authorization",
+        "secret-handling-in-shipped-procedures",
+        "update-provenance",
+        "command-rendering",
+        "generated-context-trust",
+        "private owner records",
+        "checklist change",
+        "surviving regression guard",
+        "security-review-evidence.json",
+        "incomplete",
+        "clean",
+    ] {
+        assert!(
+            criteria.contains(required_criterion),
+            "security-review acceptance criteria must require {required_criterion}"
+        );
+    }
+
+    let attachments = tool_payloads(description, "orbit.task.artifact");
+    assert!(
+        attachments.iter().any(|payload| {
+            payload["action"] == "get" && payload["path"] == "security-review-evidence.json"
+        }),
+        "security-review must carry a valid artifact get payload: {attachments:?}"
+    );
+    assert!(
+        attachments.iter().any(|payload| {
+            payload["action"] == "put"
+                && payload["path"] == "security-review-evidence.json"
+                && payload["source_path"] == ".orbit/tmp/security-review-evidence.json"
+        }),
+        "security-review must carry a valid artifact put payload: {attachments:?}"
     );
 }

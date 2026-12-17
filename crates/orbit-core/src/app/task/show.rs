@@ -6,14 +6,15 @@ use serde_json::{Value, json};
 use super::json::{serialize_task_show, task_fields_to_json_from_row};
 use super::lifecycle::delivery;
 use super::listing::projection_fields;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRow;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::stored::task_access::ListedRow;
 
 /// `orbit.task.show`: the full record, a field projection, or the delivery
 /// observation.
-pub(super) fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+pub(super) fn show(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let id = input.required_string("id")?;
     let fields = projection_fields(input)?;
     if fields.as_ref().is_some_and(|projection| {
@@ -36,7 +37,7 @@ pub(super) fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
             "`run_id` selects a delivery run and requires `field: \"{TASK_SHOW_DELIVERY_FIELD}\"`"
         )));
     }
-    let row = show_task_row(runtime, &id)?;
+    let row = show_task_row(runtime.stored(), &id)?;
     match fields {
         Some(projection) => {
             let projected = task_fields_to_json_from_row(
@@ -64,50 +65,21 @@ pub(super) fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
 /// listed row, and only when that row reports an unavailable pilot
 /// assessment. A worker's rows are the owner's projections: the task access
 /// assembles the row from them, and a corrupt bundle asks the owner for
-/// `listed_task`.
-fn show_task_row(runtime: &OrbitRuntime, id: &str) -> Result<TaskRow, OrbitError> {
-    runtime.stored().task().row_or(id, |error| {
+/// `listed_task`. An owner that does not serve that projection leaves the
+/// original read error.
+fn show_task_row(runtime: &Stored, id: &str) -> Result<TaskRow, OrbitError> {
+    runtime.task().row_or(id, |error| {
         if is_show_not_found(&error) {
             return Err(error);
         }
         match task::listed_task_row(runtime, id)? {
             ListedRow::Row(row) if pilot_assessment_unavailable(runtime, &row) => Ok(*row),
-            ListedRow::Unserved(projected) if unknown_worker_read_projection(&projected) => {
-                legacy_listed_show_row(runtime, id, error)
-            }
             ListedRow::Row(_) | ListedRow::Absent | ListedRow::Unserved(_) => Err(error),
         }
     })
 }
 
-/// Owners that predate the `listed_task` projection still serve the readout
-/// through the workspace list. A current owner never takes this path.
-fn legacy_listed_show_row(
-    runtime: &OrbitRuntime,
-    id: &str,
-    error: OrbitError,
-) -> Result<TaskRow, OrbitError> {
-    let Some(task) = task::list_tasks(runtime)?
-        .into_iter()
-        .find(|task| task.id == id)
-    else {
-        return Err(error);
-    };
-    let comments = task::get_task_comments(runtime, id)?;
-    let row = TaskRow {
-        task,
-        comments,
-        history: task::get_task_history(runtime, id)?,
-        artifacts: task::get_task_artifact_manifest(runtime, id)?,
-    };
-    if pilot_assessment_unavailable(runtime, &row) {
-        Ok(row)
-    } else {
-        Err(error)
-    }
-}
-
-fn pilot_assessment_unavailable(runtime: &OrbitRuntime, row: &TaskRow) -> bool {
+fn pilot_assessment_unavailable(runtime: &Stored, row: &TaskRow) -> bool {
     crate::app::task::pilot::task_pilot_warning_findings(runtime, &row.task, &row.comments, &|_| {
         false
     })
@@ -126,8 +98,4 @@ fn is_show_not_found(error: &OrbitError) -> bool {
             ..
         }
     )
-}
-
-fn unknown_worker_read_projection(error: &OrbitError) -> bool {
-    error.to_string().contains("unknown worker read projection")
 }

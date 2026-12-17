@@ -108,13 +108,6 @@ pub(super) struct Owner {
     orbit_dir: PathBuf,
 }
 
-/// One admitted claim and the invocation its unbound leaf acts under.
-pub(super) struct Admitted {
-    request_id: String,
-    pub(super) claim: ExecutionClaim,
-    ship: AdmissionShipContract,
-}
-
 impl Owner {
     /// A partition holding `tasks` backlog tasks with disjoint footprints.
     pub(super) fn open(tasks: usize) -> Self {
@@ -235,6 +228,13 @@ impl Owner {
             ship: request.ship,
         }
     }
+}
+
+/// One admitted claim and the invocation its unbound leaf acts under.
+pub(super) struct Admitted {
+    request_id: String,
+    pub(super) claim: ExecutionClaim,
+    ship: AdmissionShipContract,
 }
 
 impl Admitted {

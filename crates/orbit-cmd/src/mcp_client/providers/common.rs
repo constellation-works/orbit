@@ -28,16 +28,6 @@ pub enum ServerLaunch<'a> {
     Federated { operator: bool },
 }
 
-impl Default for ServerLaunch<'_> {
-    fn default() -> Self {
-        Self::Local {
-            operator: false,
-            workspace: None,
-            orbit_root: None,
-        }
-    }
-}
-
 impl<'a> ServerLaunch<'a> {
     pub const fn local(operator: bool, workspace: Option<&'a str>) -> Self {
         Self::Local {
@@ -76,6 +66,16 @@ impl<'a> ServerLaunch<'a> {
         match self {
             Self::Local { orbit_root, .. } => orbit_root,
             Self::Federated { .. } => None,
+        }
+    }
+}
+
+impl Default for ServerLaunch<'_> {
+    fn default() -> Self {
+        Self::Local {
+            operator: false,
+            workspace: None,
+            orbit_root: None,
         }
     }
 }
@@ -220,4 +220,17 @@ pub(super) fn preserve_json_operator(entry: &serde_json::Value) -> bool {
         .get("args")
         .and_then(serde_json::Value::as_array)
         .is_some_and(|args| preserve_operator(args.iter().filter_map(serde_json::Value::as_str)))
+}
+
+pub(super) fn remove_json_server(
+    root: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    server_id: &str,
+) {
+    if let Some(servers) = root.get_mut(key).and_then(serde_json::Value::as_object_mut) {
+        servers.remove(server_id);
+        if servers.is_empty() {
+            root.remove(key);
+        }
+    }
 }

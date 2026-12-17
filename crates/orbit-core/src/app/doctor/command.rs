@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::task;
+use crate::runtime::Run;
 
 /// Warn when the volume holding `.orbit` has less than this many free bytes.
 pub(super) const DISK_WARN_BYTES: u64 = 1024 * 1024 * 1024; // 1 GiB
@@ -17,75 +18,82 @@ pub(super) const DISK_FAIL_PCT: f64 = 1.0;
 /// diagnosis: probe failures surface as `Warning`/`Error` rows and absent
 /// subsystems as `Skipped`.
 pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
-    DoctorProbe::many("config", |probe| doctor_check_config(probe.runtime)),
+    DoctorProbe::many("config", |probe| doctor_check_config(probe.runtime.base())),
     DoctorProbe::many("retired-config-keys", |probe| {
-        super::retired_config::doctor_check_retired_config_keys(probe.runtime)
+        super::retired_config::doctor_check_retired_config_keys(probe.runtime.base())
     }),
     DoctorProbe::many("retired-scripts", |probe| {
-        super::retired_config::doctor_check_retired_scripts(probe.runtime)
+        super::retired_config::doctor_check_retired_scripts(probe.runtime.base())
     }),
     DoctorProbe::one("database", |probe| {
-        doctor_check_database(probe.runtime, probe.deep)
+        doctor_check_database(probe.runtime.base(), probe.deep)
     }),
-    DoctorProbe::one("disk-space", |probe| doctor_check_disk_space(probe.runtime)),
+    DoctorProbe::one("disk-space", |probe| {
+        doctor_check_disk_space(probe.runtime.base())
+    }),
     DoctorProbe::one("search-index", |probe| {
-        doctor_check_search_index(probe.runtime)
+        doctor_check_search_index(probe.runtime.stored())
     })
     .slow(),
     DoctorProbe::one("stale-locks", |probe| {
-        doctor_check_stale_locks(probe.runtime)
+        doctor_check_stale_locks(probe.runtime.base())
     }),
-    DoctorProbe::one("job-runs", |probe| doctor_check_job_runs(probe.runtime)),
+    DoctorProbe::one("job-runs", |probe| {
+        doctor_check_job_runs(probe.runtime.stored())
+    }),
     DoctorProbe::one("pull-settlements", |probe| {
-        doctor_check_pull_settlements(probe.runtime)
+        doctor_check_pull_settlements(probe.runtime.stored())
     }),
     DoctorProbe::one("pull-protocol", |probe| {
-        doctor_check_pull_protocol(probe.runtime)
+        doctor_check_pull_protocol(probe.runtime.host())
     }),
-    DoctorProbe::one("pull-gates", |probe| doctor_check_pull_gates(probe.runtime)),
+    DoctorProbe::one("pull-gates", |probe| {
+        doctor_check_pull_gates(probe.runtime.host())
+    }),
     DoctorProbe::one("task-reservations", |probe| {
-        doctor_check_task_reservations(probe.runtime)
+        doctor_check_task_reservations(probe.runtime.stored())
     }),
     DoctorProbe::one("task-relations", |probe| {
-        doctor_check_task_relations(probe.runtime)
+        doctor_check_task_relations(probe.runtime.base())
     })
     .slow(),
     DoctorProbe::one("infra-blocked-tasks", |probe| {
-        doctor_check_infra_blocked_tasks(probe.runtime)
+        doctor_check_infra_blocked_tasks(probe.runtime.stored())
     }),
     DoctorProbe::one("blocked-task-recovery", |probe| {
-        doctor_check_blocked_task_recovery(probe.runtime)
+        doctor_check_blocked_task_recovery(probe.runtime.stored())
     }),
     DoctorProbe::one("automation-consumers", |probe| {
         doctor_check_stalled_automation(probe.runtime)
     }),
     DoctorProbe::one("routine-freshness", |probe| {
-        doctor_check_routine_freshness(probe.runtime, probe.host)
+        doctor_check_routine_freshness(probe.runtime.base(), probe.host)
     })
     .slow(),
     DoctorProbe::one("review", |probe| doctor_check_review(probe.runtime)),
+    DoctorProbe::one("council", |probe| doctor_check_council(probe.runtime)),
     DoctorProbe::one("forge-remote", |probe| {
-        doctor_check_forge_remote(probe.runtime)
+        doctor_check_forge_remote(probe.runtime.base())
     }),
     DoctorProbe::one("host-shutdown", |probe| {
-        doctor_check_host_shutdown(probe.runtime)
+        doctor_check_host_shutdown(probe.runtime.host())
     }),
-    DoctorProbe::one("env-pass", |probe| {
+    DoctorProbe::many("env-pass", |probe| {
         doctor_check_env_pass(probe.runtime, probe.env, probe.host)
     }),
     DoctorProbe::one("claude-worker-token", |probe| {
-        super::worker_token::doctor_check_claude_worker_token(probe.runtime)
+        super::worker_token::doctor_check_claude_worker_token(probe.runtime.base())
     }),
     DoctorProbe::one("validation-env", |probe| {
-        doctor_check_validation_env(probe.runtime)
+        doctor_check_validation_env(probe.runtime.base())
     }),
     DoctorProbe::one("mid-run-steering", |probe| {
-        doctor_check_mid_run_steering(probe.runtime)
+        doctor_check_mid_run_steering(probe.runtime.host())
     }),
     DoctorProbe::one("pilot-notes", |probe| {
         const CHECK: &str = "pilot-notes";
         let runtime = probe.runtime;
-        let settings = runtime.pilot_note_settings();
+        let settings = runtime.base().pilot_note_settings();
         if settings.is_empty() {
             return check(
                 CHECK,
@@ -93,8 +101,8 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
                 "no [workflow.pilot_notes] configured".to_string(),
             );
         }
-        let branch = runtime.workspace_base_branch();
-        let revision = match task::workspace_base_revision(runtime) {
+        let branch = runtime.base().workspace_base_branch();
+        let revision = match task::workspace_base_revision(runtime.base()) {
             Ok(revision) => revision,
             Err(reason) => {
                 let details = settings
@@ -116,8 +124,8 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         let short_rev = revision.get(..12).unwrap_or(&revision);
         let mut findings = Vec::new();
         for (label, path) in settings.entries() {
-            if let Err(reason) = crate::application::pilot_note::resolve_pilot_note_at(
-                &runtime.paths().repo_root,
+            if let Err(reason) = crate::app::task::resolve_pilot_note_at(
+                &runtime.base().paths().repo_root,
                 &revision,
                 label,
                 path,
@@ -151,16 +159,16 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         }
     }),
     DoctorProbe::one("orphan-task-stores", |probe| {
-        doctor_check_orphan_task_stores(probe.runtime, probe.host)
+        doctor_check_orphan_task_stores(probe.runtime.base(), probe.host)
     }),
     DoctorProbe::one("tracked-orbit-files", |probe| {
-        doctor_check_tracked_orbit_files(probe.runtime)
+        doctor_check_tracked_orbit_files(probe.runtime.base())
     }),
     DoctorProbe::one("plugin-builds", |probe| {
-        doctor_check_plugin_builds(probe.runtime)
+        doctor_check_plugin_builds(probe.runtime.host())
     }),
     DoctorProbe::one("store-retention", |probe| {
-        doctor_check_store_retention(probe.runtime)
+        doctor_check_store_retention(probe.runtime.stored())
     })
     .slow(),
     DoctorProbe::one("worktree-reclaim", |probe| {
@@ -168,14 +176,14 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     })
     .slow(),
     DoctorProbe::many("task-bundles", |probe| {
-        doctor_check_unpublished_bundle_dirs(probe.runtime).into()
+        doctor_check_unpublished_bundle_dirs(probe.runtime.base()).into()
     })
     .slow(),
     DoctorProbe::many("artifacts", |probe| {
-        doctor_check_definition_artifacts(probe.runtime)
+        doctor_check_definition_artifacts(probe.runtime.host())
     }),
     DoctorProbe::many("seeding-policy", |probe| {
-        super::seeding::doctor_check_seeding_policy(probe.runtime)
+        super::seeding::doctor_check_seeding_policy(probe.runtime.base())
     }),
 ];
 
@@ -196,6 +204,20 @@ pub enum WorkspaceDoctorStatus {
     Info,
 }
 
+/// A remediation that is one Orbit call: the command its text names, and
+/// the registered tool and complete input that make the same call. The
+/// dashboard's Doctor page runs it as the operator in place of copying
+/// `command` (operator acts §9, stage 8).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RemediationCall {
+    /// The command exactly as the remediation text quotes it.
+    pub command: String,
+    /// Registered tool name.
+    pub tool: String,
+    /// The tool's complete input.
+    pub input: serde_json::Value,
+}
+
 /// One row of `orbit doctor` output.
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceDoctorResult {
@@ -207,6 +229,11 @@ pub struct WorkspaceDoctorResult {
     pub message: String,
     /// Exact repair command or explicit manual next step for warning/error rows.
     pub remediation: Option<String>,
+    /// The Orbit call the remediation names, when the remediation is that
+    /// one call with its complete input; a remediation that needs judgement,
+    /// a typed value or several commands has none and stays text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call: Option<RemediationCall>,
     /// Wall-clock duration of the probe in milliseconds. Rows from one probe share its duration.
     pub duration_ms: u64,
 }
@@ -230,6 +257,12 @@ impl WorkspaceDoctorResult {
             row.duration_ms = duration_ms;
         }
         rows
+    }
+
+    /// This row with `call`, the one Orbit call its remediation names.
+    pub(super) fn with_call(mut self, call: RemediationCall) -> Self {
+        self.call = Some(call);
+        self
     }
 }
 
@@ -255,24 +288,12 @@ pub struct DoctorProbe {
     /// expands into several rows. Names the probe when it cannot report.
     pub name: &'static str,
     check: ProbeCheck,
-    /// Walks a large tree or reads every task, so a parallel runner should
-    /// start it first: the report cannot finish before its slowest probe.
+    /// Walks a large tree or reads every task, so `run_doctor_report` starts it
+    /// before cheap probes and the `orbit attention` doctor read excludes it.
     slow: bool,
-}
-
-/// What one probe reads: the workspace runtime, the caller's environment,
-/// whether to scan every database page, and the host reads above this crate.
-pub(crate) struct Probe<'a> {
-    pub(crate) runtime: &'a OrbitRuntime,
-    pub(crate) env: &'a orbit_common::Env,
-    pub(crate) deep: bool,
-    pub(crate) host: &'a dyn Host,
-}
-
-#[derive(Clone, Copy)]
-enum ProbeCheck {
-    One(fn(&Probe<'_>) -> WorkspaceDoctorResult),
-    Many(fn(&Probe<'_>) -> Vec<WorkspaceDoctorResult>),
+    /// The operator's `orbit doctor` runs it, so its check may make GitHub
+    /// requests.
+    operator_run: bool,
 }
 
 impl DoctorProbe {
@@ -284,6 +305,7 @@ impl DoctorProbe {
             name,
             check: ProbeCheck::One(check),
             slow: false,
+            operator_run: false,
         }
     }
 
@@ -295,25 +317,38 @@ impl DoctorProbe {
             name,
             check: ProbeCheck::Many(check),
             slow: false,
+            operator_run: false,
         }
     }
 
     /// Mark a probe whose cost grows with the workspace (a tree walk or a scan
-    /// of every task), so `run_doctor_report` starts it before the cheap ones.
+    /// of every task), so `run_doctor_report` starts it early and `orbit
+    /// attention` excludes it from its doctor read.
     pub(crate) const fn slow(self) -> Self {
         Self { slow: true, ..self }
     }
 
-    /// Whether `run_doctor_report` starts this probe before the cheap ones.
+    /// Whether `run_doctor_report` starts this probe early and `orbit attention`
+    /// excludes it from its doctor read.
     pub(crate) const fn is_slow(&self) -> bool {
         self.slow
     }
 
+    /// This probe as the operator's `orbit doctor` runs it, the only run
+    /// whose checks may make GitHub requests.
+    pub(crate) const fn for_operator(self) -> Self {
+        Self {
+            operator_run: true,
+            ..self
+        }
+    }
+
     /// Run the check and time it. `deep` scans every database page; only the
-    /// database probe reads it.
+    /// database probe reads it. No check makes a GitHub request unless the
+    /// probe runs for the operator.
     pub fn run(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         env: &orbit_common::Env,
         deep: bool,
         host: &dyn Host,
@@ -323,12 +358,31 @@ impl DoctorProbe {
             env,
             deep,
             host,
+            operator_run: self.operator_run,
         };
         match self.check {
             ProbeCheck::One(check) => vec![WorkspaceDoctorResult::timed(|| check(&probe))],
             ProbeCheck::Many(check) => WorkspaceDoctorResult::timed_many(|| check(&probe)),
         }
     }
+}
+
+/// What one probe reads: the workspace runtime, the caller's environment,
+/// whether to scan every database page, the host reads above this crate, and
+/// whether the operator ran `orbit doctor`, the only run whose checks may make
+/// GitHub requests.
+pub(crate) struct Probe<'a> {
+    pub(crate) runtime: &'a Run,
+    pub(crate) env: &'a orbit_common::Env,
+    pub(crate) deep: bool,
+    pub(crate) host: &'a dyn Host,
+    pub(crate) operator_run: bool,
+}
+
+#[derive(Clone, Copy)]
+enum ProbeCheck {
+    One(fn(&Probe<'_>) -> WorkspaceDoctorResult),
+    Many(fn(&Probe<'_>) -> Vec<WorkspaceDoctorResult>),
 }
 
 /// Clear stale lock records while preserving locks held by live processes.
@@ -382,8 +436,28 @@ pub(super) fn check(
         status,
         message,
         remediation,
+        call: None,
         duration_ms: 0,
     }
+}
+
+/// `orbit auto-task toggle <name> off` as its call: the checked toggle,
+/// bound to the definition being enabled now.
+pub(super) fn auto_task_off_call(
+    runtime: &crate::runtime::Base,
+    name: &str,
+) -> Option<RemediationCall> {
+    Some(RemediationCall {
+        command: format!("orbit auto-task toggle {name} off"),
+        tool: "orbit.auto_task".to_string(),
+        input: serde_json::json!({
+            "action": "update",
+            "name": name,
+            "enabled": false,
+            "expected_enabled": true,
+            "workspace": runtime.workspace_id().ok()?,
+        }),
+    })
 }
 
 pub(super) fn actionable_check(
@@ -397,21 +471,28 @@ pub(super) fn actionable_check(
         status,
         message,
         remediation: Some(remediation),
+        call: None,
         duration_ms: 0,
     }
 }
 
-/// The workspace-level doctor rows of a kernel interface handed
-/// back, such as the one a workspace catalog's attention read receives.
-pub fn kernel_workspace_doctor(
-    kernel: &crate::runtime::RuntimeKernel,
+/// The workspace doctor rows the attention read reports as `host_unhealthy`,
+/// for a kernel a workspace catalog hands back.
+///
+/// Every workspace probe runs except those marked slow: a probe whose cost
+/// grows with the host's history (a size scan of the whole store per
+/// workspace partition, a tree walk, a read of every task) belongs to
+/// `orbit doctor`, not to a read an operator or the federated mux polls. On a
+/// long-lived host those probes cost most of the read: the store-retention
+/// scan alone outran the federated fan-out budget.
+pub fn attention_workspace_doctor(
+    runtime: &Run,
     env: &Env,
-    deep: bool,
     host: &dyn Host,
 ) -> Result<Vec<WorkspaceDoctorResult>, OrbitError> {
-    let runtime = OrbitRuntime::from_kernel(kernel.clone());
     Ok(WORKSPACE_PROBES
         .iter()
-        .flat_map(|probe| probe.run(&runtime, env, deep, host))
+        .filter(|probe| !probe.is_slow())
+        .flat_map(|probe| probe.run(runtime, env, false, host))
         .collect())
 }

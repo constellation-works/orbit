@@ -21,8 +21,9 @@ use orbit_types::workflow::{JobRunState, JobV2StepBody};
 use serde_json::{Value, json};
 
 use super::output::{read_verified_script_output, verify_script_output_set};
-use crate::OrbitRuntime;
 use crate::app::task::TaskUpdateParams;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 const ACTION: &str = "attach_script_files";
 
@@ -33,7 +34,7 @@ fn refused(detail: impl std::fmt::Display) -> OrbitError {
 /// Attach the named step's output files to `task_id`. `consumer_run_id`
 /// is the host-attested run dispatching this step.
 pub(crate) fn attach_script_files(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
     consumer_run_id: Option<&str>,
 ) -> Result<Value, OrbitError> {
@@ -46,8 +47,8 @@ pub(crate) fn attach_script_files(
     };
     let run_id =
         consumer_run_id.ok_or_else(|| refused("needs a host-attested consuming job run"))?;
-    let set = producer_output_set(runtime, run_id, step)?;
-    verify_script_output_set(runtime, run_id, &set)
+    let set = producer_output_set(runtime.stored(), run_id, step)?;
+    verify_script_output_set(runtime.stored(), run_id, &set)
         .map_err(|reason| refused(format!("the output set of step `{step}` {reason}")))?;
 
     let selected: Vec<_> = match input.get("files") {
@@ -77,9 +78,13 @@ pub(crate) fn attach_script_files(
     let mut artifacts = Vec::with_capacity(selected.len());
     let mut attached = Vec::with_capacity(selected.len());
     for file in selected {
-        let content =
-            read_verified_script_output(runtime, &set, file, MAX_TASK_ARTIFACT_CONTENT_BYTES)
-                .map_err(|reason| refused(format!("step `{step}` {reason}")))?;
+        let content = read_verified_script_output(
+            runtime.base(),
+            &set,
+            file,
+            MAX_TASK_ARTIFACT_CONTENT_BYTES,
+        )
+        .map_err(|reason| refused(format!("step `{step}` {reason}")))?;
         let mut artifact = TaskArtifact {
             path: format!("{prefix}{}", file.name),
             content,
@@ -126,13 +131,13 @@ fn required_string<'a>(input: &'a Value, field: &str) -> Result<&'a str, OrbitEr
 /// The output set the run's checkpoint holds for `step`: a unique, direct
 /// script step that precedes the current one and succeeded.
 fn producer_output_set(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     step: &str,
 ) -> Result<ScriptOutputSet, OrbitError> {
     let state = crate::app::run::read_run_state(runtime, run_id)?
         .ok_or_else(|| refused(format!("run {run_id} has no checkpoint")))?;
-    let (job, _) = crate::app::run::read_run_definition_snapshot(runtime, run_id)?
+    let (job, _) = crate::app::run::read_run_definition_snapshot(runtime.base(), run_id)?
         .ok_or_else(|| refused(format!("run {run_id} has no job definition snapshot")))?;
     let matches: Vec<_> = job
         .steps

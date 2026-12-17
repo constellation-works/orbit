@@ -2,9 +2,9 @@
 # [ORB-00416]
 #
 # Run locally with `make audit` for the root graph and
-# `scripts/cargo-deny.sh --manifest-path desktop/Cargo.toml --locked check advisories`
+# `scripts/release/cargo-deny.sh --manifest-path desktop/Cargo.toml --locked check advisories`
 # for desktop. CI audits both workspaces in separate jobs with pinned cargo-deny.
-# The root runs via scripts/ci-guardrails.sh; desktop runs via desktop.yml. This file is
+# The root runs via scripts/ci/ci-guardrails.sh; desktop runs via desktop.yml. This file is
 # NOT consulted by `make ci-fast` (which stays no-compile).
 #
 # Adding an advisory exception or a new license requires review — see the

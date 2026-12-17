@@ -2,7 +2,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::task::{
@@ -39,9 +38,10 @@ fn codebase_cli_ranks_paths_and_lists_the_tasks_behind_a_count() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("codebase-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("codebase-fixture"),
+        );
         let add = |title: &str, status: TaskStatus, relations: Vec<TaskRelation>| {
             orbit_core::app::task::add_task(
                 &runtime,
@@ -263,9 +263,10 @@ fn codebase_cli_marks_the_absent_partner_in_a_path_show() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("codebase-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("codebase-fixture"),
+        );
         let task = orbit_core::app::task::add_task(
             &runtime,
             TaskAddParams {
@@ -556,9 +557,10 @@ fn run_coupling_pairs_analytics(
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("codebase-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("codebase-fixture"),
+        );
         for (index, (first, second, _, _)) in pairs.iter().enumerate() {
             let task = orbit_core::app::task::add_task(
                 &runtime,
@@ -585,7 +587,7 @@ fn run_coupling_pairs_analytics(
             // may share a file without tripping the live lock.
             let reservation_id = reservation["reservation_id"].as_str().unwrap().to_string();
             let released = orbit_core::runtime::stored::locks::release(
-                &runtime,
+                runtime.stored(),
                 json!({ "reservation_id": reservation_id }),
                 None,
                 None,
@@ -724,9 +726,10 @@ fn codebase_related_cli_reports_landed_markdown_partner() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("codebase-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("codebase-fixture"),
+        );
         orbit_core::app::task::add_task(
             &runtime,
             TaskAddParams {
@@ -832,7 +835,28 @@ fn append_row(path: PathBuf, row: &impl serde::Serialize) {
 fn record_landing(root: &Path, id: &str, commit: &str) {
     let path = bundle(root, id).unwrap().join(TASK_EVENTS_FILE_NAME);
     let rows = fs::read_to_string(&path).unwrap().lines().count();
-    let row = TaskEventRowV2 { schema_version: TASK_ARTIFACT_SCHEMA_VERSION, event_id: format!("EV-{:04}", rows+1), at: chrono::Utc::now(), by: "system".into(), event_type: "landing_completed".into(), note: Some(json!({"delivery":"local_candidate","candidate":commit,"verified":"landing_ref_contains_candidate"}).to_string()), from_status: None, to_status: Some(TaskStatus::Done), operation_id: None, decision: None, surface: None, caller: None };
+    let row = TaskEventRowV2 {
+        actor: None,
+        schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
+        event_id: format!("EV-{:04}", rows + 1),
+        at: chrono::Utc::now(),
+        by: "system".into(),
+        event_type: "landing_completed".into(),
+        note: Some(
+            json!({
+                "delivery": "local_candidate",
+                "candidate": commit,
+                "verified": "landing_ref_contains_candidate",
+            })
+            .to_string(),
+        ),
+        from_status: None,
+        to_status: Some(TaskStatus::Done),
+        operation_id: None,
+        decision: None,
+        surface: None,
+        caller: None,
+    };
     append_row(path, &row);
 }
 
@@ -856,9 +880,10 @@ fn pilot_cli_ranks_task_pilot_crews_against_the_landed_diff() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("codebase-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("codebase-fixture"),
+        );
         let started = now - chrono::Duration::minutes(10);
         let run = JobRun {
             build: None,
@@ -882,11 +907,12 @@ fn pilot_cli_ranks_task_pilot_crews_against_the_landed_diff() {
             executed_on: None,
         };
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&runtime.workspace_id().unwrap(), &run, None)
+                    .put(&runtime.base().workspace_id().unwrap(), &run, None)
             })
             .unwrap();
         // The piloted task's crew is distinct from the pilot activity's draw.
@@ -905,8 +931,9 @@ fn pilot_cli_ranks_task_pilot_crews_against_the_landed_diff() {
                 auto_effort: None,
             },
         );
-        orbit_core::app::run::write_run_state(&runtime, &run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
         runtime
+            .stored()
             .insert_invocation_trace_record(
                 &orbit_core::test_support::fixture_store::InvocationInsertParams {
                     agent_execution_id: None,
@@ -936,6 +963,7 @@ fn pilot_cli_ranks_task_pilot_crews_against_the_landed_diff() {
     let before = ["file:src/lib.rs"];
     let after = ["dir:src", "file:docs/unused.md"];
     let receipt = TaskCommentRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         comment_id: "C-0001".into(),
         at: now - chrono::Duration::minutes(5),
@@ -1072,9 +1100,10 @@ fn codebase_delivery_reads_are_lazy_and_window_bounded() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("codebase-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("codebase-fixture"),
+        );
         let task = orbit_core::app::task::add_task(
             &runtime,
             TaskAddParams {

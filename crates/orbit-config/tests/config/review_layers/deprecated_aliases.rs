@@ -165,22 +165,6 @@ fn every_deprecated_spelling_loads_like_its_replacement_and_warns() {
             &["machine.worker_containment"],
         ),
         (
-            "shell probe switches, ignored since the probe is fixed [ORB-22808]",
-            Layers {
-                global: "[workflow.validation_env]\nlogin_shell = false\n",
-                workspace: "[workflow.validation_env]\ninteractive = false\nshell_probe = \"off\"\n",
-            },
-            Layers {
-                global: "",
-                workspace: "",
-            },
-            &[
-                "workflow.validation_env.login_shell",
-                "workflow.validation_env.interactive",
-                "workflow.validation_env.shell_probe",
-            ],
-        ),
-        (
             "the live files on the delivery hosts",
             Layers {
                 global: "[workflow]\nfinal_recovery_crews = [\"sol\"]\n",

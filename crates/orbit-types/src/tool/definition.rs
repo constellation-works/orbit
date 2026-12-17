@@ -4,8 +4,30 @@ use std::collections::BTreeSet;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 
+/// Attribution captured when a native command or MCP session starts.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentSessionMetadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formation_room: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+impl AgentSessionMetadata {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ToolSessionContext {
+    /// Attribution only. This metadata does not alter the session's grants.
+    #[serde(default, skip_serializing_if = "AgentSessionMetadata::is_empty")]
+    pub agent_session: AgentSessionMetadata,
     /// Runtime-owned attempt binding. Ordinary JSON session metadata cannot
     /// create authority; transport adapters propagate it explicitly.
     #[serde(skip)]
@@ -119,6 +141,7 @@ impl ToolSessionContext {
         machine_name: Option<String>,
     ) -> Self {
         Self {
+            agent_session: AgentSessionMetadata::default(),
             worker_invocation: None,
             worker_host_call: false,
             workspace: None,
@@ -237,6 +260,9 @@ pub struct ToolParam {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ToolSchema {
+    /// Advertised extra-key policy; absent metadata retains the permissive default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub additional_properties: Option<bool>,
     pub name: String,
     pub description: String,
     pub parameters: Vec<ToolParam>,
@@ -312,6 +338,34 @@ pub struct McpToolDefinition {
     pub annotations: Option<McpToolAnnotations>,
 }
 
+impl McpToolDefinition {
+    pub fn new(schema: ToolSchema, scope: McpToolScope) -> Self {
+        Self {
+            schema,
+            scope,
+            rules: super::McpToolRules::default(),
+            input_schema: None,
+            annotations: None,
+        }
+    }
+
+    pub fn with_annotations(mut self, annotations: Option<McpToolAnnotations>) -> Self {
+        self.annotations = annotations;
+        self
+    }
+
+    /// Attach the owning tool's internal transport rules.
+    pub fn with_rules(mut self, rules: super::McpToolRules) -> Self {
+        self.rules = rules;
+        self
+    }
+
+    pub fn with_input_schema(mut self, input_schema: Option<Value>) -> Self {
+        self.input_schema = input_schema;
+        self
+    }
+}
+
 /// The MCP tool behavior hints (`readOnlyHint`, `destructiveHint`,
 /// `idempotentHint`, `openWorldHint`).
 ///
@@ -372,34 +426,6 @@ impl McpToolAnnotations {
     };
 }
 
-impl McpToolDefinition {
-    pub fn new(schema: ToolSchema, scope: McpToolScope) -> Self {
-        Self {
-            schema,
-            scope,
-            rules: super::McpToolRules::default(),
-            input_schema: None,
-            annotations: None,
-        }
-    }
-
-    pub fn with_annotations(mut self, annotations: Option<McpToolAnnotations>) -> Self {
-        self.annotations = annotations;
-        self
-    }
-
-    /// Attach the owning tool's internal transport rules.
-    pub fn with_rules(mut self, rules: super::McpToolRules) -> Self {
-        self.rules = rules;
-        self
-    }
-
-    pub fn with_input_schema(mut self, input_schema: Option<Value>) -> Self {
-        self.input_schema = input_schema;
-        self
-    }
-}
-
 /// Why a canonical MCP definition set is invalid.
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum McpToolDefinitionError {
@@ -443,6 +469,13 @@ pub struct ExecutionResult {
     pub exit_code: Option<i32>,
     pub duration_ms: u64,
     pub output: Option<Value>,
+}
+
+/// Keep record metadata bounded and safe for line-oriented output.
+pub fn record_session_field(value: &str) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty() && value.len() <= 160 && !value.chars().any(char::is_control))
+        .then(|| value.to_owned())
 }
 
 /// Convert a canonical Orbit tool name to its MCP-advertised form.

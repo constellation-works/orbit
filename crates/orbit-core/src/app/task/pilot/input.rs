@@ -4,10 +4,10 @@ use orbit_engine::DispatchError;
 use serde_json::Value;
 use std::path::PathBuf;
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 pub(crate) fn requested_workspace_root(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     action: &str,
     input: &Value,
 ) -> Result<PathBuf, DispatchError> {

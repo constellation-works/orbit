@@ -10,13 +10,13 @@ use orbit_types::workflow::{
 };
 use serde_json::{Map, Value, json};
 
-use super::super::step_observation::StepContext;
 use super::trust::{self, TrustedIdentity};
-use crate::OrbitRuntime;
+use crate::app::auto_task::step_observation::StepContext;
 use crate::app::run::run_script_step;
+use crate::runtime::Run;
 
 pub(super) fn run_adapter(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     checked: &CheckedAutoTaskStep,
     contract: &AutoTaskCompletionContract,
@@ -35,15 +35,25 @@ pub(super) fn run_adapter(
             contract.contract, contract.adapter
         )
     };
-    let tasks =
-        trust::trusted_task_facts(runtime, contract, candidate, task).map_err(&unavailable)?;
-    // Only release preparation needs pinned survey facts; obtaining them is
-    // read-only Git and owner records, never candidate evidence.
-    let release_survey = if contract.form == "release-prep" {
+    let tasks = trust::trusted_task_facts(runtime.stored(), contract, candidate, task)
+        .map_err(&unavailable)?;
+    // Release preparation and security review both rely on pinned survey facts;
+    // obtaining them is read-only Git and owner records, never candidate evidence.
+    let release_survey = if matches!(contract.form.as_str(), "release-prep" | "security-review") {
         Some(
-            trust::trusted_release_survey(runtime, &trusted.binding.source_revision)
+            trust::trusted_release_survey(runtime.stored(), &trusted.binding.source_revision)
                 .map_err(&unavailable)?,
         )
+    } else {
+        None
+    };
+    let security_baseline = if contract.form == "security-review" {
+        trust::trusted_security_baseline(
+            runtime.stored(),
+            &trusted.binding.definition,
+            &trusted.binding.source_revision,
+        )
+        .map_err(&unavailable)?
     } else {
         None
     };
@@ -61,6 +71,7 @@ pub(super) fn run_adapter(
             "completed_at": trusted.completed_at,
             "execution_machine": trusted.execution_machine,
             "release_survey": release_survey,
+            "security_baseline": security_baseline,
             // Owner-stamped writer classes of listed artifacts. Evidence
             // content cannot authenticate itself; only these entries can.
             "artifact_authority": artifact_authority,
@@ -103,7 +114,7 @@ pub(super) fn run_adapter(
     Ok((verdict, ran.record.digest))
 }
 
-fn run_completion_adapter(runtime: &OrbitRuntime, request: &ScriptStepRequest) -> ScriptStepRun {
+fn run_completion_adapter(runtime: &Run, request: &ScriptStepRequest) -> ScriptStepRun {
     #[cfg(feature = "test-support")]
     if let Some(ran) = super::test_support::completion_adapter_run(request) {
         return ran;

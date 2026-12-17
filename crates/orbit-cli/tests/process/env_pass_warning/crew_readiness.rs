@@ -126,7 +126,8 @@ fn config_and_doctor_check_the_service_even_when_the_shell_holds_the_source() {
         .find(|row| row["check"] == "env-pass")
         .unwrap();
     assert_eq!(row["status"], "ok", "{row}");
-    // A stopped service cannot be inferred from an exported shell source.
+    // A stopped service cannot be inferred from an exported shell source, and
+    // an unreadable one is reported as unverified, not as absent.
     fs::write(&systemctl, script("0")).unwrap();
     let output = fixture
         .command(&set)
@@ -139,7 +140,7 @@ fn config_and_doctor_check_the_service_even_when_the_shell_holds_the_source() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|row| row["check"] == "env-pass")
+        .find(|row| row["check"] == "env-pass-unverified")
         .unwrap();
     assert_eq!(row["status"], "warning", "{row}");
     assert!(
@@ -161,12 +162,12 @@ fn sustained_pool_warning_reaches_run_show_and_readiness_text() {
     use serde_json::json;
 
     let fixture = Fixture::new();
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &fixture.home.join(".orbit"),
         &fixture.repo.join(".orbit"),
     )
     .unwrap();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let run = jobs
         .insert_job_run(
             "workspace_auto_pipeline",
@@ -186,7 +187,7 @@ fn sustained_pool_warning_reaches_run_show_and_readiness_text() {
             reason: format!("crew `sol-credits` env source {CREW_SOURCE}"),
         },
     );
-    orbit_core::app::run::write_run_state(&runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .unwrap();
     for args in [

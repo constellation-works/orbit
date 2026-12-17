@@ -26,11 +26,12 @@ mod run_transition;
 
 pub use agent_request::{
     AGENT_DECISION_MAX_OPTIONS, AGENT_DECISION_MIN_OPTIONS, AgentDecisionOptionInput,
-    AgentDecisionRequestError, agent_decision_answers, decision_answer_line,
-    normalize_agent_decision_topic,
+    AgentDecisionRequestError, agent_decision_answers, agent_decision_options_in_answer_order,
+    decision_answer_line, normalize_agent_decision_topic,
 };
 pub use ci_evidence::{
-    CiFailureExcerptSignature, CiFailureIdentity, CiFailureIdentityError, CiFailureSource,
+    CiFailureCheck, CiFailureExcerptSignature, CiFailureIdentity, CiFailureIdentityError,
+    CiFailureSource,
 };
 pub use code_scanning::{
     CODE_SCANNING_DISPOSITIONS_ARTIFACT, CODE_SCANNING_DISPOSITIONS_SCHEMA_VERSION,
@@ -56,20 +57,27 @@ pub use recovery::{
     RecordedFinalRecovery,
 };
 pub use request::{
-    ACCEPT_FINDINGS_ANSWER_ID, CONSENSUS_CALL_APPROVE, CONSENSUS_CALL_DECLINE,
-    ConsensusResolutionSource, DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT,
-    DECISION_APPLY_UNKNOWN_GRACE_SECS, DECISION_DIGEST_EXPIRY_WINDOW_HOURS,
+    ACCEPT_FINDINGS_ANSWER_ID, ACT_ALLOW_ACTOR, ACT_COUNCIL_ACTOR, ACT_COUNCIL_APPROVE,
+    ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_DECLINE, ACT_COUNCIL_JOB, ACT_COUNCIL_PASS_UP,
+    ACT_COUNCIL_SEATED_EVENT, ACT_COUNCIL_VERDICTS, ActAllowCitation, ActApproval, ActCouncil,
+    ActCouncilBallot, ActCouncilMember, ActCouncilState, CONSENSUS_CALL_APPROVE,
+    CONSENSUS_CALL_DECLINE, ConsensusResolutionSource, CouncilRuns, DECISION_ANSWERED_EVENT,
+    DECISION_APPLIED_EVENT, DECISION_APPLY_UNKNOWN_GRACE_SECS, DECISION_DIGEST_EXPIRY_WINDOW_HOURS,
     DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT, DECISION_REQUESTED_EVENT,
     DECISION_SUPERSEDED_EVENT, DECISION_TOKEN_CONSUMED_EVENT, DECISION_WITHDRAWN_EVENT,
-    DEFAULT_DECISION_REQUEST_TTL_HOURS, DecisionAction, DecisionAnswer, DecisionApplied,
-    DecisionApplyOutcome, DecisionApplyProvenance, DecisionApplyRecord, DecisionApplyState,
-    DecisionBinding, DecisionGate, DecisionHistoryProjection, DecisionOption, DecisionOptionError,
-    DecisionOptionInput, DecisionRequest, DecisionRequestState, DecisionResolution,
-    DecisionRewrite, DecisionRiskTier, DecisionSummaryAnswer, DecisionSummaryRow,
-    MODEL_ANSWER_ACTOR, MODEL_ANSWER_CONFIRM, MODEL_ANSWER_VETO, ModelAnswerCitation,
-    ModelAnswerConfirmation, ModelAnswerEnablement, ModelCitedPrecedent, PRECEDENT_ACTOR,
-    PRECEDENT_BOOKKEEPING_NOTE, PluginApply, PrecedentCitation, PrecedentSource,
-    RESIDENT_AUTHORITY_GRANT, RESIDENT_AUTHORITY_REJECT, SCRIPT_GRANT_GRANT, SCRIPT_GRANT_REJECT,
+    DEFAULT_DECISION_REQUEST_TTL_HOURS, DecisionAct, DecisionActApply, DecisionActBinding,
+    DecisionActInput, DecisionActRow, DecisionActState, DecisionAction, DecisionAnswer,
+    DecisionApplied, DecisionApplyOutcome, DecisionApplyProvenance, DecisionApplyRecord,
+    DecisionApplyState, DecisionBinding, DecisionGate, DecisionHistoryProjection, DecisionOption,
+    DecisionOptionError, DecisionOptionInput, DecisionRequest, DecisionRequestState,
+    DecisionResolution, DecisionRewrite, DecisionRiskTier, DecisionSummaryAnswer,
+    DecisionSummaryRow, FREE_FORM_ACT_KIND, FREE_FORM_COMMAND_MAX_CHARS,
+    FREE_FORM_DEFAULT_TIMEOUT_SECONDS, FREE_FORM_MAX_TIMEOUT_SECONDS, FreeFormAct,
+    MAX_DECISION_ACTS, MODEL_ANSWER_ACTOR, MODEL_ANSWER_CONFIRM, MODEL_ANSWER_VETO,
+    MachineApproval, ModelAnswerCitation, ModelAnswerConfirmation, ModelAnswerEnablement,
+    ModelCitedPrecedent, ORBIT_ACT_KIND, OrbitAct, PRECEDENT_ACTOR, PRECEDENT_BOOKKEEPING_NOTE,
+    PluginApply, PrecedentCitation, PrecedentSource, RESIDENT_AUTHORITY_GRANT,
+    RESIDENT_AUTHORITY_REJECT, SCRIPT_ACT_KIND, SCRIPT_GRANT_GRANT, SCRIPT_GRANT_REJECT, ScriptAct,
     current_candidate_identity, decision_option_answers, decision_requests_from_history,
     is_precedent_bookkeeping,
 };

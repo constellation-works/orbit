@@ -14,7 +14,7 @@
 use orbit_core::adapter::engine_host::EngineHost;
 #[cfg(target_os = "linux")]
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
 
@@ -92,7 +92,7 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).expect("global root");
     std::fs::create_dir_all(&workspace).expect("workspace root");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("runtime");
     // Resolve the same host-managed invocation shape as the agent launcher,
     // keeping every policy deny and the corresponding post-run guard.
     let worktree = workspace.join("state/worktrees/orbit-jrun-agent-mask");
@@ -248,7 +248,7 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
                     // runs: the store and its staged write land on the host.
                     registrations += 1;
                     task::register_decision_channel(
-                        &runtime,
+                        runtime.base(),
                         &format!("mask-{registrations}"),
                         "human:operator",
                         "decision-mail",
@@ -327,8 +327,9 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
     }
 }
 
-fn seed_executor(runtime: &OrbitRuntime, provider: &str, sandbox: ExecutorSandboxKind) {
+fn seed_executor(runtime: &Run, provider: &str, sandbox: ExecutorSandboxKind) {
     runtime
+        .stored()
         .upsert_executor_def(&ExecutorDef {
             name: provider.to_string(),
             executor_type: ExecutorType::DirectAgent,

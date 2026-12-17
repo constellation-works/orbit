@@ -7,7 +7,7 @@
 
 use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::engine::crew::BundleCrews;
 use orbit_core::unit::crew_pool;
 use orbit_engine::RunLifecycle;
@@ -73,12 +73,12 @@ fn leaf(task: &str, crew: &str, source: &str, complexity: &str) -> Value {
     })
 }
 
-fn resolved(runtime: &OrbitRuntime, input: &Value) -> Result<String, OrbitError> {
+fn resolved(runtime: &Run, input: &Value) -> Result<String, OrbitError> {
     crew_pool::resolve_crew_for_run_input(runtime, input, BundleCrews::Unanimous)
         .map(|crew| crew.name)
 }
 
-fn held(runtime: &OrbitRuntime, input: &Value) -> String {
+fn held(runtime: &Run, input: &Value) -> String {
     match resolved(runtime, input) {
         Err(OrbitError::ProviderModelAccessHold(detail)) => detail,
         other => panic!("expected a provider model access hold, got {other:?}"),
@@ -87,7 +87,7 @@ fn held(runtime: &OrbitRuntime, input: &Value) -> String {
 
 /// One claimed leaf's Muse observation, recorded as the provider completion
 /// projection writes it, finished `ago` before now on `runtime`'s host.
-fn seed_claimed_refusal(runtime: &OrbitRuntime, task: &str, ago: Duration) {
+fn seed_claimed_refusal(runtime: &Run, task: &str, ago: Duration) {
     let at = Utc::now() - ago;
     let input = leaf(task, "wonder", "pool:hard", "hard");
     let run = orbit_core::test_support::EngineHost::new(runtime)
@@ -112,7 +112,7 @@ fn seed_claimed_refusal(runtime: &OrbitRuntime, task: &str, ago: Duration) {
             .unwrap(),
         },
     });
-    orbit_core::app::run::write_run_state(runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
     orbit_core::test_support::EngineHost::new(runtime)
         .mark_job_run_running(&run.run_id, at, std::process::id())
         .unwrap();
@@ -164,9 +164,10 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
-    let jobs = fx.runtime.global_root().join("resources/jobs");
+    let jobs = fx.runtime.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     let mut job = implementation_job(Provider::Muse);
     job.steps.remove(0);
@@ -219,7 +220,7 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
             .map(|at| at.machine_id.as_str()),
         Some(FOLLOWER)
     );
-    let state = orbit_core::app::run::read_run_state(&fx.runtime, &first.run_id)
+    let state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &first.run_id)
         .unwrap()
         .unwrap();
     let access = &state.pipeline[IMPLEMENT_ONE_STEP_ID][MUSE_MODEL_ACCESS_OUTPUT_KEY];
@@ -278,9 +279,14 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
     assert_eq!(resolved(&fx.runtime, &legacy).unwrap(), "wonder-alias");
 
     // Another host's account was never refused here.
-    let other_host = OrbitRuntime::from_roots(&fx.runtime.global_root(), &fx.repo.join(".orbit"))
-        .unwrap()
-        .with_automation_machine_identity(Some("hm_claimed_model_access_other".into()));
+    let other_host = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(
+            &fx.runtime.base().global_root(),
+            &fx.repo.join(".orbit"),
+        )
+        .unwrap(),
+        Some("hm_claimed_model_access_other".into()),
+    );
     assert_eq!(resolved(&other_host, &hard).unwrap(), "wonder-alias");
     // Nor was the same model on another provider account.
     assert_eq!(

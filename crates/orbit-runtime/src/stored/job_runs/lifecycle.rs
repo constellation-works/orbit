@@ -22,46 +22,6 @@ use super::JobRuns;
 use super::state::compact_finished_state;
 
 impl JobRuns {
-    /// Read-modify-write a run row inside one transaction. `false` when the
-    /// run does not exist.
-    fn update_run(
-        &self,
-        run_id: &str,
-        update: impl FnOnce(&mut JobRun) -> Result<(), OrbitError>,
-    ) -> Result<bool, OrbitError> {
-        self.store.write(|tx| {
-            let runs = tx.job_run();
-            let Some(mut run) = runs.get(&self.workspace_id, run_id)? else {
-                return Ok(false);
-            };
-            update(&mut run)?;
-            runs.put(&self.workspace_id, &run, None)?;
-            Ok(true)
-        })
-    }
-
-    /// [`Self::update_run`] for a terminal write: when `update` returns
-    /// `true` the run just finished, and the same transaction compacts its
-    /// pipeline state for that outcome, so no reader ever sees a finished run
-    /// that still carries resume-only state.
-    fn update_run_and_state(
-        &self,
-        run_id: &str,
-        update: impl FnOnce(&mut JobRun) -> Result<bool, OrbitError>,
-    ) -> Result<bool, OrbitError> {
-        self.store.write(|tx| {
-            let runs = tx.job_run();
-            let Some(mut run) = runs.get(&self.workspace_id, run_id)? else {
-                return Ok(false);
-            };
-            if update(&mut run)? {
-                runs.put(&self.workspace_id, &run, None)?;
-                compact_finished_state(&runs, &self.workspace_id, run_id, run.state)?;
-            }
-            Ok(true)
-        })
-    }
-
     /// [ORB-10965] Apply a `Start` event to a run, atomically and
     /// idempotently: the single arbiter of job-run start authority.
     ///
@@ -174,11 +134,26 @@ impl JobRuns {
         })
     }
 
+    /// Record the run's resolved crew and, for a bound run, stamp that crew
+    /// as its binding's actor in the same transaction. The actor is stamped
+    /// once: a later crew record leaves it unchanged.
     pub fn record_job_run_crew(&self, run_id: &str, crew: &Crew) -> Result<bool, OrbitError> {
-        self.update_run(run_id, |run| {
+        let actor = serde_json::to_string(&orbit_types::workflow::RunBindingActor {
+            crew: crew.name.clone(),
+            model: crew.assignment.model.clone(),
+            provider: crew.assignment.provider.clone(),
+        })
+        .map_err(|error| OrbitError::Store(format!("serialize run binding actor: {error}")))?;
+        self.store.write(|tx| {
+            let runs = tx.job_run();
+            let Some(mut run) = runs.get(&self.workspace_id, run_id)? else {
+                return Ok(false);
+            };
             run.resolved_crew = Some(crew.name.clone());
             run.crew_model = Some(crew.assignment.model.clone());
-            Ok(())
+            runs.put(&self.workspace_id, &run, None)?;
+            runs.stamp_binding_actor(&self.workspace_id, run_id, &actor)?;
+            Ok(true)
         })
     }
 
@@ -295,6 +270,46 @@ impl JobRuns {
     /// Remove a run, returning its job id; not-found when there is none.
     pub fn delete_job_run(&self, run_id: &str) -> Result<String, OrbitError> {
         self.remove_run(run_id)
+    }
+
+    /// Read-modify-write a run row inside one transaction. `false` when the
+    /// run does not exist.
+    fn update_run(
+        &self,
+        run_id: &str,
+        update: impl FnOnce(&mut JobRun) -> Result<(), OrbitError>,
+    ) -> Result<bool, OrbitError> {
+        self.store.write(|tx| {
+            let runs = tx.job_run();
+            let Some(mut run) = runs.get(&self.workspace_id, run_id)? else {
+                return Ok(false);
+            };
+            update(&mut run)?;
+            runs.put(&self.workspace_id, &run, None)?;
+            Ok(true)
+        })
+    }
+
+    /// [`Self::update_run`] for a terminal write: when `update` returns
+    /// `true` the run just finished, and the same transaction compacts its
+    /// pipeline state for that outcome, so no reader ever sees a finished run
+    /// that still carries resume-only state.
+    fn update_run_and_state(
+        &self,
+        run_id: &str,
+        update: impl FnOnce(&mut JobRun) -> Result<bool, OrbitError>,
+    ) -> Result<bool, OrbitError> {
+        self.store.write(|tx| {
+            let runs = tx.job_run();
+            let Some(mut run) = runs.get(&self.workspace_id, run_id)? else {
+                return Ok(false);
+            };
+            if update(&mut run)? {
+                runs.put(&self.workspace_id, &run, None)?;
+                compact_finished_state(&runs, &self.workspace_id, run_id, run.state)?;
+            }
+            Ok(true)
+        })
     }
 
     fn remove_run(&self, run_id: &str) -> Result<String, OrbitError> {

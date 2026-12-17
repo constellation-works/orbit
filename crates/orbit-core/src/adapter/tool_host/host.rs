@@ -64,11 +64,12 @@ impl OrbitToolHost for CoreOrbitToolHost {
         model: Option<String>,
         reservation_owner: Option<ReservationOwnerContext>,
     ) -> Result<Value, OrbitError> {
-        let runtime = self.core.runtime();
-        let (agent, model) =
-            runtime.try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
+        let runtime = self.core.run()?;
+        let (agent, model) = runtime
+            .base()
+            .try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
         let mut session = self.session_context.clone();
-        runtime.bind_worker_session(&mut session)?;
+        runtime.stored().bind_worker_session(&mut session)?;
         super::dispatch::execute(
             &self.core,
             &self.task_scope,
@@ -90,7 +91,9 @@ impl OrbitToolHost for CoreOrbitToolHost {
     }
 
     fn allows_resident_drain_status(&self) -> bool {
-        let runtime = self.core.runtime();
+        let Ok(runtime) = self.core.stored() else {
+            return false;
+        };
         self.task_scope
             .run_id
             .as_deref()
@@ -117,18 +120,93 @@ impl OrbitToolHost for CoreOrbitToolHost {
         // The route carries the operation; a family operation is dispatched
         // as its family call, the only name the dispatcher accepts for it.
         let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
-        crate::app::tool::exec(
-            &self.core,
-            crate::app::tool::Command::Run {
-                name: tool,
-                input,
-                agent: None,
-                model: None,
-                entry_point: crate::adapter::command::ToolEntryPoint::Cli,
-                session,
+        let provenance = orbit_types::task::TaskWriteProvenance {
+            actor: Some(Box::new(self.core.host()?.session_record_actor(
+                &self.session_context,
+                self.task_scope.run_id.as_deref(),
+                self.task_scope.task_id.as_deref(),
+                None,
+                None,
+            ))),
+            ..Default::default()
+        };
+        crate::app::task::with_task_write_provenance(provenance, || {
+            crate::app::tool::exec(
+                &self.core,
+                crate::app::tool::Command::Run {
+                    name: tool,
+                    input,
+                    agent: None,
+                    model: None,
+                    entry_point: crate::adapter::command::ToolEntryPoint::Cli,
+                    session,
+                },
+            )?
+            .into_value()
+        })
+    }
+
+    fn recheck_run_binding(
+        &self,
+        invocation: &orbit_types::workflow::BoundRunInvocation,
+    ) -> orbit_types::workflow::RunBindingRecheckDecision {
+        use orbit_types::workflow::{RunBindingRecheckDecision, RunBindingRecheckReason};
+
+        if !self
+            .activity
+            .as_ref()
+            .is_some_and(|activity| activity.job_run_id == invocation.run_id)
+        {
+            return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked);
+        }
+        let Ok(runtime) = self.core.run() else {
+            return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable);
+        };
+        let decision = crate::app::run::recheck_plugin_call_binding(runtime, invocation);
+        let status = if decision.is_allowed() {
+            AuditEventStatus::Success
+        } else {
+            AuditEventStatus::Denied
+        };
+        let audit_result = record_system_audit_event(
+            runtime.stored(),
+            SystemAuditEvent {
+                execution_id_prefix: "audit-run-binding-recheck",
+                command: "plugin.run_binding_recheck",
+                subcommand: Some(decision.reason.as_str()),
+                tool_name: Some(&invocation.operation),
+                target_type: "run_binding",
+                target_id: Some(&invocation.binding.id),
+                role: &invocation.plugin,
+                status,
+                arguments_json: json!({
+                    "verdict": decision.verdict.as_str(),
+                    "reason": decision.reason.as_str(),
+                    "binding_id": invocation.binding.id,
+                    "binding_revision": invocation.binding.revision,
+                    "plugin": invocation.plugin,
+                    "operation": invocation.operation,
+                })
+                .to_string(),
+                error_message: (!decision.is_allowed())
+                    .then(|| format!("run binding recheck refused: {}", decision.reason.as_str())),
+                workspace_id: Some(&invocation.workspace),
+                task_id: self.task_scope.task_id.as_deref(),
+                attribution: AuditRunAttribution::Run(Some(invocation.run_id.clone())),
             },
-        )?
-        .into_value()
+        );
+        if let Err(error) = audit_result {
+            tracing::warn!(
+                target: "orbit.core.run_binding",
+                run_id = %invocation.run_id,
+                plugin = %invocation.plugin,
+                "failed to audit run-binding pre-commit recheck: {error}"
+            );
+            if decision.is_allowed() {
+                return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable);
+            }
+        }
+        decision
     }
 
     fn record_unknown_input_fields(
@@ -137,11 +215,11 @@ impl OrbitToolHost for CoreOrbitToolHost {
         fields: &[String],
         actor: Option<&str>,
     ) -> Result<(), OrbitError> {
-        let runtime = self.core.runtime();
-        let actor = actor.unwrap_or_else(|| runtime.actor_label());
+        let runtime = self.core.run()?;
+        let actor = actor.unwrap_or_else(|| runtime.base().actor_label());
         for field in fields {
             record_system_audit_event(
-                runtime,
+                runtime.stored(),
                 SystemAuditEvent {
                     execution_id_prefix: "audit-tool-input",
                     command: "tool_input",
@@ -177,7 +255,7 @@ impl OrbitToolHost for CoreOrbitToolHost {
         reservation_owner: Option<ReservationOwnerContext>,
     ) -> Result<Value, OrbitError> {
         let mut session = self.session_context.clone();
-        self.core.runtime().bind_worker_session(&mut session)?;
+        self.core.stored()?.bind_worker_session(&mut session)?;
         super::dispatch::execute(
             &self.core,
             &self.task_scope,
@@ -206,14 +284,14 @@ pub(crate) fn build_orbit_tool_host(
             activity
                 .as_ref()
                 .map(|binding| binding.job_run_id.clone())
-                .or_else(|| managed_run_context_run_id_from_env(core.runtime().env())),
+                .or_else(|| managed_run_context_run_id_from_env(core.base().env())),
             activity,
             false,
         ),
         #[cfg(unix)]
         ToolHostRun::BrokeredResident(run_id) => (Some(run_id), None, true),
     };
-    let orbit_root = Some(core.runtime().data_root_path().to_path_buf());
+    let orbit_root = Some(core.base().data_root_path().to_path_buf());
     Arc::new(CoreOrbitToolHost {
         core,
         task_scope: OrbitTaskScope {

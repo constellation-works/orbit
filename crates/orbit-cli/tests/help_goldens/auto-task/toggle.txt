@@ -15,7 +15,9 @@ Arguments:
 
 Options:
       --dry-run
-          With `on` for a condition definition: show what enabling would baseline or fire, and whether max_matches refuses it, without enabling anything
+          With `on` for a condition definition: show what enabling would do, without enabling it
+          
+          Shows what it would baseline or fire, and whether max_matches refuses it
 
   -h, --help
           Print help (see a summary with '-h')

@@ -84,6 +84,15 @@ export function formatForecastQuantileRange(quantiles, fmt) {
   return `${fmt(p50)} – ${fmt(p90)}`;
 }
 
+/// "p50 – p90" with a side the response left out read as "unknown", the wording
+/// the Time to drain tile and the drain card use. Null when neither side is known.
+export function formatForecastRange(quantiles, fmt) {
+  const p50 = num(quantiles?.p50);
+  const p90 = num(quantiles?.p90);
+  if (p50 == null && p90 == null) return null;
+  return `${p50 == null ? "unknown" : fmt(p50)} – ${p90 == null ? "unknown" : fmt(p90)}`;
+}
+
 export function quantilePair(quantiles) {
   return num(quantiles?.p50) != null || num(quantiles?.p90) != null;
 }
@@ -433,24 +442,46 @@ function subsetMetricGapText(forecast, metric = null) {
     const label = labels[key];
     const title = `${label[0].toUpperCase()}${label.slice(1)}`;
     const scoped = schedulableSubsetMetricCoverage(forecast, figures, key);
+    const rework = forecast?.regression_rework;
+    const reworkUnavailable = rework?.available !== false && rework && !quantilePair(rework[key]);
+    if (scoped && scoped.supported === scoped.tasks) {
+      const reason = reworkUnavailable
+        ? `regression follow-up ${label} quantiles are unavailable, leaving the subset total unknown.`
+        : "the response does not report why the subset total is unavailable.";
+      return `${title} quantiles for the schedulable subset are unavailable: ${reason}`;
+    }
     const coverageText = scoped
       ? `${scoped.supported} of ${scoped.tasks} tasks have ${label} samples; ${scoped.tasks - scoped.supported} have none.`
       : `the response reports no subset-specific ${label} coverage.`;
-    const rework = forecast?.regression_rework;
-    const reworkText = rework?.available !== false && rework && !quantilePair(rework[key])
+    const reworkText = reworkUnavailable
       ? ` Regression follow-up ${label} quantiles are also unavailable.`
       : "";
     return `${title} quantiles for the schedulable subset are unavailable: ${coverageText}${reworkText}`;
   }).join(" ");
 }
 
+// Why the schedulable subset has no figures, or no drain p90, from the payload's
+// own flags and counts; null when it names no cause. A cut arrivals simulation
+// clears every figure it drew, so it alone explains the gap. Otherwise only the
+// included tasks can: an excluded blocked task's tail says why it is left out,
+// not why the rest has none. Supported return waits that run past the horizon
+// are horizon censoring, not an unreported reason.
+function subsetFigureCause(forecast, coverage = {}) {
+  if (forecast?.unavailable?.simulation_cut || forecast?.simulation_cut) return "the arrivals simulation was cut short";
+  if (hasIncludedReturnTail(forecast)) return "a task that may be blocked outlasts every recorded return wait, so its return cannot be simulated";
+  if (hasIncludedNonReturn(forecast)) return "some blocked tasks may not return within the 90-day horizon";
+  if (hasHorizonCensoringEvidence(forecast, coverage)) return "the simulated backlog may not drain within the 90-day horizon";
+  return null;
+}
+
 /// One explanation of a schedulable-subset forecast, shared by the totals
 /// tiles, the scope line, Data gaps and the Tasks drain card so they cannot
 /// disagree. `exclusion` names every kind of task left out of the full totals;
 /// `missing` says why the other tasks have no figures, or is null when they do.
-/// `text` is the whole sentence pair; `figuresText` is its second sentence plus
-/// each missing subset cost or token gap; `fullText` joins the exclusion to
-/// `figuresText`, for surfaces that show the whole reason at once.
+/// `text` is the whole sentence pair; `figuresText` holds the sentences on the
+/// subset's own figures (no figures, a drain p50 without its p90, each missing
+/// cost or token gap); `fullText` joins the exclusion to `figuresText`, for
+/// surfaces that show the whole reason at once.
 export function forecastSubsetReason(forecast, coverage = {}) {
   const figures = schedulableSubsetFigures(forecast);
   const of = forecastCount(figures?.subset?.of);
@@ -465,21 +496,15 @@ export function forecastSubsetReason(forecast, coverage = {}) {
     noReturn > 0 ? `${countPhrase(noReturn, "blocked task has", "blocked tasks have")} no return history` : null,
   ].filter(Boolean);
   const exclusion = joinPhrases(parts) || "some tasks cannot be scheduled";
-  let missing = null;
-  if (figures && !subsetHasQuantile(figures.subset)) {
-    // A cut arrivals simulation clears every figure it drew, so it alone
-    // explains the gap. Otherwise only the included tasks can: an excluded
-    // blocked task's tail says why it is left out, not why the rest has none.
-    if (forecast?.unavailable?.simulation_cut || forecast?.simulation_cut) missing = "the arrivals simulation was cut short";
-    else if (hasIncludedReturnTail(forecast)) missing = "a task that may be blocked outlasts every recorded return wait, so its return cannot be simulated";
-    // Supported return waits that run past the horizon are horizon censoring,
-    // not an unreported reason.
-    else if (hasIncludedNonReturn(forecast)) missing = "some blocked tasks may not return within the 90-day horizon";
-    else if (hasHorizonCensoringEvidence(forecast, coverage)) missing = "the simulated backlog may not drain within the 90-day horizon";
-    else missing = "the forecast did not report why";
-  }
+  const cause = subsetFigureCause(forecast, coverage);
+  const missing = figures && !subsetHasQuantile(figures.subset) ? cause ?? "the forecast did not report why" : null;
+  // A drain p50 without its p90 gets the same cause, or an explicit "not reported".
+  const drainP90 = figures && num(figures.subset.time_to_drain_hours?.p50) != null && num(figures.subset.time_to_drain_hours?.p90) == null
+    ? `p90 unknown: ${cause ?? "reason not reported"}.`
+    : null;
   const figuresText = [
     missing ? `No figures for the other ${tasks} of ${of} because ${missing}.` : null,
+    drainP90,
     figures ? subsetMetricGapText(forecast) : null,
   ].filter(Boolean).join(" ");
   const missingFiguresText = missing ? `No figures for the other ${tasks} of ${of} because ${missing}.` : "";
@@ -574,8 +599,41 @@ export function forecastDrainScope(source) {
     scheduled.length ? `${scheduled.length} scheduled${nextDay && nextDay !== "-" ? ` · starts ${nextDay}` : ""}` : null,
     excluded.length ? `${excluded.length} excluded${reasons.length ? ` · ${reasons.join(", ")}` : ""}` : null,
   ].filter(Boolean).join(" · ");
-  const lines = held.map((row) => `${row.drain_hold.kind === "scheduled" ? "Scheduled" : "Excluded"}: ${row.title || "Untitled task"} — ${row.drain_hold.detail || row.drain_hold.reason}`);
-  return { compact, lines };
+  return { compact, groups: drainScopeGroups(held) };
+}
+
+// The generated guidance `no_drain_exclusion` appends after the operator's
+// hold reason and release condition. Its `<id>` is the only placeholder the
+// server generates.
+const GENERATED_SHIP_COMMAND = "run it explicitly with `orbit run ship <id>`, claim it interactively, or remove the tag to make it eligible again";
+const OWN_TASK_ID = "its task ID";
+
+// A hold's reason as one generic sentence: the row's own task ID is listed
+// beside it, so the generated command's `<id>` placeholder reads "and its task
+// ID" rather than appearing unfilled. Only that trailing guidance is
+// rewritten; an operator-written reason or release condition, which may hold a
+// literal `<id>`, passes through unchanged, so distinct conditions stay
+// distinct. Backticks stay as code-span markers for the caller.
+function genericHoldReason(text) {
+  const detail = String(text);
+  if (!detail.endsWith(GENERATED_SHIP_COMMAND)) return detail;
+  const head = detail.slice(0, detail.length - GENERATED_SHIP_COMMAND.length);
+  return `${head}${GENERATED_SHIP_COMMAND.replace("`orbit run ship <id>`", `\`orbit run ship\` and ${OWN_TASK_ID}`)}`;
+}
+
+// Held rows grouped by kind and reason, in first-seen order: each reason once,
+// the tasks that share it listed under it by ID and title.
+function drainScopeGroups(held) {
+  const groups = new Map();
+  for (const row of held) {
+    const hold = row.drain_hold;
+    const kind = hold.kind === "scheduled" ? "Scheduled" : "Excluded";
+    const reason = genericHoldReason(hold.detail || hold.reason || "held outside the drain");
+    const key = `${kind}\u0000${reason}`;
+    if (!groups.has(key)) groups.set(key, { kind, reason, tasks: [] });
+    groups.get(key).tasks.push({ id: row.id, title: row.title || "Untitled task" });
+  }
+  return [...groups.values()];
 }
 
 /// Compact drain-card figures. When the adjusted forecast is unavailable this
@@ -599,11 +657,8 @@ export function backlogForecastSummary(payload) {
   const hours = forecast.time_to_drain_hours;
   if (quantilePair(hours)) {
     const costed = quantilePair(forecast.usd);
-    const drain = num(hours.p50) != null && num(hours.p90) == null
-      ? `${formatForecastHours(hours.p50)} – unknown`
-      : formatForecastQuantileRange(hours, formatForecastHours);
     return {
-      drain,
+      drain: formatForecastRange(hours, formatForecastHours),
       cost: costed ? formatForecastQuantileRange(forecast.usd, formatForecastUsd) : null,
       tokens: quantilePair(forecast.tokens) ? formatForecastQuantileRange(forecast.tokens, formatForecastTokens) : null,
       bars: backlogBarQuantiles(forecast),
@@ -704,7 +759,7 @@ function backlogBarRow([key, label, , fmt], quantiles, reference, caveat) {
   const top = Math.max(p50 ?? 0, p90 ?? 0, reference ?? 0);
   const at = (value) => (top > 0 ? Math.max(0, value) / top * BACKLOG_BAR_SPAN * 100 : 0);
   const share = (value) => `${at(value).toFixed(2)}%`;
-  const figures = `${p50 == null ? "unknown" : fmt(p50)} – ${p90 == null ? "unknown" : fmt(p90)}`;
+  const figures = formatForecastRange({ p50, p90 }, fmt);
   let band = null;
   if (p50 != null && p90 != null && p90 > p50) {
     const start = Math.max(0, p50 - (p90 - p50));
@@ -788,7 +843,8 @@ export function drainBacklogUnavailableReason(summary) {
 /// adjusted forecast is unavailable the link shows that state with the short
 /// visible reason beside it and labels any muted rows as a pre-regression
 /// baseline. The full reason, freshness and baseline caveat remain in the
-/// tooltip and accessible text.
+/// tooltip and accessible text. The scope summary is visible text only, so the
+/// tooltip and the hidden accessible text leave it out and it is read once.
 export function drainBacklogForecastLink(summary) {
   const unavailable = !summary || Boolean(summary.unavailable);
   const link = el("a", { class: unavailable ? "drain-backlog-forecast unavailable" : "drain-backlog-forecast" });
@@ -796,12 +852,18 @@ export function drainBacklogForecastLink(summary) {
   if (unavailable) {
     const reason = summary?.reason || "Backlog forecast unavailable";
     const freshness = summary?.freshness && `${summary.freshness}.`;
-    const detail = [reason, summary?.detail, freshness, summary?.baselineText, summary?.counts, ...(summary?.scope?.lines || [])].filter(Boolean).join(" ");
+    const detail = [reason, summary?.detail, freshness, summary?.baselineText, summary?.counts].filter(Boolean).join(" ");
     link.title = `${detail}\nAnalytics › Forecast`;
     if (summary) link.dataset.forecastReason = summary.reasonKind || "unknown";
     const bars = backlogBarList(summary?.baselineBars, null, summary?.baselineCaveat);
-    link.append(el("span", { class: "drain-section-label", text: "Backlog forecast unavailable" }));
-    link.append(el("span", { class: "drain-backlog-forecast-reason", text: `· ${drainBacklogUnavailableReason(summary)}` }));
+    // The label and reason are one text run so the reason wraps beneath the label
+    // and the chevron keeps the label row. The separator sits directly after the
+    // label with no space before it (STD-07 R40), so it stays with the label's
+    // last word and never starts a wrapped line.
+    link.append(el("span", { class: "drain-backlog-forecast-text" }, [
+      el("span", { class: "drain-section-label", text: "Backlog forecast unavailable" }),
+      el("span", { class: "drain-backlog-forecast-reason", text: `· ${drainBacklogUnavailableReason(summary)}` }),
+    ]));
     link.append(el("span", { class: "drain-backlog-forecast-go", text: "›", "aria-hidden": "true" }));
     if (bars) {
       bars.classList.add("baseline");
@@ -813,7 +875,7 @@ export function drainBacklogForecastLink(summary) {
     return link;
   }
   const detail = [
-    summary.freshness, summary.counts, ...(summary.scope?.lines || []),
+    summary.freshness, summary.counts,
     summary.boundedGap?.detail,
     summary.drain && `Time to drain ${summary.drain}`, summary.cost && `Cost ${summary.cost}`,
     summary.tokens && `Tokens ${summary.tokens}`,

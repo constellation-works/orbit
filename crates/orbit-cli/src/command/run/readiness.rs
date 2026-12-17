@@ -19,7 +19,14 @@ const DEFAULT_LIMIT: usize = 50;
 #[command(
     about = "Explain why backlog tasks can or cannot start in auto-drain",
     override_usage = "orbit run readiness [<TASK_ID>...] [OPTIONS]",
-    after_help = "This is a read-only snapshot: it does not reserve work, reconcile stale runs,\nsubmit a run, or mutate tasks. Eligible tasks are not guaranteed to start.\nAn explicit --concurrency overrides the live drain's ceiling; --allow-crew\npreviews a crew restriction without changing the drain.\n\nExamples:\n  orbit run readiness\n  orbit run readiness TASK-123 TASK-124\n  orbit run readiness --concurrency 8 --allow-crew sol --json"
+    after_help = concat!(
+        "This is a read-only snapshot: it does not reserve work, reconcile stale runs, submit ",
+        "a run, or mutate tasks. Eligible tasks are not guaranteed to start. An explicit ",
+        "--concurrency overrides the live drain's ceiling; --allow-crew previews a crew ",
+        "restriction without changing the drain.\n\nExamples:\n  orbit run readiness\n  orbit ",
+        "run readiness TASK-123 TASK-124\n  orbit run readiness --concurrency 8 --allow-crew ",
+        "sol --json",
+    )
 )]
 pub struct ReadinessCommand {
     /// Optional task IDs to explain. Omit to inspect a bounded backlog snapshot.
@@ -32,8 +39,9 @@ pub struct ReadinessCommand {
     /// Maximum tasks to explain, including an explicit selection (1-500).
     #[arg(long, default_value_t = DEFAULT_LIMIT, value_name = "N")]
     pub limit: usize,
-    /// Evaluate as if the drain were restricted to these configured crews.
-    /// Repeatable and comma-separated; omitted, the live drain's own crew
+    /// Evaluate as if the drain were restricted to these configured crews
+    ///
+    /// Repeatable and comma-separated. Omitted, the live drain's own crew
     /// restriction applies (none when no drain is live or it has none).
     #[arg(long = "allow-crew", value_name = "CREW", value_delimiter = ',')]
     pub allow_crew: Vec<String>,
@@ -349,6 +357,18 @@ fn readiness_lines(payload: &Value, formatter: &WaitingTaskFormatter) -> Vec<Str
                 "{task_id}: {} ({reason}){published}{light}{deadline}{crew}{blocked_by}{claimed}{host}{profile}{forecast_wait}",
                 if eligible { "eligible" } else { "waiting" }
             ));
+            if let Some(error) = task["latest_delivery_hold_error"]["error"].as_str() {
+                lines.push(format!("  Latest delivery hold unavailable: {error}"));
+            }
+            let hold = &task["latest_delivery_hold"];
+            if let Some(run) = hold["run_id"].as_str() {
+                lines.push(format!(
+                    "  Latest delivery held: run {run}, {}: {} {}",
+                    hold["code"].as_str().unwrap_or("held"),
+                    hold["message"].as_str().unwrap_or(""),
+                    hold["next"].as_str().unwrap_or("")
+                ));
+            }
         }
     }
     if let (Some(tasks), Some(total)) = (payload["tasks"].as_array(), payload["total"].as_u64())

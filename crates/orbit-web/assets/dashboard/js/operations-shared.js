@@ -99,9 +99,13 @@ export function selectedWorkspaceName() {
 // this: a session without forwarding-write authority still reads the selected
 // host (only unsafe methods are refused), so Jobs and Auto-task definitions
 // render there while workspaceReadOnlyReason keeps their controls refused.
-export function workspaceSelectionReason() {
+export function workspaceSelectionReason(scopeNote = "") {
   const selected = getWorkspace();
-  if (!selected) return "All-workspace mode is read-only. Select one workspace; auto-task definitions are workspace-scoped.";
+  if (!selected) {
+    return scopeNote
+      ? `All-workspace mode is read-only. Select one workspace; ${scopeNote}.`
+      : "All-workspace mode is read-only. Select one workspace.";
+  }
   const workspace = selectedWorkspace();
   if (!workspace) return `Workspace ${selected} is not a concrete active selection.`;
   if (workspace.status && workspace.status !== "active") {
@@ -112,8 +116,8 @@ export function workspaceSelectionReason() {
 
 // Why a write to the selected workspace cannot be sent, or "": the host's
 // forwarding-write refusal first, then the selection.
-export function workspaceReadOnlyReason() {
-  return hostWriteRefusal() || workspaceSelectionReason();
+export function workspaceReadOnlyReason(scopeNote = "") {
+  return hostWriteRefusal() || workspaceSelectionReason(scopeNote);
 }
 
 export function feedback(id, kind, message) {
@@ -188,6 +192,7 @@ export function nextEvaluationText(projection, fallbackAt, trigger) {
   if (state === "never_observed") return "Never observed";
   if (state === "unavailable") return "Unavailable";
   if (state === "scheduled") return when || "Scheduled";
+  if (state === "tripped") return when || "Tripped";
   return when || "Unavailable";
 }
 
@@ -432,9 +437,12 @@ export function cronText(cron, instant) {
   const every = /^\*\/(\d+)$/.exec(minute);
   // Steps restart at the hour: */45 alternates 45- and 15-minute gaps.
   if (every && Number(every[1]) > 0 && 60 % Number(every[1]) === 0 && hour === "*" && dow === "*") return `every ${every[1]} min`;
-  if (/^\d+$/.test(minute) && hour === "*" && dow === "*") return `hourly at :${pad(minute)}`;
-  if (/^\d+$/.test(minute) && /^\d+$/.test(hour) && dow === "*") return `daily ${pad(hour)}:${pad(minute)}${zone}`;
-  if (/^\d+$/.test(minute) && /^\d+$/.test(hour) && /^\d$/.test(dow)) {
+  const validMinute = /^\d+$/.test(minute) && Number(minute) <= 59;
+  const validHour = /^\d+$/.test(hour) && Number(hour) <= 23;
+  const validDow = /^\d$/.test(dow) && Number(dow) <= 7;
+  if (validMinute && hour === "*" && dow === "*") return `hourly at :${pad(minute)}`;
+  if (validMinute && validHour && dow === "*") return `daily ${pad(hour)}:${pad(minute)}${zone}`;
+  if (validMinute && validHour && validDow) {
     // Cron day-of-week runs 0-7 with both 0 and 7 naming Sunday.
     return `weekly ${CRON_DAYS[Number(dow) % 7] || dow} ${pad(hour)}:${pad(minute)}${zone}`;
   }
@@ -538,7 +546,8 @@ export function withInactivePlugins(path) {
 }
 
 // Offered only when something is hidden (or already shown). Flipping it
-// refetches every Operations panel, so routines and auto-tasks agree.
+// refetches the Operations subtab on screen; the panels that list these
+// definitions read the flag when they load.
 export function inactivePluginToggle(hiddenCount) {
   if (!showInactivePlugins && !hiddenCount) return null;
   const button = el("button", {
@@ -550,7 +559,9 @@ export function inactivePluginToggle(hiddenCount) {
   button.setAttribute("aria-pressed", showInactivePlugins ? "true" : "false");
   button.addEventListener("click", () => {
     showInactivePlugins = !showInactivePlugins;
-    return refreshOperations();
+    // Each failed panel already shows its own error (requestPanel); the
+    // rejection would only repeat it as an unhandled promise rejection.
+    void refreshOperations().catch(() => {});
   });
   return el("p", { class: "operation-control-note operation-inactive-note" }, [button]);
 }

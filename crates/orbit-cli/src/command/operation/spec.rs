@@ -152,7 +152,7 @@ impl<'a> DispatchContext<'a> {
 
 pub type CommandDispatch = for<'a> fn(Commands, DispatchContext<'a>) -> CommandOut;
 
-pub type DegradedReport = fn(&Commands, Option<&Path>, &OrbitError) -> Option<CommandOut>;
+pub type DegradedReport = fn(&Commands, &Env, Option<&Path>, &OrbitError) -> Option<CommandOut>;
 
 pub struct CommandOperation {
     pub rotates_jsonl_on_start: bool,
@@ -395,7 +395,7 @@ pub(super) fn dispatch_init(command: Commands, context: DispatchContext<'_>) -> 
 }
 
 pub(super) fn dispatch_workspace(command: Commands, context: DispatchContext<'_>) -> CommandOut {
-    use super::super::workspace::{WorkspaceCommand, WorkspaceSubcommand};
+    use crate::command::workspace::{WorkspaceCommand, WorkspaceSubcommand};
     match command {
         Commands::Workspace(WorkspaceCommand {
             command: WorkspaceSubcommand::Init(args),
@@ -403,14 +403,18 @@ pub(super) fn dispatch_workspace(command: Commands, context: DispatchContext<'_>
         Commands::Workspace(WorkspaceCommand {
             command: WorkspaceSubcommand::Sync(args),
         }) => args.execute_without_runtime(
+            context.env,
             context.root_override,
             context.workspace_selector,
             context.resolved,
         ),
         Commands::Workspace(WorkspaceCommand {
             command: WorkspaceSubcommand::Rebind(args),
-        }) => args
-            .execute_workspace_rebind_without_runtime(context.workspace_selector, context.resolved),
+        }) => args.execute_workspace_rebind_without_runtime(
+            context.env,
+            context.workspace_selector,
+            context.resolved,
+        ),
         Commands::Workspace(WorkspaceCommand {
             command: WorkspaceSubcommand::Readiness(args),
         }) => args.execute_with_env(context.core()?, context.env),
@@ -420,7 +424,7 @@ pub(super) fn dispatch_workspace(command: Commands, context: DispatchContext<'_>
 }
 
 pub(super) fn dispatch_mcp(command: Commands, context: DispatchContext<'_>) -> CommandOut {
-    use super::super::mcp::{McpCommand, McpSubcommand};
+    use crate::command::mcp::{McpCommand, McpSubcommand};
     match command {
         Commands::Mcp(McpCommand {
             command: McpSubcommand::Init(args),
@@ -447,30 +451,28 @@ pub(super) fn dispatch_mcp(command: Commands, context: DispatchContext<'_>) -> C
 
 pub(super) fn dispatch_host(command: Commands, context: DispatchContext<'_>) -> CommandOut {
     match command {
-        Commands::Host(command) => command.execute_without_runtime(context.resolved),
+        Commands::Host(command) => command.execute_without_runtime(context.env, context.resolved),
         _ => dispatch_mismatch("Host"),
     }
 }
 
 pub(super) fn dispatch_browser_kit(command: Commands, context: DispatchContext<'_>) -> CommandOut {
-    use super::super::config::{ConfigCommand, ConfigSubcommand};
+    use crate::command::config::{ConfigCommand, ConfigSubcommand};
     match command {
         Commands::Config(ConfigCommand {
             command: ConfigSubcommand::BrowserKit(command),
         }) => command.execute_without_runtime(context.env),
-        Commands::BrowserKit(command) => {
-            eprintln!("warning: `orbit browser-kit` is deprecated; use `orbit config browser-kit`");
-            command.execute_without_runtime(context.env)
-        }
         _ => dispatch_mismatch("BrowserKit"),
     }
 }
 
 pub(super) fn dispatch_migrate(command: Commands, context: DispatchContext<'_>) -> CommandOut {
     match command {
-        Commands::Migrate(command) if !command.applies() => {
-            command.execute_without_runtime(context.root_override, context.workspace_selector)
-        }
+        Commands::Migrate(command) if !command.applies() => command.execute_without_runtime(
+            context.env,
+            context.root_override,
+            context.workspace_selector,
+        ),
         Commands::Migrate(command) => ExecuteCore::execute(command, context.core()?),
         _ => dispatch_mismatch("Migrate"),
     }
@@ -545,7 +547,7 @@ pub(super) fn dispatch_routine(command: Commands, context: DispatchContext<'_>) 
 }
 
 pub(super) fn dispatch_web(command: Commands, context: DispatchContext<'_>) -> CommandOut {
-    use super::super::web::{WebCommand, WebSubcommand};
+    use crate::command::web::{WebCommand, WebSubcommand};
     match command {
         Commands::Web(WebCommand {
             command: WebSubcommand::Serve(args),
@@ -556,20 +558,26 @@ pub(super) fn dispatch_web(command: Commands, context: DispatchContext<'_>) -> C
         Commands::Web(WebCommand {
             command: WebSubcommand::Connect(args),
         }) => {
-            orbit_web::connect(args, context.root_override)?;
+            orbit_web::connect(args, context.root_override, context.env)?;
             Ok(CommandOutput::Silent)
         }
+        Commands::Web(WebCommand {
+            command: WebSubcommand::Open(args),
+        }) => Ok(crate::command::web::open_output(orbit_web::open_dashboard(
+            &args,
+            context.root_override,
+            context.env,
+        )?)),
         _ => dispatch_mismatch("Web"),
     }
 }
 
-/// The one operation behind `orbit config browser-kit` and its deprecated
-/// `orbit browser-kit` path. Audit rows keep the `browser-kit` command name, so
-/// history reads the same across the move.
+/// The one operation behind `orbit config browser-kit`. Audit rows keep the
+/// `browser-kit` command name, so history reads the same across the move.
 pub(super) fn browser_kit_operation(
-    command: &super::super::browser_kit::BrowserKitCommand,
+    command: &crate::command::browser_kit::BrowserKitCommand,
 ) -> CommandOperation {
-    use super::super::browser_kit::BrowserKitSubcommand;
+    use crate::command::browser_kit::BrowserKitSubcommand;
     let subcommand = match &command.command {
         BrowserKitSubcommand::Status(_) => "status",
         BrowserKitSubcommand::Install(_) => "install",
@@ -591,10 +599,10 @@ pub(super) fn browser_kit_operation(
 }
 
 pub(super) fn tool_operation(
-    command: &super::super::tool::ToolCommand,
+    command: &crate::command::tool::ToolCommand,
     env: &Env,
 ) -> CommandOperation {
-    use super::super::tool::ToolSubcommand;
+    use crate::command::tool::ToolSubcommand;
     let (subcommand, tool_name, target_type, target_id, role, json_output) = match &command.command
     {
         ToolSubcommand::Run(args) => (
@@ -657,18 +665,18 @@ pub(super) fn tool_operation(
     };
     let runtime_need = match &command.command {
         ToolSubcommand::Run(args) => match args.bootstrap_route(env) {
-            Ok(super::super::tool::ToolRunBootstrap::SelectedWorkspace(selector)) => {
+            Ok(crate::command::tool::ToolRunBootstrap::SelectedWorkspace(selector)) => {
                 RuntimeNeed::SelectedWorkspace { selector }
             }
-            Ok(super::super::tool::ToolRunBootstrap::TaskOwner(task_id)) => {
+            Ok(crate::command::tool::ToolRunBootstrap::TaskOwner(task_id)) => {
                 RuntimeNeed::TaskOwner { task_id }
             }
-            Ok(super::super::tool::ToolRunBootstrap::CwdWorkspace)
+            Ok(crate::command::tool::ToolRunBootstrap::CwdWorkspace)
                 if args.name == "orbit.attention" =>
             {
                 RuntimeNeed::HostReadOnly
             }
-            Ok(super::super::tool::ToolRunBootstrap::CwdWorkspace) => RuntimeNeed::Required,
+            Ok(crate::command::tool::ToolRunBootstrap::CwdWorkspace) => RuntimeNeed::Required,
             Err(error) => RuntimeNeed::UnusableToolInput {
                 message: unusable_tool_input_message(error),
             },
@@ -705,7 +713,7 @@ pub(super) fn tool_operation(
     operation
 }
 
-pub(super) fn tool_run_actor_role(args: &super::super::tool::ToolRunArgs, env: &Env) -> String {
+pub(super) fn tool_run_actor_role(args: &crate::command::tool::ToolRunArgs, env: &Env) -> String {
     let input_model = tool_run_input_identity(args);
     let env_agent = env
         .orbit_agent_name()

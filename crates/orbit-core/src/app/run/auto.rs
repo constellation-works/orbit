@@ -7,16 +7,18 @@ use orbit_types::workflow::JobRunTrigger;
 use serde_json::{Value, json};
 
 use crate::app::run::AutoDrainSubmissionProfile;
+use crate::app::run::drain_window_input_error;
 use crate::app::run::{DrainWorkerLimitChangeProfile, DrainWorkerLimitRequest};
 use crate::app::tool_fields::optional_u32;
-use crate::application::workflow::drain_window_input_error;
-use crate::{AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest, OrbitRuntime};
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::{AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest};
 
 /// Inputs only `resize` accepts.
 const RESIZE_ONLY_FIELDS: [&str; 3] = ["id", "if_revision", "reason"];
 
 pub(super) fn control(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     trigger: JobRunTrigger,
     actor: &str,
@@ -174,7 +176,7 @@ pub(super) fn control(
             result["action"] = json!("stop");
             result
         }
-        "resize" => resize(runtime, &input, claim.as_deref(), actor)?,
+        "resize" => resize(runtime.host(), &input, claim.as_deref(), actor)?,
         _ => {
             return Err(OrbitError::InvalidInput(
                 "action must be start, stop or resize".into(),
@@ -191,7 +193,7 @@ pub(super) fn control(
 /// stay as they are, and a lower ceiling only stops new admissions. Without
 /// an `id` it targets the workspace's one live auto or pull drain.
 fn resize(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     input: &Value,
     claim: Option<&str>,
     actor: &str,
@@ -210,7 +212,7 @@ fn resize(
     let reason = optional_string(input, "reason")?;
     let run_id = match optional_string(input, "id")? {
         Some(id) => id,
-        None => crate::app::run::active_drain_run_id(runtime)?,
+        None => crate::app::run::active_drain_run_id(runtime.stored())?,
     };
     let change = crate::app::run::set_drain_worker_limit(
         runtime,

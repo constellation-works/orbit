@@ -5,9 +5,7 @@
 #[cfg(target_os = "linux")]
 use orbit_common::Env;
 use orbit_common::OrbitError;
-use orbit_common::fs::git::{
-    GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT, run_git_within,
-};
+use orbit_common::fs::git::{GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT};
 use orbit_common::security::redaction::redact_all;
 use orbit_common::text::{ceil_char_boundary, floor_char_boundary};
 #[cfg(target_os = "linux")]
@@ -23,25 +21,33 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 
 use super::{EvidenceRun, FulfilmentRefusal};
-use crate::OrbitRuntime;
 use crate::app::task::recovery_checkout_path;
+use crate::runtime::Base;
 
 /// The only `codeql` command a fulfilment runs, relative to the held checkout.
 const CODEQL_SCRIPT: &str = "scripts/codeql-rust-local.sh";
+
 /// Published copy of [`CODEQL_SCRIPT`], pinned to release `v0.54.0`.
 /// That URL returned the script in this checkout (HTTP 200, no fragment).
 const CODEQL_SCRIPT_SOURCE: &str = "https://raw.githubusercontent.com/constellation-works/orbit/v0.54.0/scripts/codeql-rust-local.sh";
+
 /// Ceiling for one CodeQL run: toolchain preparation, extraction, analysis.
 const CODEQL_TIMEOUT_MS: u64 = 3 * 60 * 60 * 1000;
+
 /// Captured output kept per stream in the log artifact.
 const MAX_CAPTURED_STREAM_BYTES: usize = 128 * 1024;
+
 /// The script's own markers: where it keeps this run, and that analysis ran.
 const RUN_DIRECTORY_MARKER: &str = "codeql-rust-local: run directory: ";
+
 const ANALYSIS_COMPLETED_MARKER: &str = "codeql-rust-local: analysis completed";
+
 /// [ORB-18660] Results summarized for the repair; the rest are counted.
 const MAX_SUMMARIZED_RESULTS: usize = 50;
+
 /// Data-flow steps kept per result: the first ones and the sink.
 const MAX_FLOW_STEPS: usize = 8;
+
 /// Bytes kept of each message or path taken from the SARIF, so the
 /// summarized results stay well inside the task artifact size limit.
 const MAX_SARIF_TEXT_BYTES: usize = 512;
@@ -170,7 +176,7 @@ struct SarifJudgement {
 /// or writes, the owner's repository, which the sandbox does not show
 /// when it sits under the `/tmp` the sandbox replaces.
 pub(super) fn create_evidence_checkout(
-    rt: &OrbitRuntime,
+    rt: &Base,
     checkout_id: &str,
     commit: &str,
 ) -> Result<PathBuf, OrbitError> {
@@ -186,7 +192,6 @@ pub(super) fn create_evidence_checkout(
     let source = rt.paths().repo_root.to_string_lossy().into_owned();
     // Every command after `init` names the new repository explicitly, so
     // a failed `init` can never fall through to an enclosing one.
-    let process_env = rt.execution_env_policy().process_env();
     for (args, deadline) in [
         (vec!["init", "--quiet", "--template="], GIT_LOCAL_TIMEOUT),
         (
@@ -215,7 +220,7 @@ pub(super) fn create_evidence_checkout(
             GIT_CHECKOUT_TIMEOUT,
         ),
     ] {
-        let output = run_git_within(process_env, &path, &args, deadline)?;
+        let output = rt.run_repository_git_within(&path, &args, deadline)?;
         if !output.success {
             return Err(OrbitError::Execution(format!(
                 "prepare evidence checkout {} at {commit}: git {}: {}",
@@ -235,7 +240,7 @@ pub(super) fn create_evidence_checkout(
 
 /// Run one admitted CodeQL command in `checkout` and judge its result.
 pub(super) fn run_codeql(
-    rt: &OrbitRuntime,
+    rt: &Base,
     checkout: &Path,
     requirement: &ReviewEvidenceRequirement,
     args: Vec<String>,
@@ -284,7 +289,7 @@ pub(super) fn run_codeql(
             environment_mode: EnvironmentMode::ClearAndSet(env),
             debug: false,
         };
-        let process_env = rt.execution_env_policy().process_env();
+        let process_env = rt.environment().script_sandbox_environment();
         run_process(
             process_env,
             &request,

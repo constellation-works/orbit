@@ -1,12 +1,12 @@
 use orbit_common::Env;
 use orbit_common::OrbitError;
-use orbit_common::fs::io::atomic_write_text;
 use serde_json::{Map as JsonMap, Value as JsonValue};
 use std::fs;
 use std::path::Path;
 
-use super::audit::{orbit_server_args, record_config_write};
-use super::target::{is_config_symlink, resolve_config_target};
+use super::audit::orbit_server_args;
+use super::target::resolve_config_target;
+use super::write_or_remove_config;
 
 pub(in crate::mcp_client) fn merge_unique_strings(
     existing: &mut Vec<JsonValue>,
@@ -67,54 +67,40 @@ pub(in crate::mcp_client) fn write_json_object(
     root: &JsonMap<String, JsonValue>,
     env: &Env,
 ) -> Result<(), OrbitError> {
-    let mut rendered =
-        serde_json::to_string_pretty(&JsonValue::Object(root.clone())).map_err(|err| {
-            OrbitError::Execution(format!("serialize JSON '{}': {err}", path.display()))
-        })?;
-    rendered.push('\n');
-    let target = resolve_config_target(path)?;
-    if fs::read_to_string(&target).is_ok_and(|current| current == rendered) {
-        return Ok(());
-    }
-    atomic_write_text(&target, &rendered).map_err(|err| {
-        OrbitError::Io(format!(
-            "failed to atomically write '{}': {err}",
-            path.display()
-        ))
-    })?;
-    record_config_write(
-        path,
-        &target,
-        "write",
-        orbit_server_args(&JsonValue::Object(root.clone())),
-        env,
-    );
-    Ok(())
+    write_json(path, root, false, env)
 }
 
-/// Like [`write_json_object`], but delete the file once it would hold no
-/// entries. A symlinked config is kept, and its target is emptied instead; a
-/// dangling link is left as it is.
+/// Delete an empty config, retaining symlinks and emptying their targets.
 #[track_caller]
 pub(in crate::mcp_client) fn write_or_remove_json_object(
     path: &Path,
     root: &JsonMap<String, JsonValue>,
     env: &Env,
 ) -> Result<(), OrbitError> {
-    if root.is_empty() {
-        if !path.exists() {
-            return Ok(());
-        }
-        if is_config_symlink(path) {
-            return write_json_object(path, root, env);
-        }
-        fs::remove_file(path).map_err(|err| {
-            OrbitError::Io(format!("failed to remove '{}': {err}", path.display()))
-        })?;
-        record_config_write(path, path, "remove", serde_json::json!({}), env);
-        return Ok(());
-    }
-    write_json_object(path, root, env)
+    write_json(path, root, root.is_empty(), env)
+}
+
+#[track_caller]
+fn write_json(
+    path: &Path,
+    root: &JsonMap<String, JsonValue>,
+    remove: bool,
+    env: &Env,
+) -> Result<(), OrbitError> {
+    write_or_remove_config(
+        path,
+        remove,
+        env,
+        || {
+            let mut rendered = serde_json::to_string_pretty(&JsonValue::Object(root.clone()))
+                .map_err(|err| {
+                    OrbitError::Execution(format!("serialize JSON '{}': {err}", path.display()))
+                })?;
+            rendered.push('\n');
+            Ok((resolve_config_target(path)?, rendered))
+        },
+        |_| Ok(orbit_server_args(&JsonValue::Object(root.clone()))),
+    )
 }
 
 pub(in crate::mcp_client) fn ensure_json_object<'a>(

@@ -13,6 +13,13 @@ use super::git_fixture;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+/// Real time each stalled attempt takes. The probe measures `elapsed` on the
+/// wall clock, so only a real wait here lets the test tell attempt time from
+/// the backoff sleeps (10 ms then 20 ms).
+const ATTEMPT_MS: u64 = 15;
+
+const BACKOFF_MS: u64 = 10 + 20;
+
 const FAKE_GIT: &str = r#"#!/bin/sh
 set -eu
 while [ "$1" = -c ]; do shift 2; done
@@ -56,10 +63,6 @@ impl_test_host! { impl RunLifecycle for Host {} }
 
 impl_test_host! { impl ReviewGate for Host {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for Host {}
-}
-
 struct Fixture {
     root: tempfile::TempDir,
 }
@@ -100,11 +103,9 @@ impl Fixture {
         use orbit_common::test_env::{
             SupervisorSeam, with_supervision_clock, with_supervisor_seam,
         };
-        use std::{
-            cell::Cell,
-            rc::Rc,
-            time::{Duration, Instant},
-        };
+        use std::cell::Cell;
+        use std::rc::Rc;
+        use std::time::{Duration, Instant};
         let origin = Instant::now();
         let now = Rc::new(Cell::new(origin));
         let observed = Rc::clone(&now);
@@ -115,6 +116,7 @@ impl Fixture {
                 if ready.exists() {
                     fs::remove_file(&ready).expect("consume probe readiness");
                     now.set(now.get() + Duration::from_secs(31));
+                    std::thread::sleep(Duration::from_millis(ATTEMPT_MS));
                     return Ok(None);
                 }
                 child.try_wait()
@@ -250,7 +252,11 @@ fn exhausted_pre_push_timeouts_report_the_stage_budget_and_contention_evidence()
                     .parse::<u64>()
                     .unwrap();
                 assert!(
-                    elapsed >= 30,
+                    message.contains(&format!("backoff={BACKOFF_MS}ms")),
+                    "{message}"
+                );
+                assert!(
+                    elapsed >= BACKOFF_MS + 3 * ATTEMPT_MS,
                     "elapsed covers attempts and waits: {message}"
                 );
                 assert!(message.contains("per-attempt timeout=30000ms"), "{message}");

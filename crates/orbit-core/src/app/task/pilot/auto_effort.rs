@@ -20,22 +20,28 @@ use orbit_types::task::TaskComplexity;
 use orbit_types::workflow::{ActivityCrewDraw, CrewPurpose};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task::TaskCrewPoolPort;
+use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// A partition's representative signal: the filed complexity every task in
 /// it resolves alike from.
 pub(crate) const AUTO_EFFORT_SIGNAL: &str = "auto_effort_signal";
+
 /// A repair partition that re-pilots a task at a higher effort: `{effort,
 /// from, reason}`.
 pub(crate) const AUTO_EFFORT_ESCALATION: &str = "auto_effort_escalation";
+
 /// The prepared envelope's round: `pilots`, or `repair_pilots` for the
 /// prepared input the repair apply settles.
 pub(crate) const PILOT_ROUND: &str = "pilot_round";
+
 pub(crate) const FIRST_ROUND: &str = "pilots";
+
 /// The field of an apply step's task result naming the `<crew>@<effort>` its
 /// partition ran as, when the run drew an `@auto` member.
 pub(crate) const PILOT_CREW_FIELD: &str = "pilot_crew";
+
 pub(crate) const REPAIR_ROUND: &str = "repair_pilots";
 
 /// The partition key a task filed at `complexity` takes when the
@@ -43,10 +49,7 @@ pub(crate) const REPAIR_ROUND: &str = "repair_pilots";
 /// reference its bands choose for that tier. Tasks with equal keys share
 /// an effort whichever crew the run draws. `None` when the pool has no
 /// `@auto` member, which keeps the historical partitioning.
-pub(crate) fn pilot_effort_key(
-    rt: &OrbitRuntime,
-    complexity: Option<TaskComplexity>,
-) -> Option<String> {
+pub(crate) fn pilot_effort_key(rt: &Base, complexity: Option<TaskComplexity>) -> Option<String> {
     let settings = rt.settings();
     let policy = settings.auto_effort();
     let signal = pilot_signal(complexity);
@@ -70,14 +73,14 @@ pub(crate) fn pilot_effort_key(
 /// to its escalation effort, and frozen under the partition's key so a
 /// retried dispatch and the apply step read the same reference.
 pub(crate) fn pilot_partition_draw(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     family: &ActivityCrewDraw,
     choice: &AutoEffortChoice,
 ) -> Option<(String, ActivityCrewDraw)> {
     let (round, index) = input_partition(input)?;
     let base = auto_effort_base(&choice.requested)?;
-    let crew = rt.settings().crews().get(base)?;
+    let crew = rt.base().settings().crews().get(base)?;
     let partition = input.get("partition").unwrap_or(&Value::Null);
     let signal = partition
         .get(AUTO_EFFORT_SIGNAL)
@@ -92,7 +95,7 @@ pub(crate) fn pilot_partition_draw(
         .or_else(|| input.get("run_id"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let subject = crate::application::contracts::AutoEffortSubject {
+    let subject = crate::app::task::AutoEffortSubject {
         signal,
         seed: Some(format!("pilot-auto-effort:{run}:{round}:{index}")),
         forced,
@@ -102,7 +105,7 @@ pub(crate) fn pilot_partition_draw(
         crew: resolved.resolved.clone(),
         source: family
             .source
-            .with_note(&crate::application::contracts::auto_effort_note(&resolved)),
+            .with_note(&crate::app::task::auto_effort_note(&resolved)),
         eligible_pool: family.eligible_pool.clone(),
         auto_effort: Some(resolved),
     };

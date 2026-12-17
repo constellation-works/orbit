@@ -53,9 +53,10 @@ fn toggle_denies_a_caller_without_operator_capability() {
                 let operator = fixture.server(true);
                 let created = operator.send("POST", create_url, request.clone());
                 assert_eq!(created.status(), StatusCode::CREATED);
-                let saved = orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "nightly")
-                    .unwrap()
-                    .unwrap();
+                let saved =
+                    orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "nightly")
+                        .unwrap()
+                        .unwrap();
                 assert!(!saved.enabled);
                 assert_eq!(saved.schedule, params.schedule);
                 assert_eq!(saved.template, params.template);
@@ -71,7 +72,7 @@ fn toggle_denies_a_caller_without_operator_capability() {
                     expected.to_string()
                 );
                 assert_eq!(
-                    orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "nightly")
+                    orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "nightly")
                         .unwrap()
                         .unwrap(),
                     saved
@@ -88,7 +89,7 @@ fn toggle_denies_a_caller_without_operator_capability() {
             assert_eq!(json["code"], "authorization_denied");
             assert_eq!(json["operation"], "auto_task.toggle");
             assert!(
-                !orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "nightly")
+                !orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "nightly")
                     .unwrap()
                     .unwrap()
                     .enabled
@@ -287,9 +288,14 @@ fn dashboard_cancel_requeues_with_reason_by_default_and_can_keep_blocked_state()
         "audit_contracts::dashboard_cancel_requeues_with_reason_by_default_and_can_keep_blocked_state",
         || {
             let fixture = Fixture::new();
-            std::fs::create_dir_all(fixture.runtime.paths().repo_root.join("src")).unwrap();
+            std::fs::create_dir_all(fixture.runtime.base().paths().repo_root.join("src")).unwrap();
             std::fs::write(
-                fixture.runtime.paths().repo_root.join("src/candidate.rs"),
+                fixture
+                    .runtime
+                    .base()
+                    .paths()
+                    .repo_root
+                    .join("src/candidate.rs"),
                 "",
             )
             .unwrap();
@@ -345,7 +351,7 @@ fn dashboard_cancel_requeues_with_reason_by_default_and_can_keep_blocked_state()
                 let response = response.json::<Value>().unwrap();
                 assert_eq!(response["outcome"], "cancelled");
                 let task_after_cancel =
-                    task::get_task(&runtime, &task.id).expect("task after cancel");
+                    task::get_task(runtime.stored(), &task.id).expect("task after cancel");
                 assert_eq!(task_after_cancel.status, expected_status);
                 assert_eq!(
                     task_after_cancel.plan,
@@ -355,12 +361,13 @@ fn dashboard_cancel_requeues_with_reason_by_default_and_can_keep_blocked_state()
                     task_after_cancel.context_files,
                     vec!["file:src/candidate.rs".to_string()]
                 );
-                let policy = orbit_core::app::run::read_run_state(&runtime, &run.run_id)
+                let policy = orbit_core::app::run::read_run_state(runtime.stored(), &run.run_id)
                     .expect("run state")
                     .and_then(|state| state.task_cancellation_policy)
                     .expect("durable cancellation policy");
                 assert_eq!(policy.block, block);
-                let history = task::get_task_history(&runtime, &task.id).expect("task history");
+                let history =
+                    task::get_task_history(runtime.stored(), &task.id).expect("task history");
                 let entry = history.last().expect("cancellation history");
                 assert_eq!(entry.from_status, Some(TaskStatus::InProgress));
                 assert_eq!(entry.to_status, Some(expected_status));
@@ -473,11 +480,12 @@ fn force_cancel_exposes_stopped_and_unstopped_local_children() {
             );
             failed.pid = Some(server.pid());
             runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     tx.job_run()
-                        .put(&runtime.workspace_id().unwrap(), &failed, None)
+                        .put(&runtime.base().workspace_id().unwrap(), &failed, None)
                 })
                 .unwrap();
             let stopped = fixture.seed_run(
@@ -496,7 +504,7 @@ fn force_cancel_exposes_stopped_and_unstopped_local_children() {
                     Utc::now(),
                 ));
             }
-            orbit_core::app::run::write_run_state(&runtime, &drain.run_id, &state).unwrap();
+            orbit_core::app::run::write_run_state(runtime.stored(), &drain.run_id, &state).unwrap();
             let response = server.send(
                 "POST",
                 &format!(

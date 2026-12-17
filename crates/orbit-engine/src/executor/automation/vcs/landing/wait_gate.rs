@@ -5,23 +5,27 @@ use orbit_tools::github_quota::{RESOURCE_CORE, RESOURCE_GRAPHQL, SharedReset};
 use orbit_types::workflow::handoff::{HandoffDelivery, LandingWaitGate};
 use serde_json::{Value, json};
 
-use super::super::git::{fetch_remote_base, git_output};
-use super::super::operations::{self, CiCommitJobsAnswer, CiJobConclusion, CiJobStatus};
-use super::super::pr::{
+use crate::context::{HandoffLandingContext, HostEnvironment};
+use crate::executor::automation::vcs::git::{fetch_remote_base, git_output};
+use crate::executor::automation::vcs::operations::process;
+use crate::executor::automation::vcs::operations::{
+    self, CiCommitJobsAnswer, CiJobConclusion, CiJobStatus,
+};
+use crate::executor::automation::vcs::pr::{
     BlockedCheckWait, OwedHostedChecks, UnreportedChecks, checked_pr_state, owed_hosted_checks,
     resolve_permitted_merge,
 };
-use crate::context::{HandoffLandingContext, HostEnvironment, RuntimeHostProcessEnvironment};
-use crate::executor::automation::vcs::operations::process;
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     ReviewDecision, read_pr_status, read_required_checks_observed,
 };
-use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
+use crate::executor::automation::vcs::pr_answers::{
+    PendingChecksVerdict, PrMergeState, classify_pr_state, read_commit_check_runs,
+};
 
 /// Observe whether a stopped waiting gate has cleared without mutating the
 /// forge or candidate. This grants only a new attempt: normal landing rechecks
 /// every gate and identity before it may merge.
-pub fn landing_wait_gate_cleared<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
     host: &H,
     context: &HandoffLandingContext,
     gate: LandingWaitGate,
@@ -31,7 +35,7 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + RuntimeHostProcessEnvironm
     };
     let workspace = &context.workspace_path;
     let pr = number.to_string();
-    let process_env = host.process_env();
+    let process_env = host.run_settings().execution.delivery.clone();
     // A forge hold also covers exhausted GitHub quota. While the host's
     // shared record still holds either resource landing spends, the attempt
     // would only be refused again, so the gate stays closed until the reset.
@@ -57,7 +61,7 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + RuntimeHostProcessEnvironm
         Err(error) => return Err(error),
     };
     if status.head_sha.as_deref() != Some(&context.candidate.candidate.commit)
-        && super::super::checks::verify_published_base_update(
+        && crate::executor::automation::vcs::checks::verify_published_base_update(
             &process_env,
             workspace,
             &context.candidate,
@@ -101,9 +105,24 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + RuntimeHostProcessEnvironm
         {
             return Ok(false);
         }
+        let tip = tip.trim();
+        let check_runs = read_commit_check_runs(host, workspace, tip, None)?;
+        let required_names: Vec<String> = required
+            .required
+            .iter()
+            .map(|(_, name)| name.clone())
+            .collect();
+        match check_runs.assess_required(&required_names, &[]) {
+            PendingChecksVerdict::Pending | PendingChecksVerdict::StaleHead => {
+                return Ok(false);
+            }
+            PendingChecksVerdict::AllConcluded
+            | PendingChecksVerdict::Unsuccessful
+            | PendingChecksVerdict::NeedsFullRead => {}
+        }
         let response = host.run_private_vcs_operation(
             operations::CI_COMMIT_JOBS,
-            json!({"commit":tip.trim(), "workspace_path":workspace,
+            json!({"commit":tip, "workspace_path":workspace,
                 "latest_push_branch":context.candidate.base_branch}),
         )?;
         let Some(answer) = CiCommitJobsAnswer::decode_response(response) else {
@@ -126,15 +145,16 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + RuntimeHostProcessEnvironm
         }));
     }
     if gate == LandingWaitGate::JobLogsUnavailable {
-        let failed = super::super::checks::failed_checks(&status);
+        let failed = crate::executor::automation::vcs::checks::failed_checks(&status);
         if !failed.is_empty() {
             let Some(head) = status.head_sha.as_deref() else {
                 return Ok(false);
             };
             // Keep each sweep observation bounded too. No repair or CI
             // mutation is admitted here, even if the newly readable log fails.
-            let deadline_ms = super::super::completion_deadline::now_ms()?.saturating_add(60_000);
-            return super::super::checks::failed_job_logs_readable(
+            let deadline_ms = crate::executor::automation::vcs::completion_deadline::now_ms()?
+                .saturating_add(60_000);
+            return crate::executor::automation::vcs::checks::failed_job_logs_readable(
                 host,
                 workspace,
                 head,

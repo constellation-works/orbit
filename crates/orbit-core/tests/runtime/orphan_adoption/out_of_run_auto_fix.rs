@@ -13,6 +13,7 @@
 //! refresh regression also drives the resumed completion action against its
 //! published checkpoints.
 
+mod inherited_failure;
 #[cfg(unix)]
 mod refreshed_head;
 mod support;
@@ -27,7 +28,9 @@ use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 use super::*;
 use support::*;
 
-pub(super) use support::{LeafEnd, Shelf, fixture, repair_skip, started};
+pub(super) use support::{
+    Leaf, LeafEnd, Shelf, append_history, fixture, history_entry, repair_skip, started,
+};
 
 /// Records `rounds` as the checkpoints of steps 4.. as production writes them:
 /// each is a Success, and a step that failed or never ran has no entry.
@@ -173,7 +176,7 @@ fn one_tasks_repair_starts_without_a_drain_and_refusals_are_typed() {
         "a dashboard repair never gains merge authority the leaf lacked"
     );
     assert_eq!(input["out_of_run_auto_fix"]["drain_run_id"], Value::Null);
-    let history = task::get_task_history(&fx.runtime, &leaf.task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &leaf.task).unwrap();
     let recorded: Vec<Value> = history
         .iter()
         .filter(|entry| entry.event == "pr_auto_fix_out_of_run")
@@ -365,7 +368,7 @@ fn a_conflicting_pull_request_its_delivery_blocked_is_handed_back_for_an_auto_fi
         TaskStatus::Review,
         "the task returns to delivery"
     );
-    let history = task::get_task_history(&fx.runtime, &leaf.task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &leaf.task).unwrap();
     assert!(
         history
             .iter()
@@ -456,7 +459,7 @@ fn record_audited_refresh(
     actor: &str,
 ) {
     orbit_core::app::audit::record_audit_event(
-        &fx.runtime,
+        fx.runtime.stored(),
         &orbit_store::contract::AuditEventInsertParams {
             execution_id: format!("audit-pr-refresh-{}", leaf.number),
             command: "pr_refresh".to_string(),
@@ -468,7 +471,13 @@ fn record_audited_refresh(
             status: orbit_types::telemetry::AuditEventStatus::Success,
             exit_code: 0,
             duration_ms: 0,
-            working_directory: fx.runtime.paths().repo_root.to_string_lossy().into_owned(),
+            working_directory: fx
+                .runtime
+                .base()
+                .paths()
+                .repo_root
+                .to_string_lossy()
+                .into_owned(),
             arguments_json: Some(
                 json!({
                     "step": step,
@@ -488,7 +497,7 @@ fn record_audited_refresh(
             host: None,
             pid: std::process::id(),
             session_id: None,
-            workspace_id: Some(fx.runtime.workspace_id().unwrap()),
+            workspace_id: Some(fx.runtime.base().workspace_id().unwrap()),
             caller_machine_id: None,
             caller_machine_name: None,
             process_machine_id: None,
@@ -577,10 +586,10 @@ fn skipped_repairs_are_checkpointed_and_visible_in_readiness() {
     fx.step(&drain, 0, "adopt_orphans", JobRunState::Success, None);
 
     let pass = fx.pass(&drain, "review", true);
-    let stored = orbit_core::app::run::read_run_state(&fx.runtime, &drain)
+    let stored = orbit_core::app::run::read_run_state(fx.runtime.stored(), &drain)
         .unwrap()
         .unwrap();
-    let run = orbit_core::app::run::show_job_run_observed(&fx.runtime, &drain).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(fx.runtime.stored(), &drain).unwrap();
     let steps = orbit_core::app::run::run_display_steps(&run, Vec::new);
     let output = steps.records[0]
         .output(&stored)
@@ -616,7 +625,7 @@ fn skipped_repairs_are_checkpointed_and_visible_in_readiness() {
 
     // The latest pass replaces the old snapshot, including when auto-fix is off.
     let plain = fx.pass(&drain, "review", false);
-    let stored = orbit_core::app::run::read_run_state(&fx.runtime, &drain)
+    let stored = orbit_core::app::run::read_run_state(fx.runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     assert_eq!(steps.records[0].output(&stored), Some(&plain));
@@ -630,7 +639,7 @@ fn skipped_repairs_are_checkpointed_and_visible_in_readiness() {
     fx.jobs
         .finalize_job_run(&drain, JobRunState::Success, Utc::now(), None)
         .unwrap();
-    let stored = orbit_core::app::run::read_run_state(&fx.runtime, &drain)
+    let stored = orbit_core::app::run::read_run_state(fx.runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -842,11 +851,15 @@ fn holds_opt_outs_missing_grants_and_foreign_pull_requests_are_never_repaired() 
     let mut claimed_run = fx.jobs.get_job_run(&claimed.run).unwrap().unwrap();
     claimed_run.input.as_mut().unwrap()["claimed"] = json!(true);
     fx.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
-            tx.job_run()
-                .put(&fx.runtime.workspace_id().unwrap(), &claimed_run, None)
+            tx.job_run().put(
+                &fx.runtime.base().workspace_id().unwrap(),
+                &claimed_run,
+                None,
+            )
         })
         .unwrap();
     let clean = fx.stopped_leaf(95, "review", Shelf::Review);
@@ -1221,7 +1234,7 @@ fn an_unrepaired_check_repair_hold_is_judged_on_its_newest_publication() {
         leaf
     };
     let admissions = |task: &str| {
-        task::get_task_history(&fx.runtime, task)
+        task::get_task_history(fx.runtime.stored(), task)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == PR_AUTO_FIX_ADMITTED_EVENT)
@@ -1385,7 +1398,7 @@ fn early_job_store_failures_preserve_errors_and_report_available_or_unavailable_
         "UPDATE job_run_steps SET agent_response_json = '{not json' WHERE run_id = ?1";
 
     let fx = fixture();
-    let store = fx.runtime.sqlite_store().unwrap();
+    let store = fx.runtime.stored().sqlite_store().unwrap();
     // Runs one corrupting statement against the job store for `run`.
     let corrupt = |sql: &str, run: &str| {
         store
@@ -1565,7 +1578,7 @@ fn idle_pass_reads_only_stopped_leaf_tasks_and_sees_new_candidates() {
     }
     let leaf = fx.stopped_leaf(112, "review", Shelf::Review);
     fx.blocked(&leaf, "newly-eligible-head", BOT, true, &[]);
-    let other = OrbitRuntime::from_roots(
+    let other = orbit_core::composition::from_roots(
         &fx._root.path().join("home/.orbit"),
         &fx._root.path().join("repo/.orbit"),
     )
@@ -1591,7 +1604,7 @@ fn idle_pass_reads_only_stopped_leaf_tasks_and_sees_new_candidates() {
     fx.finish(&malformed.run_id, JobRunState::Failed);
     let drain = fx.drain();
     // Warm the normal freshness proofs, outside the observed candidate query.
-    task::list_task_metadata(&fx.runtime).unwrap();
+    task::list_task_metadata(fx.runtime.stored()).unwrap();
     for _ in 0..2 {
         let selections = Arc::new(AtomicUsize::new(0));
         let subscriber =

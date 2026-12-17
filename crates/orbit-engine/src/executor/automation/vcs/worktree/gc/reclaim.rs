@@ -6,10 +6,11 @@ use std::path::Path;
 use super::leftovers::worker_may_be_alive;
 use super::paths::run_worktree_paths;
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
+use crate::context::VcsEnvironment;
 
 /// Reclaim only declared output, keeping committed and unmatched work.
 pub(super) fn collect_build_output(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     worktree: &Path,
     run: &JobRun,
     options: &WorktreeGcOptions,
@@ -19,7 +20,7 @@ pub(super) fn collect_build_output(
         report.action = "skipped:worker_alive".to_string();
         return Ok(report);
     }
-    report.reclaim = super::super::reclaim::collect(
+    report.reclaim = crate::executor::automation::vcs::worktree::reclaim::collect(
         process_env,
         worktree,
         reclaim_patterns(options),
@@ -58,14 +59,14 @@ pub(super) fn reclaim_patterns(options: &WorktreeGcOptions) -> &[String] {
 /// has host validation output. A prefilter only: collection still enforces
 /// registration, worker, containment and Git gates.
 pub fn run_worktree_has_reclaim_output(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     run: &JobRun,
     patterns: &[String],
 ) -> bool {
     run_worktree_paths(process_env, repo_root, run).is_ok_and(|paths| {
-        paths
-            .iter()
-            .any(|path| super::super::reclaim::has_matches(path, patterns))
+        paths.iter().any(|path| {
+            crate::executor::automation::vcs::worktree::reclaim::has_matches(path, patterns)
+        })
     }) || super::host_targets::run_has_host_target(process_env, repo_root, run)
 }

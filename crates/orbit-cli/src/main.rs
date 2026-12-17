@@ -35,9 +35,6 @@ mod plugin_cli;
 mod root_check;
 mod usage_error;
 
-#[cfg(test)]
-mod tests;
-
 fn main() {
     // The one read of the process environment, before logging starts.
     let env = orbit_common::Env::capture();
@@ -65,3 +62,6 @@ fn compiled_orbit_build() -> orbit_types::workflow::OrbitBuild {
         dirty: env!("ORBIT_BUILD_DIRTY") != "false",
     }
 }
+
+#[cfg(test)]
+mod tests;

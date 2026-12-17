@@ -71,18 +71,18 @@ pub(super) fn repair_evidence_output(fixture: &Fixture, step_id: &str) -> Value 
         "{error}"
     );
     assert!(
-        task::get_task_artifacts(&fixture.runtime, &other)
+        task::get_task_artifacts(fixture.runtime.stored(), &other)
             .unwrap()
             .is_empty()
     );
     assert!(
-        task::get_task(&fixture.runtime, &other)
+        task::get_task(fixture.runtime.stored(), &other)
             .unwrap()
             .execution_summary
             .is_empty()
     );
 
-    let original_summary = task::get_task(&fixture.runtime, &fixture.task_id)
+    let original_summary = task::get_task(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .execution_summary;
     let mut invalid = evidence.clone();
@@ -104,13 +104,17 @@ pub(super) fn repair_evidence_output(fixture: &Fixture, step_id: &str) -> Value 
             "the entire batch must be valid"
         );
         assert!(
-            task::get_task_artifact(&fixture.runtime, &fixture.task_id, "recovery/repair.log")
-                .unwrap()
-                .is_none(),
+            task::get_task_artifact(
+                fixture.runtime.stored(),
+                &fixture.task_id,
+                "recovery/repair.log"
+            )
+            .unwrap()
+            .is_none(),
             "an invalid later entry cannot partially attach the earlier one"
         );
         assert_eq!(
-            task::get_task(&fixture.runtime, &fixture.task_id)
+            task::get_task(fixture.runtime.stored(), &fixture.task_id)
                 .unwrap()
                 .execution_summary,
             original_summary

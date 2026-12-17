@@ -8,14 +8,16 @@ use orbit_store::contract::{
 use orbit_types::workflow::handoff::LandingStartRequest;
 use orbit_types::workflow::handoff::{HandoffCandidate, TaskHandoff};
 
-use crate::OrbitRuntime;
 use crate::app::port::ReviewLandingDispatch;
 use crate::app::review::ReviewLandingDispatchPort;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 pub fn accepted_task_handoff(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     claim_id: &str,
 ) -> Result<orbit_types::workflow::handoff::AcceptedHandoff, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
@@ -36,7 +38,7 @@ pub fn accepted_task_handoff(
 /// tree as it does for the owner's own gate [ORB-13895]. A replayed
 /// acceptance records it again, which is a no-op.
 pub fn accept_task_handoff(
-    rt: &OrbitRuntime,
+    rt: &Run,
     context: &ClaimInvocation,
     request_id: &str,
     handoff: TaskHandoff,
@@ -49,7 +51,7 @@ pub fn accept_task_handoff(
 /// [`accept_task_handoff`], also reporting whether this call
 /// committed the acceptance rather than replaying its receipt.
 pub(crate) fn accept_task_handoff_outcome(
-    rt: &OrbitRuntime,
+    rt: &Run,
     context: &ClaimInvocation,
     request_id: &str,
     handoff: TaskHandoff,
@@ -58,24 +60,25 @@ pub(crate) fn accept_task_handoff_outcome(
     let claim_id = handoff.claim_id.clone();
     // A worker cannot owe a criterion its pilot finding did not type.
     task::check_owed_criteria(
-        rt,
-        &task::get_task(rt, &handoff.task_id)?,
+        rt.stored(),
+        &task::get_task(rt.stored(), &handoff.task_id)?,
         &handoff.owed_criteria,
     )?;
     let context = context.clone().with_handoff_observation(observation);
     let outcome = task::mutate_execution_claim_outcome(
-        rt,
+        rt.host(),
         Some(&context),
         request_id,
         &ClaimMutation::AcceptHandoff(handoff),
     )?;
     record_handoff_review_certificate(rt, &claim_id)?;
-    let accepted = accepted_task_handoff(rt, &claim_id)?;
+    let accepted = accepted_task_handoff(rt.stored(), &claim_id)?;
     for reference in &accepted.handoff.validation {
-        let artifact = task::get_task_artifact(rt, &accepted.handoff.task_id, &reference.path)?
-            .ok_or_else(|| {
-                OrbitError::PolicyDenied("accepted validation artifact missing".into())
-            })?;
+        let artifact =
+            task::get_task_artifact(rt.stored(), &accepted.handoff.task_id, &reference.path)?
+                .ok_or_else(|| {
+                    OrbitError::PolicyDenied("accepted validation artifact missing".into())
+                })?;
         if orbit_common::security::release::sha256_hex(&artifact.content) != reference.sha256 {
             return Err(OrbitError::PolicyDenied(
                 "accepted validation artifact changed".into(),
@@ -86,7 +89,11 @@ pub(crate) fn accept_task_handoff_outcome(
                 OrbitError::Execution(format!("decode accepted validation: {error}"))
             })?;
         if let Some(flaky) = &log.flaky {
-            crate::app::review::flaky::record_frictions(rt, &accepted.handoff.task_id, flaky)?;
+            crate::app::review::flaky::record_frictions(
+                rt.host(),
+                &accepted.handoff.task_id,
+                flaky,
+            )?;
         }
     }
     ReviewLandingDispatch(rt).dispatch_recorded_landing_authority();
@@ -95,21 +102,21 @@ pub(crate) fn accept_task_handoff_outcome(
 
 /// Record the certificate an accepted before-PR handoff pinned, read
 /// back through the claim journal's digest check.
-fn record_handoff_review_certificate(rt: &OrbitRuntime, claim_id: &str) -> Result<(), OrbitError> {
+fn record_handoff_review_certificate(rt: &Run, claim_id: &str) -> Result<(), OrbitError> {
     let Some(certificate) = crate::app::port::JobDrain(rt)
         .owner_task_coordination()?
         .accepted_review_certificate(claim_id)?
     else {
         return Ok(());
     };
-    rt.sqlite_store()?.write(|tx| {
-        crate::app::review::ledger::record_certificate(tx, &rt.workspace_id()?, &certificate)
+    rt.stored().sqlite_store()?.write(|tx| {
+        crate::app::review::ledger::record_certificate(tx, &rt.base().workspace_id()?, &certificate)
     })
 }
 
 /// Explicit review-state approval. Does not reuse the backlog grant validator.
 pub(crate) fn approve_task_handoff(
-    rt: &OrbitRuntime,
+    rt: &Run,
     context: &ClaimInvocation,
     request_id: &str,
     handoff_id: String,
@@ -118,14 +125,14 @@ pub(crate) fn approve_task_handoff(
 ) -> Result<ClaimMutationResult, OrbitError> {
     let context = context.clone().with_handoff_observation(observation);
     let result = task::mutate_execution_claim_guarded(
-        rt,
+        rt.host(),
         Some(&context),
         request_id,
         &ClaimMutation::ApproveHandoff {
             handoff_id,
             candidate,
         },
-        || task::guard_open_approval_decision(rt, &task::get_task(rt, context.task_id())?),
+        || task::guard_open_approval_decision(rt, &task::get_task(rt.stored(), context.task_id())?),
     )?
     .result;
     ReviewLandingDispatch(rt).dispatch_recorded_landing_authority();
@@ -133,7 +140,7 @@ pub(crate) fn approve_task_handoff(
 }
 
 pub(crate) fn revoke_task_handoff(
-    rt: &OrbitRuntime,
+    rt: &Host,
     context: &ClaimInvocation,
     request_id: &str,
     handoff_id: String,
@@ -150,7 +157,7 @@ pub(crate) fn revoke_task_handoff(
 #[cfg(feature = "test-support")]
 /// The durable outbox, readable without a live drain. Dispatch and external
 /// merge reconciliation belong to the owner landing consumer.
-pub fn landing_start_requests(rt: &OrbitRuntime) -> Result<Vec<LandingStartRequest>, OrbitError> {
+pub fn landing_start_requests(rt: &Stored) -> Result<Vec<LandingStartRequest>, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     rt.stores().tasks().landing_start_requests()
 }

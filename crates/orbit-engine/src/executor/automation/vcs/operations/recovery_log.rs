@@ -5,14 +5,13 @@ use orbit_tools::github_cli::strip_ansi_sequences;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::super::ci::log_signature::{UNATTRIBUTED_STEP, log_columns, log_payload};
-use super::super::completion_deadline::Deadline;
-use super::{
-    ci::ci_job_log,
-    ci_log_answer::CiLogSource,
-    input::{number, text},
-    prerequisite::unreadable,
-};
+use super::ci::ci_job_log;
+use super::ci_log_answer::CiLogSource;
+use super::input::{number, text};
+use super::prerequisite::unreadable;
+use crate::context::VcsEnvironment;
+use crate::executor::automation::ci::log_signature::{UNATTRIBUTED_STEP, log_columns, log_payload};
+use crate::executor::automation::vcs::completion_deadline::Deadline;
 
 pub(super) struct RetryJobLog {
     pub(super) text: String,
@@ -22,7 +21,7 @@ pub(super) struct RetryJobLog {
 /// Display truncation never proves or disproves source/command completeness.
 /// The collector owns those proofs; this adapter adds provider/source binding.
 pub(super) fn complete_job_log(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     run_id: u64,

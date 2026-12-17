@@ -11,7 +11,7 @@ metadata:
   version: 0.4.1
   description: Leakage-safe file/symbol recommendations from verified change history.
   publisher: constellation-works
-  homepage: https://github.com/constellation-works/orbit-graph
+  homepage: https://example.com/graph-example
 spec:
   requires:
     orbit: ">=0.23.0 <1.0.0"        # semver range on the host binary
@@ -21,7 +21,7 @@ spec:
 
   backend:
     type: exec                      # exec | mcp
-    command: bin/orbit-graph        # relative to plugin root, or absolute
+    command: bin/graph-backend      # relative to plugin root, or absolute
     args: [orbit-tool]              # exec: tool name arrives in the request envelope
     timeout_ms: 30000
     sandbox: default                # default | none  ('none' needs the `unsandboxed` grant)

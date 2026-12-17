@@ -1,4 +1,7 @@
-//! Axum HTTP server bootstrap, loopback bind enforcement, middleware, and graceful shutdown; imports `api`, `assets`, `connect`, `health`, `heap`, `lease`, `shutdown`, `state`, and composition/core crates.
+//! Axum HTTP server bootstrap, loopback bind enforcement, middleware, and graceful shutdown.
+//!
+//! Imports `api`, `assets`, `browser_launch`, `connect`, `health`, `heap`, `lease`,
+//! `press_binding`, `shutdown`, `state`, and composition/core crates.
 
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue, header};
@@ -23,11 +26,11 @@ use tower_http::compression::CompressionLayer;
 
 #[cfg(unix)]
 use crate::lease_intake;
-use crate::{api, assets, health, heap, permalink, state};
+use crate::{api, assets, browser_launch, health, heap, permalink, press_binding, state};
 
 // Compatibility shims for names serve still calls. Retirement: import `connect`
 // and `shutdown` at the call sites, then drop these re-exports.
-pub(crate) use crate::connect::{DEFAULT_DASHBOARD_PORT, open_browser};
+pub(crate) use crate::connect::DEFAULT_DASHBOARD_PORT;
 pub(crate) use crate::shutdown::shutdown_signal;
 
 /// Upper bound on graceful connection drain once shutdown begins (a shutdown
@@ -130,7 +133,7 @@ pub fn serve_from_env(
     env: &Env,
 ) -> Result<(), OrbitError> {
     heap::configure();
-    let trusted = trusted_hosts_from_config(root_override)?;
+    let trusted = trusted_hosts_from_config(env, root_override)?;
     let state = build_state(root_override, args.workspace.as_deref(), env)?;
     state.set_operator_session(args.operator);
     if trusted.hosts().next().is_some() {
@@ -147,9 +150,10 @@ pub fn serve_from_env(
 /// The trusted-host policy from the global `machine.web.trusted_hosts` and
 /// `machine.web.trusted_logins` keys. Hosts without logins refuse startup.
 fn trusted_hosts_from_config(
+    env: &Env,
     root_override: Option<&Path>,
 ) -> Result<state::TrustedHosts, OrbitError> {
-    let global_root = registry_runtime::global_root_for(root_override)?;
+    let global_root = registry_runtime::global_root_for(env, root_override)?;
     let web = orbit_config::load_machine_web_settings(&global_root)?;
     state::TrustedHosts::new(web.trusted_hosts, web.trusted_logins)
 }
@@ -193,7 +197,7 @@ pub(crate) fn build_state(
     workspace_selector: Option<&str>,
     env: &Env,
 ) -> Result<state::DashboardState, OrbitError> {
-    let global_root = registry_runtime::global_root_for(root_override)?;
+    let global_root = registry_runtime::global_root_for(env, root_override)?;
     let registry_path = workspace_registry::registry_path_for(&global_root);
     let cwd = std::env::current_dir().ok();
     let source = state::RegistrySource::new(
@@ -280,13 +284,31 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
     check_bindable_host(args.host, args.port)?;
     #[cfg(unix)]
     let write_socket = if state.operator_session() {
-        match crate::forward_socket::bind() {
+        match crate::forward_socket::bind(env) {
             Ok((listener, directory, path)) => {
                 state.set_write_socket(path);
                 Some((listener, directory))
             }
             Err(error) => {
                 tracing::warn!(%error, "private dashboard forwarding is unavailable");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    // An operator dashboard checks writes for a press token, so this host
+    // needs its press key. Without one the dashboard still serves.
+    let press_dir = if state.operator_session() {
+        match press_binding::press_dir(env)
+            .and_then(|dir| press_binding::PressKey::load_or_create(&dir).map(|_| dir))
+        {
+            Ok(dir) => {
+                state.set_press_dir(dir.clone());
+                Some(dir)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "no browser can be enrolled for writes on this dashboard");
                 None
             }
         }
@@ -336,7 +358,7 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
         }
 
         if !no_open {
-            open_browser(&url);
+            browser_launch::open_with_ticket(press_dir.as_deref(), &url);
         }
 
         #[cfg(unix)]

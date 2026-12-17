@@ -15,17 +15,6 @@ pub struct DesktopMutationReceipt {
     pub payload_digest: String,
 }
 
-/// A desktop history decision cannot be used as an idempotency receipt.
-#[derive(Debug, thiserror::Error)]
-pub enum DesktopMutationReceiptError {
-    /// A different typed decision is authoritative and cannot be read as text.
-    #[error("desktop history carries a mismatched decision")]
-    MismatchedDecision,
-    /// A legacy receipt identifies this request but has no readable digest.
-    #[error("request identity reused with a different payload")]
-    PayloadMismatch,
-}
-
 impl DesktopMutationReceipt {
     /// Read this request's receipt. Typed decisions take precedence even
     /// when their note names another request; a foreign decision never
@@ -73,4 +62,15 @@ impl DesktopMutationReceipt {
             payload_digest,
         }))
     }
+}
+
+/// A desktop history decision cannot be used as an idempotency receipt.
+#[derive(Debug, thiserror::Error)]
+pub enum DesktopMutationReceiptError {
+    /// A different typed decision is authoritative and cannot be read as text.
+    #[error("desktop history carries a mismatched decision")]
+    MismatchedDecision,
+    /// A legacy receipt identifies this request but has no readable digest.
+    #[error("request identity reused with a different payload")]
+    PayloadMismatch,
 }

@@ -36,8 +36,16 @@ pub fn parse_routine_yaml(yaml: &str) -> Result<RoutineDefinition, OrbitError> {
             header.schema_version, ROUTINE_SCHEMA_VERSION
         )));
     }
-    let definition: RoutineDefinition = serde_yaml::from_str(yaml)
-        .map_err(|error| OrbitError::InvalidInput(format!("routine: {error}")))?;
+    let definition: RoutineDefinition = serde_yaml::from_str(yaml).map_err(|error| {
+        let detail = error.to_string();
+        if detail.starts_with("unknown field `hosts`,") {
+            return OrbitError::InvalidInput(
+                "routine: the top-level `hosts:` key was removed; delete it from the definition"
+                    .to_string(),
+            );
+        }
+        OrbitError::InvalidInput(format!("routine: {detail}"))
+    })?;
     definition.validate()?;
     Ok(definition)
 }

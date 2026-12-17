@@ -606,3 +606,108 @@ fn staged_atomic_temp_path_includes_process_pid_and_unique_counter() {
         .collect();
     assert_eq!(remaining, vec!["record.json".to_string()]);
 }
+
+/// ORB-34234: a permission step refused after a successful exclusive mkdir.
+///
+/// The directory's mode before the refused step is whatever mkdir produced
+/// under the process umask, and the umask is process-wide, so the cases run in
+/// a re-executed child that is the only test in its process.
+#[cfg(unix)]
+#[test]
+fn refused_private_dir_mode_rolls_back_unless_mkdir_reached_0700() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    use orbit_common::fs::io::{create_private_dir, fail_next_private_dir_mode};
+
+    const TEST: &str = "fs::refused_private_dir_mode_rolls_back_unless_mkdir_reached_0700";
+    const CHILD_ENV: &str = "ORBIT_PRIVATE_DIR_MODE_TEST_CHILD";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        let output_dir = TempDir::new().expect("isolated test output");
+        let mut command =
+            std::process::Command::new(std::env::current_exe().expect("test executable"));
+        command
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD_ENV, "1");
+        let output = orbit_common::test_env::run_child_test(&mut command, TEST, output_dir.path());
+        orbit_common::test_env::assert_child_test_passed(
+            TEST,
+            output.status,
+            output.stdout,
+            output.stderr,
+        );
+        return;
+    }
+
+    fn mode_of(path: &Path) -> u32 {
+        std::fs::symlink_metadata(path)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o7777
+    }
+
+    let temp = TempDir::new().expect("tempdir");
+
+    // umask 022: mkdir already produces 0700, so the refused chmod is redundant.
+    // SAFETY: this re-executed test is the only test in its process; the umask
+    // change cannot reach another test's directories.
+    unsafe { libc::umask(0o022) };
+    let reached = temp.path().join("reached");
+    fail_next_private_dir_mode(reached.clone());
+    create_private_dir(&reached).expect("mkdir at 0700 makes the refused chmod redundant");
+    assert_eq!(mode_of(&reached), 0o700);
+
+    // umask 0277: mkdir produces 0500, short of 0700. The refusal must surface
+    // and the directory this call created must not remain.
+    // SAFETY: as above, this process runs no other test.
+    unsafe { libc::umask(0o277) };
+    let short = temp.path().join("short");
+    fail_next_private_dir_mode(short.clone());
+    let error = create_private_dir(&short).expect_err("a refused chmod short of 0700 must fail");
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        std::fs::symlink_metadata(&short)
+            .expect_err("the failed create must not leave its directory")
+            .kind(),
+        io::ErrorKind::NotFound
+    );
+
+    // An existing entry still returns AlreadyExists and keeps its mode: the
+    // permission step is never reached, so the mode stays 0755.
+    let existing = temp.path().join("existing");
+    std::fs::create_dir(&existing).expect("existing directory");
+    std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o755))
+        .expect("set existing mode");
+    let error = create_private_dir(&existing).expect_err("an existing entry is not recreated");
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(mode_of(&existing), 0o755);
+}
+
+/// A descriptor shortage reaches the dashboard and review health only as
+/// wrapped text, so it is recognised anywhere in a chain, and a chain that
+/// merely names a failed database open is not one while descriptors remain.
+#[cfg(unix)]
+#[test]
+fn a_descriptor_shortage_is_recognised_through_any_error_chain() {
+    use orbit_common::fs::descriptor::{exhausted_in, exhausted_now};
+
+    // EMFILE and ENFILE share these values on Linux and macOS.
+    let emfile = io::Error::from_raw_os_error(24).to_string();
+    let enfile = io::Error::from_raw_os_error(23).to_string();
+    assert!(!exhausted_now(), "the test process still has descriptors");
+    for (chain, shortage) in [
+        (format!("io error: {emfile}"), true),
+        (
+            format!(
+                "branch agent-main does not resolve: execution failed: wait timeout error: {emfile}"
+            ),
+            true,
+        ),
+        (format!("store: open reader connection: {enfile}"), true),
+        ("store: unable to open database file".to_string(), false),
+        ("io error: permission denied".to_string(), false),
+    ] {
+        assert_eq!(exhausted_in(&chain), shortage, "{chain}");
+    }
+}

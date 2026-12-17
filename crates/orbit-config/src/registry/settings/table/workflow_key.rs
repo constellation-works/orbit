@@ -41,6 +41,16 @@ macro_rules! with_workflow_keys {
         section: ConfigSection::Delivery, order: 20,
         resolve: |raw: Option<String>| resolve_optional_non_empty(raw, "workflow.default_crew"),
     },
+    workflow_final_recovery_wait_hours: u32 => u32 {
+        key: "workflow.final_recovery_wait_hours", value_type: "integer",
+        description: "Hours a final-recovery wait may stand before requesting a decision.",
+        section: ConfigSection::Delivery, order: 107,
+        tier: ConfigKeyTier::Advanced,
+        allowed: integers(1, 720, "hours"),
+        resolve: |raw: Option<u32>| {
+            resolve_bounded_range(raw, 24, "workflow.final_recovery_wait_hours")
+        },
+    },
     workflow_distributed_completion: String => String {
         key: "workflow.distributed_completion", value_type: "string",
         description: "How far this owner takes an accepted distributed handoff.",
@@ -78,8 +88,22 @@ macro_rules! with_workflow_keys {
         section: ConfigSection::Delivery, order: 171,
         tier: ConfigKeyTier::Advanced,
         allowed: format("step names; `*` matches any characters"),
-        detail: "When every failed job stopped in a matching step, the set gets the infrastructure rerun from its step names alone, even when a log is unreadable. Empty declares none.",
+        detail: "When every failed job on the PR head belongs to one workflow run and each \
+                 stopped in a single matching step, the set gets the infrastructure rerun from \
+                 its step names alone, even when a log is unreadable. Any other shape (jobs \
+                 across runs, several failed steps, or a non-matching step) falls back to \
+                 normal per-job log-based classification. Empty declares none.",
         resolve: |raw: Option<Vec<String>>| resolve_name_list(raw, "workflow.ci_infrastructure_retry.handoff_steps"),
+    },
+    workflow_ci_sweep_resolution_runs: u32 => u32 {
+        key: "workflow.ci_sweep_resolution_runs", value_type: "integer",
+        description: "Consecutive passing base runs before admission archives a CI-sweep repair.",
+        section: ConfigSection::Delivery, order: 175,
+        tier: ConfigKeyTier::Advanced,
+        allowed: integers(0, 10, "runs"),
+        resolve: |raw: Option<u32>| {
+            resolve_bounded_range(raw, 2, "workflow.ci_sweep_resolution_runs")
+        },
     },
     workflow_generated_paths: BTreeMap<String, String> => BTreeMap<String, String> {
         key: "workflow.generated_paths", value_type: "table<string,string>",
@@ -376,6 +400,13 @@ macro_rules! with_workflow_keys {
         key: "workflow.unlocked_path_validation_commands", value_type: "array<string>",
         description: "Commands that replace full required validation for a prose-only repair.",
         section: ConfigSection::Delivery, order: 68,
+        allowed: format("shell commands"),
+        resolve: resolve_unlocked_path_validation_commands,
+    },
+    workflow_post_sync_check_commands: Vec<String> => Vec<String> {
+        key: "workflow.post_sync_check_commands", value_type: "array<string>",
+        description: "Build checks run before required validation after a base rebase.",
+        section: ConfigSection::Delivery, order: 69,
         allowed: format("shell commands"),
         resolve: resolve_unlocked_path_validation_commands,
     },

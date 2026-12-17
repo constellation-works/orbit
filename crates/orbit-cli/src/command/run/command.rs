@@ -30,9 +30,7 @@ Examples:
   orbit run show <run_id>
   orbit run cancel <run_id> --confirm
 
-`orbit run <COMMAND> -h` lists a command's flags. Drain admission, concurrency
-and window rules: installed orbit-orchestrate skill `references/orchestration-dispatch.md`
-and `references/orchestration-drain-control.md`.
+`orbit run <COMMAND> -h` lists a command's flags. Drain admission, concurrency and window rules: installed orbit-orchestrate skill `references/orchestration-dispatch.md` and `references/orchestration-drain-control.md`.
 ";
 
 #[derive(Args)]
@@ -106,7 +104,7 @@ impl RunSubcommand {
             RunSubcommand::Events(command) => command.execute(core),
             RunSubcommand::Trace(command) => command.execute(core),
             RunSubcommand::Settlements(command) => command.execute(core),
-            RunSubcommand::SettlementsHydrate(command) => command.execute(core),
+            RunSubcommand::SettlementsHydrate(command) => command.execute_with_env(core, env),
             RunSubcommand::Cancel(command) => command.execute(core),
             RunSubcommand::Concurrency(command) => command.execute(core),
             RunSubcommand::Extend(command) => command.execute(core),

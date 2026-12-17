@@ -15,13 +15,16 @@
 //! the next admission pass after that simply draws the crew again.
 //!
 //! A stored reading below exhaustion gates for at most
-//! [`THRESHOLD_GATE_LIFETIME`] after it was taken. A provider is read only
-//! after one of its runs, and a gated crew does not run, so a weekly reading
-//! at 94% would otherwise stand for days after the account had reset or been
-//! raised. Past that the crew is drawn again and its run takes a fresh
-//! reading. A ledger reading is already fresh on every read, so its gate uses
-//! the spend expiry it computed; an exhausted reading still gates until its
-//! reset.
+//! [`THRESHOLD_GATE_LIFETIME`] after it was taken. Claude, Codex and Muse are
+//! read only after one of their runs, and a gated crew does not run, so a
+//! weekly reading at 94% would otherwise stand for days after the account had
+//! reset or been raised. Past that the crew is drawn again and its run takes a
+//! fresh reading. Antigravity and Grok are also read directly by the sweep
+//! clock at most once every five minutes while the host has an enabled crew on
+//! them. A ledger reading is already fresh on every read, so its gate uses
+//! the spend expiry it computed; an exhausted reading gates until its reset
+//! unless a newer reading below 100% of the same account covering its model
+//! removes the `error` row earlier.
 //!
 //! [ORB-17288] A crew that sets `env` is its own account: only readings taken
 //! under it, and its own budget, gate it, and a reading of the provider's
@@ -53,12 +56,12 @@ use std::collections::BTreeSet;
 
 use super::ledger::PARTIAL_NOTE;
 use super::ledger::provider_limit_observations;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::{CrewCandidate, PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted};
 use crate::app::task::{CrewPools, TaskCrewPoolPort, TaskExperimentPort};
-use crate::application::contracts::{
-    CrewCandidate, PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted,
-};
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::provider_hold::{base_backoff, same_provider};
 use crate::runtime::run_input::non_empty;
 
@@ -181,6 +184,13 @@ impl ProviderLimitGate {
         self.limits.is_empty()
     }
 
+    /// Whether a live limit holds any account or model of provider `name`.
+    pub(crate) fn holds_provider(&self, name: &str) -> bool {
+        self.limits
+            .iter()
+            .any(|limit| same_provider(Some(&limit.provider), Some(name)))
+    }
+
     /// The limit holding `crew` back, the one lasting longest when several
     /// do.
     pub(crate) fn limit_for(&self, crew: &Crew) -> Option<&ProviderLimit> {
@@ -224,7 +234,7 @@ pub(crate) enum LimitedDraw {
 /// The host's live provider limits at `now`. An unreadable store is
 /// logged and gates nothing: the limits are advisory, and the provider
 /// still refuses a run past its real limit.
-pub(crate) fn provider_limit_gate(rt: &OrbitRuntime, now: DateTime<Utc>) -> ProviderLimitGate {
+pub(crate) fn provider_limit_gate(rt: &Host, now: DateTime<Utc>) -> ProviderLimitGate {
     match provider_limit_observations(rt, now) {
         Ok(observations) => ProviderLimitGate::new(&observations, &rt.provider_limit_policy(), now),
         Err(error) => {
@@ -239,14 +249,16 @@ pub(crate) fn provider_limit_gate(rt: &OrbitRuntime, now: DateTime<Utc>) -> Prov
 /// at `now`: the live executor census, this host's limits, the crew pools
 /// and the owner's placement policies.
 pub(crate) fn provider_limit_waits(
-    rt: &OrbitRuntime,
+    rt: &Run,
     now: DateTime<Utc>,
 ) -> Result<super::ProviderLimitWaits<'_>, OrbitError> {
     let machine_id = rt
+        .stored()
         .automation_machine_identity()
         .unwrap_or("unregistered")
         .to_string();
     let census = rt
+        .stored()
         .stores()
         .tasks()
         .recorded_executor_census()?
@@ -256,7 +268,7 @@ pub(crate) fn provider_limit_waits(
                 && row.seen_at <= now
                 && (row.machine_id != machine_id
                     || matches!(
-                        rt.stores().jobs().get_job_run(&row.run_id),
+                        rt.stored().stores().jobs().get_job_run(&row.run_id),
                         Ok(Some(run)) if !run.state.is_terminal()
                     ))
         })
@@ -264,10 +276,10 @@ pub(crate) fn provider_limit_waits(
     Ok(super::ProviderLimitWaits {
         runtime: rt,
         census,
-        gate: provider_limit_gate(rt, now),
+        gate: provider_limit_gate(rt.host(), now),
         pools: crate::app::port::TaskJob(rt).crew_pools_for_input(&serde_json::Value::Null)?,
-        os_limits: rt.executor_host_os_limits()?,
-        tag_label_requirements: rt.tag_label_requirements().clone(),
+        os_limits: rt.host().executor_host_os_limits()?,
+        tag_label_requirements: rt.base().tag_label_requirements().clone(),
         machine_id,
         now,
     })
@@ -281,7 +293,7 @@ pub(crate) fn provider_limit_waits(
 /// comment prefix. The reassignment's own history entry shares that
 /// timestamp, so it never counts.
 pub(crate) fn provider_limit_reassignment_overridden(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<bool, OrbitError> {
     let history = task::get_task_history(rt, &task.id)?;
@@ -306,6 +318,7 @@ pub(crate) fn provider_limit_reassignment_overridden(
 /// Legacy fallback for tasks whose provider-limit reassignment predates
 /// [`CrewAssignmentCause`]: recover the latest reassignment timestamp from
 /// the prefixed warning comment.
+// compat-until: 2027-01-02 (744f63b38bc0, ORB-31422)
 fn legacy_provider_limit_reassignment_at(comments: &[TaskComment]) -> Option<DateTime<Utc>> {
     comments
         .iter()
@@ -321,7 +334,7 @@ fn legacy_provider_limit_reassignment_at(comments: &[TaskComment]) -> Option<Dat
 /// Whether `task`'s crew is its own choice — an explicit assignment or a
 /// legacy pin — rather than a purpose pool's, a complexity pool's, or the
 /// default's.
-pub(crate) fn explicit_task_crew(rt: &OrbitRuntime, task: &Task) -> Result<bool, OrbitError> {
+pub(crate) fn explicit_task_crew(rt: &Run, task: &Task) -> Result<bool, OrbitError> {
     if crate::app::port::TaskExperiment(rt).task_has_experiment_crew_pool(&task.id)? {
         return Ok(false);
     }
@@ -330,6 +343,7 @@ pub(crate) fn explicit_task_crew(rt: &OrbitRuntime, task: &Task) -> Result<bool,
         return Ok(false);
     }
     Ok(rt
+        .host()
         .crew_unless_retired(task.crew.as_deref())
         .and_then(non_empty)
         .is_some())
@@ -338,7 +352,7 @@ pub(crate) fn explicit_task_crew(rt: &OrbitRuntime, task: &Task) -> Result<bool,
 /// Why `task` waits out a provider limit at this admission: `Some` when
 /// every crew it may run as is limited, `None` when it may be drawn.
 pub(crate) fn provider_limit_deferral(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CrewPools,
     gate: &ProviderLimitGate,
@@ -366,7 +380,7 @@ pub(crate) fn provider_limit_deferral(
 /// Replay local admission as each live limit expires, preserving holds and
 /// the explicit-crew policy. Return the first newly usable crew's evidence.
 pub(super) fn first_local_limit_reset(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CrewPools,
     gate: &ProviderLimitGate,
@@ -424,7 +438,7 @@ pub(super) fn first_local_limit_reset(
 /// What `gate` leaves of `task`'s draw over `candidates`, which `source`
 /// produced and a standing `hold` has already narrowed.
 pub(in crate::app::task) fn provider_limited_candidates(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CrewPools,
     hold: Option<&ProviderFailureHold>,
@@ -501,7 +515,7 @@ pub(in crate::app::task) fn provider_limited_candidates(
     let explicit = explicit_task_crew(rt, task)?;
     let auto_reassign = explicit
         && auto_task_minted(&task.tags)
-        && !provider_limit_reassignment_overridden(rt, task)?;
+        && !provider_limit_reassignment_overridden(rt.stored(), task)?;
     if (gate.explicit_crews == ProviderLimitExplicitCrews::Pool || !explicit || auto_reassign)
         && let Some((pool, pool_source)) =
             crate::app::port::TaskJob(rt).complexity_pool_members(task.complexity, pools)?
@@ -534,7 +548,7 @@ pub(in crate::app::task) fn provider_limited_candidates(
 /// [`provider_limit_deferral`] reports why, and the draw stays as
 /// it was, so an operator's explicit ship still runs.
 pub(crate) fn admissible_crew_candidates(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CrewPools,
 ) -> Result<(Vec<CrewCandidate>, String, Option<RedrawReason>), OrbitError> {
@@ -545,7 +559,7 @@ pub(crate) fn admissible_crew_candidates(
 /// follower's normal current pool and local gates without consulting its
 /// experiment assignment store.
 pub(crate) fn admissible_claimed_leaf_crew_candidates(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CrewPools,
 ) -> Result<(Vec<CrewCandidate>, String, Option<RedrawReason>), OrbitError> {
@@ -553,7 +567,7 @@ pub(crate) fn admissible_claimed_leaf_crew_candidates(
 }
 
 fn admissible_crew_candidates_for(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CrewPools,
     claimed_leaf: bool,
@@ -563,7 +577,7 @@ fn admissible_crew_candidates_for(
     } else {
         task::held_crew_candidates(rt, task, pools)?
     };
-    let gate = provider_limit_gate(rt, Utc::now());
+    let gate = provider_limit_gate(rt.host(), Utc::now());
     Ok(
         match provider_limited_candidates(
             rt,
@@ -591,7 +605,9 @@ fn admissible_crew_candidates_for(
 /// When `observation` stops counting: the reset it reported; else, for an
 /// exhausted error reading, the first backoff a usage-limit hold uses; else
 /// its window's length, or an hour when that is unknown.
-pub(super) fn reading_lifetime(observation: &ProviderLimitObservation) -> DateTime<Utc> {
+pub(in crate::app::task) fn reading_lifetime(
+    observation: &ProviderLimitObservation,
+) -> DateTime<Utc> {
     match (observation.resets_at, observation.window_minutes) {
         (Some(resets_at), _) => resets_at,
         (None, _) if observation.exhausted && observation.source == ProviderLimitSource::Error => {
@@ -629,7 +645,7 @@ pub(super) fn reading_at_limit(observation: &ProviderLimitObservation, threshold
 /// names one, applies to `crew`. [ORB-17288] A crew account's reading
 /// applies only to that crew, and the default login's (`None`) only to the
 /// provider's crews without `env`.
-pub(super) fn reading_covers(
+pub(in crate::app::task) fn reading_covers(
     provider: &str,
     account: Option<&str>,
     model: Option<&str>,

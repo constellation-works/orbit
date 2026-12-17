@@ -26,7 +26,7 @@ use serde_json::{Map, Value, json};
 
 use super::owner::{self, GET, require_claimed_task};
 use super::review::{artifact_bytes, denied};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::runtime::tool_exec::CapabilityEnforcement;
 
 /// Whether a `review-*` call is the findings read this scope decides.
@@ -38,7 +38,7 @@ pub(super) fn is_findings_read(tool: &str, path: &str) -> bool {
 /// the claim [`super::owner`] derived. `path` is the request's
 /// canonical artifact path; the request must also have spelled it that way.
 pub(super) fn execute_findings_read(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &orbit_engine::PluginBrokerRun,
     binding: &WorkerInvocation,
     object: &Map<String, Value>,
@@ -76,7 +76,11 @@ pub(super) fn execute_findings_read(
              it has no evidence findings to read",
         ));
     };
-    runtime.authorize_tool_operation(GET, &session, CapabilityEnforcement::McpSessionOnly)?;
+    runtime.host().authorize_tool_operation(
+        GET,
+        &session,
+        CapabilityEnforcement::McpSessionOnly,
+    )?;
     let mut input = json!({"id": leaf.claim.task_id, "path": path});
     if let Some(model) = object.get("model") {
         input["model"] = model.clone();

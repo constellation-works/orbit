@@ -39,7 +39,7 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
 
@@ -110,4 +110,15 @@ jobs:
         shell: bash
         env:
           SMOKE_NPM_INSTALL_TAG: ${{ inputs.tag || '' }}
-        run: ./scripts/smoke-npm-install.sh
+        run: |
+          set -euo pipefail
+          # The checkout decides the layout: releases cut before the scripts/
+          # subject folders carry the smoke at scripts/ and no release/ copy.
+          if [[ -f scripts/release/smoke-npm-install.sh ]]; then
+            ./scripts/release/smoke-npm-install.sh
+          elif [[ -f scripts/smoke-npm-install.sh ]]; then
+            ./scripts/smoke-npm-install.sh
+          else
+            echo "No npm install smoke script in this checkout" >&2
+            exit 1
+          fi

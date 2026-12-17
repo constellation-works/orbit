@@ -122,7 +122,7 @@ const SCORECARD: OperationSpec<AgentsVerb> = OperationSpec {
     cli_about: "Show one role's scorecard rows by model and recorded effort",
     cli_help: CliHelp {
         long_about: Some(
-            "Show one role's scorecard rows by model and recorded effort.\n\nThe table shows each row's units, score and term counts; --json carries every rate per 100\nunits and the term definitions. Follow a row to its tasks with\n`orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`,\nusing the row's model and effort and this scorecard's window.\n\n`--per-task` (implementers only) exports one row per implemented task for offline analysis;\nuse --json for the machine-readable export.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
+            "Show one role's scorecard rows by model and recorded effort.\n\nThe table shows each row's units, score and term counts; --json carries every rate per 100 units and the term definitions. Follow a row to its tasks with `orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`, using the row's model and effort and this scorecard's window.\n\n`--per-task` (implementers only) exports one row per implemented task for offline analysis; use --json for the machine-readable export.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
         ),
         after_help: Some(
             "Follow a row with `orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`.",
@@ -134,7 +134,8 @@ const SCORECARD: OperationSpec<AgentsVerb> = OperationSpec {
     params: &[ROLE, SELECTION, BY_TYPE, PER_TASK],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -190,7 +191,8 @@ const SHOW: OperationSpec<AgentsVerb> = OperationSpec {
     params: &[ROLE, ROW, SELECTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -231,7 +233,7 @@ const CI_FAILURE_SELECTION: &[ParamSpec] = &[
     both(
         "class",
         ParamType::Enum(CI_FAILURE_CLASSES),
-        "Only failures whose current class is this: code (the head's own change), flaky (the same head passed on a rerun), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) or unknown (no cause established).",
+        "Filter by current failure class (definitions: Orbit skill `references/tool-surface-scorecards.md`). Classes: code (the head's own change), flaky (the same head passed on a rerun), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) or unknown (no cause established).",
         CliArgKind::flag("class"),
         "Only failures of this class: code, flaky, infrastructure or unknown",
     ),
@@ -245,7 +247,7 @@ const CI_FAILURES: OperationSpec<AgentsVerb> = OperationSpec {
     cli_about: "List required-check failures on candidate heads by cause",
     cli_help: CliHelp {
         long_about: Some(
-            "List required-check failures on candidate heads by cause.\n\nClasses: code (the failure cites a file the head changed, or the same head failed the\nsame check again on a rerun), flaky (the same head later passed the same check),\ninfrastructure (a declared infrastructure signature, the runner or network, or a base\nthat fails the same check) and unknown. --json carries each record's evidence and\nits audited class changes.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
+            "List required-check failures on candidate heads by cause.\n\nClasses: code (the failure cites a file the head changed, or the same head failed the same check again on a rerun), flaky (the same head later passed the same check), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) and unknown. --json carries each record's evidence and its audited class changes.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
         ),
         after_help: Some("Use --json to inspect evidence and audited class changes."),
         flag_order: &[],
@@ -255,7 +257,8 @@ const CI_FAILURES: OperationSpec<AgentsVerb> = OperationSpec {
     params: &[CI_FAILURE_SELECTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };

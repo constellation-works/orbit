@@ -3,6 +3,7 @@
 use serde_json::Value;
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::freshness::branch_freshness_against_ref;
 use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, commit_sha, resolve_worktree_start_point,
@@ -20,7 +21,7 @@ use crate::executor::automation::vcs::pr_answers::DeliveryPin;
 /// diagnosis was unavailable.
 pub(super) fn base_advance_note(
     pin: &DeliveryPin,
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace_path: &str,
 ) -> Option<String> {

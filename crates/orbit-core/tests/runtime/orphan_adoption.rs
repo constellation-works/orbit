@@ -19,6 +19,7 @@
 //! stays the lineage's live attempt while the test asserts.
 
 mod held_handback;
+mod merge_quota_recovery;
 mod out_of_run_auto_fix;
 
 use chrono::Utc;
@@ -26,9 +27,10 @@ use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{
-    ForgePullRequest, GhTaskPrForge, PullRequestBlockers, TaskPrForge,
+    BaseBranchChecks, ForgePullRequest, GhTaskPrForge, LeasePullRequest, PullRequestBlockers,
+    PullRequestRefreshOutcome, TaskPrForge,
 };
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
@@ -57,6 +59,13 @@ struct ForgeState {
     blockers: BTreeMap<u64, PullRequestBlockers>,
     blocker_reads: usize,
     gh_blocker_reads: std::collections::BTreeSet<u64>,
+    /// What the forge reports for the base branch's tip and required checks.
+    base: Option<BaseBranchChecks>,
+    /// Every branch refresh requested: pull request, head branch, base
+    /// branch and expected head.
+    refreshes: Vec<(u64, String, String, String)>,
+    /// How a refresh ends; `None` merges the base into a new head.
+    refresh_refusal: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -119,6 +128,56 @@ impl TaskPrForge for FakeForge {
         Ok(state.blockers.get(&number).cloned())
     }
 
+    fn base_branch_checks(
+        &self,
+        _repo_root: &Path,
+        _branch: &str,
+        _deadline: std::time::Instant,
+    ) -> Result<Option<BaseBranchChecks>, OrbitError> {
+        Ok(self.0.lock().unwrap().base.clone())
+    }
+
+    fn lease_pull_request(
+        &self,
+        _repo_root: &Path,
+        binding: &str,
+    ) -> Result<Option<LeasePullRequest>, OrbitError> {
+        let number = binding.trim_start_matches('#').parse::<u64>().unwrap();
+        Ok(Some(LeasePullRequest {
+            number,
+            base_branch: "main".to_string(),
+            merged: false,
+        }))
+    }
+
+    /// Merges the base into a new head whose required checks start over,
+    /// unless a refusal is set.
+    fn update_pull_request_branch(
+        &self,
+        _repo_root: &Path,
+        number: u64,
+        head_branch: &str,
+        base_branch: &str,
+        expected_head_sha: &str,
+    ) -> Result<PullRequestRefreshOutcome, OrbitError> {
+        let mut state = self.0.lock().unwrap();
+        state.refreshes.push((
+            number,
+            head_branch.to_string(),
+            base_branch.to_string(),
+            expected_head_sha.to_string(),
+        ));
+        if let Some(reason) = state.refresh_refusal.clone() {
+            return Ok(PullRequestRefreshOutcome::Refused { reason });
+        }
+        let head_sha = format!("{expected_head_sha}-refreshed");
+        if let Some(row) = state.blockers.get_mut(&number) {
+            row.head_sha = head_sha.clone();
+            row.pending_required_checks = std::mem::take(&mut row.failed_required_checks);
+        }
+        Ok(PullRequestRefreshOutcome::Updated { head_sha })
+    }
+
     fn authenticated_login(&self, _repo_root: &Path) -> Result<String, OrbitError> {
         Ok("orbit-bot".to_string())
     }
@@ -135,7 +194,7 @@ const LEAF_YAML: &str = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: task_pr
 struct Fixture {
     _root: TempDir,
     activities: std::path::PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
     forge: FakeForge,
     probe: Arc<super::dispatch_admission::PressureProbe>,
@@ -163,13 +222,16 @@ impl Fixture {
         }
         let forge = FakeForge::default();
         let probe = super::dispatch_admission::PressureProbe::calm();
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-            .unwrap()
-            .with_task_pr_forge(Arc::new(forge.clone()))
-            .with_host_resource_probe(probe.clone());
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::runtime::with_task_pr_forge(
+                orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+                Arc::new(forge.clone()),
+            ),
+            probe.clone(),
+        );
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         Self {
             _root: root,
@@ -429,7 +491,7 @@ fn a_dead_leafs_open_pull_request_is_adopted_once_by_a_drain_holding_its_authori
     );
     assert_eq!(entries[0]["resumed_run_id"], resumed.run_id, "{adopted}");
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Review,
         "the task waits on the resumed run"
     );
@@ -462,13 +524,13 @@ fn base_chase_holds_resume_on_the_next_authorized_drain_pass() {
     let adopted = fx.pass(&drain, "done", true);
     assert_eq!(adopted["adopted"].as_array().unwrap().len(), 1, "{adopted}");
     let resumed = fx.retries(&run).pop().unwrap();
-    let state = orbit_core::app::run::read_run_state(&fx.runtime, &resumed.run_id)
+    let state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &resumed.run_id)
         .unwrap()
         .unwrap();
     assert_eq!(state.next_step_index, 2, "resume starts at completion");
     assert_eq!(state.pipeline["pr_open"]["head"], head);
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Review
     );
     assert!(
@@ -573,11 +635,12 @@ fn store_and_task_errors_skip_one_run_and_never_fail_the_pass() {
     // A rejected task can be deleted while its dead leaf is still listed.
     let (deleted_task, deleted, deleted_head) = fx.dead_leaf(Some(41));
     fx.forge.open(41, &deleted_head);
-    task::delete_task(&fx.runtime, &deleted_task).unwrap();
+    task::delete_task(fx.runtime.stored(), &deleted_task).unwrap();
     // A run whose checkpoints no longer decode.
     let (_, unreadable, unreadable_head) = fx.dead_leaf(Some(42));
     fx.forge.open(42, &unreadable_head);
     fx.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .connection()
@@ -760,7 +823,7 @@ fn an_unreadable_claim_defers_the_run_instead_of_reading_it_as_unclaimed() {
         ExecutionClaimPhase::Running,
         "exec-m",
     );
-    let store = fx.runtime.sqlite_store().unwrap();
+    let store = fx.runtime.stored().sqlite_store().unwrap();
     let claim_payload: String = store
         .connection()
         .lock()

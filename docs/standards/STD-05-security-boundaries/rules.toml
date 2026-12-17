@@ -34,6 +34,31 @@ added = { version = 1, date = "2026-09-26" }
 origin = "unrecorded"
 check = "review"
 
+[R26]
+state = "live"
+cluster = "Authority and identity"
+added = { version = 2, date = "2026-12-14" }
+origin = "direction"
+refs = ["ORB-37207"]
+check = "local"
+
+[R27]
+state = "live"
+cluster = "Authority and identity"
+added = { version = 2, date = "2026-12-14" }
+origin = "direction"
+refs = ["ORB-37210"]
+check = "local"
+
+[R30]
+state = "live"
+cluster = "Authority and identity"
+added = { version = 2, date = "2026-12-14" }
+changed = { version = 3, date = "2026-12-15" }
+origin = "direction"
+refs = ["ORB-37206"]
+check = "local"
+
 [R6]
 state = "live"
 cluster = "Filesystem boundaries"
@@ -89,6 +114,14 @@ added = { version = 1, date = "2026-09-26" }
 origin = "incident"
 refs = ["ORB-11134", "ORB-11184"]
 check = "review"
+
+[R28]
+state = "live"
+cluster = "Process and environment"
+added = { version = 2, date = "2026-12-14" }
+origin = "direction"
+refs = ["ORB-37210"]
+check = "local"
 
 [R13]
 state = "live"
@@ -190,3 +223,11 @@ added = { version = 1, date = "2026-09-26" }
 origin = "incident"
 refs = ["ORB-11065"]
 check = "review"
+
+[R29]
+state = "live"
+cluster = "Supply chain and consent"
+added = { version = 2, date = "2026-12-14" }
+origin = "direction"
+refs = ["ORB-37209"]
+check = "local"

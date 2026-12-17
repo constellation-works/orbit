@@ -55,6 +55,7 @@ pub(super) fn gh_schema(name: &str, description: &str, parameters: Vec<ToolParam
         description: description.to_string(),
         parameters,
         builtin: true,
+        additional_properties: None,
     }
 }
 
@@ -135,16 +136,20 @@ pub(super) use gh_tool;
 
 /// The read-only GitHub discovery surface.
 ///
-/// These five tools are the only sanctioned way for a task body to enumerate
-/// CI state: `gh` runs here, as a child of whichever process executes the
-/// tool, and its output is redacted and bounded on the way back out. A body
-/// that shells out to `gh` itself gets none of that.
+/// These tools are the only sanctioned way for a task body to enumerate CI,
+/// pull-request and tag state: `gh` runs here, as a child of whichever process
+/// executes the tool, and its output is redacted and bounded on the way back
+/// out. A body that shells out to `gh` itself gets none of that.
 ///
 /// Nothing that mutates GitHub is registered: the PR pipeline drives those
 /// operations directly from `orbit-engine`.
 pub fn register(registry: &mut ToolRegistry) {
     registry.register(auth::GithubAuthStatusTool);
     registry.register(pr_list::GithubPrListTool);
+    registry.register(pr_state::GithubPrStateTool);
+    registry.register(pr_delivery::GithubPrDeliveryTool);
+    registry.register(ref_check::GithubRefChecksTool);
+    registry.register(tag_list::GithubTagListTool);
     registry.register(run::list::GithubRunListTool);
     registry.register(run::logs::GithubRunLogsTool);
     registry.register(run::view::GithubRunViewTool);
@@ -249,6 +254,17 @@ pub(super) fn repository_path(input: &Value) -> Result<String, OrbitError> {
         )));
     }
     Ok(repo.to_string())
+}
+
+/// The `owner` and `name` GraphQL variables for the caller's `repo`, or `gh`'s
+/// `{owner}` and `{repo}` placeholders, which it resolves from its working
+/// directory, when the caller named none.
+pub(super) fn owner_and_name(input: &Value) -> Result<(String, String), OrbitError> {
+    let repo = repository_path(input)?;
+    Ok(repo
+        .split_once('/')
+        .map(|(owner, name)| (owner.to_string(), name.to_string()))
+        .unwrap_or_else(|| ("{owner}".to_string(), "{repo}".to_string())))
 }
 
 /// Whether `repo` is exactly `owner/name`, each a non-empty run of ASCII letters,

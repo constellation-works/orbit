@@ -6,12 +6,12 @@ use orbit_store::contract::{ClaimInvocation, HandoffObservation};
 use serde_json::json;
 
 use super::{MergedPullRequest, RevokedHandoff};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskDistributedPort;
+use crate::runtime::Run;
 
 pub(super) fn external_handoff_settlement_context(
-    rt: &OrbitRuntime,
+    rt: &Run,
     handoff: &RevokedHandoff,
     landing: &MergedPullRequest,
     context: ClaimInvocation,
@@ -27,15 +27,15 @@ pub(super) fn external_handoff_settlement_context(
         "mergeCommit":{"oid":landing.merge_commit},
     }}));
     orbit_engine::verify_handoff_pull_request_head(
-        rt.env(),
-        &rt.paths().repo_root,
+        rt.base().env(),
+        &rt.base().paths().repo_root,
         candidate,
         &status,
     )
     .map_err(|error| OrbitError::Execution(format!(
             "external merge does not verify the accepted handoff: {error}; reconcile_review is required for a merged head with other changes"
         )))?;
-    let (_, accepted) = task::landing_claim(rt, &handoff.handoff_id)?;
+    let (_, accepted) = task::landing_claim(rt.stored(), &handoff.handoff_id)?;
     if accepted.handoff.candidate != *candidate {
         return Err(OrbitError::Execution(
             "accepted handoff changed during external merge settlement".into(),
@@ -45,7 +45,7 @@ pub(super) fn external_handoff_settlement_context(
         candidate: candidate.clone(),
         footprint_widening: accepted.handoff.footprint_widening,
         required_commands: accepted.required_commands,
-        owner_completion_authority: crate::app::port::TaskDistributed(rt)
+        owner_completion_authority: crate::app::port::TaskDistributed(rt.base())
             .external_merge_completion_authority(),
         review: None,
         known_red: Vec::new(),

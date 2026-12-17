@@ -4,10 +4,10 @@
 //! `[provider_limit]` or `[provider_refusal]` failed on the provider, not on
 //! the work. Run finalization moves its task to `backlog` under a
 //! `provider_failure_hold` history entry instead of blocking it
-//! (`RuntimeKernel::provider_failure_hold` builds the hold). [ORB-15573] A
+//! (`Host::provider_failure_hold` builds the hold). [ORB-15573] A
 //! claimed leaf its provider refused releases its claim, and the owner
 //! records the same hold with the release
-//! ([`RuntimeKernel::claimed_provider_failure_hold`]). Capacity and
+//! ([`Host::claimed_provider_failure_hold`]). Capacity and
 //! unavailability exclude the crew the run used, or the failing account's
 //! crews when an activity used another provider or account; a refusal excludes
 //! every crew of the refusing provider, since the content would be refused
@@ -63,8 +63,10 @@ use orbit_types::workflow::{
     provider_account_label,
 };
 
-use crate::RuntimeKernel;
+use crate::base::Base;
 use crate::base::managed_env::non_empty;
+use crate::host::Host;
+use crate::stored::Stored;
 
 const BACKOFF_MEMORY: Duration = Duration::hours(24);
 
@@ -82,38 +84,8 @@ struct ProviderFailure<'a> {
     machine: Option<&'a str>,
 }
 
-impl RuntimeKernel {
-    /// The hold `task`'s latest status decision put it under, if it still
-    /// stands at `now`.
-    pub(crate) fn standing_provider_hold(
-        &self,
-        task: &Task,
-        now: DateTime<Utc>,
-    ) -> Result<Option<ProviderFailureHold>, OrbitError> {
-        if task.status != TaskStatus::Backlog {
-            return Ok(None);
-        }
-        let history = self.stored().task().history(&task.id)?;
-        Ok(standing_provider_hold_from_history(task, &history, now))
-    }
-
-    /// `Self::standing_provider_hold` as `machine` sees it, for admission:
-    /// an unreadable history is logged and read as no hold, so the task is
-    /// drawn as usual.
-    pub fn provider_hold_on(
-        &self,
-        task: &Task,
-        machine: Option<&str>,
-    ) -> Option<ProviderFailureHold> {
-        self.standing_provider_hold(task, Utc::now())
-            .unwrap_or_else(|error| {
-                tracing::warn!(task_id = %task.id, "could not read provider failure hold: {error}");
-                None
-            })?
-            .on_machine(machine)
-    }
-
-    /// [`Self::provider_hold_on`] from history the caller already read, so
+impl Base {
+    /// [`Stored::provider_hold_on`] from history the caller already read, so
     /// an admission pass that has the task's bundle does not read it again.
     pub fn provider_hold_on_from_history(
         &self,
@@ -122,6 +94,34 @@ impl RuntimeKernel {
         machine: Option<&str>,
     ) -> Option<ProviderFailureHold> {
         standing_provider_hold_from_history(task, history, Utc::now())?.on_machine(machine)
+    }
+}
+
+impl Host {
+    /// `Self::provider_failure_hold` for a run this host does not hold: a
+    /// claimed leaf, named by its `run_id` and the crew it ran as. The hold
+    /// names no machine.
+    pub fn claimed_provider_failure_hold(
+        &self,
+        task: &Task,
+        run_id: &str,
+        run_crew: Option<&str>,
+        class: ProviderFailureClass,
+        error_message: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<ProviderFailureHold, OrbitError> {
+        self.failure_hold(
+            task,
+            ProviderFailure {
+                run_id,
+                run_crew,
+                class,
+                error_message,
+                machine: None,
+            },
+            now,
+        )
+        .map(|(hold, _)| hold)
     }
 
     /// The hold a run that failed with `class` places on `task`.
@@ -161,7 +161,7 @@ impl RuntimeKernel {
             .and_then(|input| input.get("crew"))
             .and_then(serde_json::Value::as_str);
         let machine = (class == ProviderFailureClass::Unavailable)
-            .then(|| self.automation_machine_identity())
+            .then(|| self.stored().automation_machine_identity())
             .flatten();
         let (hold, failure) = self.failure_hold(
             task,
@@ -202,7 +202,7 @@ impl RuntimeKernel {
                     observed_at: now,
                     run_id: run.run_id.clone(),
                 };
-                if let Err(error) = self.record_provider_crew_outage(&outage) {
+                if let Err(error) = self.stored().record_provider_crew_outage(&outage) {
                     tracing::warn!(
                         task_id = %task.id,
                         crew = %outage.crew,
@@ -212,32 +212,6 @@ impl RuntimeKernel {
             }
         }
         Ok(hold)
-    }
-
-    /// `Self::provider_failure_hold` for a run this host does not hold: a
-    /// claimed leaf, named by its `run_id` and the crew it ran as. The hold
-    /// names no machine.
-    pub fn claimed_provider_failure_hold(
-        &self,
-        task: &Task,
-        run_id: &str,
-        run_crew: Option<&str>,
-        class: ProviderFailureClass,
-        error_message: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Result<ProviderFailureHold, OrbitError> {
-        self.failure_hold(
-            task,
-            ProviderFailure {
-                run_id,
-                run_crew,
-                class,
-                error_message,
-                machine: None,
-            },
-            now,
-        )
-        .map(|(hold, _)| hold)
     }
 
     /// The hold a failure places, scoped to `machine` when one is given, and
@@ -375,6 +349,51 @@ impl RuntimeKernel {
     }
 }
 
+impl Stored {
+    /// The hold `task`'s latest status decision put it under, and the instant
+    /// that history entry placed it, if it still stands at `now`.
+    pub(crate) fn standing_provider_hold_with_at(
+        &self,
+        task: &Task,
+        now: DateTime<Utc>,
+    ) -> Result<Option<(ProviderFailureHold, DateTime<Utc>)>, OrbitError> {
+        if task.status != TaskStatus::Backlog {
+            return Ok(None);
+        }
+        let history = self.task().history(&task.id)?;
+        Ok(standing_provider_hold_with_at_from_history(
+            task, &history, now,
+        ))
+    }
+
+    /// `Self::standing_provider_hold_with_at` as `machine` sees it, for
+    /// admission: an unreadable history is logged and read as no hold, so the
+    /// task is drawn as usual.
+    pub fn provider_hold_with_at_on(
+        &self,
+        task: &Task,
+        machine: Option<&str>,
+    ) -> Option<(ProviderFailureHold, DateTime<Utc>)> {
+        let (hold, held_at) = self
+            .standing_provider_hold_with_at(task, Utc::now())
+            .unwrap_or_else(|error| {
+                tracing::warn!(task_id = %task.id, "could not read provider failure hold: {error}");
+                None
+            })?;
+        Some((hold.on_machine(machine)?, held_at))
+    }
+
+    /// `Self::provider_hold_with_at_on` without its placement timestamp.
+    pub fn provider_hold_on(
+        &self,
+        task: &Task,
+        machine: Option<&str>,
+    ) -> Option<ProviderFailureHold> {
+        self.provider_hold_with_at_on(task, machine)
+            .map(|(hold, _)| hold)
+    }
+}
+
 /// How long a hold's first exclusion lasts, by class. Each consecutive hold
 /// within `BACKOFF_MEMORY` doubles it, up to `max_backoff`. A refusal is
 /// not transient: another provider may take the task at once, and the
@@ -461,6 +480,20 @@ pub fn provider_failure_hold_update(
     }
 }
 
+/// The hold `task`'s latest status decision still imposes at `now`, with the
+/// instant that history entry placed it, from a history the caller already
+/// read. A task that is not `backlog` has none.
+pub fn standing_provider_hold_with_at_from_history(
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    now: DateTime<Utc>,
+) -> Option<(ProviderFailureHold, DateTime<Utc>)> {
+    if task.status != TaskStatus::Backlog {
+        return None;
+    }
+    latest_status_hold_with_at(history).filter(|(hold, _)| hold.stands_at(now))
+}
+
 /// The hold `task`'s latest status decision still imposes at `now`, from a
 /// history the caller already read. A task that is not `backlog` has none.
 pub fn standing_provider_hold_from_history(
@@ -468,14 +501,14 @@ pub fn standing_provider_hold_from_history(
     history: &[TaskHistoryEntry],
     now: DateTime<Utc>,
 ) -> Option<ProviderFailureHold> {
-    if task.status != TaskStatus::Backlog {
-        return None;
-    }
-    latest_status_hold(history).filter(|hold| hold.stands_at(now))
+    standing_provider_hold_with_at_from_history(task, history, now).map(|(hold, _)| hold)
 }
 
-/// The hold the task's latest status decision put it under, if it was one.
-fn latest_status_hold(history: &[TaskHistoryEntry]) -> Option<ProviderFailureHold> {
+/// The hold the task's latest status decision put it under, if it was one,
+/// with the timestamp of that history entry.
+fn latest_status_hold_with_at(
+    history: &[TaskHistoryEntry],
+) -> Option<(ProviderFailureHold, DateTime<Utc>)> {
     let entry = history
         .iter()
         .rev()
@@ -483,7 +516,15 @@ fn latest_status_hold(history: &[TaskHistoryEntry]) -> Option<ProviderFailureHol
     if entry.event != PROVIDER_FAILURE_HOLD_EVENT || entry.to_status != Some(TaskStatus::Backlog) {
         return None;
     }
-    ProviderFailureHold::from_text(entry.note.as_deref()?)
+    Some((
+        ProviderFailureHold::from_text(entry.note.as_deref()?)?,
+        entry.at,
+    ))
+}
+
+/// The hold the task's latest status decision put it under, if it was one.
+fn latest_status_hold(history: &[TaskHistoryEntry]) -> Option<ProviderFailureHold> {
+    latest_status_hold_with_at(history).map(|(hold, _)| hold)
 }
 
 /// The most recent hold in the task's history, superseded or not.

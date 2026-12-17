@@ -77,6 +77,7 @@ impl ContextFilesWidening {
 
     /// Legacy reader: a note written before typed decisions is the widening's
     /// JSON; `None` for a note of another shape.
+    // compat-until: 2026-11-17 (2852d56a4, ORB-16742)
     fn from_legacy_note(note: &str) -> Option<Self> {
         serde_json::from_str(note).ok()
     }

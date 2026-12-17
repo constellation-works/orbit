@@ -2,7 +2,7 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
@@ -16,13 +16,13 @@ const MATERIAL_DETAIL: &str = "task meaning or dependency evidence changed after
 
 pub(super) struct Workspace {
     _root: TempDir,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) repo: PathBuf,
 }
 
 pub(super) fn workspace(config_toml: Option<&str>) -> Workspace {
     let (root, runtime, _) = runtime_with_workspace_config(config_toml);
-    let repo = runtime.paths().repo_root.clone();
+    let repo = runtime.base().paths().repo_root.clone();
     git(&repo, &["init"]);
     git(&repo, &["checkout", "-b", "main"]);
     git(&repo, &["config", "user.name", "Orbit Test"]);
@@ -57,7 +57,7 @@ fn git(repo: &Path, args: &[&str]) {
     );
 }
 
-fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
+fn add_task(runtime: &Run, title: &str, status: TaskStatus) -> Task {
     task::add_task(
         runtime,
         TaskAddParams {
@@ -93,7 +93,7 @@ fn apply(workspace: &Workspace, prepared: &Value) -> Result<Value, String> {
 }
 
 fn apply_naming_blockers(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     prepared: &Value,
     blocked_by: &[String],
 ) -> Result<Value, String> {
@@ -179,7 +179,7 @@ fn assert_refused(
     } else {
         assert!(output["error"].is_null());
     }
-    let after = task::get_task(&workspace.runtime, &before.id).expect("task");
+    let after = task::get_task(workspace.runtime.stored(), &before.id).expect("task");
     assert_eq!(after.status, before.status);
     assert_eq!(after.title, before.title);
     assert_eq!(after.description, before.description);
@@ -189,7 +189,7 @@ fn assert_refused(
     assert_eq!(after.complexity, before.complexity);
     assert_eq!(after.crew, before.crew);
     assert_eq!(after.dependencies(), before.dependencies());
-    let history = task::get_task_history(&workspace.runtime, &before.id).expect("history");
+    let history = task::get_task_history(workspace.runtime.stored(), &before.id).expect("history");
     assert!(
         history
             .iter()
@@ -201,10 +201,10 @@ fn assert_refused(
 fn assert_applied(workspace: &Workspace, task_id: &str, output: &Value) {
     assert_eq!(output["status"], "succeeded", "{output}");
     assert_eq!(output["applied_count"], 1, "{output}");
-    let task = task::get_task(&workspace.runtime, task_id).expect("task");
+    let task = task::get_task(workspace.runtime.stored(), task_id).expect("task");
     assert_eq!(task.context_files, vec!["file:README.md".to_string()]);
     assert_eq!(task.complexity, Some(TaskComplexity::Low));
-    let comments = task::get_task_comments(&workspace.runtime, task_id).unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), task_id).unwrap();
     let comment = comments
         .iter()
         .rev()
@@ -259,7 +259,7 @@ fn assert_applied(workspace: &Workspace, task_id: &str, output: &Value) {
         json!(["file:README.md"])
     );
 
-    let history = task::get_task_history(&workspace.runtime, task_id).expect("history");
+    let history = task::get_task_history(workspace.runtime.stored(), task_id).expect("history");
     assert!(
         history
             .iter()
@@ -396,7 +396,7 @@ fn task_prepared_in_progress_is_not_rewritten() {
         None,
     )
     .expect("start");
-    let started = task::get_task(&workspace.runtime, &task.id).expect("started");
+    let started = task::get_task(workspace.runtime.stored(), &task.id).expect("started");
     let output = apply(&workspace, &prepared).expect("apply");
     assert_refused(
         &workspace,
@@ -426,7 +426,7 @@ fn proposed_to_backlog_still_applies() {
     let output = apply(&workspace, &prepared).expect("apply");
     assert_applied(&workspace, &task.id, &output);
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id)
+        task::get_task(workspace.runtime.stored(), &task.id)
             .expect("task")
             .status,
         TaskStatus::Backlog
@@ -436,18 +436,18 @@ fn proposed_to_backlog_still_applies() {
 fn malformed_component_map_fails_apply_without_writing() {
     let workspace = workspace(None);
     let task = add_task(&workspace.runtime, "malformed", TaskStatus::Backlog);
-    let before = task::get_task(&workspace.runtime, &task.id).expect("task");
+    let before = task::get_task(workspace.runtime.stored(), &task.id).expect("task");
     let mut prepared = prepare(&workspace, &task.id);
     prepared["tasks"][0]["material_components"] = json!("not-an-object");
     let error = apply(&workspace, &prepared).expect_err("malformed components");
     assert!(error.contains("material_components"), "{error}");
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id)
+        task::get_task(workspace.runtime.stored(), &task.id)
             .expect("task")
             .complexity,
         before.complexity
     );
-    let history = task::get_task_history(&workspace.runtime, &task.id).expect("history");
+    let history = task::get_task_history(workspace.runtime.stored(), &task.id).expect("history");
     assert!(
         history
             .iter()
@@ -523,7 +523,7 @@ fn configured_crew_and_dependency_meaning_drift_are_named() {
         None,
     )
     .expect("edit dependency");
-    let before = task::get_task(&workspace.runtime, &main.id).expect("dependent");
+    let before = task::get_task(workspace.runtime.stored(), &main.id).expect("dependent");
     let output = apply(&workspace, &prepared).expect("apply");
     assert_refused(
         &workspace,
@@ -624,7 +624,7 @@ fn missing_assessment_artifact_degrades_only_its_own_readout() {
     let healthy = add_task(&workspace.runtime, "healthy", TaskStatus::Proposed);
     let output = apply(&workspace, &prepare(&workspace, &broken.id)).expect("apply");
     assert_eq!(output["status"], "succeeded", "{output}");
-    let comment = task::get_task_comments(&workspace.runtime, &broken.id)
+    let comment = task::get_task_comments(workspace.runtime.stored(), &broken.id)
         .expect("comments")
         .into_iter()
         .rev()
@@ -636,21 +636,23 @@ fn missing_assessment_artifact_degrades_only_its_own_readout() {
         .expect("assessment artifact path")
         .to_string();
     crate::artifact_tools::drop_artifact_manifest_entry(
-        &workspace.runtime.global_root(),
+        &workspace.runtime.base().global_root(),
         &broken.id,
         &path,
     );
     assert!(
-        task::get_task_artifact(&workspace.runtime, &broken.id, &path)
+        task::get_task_artifact(workspace.runtime.stored(), &broken.id, &path)
             .expect("artifact read")
             .is_none(),
         "the assessment artifact must now be missing"
     );
 
-    let listed = workspace
-        .runtime
-        .run_tool("orbit.task.list", json!({"status": "proposed"}))
-        .expect("list must survive one unreadable pilot audit");
+    let listed = orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.list",
+        json!({"status": "proposed"}),
+    )
+    .expect("list must survive one unreadable pilot audit");
     let rows = listed["tasks"].as_array().expect("task rows");
     let row = |id: &str| {
         rows.iter()
@@ -664,10 +666,12 @@ fn missing_assessment_artifact_degrades_only_its_own_readout() {
         "{listed}"
     );
 
-    let shown = workspace
-        .runtime
-        .run_tool("orbit.task.show", json!({"id": broken.id}))
-        .expect("show must survive one unreadable pilot audit");
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.show",
+        json!({"id": broken.id}),
+    )
+    .expect("show must survive one unreadable pilot audit");
     assert_eq!(
         shown["pilot_warnings"][0]["kind"], "pilot_assessment_unavailable",
         "{shown}"
@@ -708,7 +712,7 @@ fn unreadable_assessment_degrades_show_and_refuses_admission() {
         let task = add_task(&workspace.runtime, "unreadable audit", TaskStatus::Proposed);
         let output = apply(&workspace, &prepare(&workspace, &task.id)).expect("apply");
         assert_eq!(output["status"], "succeeded", "{output}");
-        let comment = task::get_task_comments(&workspace.runtime, &task.id)
+        let comment = task::get_task_comments(workspace.runtime.stored(), &task.id)
             .expect("comments")
             .into_iter()
             .rev()
@@ -719,7 +723,7 @@ fn unreadable_assessment_degrades_show_and_refuses_admission() {
             .as_str()
             .expect("artifact path");
         let blob = crate::artifact_tools::find_artifact_blob(
-            &workspace.runtime.global_root(),
+            &workspace.runtime.base().global_root(),
             &task.id,
             path,
         );
@@ -750,7 +754,7 @@ fn unreadable_assessment_degrades_show_and_refuses_admission() {
             std::fs::create_dir(&blob).expect("replace blob with directory");
         }
         let error = orbit_core::app::task::has_resolvable_pilot_admission_hold(
-            &workspace.runtime,
+            workspace.runtime.host(),
             &task.id,
         )
         .expect_err("admission must fail closed on unreadable evidence");
@@ -765,10 +769,12 @@ fn unreadable_assessment_degrades_show_and_refuses_admission() {
                 "{error:?}"
             );
         }
-        let shown = workspace
-            .runtime
-            .run_tool("orbit.task.show", json!({"id": task.id}))
-            .expect("show must survive unreadable pilot evidence");
+        let shown = orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.show",
+            json!({"id": task.id}),
+        )
+        .expect("show must survive unreadable pilot evidence");
         let warnings = shown["pilot_warnings"].as_array().expect("warnings");
         assert_eq!(warnings.len(), 1, "{shown}");
         assert_eq!(
@@ -788,7 +794,7 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
         let task = add_task(&workspace.runtime, "dangling audit", TaskStatus::Proposed);
         let output = apply(&workspace, &prepare(&workspace, &task.id)).expect("apply");
         assert_eq!(output["status"], "succeeded", "{output}");
-        let comment = task::get_task_comments(&workspace.runtime, &task.id)
+        let comment = task::get_task_comments(workspace.runtime.stored(), &task.id)
             .expect("comments")
             .into_iter()
             .rev()
@@ -799,7 +805,7 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
             .as_str()
             .expect("artifact path");
         let blob = crate::artifact_tools::find_artifact_blob(
-            &workspace.runtime.global_root(),
+            &workspace.runtime.base().global_root(),
             &task.id,
             path,
         );
@@ -819,19 +825,24 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
         // Store integrity and admission stay fail-closed.
         assert!(
             matches!(
-                task::get_task(&workspace.runtime, &task.id),
+                task::get_task(workspace.runtime.stored(), &task.id),
                 Err(orbit_common::OrbitError::TaskBundleCorrupt { .. })
             ),
             "variant {variant}: full bundle read must refuse damaged evidence"
         );
-        orbit_core::app::task::has_resolvable_pilot_admission_hold(&workspace.runtime, &task.id)
-            .expect_err("variant: admission must refuse damaged evidence");
-        let shown = workspace
-            .runtime
-            .run_tool("orbit.task.show", json!({"id": task.id}))
-            .unwrap_or_else(|error| {
-                panic!("variant {variant}: show must degrade damaged pilot evidence: {error}")
-            });
+        orbit_core::app::task::has_resolvable_pilot_admission_hold(
+            workspace.runtime.host(),
+            &task.id,
+        )
+        .expect_err("variant: admission must refuse damaged evidence");
+        let shown = orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.show",
+            json!({"id": task.id}),
+        )
+        .unwrap_or_else(|error| {
+            panic!("variant {variant}: show must degrade damaged pilot evidence: {error}")
+        });
         let warnings = shown["pilot_warnings"].as_array().expect("warnings");
         assert_eq!(warnings.len(), 1, "variant {variant}: {shown}");
         assert_eq!(
@@ -853,7 +864,7 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
     );
     let output = apply(&workspace, &prepare(&workspace, &task.id)).expect("apply");
     assert_eq!(output["status"], "succeeded", "{output}");
-    let comment = task::get_task_comments(&workspace.runtime, &task.id)
+    let comment = task::get_task_comments(workspace.runtime.stored(), &task.id)
         .expect("comments")
         .into_iter()
         .rev()
@@ -863,8 +874,11 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
     let path = reference["assessment_artifact"]
         .as_str()
         .expect("artifact path");
-    let blob =
-        crate::artifact_tools::find_artifact_blob(&workspace.runtime.global_root(), &task.id, path);
+    let blob = crate::artifact_tools::find_artifact_blob(
+        &workspace.runtime.base().global_root(),
+        &task.id,
+        path,
+    );
     let bundle_dir = blob
         .parent()
         .and_then(Path::parent)
@@ -872,10 +886,12 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
         .expect("bundle dir");
     std::fs::write(bundle_dir.join("task.yaml"), ": [invalid envelope\n")
         .expect("corrupt envelope");
-    workspace
-        .runtime
-        .run_tool("orbit.task.show", json!({"id": task.id}))
-        .expect_err("structural corruption must remain an explicit show error");
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.show",
+        json!({"id": task.id}),
+    )
+    .expect_err("structural corruption must remain an explicit show error");
 }
 
 // Related boundary scenarios share the isolated table fixture.

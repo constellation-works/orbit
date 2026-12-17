@@ -22,7 +22,7 @@
 //! bound run and phase against inside its own transaction, with the machine
 //! taken from the trusted session rather than from anything a follower sends.
 
-use orbit_common::OrbitError;
+use orbit_common::{OrbitError, RemoteToolCode};
 use orbit_store::contract::{
     AdmissionLookup, AdmissionReceipt, AdmissionRequest, ClaimMutation, ExecutionClaim,
     LocalPullAdmission, PullDestination,
@@ -33,19 +33,20 @@ use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::OrbitRuntime;
 use crate::app::run::WorkerLaunchError;
+use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::unit::pull_drain::{
     PullLauncher, PullPeer, PullTransportPort, leaf_attribution, recorded_base_no_longer_red,
 };
 
-impl PullTransportPort for OrbitRuntime {
+impl PullTransportPort for Run {
     fn follower_pull_peer(
         &self,
         transport: Arc<dyn DrainOwnerTransport>,
     ) -> Box<dyn PullPeer + '_> {
         Box::new(RoutedPullPeer {
-            runtime: self,
+            runtime: self.host(),
             transport,
         })
     }
@@ -63,7 +64,7 @@ impl PullTransportPort for OrbitRuntime {
 /// attempt is being carried forward, and the owner's claim journal refuses any
 /// attempt that is not this machine's current one.
 struct RoutedPullPeer<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Host,
     transport: Arc<dyn DrainOwnerTransport>,
 }
 
@@ -84,11 +85,13 @@ impl PullPeer for RoutedPullPeer<'_> {
     fn prepare(&self, request: &AdmissionRequest) -> Result<bool, OrbitError> {
         crate::unit::distributed::prepare_pull_capacity(self.runtime, request)
     }
+
     fn capacity(&self, admission: &LocalPullAdmission) -> Result<bool, OrbitError> {
         crate::unit::distributed::reconcile_pull_capacity(self.runtime, admission)
     }
+
     fn discard(&self, request: &AdmissionRequest) -> Result<(), OrbitError> {
-        crate::unit::distributed::release_pull_capacity(self.runtime, request)
+        crate::unit::distributed::release_pull_capacity(self.runtime.stored(), request)
     }
 
     fn request(
@@ -157,12 +160,22 @@ impl PullPeer for RoutedPullPeer<'_> {
         let leaf = admission
             .leaf_run_id
             .as_deref()
-            .and_then(|run_id| self.runtime.stores().jobs().get_job_run(run_id).ok())
+            .and_then(|run_id| {
+                self.runtime
+                    .stored()
+                    .stores()
+                    .jobs()
+                    .get_job_run(run_id)
+                    .ok()
+            })
             .flatten();
         if let (Some(leaf), Some(object)) = (leaf, input.as_object_mut()) {
             let attribution = leaf_attribution(&leaf);
-            let worktree = crate::app::run::recorded_run_worktree(self.runtime, &leaf.run_id);
-            if let Some(effort) = crate::app::agent::leaf_reported_effort(self.runtime, &leaf) {
+            let worktree =
+                crate::app::run::recorded_run_worktree(self.runtime.stored(), &leaf.run_id);
+            if let Some(effort) =
+                crate::app::agent::leaf_reported_effort(self.runtime.stored(), &leaf)
+            {
                 object.insert(
                     "reasoning_effort".into(),
                     Value::String(effort.unwrap_or_else(|| {
@@ -181,7 +194,40 @@ impl PullPeer for RoutedPullPeer<'_> {
                 }
             }
         }
-        let response = self.call(&admission.destination, "orbit.drain.claim.settle", input)?;
+        let response = match self.call(
+            &admission.destination,
+            "orbit.drain.claim.settle",
+            input.clone(),
+        ) {
+            Ok(response) => response,
+            Err(error)
+                if is_unknown_unmet_criteria_field(&error)
+                    && matches!(settlement, ClaimMutation::AcceptHandoff(_)) =>
+            {
+                let ClaimMutation::AcceptHandoff(handoff) = settlement else {
+                    unreachable!("checked by match guard");
+                };
+                if handoff.unmet_criteria.as_deref() == Some(&[][..]) {
+                    let mut legacy = handoff.clone();
+                    legacy.unmet_criteria = None;
+                    input["settlement"] = encode(&ClaimMutation::AcceptHandoff(legacy))?;
+                    self.call(&admission.destination, "orbit.drain.claim.settle", input)?
+                } else if handoff
+                    .unmet_criteria
+                    .as_ref()
+                    .is_some_and(|criteria| !criteria.is_empty())
+                {
+                    return Err(OrbitError::ProtocolSkew(format!(
+                        "owner settlement contract predates `unmet_criteria` and cannot accept a \
+                         handoff reporting unmet criteria ({error}); deploy matching builds on \
+                         both hosts and retry, or recover the claim on the owner"
+                    )));
+                } else {
+                    return Err(error);
+                }
+            }
+            Err(error) => return Err(error),
+        };
         response
             .get("phase")
             .filter(|value| !value.is_null())
@@ -233,12 +279,12 @@ impl PullPeer for RoutedPullPeer<'_> {
 ///
 /// [`bound_runtime`]: LeafPullLauncher::bound_runtime
 struct LeafPullLauncher<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
 }
 
 impl LeafPullLauncher<'_> {
     /// This runtime, bound to the admission's claim and leaf run.
-    fn bound_runtime(&self, admission: &LocalPullAdmission) -> Result<OrbitRuntime, OrbitError> {
+    fn bound_runtime(&self, admission: &LocalPullAdmission) -> Result<Run, OrbitError> {
         let claim = admission
             .receipt
             .as_ref()
@@ -278,7 +324,8 @@ impl LeafPullLauncher<'_> {
         &self,
         destination: &PullDestination,
     ) -> Result<Arc<dyn orbit_tools::OwnerCoordinator>, OrbitError> {
-        if self.runtime.automation_machine_identity() == Some(destination.owner_machine_id.as_str())
+        if self.runtime.stored().automation_machine_identity()
+            == Some(destination.owner_machine_id.as_str())
         {
             return Ok(Arc::new(LocalOwnerCoordinator {
                 runtime: self.runtime.without_worker_routing(),
@@ -298,12 +345,13 @@ impl LeafPullLauncher<'_> {
 
 impl PullLauncher for LeafPullLauncher<'_> {
     fn base_no_longer_red(&self, hold: &orbit_types::workflow::BaselineRedHold) -> Option<String> {
-        recorded_base_no_longer_red(self.runtime, &self.runtime.paths().repo_root, hold)
+        recorded_base_no_longer_red(self.runtime, &self.runtime.base().paths().repo_root, hold)
     }
 
     fn launch(&self, admission: &LocalPullAdmission) -> Result<(), WorkerLaunchError> {
         let bound = self.bound_runtime(admission)?;
         let run_id = bound
+            .base()
             .role()
             .claimed_run()
             .map(str::to_owned)
@@ -322,6 +370,7 @@ impl PullLauncher for LeafPullLauncher<'_> {
             .ok_or_else(|| refused("cancelling a queued leaf requires a created leaf run"))?;
         let state = self
             .runtime
+            .stored()
             .stores()
             .jobs()
             .get_job_run(run_id)?
@@ -353,7 +402,7 @@ impl PullLauncher for LeafPullLauncher<'_> {
 /// the owner is reachable without a network hop, so routed coordination calls
 /// execute against this same workspace under the worker's own capability.
 struct LocalOwnerCoordinator {
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl orbit_tools::OwnerCoordinator for LocalOwnerCoordinator {
@@ -377,8 +426,12 @@ impl orbit_tools::OwnerCoordinator for LocalOwnerCoordinator {
             );
         }
         session.workspace = Some(binding.owner_workspace_id.clone());
-        self.runtime
-            .execute_owner_coordination(name, input, session)
+        crate::adapter::tool_execution::execute_owner_coordination(
+            &self.runtime,
+            name,
+            input,
+            session,
+        )
     }
 }
 
@@ -393,6 +446,19 @@ fn admitted_claim(admission: &LocalPullAdmission) -> Result<ExecutionClaim, Orbi
         .as_ref()
         .and_then(|receipt| receipt.claim.clone())
         .ok_or_else(|| refused("this admission holds no claim to act on"))
+}
+
+fn is_unknown_unmet_criteria_field(error: &OrbitError) -> bool {
+    let message = match error {
+        OrbitError::InvalidInput(message) => message.as_str(),
+        OrbitError::RemoteTool {
+            code: RemoteToolCode::InvalidInput,
+            message,
+            ..
+        } => message.as_str(),
+        _ => return false,
+    };
+    message.contains("unknown field `unmet_criteria`")
 }
 
 fn decode<T: serde::de::DeserializeOwned>(value: Value, what: &str) -> Result<T, OrbitError> {

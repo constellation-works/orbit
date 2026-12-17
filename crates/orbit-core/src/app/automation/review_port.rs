@@ -18,7 +18,7 @@ use orbit_types::workflow::automation::{AutomationState, SourcePage};
 use std::collections::BTreeSet;
 
 use crate::app::automation::source::Source;
-use crate::application::contracts::{CrewCandidate, CrewPoolDraw};
+use crate::app::task::{CrewCandidate, CrewPoolDraw};
 
 /// Review coverage and reviewer-pool reads automation code calls,
 /// implemented by `review`.

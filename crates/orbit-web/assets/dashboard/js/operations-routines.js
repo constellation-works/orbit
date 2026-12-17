@@ -103,9 +103,53 @@ function trippedBreaker(routine) {
   return routine.breaker?.tripped ? routine.breaker : null;
 }
 
-function trippedText(breaker) {
-  const next = breaker.next_trial_at ? ` · next trial ${relativeTime(breaker.next_trial_at) || time(breaker.next_trial_at)}` : "";
-  return `Tripped after repeated ${breaker.error_class || "failed"} failures${next}`;
+// What the breaker's trial is doing, from the server's trial_phase and
+// trial_expected_at, as the timeline reads them. trial_expected_at is the only
+// expected firing. next_trial_at is not read: the server fills it with the
+// update time while a trial runs or a bypass is pending, and an event trial
+// keeps a backoff time that has already passed.
+function breakerTrial(routine, breaker) {
+  if (breaker.trial_phase === "in_flight") return { kind: "running" };
+  if (routineState(routine) !== "active") return { kind: "idle" };
+  if (breaker.trial_phase !== "armed") return { kind: "none" };
+  const at = Date.parse(breaker.trial_expected_at);
+  if (!Number.isFinite(at)) return { kind: "event" };
+  return { kind: at > Date.now() ? "timed" : "due", at: breaker.trial_expected_at };
+}
+
+function trialText(trial) {
+  if (trial.kind === "running") return "trial running";
+  if (trial.kind === "timed") return `next trial ${relativeTime(trial.at)}`;
+  if (trial.kind === "due") return "trial due";
+  if (trial.kind === "event") return "armed for its next event";
+  if (trial.kind === "none") return "no trial armed";
+  return "";
+}
+
+// The history line of a tripped routine. The error class is named only when
+// it adds to "failed", so the line never repeats the word.
+function trippedText(routine, { includeTrial = true } = {}) {
+  const breaker = trippedBreaker(routine);
+  const cause = breaker.error_class && breaker.error_class !== "failed" ? ` (${breaker.error_class})` : "";
+  const trial = includeTrial ? trialText(breakerTrial(routine, breaker)) : "";
+  return `Tripped after repeated failures${cause}${trial ? ` · ${trial}` : ""}`;
+}
+
+// The row's Next trial cell for a tripped, active routine.
+function trialCell(trial) {
+  const timed = trial.kind === "timed" || trial.kind === "due";
+  const main = { running: "Trial running", timed: `Trial ${relativeTime(trial.at)}`, due: "Trial due", event: "Armed", none: "No trial armed" }[trial.kind];
+  const sub = timed ? `${clockHm(trial.at)} · tripped` : trial.kind === "event" ? "waits for its next event" : "tripped";
+  return operationCell("Next trial", [
+    el("span", { class: "operation-cell-main", text: main, title: timed ? time(trial.at) : "" }),
+    el("span", { class: "operation-cell-sub", text: sub }),
+  ]);
+}
+
+function trialDetail(trial) {
+  if (trial.kind === "timed") return `Expected ${time(trial.at)}`;
+  if (trial.kind === "due") return `Expected ${time(trial.at)}, not fired yet`;
+  return "Not armed: the routine is not active";
 }
 
 function routineBreakerButton(payload, routine, action) {
@@ -298,9 +342,12 @@ function watchRoutineTimelineSize(track) {
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => layoutRoutineTimelineLabels(track));
 }
 
-// The next hour as a strip: where each routine's slots land, with paused
-// routines drawn hollow so an operator sees skipped slots, not only live ones.
-// A routine due several times in the hour is drawn at each of its slots.
+// The next hour as a strip: where each routine's slots land. An unguarded
+// active routine's slot will fire; a slot of a routine with a `when` guard is
+// conditional, because the sweep holds or skips it while the guard is closed
+// and the status read does not evaluate the guard; paused routines are drawn
+// apart so an operator sees skipped slots, not only live ones. A routine due
+// several times in the hour is drawn at each of its slots.
 function routineTimeline(routines, now = Date.now()) {
   const horizon = 60 * 60_000;
   const due = routines
@@ -315,7 +362,7 @@ function routineTimeline(routines, now = Date.now()) {
       }
       const first = Date.parse(routineNextAt(routine));
       if (!Number.isFinite(first) || first < now - 60_000 || first > now + horizon) return [];
-      const kind = active ? "fires" : "skipped";
+      const kind = !active ? "skipped" : routine.trigger?.when ? "guarded" : "fires";
       const times = routineFireTimes(routine, first, now + horizon);
       return times.map((at, index) => ({ routine, kind, at, repeat: index > 0 }));
     })
@@ -323,10 +370,12 @@ function routineTimeline(routines, now = Date.now()) {
   const strip = el("section", { class: "operation-timeline" });
   strip.setAttribute("aria-label", "Next hour");
   const fires = due.filter(slot => slot.kind === "fires");
+  const guarded = due.filter(slot => slot.kind === "guarded");
   const trials = due.filter(slot => slot.kind === "trial").length;
   const active = new Set(fires.map(slot => slot.routine)).size;
   const summary = [
     fires.length ? `${fires.length} fire${fires.length === 1 ? "" : "s"} from ${active} active routine${active === 1 ? "" : "s"}` : "",
+    guarded.length ? `${guarded.length} conditional on a guard` : "",
     trials ? `${trials} breaker trial${trials === 1 ? "" : "s"}` : "",
   ].filter(Boolean).join(" · ");
   strip.appendChild(el("div", { class: "operation-timeline-head" }, [
@@ -335,6 +384,7 @@ function routineTimeline(routines, now = Date.now()) {
     el("span", { class: "operation-timeline-summary", text: summary || (due.length ? "all slots paused" : "nothing is due in the next hour") }),
     el("span", { class: "operation-timeline-legend" }, [
       fires.length ? el("span", { class: "operation-timeline-key fires", text: "will fire" }) : null,
+      guarded.length ? el("span", { class: "operation-timeline-key guarded", text: "when guard is open" }) : null,
       trials ? el("span", { class: "operation-timeline-key trial", text: "breaker trial" }) : null,
       due.some(slot => slot.kind === "skipped") ? el("span", { class: "operation-timeline-key skipped", text: "paused · slot skipped" }) : null,
     ]),
@@ -351,7 +401,7 @@ function routineTimeline(routines, now = Date.now()) {
       label,
     ]);
     tick.style.left = `${pct}%`;
-    tick.title = `${routine.name} · ${clockHm(at)}${kind === "trial" ? " · breaker trial" : kind === "skipped" ? " · paused" : ""}`;
+    tick.title = `${routine.name} · ${clockHm(at)}${kind === "trial" ? " · breaker trial" : kind === "skipped" ? " · paused" : kind === "guarded" ? " · fires only if its when guard is open" : ""}`;
     tick.setAttribute("aria-label", tick.title);
     tick.tabIndex = 0;
     track.appendChild(tick);
@@ -363,7 +413,7 @@ function routineTimeline(routines, now = Date.now()) {
 
 function routineFailureText(routine) {
   const breaker = trippedBreaker(routine);
-  if (breaker) return trippedText(breaker);
+  if (breaker) return trippedText(routine);
   const streak = routine.failure_streak;
   if (!streak?.count) return "";
   return `Failing ${streak.truncated ? "at least " : ""}${streak.count} fire${streak.count === 1 ? "" : "s"} in a row since ${time(streak.since)}${streak.truncated ? " or earlier" : ""}`;
@@ -486,13 +536,14 @@ function routineRow(payload, routine, workspaceId) {
   const fire = routine.last_fire;
   const state = routineState(routine);
   const breaker = trippedBreaker(routine);
+  const trial = breaker ? breakerTrial(routine, breaker) : { kind: "idle" };
   const detailsKey = `routine:${routine.name}`;
   const nextAt = routineNextAt(routine);
   const card = el("article", { class: `operation-row routine-card ${state}` });
   const identity = el("div", { class: "operation-identity" }, [
     el("strong", { text: routine.name }),
     state === "blocked" ? el("span", { class: "operation-state blocked", text: "blocked" }) : null,
-    breaker ? el("span", { class: "operation-state blocked", text: "tripped", title: trippedText(breaker) }) : null,
+    breaker ? el("span", { class: "operation-state blocked", text: "tripped" }) : null,
     routine.automation?.condition?.stall ? el("span", { class: "operation-state blocked", text: "stalled" }) : null,
   ]);
   const condition = routine.automation?.condition;
@@ -522,7 +573,7 @@ function routineRow(payload, routine, workspaceId) {
     : [el("span", { class: "operation-cell-main muted", text: "Never" })];
   lastRun.push(routineFireStrip(routine, workspaceId));
   if (breaker || routine.failure_streak?.count) {
-    lastRun.push(el("span", { class: "operation-cell-sub routine-failure-streak", text: routineFailureText(routine) }));
+    lastRun.push(el("span", { class: "operation-cell-sub routine-failure-streak", text: breaker ? trippedText(routine, { includeTrial: false }) : routineFailureText(routine) }));
   }
   card.append(...[
     el("div", { class: "operation-row-head" }, [
@@ -533,10 +584,12 @@ function routineRow(payload, routine, workspaceId) {
         el("span", { class: "operation-cell-sub" }, [el("span", { text: "runs " }), jobLink(routine.target)]),
       ], "operation-cell-identity"),
       operationCell("Cadence", [...cadence, routineEditButton({ payload, routine, onOpened: () => { if (routinesRenderOperations) routinesRenderOperations(operationsState.lastOperations || payload, { force: true }); } })]),
-      breaker && routine.enabled
-        ? operationCell("Next trial", [
-          el("span", { class: "operation-cell-main", text: breaker.next_trial_at ? `trial ${relativeTime(breaker.next_trial_at) || time(breaker.next_trial_at)}` : "trial pending", title: breaker.next_trial_at ? time(breaker.next_trial_at) : "" }),
-          el("span", { class: "operation-cell-sub", text: breaker.next_trial_at ? `${clockHm(breaker.next_trial_at)} · tripped` : "tripped" }),
+      trial.kind !== "idle"
+        ? trialCell(trial)
+        : breaker && state !== "active"
+        ? operationCell("Next fire", [
+          el("span", { class: "operation-cell-main muted", text: nextAt ? `would be ${clockHm(nextAt)}` : "Paused", title: nextAt ? time(nextAt) : "" }),
+          el("span", { class: "operation-cell-sub", text: nextAt ? "paused · hypothetical" : "no scheduled fire" }),
         ])
         : routine.enabled
         ? whenCell("Next fire", nextAt, { fallback: nextEvaluationText(routine.next_evaluation, routine.next_due, routine.trigger) })
@@ -557,7 +610,7 @@ function routineRow(payload, routine, workspaceId) {
         field("Last fire", fire ? time(fire.finished_at || fire.started_at) : "Never"),
         field("Linked run / outcome", fire ? `${fire.run_id || "No run"} · ${fire.state}` : "No fire recorded"),
         breaker ? field("Circuit breaker", `Tripped ${time(breaker.tripped_at)} · ${breaker.error_class || "failed"} · trip ${breaker.trips}${breaker.last_run_id ? ` · run ${breaker.last_run_id}` : ""}`) : null,
-        breaker ? field("Next trial", breaker.next_trial_at ? time(breaker.next_trial_at) : "Pending") : null,
+        breaker && ["timed", "due", "idle"].includes(trial.kind) ? field("Trial", trialDetail(trial)) : null,
       ].filter(Boolean)),
       renderAutomation(routine.automation, `${detailsKey}:automation`, { kind: "routine", name: routine.name, workspace: workspaceId }),
       routine.description ? el("p", { class: "operation-description", text: routine.description }) : null,

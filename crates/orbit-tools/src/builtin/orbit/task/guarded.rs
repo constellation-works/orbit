@@ -1,11 +1,9 @@
 //! Optional guarded modes of existing task verbs, sharing the transactional write path.
 
+use orbit_common::OrbitError;
 use orbit_common::governance::operation::{OperationVerb, ParamType};
 use orbit_common::governance::task::TaskVerb;
-use orbit_common::{
-    OrbitError,
-    protocol::tool_input::{reject_unknown_tool_fields, required_string},
-};
+use orbit_common::protocol::tool_input::{reject_unknown_tool_fields, required_string};
 use serde_json::{Value, json};
 
 use crate::task_guarded_selectors::GUARDED_SELECTOR_KEYS;
@@ -38,6 +36,8 @@ const REVIEW_REQUIRED_KEYS: &[&str] = &[
     "expected_revision",
     "verdict",
 ];
+
+type Projection = Option<(Vec<String>, bool)>;
 
 pub(crate) fn is_guarded(input: &Value) -> bool {
     GUARDED_SELECTOR_KEYS
@@ -313,11 +313,7 @@ fn guarded_required_field(
     ))
 }
 
-pub(super) fn write(
-    ctx: &ToolContext,
-    mut input: Value,
-    create: bool,
-) -> Result<Value, OrbitError> {
+fn prepare(mut input: Value, create: bool) -> Result<(Value, Projection), OrbitError> {
     if !create && let Some(object) = input.as_object_mut() {
         orbit_common::governance::task::normalize_task_id_alias(object)?;
     }
@@ -404,8 +400,20 @@ pub(super) fn write(
     if let Some(model) = input.get("model") {
         request["model"] = model.clone();
     }
-    let result =
-        super::super::execute_host_action(ctx, request, OrbitBuiltinAction::DesktopTaskWrite)?;
+    Ok((request, projection))
+}
+
+pub(super) fn validate(input: &Value, create: bool) -> Result<(), OrbitError> {
+    prepare(input.clone(), create).map(|_| ())
+}
+
+pub(super) fn write(ctx: &ToolContext, input: Value, create: bool) -> Result<Value, OrbitError> {
+    let (request, projection) = prepare(input, create)?;
+    let result = crate::builtin::orbit::execute_host_action(
+        ctx,
+        request,
+        OrbitBuiltinAction::DesktopTaskWrite,
+    )?;
     // Outcome receipts must remain distinguishable even when a caller selects
     // only a payload field (including the unkeyed `field` form). Keep their
     // accompanying diagnostics and recovery information together as well.

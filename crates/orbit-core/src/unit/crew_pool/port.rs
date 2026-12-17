@@ -6,7 +6,7 @@ use orbit_store::contract::AdmissionReceipt;
 use orbit_types::workflow::CapturedExperiments;
 use serde_json::Value;
 
-use crate::application::contracts::{ExperimentCrewPool, HostProviderHold};
+use crate::unit::crew_pool::{ExperimentCrewPool, HostProviderHold};
 
 /// Experiment operations used by crew admission and claim routing.
 pub(crate) trait CrewPoolExperimentPort {

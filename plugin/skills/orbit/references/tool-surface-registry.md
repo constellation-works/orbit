@@ -5,14 +5,15 @@ Contents:
 - [Registry tool details](#registry-tool-details)
   - [GitHub run logs](#github-run-logs)
   - [GitHub auth status](#github-auth-status)
+  - [GitHub tag, pull-request and check reads](#github-tag-pull-request-and-check-reads)
   - [Resident tools](#resident-tools)
   - [Distributed drain tools](tool-surface-registry-drain.md#distributed-drain-tools)
   - [Experiment tools](#experiment-tools)
   - [Artifact and recovery tools](tool-surface-registry-drain.md#artifact-and-recovery-tools)
   - [Workflow tools](#workflow-tools)
-- [Model provenance](#model-provenance)
-  - [Historical agent invocations](#historical-agent-invocations)
-- [Missing operations](#missing-operations)
+- [Model provenance](tool-surface-registry-provenance.md#model-provenance)
+  - [Historical agent invocations](tool-surface-registry-provenance.md#historical-agent-invocations)
+- [Missing operations](tool-surface-registry-provenance.md#missing-operations)
 
 ## Registry tool details
 
@@ -50,6 +51,7 @@ failed steps by default, or the full log, plus runner checkout evidence.
   completed job belonging to that run; `failed` scope is restricted to
   unsuccessful jobs. `source` and `source_jobs` identify the recovery. Other
   errors remain errors.
+- **Earlier attempt.** A `job` the latest attempt does not list is read only when its own metadata shows this run, completed, and unsuccessful under `failed` scope.
 - **Cache.** A completed job's or run's log is kept under `state/github-run-logs/`
   in the Orbit data root (`ORBIT_ROOT` when set, else `~/.orbit`), so paging one
   log in windows downloads it once. The directory is `0700` and each entry a
@@ -90,21 +92,44 @@ failed steps by default, or the full log, plus runner checkout evidence.
 
 `github.auth.status` preflights the GitHub CLI surface: whether a GitHub CLI is
 present on this execution lane (`available`) and whether it holds usable
-credentials there (`authenticated`). Neither absence nor a missing credential
-is an error; both are reported so a caller can record a capability-unavailable
-outcome instead of mistaking it for a clean result.
+credentials there (`authenticated`). Neither is an error: record a
+capability-unavailable outcome, not a clean result.
 
-`quota` is the host's GitHub
-API quota record for this account: per resource (`core`, `graphql`) the limit,
-remaining count and reset time (`state: unknown` when GitHub's rate-limit
-answer could not be read), whether agent, background or delivery reads are
-currently refused, and the calls each caller class made in the current window.
+`available` is false only when `gh` cannot start. A refused GitHub App
+credential or a local quota hold keeps `available: true`, `authenticated: false`.
+
+`reason` is `cli_absent`, `no_credentials`, `credential_refused`, `quota_hold`
+or `unusable`; `detail` carries the cause. A held read never runs.
+
+Top-level `quota` fields: `agent_reserve_percent`, `background_reserve_percent`,
+`delivery_reserve_percent`; `quota.resources[]` entries: `limit`, `remaining`,
+`reset_at` (`state: unknown` if unreadable), per-class `calls`/`refused` counters
+and refusal flags; `delivery_mutations_refused`: hold-only.
+
+
+### GitHub tag, pull-request and check reads
+
+`github.tag.list`, `github.pr.state`, `github.pr.delivery` and
+`github.ref.checks` are read-only; a sandboxed agent's broker runs them on the
+host with its credential.
+
+- `github.tag.list` with `name` answers `found` for that exact tag, never a
+  prefix match; without `name` it lists up to `limit` tags.
+- `github.pr.state` answers `state`, `draft`, head, base, `merge_state` and
+  `review_decision`.
+- `github.pr.delivery` answers GitHub's `pull_request` and `head_push`, the
+  head's latest push or `null`.
+- `github.ref.checks` with `branch` answers each required check (branch
+  protection and rulesets) and one `outcome`: `failed`, `pending` (also while
+  one is missing), `passed` or `no_required_checks`. `required_complete:
+  false` means the rulesets were unreadable.
 
 ### Resident tools
 
 `orbit.resident.grant` widens or narrows a resident mandate's authority: its
 rights (`dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`,
-`promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`) and covered workspaces.
+`promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`, `accept_shortfall`,
+`archive_superseded`) and covered workspaces.
 
 - **Widening** (`add`, `workspaces`) is the human's. From an operator it applies
   at once. From any other caller it changes nothing and raises one
@@ -122,6 +147,10 @@ rights (`dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`,
 derived read-only from task history, decision requests, checkpoints and audit
 rows:
 
+- provider token usage and model-price-derived cost, per cycle, total and split by progress or idle; missing usage or prices leave totals unavailable;
+- warning activity, with `warnings.actions` counting checkpoint entries of kind
+  `warn` and `warnings.unique_issues` counting distinct keys in those entries,
+  per mandate and across the window
 - manual interventions (per mandate and per active mandate-day);
 - escalation load (per mandate-day and per human-day, median answer latency,
   share answered with the recommended option, expired-unanswered);
@@ -146,6 +175,16 @@ require operator capability; agent sessions are refused. `show`, `list` and
   enrolls (`population`), its primary metric, guardrails and sample rules. Arms
   and overlays are validated on write and each overlay's digest is recorded; a
   draft assigns nothing.
+- `primary_metric` selects the whole-task metric the verdict is read on:
+  `total_tokens`, `cost_usd`, `lead_time`, `first_pass_acceptance`,
+  `review_repairs`, `step_recoveries`, `final_recoveries`, `failed_checks`,
+  `merge_conflicts`, `delivery_done_rate`, `escaped_regressions`,
+  `lines_changed`, `cost_per_line`, or `lead_time_per_line`.
+  - `cost_per_line` and `lead_time_per_line` divide arm totals by reviewable
+    lines and require a `lines_changed` guardrail. Step-local metrics
+    (`implement_tokens`, `implement_duration`, `turns_before_first_edit`,
+    `result_bytes_before_first_edit`) are exploratory and may be used as
+    guardrails, never as `primary_metric`.
 - `orbit.experiment.update` edits a draft experiment's name, hypothesis, arms
   (the given list replaces every arm), population, metrics and sample rules.
   Only a draft can be edited; a started experiment is refused and changes only
@@ -203,44 +242,4 @@ require operator capability; agent sessions are refused. `show`, `list` and
   top-level `agent_invocation`, or at `run.agent_invocation` with
   `view: bounded`.
 
-## Model provenance
-
-MCP tool schemas do not accept `model` or `agent`. Attribution comes from the
-session: a managed run's `ORBIT_AGENT_NAME` and `ORBIT_AGENT_MODEL`, or the
-crew named by `orbit mcp serve --orchestrator`. On task creation, `created_by`
-records that family; a full model ID is additionally retained once as
-`created_by_model`. The CLI's `--model` is the explicit override on
-`orbit tool run` and the human task commands that still take it.
-
-Family
-inference on that path is case-insensitive: `gpt-*`, `o1*` and `o3*` identify
-codex; `claude-*`, `opus*`, `sonnet*` and `fable*` identify claude; `gemini-*`,
-`grok-*`/`grok3*` and `muse-*` identify their respective families. Unknown
-values are refused, and trusted runtime identity takes precedence over a
-self-reported override. An `agent` input is refused.
-
-Audit `session_model`
-ignores tool input. For an MCP call it is the brokered job's resolved crew
-model, otherwise a managed run's `ORBIT_AGENT_MODEL`, otherwise the
-`--orchestrator` crew's configured model, otherwise `clientInfo.name`.
-`clientInfo` stays audit-only: it is `self_reported_actor`, and `session_model`
-only in that last position. It is not `created_by` and it is not the
-authenticated role.
-
-### Historical agent invocations
-
-Host invocation and explorer delegation have been removed. Dispatch work
-through tasks and `orbit run ship`, or use the provider's CLI for a one-off
-question. Historical invocation answers remain readable with
-`orbit run show <RUN_ID>` and `orbit run logs <RUN_ID>`.
-
-## Missing operations
-
-A CLI-only operation is not a nonexistent product feature. It requires process
-access on the owning host, within the user's authority. Where the session
-requires all durable operations through a particular MCP connection, stop and
-report a missing operation instead of using CLI, SQLite, HTTP, or another MCP
-server as a fallback. Read-only source inspection remains separate from durable
-control-plane operations.
-
-Drain and recovery tool details are in [tool-surface-registry-drain.md](tool-surface-registry-drain.md).
+See [Model provenance and missing operations](tool-surface-registry-provenance.md) for the remaining guidance.

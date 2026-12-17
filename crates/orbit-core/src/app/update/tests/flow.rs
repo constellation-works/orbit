@@ -10,7 +10,7 @@ use crate::app::update::tests::fixture::{Fixture, request, tar_gz_named};
 // evidence and distinguish the rejected candidate from the previous executable.
 #[test]
 fn installed_verification_failures_preserve_both_causes_when_restore_fails() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &installed_verification_failures_preserve_both_causes_when_restore_fails,
     )) {
         return;

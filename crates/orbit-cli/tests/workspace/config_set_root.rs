@@ -593,8 +593,7 @@ fn config_set_refusals_match_shared_admission_without_writes() {
     )
     .unwrap();
     let runtime =
-        orbit_core::runtime::OrbitRuntime::from_roots(&fixture.root, workspace.parent().unwrap())
-            .unwrap();
+        orbit_core::composition::from_roots(&fixture.root, workspace.parent().unwrap()).unwrap();
     for (key, value, flags, typed) in [
         (
             "workflow.base_brunch",
@@ -645,7 +644,7 @@ fn config_set_refusals_match_shared_admission_without_writes() {
         );
     }
     let events = orbit_core::app::audit::list_audit_events_filtered(
-        &runtime,
+        runtime.stored(),
         &orbit_core::test_support::fixture_store::AuditEventFilter::default(),
     )
     .unwrap();

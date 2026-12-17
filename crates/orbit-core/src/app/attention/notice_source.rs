@@ -3,21 +3,20 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::attention::cursor;
-use orbit_types::{
-    record::{EffectiveStatus, Notice, NoticeKind},
-    tool::{
-        AttentionHost, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
-        AttentionWorkspace,
-    },
+use orbit_types::record::{EffectiveStatus, Notice, NoticeKind};
+use orbit_types::tool::{
+    AttentionHost, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
+    AttentionWorkspace,
 };
 use serde_json::json;
 
 use super::source::{
     SharedOpenTasks, Subject, attention_reason, attention_task, finalize_attention_item,
 };
-use crate::OrbitRuntime;
 use crate::app::resident;
 use crate::app::task;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 fn notice_attention_severity(notice: &Notice, now: DateTime<Utc>) -> AttentionSeverity {
     use AttentionSeverity as S;
@@ -51,7 +50,7 @@ fn notice_attention_severity(notice: &Notice, now: DateTime<Utc>) -> AttentionSe
 /// listed by every workspace read, so its item id is independent of the
 /// reading workspace and `attention_query` keeps one copy per read.
 pub(super) fn notice_attention_items(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     workspace: &AttentionWorkspace,
     host: &AttentionHost,
     now: DateTime<Utc>,
@@ -139,7 +138,7 @@ pub(super) fn notice_attention_items(
 }
 
 pub(super) fn friction_attention_items(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     workspace: &AttentionWorkspace,
     host: &AttentionHost,
     now: DateTime<Utc>,
@@ -223,7 +222,7 @@ pub(super) fn friction_attention_items(
 /// Paused, taken-over, handed-off and ended mandates are meant
 /// to wait and are never stalled.
 pub(super) fn resident_stalled_items(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     workspace: &AttentionWorkspace,
     host: &AttentionHost,
     now: DateTime<Utc>,
@@ -231,7 +230,7 @@ pub(super) fn resident_stalled_items(
 ) -> Result<Vec<AttentionItem>, OrbitError> {
     let cycle_routine_disabled = resident::resident_cycle_routine_disabled(runtime);
     let mut items = Vec::new();
-    for metadata in open_tasks.get(runtime)? {
+    for metadata in open_tasks.get(runtime.stored())? {
         if metadata.status.is_terminal()
             || !metadata
                 .tags
@@ -240,11 +239,15 @@ pub(super) fn resident_stalled_items(
         {
             continue;
         }
-        let task = task::get_task(runtime, &metadata.id)?;
-        let history = task::get_task_history(runtime, &task.id)?;
+        let task = task::get_task(runtime.stored(), &metadata.id)?;
+        let history = task::get_task_history(runtime.stored(), &task.id)?;
         let view = resident::resident_view(runtime, task.clone(), &history)?;
-        let Some(stall) =
-            resident::resident_stall_of(runtime, &view, now, cycle_routine_disabled.as_deref())?
+        let Some(stall) = resident::resident_stall_of(
+            runtime.stored(),
+            &view,
+            now,
+            cycle_routine_disabled.as_deref(),
+        )?
         else {
             continue;
         };
@@ -330,7 +333,7 @@ pub(super) fn resident_stalled_items(
         );
         items.push(finalize_attention_item(item, detail, None, &subject, false));
     }
-    if let Some(unfilled) = resident::ResidentSeats(runtime).unfilled_seat_stall(now)? {
+    if let Some(unfilled) = resident::ResidentSeats(runtime).unfilled_seat_stall()? {
         let ws = workspace.id.replace('\'', "'\\''");
         let seat_escaped = unfilled.seat.replace('\'', "'\\''");
         let age = (now - unfilled.since).num_seconds().max(0) as u64;

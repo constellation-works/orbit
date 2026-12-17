@@ -4,7 +4,7 @@
 
 use orbit_types::workflow::ResidentRight;
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// The shipped activity one resident cycle runs.
 const RESIDENT_CYCLE_ACTIVITY: &str = "resident_cycle";
@@ -17,19 +17,15 @@ const ANSWER_TOOL: &str = "orbit.decision.answer";
 
 /// Discover the families reached by this launch's own live cycle.
 /// The provider's input and its task selectors carry no grant authority.
-pub(crate) fn resident_cycle_granted_tools(
-    rt: &OrbitRuntime,
-    run_id: &str,
-    activity: &str,
-) -> Vec<String> {
+pub(crate) fn resident_cycle_granted_tools(rt: &Run, run_id: &str, activity: &str) -> Vec<String> {
     if activity != RESIDENT_CYCLE_ACTIVITY {
         return Vec::new();
     }
-    super::guard::live_cycle_home_grant_local(rt, run_id)
+    super::guard::live_cycle_home_grant_local(rt.stored(), run_id)
         .filter(|(_, grant)| !grant.observe_only)
         .map_or_else(Vec::new, |(_, grant)| {
             let mut tools = tools_of_rights(&grant.rights);
-            let seated = crate::app::notice::resident_cycle_mandate_of_run(rt, run_id)
+            let seated = crate::app::notice::resident_cycle_mandate_of_run(rt.stored(), run_id)
                 .ok()
                 .and_then(|id| {
                     super::resident_mandate_from_artifact(rt, &id)
@@ -51,8 +47,10 @@ pub(crate) fn resident_cycle_granted_tools(
 /// recovers an abandoned claim, and `answer_triage` answers a qualifying
 /// final-recovery triage request. `jobs` invokes and cancels pipeline runs.
 /// `config` sets one configuration key.
-/// Promotion uses tools every cycle already has; `plugin_upgrade` reaches no
-/// tool, so no cycle installs or upgrades a workspace plugin.
+/// Promotion, `accept_shortfall` (`orbit.task.update` to `done`) and
+/// `archive_superseded` (`orbit.task.update` to `archived`) use tools every
+/// cycle already has; `plugin_upgrade` reaches no tool, so no cycle
+/// installs or upgrades a workspace plugin.
 fn tools_of_right(right: ResidentRight) -> &'static [&'static str] {
     match right {
         ResidentRight::Dispatch => &[WORKFLOW_TOOL, RECOVER_TOOL],
@@ -62,7 +60,11 @@ fn tools_of_right(right: ResidentRight) -> &'static [&'static str] {
         ResidentRight::Jobs => &["orbit.pipeline.invoke", "orbit.pipeline.cancel"],
         ResidentRight::AutoTask => &["orbit.auto_task.add", "orbit.auto_task.update"],
         ResidentRight::Config => &["orbit.config.set"],
-        ResidentRight::Promote | ResidentRight::PromoteHeld | ResidentRight::PluginUpgrade => &[],
+        ResidentRight::Promote
+        | ResidentRight::PromoteHeld
+        | ResidentRight::AcceptShortfall
+        | ResidentRight::ArchiveSuperseded
+        | ResidentRight::PluginUpgrade => &[],
     }
 }
 

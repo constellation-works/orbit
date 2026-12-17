@@ -16,13 +16,15 @@ use super::{
     HOLD_KEY_FIELD, MAX_ACTIVE_EVIDENCE_FULFILMENTS, MAX_FULFILMENT_ATTEMPTS,
     REVIEW_EVIDENCE_FULFILMENT_JOB, RUN_SCAN_LIMIT, TRIGGER_CONSUMER, TRIGGER_NAME,
 };
-use crate::OrbitRuntime;
 use crate::app::review::evidence::{evidence_hold, evidence_ready, hold_is_current};
 use crate::app::run::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
 use crate::app::task;
+use crate::app::task::RetryKey;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::{OwnerQuestionEvidence, TaskReviewPort};
-use crate::application::contracts::RetryKey;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// What one fulfilment tick did.
 #[derive(Debug, Default)]
@@ -35,16 +37,16 @@ pub struct EvidenceFulfilmentTick {
 
 /// Why this runtime fulfils no evidence hold, if it does not: a claimed
 /// worker, a replica checkout, or a host other than Linux.
-pub(crate) fn review_evidence_fulfilment_disabled_reason(rt: &OrbitRuntime) -> Option<String> {
+pub(crate) fn review_evidence_fulfilment_disabled_reason(rt: &Base) -> Option<String> {
     fulfilment_disabled_refusal(rt).map(|(_, reason)| reason)
 }
 
-fn fulfilment_disabled_refusal(rt: &OrbitRuntime) -> Option<(FulfilmentRefusal, String)> {
+fn fulfilment_disabled_refusal(rt: &Base) -> Option<(FulfilmentRefusal, String)> {
     fulfilment_owner_refusal(rt).or_else(|| fulfilment_host_refusal(rt))
 }
 
 /// Why this process is not the owner that fulfils its tasks' evidence.
-pub(super) fn fulfilment_owner_refusal(rt: &OrbitRuntime) -> Option<(FulfilmentRefusal, String)> {
+pub(super) fn fulfilment_owner_refusal(rt: &Base) -> Option<(FulfilmentRefusal, String)> {
     if rt.role().is_worker() {
         return Some((
             FulfilmentRefusal::NotOwner,
@@ -66,7 +68,7 @@ pub(super) fn fulfilment_owner_refusal(rt: &OrbitRuntime) -> Option<(FulfilmentR
 /// Why this host cannot produce Linux evidence: another platform, or no
 /// Bubblewrap namespaces, which both CodeQL's confinement and every
 /// sandbox-gated test need.
-pub(super) fn fulfilment_host_refusal(_rt: &OrbitRuntime) -> Option<(FulfilmentRefusal, String)> {
+pub(super) fn fulfilment_host_refusal(_rt: &Base) -> Option<(FulfilmentRefusal, String)> {
     if std::env::consts::OS != "linux" {
         return Some((
             FulfilmentRefusal::HostNotLinux,
@@ -90,21 +92,25 @@ pub(super) fn fulfilment_host_refusal(_rt: &OrbitRuntime) -> Option<(FulfilmentR
 /// this host can produce, at most `MAX_ACTIVE_EVIDENCE_FULFILMENTS`
 /// live at once.
 pub fn run_review_evidence_fulfilment_tick(
-    rt: &OrbitRuntime,
+    rt: &Run,
     now: DateTime<Utc>,
 ) -> Result<EvidenceFulfilmentTick, OrbitError> {
-    let orbit_dir = rt.shared_root();
+    let orbit_dir = rt.base().shared_root();
     let mut tick = EvidenceFulfilmentTick::default();
-    if let Some(reason) = review_evidence_fulfilment_disabled_reason(rt) {
+    if let Some(reason) = review_evidence_fulfilment_disabled_reason(rt.base()) {
         tick.skipped = Some(reason);
         return Ok(tick);
     }
-    let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        job_id: Some(REVIEW_EVIDENCE_FULFILMENT_JOB.to_string()),
-        limit: Some(RUN_SCAN_LIMIT),
-        include_steps: false,
-        ..JobRunQuery::default()
-    })?;
+    let runs = rt
+        .stored()
+        .stores()
+        .jobs()
+        .list_job_runs_filtered(&JobRunQuery {
+            job_id: Some(REVIEW_EVIDENCE_FULFILMENT_JOB.to_string()),
+            limit: Some(RUN_SCAN_LIMIT),
+            include_steps: false,
+            ..JobRunQuery::default()
+        })?;
     let active = runs
         .iter()
         .filter(|run| !run.state.is_terminal() && run.state != JobRunState::Skipped)
@@ -115,12 +121,13 @@ pub fn run_review_evidence_fulfilment_tick(
     }
     // Defer rather than spend a hold's attempts on a run that would only
     // refuse for disk; the run re-checks against its own threshold.
-    let min_free_mib = crate::app::run::resolved_job_spec(rt, REVIEW_EVIDENCE_FULFILMENT_JOB)?
-        .default_input
-        .as_ref()
-        .and_then(min_free_mib_of)
-        .unwrap_or(DEFAULT_FULFILMENT_MIN_FREE_MIB);
-    let free = free_mib(&rt.paths().state_dir)?;
+    let min_free_mib =
+        crate::app::run::resolved_job_spec(rt.host(), REVIEW_EVIDENCE_FULFILMENT_JOB)?
+            .default_input
+            .as_ref()
+            .and_then(min_free_mib_of)
+            .unwrap_or(DEFAULT_FULFILMENT_MIN_FREE_MIB);
+    let free = free_mib(&rt.base().paths().state_dir)?;
     if free < min_free_mib {
         tick.skipped = Some(format!(
             "{free} MiB free under the state directory; a fulfilment needs {min_free_mib}"
@@ -130,7 +137,7 @@ pub fn run_review_evidence_fulfilment_tick(
     // In-progress evidence-only holds first, then a blocked review that
     // asked an owner question and still owes its Linux host tests.
     let mut tasks = task::list_tasks_filtered(
-        rt,
+        rt.stored(),
         Some(TaskStatus::InProgress),
         None,
         None,
@@ -139,7 +146,7 @@ pub fn run_review_evidence_fulfilment_tick(
         None,
     )?;
     tasks.extend(task::list_tasks_filtered(
-        rt,
+        rt.stored(),
         Some(TaskStatus::Blocked),
         None,
         None,
@@ -164,7 +171,7 @@ pub fn run_review_evidence_fulfilment_tick(
             }
         };
         let key = hold_key(&hold);
-        let Some(attempt) = next_fulfilment_attempt(rt, task.id.as_str(), &key)? else {
+        let Some(attempt) = next_fulfilment_attempt(rt.stored(), task.id.as_str(), &key)? else {
             continue;
         };
         let input = json!({
@@ -206,7 +213,7 @@ pub fn run_review_evidence_fulfilment_tick(
 /// every attempt. A run that ended without recording an outcome (its
 /// worker died or was interrupted) counts as an attempt, not a decision.
 fn next_fulfilment_attempt(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     key: &str,
 ) -> Result<Option<usize>, OrbitError> {
@@ -243,20 +250,20 @@ fn next_fulfilment_attempt(
 /// `codeql` run or a Linux `host_sandbox_test`, and its evidence not yet
 /// arrived.
 pub(super) fn fulfilable_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
 ) -> Result<Option<ReviewEvidenceHold>, OrbitError> {
-    let Some(hold) = evidence_hold(runtime, &task.id)? else {
+    let Some(hold) = evidence_hold(runtime.stored(), &task.id)? else {
         return Ok(None);
     };
     if hold.requirements.is_empty()
         || !hold.requirements.iter().all(owner_fulfils)
-        || evidence_ready(runtime, &task.id, &hold)?
+        || evidence_ready(runtime.stored(), &task.id, &hold)?
     {
         return Ok(None);
     }
     let current = match task.status {
-        TaskStatus::InProgress => hold_is_current(runtime, task, &hold)?,
+        TaskStatus::InProgress => hold_is_current(runtime.stored(), task, &hold)?,
         // [ORB-29978] The review blocked on an owner question. The Linux
         // host tests are still owed and run while that decision is open.
         TaskStatus::Blocked => {

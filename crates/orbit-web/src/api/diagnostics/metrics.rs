@@ -7,7 +7,7 @@ use orbit_core::app::audit::{InvocationQuery, InvocationRecord};
 use orbit_core::app::run::Command as RunCommand;
 use serde_json::{Value, json};
 
-use super::super::{
+use crate::api::{
     DiagnosticsQuery, HISTORY_DEFAULT_LIMIT, bounded_limit, current_year_month_utc,
     map_runtime_error, month_bounds_utc,
 };
@@ -77,7 +77,7 @@ pub(in crate::api) async fn list_diagnostics_metrics(
         Err(error) => return map_runtime_error(error),
     };
     let limit = bounded_limit(q.limit, HISTORY_DEFAULT_LIMIT);
-    match super::super::blocking("diagnostics metrics", move || {
+    match crate::api::blocking("diagnostics metrics", move || {
         if limit == 0 {
             return Ok(json!([]));
         }

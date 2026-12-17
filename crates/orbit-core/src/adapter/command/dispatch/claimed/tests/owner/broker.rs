@@ -20,31 +20,35 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use super::super::review::{FOLLOWER, Fixture, GET, PUT, TASK};
-use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::brokered::RunDispatch;
 use crate::adapter::command::dispatch::claimed::owner::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
 };
+use crate::adapter::command::dispatch::claimed::tests::review::{
+    FOLLOWER, Fixture, GET, PUT, TASK,
+};
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::runtime::Run;
 use crate::runtime::plugin::broker::{BrokerDispatch, BrokerRequest, EntryPoint};
 
 pub(super) const SHOW: &str = "orbit.task.show";
+
 const ADD: &str = "orbit.task.add";
+
 const FRICTION: &str = "orbit.friction.add";
 
 /// The owner's side of the claim route over a real task store: the owner's
 /// public task tools on this fixture's disposable store, under the binding's
 /// workspace as the owner's routing pins it.
 pub(super) struct TaskOwner {
-    runtime: OrbitRuntime,
+    runtime: Run,
     pub(super) calls: AtomicUsize,
 }
 
 impl TaskOwner {
-    pub(super) fn over(runtime: &OrbitRuntime) -> Self {
+    pub(super) fn over(runtime: &Run) -> Self {
         Self {
-            runtime: runtime.without_worker_routing(),
+            runtime: crate::runtime::without_worker_routing(runtime),
             calls: AtomicUsize::new(0),
         }
     }
@@ -53,9 +57,9 @@ impl TaskOwner {
         // Stand in for the owner's workspace routing, with the real tool
         // dispatch and stored task on this fixture's disposable owner store.
         // Like the owner's MCP route, a family action re-enters as its family.
-        input["workspace"] = json!(self.runtime.workspace_id()?);
+        input["workspace"] = json!(self.runtime.base().workspace_id()?);
         let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
-        self.runtime.execute_tool_command(&tool, input, None, None)
+        crate::adapter::command::execute_tool_command(&self.runtime, &tool, input, None, None)
     }
 
     pub(super) fn calls(&self) -> usize {
@@ -215,7 +219,8 @@ fn every_allowlisted_owner_call_reaches_the_owner_through_the_broker_on_the_clai
     assert_eq!(content, br#"{"checked": true}"#);
 
     let rows =
-        crate::app::audit::list_audit_events(&fixture.runtime, None, None, None, None, 50).unwrap();
+        crate::app::audit::list_audit_events(fixture.runtime.stored(), None, None, None, None, 50)
+            .unwrap();
     for (name, _) in &calls {
         assert!(
             rows.iter().any(|row| row.brokered
@@ -384,11 +389,11 @@ fn the_broker_refuses_cross_task_and_unlisted_calls_without_reaching_the_owner()
     assert!(fixture.owner.calls.lock().unwrap().is_empty());
 
     // A broker running on another execution machine cannot use this binding.
-    let foreign = fixture
-        .runtime
-        .clone()
-        .with_automation_machine_identity(Some("other-machine".into()));
-    let denied = RunDispatch::new(foreign, fixture.run("step_failure_recovery")).call(
+    let foreign = crate::runtime::with_automation_machine_identity(
+        fixture.runtime.clone(),
+        Some("other-machine".into()),
+    );
+    let denied = RunDispatch::new(foreign.clone(), fixture.run("step_failure_recovery")).call(
         BrokerRequest {
             tool: FRICTION.into(),
             input: json!({"body": "b", "during_task": TASK}),
@@ -515,7 +520,7 @@ fn a_source_the_nested_orbit_may_not_read_is_refused_before_the_broker() {
 
 /// A call sent to the broker's socket as the sandboxed agent itself can send
 /// it, bypassing the nested `orbit` and whatever it would prepare.
-pub(in super::super) fn raw_call(
+pub(in crate::adapter::command::dispatch::claimed::tests) fn raw_call(
     fixture: &Fixture,
     socket: &std::path::Path,
     name: &str,

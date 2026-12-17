@@ -25,9 +25,10 @@ use super::crew::{
 use super::{
     ReviewDistributedPort, local_route_before_landing_conflict, local_route_before_pr_conflict,
 };
-use crate::OrbitRuntime;
 use crate::app::automation::{AfterLandingHealth, after_landing_health, after_landing_switch};
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// Every automatic-review switch as this workspace resolves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -35,81 +36,6 @@ pub struct ReviewSwitches {
     pub before_pr: BeforePrSwitch,
     pub before_landing: BeforeLandingSwitch,
     pub after_landing: AfterLandingSwitch,
-}
-
-/// `review.timing = before_pr`: hold PR creation for a fresh reviewer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BeforePrSwitch {
-    pub enabled: bool,
-    /// Config layer that decided `review.timing`.
-    pub source: String,
-    /// `review.minutes`: the wall-clock limit for one candidate's review.
-    pub minutes: u32,
-    pub minutes_source: String,
-    /// The reviewer crew or pool before-PR and before-landing review draw
-    /// from, as canonical `name[:weight]` entries; empty when unset.
-    pub crews: Vec<String>,
-    /// Config layer that set `crew_key`.
-    pub crew_source: String,
-    /// The key `crews` came from: `workflow.purpose_crews.pre_landing_review`,
-    /// or `workflow.purpose_crews.review` while that is unset.
-    pub crew_key: &'static str,
-    /// How each review chooses from `crews` when it names more than one
-    /// [ORB-15195].
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub crew_selection: Option<&'static str>,
-    /// Why before-PR review cannot run here while it is on; empty when it
-    /// can or is off.
-    pub problems: Vec<String>,
-    /// `review.timing` is `before_pr` and automatic delivery uses the local-only
-    /// route [ORB-14168]. The problem text already says so; doctor uses this
-    /// to name the ship-mode remedy rather than the crew remedy. Omitted from
-    /// JSON because `problems` and `healthy` carry it.
-    #[serde(skip)]
-    pub local_route_incompatible: bool,
-}
-
-/// `review.timing = before_landing`: review the open PR before it lands. It shares
-/// `review.minutes` and the reviewer pool with [`BeforePrSwitch`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BeforeLandingSwitch {
-    pub enabled: bool,
-    /// Config layer that decided `review.timing`.
-    pub source: String,
-    /// `review.before_landing_hosts`: machines whose claimed leaves review
-    /// before landing while `enabled` is off here.
-    pub hosts: Vec<String>,
-    /// Config layer that decided `review.before_landing_hosts`.
-    pub hosts_source: String,
-    /// Why before-landing review cannot run here while it is on, or for the
-    /// listed hosts' claims; empty when it can or is off.
-    pub problems: Vec<String>,
-    /// A host list that does not do what it seems to: it names this owner,
-    /// whose own deliveries never read it, or `enabled` already covers every
-    /// machine.
-    pub warnings: Vec<String>,
-    /// `review.timing` is `before_landing` and automatic delivery uses the
-    /// local-only route, which opens no PR. Omitted from JSON because
-    /// `problems` and `healthy` carry it.
-    #[serde(skip)]
-    pub local_route_incompatible: bool,
-}
-
-/// The `delivery-code-review` auto-task: review landed deliveries in batches.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AfterLandingSwitch {
-    pub enabled: bool,
-    /// What decided `enabled`: the auto-task flag, or the deprecated policy.
-    pub source: String,
-    /// `workflow.purpose_crews.review`, the pool the minted review tasks draw
-    /// from as canonical `name[:weight]` entries; empty when unset.
-    pub crews: Vec<String>,
-    /// Config layer that set `crews`.
-    pub crew_source: String,
-    /// When the next batch is due, when the consumer has state here.
-    pub next_batch_due: Option<String>,
-    /// The consumer's health on this host, when after-landing review is on.
-    pub health: Option<AfterLandingHealth>,
 }
 
 impl ReviewSwitches {
@@ -230,6 +156,81 @@ impl ReviewSwitches {
     }
 }
 
+/// `review.timing = before_pr`: hold PR creation for a fresh reviewer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BeforePrSwitch {
+    pub enabled: bool,
+    /// Config layer that decided `review.timing`.
+    pub source: String,
+    /// `review.minutes`: the wall-clock limit for one candidate's review.
+    pub minutes: u32,
+    pub minutes_source: String,
+    /// The reviewer crew or pool before-PR and before-landing review draw
+    /// from, as canonical `name[:weight]` entries; empty when unset.
+    pub crews: Vec<String>,
+    /// Config layer that set `crew_key`.
+    pub crew_source: String,
+    /// The key `crews` came from: `workflow.purpose_crews.pre_landing_review`,
+    /// or `workflow.purpose_crews.review` while that is unset.
+    pub crew_key: &'static str,
+    /// How each review chooses from `crews` when it names more than one
+    /// [ORB-15195].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crew_selection: Option<&'static str>,
+    /// Why before-PR review cannot run here while it is on; empty when it
+    /// can or is off.
+    pub problems: Vec<String>,
+    /// `review.timing` is `before_pr` and automatic delivery uses the local-only
+    /// route [ORB-14168]. The problem text already says so; doctor uses this
+    /// to name the ship-mode remedy rather than the crew remedy. Omitted from
+    /// JSON because `problems` and `healthy` carry it.
+    #[serde(skip)]
+    pub local_route_incompatible: bool,
+}
+
+/// `review.timing = before_landing`: review the open PR before it lands. It shares
+/// `review.minutes` and the reviewer pool with [`BeforePrSwitch`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BeforeLandingSwitch {
+    pub enabled: bool,
+    /// Config layer that decided `review.timing`.
+    pub source: String,
+    /// `review.before_landing_hosts`: machines whose claimed leaves review
+    /// before landing while `enabled` is off here.
+    pub hosts: Vec<String>,
+    /// Config layer that decided `review.before_landing_hosts`.
+    pub hosts_source: String,
+    /// Why before-landing review cannot run here while it is on, or for the
+    /// listed hosts' claims; empty when it can or is off.
+    pub problems: Vec<String>,
+    /// A host list that does not do what it seems to: it names this owner,
+    /// whose own deliveries never read it, or `enabled` already covers every
+    /// machine.
+    pub warnings: Vec<String>,
+    /// `review.timing` is `before_landing` and automatic delivery uses the
+    /// local-only route, which opens no PR. Omitted from JSON because
+    /// `problems` and `healthy` carry it.
+    #[serde(skip)]
+    pub local_route_incompatible: bool,
+}
+
+/// The `delivery-code-review` auto-task: review landed deliveries in batches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AfterLandingSwitch {
+    pub enabled: bool,
+    /// What decided `enabled`: the auto-task flag, or the deprecated policy.
+    pub source: String,
+    /// `workflow.purpose_crews.review`, the pool the minted review tasks draw
+    /// from as canonical `name[:weight]` entries; empty when unset.
+    pub crews: Vec<String>,
+    /// Config layer that set `crews`.
+    pub crew_source: String,
+    /// When the next batch is due, when the consumer has state here.
+    pub next_batch_due: Option<String>,
+    /// The consumer's health on this host, when after-landing review is on.
+    pub health: Option<AfterLandingHealth>,
+}
+
 /// The JSON view `orbit config show --json` and the dashboard's Config tab
 /// share: both switches, each with its rendered `line`, and `healthy`. A
 /// switch that cannot be resolved reads as unhealthy with its `error`.
@@ -239,15 +240,16 @@ impl ReviewSwitches {
 /// action and last batch — share one acquisition of the task store's commit
 /// boundary.
 pub fn review_switches_view(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     policy: &OperationPolicy,
     now: DateTime<Utc>,
 ) -> JsonValue {
-    let switches =
-        match task::in_task_read_section(runtime, || review_switches_under(runtime, policy, now)) {
-            Ok(switches) => switches,
-            Err(error) => return json!({"healthy": false, "error": format!("unknown: {error}")}),
-        };
+    let switches = match task::in_task_read_section(runtime.stored(), || {
+        review_switches_under(runtime, policy, now)
+    }) {
+        Ok(switches) => switches,
+        Err(error) => return json!({"healthy": false, "error": unresolved_reason(&error)}),
+    };
     let mut view = serde_json::to_value(&switches).unwrap_or(JsonValue::Null);
     view["before_pr"]["line"] = JsonValue::String(switches.before_pr_line());
     view["before_landing"]["line"] = JsonValue::String(switches.before_landing_line());
@@ -256,22 +258,34 @@ pub fn review_switches_view(
     view
 }
 
+/// Why the switches could not be resolved. A process out of file descriptors
+/// says so in plain words: the raw chain names internal reads, and the
+/// condition passes on its own.
+fn unresolved_reason(error: &OrbitError) -> String {
+    let error = error.to_string();
+    if orbit_common::fs::descriptor::exhausted_in(&error) {
+        format!(
+            "Review health could not be checked: {}",
+            orbit_common::fs::descriptor::SHORTAGE_REASON
+        )
+    } else {
+        format!("unknown: {error}")
+    }
+}
+
 /// Resolve every review switch for `runtime`'s workspace at `now`.
-pub fn review_switches(
-    runtime: &OrbitRuntime,
-    now: DateTime<Utc>,
-) -> Result<ReviewSwitches, OrbitError> {
-    review_switches_under(runtime, runtime.operation_policy(), now)
+pub fn review_switches(runtime: &Run, now: DateTime<Utc>) -> Result<ReviewSwitches, OrbitError> {
+    review_switches_under(runtime, runtime.base().operation_policy(), now)
 }
 
 fn review_switches_under(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     policy: &OperationPolicy,
     now: DateTime<Utc>,
 ) -> Result<ReviewSwitches, OrbitError> {
     // The same mode the drain delivers in. A registered PR workspace is
     // unaffected; a local-only one cannot run either switch [ORB-14168].
-    let local_route = runtime.automatic_delivery_ship_mode() == ShipMode::Local;
+    let local_route = runtime.base().automatic_delivery_ship_mode() == ShipMode::Local;
     let before_pr_on = policy.review_before_pr.value;
     let before_landing_on = policy.review_before_landing.value;
     let mut before_pr_problems = Vec::new();
@@ -286,7 +300,7 @@ fn review_switches_under(
             policy.review_before_landing.source.label(),
         ));
     }
-    let crew_problems = crew_problems(runtime, policy);
+    let crew_problems = crew_problems(runtime.host(), policy);
     if before_pr_on {
         before_pr_problems.extend(crew_problems.iter().cloned());
     }
@@ -306,7 +320,7 @@ fn review_switches_under(
         // The listed hosts' claims are what reviews here, admitted under the
         // owner's claim ship mode; a follower resolves the crew itself, but
         // an unset one refuses every claim.
-        if crate::app::port::ReviewDistributed(runtime)
+        if crate::app::port::ReviewDistributed(runtime.host())
             .owner_delivery_ship()
             .mode
             == "local"
@@ -324,7 +338,7 @@ fn review_switches_under(
             ));
         }
     }
-    if let Some(owner) = crate::app::port::ReviewDistributed(runtime).drain_owner_machine()
+    if let Some(owner) = crate::app::port::ReviewDistributed(runtime.host()).drain_owner_machine()
         && hosts.value.contains(&owner)
     {
         before_landing_warnings.push(format!(
@@ -334,7 +348,7 @@ fn review_switches_under(
             hosts.source.label(),
         ));
     }
-    let (enabled, source) = after_landing_switch(runtime)?;
+    let (enabled, source) = after_landing_switch(runtime.host())?;
     let health = after_landing_health(runtime, now)?;
     let crew = policy.pre_landing_review_pool();
     Ok(ReviewSwitches {
@@ -374,9 +388,9 @@ fn review_switches_under(
 
 /// Why the pre-landing reviewer crew cannot run a gated review here. A pool
 /// can while any member resolves [ORB-15195].
-fn crew_problems(runtime: &OrbitRuntime, policy: &OperationPolicy) -> Vec<String> {
+fn crew_problems(runtime: &Host, policy: &OperationPolicy) -> Vec<String> {
     let pool = policy.pre_landing_review_pool();
-    let members = match configured_pool_members(runtime, pool.entries, pool.key) {
+    let members = match configured_pool_members(runtime.base(), pool.entries, pool.key) {
         Ok(members) => members,
         Err(error) => {
             return vec![format!("{} does not resolve: {error}", pool.key)];

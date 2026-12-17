@@ -8,7 +8,8 @@ pub mod preparation;
 mod reconcile;
 
 use chrono::{DateTime, Utc};
-use orbit_types::workflow::automation::{members::*, *};
+use orbit_types::workflow::automation::members::*;
+use orbit_types::workflow::automation::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::AutomationError;

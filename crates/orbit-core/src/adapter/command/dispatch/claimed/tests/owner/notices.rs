@@ -10,22 +10,24 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::super::review::{FOLLOWER, Fixture, OWNER};
 use super::broker::refused;
-use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::brokered::RunDispatch;
 use crate::adapter::command::dispatch::claimed::owner::{ClaimedOwnerCall, bridge_through};
+use crate::adapter::command::dispatch::claimed::tests::review::{FOLLOWER, Fixture, OWNER};
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::runtime::Run;
 use crate::runtime::plugin::broker::{BrokerDispatch as _, BrokerRequest, EntryPoint};
 
 const POST: &str = "orbit.notice.post";
+
 const SHOW: &str = "orbit.notice.show";
+
 const CLOSE: &str = "orbit.notice.close";
 
 /// The owner side: the owner's public tools on a real store, carrying the
 /// broker session (and its claim binding) into the owner's dispatch.
 struct NoticeOwner {
-    runtime: OrbitRuntime,
+    runtime: Run,
     calls: AtomicUsize,
     received: Mutex<Vec<(String, Value, ToolSessionContext)>>,
 }
@@ -37,9 +39,15 @@ impl NoticeOwner {
         mut input: Value,
         session: ToolSessionContext,
     ) -> Result<Value, OrbitError> {
-        input["workspace"] = json!(self.runtime.workspace_id()?);
-        self.runtime
-            .execute_tool_command_with_session_context(tool, input, None, None, session)
+        input["workspace"] = json!(self.runtime.base().workspace_id()?);
+        crate::adapter::command::execute_tool_command_with_session_context(
+            &self.runtime,
+            tool,
+            input,
+            None,
+            None,
+            session,
+        )
     }
 
     fn calls(&self) -> usize {
@@ -75,10 +83,10 @@ struct NoticeFixture {
 impl NoticeFixture {
     fn new() -> Self {
         let mut fixture = Fixture::new();
-        let owner_runtime =
-            OrbitRuntime::from_roots(&fixture.global_root, &fixture.worktree.join(".orbit"))
-                .unwrap()
-                .without_worker_routing();
+        let owner_runtime = crate::runtime::without_worker_routing(
+            &crate::composition::from_roots(&fixture.global_root, &fixture.worktree.join(".orbit"))
+                .unwrap(),
+        );
         let owner = Arc::new(NoticeOwner {
             runtime: owner_runtime,
             calls: AtomicUsize::new(0),
@@ -96,15 +104,16 @@ impl NoticeFixture {
                 .unwrap();
             ids.push(task["id"].as_str().unwrap().to_string());
         }
-        let workspace_id = owner.runtime.workspace_id().unwrap();
+        let workspace_id = owner.runtime.base().workspace_id().unwrap();
         fixture.binding.task_id = ids[0].clone();
         fixture.binding.owner_workspace_id = workspace_id.clone();
         fixture.binding.owner_destination = format!("{OWNER}/{workspace_id}");
-        fixture.runtime = fixture
-            .runtime
-            .without_worker_routing()
-            .with_worker_invocation(fixture.binding.clone(), owner.clone())
-            .unwrap();
+        fixture.runtime = crate::runtime::with_worker_invocation(
+            crate::runtime::without_worker_routing(&fixture.runtime),
+            fixture.binding.clone(),
+            owner.clone(),
+        )
+        .unwrap();
         Self {
             fixture,
             owner,
@@ -141,7 +150,7 @@ impl NoticeFixture {
 
 #[test]
 fn claimed_follower_posts_shows_and_closes_its_notice_on_the_owner_through_the_broker() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &claimed_follower_posts_shows_and_closes_its_notice_on_the_owner_through_the_broker,
     )) {
         return;
@@ -167,7 +176,7 @@ fn claimed_follower_posts_shows_and_closes_its_notice_on_the_owner_through_the_b
     assert_eq!(stored["linked_task"]["id"], notice.related, "{posted}");
     assert_eq!(
         stored["workspace"]["id"],
-        notice.owner.runtime.workspace_id().unwrap(),
+        notice.owner.runtime.base().workspace_id().unwrap(),
         "{posted}"
     );
 

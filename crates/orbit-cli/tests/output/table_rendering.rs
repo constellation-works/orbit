@@ -638,10 +638,18 @@ fn assert_record_lines(output: &Output, records: usize, header: bool, label: &st
     }
 }
 
-fn workspace() -> TestWorkspace {
+fn workspace_template() -> TaskSeed {
     let mut template = TaskSeed::new("");
     template.description = "A record whose rendered row must stay on one line.".into();
-    TestWorkspace::new("table-rendering-test", template)
+    template
+}
+
+fn workspace() -> TestWorkspace {
+    TestWorkspace::new("table-rendering-test", workspace_template())
+}
+
+fn unenclosed_workspace() -> TestWorkspace {
+    TestWorkspace::new_unenclosed("table-rendering-test", workspace_template())
 }
 
 /// The shortening hint is advisory. A stderr pipe whose reader is gone must not
@@ -955,13 +963,32 @@ fn config_keys_obeys_format_plain_and_header_and_table_and_ndjson() {
     // 1. JSON document keeps current {"keys": [...]} shape and fields
     let json = workspace.run(&["config", "keys", "--format", "json"], "config keys json");
     let doc_json: Value = serde_json::from_slice(&json.stdout).expect("valid JSON object");
+    assert_eq!(
+        doc_json
+            .as_object()
+            .expect("JSON object")
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["keys"]
+    );
     let keys = doc_json["keys"].as_array().expect("keys array");
     assert!(!keys.is_empty(), "registry has keys");
     let key_count = keys.len();
     assert!(keys[0].get("key").is_some());
     assert!(keys[0].get("type").is_some());
+    assert!(matches!(
+        keys[0]["tier"].as_str(),
+        Some("standard" | "advanced")
+    ));
     assert!(keys[0].get("section").is_some());
     assert!(keys[0].get("description").is_some());
+    assert!(keys[0].get("detail").is_some());
+    assert!(keys[0].get("allowed").is_some());
+    assert!(keys[0].get("value_type").is_none());
+    assert!(keys[0].get("options").is_none());
+    assert!(keys[0].get("section_title").is_none());
+    assert!(keys[0].get("settable").is_none());
     let experiments_config_keys = keys
         .iter()
         .find(|key| key["key"] == "experiments.config_keys")
@@ -1013,9 +1040,8 @@ fn config_keys_obeys_format_plain_and_header_and_table_and_ndjson() {
         );
     }
     assert_eq!(
-        lines_header[0].split('\t').count(),
-        5,
-        "header has 5 fields"
+        lines_header[0], "KEY\tTYPE\tSECTION\tDESCRIPTION\tALLOWED",
+        "header has expected 5 columns"
     );
 
     // 4. Table: aligned columns with header, key_count + 1 lines.
@@ -1030,6 +1056,13 @@ fn config_keys_obeys_format_plain_and_header_and_table_and_ndjson() {
         key_count + 1,
         "header plus keys in table: {stdout_table:?}"
     );
+    for column in ["KEY", "TYPE", "SECTION", "DESCRIPTION", "ALLOWED"] {
+        assert!(
+            lines_table[0].contains(column),
+            "table header missing {column}: {}",
+            lines_table[0]
+        );
+    }
     assert!(
         !stdout_table.chars().any(|c| BOX_GLYPHS.contains(&c)),
         "table must not draw box rules: {stdout_table}"
@@ -1052,8 +1085,18 @@ fn config_keys_obeys_format_plain_and_header_and_table_and_ndjson() {
         assert!(doc.is_object());
         assert!(doc.get("key").is_some());
         assert!(doc.get("type").is_some());
+        assert!(matches!(
+            doc["tier"].as_str(),
+            Some("standard" | "advanced")
+        ));
         assert!(doc.get("section").is_some());
         assert!(doc.get("description").is_some());
+        assert!(doc.get("detail").is_some());
+        assert!(doc.get("allowed").is_some());
+        assert!(doc.get("value_type").is_none());
+        assert!(doc.get("options").is_none());
+        assert!(doc.get("section_title").is_none());
+        assert!(doc.get("settable").is_none());
     }
 }
 
@@ -1293,7 +1336,7 @@ fn notice_list_format_ndjson_streams_records_without_envelope() {
 fn notice_list_ndjson_reports_unreadable_federated_owner() {
     use std::os::unix::fs::PermissionsExt;
 
-    let workspace = workspace();
+    let workspace = unenclosed_workspace();
     workspace.run(
         &[
             "init",
@@ -1375,12 +1418,12 @@ fn notice_list_truncation_at_max_limit_guides_filtering() {
     use orbit_core::app::notice::{
         NoticeCaller, NoticePostRequest, NoticeSelector, close_notice, post_notice,
     };
-    use orbit_core::runtime::OrbitRuntime;
+
     use orbit_core::runtime::context::ActorIdentity;
     use orbit_types::record::NoticeKind;
     use orbit_types::tool::{McpCapability, ToolSessionContext};
 
-    let workspace = workspace();
+    let workspace = unenclosed_workspace();
     workspace.run(
         &[
             "init",
@@ -1399,12 +1442,14 @@ fn notice_list_truncation_at_max_limit_guides_filtering() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(
-            &workspace.home.join(".orbit"),
-            &workspace.work.join(".orbit"),
-        )
-        .expect("open notice fixture runtime")
-        .with_actor(ActorIdentity::human("notice-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(
+                &workspace.home.join(".orbit"),
+                &workspace.work.join(".orbit"),
+            )
+            .expect("open notice fixture runtime"),
+            ActorIdentity::human("notice-fixture"),
+        );
         let caller = NoticeCaller {
             session: ToolSessionContext {
                 effective_capabilities: [McpCapability::Operator].into(),
@@ -1947,11 +1992,9 @@ fn render_overflow_fixture(case: &str) -> OverflowFixture {
 
 #[test]
 fn render_overflow_child() {
-    use crate::output::{
-        payload::{Block, Payload},
-        sink::{FormatArg, OutputSink, SinkEnv},
-        table::{Column, Table},
-    };
+    use crate::output::payload::{Block, Payload};
+    use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
+    use crate::output::table::{Column, Table};
     use std::io::Write as _;
     let Ok(case) = std::env::var("ORBIT_TABLE_OVERFLOW_CASE") else {
         return;

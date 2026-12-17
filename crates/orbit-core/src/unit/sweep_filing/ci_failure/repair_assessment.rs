@@ -6,23 +6,28 @@ use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::BranchObservationOutcome;
 use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::JobRunState;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::branch_observation::{claimed_entry, retain_owner_receipt};
 use super::cluster::FailureCluster;
 use super::evidence::{CapturedFailure, selected_diagnostic};
-use super::fields::value_string;
+use super::fields::text;
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
-use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
+use crate::runtime::Run;
+use crate::runtime::Stored;
+use crate::unit::sweep_filing::duplicate_task::DuplicateTaskLookup;
 use crate::unit::sweep_filing::full_revision;
 
 const MAX_OWNERS: usize = 8;
+
 const MAX_ASSESSMENTS: usize = 32;
+
 const MAX_ARTIFACT_BYTES: usize = 1_048_576;
+
 const ASSESSMENT_PATH: &str = "ci-repair-assessment.json";
 
 type AssessmentResult<T> = Result<T, String>;
@@ -80,23 +85,18 @@ struct ValidationRecord {
 }
 
 pub(super) struct Assessor<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     source: Source<'a>,
     remaining: usize,
 }
 
-pub(super) struct Assessment {
-    pub owner: Option<String>,
-    pub evidence: Value,
-}
-
 impl<'a> Assessor<'a> {
-    pub(super) fn new(runtime: &'a OrbitRuntime) -> Self {
+    pub(super) fn new(runtime: &'a Run) -> Self {
         Self {
             runtime,
             source: Source::new(
-                &runtime.paths().repo_root,
-                runtime.execution_env_policy().process_env(),
+                &runtime.base().paths().repo_root,
+                runtime.base().environment().delivery_environment(),
             ),
             remaining: MAX_ASSESSMENTS,
         }
@@ -135,7 +135,7 @@ impl<'a> Assessor<'a> {
         // the duplicate check, so the completed-owner selection reuses it
         // instead of paying another store query per cluster.
         let candidates: Vec<Task> = lookup
-            .list_tasks_by_tags(&[tag])
+            .list_task_metadata_by_tags(&[tag])
             .map_err(|_| "completed_owner_lookup_unavailable")?
             .into_iter()
             .filter(|task| task.status == TaskStatus::Done)
@@ -149,8 +149,10 @@ impl<'a> Assessor<'a> {
                 return Err("assessment_budget_exhausted".into());
             }
             self.remaining -= 1;
-            let owner = task::get_task(self.runtime, &candidate.id)
-                .map_err(|_| "completed_owner_unavailable")?;
+            let Ok(owner) = task::get_task(self.runtime.stored(), &candidate.id) else {
+                unresolved.push(format!("{}: completed_owner_unavailable", candidate.id));
+                continue;
+            };
             match self.verify(&owner, cluster) {
                 Ok(evidence) => return Ok(Some((owner.id, evidence))),
                 Err(reason) => unresolved.push(format!("{}: {reason}", owner.id)),
@@ -197,7 +199,7 @@ impl<'a> Assessor<'a> {
         {
             return Err("invalid_artifact_reference".into());
         }
-        let manifest = task::get_task_artifact_manifest(self.runtime, &owner.id)
+        let manifest = task::get_task_artifact_manifest(self.runtime.stored(), &owner.id)
             .map_err(|_| "artifact_manifest_unavailable")?;
         let entry = manifest
             .iter()
@@ -206,7 +208,7 @@ impl<'a> Assessor<'a> {
         if entry.size_bytes > MAX_ARTIFACT_BYTES as u64 {
             return Err("artifact_budget_exhausted".into());
         }
-        let artifact = task::get_task_artifact(self.runtime, &owner.id, path)
+        let artifact = task::get_task_artifact(self.runtime.stored(), &owner.id, path)
             .map_err(|_| "artifact_unavailable")?
             .ok_or("artifact_missing")?;
         if artifact.content.len() > MAX_ARTIFACT_BYTES {
@@ -230,9 +232,10 @@ impl<'a> Assessor<'a> {
     fn verify_delivery(&self, owner: &Task, assessment: &RepairAssessment) -> AssessmentResult<()> {
         let run = crate::app::run::show_job_run(self.runtime, &assessment.delivery_run_id)
             .map_err(|_| "delivery_run_unavailable")?;
-        let state = crate::app::run::read_run_state(self.runtime, &assessment.delivery_run_id)
-            .map_err(|_| "delivery_state_unavailable")?
-            .ok_or("delivery_state_missing")?;
+        let state =
+            crate::app::run::read_run_state(self.runtime.stored(), &assessment.delivery_run_id)
+                .map_err(|_| "delivery_state_unavailable")?
+                .ok_or("delivery_state_missing")?;
         let completion = state
             .step_output(assessment.delivery_step_index)
             .ok_or("delivery_step_missing")?;
@@ -292,8 +295,8 @@ impl<'a> Assessor<'a> {
             return Err("checkout_not_before_repair".into());
         }
         for run in &cluster.runs {
-            let branch = value_string(&run.row, "head_branch");
-            let head = value_string(&run.row, "current_ref_head_sha");
+            let branch = text(run.row.run.head_branch.as_deref()).to_owned();
+            let head = text(run.row.run.current_ref_head_sha.as_deref()).to_owned();
             if !full_revision(&head) {
                 return Err("branch_head_unavailable".into());
             }
@@ -322,14 +325,19 @@ impl<'a> Assessor<'a> {
     }
 }
 
+pub(super) struct Assessment {
+    pub owner: Option<String>,
+    pub evidence: Value,
+}
+
 fn decode<T: DeserializeOwned>(bytes: &[u8]) -> AssessmentResult<T> {
     serde_json::from_slice(bytes).map_err(|_| "malformed_evidence".into())
 }
 
 fn diagnostic(run: &CapturedFailure) -> Option<&str> {
     selected_diagnostic(run).or_else(|| {
-        (run.row["log_truncated"] != true)
-            .then(|| run.row["log_excerpt"].as_str())
+        (run.row.log_truncated != Some(true))
+            .then_some(run.row.log_excerpt.as_deref())
             .flatten()
     })
 }
@@ -342,12 +350,12 @@ fn observations(cluster: &FailureCluster) -> AssessmentResult<Vec<Observation>> 
     for run in &cluster.runs {
         let diagnostic = diagnostic(run).ok_or("diagnostic_unavailable")?;
         observations.push(Observation {
-            run_id: value_string(&run.row, "run_id"),
-            job_id: value_string(&run.row, "job_id"),
+            run_id: run.row.run.run_id.display(),
+            job_id: run.row.job_id.display(),
             checkout: cluster.tested_commit.clone(),
             diagnostic_sha256: sha256_hex(diagnostic.as_bytes()),
-            branch: value_string(&run.row, "head_branch"),
-            ref_kind: value_string(&run.row, "ref_kind"),
+            branch: text(run.row.run.head_branch.as_deref()).to_owned(),
+            ref_kind: text(run.row.run.ref_kind.as_deref()).to_owned(),
         });
     }
     observations.sort_by(|a, b| (&a.run_id, &a.job_id).cmp(&(&b.run_id, &b.job_id)));
@@ -469,7 +477,7 @@ fn validate_results(
 /// converge without appending comments or rewriting the owner's task meaning.
 /// Returns one `deferred_attribution` entry per run while a claim holds it.
 pub(super) fn retain(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     owner: &str,
     cluster: &FailureCluster,
     evidence: &Value,
@@ -483,7 +491,7 @@ pub(super) fn retain(
     if task::get_task_artifact(runtime, owner, &path)?.is_some() {
         return Ok(Vec::new());
     }
-    let first_run = cluster.runs.first().map_or(&Value::Null, |run| &run.row);
+    let first_run = cluster.runs.first().map(|run| &run.row);
     let outcome = retain_owner_receipt(runtime, owner, first_run, path.clone(), content, None)?;
     Ok(match outcome {
         BranchObservationOutcome::Retained => Vec::new(),

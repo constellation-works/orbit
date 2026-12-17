@@ -1,18 +1,11 @@
-//! `RuntimeKernel` mutation wrappers that append session `OrbitEvent` entries; imports `orbit_runtime`, `orbit-common`, and `orbit-types`.
+//! `Base` mutation wrappers that append session `OrbitEvent` entries, with their
 
 use orbit_common::OrbitError;
 use orbit_types::record::OrbitEvent;
 
-use crate::RuntimeKernel;
+use crate::base::Base;
 
-impl RuntimeKernel {
-    /// `pub` for the direct v2 activity runner in `orbit-cmd` [ORB-10016],
-    /// which records the standard activity-run lifecycle events.
-    pub fn record_event(&self, event: OrbitEvent) -> Result<(), OrbitError> {
-        self.base().event_log.append(event);
-        Ok(())
-    }
-
+impl Base {
     pub fn with_mutation<F, T>(&self, f: F) -> Result<T, OrbitError>
     where
         F: FnOnce() -> Result<(T, OrbitEvent), OrbitError>,
@@ -27,8 +20,15 @@ impl RuntimeKernel {
     {
         let (result, event) = f()?;
         if let Some(event) = event {
-            self.base().event_log.append(event);
+            self.event_log.append(event);
         }
         Ok(result)
+    }
+
+    /// `pub` for the direct v2 activity runner in `orbit-cmd` [ORB-10016],
+    /// which records the standard activity-run lifecycle events.
+    pub fn record_event(&self, event: OrbitEvent) -> Result<(), OrbitError> {
+        self.event_log.append(event);
+        Ok(())
     }
 }

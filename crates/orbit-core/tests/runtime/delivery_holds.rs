@@ -246,7 +246,7 @@ fn completion_outcome(
         .unwrap();
     }
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let jobs = fx.runtime.global_root().join("resources/jobs");
+    let jobs = fx.runtime.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     let job = jobs.join("delivery_hold_fixture.yaml");
     std::fs::write(&job, json!({
@@ -296,6 +296,7 @@ fn completion_outcome(
                 &task,
                 TaskAutomationUpdate {
                     append_history: vec![orbit_types::task::TaskHistoryEntry {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         event: event.into(),
@@ -336,7 +337,7 @@ fn completion_outcome(
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, input),
     )
@@ -462,7 +463,7 @@ fn completion_outcome(
         );
     }
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         task_status,
         "{case}: refusal preserves the task state"
     );
@@ -514,7 +515,7 @@ fn completion_outcome(
         .any(|row| row.run_id == run.run_id)
     );
     let metrics = orbit_core::app::run::pipeline_reliability(
-        &fx.runtime,
+        fx.runtime.host(),
         &ReliabilityWindow::ending_at(
             "fixture",
             Utc::now() + Duration::seconds(1),
@@ -577,7 +578,7 @@ fn completion_outcome(
         let after = orbit_core::app::run::show_job_run(&fx.runtime, &resumed.run_id).unwrap();
         assert_eq!(after.state, JobRunState::Success, "{:?}", after.steps);
         assert_eq!(
-            task::get_task(&fx.runtime, &task).unwrap().status,
+            task::get_task(fx.runtime.stored(), &task).unwrap().status,
             TaskStatus::Done
         );
         let calls = std::fs::read_to_string(&calls).unwrap();

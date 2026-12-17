@@ -9,34 +9,42 @@ use std::path::PathBuf;
 
 use super::exclusion::ExcludedEvidence;
 use super::{exclusion, repilot};
-use crate::OrbitRuntime;
+use crate::app::task::PilotTaskReservation;
+use crate::app::task::pilot::feasibility::FEASIBILITY_RULES;
 use crate::app::task::pilot::input::{bounded_usize, requested_workspace_root, string_array};
 use crate::app::task::pilot::persist::source_superseded;
 use crate::app::task::pilot::recheck::{RECHECK, RECHECKS, RecheckRequest};
 use crate::app::task::pilot::source::{SourceSnapshot, resolve_source_snapshot};
-use crate::app::task::pilot::validation_tools::ImplementationLane;
+use crate::app::task::pilot::validation_tool::ImplementationLane;
 use crate::app::task::pilot::{
     AGENT_CORPUS_MAPPING, AGENT_CORPUS_MAPPINGS, COMMENT_HYGIENE_BATCH, COMMENT_HYGIENE_BATCHES,
     CONTEXT_CREATION_SELECTORS, OPERATOR_TOOL_CANDIDATES, REQUIRED_EXISTING_SELECTORS,
     requested_base_branch,
 };
 use crate::app::task::{TaskAutomationPort, TaskDispatchPort};
-use crate::application::contracts::PilotTaskReservation;
+use crate::runtime::Run;
 
 const DEFAULT_MAX_PARTITION_SIZE: usize = 5;
+
 const HARD_MAX_PARTITION_SIZE: usize = 5;
+
 const DEFAULT_MAX_TASKS: usize = 50;
+
 const HARD_MAX_TASKS: usize = 500;
+
 pub(super) const NO_DIFF_TAGS: [&str; 2] = ["no-diff-needed", "no-diff-expected"];
+
 /// Cap on individually itemized `excluded` entries in routine discovery output.
 /// Automatic-mode exclusions still carry full counts by reason; this bounds
 /// only the per-task sample so evidence size stops scaling with terminal
 /// workspace history [ORB-11244].
 pub(super) const MAX_EXCLUDED_SAMPLE: usize = 20;
+
 /// A task the workspace's PR pipeline could not deliver: no Git remote of the
 /// checkout names a network host. Preparing it would only stage work that
 /// fails at `pr_open`.
 pub(super) const PR_FORGE_REMOTE_MISSING: &str = "pr_forge_remote_missing";
+
 /// A task assigned to a human crew: operator work the pilot never assesses,
 /// warns on or holds.
 pub(super) const HUMAN_CREW_EXCLUSION: &str = "human_crew";
@@ -63,7 +71,7 @@ type CrewKey = (Option<String>, Option<String>, Option<TaskComplexity>);
 
 /// The call's runtime, action name and input.
 pub(super) struct Request<'a> {
-    pub(super) runtime: &'a OrbitRuntime,
+    pub(super) runtime: &'a Run,
     pub(super) action: &'a str,
     pub(super) input: &'a Value,
 }
@@ -71,7 +79,7 @@ pub(super) struct Request<'a> {
 /// What every phase reads: the request, its claim and source, and the
 /// workspace state read before any selection.
 pub(super) struct Prep<'a> {
-    pub(super) runtime: &'a OrbitRuntime,
+    pub(super) runtime: &'a Run,
     pub(super) action: &'a str,
     pub(super) input: &'a Value,
     pub(super) workspace_root: PathBuf,
@@ -100,11 +108,11 @@ impl<'a> Prep<'a> {
             input,
         } = request;
         let fail = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
-        let workspace_root = requested_workspace_root(runtime, action, input)?;
+        let workspace_root = requested_workspace_root(runtime.base(), action, input)?;
         let claim = crate::app::port::TaskAutomation(runtime)
             .state_claim(input)
             .map_err(fail)?;
-        let source = resolve_source_snapshot(runtime, action, input, &workspace_root)?;
+        let source = resolve_source_snapshot(runtime.base(), action, input, &workspace_root)?;
         if let Some(claim) = &claim
             && (source.as_ref().map(|s| &s.source_revision) != Some(&claim.member.source.commit)
                 || input.get("task_ids") != Some(&json!(claim.task_ids())))
@@ -186,7 +194,7 @@ impl<'a> Prep<'a> {
             active_preparations,
             // Shared with delivery admission: the workspace's own ship mode
             // decides whether a task would take the PR route.
-            ship_mode: runtime.automatic_delivery_ship_mode(),
+            ship_mode: runtime.base().automatic_delivery_ship_mode(),
             forge: PrForge::default(),
         })
     }
@@ -297,15 +305,16 @@ impl<'a> Prep<'a> {
             "mode": selection.mode,
             "workspace_path": self.workspace_root,
             // The only machine a `required_machine` finding may name.
-            "owner_machine": self.runtime.automation_execution_location(),
+            "owner_machine": self.runtime.stored().automation_execution_location(),
             // Callable tools of the activity that will implement the task, plus
             // both artifact-attachment paths. Null when that activity cannot be read.
             "implementation_lane": lane.prompt_input(),
+            FEASIBILITY_RULES: lane.pilot_rules(),
             // Results of this run must carry the observed-revision proof.
             crate::app::task::pilot::source::INSPECTION_PROOF_KEY: true,
             "source": source.map(SourceSnapshot::to_json).unwrap_or_else(|| {
                 json!({
-                    "base_branch": requested_base_branch(self.runtime, self.input),
+                    "base_branch": requested_base_branch(self.runtime.base(), self.input),
                     "source_ref": Value::Null,
                     "source_revision": Value::Null,
                     "fast_forwarded": false,
@@ -328,7 +337,12 @@ impl<'a> Prep<'a> {
             "pr_forge_refusal": excluded
                 .by_reason
                 .contains_key(PR_FORGE_REMOTE_MISSING)
-                .then(|| self.forge.require(self.runtime).err().map(|error| error.to_string()))
+                .then(|| {
+                    self.forge
+                        .require(self.runtime.base())
+                        .err()
+                        .map(|error| error.to_string())
+                })
                 .flatten(),
         })
     }
@@ -367,11 +381,7 @@ pub(super) struct Reserved {
     pub(super) deferred: Option<Value>,
 }
 
-pub(crate) fn prepare(
-    runtime: &OrbitRuntime,
-    action: &str,
-    input: &Value,
-) -> Result<Value, DispatchError> {
+pub(crate) fn prepare(runtime: &Run, action: &str, input: &Value) -> Result<Value, DispatchError> {
     let prep = Prep::open(Request {
         runtime,
         action,

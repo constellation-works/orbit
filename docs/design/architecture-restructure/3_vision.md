@@ -103,7 +103,7 @@ Nothing in the target is new: it is the template's shape and STD-02's rules. Wha
 
 - [1_overview.md](1_overview.md), [2_design.md](2_design.md)
 - [`ARCHITECTURE.md`](../../../ARCHITECTURE.md) and [`docs/architecture/`](../../architecture/README.md)
-- [`scripts/check-dependency-direction.sh`](../../../scripts/check-dependency-direction.sh), [`scripts/check-architecture-map.py`](../../../scripts/check-architecture-map.py)
+- [`scripts/architecture/check-dependency-direction.sh`](../../../scripts/architecture/check-dependency-direction.sh), [`scripts/architecture/check-architecture-map.py`](../../../scripts/architecture/check-architecture-map.py)
 - [Orbit core decisions](../orbit-core/4_decisions.md), [operations-as-data decisions](../operations-as-data/4_decisions.md)
 
 **External**

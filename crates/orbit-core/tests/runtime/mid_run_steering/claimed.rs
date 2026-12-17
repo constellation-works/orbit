@@ -42,7 +42,7 @@ impl SimulatedOwner {
     /// The owner of `fx`'s task, as admission left it, with no comments.
     fn of(fx: &Fixture) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
-            task: task::get_task(&fx.runtime, &fx.task).unwrap(),
+            task: task::get_task(fx.runtime.stored(), &fx.task).unwrap(),
             comments: Mutex::default(),
             steering: Mutex::default(),
             records: Mutex::default(),
@@ -54,6 +54,7 @@ impl SimulatedOwner {
     /// An operator's comment on the owner's record.
     fn operator_comment(&self, message: &str) {
         self.comments.lock().unwrap().push(TaskComment {
+            actor: None,
             at: Utc::now(),
             by: "human:operator".into(),
             message: message.into(),

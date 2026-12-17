@@ -4,12 +4,12 @@ use orbit_engine::DispatchError;
 use serde_json::Value;
 
 use super::ci_failure::admission;
-use crate::OrbitRuntime;
 use crate::app::task::{CiSweepAdmission, CiSweepAdmissionRequest, TaskSweepFilingPort};
+use crate::runtime::Base;
 
 /// Adapter binding [`TaskSweepFilingPort`] to CI-sweep admission.
 #[expect(dead_code, reason = "admission decides from its request alone")]
-pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct TaskPort<'a>(pub(crate) &'a Base);
 
 impl TaskSweepFilingPort for TaskPort<'_> {
     fn ci_sweep_admission(

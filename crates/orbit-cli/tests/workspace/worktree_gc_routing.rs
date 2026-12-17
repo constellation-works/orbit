@@ -477,7 +477,7 @@ pub(super) fn seed_archived_run(orbit_dir: &Path, home: &Path, label: &str) -> (
         shared_root: orbit_dir.to_path_buf(),
         local_root: orbit_dir.to_path_buf(),
     })
-    .map(orbit_core::composition::Opening::into_runtime)
+    .and_then(orbit_core::composition::Opening::into_run)
     .expect("registered GC fixture runtime");
     let task = task::add_task(
         &runtime,

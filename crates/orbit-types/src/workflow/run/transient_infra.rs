@@ -84,26 +84,6 @@ pub enum TransientInfrastructure {
 }
 
 impl TransientInfrastructure {
-    /// Stable snake-case name.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::LockBusy => "lock_busy",
-            Self::StoreLocked => "store_locked",
-            Self::HostConfiguration => "host_configuration",
-        }
-    }
-
-    /// The condition in words, for notes and reports.
-    pub fn describe(self) -> &'static str {
-        match self {
-            Self::LockBusy => "a lock stayed held past its acquisition deadline",
-            Self::StoreLocked => "the task store stayed locked past its busy timeout",
-            Self::HostConfiguration => {
-                "the owner's host configuration is invalid; fix the file it names, then the task requeues"
-            }
-        }
-    }
-
     /// The class of deterministic action `action`'s own failure `message`,
     /// when that failure is transient infrastructure.
     #[must_use]
@@ -152,6 +132,26 @@ impl TransientInfrastructure {
             return Some(Self::StoreLocked);
         }
         None
+    }
+
+    /// Stable snake-case name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LockBusy => "lock_busy",
+            Self::StoreLocked => "store_locked",
+            Self::HostConfiguration => "host_configuration",
+        }
+    }
+
+    /// The condition in words, for notes and reports.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::LockBusy => "a lock stayed held past its acquisition deadline",
+            Self::StoreLocked => "the task store stayed locked past its busy timeout",
+            Self::HostConfiguration => {
+                "the owner's host configuration is invalid; fix the file it names, then the task requeues"
+            }
+        }
     }
 }
 

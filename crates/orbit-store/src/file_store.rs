@@ -140,6 +140,40 @@ impl<'a, L> FileSnapshot<'a, L> {
     }
 }
 
+impl FileSnapshot<'_, ExecutorDefDir> {
+    /// Read-only access to executor definitions.
+    pub fn executor_def(&self) -> ExecutorDefRepository<'_, Self> {
+        ExecutorDefRepository::for_snapshot(self)
+    }
+}
+
+impl FileSnapshot<'_, PolicyDefDirs> {
+    /// Read-only access to policy definitions.
+    pub fn policy_def(&self) -> PolicyDefRepository<'_, Self> {
+        PolicyDefRepository::for_snapshot(self)
+    }
+}
+
+impl FileSnapshot<'_, SessionLogDir> {
+    /// Read-only access to the workspace session log.
+    pub fn session_log(&self) -> SessionLogRepository<'_, Self> {
+        SessionLogRepository::for_snapshot(self)
+    }
+}
+
+impl FileSnapshot<'_, SkillDirs> {
+    /// Read-only access to skills.
+    pub fn skill(&self) -> SkillRepository<'_, Self> {
+        SkillRepository::for_snapshot(self)
+    }
+}
+
+impl FileSnapshot<'_, LegacyFrictionDir> {
+    pub(crate) fn friction(&self) -> LegacyFrictionRepository<'_> {
+        LegacyFrictionRepository::new(self.layout())
+    }
+}
+
 /// Write access to one family of file-backed records, created only by
 /// [`FileStore::write`].
 pub struct FileTx<'a, L> {
@@ -152,24 +186,10 @@ impl<'a, L> FileTx<'a, L> {
     }
 }
 
-impl FileSnapshot<'_, ExecutorDefDir> {
-    /// Read-only access to executor definitions.
-    pub fn executor_def(&self) -> ExecutorDefRepository<'_, Self> {
-        ExecutorDefRepository::for_snapshot(self)
-    }
-}
-
 impl FileTx<'_, ExecutorDefDir> {
     /// Read-write access to executor definitions.
     pub fn executor_def(&self) -> ExecutorDefRepository<'_, Self> {
         ExecutorDefRepository::for_tx(self)
-    }
-}
-
-impl FileSnapshot<'_, PolicyDefDirs> {
-    /// Read-only access to policy definitions.
-    pub fn policy_def(&self) -> PolicyDefRepository<'_, Self> {
-        PolicyDefRepository::for_snapshot(self)
     }
 }
 
@@ -180,13 +200,6 @@ impl FileTx<'_, PolicyDefDirs> {
     }
 }
 
-impl FileSnapshot<'_, SessionLogDir> {
-    /// Read-only access to the workspace session log.
-    pub fn session_log(&self) -> SessionLogRepository<'_, Self> {
-        SessionLogRepository::for_snapshot(self)
-    }
-}
-
 impl FileTx<'_, SessionLogDir> {
     /// Read-write access to the workspace session log.
     pub fn session_log(&self) -> SessionLogRepository<'_, Self> {
@@ -194,23 +207,10 @@ impl FileTx<'_, SessionLogDir> {
     }
 }
 
-impl FileSnapshot<'_, SkillDirs> {
-    /// Read-only access to skills.
-    pub fn skill(&self) -> SkillRepository<'_, Self> {
-        SkillRepository::for_snapshot(self)
-    }
-}
-
 impl FileTx<'_, SkillDirs> {
     /// Access to skills inside a write scope.
     pub fn skill(&self) -> SkillRepository<'_, Self> {
         SkillRepository::for_tx(self)
-    }
-}
-
-impl FileSnapshot<'_, LegacyFrictionDir> {
-    pub(crate) fn friction(&self) -> LegacyFrictionRepository<'_> {
-        LegacyFrictionRepository::new(self.layout())
     }
 }
 

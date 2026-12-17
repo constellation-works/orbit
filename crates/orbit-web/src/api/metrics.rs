@@ -38,14 +38,6 @@ pub(super) struct MetricsInvocationsQuery {
     limit: Option<usize>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub(super) struct OrchestratorMetricsQuery {
-    #[serde(default)]
-    since: Option<String>,
-    #[serde(default)]
-    until: Option<String>,
-}
-
 impl MetricsInvocationsQuery {
     fn into_invocation_query(self) -> Result<InvocationQuery, orbit_common::OrbitError> {
         Ok(InvocationQuery {
@@ -63,6 +55,14 @@ impl MetricsInvocationsQuery {
             skip_tool_calls: false,
         })
     }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct OrchestratorMetricsQuery {
+    #[serde(default)]
+    since: Option<String>,
+    #[serde(default)]
+    until: Option<String>,
 }
 
 /// Aggregates the most recent runs. An omitted `limit` covers the widest

@@ -7,7 +7,7 @@
 ## Close a rescued blocked task
 
 When a delivery PR is merged by hand, Orbit settles the task to `done` from the
-merge. Each `orbit run auto` pass settles a `blocked`, `in-progress` or `review`
+merge. Each `orbit run auto` pass settles a `blocked`, `in-progress`, `review` or eligible preserved `backlog`
 task whose delivery PR is among recent merges into its target branch, when no
 run or claim of its own is live. To settle one now, run
 `orbit task settle-merged <task-id>` in the owning workspace's checkout.
@@ -29,6 +29,109 @@ backlog owner publication settles only at its exact published head.
 A merged head with any other commit does not. An owed post-deploy measurement
 still needs the operator's met record.
 
+An implementer's unmet-criteria report holds a merged delivery the same way
+unless observed pipeline evidence or an operator merge clears it: a refusal
+leaves the task in its current status (`review`, `blocked`, `in-progress` or
+eligible preserved `backlog`).
+
+On ordinary external-merge settlement (unclaimed tasks and rescued claims
+after recovery), verifying a merge with no matching recorded observations
+observes `merged` only, never `required_checks` or `base_ci`. A `partial` owed
+to `merged` is recorded met in `unmet_criteria_met_by_pipeline`, so a task
+whose only partials are owed to `merged` settles to `done` unless an
+independent hold such as an outstanding post-deploy measurement still applies.
+
+Orbit observes the required checks on the head before requesting the native
+merge; the `required_checks` proof is persisted only after the forge returns
+the merge commit, as a best-effort write bound to that exact PR, head and
+merge commit.
+
+A retry of a merge Orbit's own landing made, after its first post-merge read
+failed (manual land or sweep), reuses that persisted `required_checks` and
+Bubblewrap proof only when it names that exact PR, head and merge commit, and
+records a `required_checks`- or `bubblewrap_tests`-owed partial met.
+`base_ci` is never observed.
+
+When that post-merge persistence write failed or never ran (the process died
+or the store write failed), no durable proof exists and the
+`required_checks`-owed partial stays held.
+
+A stopped or revoked `handed_off` claim accepts neither.
+
+When another criterion keeps an ordinary task held (and post-deploy criteria
+are all met), verifying the merge still records each `merged`-owed partial
+once per merge and refuses naming only the remaining criteria.
+
+For an unclaimed `review` task with no `unmet_criteria_held` entry on its
+current report whose newest delivery run (single-task or multi-task) never
+carried completion authority, the operator's merge of the PR releases the
+unmet-criteria hold (unreadable history and outstanding post-deploy criteria
+still hold).
+
+While any `unmet` criterion, `partial` without `owed_to`, or `partial` owed to
+unobserved evidence (`base_ci`, or `required_checks` or `bubblewrap_tests`
+with no recorded proof bound to the merge) remains, settlement
+refuses with a reason naming only the remaining shortfalls (for example,
+`criterion 2 partial`). While the newest report cannot be read, settlement
+refuses with an unreadability reason instead, naming the report — not the
+criteria.
+
+Run `orbit task settle-merged <task-id>` to see the reason on a held task.
+
+Owner auto-landing and `orbit.workflow` action `land` (operator authority, or
+a resident cycle holding `merge`; MCP and `orbit tool run` only) include a
+task whose partials are owed only to `required_checks`, `merged` and/or
+reported `bubblewrap_tests` in native pre-merge candidate selection. A
+Bubblewrap-only report is eligible there, but that does not mean the PR is
+ready to merge.
+
+Before requesting the merge, Orbit verifies every owed Bubblewrap test through
+hosted Linux evidence and all required checks on the current head. Missing or
+stale hosted evidence, or evidence that omits any named test, prevents the
+merge: direct landing refuses and auto-landing skips the candidate. After
+merge, settlement uses only the evidence actually observed.
+
+Owner-policy claimed PR completion (`workflow.distributed_completion = "done"`)
+records a `bubblewrap_tests`-owed partial met when the named evidence is
+observed: hosted Linux evidence proves the named tests on the exact merged head
+with all required checks explicitly passed. An explicitly approved handoff
+(operator approval) records no pipeline-met criterion entry, even when that
+evidence exists.
+
+A task with any other criterion, unobserved evidence (`base_ci` is never
+observed) or an unreadable report is skipped without recording a new
+`landing_follow_up`.
+
+Approving an unclaimed `review` task (`orbit task update <task-id> --approve`)
+releases the hold, subject to the usual completion gates (an owed post-deploy
+met record, applied mutation proposals). Approval is refused while a local run
+still lists the task, and while an execution claim still protects it: a
+handed-off claim, including a revoked one (see below), keeps the task's write
+lock. A later handoff that reports every criterion met also releases the hold.
+
+Approval applies only to eligible `review` tasks. An unclaimed `in-progress`
+task can continue work; an eligible preserved `backlog` task can start work
+with `orbit task update <task-id> --status in-progress`. A `blocked` task stays
+blocked and cannot be approved. For an unclaimed `blocked` task, the refusal depends on
+whether the newest report is readable:
+
+- **Readable shortfall:** the refusal names a runnable route back to work.
+  Moving from `blocked` to `in-progress` requires a non-empty, non-placeholder
+  execution plan (`orbit task update <task-id> --status in-progress --plan
+  "<plan>"`, or omit `--plan` when a real plan is already present).
+
+  Moving to `backlog` without `--discard-candidate` preserves a published pull
+  request only while it stays open at its recorded head with passing required
+  checks. Once it has merged (or local preservation is refused), use
+  `orbit task update <task-id> --status backlog --discard-candidate` instead.
+
+  Changing status or clearing the plan leaves the unmet-criteria report active
+  until a later handoff reports every criterion met (or the returned task
+  reaches `review` and is approved).
+- **Unreadable report:** settlement fails closed and returns only the
+  unreadability reason (`held for review: <reason>`), without a recovery
+  command.
+
 A claimed handoff whose completion authority an operator revoked keeps its claim
 `handed_off` and task in `review`; Approve is refused and revocation is final.
 When exactly that handoff's PR merged into its landing branch outside Orbit,
@@ -36,7 +139,19 @@ When exactly that handoff's PR merged into its landing branch outside Orbit,
 `revoked`, task `done`. It is refused while an owner landing job carries the
 handoff or a merge intent is unresolved.
 
-When the PR will not merge, recover the claim to any status the lifecycle allows
+An unmet-criteria hold still refuses that settlement: stopped or revoked
+`handed_off` claim settlement observes no post-handoff evidence and records no
+criterion met. While the newest report names any unmet or partial criterion
+(including `owed_to: "merged"`) or cannot be read, the merged task stays in
+`review`.
+
+Recover the claim instead: `orbit task recover-claim <claim-id> --phase
+handed_off --status done --reason <reason> --request <key>` accepts the
+shortfall (or an unreadable report); `--status blocked` or `--status backlog`
+follows it up (or diagnoses an unreadable report).
+
+When the PR will not merge, or a hold above refuses its settlement, recover
+the claim to any status the lifecycle allows
 from `review` (`blocked`, `backlog`, `archived`, `rejected`, or `review` to keep
 it). Recovering a handed-off claim to `done` is also one write and keeps the
 ordinary completion gates: execution summary, any owed post-deploy measurement
@@ -50,7 +165,7 @@ the same files does not refuse it.
 
 History records `external_merge_settled` with a landing note naming the PR and
 merge commit
-([stuck job runs](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-18-stuck-job-runs.md#a-delivery-pull-request-merged-outside-orbit)).
+([settle merged delivery PRs](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit)).
 
 Settling to `done` also closes the task's other open Orbit-authored delivery and
 preservation PRs, each with a `superseded by #N` comment naming the landing PR

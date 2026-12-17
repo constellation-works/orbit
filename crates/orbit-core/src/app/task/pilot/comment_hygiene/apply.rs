@@ -4,8 +4,8 @@
 use orbit_engine::DispatchError;
 use serde_json::{Value, json};
 
-use super::super::promotion::FOOTPRINT_UNRESOLVED;
 use super::{LINE_BUDGET, MAX_BATCH_FILES, OVERSIZED_LINE_THRESHOLD, comment_hygiene_batch_holds};
+use crate::app::task::pilot::promotion::FOOTPRINT_UNRESOLVED;
 
 /// Validate a pilot's proposed disposition and selectors against the host's
 /// deterministic `comment_hygiene_batch`.

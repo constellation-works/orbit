@@ -4,9 +4,10 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::workflow::{JobRunState, ResourceThrottle};
 
-use crate::OrbitRuntime;
+use crate::app::run::{DrainEntryPoint, PULL_DRAIN_JOB};
 use crate::app::task;
-use crate::application::contracts::{DrainEntryPoint, PULL_DRAIN_JOB};
+use crate::runtime::Host;
+use crate::runtime::Stored;
 use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::ScheduledShutdown;
 
@@ -121,18 +122,18 @@ impl DrainEntryAdmission {
 /// with a warning. None may bypass the claim ledger or serve owner
 /// coordination from a replica.
 pub fn drain_entry_admission(
-    rt: &OrbitRuntime,
+    rt: &Host,
     entry_point: DrainEntryPoint,
     task_ids: &[String],
 ) -> Result<DrainEntryAdmission, OrbitError> {
     // Preserve the store error boundary before deciding any admission refusal.
-    let _ = rt.stores().jobs().drain_leaf_occupancy()?;
+    let _ = rt.stored().stores().jobs().drain_leaf_occupancy()?;
     let mut decision = DrainEntryAdmission {
         host_shutdown: rt.scheduled_host_shutdown(),
         resource_throttle: None,
         refusal: None,
     };
-    if let Some(owner_machine_id) = rt.role().replica_owner() {
+    if let Some(owner_machine_id) = rt.base().role().replica_owner() {
         decision.refusal = Some(DrainEntryRefusal::Replica {
             owner_machine_id: owner_machine_id.to_string(),
         });
@@ -142,7 +143,7 @@ pub fn drain_entry_admission(
     // already being executed" is the more actionable of the two, and a
     // saturated host would otherwise mask it.
     if !task_ids.is_empty() {
-        let claims = task::inspect_live_execution_claims(rt)?;
+        let claims = task::inspect_live_execution_claims(rt.stored())?;
         if let Some(claim) = claims
             .iter()
             .map(|inspection| &inspection.claim)
@@ -156,11 +157,9 @@ pub fn drain_entry_admission(
             return Ok(decision);
         }
     }
-    if let Some(shutdown) = decision
-        .host_shutdown
-        .as_ref()
-        .filter(|shutdown| shutdown.holds_admission(Utc::now(), rt.host_shutdown_hold_minutes()))
-    {
+    if let Some(shutdown) = decision.host_shutdown.as_ref().filter(|shutdown| {
+        shutdown.holds_admission(Utc::now(), rt.base().host_shutdown_hold_minutes())
+    }) {
         tracing::warn!(
             target: "orbit.core.host_signal",
             entry_point = entry_point.label(),
@@ -194,7 +193,7 @@ pub fn drain_entry_admission(
 /// Refuse a drain on a host whose Git protection would fail every leaf
 /// into `blocked`. Only an executor with an OS sandbox this host can apply
 /// runs the scan, so a host without one is never held for it.
-pub fn preflight_git_protection(rt: &OrbitRuntime) -> Result<(), OrbitError> {
+pub fn preflight_git_protection(rt: &Stored) -> Result<(), OrbitError> {
     let sandboxed = rt.list_executor_defs()?.iter().any(|executor| {
         executor.sandbox.is_some_and(|kind| {
             kind.target_os().is_some() && kind.is_available_on(std::env::consts::OS)
@@ -203,7 +202,7 @@ pub fn preflight_git_protection(rt: &OrbitRuntime) -> Result<(), OrbitError> {
     if !sandboxed {
         return Ok(());
     }
-    rt.check_git_protection().map_err(|error| match error {
+    crate::runtime::check_git_protection(rt.base()).map_err(|error| match error {
         OrbitError::PolicyDenied(reason) | OrbitError::GitObjectLinkEscape(reason) => {
             OrbitError::PolicyDenied(format!(
                 "this host's Git protection would refuse every sandboxed leaf, so no task was \
@@ -217,18 +216,16 @@ pub fn preflight_git_protection(rt: &OrbitRuntime) -> Result<(), OrbitError> {
 /// Host pressure as admission sees it: a fresh sample evaluated against
 /// recent host-wide history, or the throttle a live auto or pull drain
 /// recorded on its latest pass. Disabled settings report nothing.
-pub fn admission_resource_throttle(rt: &OrbitRuntime) -> ResourceAdmission {
+pub fn admission_resource_throttle(rt: &Host) -> ResourceAdmission {
     let mut admission = rt.resource_admission();
-    if admission.throttle.is_none() && rt.settings().resource_throttle().enabled {
-        admission.throttle = live_drain_resource_throttle(rt);
+    if admission.throttle.is_none() && rt.base().settings().resource_throttle().enabled {
+        admission.throttle = live_drain_resource_throttle(rt.stored());
     }
     admission
 }
 
-fn live_drain_resource_throttle(rt: &OrbitRuntime) -> Option<ResourceThrottle> {
-    let auto = crate::application::workflow::find_workflow(
-        crate::application::workflow::AUTO_WORKFLOW_ALIAS,
-    )?;
+fn live_drain_resource_throttle(rt: &Stored) -> Option<ResourceThrottle> {
+    let auto = crate::app::run::find_workflow(crate::app::run::AUTO_WORKFLOW_ALIAS)?;
     let cutoff = Utc::now() - chrono::Duration::seconds(RECORDED_THROTTLE_MAX_AGE_SECONDS);
     [auto.job_id, PULL_DRAIN_JOB]
         .into_iter()

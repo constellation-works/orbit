@@ -33,13 +33,16 @@ use orbit_types::workflow::automation::DirectLandingRequest;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::review::ReviewCandidateSizePort;
 use crate::app::task;
 use crate::app::task::TaskCodebasePort;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Done tasks one backfill diffs and records at most.
 pub const DIFF_STATS_BACKFILL_DEFAULT_LIMIT: usize = 500;
+
 /// The most rows one backfill may be asked to record.
 pub(crate) const DIFF_STATS_BACKFILL_MAX_LIMIT: usize = 5_000;
 
@@ -80,13 +83,6 @@ struct Counts {
     reviewable_deleted: u64,
 }
 
-/// Class counts for one task, and reviewable lines when at least one of its
-/// commits could be attributed without naming another task.
-struct Attributed {
-    counts: Counts,
-    reviewable: Option<ReviewableLines>,
-}
-
 impl Counts {
     fn add_classes(&mut self, other: &Self) {
         for (into, from) in [
@@ -106,6 +102,13 @@ impl Counts {
             deleted: self.reviewable_deleted,
         }
     }
+}
+
+/// Class counts for one task, and reviewable lines when at least one of its
+/// commits could be attributed without naming another task.
+struct Attributed {
+    counts: Counts,
+    reviewable: Option<ReviewableLines>,
 }
 
 impl Attributed {
@@ -131,7 +134,7 @@ impl Attributed {
 /// Implements [`ReviewCandidateSizePort`] for `review` over the candidate
 /// size function.
 pub(crate) struct ReviewPort<'a> {
-    pub(crate) rt: &'a OrbitRuntime,
+    pub(crate) rt: &'a Base,
 }
 
 /// Candidate size for reviewer effort selection, through the review-owned port.
@@ -148,7 +151,7 @@ impl ReviewCandidateSizePort for ReviewPort<'_> {
 
 /// Implements [`TaskCodebasePort`] for `task` over the landing recorder.
 pub(crate) struct TaskPort<'a> {
-    pub(crate) rt: &'a OrbitRuntime,
+    pub(crate) rt: &'a Run,
 }
 
 /// The done-landing hook a task write reaches through its port [ORB-22625].
@@ -161,14 +164,16 @@ impl TaskCodebasePort for TaskPort<'_> {
             return;
         }
         let result = (|| -> Result<(), OrbitError> {
-            let history = task::get_task_history(self.rt, &task.id)?;
+            let history = task::get_task_history(self.rt.stored(), &task.id)?;
             let Some((commit, landed_at)) = super::landed::receipt(&history) else {
                 return Ok(());
             };
-            let repo_root = &self.rt.paths().repo_root;
-            if let Err(error) =
-                orbit_engine::review_gate::fetch_landed_commit(self.rt.env(), repo_root, &commit)
-            {
+            let repo_root = &self.rt.base().paths().repo_root;
+            if let Err(error) = orbit_engine::review_gate::fetch_landed_commit(
+                self.rt.base().env(),
+                repo_root,
+                &commit,
+            ) {
                 tracing::warn!(task_id = %task.id, %commit, %error, "landed commit could not be fetched");
             }
             let repo = git2::Repository::open(repo_root)
@@ -212,18 +217,18 @@ struct DiffClasses<'a> {
 /// The workspace's landed-delivery rows that landed at or after `since`
 /// (every row when `None`), oldest first.
 pub fn landed_diff_stats(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: Option<DateTime<Utc>>,
 ) -> Result<Vec<LandedDiffStats>, OrbitError> {
     rt.sqlite_store()?
         .read()?
         .landed_diff()
-        .list_since(&rt.workspace_id()?, since)
+        .list_since(&rt.base().workspace_id()?, since)
 }
 
 /// Lines added plus deleted over every landed delivery, per task.
 pub(crate) fn landed_task_lines_changed(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     ids: &BTreeSet<String>,
     since: DateTime<Utc>,
 ) -> Result<BTreeMap<String, u64>, OrbitError> {
@@ -245,7 +250,7 @@ pub(crate) fn landed_task_lines_changed(
 /// from `before_commit` to `after_commit`. One task takes the whole
 /// range; several share it by the commits whose message names exactly
 /// one of them.
-pub(crate) fn record_direct_landing_diff_stats(rt: &OrbitRuntime, request: &DirectLandingRequest) {
+pub(crate) fn record_direct_landing_diff_stats(rt: &Run, request: &DirectLandingRequest) {
     if let Err(error) = try_record_direct_landing(rt, request) {
         tracing::warn!(
             run_id = %request.run_id,
@@ -255,10 +260,7 @@ pub(crate) fn record_direct_landing_diff_stats(rt: &OrbitRuntime, request: &Dire
     }
 }
 
-fn try_record_direct_landing(
-    rt: &OrbitRuntime,
-    request: &DirectLandingRequest,
-) -> Result<(), OrbitError> {
+fn try_record_direct_landing(rt: &Run, request: &DirectLandingRequest) -> Result<(), OrbitError> {
     let task_ids: Vec<String> = if request.task_ids.is_empty() {
         crate::app::run::show_job_run(rt, &request.run_id)?
             .input
@@ -271,9 +273,9 @@ fn try_record_direct_landing(
     } else {
         request.task_ids.clone()
     };
-    let repo = git2::Repository::open(&rt.paths().repo_root)
+    let repo = git2::Repository::open(&rt.base().paths().repo_root)
         .map_err(|error| OrbitError::Execution(format!("open repository: {error}")))?;
-    let classes = diff_classes(rt);
+    let classes = diff_classes(rt.base());
     let now = Utc::now();
     let per_task: BTreeMap<String, Attributed> = match task_ids.as_slice() {
         [] => return Ok(()),
@@ -299,11 +301,11 @@ fn try_record_direct_landing(
             request,
             many,
             &classes,
-            rt.settings().machine_task_prefix(),
+            rt.base().settings().machine_task_prefix(),
         )?,
     };
     for (task_id, attributed) in per_task {
-        let task = task::get_task(rt, &task_id)?;
+        let task = task::get_task(rt.stored(), &task_id)?;
         write_row(
             rt,
             &task,
@@ -328,21 +330,19 @@ fn try_record_direct_landing(
 /// a landing or a local commit cost one history read each and are only
 /// counted. Only commits the local checkout already holds are diffed;
 /// nothing is fetched. Running it again skips every task that has a row.
-pub fn backfill_landed_diff_stats(
-    rt: &OrbitRuntime,
-    limit: usize,
-) -> Result<DiffStatsBackfill, OrbitError> {
+pub fn backfill_landed_diff_stats(rt: &Run, limit: usize) -> Result<DiffStatsBackfill, OrbitError> {
     if limit == 0 || limit > DIFF_STATS_BACKFILL_MAX_LIMIT {
         return Err(OrbitError::InvalidInput(format!(
             "backfill limit must be between 1 and {DIFF_STATS_BACKFILL_MAX_LIMIT}"
         )));
     }
     let recorded: BTreeSet<String> = rt
+        .stored()
         .sqlite_store()?
         .read()?
         .landed_diff()
-        .task_ids(&rt.workspace_id()?)?;
-    let mut done: Vec<Task> = task::list_task_metadata(rt)?
+        .task_ids(&rt.base().workspace_id()?)?;
+    let mut done: Vec<Task> = task::list_task_metadata(rt.stored())?
         .into_iter()
         .filter(|task| task.status == TaskStatus::Done && !recorded.contains(task.id.as_str()))
         .collect();
@@ -351,16 +351,16 @@ pub fn backfill_landed_diff_stats(
         limit,
         ..DiffStatsBackfill::default()
     };
-    let repo = git2::Repository::open(&rt.paths().repo_root)
+    let repo = git2::Repository::open(&rt.base().paths().repo_root)
         .map_err(|error| OrbitError::Execution(format!("open repository: {error}")))?;
-    let mut scanner = super::landed::Scanner::new(rt);
+    let mut scanner = super::landed::Scanner::new(rt.base());
     for (index, task) in done.iter().enumerate() {
         if report.recorded == limit {
             report.remaining = done.len() - index;
             break;
         }
         report.examined += 1;
-        let history = match task::get_task_history(rt, &task.id) {
+        let history = match task::get_task_history(rt.stored(), &task.id) {
             Ok(history) => history,
             Err(error) => {
                 tracing::warn!(task_id = %task.id, %error, "backfill: task history unreadable");
@@ -402,12 +402,12 @@ pub fn backfill_landed_diff_stats(
 /// Diff `landing` and write its row. `false` when its commits are not
 /// in the checkout.
 fn record_landing(
-    rt: &OrbitRuntime,
+    rt: &Run,
     repo: &git2::Repository,
     task: &Task,
     landing: &Landing<'_>,
 ) -> Result<bool, OrbitError> {
-    let classes = diff_classes(rt);
+    let classes = diff_classes(rt.base());
     let Some((base, counts)) =
         diff_counts(repo, landing.base_commit, landing.landed_commit, &classes)
     else {
@@ -422,14 +422,14 @@ fn record_landing(
         landing.task_id,
         &classes,
         counts.reviewable_lines(),
-        rt.settings().machine_task_prefix(),
+        rt.base().settings().machine_task_prefix(),
     );
     write_row(rt, task, landing, &base, counts, reviewable)?;
     Ok(true)
 }
 
 fn write_row(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     landing: &Landing<'_>,
     base_commit: &str,
@@ -447,7 +447,7 @@ fn write_row(
         .or_else(|| task.crew.clone());
     let model = run.and_then(|run| run.crew_model);
     let row = LandedDiffStats {
-        workspace_id: rt.workspace_id()?,
+        workspace_id: rt.base().workspace_id()?,
         task_id: landing.task_id.to_string(),
         landed_commit: landing.landed_commit.to_string(),
         base_commit: base_commit.to_string(),
@@ -466,14 +466,16 @@ fn write_row(
         other: counts.other,
         reviewable,
     };
-    rt.sqlite_store()?.write(|tx| tx.landed_diff().put(&row))?;
+    rt.stored()
+        .sqlite_store()?
+        .write(|tx| tx.landed_diff().put(&row))?;
     Ok(())
 }
 
 /// Lines inserted plus deleted by `base..head`, counted as a landed row
 /// counts them. `None` when either commit is not in the checkout.
 pub(super) fn candidate_diff_lines(
-    rt: &OrbitRuntime,
+    rt: &Base,
     repo: &git2::Repository,
     base: &str,
     head: &str,
@@ -492,7 +494,7 @@ pub(super) fn candidate_diff_lines(
 /// size a reviewer's `<crew>@auto` resolves from. `None` when the
 /// repository or either commit cannot be read.
 pub(crate) fn candidate_review_size(
-    rt: &OrbitRuntime,
+    rt: &Base,
     repo_path: &std::path::Path,
     base: &str,
     head: &str,
@@ -507,7 +509,7 @@ pub(crate) fn candidate_review_size(
     Some((lines.added + lines.deleted, files))
 }
 
-fn diff_classes(rt: &OrbitRuntime) -> DiffClasses<'_> {
+fn diff_classes(rt: &Base) -> DiffClasses<'_> {
     DiffClasses {
         tests: rt.diff_test_paths(),
         non_code: rt.diff_non_code_paths(),

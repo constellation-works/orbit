@@ -29,7 +29,7 @@ pub(super) use checkpoint::{
 pub(super) use detached::{
     commit_claimed_partial, commit_snapshot_detached, commit_worktree_detached,
 };
-pub(super) use diff_capture::capture_uncommitted_diff;
+pub use diff_capture::capture_uncommitted_diff;
 pub(crate) use diff_capture::persist_uncommitted_diff_artifact;
 pub(crate) use implementer::require_implementer_no_diff_artifacts;
 pub use message::reviewer_repair_message;

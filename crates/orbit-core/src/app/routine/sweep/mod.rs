@@ -6,6 +6,7 @@
 //! is a clean no-op, because launchd/systemd will invoke this forever.
 
 mod dispatch;
+mod provider_usage;
 mod tick;
 mod workspaces;
 

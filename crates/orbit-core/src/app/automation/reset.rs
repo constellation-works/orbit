@@ -8,14 +8,17 @@
 
 #[cfg(feature = "test-support")]
 pub(crate) mod probe_hook {
-    use std::{cell::RefCell, rc::Rc};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     type Hook = Rc<dyn Fn()>;
+
     thread_local! {
         static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
     }
 
     struct Restore(Option<Hook>);
+
     impl Drop for Restore {
         fn drop(&mut self) {
             HOOK.with(|slot| slot.replace(self.0.take()));
@@ -46,8 +49,9 @@ use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule};
 use serde::Serialize;
 
 use super::ownership;
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// What deleting a delivery definition did to its consumer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -66,12 +70,13 @@ pub struct ConsumerTeardown {
 /// forgotten. A reason commits one audited checkpoint that drops the consumer's
 /// whole position, so the next evaluation re-baselines at the branch head.
 pub fn reset_auto_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     request: &ResetRequest,
     now: DateTime<Utc>,
 ) -> Result<ResetPreview, OrbitError> {
-    let (ownership, trigger, epoch) = ownership::resolve_delivery_auto_task(runtime, definition)?;
+    let (ownership, trigger, epoch) =
+        ownership::resolve_delivery_auto_task(runtime.stored(), definition)?;
 
     // The baseline is read from the configured branch, not the executor's
     // HEAD. Preserve remote-first resolution, but let operator reset and
@@ -80,8 +85,8 @@ pub fn reset_auto_task(
     // Keep its error until needed so a missing local branch cannot prevent a
     // successful remote-first reset.
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().environment().delivery_environment(),
     );
     let local = source.local_head(&trigger.branch);
     let baseline = match source.head(&trigger.branch) {
@@ -98,9 +103,9 @@ pub fn reset_auto_task(
         }
     };
 
-    let consumer = super::consumer_key(runtime, "auto-task", &definition.name)?;
-    let by = runtime.actor().resolve_write_label(None, None)?;
-    let store = runtime.sqlite_store()?;
+    let consumer = super::consumer_key(runtime.stored(), "auto-task", &definition.name)?;
+    let by = runtime.base().actor().resolve_write_label(None, None)?;
+    let store = runtime.stored().sqlite_store()?;
     let inspected_state = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))?;
@@ -129,15 +134,17 @@ pub fn reset_auto_task(
         return reset::preview(&store, &reset_input).map_err(automation_error_to_orbit);
     }
 
-    runtime.ensure_coordination_task_write_permitted()?;
+    runtime
+        .stored()
+        .ensure_coordination_task_write_permitted()?;
 
     // The pins are read before the write so the audit record names them, and
     // released after it: a refused reset must leave the frozen inputs of the
     // debt it did not forget reachable. This local pass gets its own budget:
     // even a successful fetch may have spent the baseline source's deadline.
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().environment().delivery_environment(),
     );
     let retained = source
         .retained_refs(&consumer)
@@ -164,15 +171,16 @@ pub fn reset_auto_task(
 /// inherits exactly the refusals a reset preview reports. A definition with
 /// no recorded consumer state has nothing to refuse.
 pub(crate) fn consumer_teardown_refusals(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     force: bool,
     now: DateTime<Utc>,
 ) -> Result<Vec<String>, OrbitError> {
-    let Some(consumer) = delivery_consumer(runtime, definition)? else {
+    let Some(consumer) = delivery_consumer(runtime.stored(), definition)? else {
         return Ok(vec![]);
     };
     if runtime
+        .stored()
         .sqlite_store()?
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))?
@@ -193,23 +201,24 @@ pub(crate) fn consumer_teardown_refusals(
 ///
 /// Returns `None` for a definition without a delivery trigger.
 pub(crate) fn tear_down_auto_task_consumer(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     reason: &str,
     force: bool,
     now: DateTime<Utc>,
 ) -> Result<Option<ConsumerTeardown>, OrbitError> {
-    let Some(consumer) = delivery_consumer(runtime, definition)? else {
+    let Some(consumer) = delivery_consumer(runtime.stored(), definition)? else {
         return Ok(None);
     };
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().environment().delivery_environment(),
     );
     let pinned = source
         .retained_refs(&consumer)
         .map_err(automation_error_to_orbit)?;
     let reset = runtime
+        .stored()
         .sqlite_store()?
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))?
@@ -226,8 +235,8 @@ pub(crate) fn tear_down_auto_task_consumer(
     // without state, or a reset that could not delete them, left behind.
     // Reset may have exhausted a fetch deadline since the initial pin read.
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().environment().delivery_environment(),
     );
     let retained = source
         .retained_refs(&consumer)
@@ -250,7 +259,7 @@ pub(crate) fn tear_down_auto_task_consumer(
 /// The consumer key of a delivery definition. A host without a registered
 /// machine identity can never have evaluated one, so it has none.
 fn delivery_consumer(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     definition: &AutoTaskDefinition,
 ) -> Result<Option<String>, OrbitError> {
     if !matches!(definition.schedule, AutoTaskSchedule::Deliveries { .. })

@@ -22,10 +22,11 @@ use std::fmt;
 
 use super::adoption::{PassReads, RepairAuthority, RepairObservation, Verdict};
 use super::{
-    newest_own_delivery_leaf, plan_repair, repair_verdict, skip_detail_with_budget, start_repair,
+    plan_repair, repair_leaf, repair_verdict, skip_detail_with_budget, start_inherited_refresh,
+    start_repair,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 
 /// Why one task's out-of-run auto-fix was refused, or is unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,7 +107,7 @@ enum Mode {
 /// a start would answer, and `hold_code` names the delivery hold of a
 /// held leaf it hands back.
 pub fn task_pr_auto_fix_readiness(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     completion_done: bool,
 ) -> Result<Value, OrbitError> {
@@ -147,7 +148,7 @@ pub fn task_pr_auto_fix_readiness(
 /// started with `--complete` is resumed only under it. Returns the
 /// started repair as the drain pass reports one.
 pub fn start_task_pr_auto_fix(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     completion_done: bool,
     actor: Option<&str>,
@@ -164,7 +165,7 @@ pub fn start_task_pr_auto_fix(
 }
 
 fn task_pr_auto_fix(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     completion_done: bool,
     actor: Option<&str>,
@@ -176,37 +177,37 @@ fn task_pr_auto_fix(
             reason, detail,
         )))
     };
-    if let Some(owner) = rt.replica_owner_machine() {
+    if let Some(owner) = rt.base().replica_owner_machine() {
         return refuse(
             "replica_checkout",
             format!("this checkout is a replica of {owner}; repair the pull request there"),
         );
     }
-    if rt.is_write_free() {
+    if rt.stored().is_write_free() {
         return refuse(
             "write_free",
             "this dashboard is read-only (write-free mode)".to_string(),
         );
     }
-    if rt.resource_admission().throttle.is_some() {
+    if rt.host().resource_admission().throttle.is_some() {
         return refuse(
             "resource_throttled",
             "host resource pressure holds new runs; try again when it clears".to_string(),
         );
     }
     // An unknown task is a lookup error, not a refusal.
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     let refuse_skip = |observation: &mut RepairObservation, reason, detail: String| {
         if observation.pr_number.is_none() {
             observation.pr_number = task.github_pr_number().map(str::to_string);
         }
         refuse(
             reason,
-            skip_detail_with_budget(rt, task_id, observation, reason, &detail),
+            skip_detail_with_budget(rt.stored(), task_id, observation, reason, &detail),
         )
     };
-    let run = match newest_own_delivery_leaf(rt, task_id) {
-        Ok(Some(run)) => run,
+    let leaf = match repair_leaf(rt.stored(), &task) {
+        Ok(Some(leaf)) => leaf,
         Ok(None) => {
             return refuse(
                 "no_delivery_leaf",
@@ -230,22 +231,31 @@ fn task_pr_auto_fix(
         completion_done,
     };
     let mut reads = PassReads::fresh();
-    let verdict = match repair_verdict(rt, &run, task_id, &authority, &mut reads, observation, None)
-    {
-        Verdict::Repair(repair) => plan_repair(rt, &run, *repair, &mut reads),
+    let run = &leaf.run;
+    let verdict = match repair_verdict(
+        rt.host(),
+        &leaf,
+        task_id,
+        &authority,
+        &mut reads,
+        observation,
+        None,
+    ) {
+        Verdict::Repair(repair) => plan_repair(rt, run, *repair, &mut reads),
         verdict => verdict,
     };
-    match verdict {
-        Verdict::Repair(repair) if mode == Mode::Check => Ok(repair.summary(&run)),
-        Verdict::Repair(repair) => match start_repair(rt, &run, &authority, *repair) {
-            Verdict::Started(started) => Ok(started),
-            Verdict::Ignore(reason, detail) => refuse(reason, detail),
-            Verdict::Skip(reason, detail) => refuse_skip(observation, reason, detail),
-            Verdict::Repair(_) => refuse(
-                "resume_failed",
-                "the repair was decided but not started".to_string(),
-            ),
-        },
+    let started = match verdict {
+        Verdict::Repair(repair) if mode == Mode::Check => return Ok(repair.summary(run)),
+        Verdict::Refresh(refresh) if mode == Mode::Check => return Ok(refresh.summary(run)),
+        Verdict::Repair(repair) => start_repair(rt, run, &authority, *repair),
+        Verdict::Refresh(refresh) => start_inherited_refresh(rt, run, &authority, *refresh),
+        verdict => verdict,
+    };
+    match started {
+        Verdict::Repair(_) | Verdict::Refresh(_) => refuse(
+            "resume_failed",
+            "the repair was decided but not started".to_string(),
+        ),
         Verdict::Ignore(reason, detail) => refuse(reason, detail),
         Verdict::Skip(reason, detail) => refuse_skip(observation, reason, detail),
         Verdict::Started(started) => Ok(started),

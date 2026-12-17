@@ -2,12 +2,14 @@
 id: STD-03-concurrency-and-process-safety
 title: Concurrency and process safety — locks, channels, durable writes, state evolution, subprocess lifecycles, destructive operations, remote effects, test containment and resource bounds
 summary: Normative rules for async locking, bounded queues and waits, cleanup guards, atomic and locked durable writes, version skew and append-only migrations, subprocess supervision and process identity, pinned inputs and interference-scoped guards, ownership-proven destruction, outcome-unknown remote calls, test-fixture safety and resource ceilings; follow it in any project that runs concurrent code, spawns processes, talks to peers, or persists state.
-tags: [standard, concurrency, subprocess, testing, durability, migrations, git, rust, python]
-version: 2
+tags: [standard, rust]
+version: 3
+status: active
+concern: "Is this safe when two things run at once, when a process dies midway, and when two versions meet the same state?"
 created_date: 2026-09-26
-updated_date: 2026-11-25
+updated_date: 2026-12-08
 last_validated: 2026-09-26
-related: [STD-01-cli-surface, STD-02-rust-architecture-and-errors, STD-04-testing-and-verification, STD-05-security-boundaries]
+related: [STD-01-cli-surface, STD-02-architecture-and-errors, STD-04-testing-and-verification, STD-05-security-boundaries]
 binds:
   globs: ["**/*.rs"]
 ---
@@ -16,7 +18,7 @@ binds:
 
 These rules cover shared state, async locking, durable writes and how that state evolves, child processes, destructive and remote operations, and the tests that exercise them. Most of them come from failures the Orbit codebase has already had. Two of those failures took down the host that runs the constellation: the 2026-09-06 fork storm and the 2026-09-23 out-of-memory outage. The principles hold in any language. Rust specifics (lints, `Drop`, `std::process`) and Python equivalents appear where they apply. Orbit is the worked example here, not the audience. Orbit paths are relative to `codebases/orbit/`.
 
-The keywords MUST, MUST NOT and SHOULD are normative. A rule marked *review-only* in [`checks.md`](checks.md) has no automated gate, so a reviewer enforces it. Rule numbers are stable: v2 added R23 to R32 inside their clusters, so numbers do not run in order down the page.
+The keywords MUST, MUST NOT and SHOULD are normative. A rule marked *review-only* in [`checks.md`](checks.md) has no automated gate, so a reviewer enforces it. Rule numbers are stable: v2 added R23 to R32 and v3 added R33 and R34 inside their clusters, so numbers do not run in order down the page.
 
 This standard is a directory. This file holds the binding text: the rules, where they apply, and how to deviate. Beside it, [`why.md`](why.md) gives the reason for each rule, [`checks.md`](checks.md) the gate that enforces it, [`exemplars.md`](exemplars.md) worked examples in Orbit, and [`CHANGELOG.md`](CHANGELOG.md) what changed in each version.
 
@@ -51,6 +53,8 @@ This standard is a directory. This file holds the binding text: the rules, where
 - **R24.** A new or stricter validation rule MUST migrate or grandfather existing state that the old rule accepted: a config file, a persisted record, an identifier an earlier release minted. An old format stays readable even when it is no longer written. Where neither is possible, the refusal names the file or record and a repair that works without the tool, because a tool that refuses to load the state cannot be used to fix it.
 - **R25.** *(SHOULD)* A tool that installs default resources (config, templates, job definitions) into user-owned locations SHOULD reconcile them by provenance. It records a digest of what it last wrote, and it refreshes or retires a file only while the file's bytes still match that digest. A user-authored or user-modified file is preserved; a modified file that a release retires is moved aside, not deleted. Re-running init without a force flag SHOULD NOT reset a setting the user changed.
 - **R26.** *(SHOULD)* A fix to persisted state, installed resources or runtime behaviour SHOULD reach installs that already exist and processes that are already running, not only a fresh init. The upgrade path runs the *new* binary's migrations and resource reconciliation against existing state. Long-lived processes are drained and restarted onto the new binary, or they stay visibly marked as running the superseded one. Replacing the binary on disk is not a deploy.
+- **R33.** *No legacy support before the first release.* An application or tool whose repository has never published a release (no release tag in its repository) MUST NOT keep legacy support — no reader, importer, migration or compatibility shim — for a format or layout it has superseded. When a format or layout changes before the first release tag, the superseded code, tests and fixtures MUST be deleted rather than kept or moved into a legacy module.
+- **R34.** *Legacy duties start with the first release tag.* The obligations to retain, quarantine and migrate superseded formats, schemas or interfaces (`STD-02 §R16`, the compatibility exception of `STD-02 §R17`, `STD-02 §R44`, `STD-03 §R23`–`§R24`, and `STD-01 §R35`) begin with the repository's first release tag; before that tag, live code MUST read and write only the current shape.
 
 ### Subprocesses
 
@@ -92,14 +96,14 @@ This standard is a directory. This file holds the binding text: the rules, where
 
 - `universal`: R1 to R4, R11 to R22, R27 and R28. Any project with concurrency, child processes or tests.
 - `universal`, where the project does the thing: R29 and R30 for any code that deletes, resets or tears down; R31 for any code that sends requests to another process or host; R32 for any code that automates Git.
-- `stateful`: R5 to R10, and R23 to R26 (R25 and R26 are SHOULD). Any project that persists state across runs or processes.
+- `stateful`: R5 to R10, R23 to R26 (R25 and R26 are SHOULD), and R33 and R34. Any project that persists state across runs or processes.
 - `service`: R16, R22 and R26 bind hardest on long-running daemons, workers and timer jobs.
 - `rust`: the Rust gates in [`checks.md`](checks.md).
 
 ## Deviations
 
-An adopting repo that departs from a rule records a decision in its own design docs, citing `STD-03@2 §Rn` and the reason. It never edits its vendored copy of this standard.
+An adopting repo that departs from a rule records a decision in its own design docs, citing `STD-03@3 §Rn` and the reason. It never edits its vendored copy of this standard.
 
 Some deviations are expected, and the decision still needs to be recorded:
-- A platform without process groups (Windows) meets R11 to R14 with job objects, citing `STD-03@2 §R11`.
-- A host without a cgroup manager meets R16 and R22 with `setrlimit` (`RLIMIT_NPROC`) plus a loud warning, citing `STD-03@2 §R16`. Orbit's own fallback runs the worker in the caller's cgroup and warns once per process.
+- A platform without process groups (Windows) meets R11 to R14 with job objects, citing `STD-03@3 §R11`.
+- A host without a cgroup manager meets R16 and R22 with `setrlimit` (`RLIMIT_NPROC`) plus a loud warning, citing `STD-03@3 §R16`. Orbit's own fallback runs the worker in the caller's cgroup and warns once per process.

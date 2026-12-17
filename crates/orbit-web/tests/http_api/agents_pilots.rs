@@ -93,6 +93,7 @@ fn denial(
     let row = [id.to_string(), at.to_rfc3339(), arguments.to_string()];
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -150,9 +151,10 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                         now,
                     );
                 }
-                let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
-                    .unwrap()
-                    .unwrap();
+                let mut state =
+                    orbit_core::app::run::read_run_state(fixture.runtime.stored(), &run_id)
+                        .unwrap()
+                        .unwrap();
                 state.activity_crew_draws.clear();
                 if let Some(key) = key {
                     state.activity_crew_draws.insert(
@@ -177,7 +179,8 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                         },
                     );
                 }
-                orbit_core::app::run::write_run_state(&fixture.runtime, &run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run_id, &state)
+                    .unwrap();
                 let task = add_with_status(
                     &fixture,
                     &format!("piloted {index}"),
@@ -196,6 +199,7 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                 {
                     fixture
                         .runtime
+                        .stored()
                         .insert_invocation_trace_record(&InvocationInsertParams {
                             agent_execution_id: None,
                             job_run_id: run_id.clone(),
@@ -254,6 +258,7 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                     }
                     fixture
                         .runtime
+                        .stored()
                         .insert_invocation_trace_record(&InvocationInsertParams {
                             // Each round ran at its own effort; the repair
                             // round ran longest, so a run-wide longest
@@ -261,11 +266,12 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                             agent_execution_id: Some(
                                 fixture
                                     .runtime
+                                    .stored()
                                     .sqlite_store()
                                     .unwrap()
                                     .write(|tx| {
                                         tx.invocation().insert_agent_execution(
-                                            fixture.runtime.stores().jobs().workspace_id(),
+                                            fixture.runtime.stored().stores().jobs().workspace_id(),
                                             &run,
                                             activity,
                                             "fixture",
@@ -293,9 +299,10 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                         })
                         .unwrap();
                 }
-                let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &run)
-                    .unwrap()
-                    .unwrap();
+                let mut state =
+                    orbit_core::app::run::read_run_state(fixture.runtime.stored(), &run)
+                        .unwrap()
+                        .unwrap();
                 for (step, linked) in [
                     ("apply", false),
                     ("apply_repairs", false),
@@ -319,7 +326,7 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                         &[],
                         &["file:src/overlap.rs"],
                     );
-                    let operation = task::get_task_comments(&fixture.runtime, &task)
+                    let operation = task::get_task_comments(fixture.runtime.stored(), &task)
                         .unwrap()
                         .last()
                         .unwrap()
@@ -342,12 +349,13 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                     );
                     land(&fixture, &repo, &task, &["src/overlap.rs"], now);
                 }
-                orbit_core::app::run::write_run_state(&fixture.runtime, &run, &state).unwrap();
+                orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run, &state)
+                    .unwrap();
             }
             // Another run may mention the operation as part of a longer field.
             // Only exact structured operation ids can break the overlap tie.
             for run in ["jrun-overlap-0", "jrun-overlap-1"] {
-                let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, run)
+                let mut state = orbit_core::app::run::read_run_state(fixture.runtime.stored(), run)
                     .unwrap()
                     .unwrap();
                 for (_, operation) in overlap_operations.iter().filter(|(owner, _)| owner != run) {
@@ -356,7 +364,8 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                         .unwrap()
                         .push(json!({"operation_id": format!("prefix-{operation}-suffix")}));
                 }
-                orbit_core::app::run::write_run_state(&fixture.runtime, run, &state).unwrap();
+                orbit_core::app::run::write_run_state(fixture.runtime.stored(), run, &state)
+                    .unwrap();
             }
             let server = fixture.server(false);
             let card = json_ok(server.get(&format!(
@@ -695,12 +704,31 @@ fn pilots_grade_each_crew_against_landed_diffs() {
 }
 
 fn calibrated(fixture: &Fixture, repo: &std::path::Path, sample: CalibrationFixture<'_>) -> String {
+    let cost = sample.cost;
+    let (id, implementation) = assessed(fixture, repo, sample);
+    run_invocation(
+        fixture,
+        (&implementation, &id),
+        "implement_one",
+        "implement-model",
+        cost,
+    );
+    id
+}
+
+/// [`calibrated`]'s task and implementation run, with no invocation
+/// recorded: the task id and the implementation run id.
+fn assessed(
+    fixture: &Fixture,
+    repo: &std::path::Path,
+    sample: CalibrationFixture<'_>,
+) -> (String, String) {
     let CalibrationFixture {
         title,
         complexity,
         run,
         files,
-        cost,
+        cost: _,
         now,
     } = sample;
     let id = task::add_task(
@@ -745,37 +773,48 @@ fn calibrated(fixture: &Fixture, repo: &std::path::Path, sample: CalibrationFixt
         None,
         Some(TaskStatus::InProgress),
     );
+    land(fixture, repo, &id, files, now - Duration::hours(1));
+    (id, implementation)
+}
+
+/// One invocation of `activity` by `model` in a job run for a task.
+fn run_invocation(
+    fixture: &Fixture,
+    (run, task): (&str, &str),
+    activity: &str,
+    model: &str,
+    cost: Option<f64>,
+) {
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
-            job_run_id: implementation,
+            job_run_id: run.into(),
             account: None,
-            activity_id: "implement_one".into(),
+            activity_id: activity.into(),
             agent: "codex".into(),
             provider: None,
-            model: Some("implement-model".into()),
-            task_ids: vec![id.clone()],
+            model: Some(model.into()),
+            task_ids: vec![task.into()],
             trace: InvocationTrace {
                 provider_cost_usd: cost,
                 ..Default::default()
             },
         })
         .unwrap();
-    land(fixture, repo, &id, files, now - Duration::hours(1));
-    id
 }
 
 /// A lock wait on a path the holder reserved only through a pilot selector
-/// that covered none of its landed files is charged to the holder's pilot;
+/// that covered none of its landed files is shown only as a diagnostic;
 /// a wait on a path a useful selector reserved is not. An uncovered landed
 /// file the task's own lock request was refused on is a costly miss, one
 /// nothing contested is not. The observed tier cuts the cost ranking in the
 /// assessed proportions, and calibration counts the matrix diagonal.
 #[test]
-fn pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers() {
+fn pilots_report_waits_without_scoring_them_and_grade_misses_and_tiers() {
     isolated(
-        "agents_pilots::pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers",
+        "agents_pilots::pilots_report_waits_without_scoring_them_and_grade_misses_and_tiers",
         || {
             let fixture = Fixture::new();
             let repo = init_repo(&fixture);
@@ -811,22 +850,16 @@ fn pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers() {
             );
             let wasted = add(&fixture, "waits on the unused selector", &[], vec![]);
             let useful = add(&fixture, "waits on the useful selector", &[], vec![]);
-            denial(
-                &fixture,
-                "denial-wasted",
-                &wasted,
-                "src/held.rs",
-                ("reservation", "res-holder"),
-                now - Duration::hours(5),
-            );
-            reserve_request(
-                &fixture,
-                "res-wasted",
-                &[&wasted],
-                None,
-                &["src/held.rs"],
-                now - Duration::hours(3),
-            );
+            for waiter in [&wasted, &useful] {
+                append_event(
+                    &fixture,
+                    waiter,
+                    now - Duration::hours(6),
+                    "approved",
+                    None,
+                    Some(TaskStatus::Backlog),
+                );
+            }
             denial(
                 &fixture,
                 "denial-useful",
@@ -911,20 +944,105 @@ fn pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers() {
                 },
             );
 
+            // Hold all score inputs fixed while the wasted-path diagnostic changes.
+            let before = scorecard(&fixture, "30d");
+            for (minutes, status) in [
+                (240, TaskStatus::Review),
+                (238, TaskStatus::Done),
+                (180, TaskStatus::Backlog),
+            ] {
+                append_event(
+                    &fixture,
+                    &wasted,
+                    now - Duration::minutes(minutes),
+                    "updated",
+                    None,
+                    Some(status),
+                );
+            }
+            let closed = add_with_status(&fixture, "closed waiter", &[], vec![], TaskStatus::Done);
+            for (minutes, status) in [
+                (300, TaskStatus::Backlog),
+                (250, TaskStatus::Review),
+                (245, TaskStatus::Done),
+            ] {
+                append_event(
+                    &fixture,
+                    &closed,
+                    now - Duration::minutes(minutes),
+                    "updated",
+                    None,
+                    Some(status),
+                );
+            }
+            denial(
+                &fixture,
+                "stale-after-done",
+                &closed,
+                "src/held.rs",
+                ("task", &holder),
+                now - Duration::minutes(244),
+            );
+            // One hour before leaving backlog, one hour after re-entry.
+            // Neither the retry nor the post-close refusal starts a new wait.
+            for (id, minutes) in [("retry", 270), ("after-close", 237), ("reopened", 180)] {
+                denial(
+                    &fixture,
+                    id,
+                    &wasted,
+                    "src/held.rs",
+                    ("reservation", "res-holder"),
+                    now - Duration::minutes(minutes),
+                );
+            }
+            denial(
+                &fixture,
+                "denial-wasted",
+                &wasted,
+                "src/held.rs",
+                ("reservation", "res-holder"),
+                now - Duration::hours(5),
+            );
+            reserve_request(
+                &fixture,
+                "res-wasted",
+                &[&wasted],
+                None,
+                &["src/held.rs"],
+                now - Duration::hours(2),
+            );
             let card = scorecard(&fixture, "30d");
             assert_eq!(card["status"], "ok", "{card}");
             let a = row(&card, "pilot-a", "model-a");
             let b = row(&card, "pilot-b", "model-b");
             assert_eq!((&a["units"], &b["units"]), (&json!(3), &json!(2)));
             assert_eq!(
-                a["counts"]["lock_wait_hours"], 2,
+                stat(a, "lock_wait_hours"),
+                2,
                 "the two-hour wait on the unused selector, not the hour on the useful one"
             );
             assert_eq!(
                 a["counts"]["costly_misses"], 1,
                 "src/missed.rs was contested; src/quiet.rs was not"
             );
-            assert_eq!(b["counts"]["lock_wait_hours"], 0);
+            assert_eq!(stat(b, "lock_wait_hours"), 0);
+            assert_eq!(
+                stat(row(&before, "pilot-a", "model-a"), "lock_wait_hours"),
+                0
+            );
+            assert_eq!(card["fleet_average"], before["fleet_average"]);
+            for (old, new) in before["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(card["rows"].as_array().unwrap())
+            {
+                for key in ["model", "raw", "score", "interval", "counts", "per_100"] {
+                    assert_eq!(old[key], new[key], "{key}");
+                }
+                assert!(new["counts"].get("lock_wait_hours").is_none());
+                assert!(new["per_100"].get("lock_wait_hours").is_none());
+            }
             assert_eq!(b["counts"]["costly_misses"], 0);
 
             let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
@@ -938,9 +1056,11 @@ fn pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers() {
                 StdDuration::ZERO,
             )
             .unwrap();
-            let waits = &term(&detail, "lock_wait_hours")["tasks"];
-            assert_eq!(waits.as_array().unwrap().len(), 1, "{waits}");
-            assert_eq!(waits[0]["task_id"], holder, "charged to the holder");
+            for payload in [&card, &detail] {
+                let terms = payload["terms"].as_array().unwrap();
+                assert_eq!(terms.len(), 6);
+                assert!(terms.iter().all(|term| term["key"] != "lock_wait_hours"));
+            }
             let costly = &term(&detail, "costly_misses")["tasks"];
             assert_eq!(costly[0]["task_id"], holder, "{costly}");
 
@@ -993,10 +1113,18 @@ fn pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers() {
 
             let server = fixture.server(false);
             let strip = json_ok(server.get(&format!("/api/agents/attribution?{WS}&window=30d")));
-            assert_eq!(strip["owners"]["pilots"], 2, "{strip}");
+            assert_eq!(strip["owners"]["pilots"], 1, "{strip}");
             assert_eq!(
                 strip["charged"]["pilots"],
-                json!([{"crew": "pilot-a", "crews": ["pilot-a"], "model": "model-a", "reasoning_effort": "unknown", "effort_label": "effort unknown", "label": "model-a @ effort unknown", "problems": 2}]),
+                json!([{
+                    "crew": "pilot-a",
+                    "crews": ["pilot-a"],
+                    "model": "model-a",
+                    "reasoning_effort": "unknown",
+                    "effort_label": "effort unknown",
+                    "label": "model-a @ effort unknown",
+                    "problems": 1
+                }]),
                 "{strip}"
             );
         },
@@ -1105,18 +1233,110 @@ fn pilots_calibrate_only_placed_tasks() {
         let runtime = scorecard(&fixture, "30d");
         assert_eq!(runtime["rows"], card["rows"]);
         assert_eq!(runtime["terms"], card["terms"]);
-        let tool = fixture
-            .runtime
-            .run_tool(
-                "orbit.agents.scorecard",
-                json!({
-                    "role": "pilots", "window": "30d", "min_support": 1,
-                }),
-            )
-            .unwrap();
+        let tool = orbit_core::adapter::tool_execution::run_tool(
+            &fixture.runtime,
+            "orbit.agents.scorecard",
+            json!({
+                "role": "pilots", "window": "30d", "min_support": 1,
+            }),
+        )
+        .unwrap();
         assert_eq!(tool["rows"], card["rows"]);
         assert_eq!(tool["terms"], card["terms"]);
     });
+}
+
+/// Tier calibration prices each task by its implementation invocations
+/// alone: an unpriced review in the same run neither unprices a priced
+/// implementation nor drops it from placement, and a task whose run recorded
+/// only recovery spend, with no local implementation invocation, is not
+/// placed by that recovery cost.
+#[test]
+fn pilots_calibrate_by_implementation_cost_alone() {
+    isolated(
+        "agents_pilots::pilots_calibrate_by_implementation_cost_alone",
+        || {
+            let fixture = Fixture::new();
+            let repo = init_repo(&fixture);
+            let now = Utc::now();
+            seed_pilot_run(
+                &fixture,
+                "jrun-pilot-scoped",
+                "scoped",
+                "scoped-pilot-model",
+                now - Duration::hours(9),
+                now - Duration::hours(8),
+            );
+            let sample = |title, complexity, files, cost| CalibrationFixture {
+                title,
+                complexity,
+                run: "jrun-pilot-scoped",
+                files,
+                cost,
+                now,
+            };
+            // Priced low-tier implementation whose review ran unpriced.
+            let reviewed = calibrated(
+                &fixture,
+                &repo,
+                sample(
+                    "reviewed",
+                    TaskComplexity::Low,
+                    &["src/reviewed.rs"],
+                    Some(1.0),
+                ),
+            );
+            run_invocation(
+                &fixture,
+                ("jrun-implement-reviewed", &reviewed),
+                "landing_review",
+                "review-model",
+                None,
+            );
+            // Priced hard-tier implementation.
+            calibrated(
+                &fixture,
+                &repo,
+                sample("heavy", TaskComplexity::Hard, &["src/heavy.rs"], Some(5.0)),
+            );
+            // A low-tier task implemented elsewhere: its run recorded only
+            // priced recovery spend, dearer than either implementation.
+            let (recovered, run) = assessed(
+                &fixture,
+                &repo,
+                sample(
+                    "recovered",
+                    TaskComplexity::Low,
+                    &["src/recovered.rs"],
+                    None,
+                ),
+            );
+            run_invocation(
+                &fixture,
+                (&run, &recovered),
+                "final_recovery",
+                "recovery-model",
+                Some(9.0),
+            );
+
+            let card = scorecard(&fixture, "30d");
+            let scoped = row(&card, "scoped", "scoped-pilot-model");
+            assert_eq!(scoped["units"], 3);
+            assert_eq!(
+                scoped["term_units"]["tier_calibration"], 2,
+                "both priced implementations are placed: {scoped}"
+            );
+            assert_eq!(
+                stat(scoped, "tier_matrix")["not_placed"],
+                1,
+                "recovery spend never places the task"
+            );
+            assert_eq!(
+                scoped["counts"]["tier_calibration"], 2,
+                "placed by implementation cost, both tiers are on target"
+            );
+        },
+    );
 }
 
 /// Held assessments settle from task history alone, attributed to the pilot
@@ -1506,6 +1726,7 @@ fn pilots_report_recheck_and_full_runs_apart() {
                 );
                 fixture
                     .runtime
+                    .stored()
                     .insert_invocation_trace_record(&InvocationInsertParams {
                         agent_execution_id: None,
                         job_run_id: run_id.into(),

@@ -82,28 +82,38 @@ pub use tick::EvidenceFulfilmentTick;
 
 /// The job each tick dispatches, one run per fulfilment attempt.
 pub const REVIEW_EVIDENCE_FULFILMENT_JOB: &str = "review_evidence_fulfilment_pipeline";
+
 /// Audit command name every fulfilment decision is recorded under.
 pub const EVIDENCE_FULFILMENT_AUDIT: &str = "review.evidence_fulfilment";
+
 /// Fulfilment runs live at once; a CodeQL run or a test build is heavy on
 /// memory and disk.
 pub(crate) const MAX_ACTIVE_EVIDENCE_FULFILMENTS: usize = 1;
+
 /// Runs one hold may have: the first, plus reruns after a refusal that can
 /// clear without a decision (not enough disk, an unreachable candidate).
 pub(crate) const MAX_FULFILMENT_ATTEMPTS: usize = 3;
+
 /// Free space the state directory's filesystem needs before a run starts,
 /// when neither the job's `default_input` nor the run input names one: a
 /// CodeQL database, toolchain and Cargo build, or a test target's build.
 pub(crate) const DEFAULT_FULFILMENT_MIN_FREE_MIB: u64 = 30 * 1024;
+
 /// Run-input field naming the hold; every attempt for it shares the value.
 const HOLD_KEY_FIELD: &str = "hold_key";
+
 /// Run-input field the keyed admission matches: the hold key and attempt.
 const ATTEMPT_KEY_FIELD: &str = "attempt_key";
+
 /// Newest fulfilment runs scanned for capacity and keyed admission;
 /// per-hold attempt decisions use the task's full history.
 const RUN_SCAN_LIMIT: usize = 200;
+
 /// The fulfilment step's id in the shipped job.
 const FULFIL_STEP: &str = "fulfil";
+
 const TRIGGER_NAME: &str = "review-evidence-fulfilment";
+
 const TRIGGER_CONSUMER: &str = "clock-sweep";
 
 /// One requirement's run at the held commit, or its refusal.

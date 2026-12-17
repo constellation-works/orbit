@@ -15,13 +15,16 @@ use tempfile::TempDir;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
 
-use super::super::{Section, TaskCommitBoundary};
 use crate::Store;
+use crate::boundary::{Section, TaskCommitBoundary};
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
 
 const PARTITION: &str = "orbit-test-123456";
+
 const LOCK_TARGET: &str = "orbit.common.fs.file_lock";
+
 const STILL_WAITING: &str = "still waiting for advisory file lock; a holder may be hung";
+
 const HELD_PAST_THRESHOLD: &str = "advisory file lock held past its threshold";
 
 type Events = Arc<Mutex<Vec<BTreeMap<String, String>>>>;
@@ -221,9 +224,7 @@ fn a_partition_wait_names_its_exclusive_holder() {
             .expect("exclusive section");
     });
 
-    // A pending marker sends the ordinary section through recovery's reader
-    // check, which waits on the partition behind the replay.
-    std::fs::write(boundary.pending_marker_path(), "commit-test").expect("pending marker");
+    // An ordinary section waits behind the exclusive replay.
     let (result, events) = lock_events(|| boundary.enter_ordinary(|| Ok(())));
     release.send(()).expect("release holder");
     holder.join().expect("holder thread");

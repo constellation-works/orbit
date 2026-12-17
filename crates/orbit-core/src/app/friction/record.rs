@@ -6,7 +6,7 @@ use orbit_types::record::FrictionStatus;
 use serde_json::{Value, json};
 use std::str::FromStr;
 
-use crate::runtime::RuntimeKernel;
+use crate::runtime::Stored;
 use crate::unit::friction::{identify, record_to_json, render_applicability, workspace_names};
 
 /// The resolved source record, with the owning workspace's copy as
@@ -14,11 +14,11 @@ use crate::unit::friction::{identify, record_to_json, render_applicability, work
 /// Both ends carry their own canonical ID and origin workspace, so each stays
 /// addressable after the move.
 pub(super) fn rehome_to_json(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     outcome: FrictionRehomeOutcome,
     substitutions: Vec<(String, String)>,
 ) -> Result<Value, OrbitError> {
-    let source_workspace = runtime.workspace_id()?;
+    let source_workspace = runtime.base().workspace_id()?;
     let source_id = outcome.source.record.id.clone();
     let target_id = outcome.target.record.id.clone();
     let records = runtime.sqlite_store()?;

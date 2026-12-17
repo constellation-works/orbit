@@ -1,10 +1,10 @@
 use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_types::task::TaskStatus;
 
-use super::super::codec::{CLAIM, STATE};
-use super::super::{ClaimAuthority, decode, invalid};
 use crate::claim::TaskCoordination;
+use crate::claim::lifecycle::codec::{CLAIM, STATE};
 use crate::claim::lifecycle::decode_pulled_by;
+use crate::claim::lifecycle::{ClaimAuthority, decode, invalid};
 use crate::contract::*;
 use crate::repository::task_bundle::TaskBundleV2;
 
@@ -14,7 +14,7 @@ impl TaskCoordination {
     /// run, with the task in the status the claim's phase implies. Every claim
     /// mutation and every worker read fence stands on exactly these checks.
     /// `recovering` admits a failed claim for an operator's recovery.
-    pub(in super::super) fn claim_authority(
+    pub(in crate::claim::lifecycle) fn claim_authority(
         &self,
         auth: &ClaimInvocation,
         recovering: bool,

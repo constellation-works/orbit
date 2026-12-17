@@ -20,8 +20,10 @@ use orbit_tools::OrbitBuiltinAction;
 use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// How a claimed worker's call crosses the owner boundary. One exhaustive
 /// classification, so a new tool family or verb must be placed here before the
@@ -158,7 +160,7 @@ fn worker_route(action: OrbitBuiltinAction) -> Option<WorkerRoute> {
 }
 
 pub(crate) fn execute(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     action: OrbitBuiltinAction,
     input: &Value,
@@ -184,9 +186,9 @@ pub(crate) fn execute(
     let machine = session
         .process_machine_id
         .as_deref()
-        .or_else(|| runtime.automation_machine_identity());
+        .or_else(|| runtime.stored().automation_machine_identity());
     if machine != Some(binding.owner_machine_id.as_str())
-        || runtime.workspace_id()? != binding.owner_workspace_id
+        || runtime.base().workspace_id()? != binding.owner_workspace_id
     {
         return Err(OrbitError::PolicyDenied(
             "worker owner destination mismatch".into(),
@@ -198,18 +200,27 @@ pub(crate) fn execute(
             Ok(None)
         }
         WorkerRoute::TaskRead => match input.get("_worker_read").and_then(Value::as_str) {
-            Some(projection) => worker_read(runtime, input, binding, projection).map(Some),
+            Some(projection) => worker_read(runtime.stored(), input, binding, projection).map(Some),
             None => Ok(None),
         },
-        WorkerRoute::ArtifactRead => worker_artifact_read(runtime, session, binding, input),
+        WorkerRoute::ArtifactRead => {
+            worker_artifact_read(runtime.stored(), session, binding, input)
+        }
         WorkerRoute::PassThrough => Ok(None),
         WorkerRoute::ValidatedPassThrough => {
             binding.validate_arguments(input)?;
             Ok(None)
         }
         WorkerRoute::FrictionAdd => worker_friction_add(runtime, session, binding, input),
-        WorkerRoute::TaskAdd => worker_task_add(runtime, session, binding, input),
-        WorkerRoute::TaskWrite => worker_update(runtime, session, binding, input).map(Some),
+        WorkerRoute::TaskAdd => worker_task_add(runtime.stored(), session, binding, input),
+        WorkerRoute::TaskWrite => worker_update(
+            runtime,
+            session,
+            binding,
+            input,
+            matches!(action, OrbitBuiltinAction::Task(TaskVerb::ArtifactPut)),
+        )
+        .map(Some),
         WorkerRoute::Refuse => Err(OrbitError::PolicyDenied(
             "claimed worker operation requires its lifecycle boundary".into(),
         )),
@@ -218,18 +229,19 @@ pub(crate) fn execute(
 
 /// A claimed worker's friction filing as its owner's claim mutation.
 fn worker_friction_add(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     binding: &WorkerInvocation,
     input: &Value,
 ) -> Result<Option<Value>, OrbitError> {
     binding.validate_arguments(input)?;
     let parsed = FrictionVerb::Add.spec().parse_input(input.clone())?;
-    let model = claimed_friction_model(runtime, binding);
+    let model = claimed_friction_model(runtime.host(), binding);
     let (mut params, substitutions) = crate::app::friction::add_params(&parsed, Some(model))?;
+    params.actor = task::record_actor::write_provenance(runtime.base().actor_label()).actor;
     params.during_task = Some(binding.task_id.clone());
-    let taxonomy = crate::runtime::stored::friction::store_for(runtime)?.tags()?;
-    crate::app::friction::resolve_applicability(runtime, &mut params, &taxonomy)?;
+    let taxonomy = crate::runtime::stored::friction::store_for(runtime.stored())?.tags()?;
+    crate::app::friction::resolve_applicability(runtime.stored(), &mut params, &taxonomy)?;
     params.tags = orbit_common::governance::friction::normalize_friction_tags(
         params.tags,
         &taxonomy.into_iter().collect(),
@@ -256,33 +268,34 @@ fn worker_friction_add(
 /// a follower claim must not win an unrelated owner-local run that happens
 /// to share the ID [ORB-25701, ORB-14635]. An unknown local identity cannot
 /// establish the match, mirroring `task_run_is_local`.
-fn claimed_friction_model(runtime: &OrbitRuntime, binding: &WorkerInvocation) -> String {
+fn claimed_friction_model(runtime: &Host, binding: &WorkerInvocation) -> String {
     let trimmed = |value: &str| {
         let value = value.trim();
         (!value.is_empty()).then(|| value.to_string())
     };
-    let bound_run_is_local =
-        runtime.automation_machine_identity() == Some(binding.execution.machine_id.as_str());
+    let bound_run_is_local = runtime.stored().automation_machine_identity()
+        == Some(binding.execution.machine_id.as_str());
     if bound_run_is_local
-        && let Ok(Some(run)) = crate::app::run::get_job_run_backend(runtime, &binding.bound_run_id)
+        && let Ok(Some(run)) =
+            crate::app::run::get_job_run_backend(runtime.stored(), &binding.bound_run_id)
         && let Some(model) = run.crew_model.as_deref().and_then(trimmed)
     {
         return model;
     }
-    if let Ok(task) = task::get_task(runtime, &binding.task_id)
+    if let Ok(task) = task::get_task(runtime.stored(), &binding.task_id)
         && let Ok(Some(projection)) = runtime.resolved_crew_projection(&task)
         && let Some(model) = trimmed(&projection.model)
     {
         return model;
     }
-    runtime.actor().label.clone()
+    runtime.base().actor().label.clone()
 }
 
 /// A claimed worker's follow-up filing: validated here, created by ordinary
 /// task creation. [ORB-14792] A claimed review task's findings may also name
 /// the task in this workspace that introduced each, as `regression_from`.
 fn worker_task_add(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     session: &ToolSessionContext,
     binding: &WorkerInvocation,
     input: &Value,
@@ -316,7 +329,7 @@ fn worker_task_add(
 
 /// An owner-side read projection of a claimed worker's task show.
 fn worker_read(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &Value,
     binding: &WorkerInvocation,
     projection: &str,
@@ -362,10 +375,6 @@ fn worker_read(
         "task_metadata" => {
             return runtime.owner_task_metadata_page(input);
         }
-        // [ORB-22806] Regression-risk marks were removed. A follower still
-        // on an earlier build asks for them at each prompt; answer "no
-        // marks" until 2026-12-07 so it stays quiet, then delete the arm.
-        "regression_risk" => Ok(Value::Null),
         "status_index" => serde_json::to_value(task::task_status_index(runtime)?),
         "completion_by_complexity" => serde_json::to_value(
             task::task_completion_by_complexity(runtime)?
@@ -433,7 +442,7 @@ fn worker_read(
 /// A claimed worker's artifact read: the owner answers only the worker's own
 /// task, and only while its claim is active.
 fn worker_artifact_read(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     session: &ToolSessionContext,
     binding: &WorkerInvocation,
     input: &Value,
@@ -470,10 +479,11 @@ fn worker_artifact_read(
 /// A claimed worker's task update, or an artifact put, as its owner's claim
 /// mutation.
 fn worker_update(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     binding: &WorkerInvocation,
     input: &Value,
+    artifact_put: bool,
 ) -> Result<Value, OrbitError> {
     binding.validate_arguments(input)?;
     // Artifact attachments can reach the mutation receipt path, which
@@ -481,7 +491,7 @@ fn worker_update(
     // authority. Check the current claim first so a stale replay cannot
     // turn an old successful report upload into a new apparent success.
     if input.get("artifacts").is_some() {
-        require_active_claim(runtime, session)?;
+        require_active_claim(runtime.stored(), session)?;
     }
     if input
         .get("id")
@@ -545,6 +555,24 @@ fn worker_update(
             crate::app::task::admit_agent_artifact(artifact)?;
         }
     }
+    // The claim receipt can replay after another write to the same path.
+    // Keep the metadata of this mutation rather than the current manifest.
+    let stored_artifacts = if artifact_put {
+        Some(
+            artifacts
+                .iter()
+                .map(|artifact| {
+                    Ok(serde_json::json!({
+                        "path": orbit_types::task::canonical_artifact_path(&artifact.path)?,
+                        "size": artifact.content.len(),
+                        "media_type": artifact.media_type,
+                    }))
+                })
+                .collect::<Result<Vec<_>, OrbitError>>()?,
+        )
+    } else {
+        None
+    };
     let mutation = ClaimMutation::Update(ClaimWorkerUpdate {
         plan: orbit_common::protocol::tool_input::optional_raw_string(input, "plan")?,
         context_files: orbit_common::protocol::tool_input::optional_csv_or_string_list_alias(
@@ -564,7 +592,11 @@ fn worker_update(
         },
         ..Default::default()
     });
-    apply(runtime, session, mutation, Vec::new())
+    let mut response = apply(runtime, session, mutation, Vec::new())?;
+    if let (Some(artifacts), Some(object)) = (stored_artifacts, response.as_object_mut()) {
+        object.insert("stored_artifacts".into(), Value::Array(artifacts));
+    }
+    Ok(response)
 }
 
 fn optional_field<T: serde::de::DeserializeOwned>(
@@ -601,10 +633,7 @@ fn worker_auth(binding: &orbit_types::tool::WorkerInvocation) -> ClaimInvocation
 /// superseded, or bound to another run, the read is refused as `stale_claim`
 /// whatever the worker's own records still show — a claimed reviewer's
 /// manifest read through its run's broker included.
-fn require_active_claim(
-    runtime: &OrbitRuntime,
-    session: &ToolSessionContext,
-) -> Result<(), OrbitError> {
+fn require_active_claim(runtime: &Stored, session: &ToolSessionContext) -> Result<(), OrbitError> {
     let binding = session
         .worker_invocation
         .as_ref()
@@ -624,7 +653,7 @@ fn require_active_claim(
 }
 
 fn apply(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     mutation: ClaimMutation,
     friction_tag_substitutions: Vec<(String, String)>,
@@ -642,19 +671,20 @@ fn apply(
             .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
         blake3::hash(&bytes).to_hex().to_string()
     };
-    let result = task::mutate_execution_claim(runtime, Some(&auth), &mutation_id, &mutation)?;
+    let result =
+        task::mutate_execution_claim(runtime.host(), Some(&auth), &mutation_id, &mutation)?;
     if let Some(record) = result.friction {
-        let store = crate::runtime::stored::friction::store_for(runtime)?;
+        let store = crate::runtime::stored::friction::store_for(runtime.stored())?;
         let stored = store.show(&record.id)?.ok_or_else(|| {
             OrbitError::not_found(orbit_common::NotFoundKind::Friction, &record.id)
         })?;
         return crate::app::friction::submitted_record_json(
-            runtime,
+            runtime.stored(),
             &store,
             stored,
             friction_tag_substitutions,
         );
     }
-    let task = task::get_task(runtime, &binding.task_id)?;
+    let task = task::get_task(runtime.stored(), &binding.task_id)?;
     crate::app::task::serialize_task(runtime, &task)
 }

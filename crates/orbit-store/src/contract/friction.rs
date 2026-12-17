@@ -7,6 +7,7 @@ use std::path::PathBuf;
 /// Everything `orbit.friction` action `add` needs to allocate and persist a record.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FrictionAddParams {
+    pub actor: Option<Box<orbit_types::identity::RecordActor>>,
     pub model: String,
     /// The record's handle. Pass the author's title or `None` to derive one
     /// from the body.
@@ -136,7 +137,16 @@ pub struct IdentifiedFriction {
 pub struct FrictionReadFilter {
     pub page: FrictionListFilter,
     pub applicable_workspace_id: Option<String>,
+    /// Tags a record must carry. The requested and stored tags both use the
+    /// shared per-character case fold (`unicode_lower`) for comparison, so
+    /// `Σ`, `σ` and `ς` compare equal in friction tag filters.
     pub tags: Vec<String>,
+    /// Tags a record must not carry, matched with the same shared case fold
+    /// as `tags`.
+    pub exclude_tags: Vec<String>,
+    /// Lowercase tag prefixes, each ending in `:`; a record carrying a tag
+    /// that starts with one is dropped.
+    pub exclude_tag_namespaces: Vec<String>,
 }
 
 /// Friction count for one reporting model label, as `orbit.friction.stats`

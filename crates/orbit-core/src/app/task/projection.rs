@@ -12,6 +12,8 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use super::write::insert_delivery_attention;
+use crate::app::task::DeliveryAttentionRead;
 use crate::app::task::{
     DashboardPageReads, job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
     summary_status_transitions, task_detail_with_dashboard_extras, tasks_in_pilot_preparation,
@@ -19,8 +21,10 @@ use crate::app::task::{
 use crate::app::task::{PullRequestLinks, TaskOsReadout, TaskRow};
 use crate::app::task::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessEstimator};
 use crate::app::task::{TaskAgentPort, TaskAutomationPort, TaskRunReadPort};
+use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
-use crate::{OrbitError, OrbitRuntime, ResolvedCrewProjection, Task, TaskStatus};
+use crate::{OrbitError, ResolvedCrewProjection, Task, TaskStatus};
 
 /// Marker the list rows carry so a client can tell a summary from the full
 /// projection without probing for absent keys.
@@ -55,7 +59,7 @@ pub(super) struct TaskListProjection {
     registry: ConfiguredCrewRegistryProjection,
     os_readout: Result<TaskOsReadout, String>,
     local_machine_id: Option<String>,
-    delivery_attention: BTreeMap<String, Value>,
+    delivery_attention: DeliveryAttentionRead,
     /// The branch each row's local run recorded, read once for the page.
     run_branches: BTreeMap<String, String>,
     /// Read once, on the page's first proposed or backlog row.
@@ -69,17 +73,20 @@ pub(super) struct TaskListProjection {
 }
 
 impl TaskListProjection {
-    pub(super) fn new(runtime: &OrbitRuntime) -> Self {
+    pub(super) fn new(runtime: &Host) -> Self {
         Self {
-            registry: runtime.configured_crew_registry_projection(),
+            registry: runtime.base().configured_crew_registry_projection(),
             os_readout: TaskOsReadout::new(runtime).map_err(|error| error.to_string()),
-            local_machine_id: runtime.automation_machine_identity().map(str::to_string),
-            delivery_attention: BTreeMap::new(),
+            local_machine_id: runtime
+                .stored()
+                .automation_machine_identity()
+                .map(str::to_string),
+            delivery_attention: DeliveryAttentionRead::default(),
             run_branches: BTreeMap::new(),
             preparing: OnceCell::new(),
             pilot: OnceCell::new(),
             active_triage: OnceCell::new(),
-            pull_request_links: PullRequestLinks::new(runtime),
+            pull_request_links: PullRequestLinks::new(runtime.base()),
             riskiness: None,
         }
     }
@@ -96,8 +103,8 @@ impl TaskListProjection {
         self
     }
 
-    pub(super) fn with_delivery_attention(mut self, map: BTreeMap<String, Value>) -> Self {
-        self.delivery_attention = map;
+    pub(super) fn with_delivery_attention(mut self, read: DeliveryAttentionRead) -> Self {
+        self.delivery_attention = read;
         self
     }
 
@@ -119,7 +126,7 @@ impl TaskListProjection {
     /// for pilot evidence, pilot preparation and active triage/recovery bindings.
     pub(super) fn row_to_json(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         row: &TaskRow,
         status_by_id: &BTreeMap<String, TaskStatus>,
     ) -> Result<Value, OrbitError> {
@@ -169,7 +176,7 @@ impl TaskListProjection {
             "pilot_warnings".into(),
             json!(
                 crate::app::task::pilot::observe_task_pilot_warning_findings(
-                    runtime,
+                    runtime.stored(),
                     task,
                     &row.comments
                 )
@@ -217,9 +224,7 @@ impl TaskListProjection {
         if let Some(branch) = self.run_branches.get(&task.id) {
             object.insert("job_run_branch".to_string(), json!(branch));
         }
-        if let Some(attention) = self.delivery_attention.get(&task.id) {
-            object.insert("delivery_attention".to_string(), attention.clone());
-        }
+        insert_delivery_attention(&mut object, &task.id, Some(&self.delivery_attention));
         let triage = self
             .active_triage
             .get_or_init(|| {
@@ -278,10 +283,7 @@ pub fn stamp_human_crew(object: &mut Map<String, Value>, human: Option<&HumanCre
 
 /// [`stamp_human_crew`] for a task object built outside the list projection,
 /// classified by `runtime`'s registry from the object's own `crew` value.
-pub(super) fn stamp_human_crew_from_runtime(
-    runtime: &OrbitRuntime,
-    object: &mut Map<String, Value>,
-) {
+pub(super) fn stamp_human_crew_from_runtime(runtime: &Host, object: &mut Map<String, Value>) {
     let human = runtime.human_crew(object.get("crew").and_then(Value::as_str));
     stamp_human_crew(object, human.as_ref());
 }
@@ -330,7 +332,7 @@ pub(super) fn task_riskiness_json(
 /// the bundled request does not scan them twice; `GET /api/tasks/:id` passes
 /// the default.
 pub(super) fn task_detail_json(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
     riskiness: Option<&dyn TaskRiskinessEstimator>,
@@ -343,12 +345,12 @@ pub(super) fn task_detail_json(
             "riskiness".to_string(),
             task_riskiness_json(riskiness, &row.task),
         );
-        stamp_human_crew_from_runtime(runtime, object);
+        stamp_human_crew_from_runtime(runtime.host(), object);
         let job = crate::app::port::TaskJob(runtime);
         job.attach_task_run_detail(row, object)?;
         // Detail-only: the piloted, reviewed and recovered hands read pilot
         // runs, the review ledger and recovery invocations.
-        let agent = crate::app::port::TaskAgent(runtime);
+        let agent = crate::app::port::TaskAgent(runtime.host());
         let hands = agent.task_handled_by(row);
         if !hands.is_empty() {
             object.insert("handled_by".to_string(), Value::Array(hands));

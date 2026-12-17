@@ -35,9 +35,15 @@ spec:
     as a friction; `pr_open` names the tests and their rerun evidence.
     With `ownership_base_sha`, every path the candidate changed since that
     commit is first attributed to the delivered tasks; a path no selector owns
-    widens a task's selectors with review provenance rather than failing. An
-    empty requirement list runs nothing and records
-    `skipped_no_required_commands`. A candidate whose delivered tasks all
+    widens a task's selectors with review provenance rather than failing. With
+    `base_synchronized` true, `workflow.post_sync_check_commands` (such as a
+    workspace type-check) run first, so a clean rebase that no longer builds
+    fails the step before anything is published. An empty requirement list
+    with no such checks runs nothing and records
+    `skipped_no_required_commands`. A candidate that is still the
+    `ownership_base_sha` head and was not rewritten (`base_synchronized` not
+    true) has nothing new to validate and records
+    `skipped_unchanged_candidate`. A candidate whose delivered tasks all
     carry `skip-validation` and whose every changed path since `base_sha`
     matches `workflow.light_delivery_paths` runs nothing and records
     `skipped_light_delivery`, and each task's history records the decision.
@@ -72,6 +78,11 @@ spec:
       # their selectors for any path settlement did not already cover.
       ownership_base_sha:
         type: [string, "null"]
+      # True when base synchronization rewrote the candidate onto new base
+      # commits: `workflow.post_sync_check_commands` then run before the
+      # required list.
+      base_synchronized:
+        type: [boolean, "null"]
   output_schema_json:
     type: object
     required: [phase, decision, commands, validation]
@@ -80,7 +91,7 @@ spec:
         type: string
       decision:
         type: string
-        enum: [passed, passed_with_known_red, passed_with_flaky_tests, skipped_no_required_commands, skipped_light_delivery]
+        enum: [passed, passed_with_known_red, passed_with_flaky_tests, skipped_no_required_commands, skipped_light_delivery, skipped_unchanged_candidate]
       note:
         type: string
         description: Why no command ran, when the requirement list is empty or the light-delivery skip applied.

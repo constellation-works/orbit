@@ -12,7 +12,7 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -119,17 +119,17 @@ pub(crate) fn seed_store(global: &Path) {
 }
 
 /// Open a fresh workspace under `root`, seeded from the template when `seeded`.
-fn open(root: &Path, seeded: bool) -> OrbitRuntime {
+fn open(root: &Path, seeded: bool) -> Run {
     let global = root.join("global");
     let workspace = root.join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
     if seeded {
         seed_store(&global);
     }
-    OrbitRuntime::from_roots(&global, &workspace).unwrap()
+    orbit_core::composition::from_roots(&global, &workspace).unwrap()
 }
 
-fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
+fn add_task(runtime: &Run, title: &str) -> String {
     task::add_task(
         runtime,
         TaskAddParams {
@@ -170,9 +170,9 @@ fn a_templated_store_is_a_private_fresh_store() {
         add_task(&fresh, "Written by an unseeded fixture"),
         "a templated store allocates the first task id a migrated store does"
     );
-    assert_eq!(task::list_tasks(&writer).unwrap().len(), 1);
+    assert_eq!(task::list_tasks(writer.stored()).unwrap().len(), 1);
     assert!(
-        task::list_tasks(&sibling).unwrap().is_empty(),
+        task::list_tasks(sibling.stored()).unwrap().is_empty(),
         "another fixture's templated store must not see this fixture's task"
     );
 }
@@ -183,7 +183,7 @@ fn a_later_row_starts_from_an_unwritten_template() {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = open(root.path(), true);
     assert!(
-        task::list_tasks(&runtime).unwrap().is_empty(),
+        task::list_tasks(runtime.stored()).unwrap().is_empty(),
         "an earlier row's task reached the shared store template"
     );
 }

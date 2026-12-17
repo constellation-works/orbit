@@ -9,10 +9,13 @@ use orbit_engine::{Dispatch, ReviewGate, RunLifecycle};
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::handoff::already_landed_scope;
 
-use super::super::claimed_review::ToOwner;
-use super::super::*;
+use crate::distributed_drain::claimed_review::ToOwner;
+use crate::distributed_drain::*;
 
 pub(crate) const CHECK: &str = "git diff --exit-code";
+
+pub(crate) const NO_DIFF_ROUTES: [&str; 2] =
+    ["task_claimed_pr_pipeline", "task_claimed_local_pipeline"];
 
 /// The hosts a clean-leaf fixture runs on: the follower's extra config and
 /// each side's host OS, when the case pins one.
@@ -20,22 +23,6 @@ pub(crate) struct FixtureHosts<'a> {
     pub(crate) follower_config: &'a str,
     pub(crate) owner_os: Option<orbit_types::task::HostOs>,
     pub(crate) follower_os: Option<orbit_types::task::HostOs>,
-}
-
-pub(crate) fn engine_action(
-    host: &OrbitRuntime,
-    action: &str,
-    input: &Value,
-) -> Result<Value, OrbitError> {
-    orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(host),
-        action,
-        &json!({}),
-        input,
-        false,
-        &Default::default(),
-        None,
-    )
 }
 
 /// A review baseline gate the follower's own sandbox could not fully run,
@@ -46,26 +33,6 @@ pub(crate) struct Gate {
     pub(crate) _dir: TempDir,
     pub(crate) script: PathBuf,
     pub(crate) runs: PathBuf,
-}
-
-/// Which hosts' `review.baseline_commands` name the [`Gate`]. Per-host
-/// configuration is untracked, so the replica's copy can drift from the
-/// owner's [ORB-15622].
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GateOn {
-    Both,
-    OwnerOnly,
-    FollowerOnly,
-}
-
-impl GateOn {
-    pub(crate) fn owner(self) -> bool {
-        self != Self::FollowerOnly
-    }
-
-    pub(crate) fn follower(self) -> bool {
-        self != Self::OwnerOnly
-    }
 }
 
 impl Gate {
@@ -188,74 +155,14 @@ impl RedCheck {
     }
 }
 
-/// Preserve the real owner/claim boundary while enforcing the production
-/// MCP line ceiling without allocating a giant serialized response.
-pub(crate) struct EvidenceOwner {
-    pub(crate) owner: ToOwner,
-    pub(crate) reads: Arc<Mutex<Vec<(String, Value)>>>,
-    pub(crate) lose_read: Arc<Mutex<bool>>,
-}
-
-impl OwnerCoordinator for EvidenceOwner {
-    fn call(
-        &self,
-        name: &str,
-        input: Value,
-        session: ToolSessionContext,
-    ) -> Result<Value, OrbitError> {
-        self.reads
-            .lock()
-            .unwrap()
-            .push((name.into(), input.clone()));
-        let answer = self.owner.call(name, input, session)?;
-        if name == "orbit.task.artifact.get" && std::mem::take(&mut *self.lose_read.lock().unwrap())
-        {
-            return Err(OrbitError::OutcomeUnknown {
-                mcp_call_id: "lost-evidence-read".into(),
-                message: "reply lost after owner read the named artifact".into(),
-            });
-        }
-        pub(crate) struct Count(usize);
-        impl std::io::Write for Count {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                self.0 += bytes.len();
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let mut count = Count(0);
-        serde_json::to_writer(&mut count, &answer).unwrap();
-        // Ordinary output alone suffices to overflow; MCP also mirrors it
-        // into a text block. Never raise the production 64 MiB ceiling.
-        if count.0 > 67_108_864 {
-            return Err(OrbitError::OutcomeUnknown {
-                mcp_call_id: format!("oversize-{name}"),
-                message: format!(
-                    "owner reply exceeds MCP 67108864-byte line ceiling ({} bytes)",
-                    count.0
-                ),
-            });
-        }
-        Ok(answer)
-    }
-}
-
-/// Evidence prepared on the owner before admission; every case still owns its
-/// task, store and artifact bytes. A clean-tree report is optional independently
-/// of whether there is unrelated media already in the task bundle.
-pub(crate) struct EvidenceSeed<'a> {
-    pub(crate) report: bool,
-    pub(crate) artifacts: &'a [TaskArtifact],
-}
-
-impl From<bool> for EvidenceSeed<'_> {
-    fn from(report: bool) -> Self {
-        Self {
-            report,
-            artifacts: &[],
-        }
+impl RedCheck {
+    /// From now on the command runs `body` wherever it runs, still counted.
+    pub(crate) fn runs_as(&self, body: &str) {
+        std::fs::write(
+            &self.script,
+            format!("echo ran >> '{}'\n{body}\n", self.runs.display()),
+        )
+        .unwrap();
     }
 }
 
@@ -265,87 +172,11 @@ pub(crate) struct CleanLeaf {
     pub(crate) drain: String,
     pub(crate) leaf: String,
     pub(crate) task: String,
-    pub(crate) bound: OrbitRuntime,
+    pub(crate) bound: Run,
     pub(crate) base: String,
     pub(crate) input: Value,
     pub(crate) evidence_reads: Arc<Mutex<Vec<(String, Value)>>>,
     pub(crate) lose_evidence_read: Arc<Mutex<bool>>,
-}
-
-/// Seed the unobserved clean Git graph in-process. Every leaf still has its
-/// own objects, index, refs and bare origin, and its commit names its real task.
-/// Production actions below continue to use their ordinary Git subprocesses.
-pub(crate) fn prepare_clean_owner(pair: &Pair, task: &str) -> String {
-    let url = "https://github.com/owner/repository.git";
-    let repo = &pair.owner_repo;
-    std::fs::write(repo.join(".gitignore"), "/.orbit/\n").unwrap();
-    let owner = git2::Repository::init_opts(
-        repo,
-        git2::RepositoryInitOptions::new().initial_head("main"),
-    )
-    .unwrap();
-    let mut index = owner.index().unwrap();
-    index
-        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
-        .unwrap();
-    index.write().unwrap();
-    let tree = owner.find_tree(index.write_tree().unwrap()).unwrap();
-    let author = git2::Signature::now("Orbit Test", "test@orbit.invalid").unwrap();
-    let base = owner
-        .commit(
-            Some("HEAD"),
-            &author,
-            &author,
-            &format!("Deliver [{task}]"),
-            &tree,
-            &[],
-        )
-        .unwrap();
-    let origin = repo.with_file_name("origin.git");
-    git2::Repository::init_opts(
-        &origin,
-        git2::RepositoryInitOptions::new()
-            .bare(true)
-            .initial_head("main"),
-    )
-    .unwrap();
-    let redirect = format!("url.{}.insteadOf", origin.display());
-    owner.config().unwrap().set_str(&redirect, url).unwrap();
-    owner
-        .remote("origin", url)
-        .unwrap()
-        .push(&["refs/heads/main:refs/heads/main"], None)
-        .unwrap();
-    base.to_string()
-}
-
-/// Match the replica's initial fetch/reset after the leaf has been admitted.
-pub(crate) fn prepare_clean_follower(pair: &Pair, task: &str, base: &str) {
-    let url = "https://github.com/owner/repository.git";
-    let redirect = format!(
-        "url.{}.insteadOf",
-        pair.owner_repo.with_file_name("origin.git").display()
-    );
-    let follower = git2::Repository::init_opts(
-        &pair.follower_repo,
-        git2::RepositoryInitOptions::new().initial_head("main"),
-    )
-    .unwrap();
-    follower.config().unwrap().set_str(&redirect, url).unwrap();
-    follower
-        .remote("origin", url)
-        .unwrap()
-        .fetch(&["main"], None, None)
-        .unwrap();
-    let commit = follower
-        .find_commit(git2::Oid::from_str(base).unwrap())
-        .unwrap();
-    follower
-        .reset(commit.as_object(), git2::ResetType::Hard, None)
-        .unwrap();
-    let branch = format!("orbit/{task}");
-    follower.branch(&branch, &commit, false).unwrap();
-    follower.set_head(&format!("refs/heads/{branch}")).unwrap();
 }
 
 impl CleanLeaf {
@@ -617,12 +448,12 @@ impl CleanLeaf {
         let config = naming(gated.is_some_and(GateOn::follower)) + follower_config;
         let mut pair = match owner_os {
             Some(os) => Pair::with_owner_host(&owner_config, "", &[None], |owner| {
-                owner.with_host_os(Some(os))
+                orbit_core::runtime::with_host_os(owner, Some(os))
             }),
             None => Pair::with_owner_config(&owner_config, &[None]),
         };
         if let Some(os) = follower_os {
-            pair.follower = pair.follower.clone().with_host_os(Some(os));
+            pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(os));
         }
         let task = pair.tasks[0].clone();
         let base = prepare_clean_owner(&pair, &task);
@@ -661,29 +492,37 @@ impl CleanLeaf {
         let claim = record.receipt.as_ref().unwrap().claim.as_ref().unwrap();
         let evidence_reads = Arc::new(Mutex::new(Vec::new()));
         let lose_evidence_read = Arc::new(Mutex::new(false));
-        let bound =
-            OrbitRuntime::from_roots(&pair.follower.global_root(), &follower.join(".orbit"))
-                .unwrap()
-                .with_automation_machine_identity(Some(FOLLOWER.into()))
-                .with_coordination_write_owner(Some(OWNER.into()))
-                .with_drain_owner_transport(pair.wire.clone())
-                .with_worker_invocation(
-                    WorkerInvocation {
-                        owner_machine_id: OWNER.into(),
-                        owner_workspace_id: record.destination.owner_workspace_id.clone(),
-                        owner_destination: record.destination.selector.clone(),
-                        task_id: task.clone(),
-                        claim_id: claim.claim_id.clone(),
-                        execution: claim.executed_on.clone(),
-                        bound_run_id: leaf.clone(),
-                    },
-                    Arc::new(EvidenceOwner {
-                        owner: ToOwner(pair.wire.owner.clone()),
-                        reads: evidence_reads.clone(),
-                        lose_read: lose_evidence_read.clone(),
-                    }),
-                )
-                .unwrap();
+        let bound = orbit_core::runtime::with_worker_invocation(
+            orbit_core::runtime::with_drain_owner_transport(
+                orbit_core::runtime::with_coordination_write_owner(
+                    orbit_core::runtime::with_automation_machine_identity(
+                        orbit_core::composition::from_roots(
+                            &pair.follower.base().global_root(),
+                            &follower.join(".orbit"),
+                        )
+                        .unwrap(),
+                        Some(FOLLOWER.into()),
+                    ),
+                    Some(OWNER.into()),
+                ),
+                pair.wire.clone(),
+            ),
+            WorkerInvocation {
+                owner_machine_id: OWNER.into(),
+                owner_workspace_id: record.destination.owner_workspace_id.clone(),
+                owner_destination: record.destination.selector.clone(),
+                task_id: task.clone(),
+                claim_id: claim.claim_id.clone(),
+                execution: claim.executed_on.clone(),
+                bound_run_id: leaf.clone(),
+            },
+            Arc::new(EvidenceOwner {
+                owner: ToOwner(pair.wire.owner.clone()),
+                reads: evidence_reads.clone(),
+                lose_read: lose_evidence_read.clone(),
+            }),
+        )
+        .unwrap();
         let bound = calm_host(bound);
         let input = json!({
             "job_run_id": leaf, "run_id": leaf, "scope": "all",
@@ -814,7 +653,7 @@ impl CleanLeaf {
                         .is_some_and(|path| path.starts_with("qa/"))),
             "verification must never request unrelated media payloads"
         );
-        let retained = task::get_task_artifacts(&self.pair.wire.owner, &self.task).unwrap();
+        let retained = task::get_task_artifacts(self.pair.wire.owner.stored(), &self.task).unwrap();
         for artifact in artifacts {
             let kept = retained
                 .iter()
@@ -956,8 +795,8 @@ impl CleanLeaf {
         resume.record_step(2, JobRunState::Success, Some(committed), None);
         let audit = V2AuditWriter::with_disk_sinks(
             &self.pair.follower_repo.join(".orbit/tmp/pipeline-audit"),
-            self.bound.stores().host_store().clone(),
-            self.bound.workspace_id().unwrap(),
+            self.bound.stored().stores().host_store().clone(),
+            self.bound.base().workspace_id().unwrap(),
             &self.leaf,
             "clean-leaf-fixture",
             Some(&self.pair.follower_repo),
@@ -1010,173 +849,6 @@ impl CleanLeaf {
             "NoDiff creates no PR: {task:#}"
         );
     }
-}
-
-/// The frozen batch an owner's after-landing review consumer admits for
-/// `task`: one delivery on the `reviewed` branch, published beside `main`
-/// so the clean base the leaf reviews does not move.
-pub(crate) fn reviewed_batch(
-    fixture: &CleanLeaf,
-) -> orbit_types::workflow::automation::BatchAttempt {
-    use orbit_types::workflow::automation::{
-        BatchAttempt, BatchState, CoverageBatch, CoverageClass, Delivery,
-    };
-    let repo = &fixture.pair.owner_repo;
-    git(repo, &["checkout", "-q", "-b", "reviewed"]);
-    std::fs::write(repo.join("src/reviewed.rs"), "fn reviewed() {}\n").unwrap();
-    git(repo, &["add", "src/reviewed.rs"]);
-    git(repo, &["commit", "-q", "-m", "Squash-merge #42"]);
-    git(repo, &["push", "-q", "origin", "HEAD:refs/heads/reviewed"]);
-    git(repo, &["checkout", "-q", "main"]);
-    git(repo, &["fetch", "-q", "origin"]);
-    let revision = |spec: &str| {
-        let commit = git(repo, &["rev-parse", spec]).trim().to_string();
-        let tree = git(repo, &["rev-parse", &format!("{commit}^{{tree}}")]);
-        SourceRevision {
-            commit,
-            tree: tree.trim().to_string(),
-        }
-    };
-    let (before, after) = (revision(&fixture.base), revision("reviewed"));
-    let owner = &fixture.pair.wire.owner;
-    let consumer = format!(
-        "{OWNER}/{}/auto-task/landed-review",
-        owner.workspace_id().unwrap()
-    );
-    BatchAttempt {
-        batch: CoverageBatch {
-            schema_version: 1,
-            id: "batch-reviewed".into(),
-            consumer,
-            epoch: "epoch".into(),
-            repository: "owner/repository".into(),
-            branch: "reviewed".into(),
-            coverage: CoverageClass::LandedCodeReviewV1,
-            from_exclusive: before.clone(),
-            through_inclusive: after.clone(),
-            commits: vec![after.commit.clone()],
-            deliveries: vec![Delivery {
-                key: "pr:owner/repository:reviewed:42".into(),
-                repository: "owner/repository".into(),
-                branch: "reviewed".into(),
-                before,
-                commits: vec![after.commit.clone()],
-                after,
-                task_ids: vec![],
-                unattributed: None,
-                evidence_reference: "pull:42".into(),
-                evidence_digest: "digest".into(),
-                landed_at: Utc::now(),
-            }],
-            exclusions: vec![],
-            created_at: Utc::now(),
-            max_attempts: 1,
-            retry_until: Utc::now() + chrono::Duration::hours(4),
-        },
-        input_digest: "input-digest".into(),
-        attempt: 1,
-        action_key: "automation:batch-reviewed:1".into(),
-        action_id: Some(fixture.task.clone()),
-        state: BatchState::Admitted,
-        reason: None,
-        retry_after: None,
-        reissue: None,
-    }
-}
-
-/// Record `attempt` as its consumer's admitted action on the owner.
-pub(crate) fn admit(
-    owner: &OrbitRuntime,
-    attempt: &orbit_types::workflow::automation::BatchAttempt,
-) {
-    use orbit_types::workflow::automation::AutomationState;
-    let from = attempt.batch.from_exclusive.clone();
-    let baseline = AutomationState {
-        members: None,
-        consumer: attempt.batch.consumer.clone(),
-        epoch: attempt.batch.epoch.clone(),
-        trigger: None,
-        repository: attempt.batch.repository.clone(),
-        branch: attempt.batch.branch.clone(),
-        generation: 0,
-        baseline: from.clone(),
-        observed: from.clone(),
-        covered: from,
-        pending_commits: vec![],
-        pending: vec![],
-        waived: vec![],
-        excluded: vec![],
-        unresolved: Default::default(),
-        associations: Default::default(),
-        lookup_retries: Default::default(),
-        active: None,
-        stall: None,
-    };
-    let store = owner.sqlite_store().unwrap();
-    assert!(
-        store
-            .write(|tx| orbit_automation::checkpoint::initialize(tx, &baseline))
-            .unwrap()
-    );
-    let mut admitted = baseline.clone();
-    admitted.generation = 1;
-    admitted.observed = attempt.batch.through_inclusive.clone();
-    admitted.pending_commits = attempt.batch.commits.clone();
-    admitted.pending = attempt.batch.deliveries.clone();
-    admitted.active = Some(attempt.clone());
-    assert!(
-        store
-            .write(|tx| orbit_automation::checkpoint::commit_state(tx, &baseline, &admitted, None))
-            .unwrap()
-    );
-}
-
-/// The one file named `name` under `root`.
-pub(crate) fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
-    for entry in std::fs::read_dir(root).ok()? {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            if let Some(found) = find_file(&path, name) {
-                return Some(found);
-            }
-        } else if path.file_name().is_some_and(|file| file == name) {
-            return Some(path);
-        }
-    }
-    None
-}
-
-/// The check the implement step boundary runs on the implementer's deferral
-/// `record`: its gate summary is derived against `gates`, and its probe must
-/// show the sandbox's refusal.
-pub(crate) fn check_deferral(
-    record: &Value,
-    gates: &orbit_types::workflow::HostValidationGates,
-    base: &str,
-) -> Result<orbit_types::workflow::DeferredSandboxValidation, String> {
-    let output = json!({"deferred_sandbox_validation": {"summary": ".orbit/tmp/gate.json"}});
-    let handoff =
-        orbit_types::workflow::deferral_handoff(&output)?.expect("the handoff names a summary");
-    let summary = json!({
-        "schema_version": 1,
-        "command": record["command"],
-        "exit_code": record["exit_code"],
-        "tests_run": record["tests_run"],
-        "base": record["base"],
-        "notices": record["notices"],
-    });
-    let probe = serde_json::from_value(record["probe"].clone()).expect("the probe decodes");
-    handoff
-        .derive(
-            &serde_json::to_vec(&summary).expect("summary encodes"),
-            gates,
-            Some(base),
-            orbit_types::workflow::DeferralLane {
-                claimed: true,
-                os: orbit_types::workflow::EvidenceHostOs::current(),
-            },
-        )?
-        .complete(vec![probe])
 }
 
 impl CleanLeaf {
@@ -1280,8 +952,410 @@ impl CleanLeaf {
     }
 }
 
-pub(crate) const NO_DIFF_ROUTES: [&str; 2] =
-    ["task_claimed_pr_pipeline", "task_claimed_local_pipeline"];
+impl CleanLeaf {
+    /// The empty coverage every clean review attaches before its pipeline.
+    pub(crate) fn attach_coverage(&self) {
+        self.attach("automation-coverage.json", json!({"findings": []}));
+    }
+
+    /// The owner's accepted handoff for this leaf's claim.
+    pub(crate) fn accepted(
+        &self,
+        handoff: &TaskHandoff,
+    ) -> orbit_types::workflow::handoff::AcceptedHandoff {
+        orbit_core::app::review::accepted_task_handoff(
+            self.pair.wire.owner.stored(),
+            &handoff.claim_id,
+        )
+        .unwrap()
+    }
+
+    /// Land the accepted handoff on the owner and return the landing.
+    pub(crate) fn land(&self, handoff: &TaskHandoff) -> Value {
+        let accepted = self.accepted(handoff);
+        engine_action(
+            &self.pair.wire.owner,
+            "handoff_land",
+            &json!({"handoff_id": accepted.handoff_id}),
+        )
+        .unwrap()
+    }
+
+    /// Settle and assert the owner holds the task for review.
+    pub(crate) fn settle_review(&self, handoff: &TaskHandoff) -> Value {
+        let settled = self.settle(handoff).expect("the owner accepts it");
+        assert_eq!(settled["status"], "review", "{settled}");
+        settled
+    }
+
+    /// Assert the owner's status for this leaf's task.
+    pub(crate) fn assert_status(&self, status: &str) {
+        assert_eq!(self.pair.owner_status(&self.task), status);
+    }
+
+    /// Assert no handoff was recorded for this leaf.
+    pub(crate) fn assert_no_handoff(&self) {
+        assert!(
+            self.pair.admission(&self.leaf).settlement.is_none(),
+            "a refused leaf records no handoff"
+        );
+    }
+
+    /// Every artifact the owner holds for this leaf's task.
+    pub(crate) fn owner_artifacts(&self) -> Vec<TaskArtifact> {
+        RunLifecycle::get_task_artifacts(
+            &orbit_core::test_support::EngineHost::new(&self.pair.wire.owner),
+            &self.task,
+        )
+        .unwrap()
+    }
+}
+
+pub(crate) fn engine_action(host: &Run, action: &str, input: &Value) -> Result<Value, OrbitError> {
+    orbit_engine::execute_deterministic_action(
+        &orbit_core::test_support::EngineHost::new(host),
+        action,
+        &json!({}),
+        input,
+        false,
+        &Default::default(),
+        None,
+    )
+}
+
+/// Which hosts' `review.baseline_commands` name the [`Gate`]. Per-host
+/// configuration is untracked, so the replica's copy can drift from the
+/// owner's [ORB-15622].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GateOn {
+    Both,
+    OwnerOnly,
+    FollowerOnly,
+}
+
+impl GateOn {
+    pub(crate) fn owner(self) -> bool {
+        self != Self::FollowerOnly
+    }
+
+    pub(crate) fn follower(self) -> bool {
+        self != Self::OwnerOnly
+    }
+}
+
+/// Preserve the real owner/claim boundary while enforcing the production
+/// MCP line ceiling without allocating a giant serialized response.
+pub(crate) struct EvidenceOwner {
+    pub(crate) owner: ToOwner,
+    pub(crate) reads: Arc<Mutex<Vec<(String, Value)>>>,
+    pub(crate) lose_read: Arc<Mutex<bool>>,
+}
+
+impl OwnerCoordinator for EvidenceOwner {
+    fn call(
+        &self,
+        name: &str,
+        input: Value,
+        session: ToolSessionContext,
+    ) -> Result<Value, OrbitError> {
+        self.reads
+            .lock()
+            .unwrap()
+            .push((name.into(), input.clone()));
+        let answer = self.owner.call(name, input, session)?;
+        if name == "orbit.task.artifact.get" && std::mem::take(&mut *self.lose_read.lock().unwrap())
+        {
+            return Err(OrbitError::OutcomeUnknown {
+                mcp_call_id: "lost-evidence-read".into(),
+                message: "reply lost after owner read the named artifact".into(),
+            });
+        }
+        pub(crate) struct Count(usize);
+        impl std::io::Write for Count {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0 += bytes.len();
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut count = Count(0);
+        serde_json::to_writer(&mut count, &answer).unwrap();
+        // Ordinary output alone suffices to overflow; MCP also mirrors it
+        // into a text block. Never raise the production 64 MiB ceiling.
+        if count.0 > 67_108_864 {
+            return Err(OrbitError::OutcomeUnknown {
+                mcp_call_id: format!("oversize-{name}"),
+                message: format!(
+                    "owner reply exceeds MCP 67108864-byte line ceiling ({} bytes)",
+                    count.0
+                ),
+            });
+        }
+        Ok(answer)
+    }
+}
+
+/// Evidence prepared on the owner before admission; every case still owns its
+/// task, store and artifact bytes. A clean-tree report is optional independently
+/// of whether there is unrelated media already in the task bundle.
+pub(crate) struct EvidenceSeed<'a> {
+    pub(crate) report: bool,
+    pub(crate) artifacts: &'a [TaskArtifact],
+}
+
+impl From<bool> for EvidenceSeed<'_> {
+    fn from(report: bool) -> Self {
+        Self {
+            report,
+            artifacts: &[],
+        }
+    }
+}
+
+/// Seed the unobserved clean Git graph in-process. Every leaf still has its
+/// own objects, index, refs and bare origin, and its commit names its real task.
+/// Production actions below continue to use their ordinary Git subprocesses.
+pub(crate) fn prepare_clean_owner(pair: &Pair, task: &str) -> String {
+    let url = "https://github.com/owner/repository.git";
+    let repo = &pair.owner_repo;
+    std::fs::write(repo.join(".gitignore"), "/.orbit/\n").unwrap();
+    let owner = git2::Repository::init_opts(
+        repo,
+        git2::RepositoryInitOptions::new().initial_head("main"),
+    )
+    .unwrap();
+    let mut index = owner.index().unwrap();
+    index
+        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+        .unwrap();
+    index.write().unwrap();
+    let tree = owner.find_tree(index.write_tree().unwrap()).unwrap();
+    let author = git2::Signature::now("Orbit Test", "test@orbit.invalid").unwrap();
+    let base = owner
+        .commit(
+            Some("HEAD"),
+            &author,
+            &author,
+            &format!("Deliver [{task}]"),
+            &tree,
+            &[],
+        )
+        .unwrap();
+    let origin = repo.with_file_name("origin.git");
+    git2::Repository::init_opts(
+        &origin,
+        git2::RepositoryInitOptions::new()
+            .bare(true)
+            .initial_head("main"),
+    )
+    .unwrap();
+    let redirect = format!("url.{}.insteadOf", origin.display());
+    owner.config().unwrap().set_str(&redirect, url).unwrap();
+    owner
+        .remote("origin", url)
+        .unwrap()
+        .push(&["refs/heads/main:refs/heads/main"], None)
+        .unwrap();
+    base.to_string()
+}
+
+/// Match the replica's initial fetch/reset after the leaf has been admitted.
+pub(crate) fn prepare_clean_follower(pair: &Pair, task: &str, base: &str) {
+    let url = "https://github.com/owner/repository.git";
+    let redirect = format!(
+        "url.{}.insteadOf",
+        pair.owner_repo.with_file_name("origin.git").display()
+    );
+    let follower = git2::Repository::init_opts(
+        &pair.follower_repo,
+        git2::RepositoryInitOptions::new().initial_head("main"),
+    )
+    .unwrap();
+    follower.config().unwrap().set_str(&redirect, url).unwrap();
+    follower
+        .remote("origin", url)
+        .unwrap()
+        .fetch(&["main"], None, None)
+        .unwrap();
+    let commit = follower
+        .find_commit(git2::Oid::from_str(base).unwrap())
+        .unwrap();
+    follower
+        .reset(commit.as_object(), git2::ResetType::Hard, None)
+        .unwrap();
+    let branch = format!("orbit/{task}");
+    follower.branch(&branch, &commit, false).unwrap();
+    follower.set_head(&format!("refs/heads/{branch}")).unwrap();
+}
+
+/// The frozen batch an owner's after-landing review consumer admits for
+/// `task`: one delivery on the `reviewed` branch, published beside `main`
+/// so the clean base the leaf reviews does not move.
+pub(crate) fn reviewed_batch(
+    fixture: &CleanLeaf,
+) -> orbit_types::workflow::automation::BatchAttempt {
+    use orbit_types::workflow::automation::{
+        BatchAttempt, BatchState, CoverageBatch, CoverageClass, Delivery,
+    };
+    let repo = &fixture.pair.owner_repo;
+    git(repo, &["checkout", "-q", "-b", "reviewed"]);
+    std::fs::write(repo.join("src/reviewed.rs"), "fn reviewed() {}\n").unwrap();
+    git(repo, &["add", "src/reviewed.rs"]);
+    git(repo, &["commit", "-q", "-m", "Squash-merge #42"]);
+    git(repo, &["push", "-q", "origin", "HEAD:refs/heads/reviewed"]);
+    git(repo, &["checkout", "-q", "main"]);
+    git(repo, &["fetch", "-q", "origin"]);
+    let revision = |spec: &str| {
+        let commit = git(repo, &["rev-parse", spec]).trim().to_string();
+        let tree = git(repo, &["rev-parse", &format!("{commit}^{{tree}}")]);
+        SourceRevision {
+            commit,
+            tree: tree.trim().to_string(),
+        }
+    };
+    let (before, after) = (revision(&fixture.base), revision("reviewed"));
+    let owner = &fixture.pair.wire.owner;
+    let consumer = format!(
+        "{OWNER}/{}/auto-task/landed-review",
+        owner.base().workspace_id().unwrap()
+    );
+    BatchAttempt {
+        batch: CoverageBatch {
+            schema_version: 1,
+            id: "batch-reviewed".into(),
+            consumer,
+            epoch: "epoch".into(),
+            repository: "owner/repository".into(),
+            branch: "reviewed".into(),
+            coverage: CoverageClass::LandedCodeReviewV1,
+            from_exclusive: before.clone(),
+            through_inclusive: after.clone(),
+            commits: vec![after.commit.clone()],
+            deliveries: vec![Delivery {
+                key: "pr:owner/repository:reviewed:42".into(),
+                repository: "owner/repository".into(),
+                branch: "reviewed".into(),
+                before,
+                commits: vec![after.commit.clone()],
+                after,
+                task_ids: vec![],
+                unattributed: None,
+                evidence_reference: "pull:42".into(),
+                evidence_digest: "digest".into(),
+                landed_at: Utc::now(),
+            }],
+            exclusions: vec![],
+            created_at: Utc::now(),
+            max_attempts: 1,
+            retry_until: Utc::now() + chrono::Duration::hours(4),
+            security: None,
+        },
+        input_digest: "input-digest".into(),
+        attempt: 1,
+        action_key: "automation:batch-reviewed:1".into(),
+        action_id: Some(fixture.task.clone()),
+        state: BatchState::Admitted,
+        reason: None,
+        retry_after: None,
+        reissue: None,
+    }
+}
+
+/// Record `attempt` as its consumer's admitted action on the owner.
+pub(crate) fn admit(owner: &Run, attempt: &orbit_types::workflow::automation::BatchAttempt) {
+    use orbit_types::workflow::automation::AutomationState;
+    let from = attempt.batch.from_exclusive.clone();
+    let baseline = AutomationState {
+        members: None,
+        consumer: attempt.batch.consumer.clone(),
+        epoch: attempt.batch.epoch.clone(),
+        trigger: None,
+        repository: attempt.batch.repository.clone(),
+        branch: attempt.batch.branch.clone(),
+        generation: 0,
+        baseline: from.clone(),
+        observed: from.clone(),
+        covered: from,
+        pending_commits: vec![],
+        pending: vec![],
+        waived: vec![],
+        excluded: vec![],
+        unresolved: Default::default(),
+        associations: Default::default(),
+        lookup_retries: Default::default(),
+        risk_classifications: Default::default(),
+        security_lookahead: None,
+        active: None,
+        stall: None,
+    };
+    let store = owner.stored().sqlite_store().unwrap();
+    assert!(
+        store
+            .write(|tx| orbit_automation::checkpoint::initialize(tx, &baseline))
+            .unwrap()
+    );
+    let mut admitted = baseline.clone();
+    admitted.generation = 1;
+    admitted.observed = attempt.batch.through_inclusive.clone();
+    admitted.pending_commits = attempt.batch.commits.clone();
+    admitted.pending = attempt.batch.deliveries.clone();
+    admitted.active = Some(attempt.clone());
+    assert!(
+        store
+            .write(|tx| orbit_automation::checkpoint::commit_state(tx, &baseline, &admitted, None))
+            .unwrap()
+    );
+}
+
+/// The one file named `name` under `root`.
+pub(crate) fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
+    for entry in std::fs::read_dir(root).ok()? {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            if let Some(found) = find_file(&path, name) {
+                return Some(found);
+            }
+        } else if path.file_name().is_some_and(|file| file == name) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// The check the implement step boundary runs on the implementer's deferral
+/// `record`: its gate summary is derived against `gates`, and its probe must
+/// show the sandbox's refusal.
+pub(crate) fn check_deferral(
+    record: &Value,
+    gates: &orbit_types::workflow::HostValidationGates,
+    base: &str,
+) -> Result<orbit_types::workflow::DeferredSandboxValidation, String> {
+    let output = json!({"deferred_sandbox_validation": {"summary": ".orbit/tmp/gate.json"}});
+    let handoff =
+        orbit_types::workflow::deferral_handoff(&output)?.expect("the handoff names a summary");
+    let summary = json!({
+        "schema_version": 1,
+        "command": record["command"],
+        "exit_code": record["exit_code"],
+        "tests_run": record["tests_run"],
+        "base": record["base"],
+        "notices": record["notices"],
+    });
+    let probe = serde_json::from_value(record["probe"].clone()).expect("the probe decodes");
+    handoff
+        .derive(
+            &serde_json::to_vec(&summary).expect("summary encodes"),
+            gates,
+            Some(base),
+            orbit_types::workflow::DeferralLane {
+                claimed: true,
+                os: orbit_types::workflow::EvidenceHostOs::current(),
+            },
+        )?
+        .complete(vec![probe])
+}
 
 /// The known-red record a `known_red_validation` history event of a task's
 /// JSON view carries as its typed decision, beside the record's note.
@@ -1301,17 +1375,6 @@ pub(crate) fn known_red_decision(event: &Value) -> orbit_types::workflow::KnownR
     known
 }
 
-impl RedCheck {
-    /// From now on the command runs `body` wherever it runs, still counted.
-    pub(crate) fn runs_as(&self, body: &str) {
-        std::fs::write(
-            &self.script,
-            format!("echo ran >> '{}'\n{body}\n", self.runs.display()),
-        )
-        .unwrap();
-    }
-}
-
 /// A stand-in `cargo` the follower's validation PATH resolves first, for an
 /// already-resolved replay [ORB-15747]. It records each argv and prints what
 /// it was last told to, from outside both checkouts so neither tree changes.
@@ -1328,6 +1391,7 @@ impl Replay {
     /// The incident's selector: a test that skips inside the agent sandbox.
     pub(crate) const SELECTOR: &'static str =
         "cargo test -p orbit-cli --test process cli_ctrl_c_during_proc_spawn_reports_interrupt";
+
     pub(crate) const TEST: &'static str = "cli_ctrl_c_during_proc_spawn_reports_interrupt";
 
     pub(crate) fn new() -> Self {
@@ -1408,61 +1472,5 @@ impl Replay {
     /// The command line the claim host runs for [`Self::SELECTOR`].
     pub(crate) fn host_command() -> String {
         format!("{} -- --nocapture", Self::SELECTOR)
-    }
-}
-
-impl CleanLeaf {
-    /// The empty coverage every clean review attaches before its pipeline.
-    pub(crate) fn attach_coverage(&self) {
-        self.attach("automation-coverage.json", json!({"findings": []}));
-    }
-
-    /// The owner's accepted handoff for this leaf's claim.
-    pub(crate) fn accepted(
-        &self,
-        handoff: &TaskHandoff,
-    ) -> orbit_types::workflow::handoff::AcceptedHandoff {
-        orbit_core::app::review::accepted_task_handoff(&self.pair.wire.owner, &handoff.claim_id)
-            .unwrap()
-    }
-
-    /// Land the accepted handoff on the owner and return the landing.
-    pub(crate) fn land(&self, handoff: &TaskHandoff) -> Value {
-        let accepted = self.accepted(handoff);
-        engine_action(
-            &self.pair.wire.owner,
-            "handoff_land",
-            &json!({"handoff_id": accepted.handoff_id}),
-        )
-        .unwrap()
-    }
-
-    /// Settle and assert the owner holds the task for review.
-    pub(crate) fn settle_review(&self, handoff: &TaskHandoff) -> Value {
-        let settled = self.settle(handoff).expect("the owner accepts it");
-        assert_eq!(settled["status"], "review", "{settled}");
-        settled
-    }
-
-    /// Assert the owner's status for this leaf's task.
-    pub(crate) fn assert_status(&self, status: &str) {
-        assert_eq!(self.pair.owner_status(&self.task), status);
-    }
-
-    /// Assert no handoff was recorded for this leaf.
-    pub(crate) fn assert_no_handoff(&self) {
-        assert!(
-            self.pair.admission(&self.leaf).settlement.is_none(),
-            "a refused leaf records no handoff"
-        );
-    }
-
-    /// Every artifact the owner holds for this leaf's task.
-    pub(crate) fn owner_artifacts(&self) -> Vec<TaskArtifact> {
-        RunLifecycle::get_task_artifacts(
-            &orbit_core::test_support::EngineHost::new(&self.pair.wire.owner),
-            &self.task,
-        )
-        .unwrap()
     }
 }

@@ -9,10 +9,8 @@
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 // Names are supplied by trusted surfaces, but cap slots even for a buggy caller.

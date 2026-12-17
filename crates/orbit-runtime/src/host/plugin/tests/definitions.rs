@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use super::super::definitions::read_definition_provenance;
+use crate::host::plugin::definitions::read_definition_provenance;
 
 fn write_provenance(path: &Path, namespace: &str, version: &str) {
     fs::write(

@@ -1,4 +1,4 @@
-# Owner landing pipeline [ORB-12499].
+# Owner landing pipeline.
 #
 # The durable consumer of one authorized handoff. It is dispatched by the
 # owner's handoff outbox — accepting a completion-authorized handoff or
@@ -15,7 +15,7 @@
 #   protection, exhausted check budget) fails the run with durable evidence
 #   recorded against the attempt. Repairing the candidate requires fresh
 #   validation and a new handoff, not a resume.
-# - ORB-16880 / ORB-29163 / ORB-29422: a provider transport failure (TLS or
+# - A provider transport failure (TLS or
 #   request timeout, reset connection, 5xx) before any external write is retried
 #   by the landing step itself, against the same handoff, at most three passes
 #   with backoff. If it still cannot observe the forge, the attempt records a
@@ -35,11 +35,11 @@
 #   reopens the handoff as a new attempt once the job ends, without the
 #   waiting-gate probe or retry backoff. An operator can retry the handoff at
 #   once.
-# - ORB-23365: under `workflow.distributed_completion = "done"`, the landing
+# - Under `workflow.distributed_completion = "done"`, the landing
 #   decides the owner's `completion.hold` rules against the accepted
 #   candidate before merging or fast-forwarding anything. A held candidate
 #   records the hold and stops unmerged with its task in review.
-# - ORB-14261: a stop on a base conflict or a stale base revokes the handoff's
+# - A stop on a base conflict or a stale base revokes the handoff's
 #   authority and moves its claim to `repair_pending` with the task back in
 #   progress; the next pull by the original executor (or, after a grace
 #   period, the owner's local drain) admits a repair claim that re-applies the

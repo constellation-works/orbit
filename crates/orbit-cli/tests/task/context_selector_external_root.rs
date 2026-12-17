@@ -219,10 +219,14 @@ fn task_add_on_an_unbound_custom_root_names_the_workspace_setup_step() {
         "--json",
     ]);
     let refusal = workspace.run_failure(&workspace.repo, &string_refs(&add_task));
+    let error: Value = serde_json::from_str(&refusal).expect("structured workspace refusal");
+    assert_eq!(error["code"], "workspace_error", "{refusal}");
+    let message = error["error"].as_str().expect("workspace error message");
     assert!(
-        refusal.contains("workspace not found")
-            && refusal.contains("orbit workspace init")
-            && refusal.contains("--workspace"),
+        message.contains("record writes require a registered workspace")
+            && message.contains("is unregistered")
+            && message.contains("orbit workspace init")
+            && message.contains("--workspace"),
         "the refusal must explain how to create or select a workspace: {refusal}"
     );
     assert!(

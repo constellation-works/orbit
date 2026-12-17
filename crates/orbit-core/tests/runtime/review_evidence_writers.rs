@@ -41,7 +41,7 @@ fn git(fixture: &Fixture, args: &[&str]) -> String {
 
 fn artifact<T: serde::de::DeserializeOwned>(fixture: &Fixture, path: &str) -> T {
     serde_json::from_slice(
-        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, path)
+        &task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, path)
             .unwrap()
             .unwrap()
             .content,
@@ -50,13 +50,13 @@ fn artifact<T: serde::de::DeserializeOwned>(fixture: &Fixture, path: &str) -> T 
 }
 
 fn status(fixture: &Fixture) -> TaskStatus {
-    task::get_task(&fixture.runtime, &fixture.task_id)
+    task::get_task(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .status
 }
 
 fn last_event(fixture: &Fixture) -> String {
-    task::get_task_history(&fixture.runtime, &fixture.task_id)
+    task::get_task_history(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .last()
         .unwrap()
@@ -73,21 +73,20 @@ fn refused_agent_hold_does_not_fail_later_artifact_writes_or_review_admission() 
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(&source, "{").unwrap();
 
-    fixture
-        .runtime
-        .run_tool(
-            "orbit.task.artifact.put",
-            json!({
-                "id": fixture.task_id,
-                "model": "codex",
-                "path": REVIEW_EVIDENCE_HOLD_ARTIFACT,
-                "source_path": source,
-            }),
-        )
-        .expect_err("an agent cannot write the system's evidence hold");
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.task.artifact.put",
+        json!({
+            "id": fixture.task_id,
+            "model": "codex",
+            "path": REVIEW_EVIDENCE_HOLD_ARTIFACT,
+            "source_path": source,
+        }),
+    )
+    .expect_err("an agent cannot write the system's evidence hold");
     assert!(
         task::get_task_artifact(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             &fixture.task_id,
             REVIEW_EVIDENCE_HOLD_ARTIFACT
         )
@@ -97,23 +96,26 @@ fn refused_agent_hold_does_not_fail_later_artifact_writes_or_review_admission() 
 
     let later_artifact = fixture.repo.join(".orbit/tmp/later-evidence.json");
     std::fs::write(&later_artifact, "{\"result\":\"ready\"}").unwrap();
-    fixture
-        .runtime
-        .run_tool(
-            "orbit.task.artifact.put",
-            json!({
-                "id": fixture.task_id,
-                "model": "codex",
-                "path": "evidence/later.json",
-                "source_path": later_artifact,
-            }),
-        )
-        .expect("a refused hold must not make a later artifact write fail");
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.task.artifact.put",
+        json!({
+            "id": fixture.task_id,
+            "model": "codex",
+            "path": "evidence/later.json",
+            "source_path": later_artifact,
+        }),
+    )
+    .expect("a refused hold must not make a later artifact write fail");
     assert_eq!(
-        task::get_task_artifact(&fixture.runtime, &fixture.task_id, "evidence/later.json")
-            .unwrap()
-            .unwrap()
-            .content,
+        task::get_task_artifact(
+            fixture.runtime.stored(),
+            &fixture.task_id,
+            "evidence/later.json"
+        )
+        .unwrap()
+        .unwrap()
+        .content,
         b"{\"result\":\"ready\"}"
     );
 
@@ -198,13 +200,10 @@ fn mcp_agent_artifact_put_never_inherits_the_hosts_human_operator_identity() {
     use std::collections::BTreeSet;
 
     let fixture = Fixture::new();
-    let runtime =
-        fixture
-            .runtime
-            .clone()
-            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-                "human:operator",
-            ));
+    let runtime = orbit_core::runtime::with_actor(
+        fixture.runtime.clone(),
+        orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+    );
     let source = fixture.repo.join(".orbit/tmp/operator-looking.json");
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(&source, b"{\"output\":\"agent supplied\"}").unwrap();
@@ -225,30 +224,32 @@ fn mcp_agent_artifact_put_never_inherits_the_hosts_human_operator_identity() {
             forged["operator_decision_authority"] = json!(true);
             forged["writer"] = json!("operator");
             forged["created_by"] = json!("human:operator");
-            let before = task::get_task_artifact_manifest(&runtime, &fixture.task_id).unwrap();
-            runtime
-                .execute_tool_command_with_session_context(
-                    "orbit.task.artifact",
-                    family_put(forged),
-                    None,
-                    None,
-                    session.clone(),
-                )
-                .expect_err("input fields cannot manufacture writer authority");
+            let before =
+                task::get_task_artifact_manifest(runtime.stored(), &fixture.task_id).unwrap();
+            orbit_core::adapter::command::execute_tool_command_with_session_context(
+                &runtime,
+                "orbit.task.artifact",
+                family_put(forged),
+                None,
+                None,
+                session.clone(),
+            )
+            .expect_err("input fields cannot manufacture writer authority");
             assert_eq!(
-                task::get_task_artifact_manifest(&runtime, &fixture.task_id).unwrap(),
+                task::get_task_artifact_manifest(runtime.stored(), &fixture.task_id).unwrap(),
                 before
             );
-            runtime
-                .execute_tool_command_with_session_context(
-                    "orbit.task.artifact",
-                    family_put(input),
-                    None,
-                    None,
-                    session,
-                )
-                .unwrap();
-            let stored = task::get_task_artifact_manifest(&runtime, &fixture.task_id).unwrap();
+            orbit_core::adapter::command::execute_tool_command_with_session_context(
+                &runtime,
+                "orbit.task.artifact",
+                family_put(input),
+                None,
+                None,
+                session,
+            )
+            .unwrap();
+            let stored =
+                task::get_task_artifact_manifest(runtime.stored(), &fixture.task_id).unwrap();
             assert_eq!(
                 stored.iter().find(|file| file.path == path).unwrap().writer,
                 None,
@@ -260,7 +261,8 @@ fn mcp_agent_artifact_put_never_inherits_the_hosts_human_operator_identity() {
         orbit_core::runtime::context::ActorIdentity::unknown(),
         orbit_core::runtime::context::ActorIdentity::agent("human:operator"),
     ] {
-        runtime.clone().with_actor(actor).execute_tool_command_with_session_context(
+        orbit_core::adapter::command::execute_tool_command_with_session_context(
+            &orbit_core::runtime::with_actor(runtime.clone(), actor),
             "orbit.task.artifact",
             json!({"action": "put", "id": fixture.task_id, "source_path": source, "path": "evidence/override.json"}),
             None, None,
@@ -270,7 +272,7 @@ fn mcp_agent_artifact_put_never_inherits_the_hosts_human_operator_identity() {
             },
         ).unwrap();
         assert_eq!(
-            task::get_task_artifact_manifest(&runtime, &fixture.task_id)
+            task::get_task_artifact_manifest(runtime.stored(), &fixture.task_id)
                 .unwrap()
                 .iter()
                 .find(|file| file.path == "evidence/override.json")
@@ -654,7 +656,7 @@ fn an_unreached_bubblewrap_deferral_is_not_owed_as_host_evidence() {
         );
         assert!(
             task::get_task_artifact(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &fixture.task_id,
                 REVIEW_EVIDENCE_HOLD_ARTIFACT
             )
@@ -767,7 +769,7 @@ fn a_failed_named_bubblewrap_run_still_blocks() {
     assert!(!certificate.verdict.passed(), "{certificate:?}");
     assert!(
         task::get_task_artifact(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             &fixture.task_id,
             REVIEW_EVIDENCE_HOLD_ARTIFACT
         )

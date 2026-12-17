@@ -7,7 +7,6 @@ use orbit_config::ConfigSeed;
 use orbit_core::app::skill::{self, Command, Outcome};
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::composition::core_for_command;
-use orbit_core::runtime::OrbitRuntime;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir_in;
@@ -66,6 +65,7 @@ fn global_and_workspace_init_create_private_directory_trees_under_permissive_uma
     let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
     let global_root = temp.path().join("global/.orbit");
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &global_root,
         InitOptions {
             global_only: true,
@@ -78,6 +78,7 @@ fn global_and_workspace_init_create_private_directory_trees_under_permissive_uma
 
     let workspace_root = temp.path().join("workspace/.orbit");
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &workspace_root,
         InitOptions {
             global_root_override: Some(global_root.clone()),
@@ -151,6 +152,7 @@ fn refresh_defaults_preserves_a_user_authored_terra_crew() {
     let seed = ConfigSeed::from_families(["codex", "claude"]);
 
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &global_root,
         InitOptions {
             global_only: true,
@@ -179,6 +181,7 @@ fn refresh_defaults_preserves_a_user_authored_terra_crew() {
     .expect("write user-authored crew");
 
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &global_root,
         InitOptions {
             global_only: true,
@@ -215,6 +218,7 @@ fn unlink_skills_does_not_follow_a_symlinked_discovery_directory() {
     let skills_root = global_root.join("skills");
     let catalog = temp.path().join("catalog/.orbit");
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &catalog,
         InitOptions {
             global_only: true,
@@ -257,7 +261,8 @@ fn unlink_skills_does_not_follow_a_symlinked_discovery_directory() {
 
     let workspace_root = root.join("workspace/.orbit");
     fs::create_dir_all(&workspace_root).expect("create workspace root");
-    let runtime = OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global_root, &workspace_root).expect("build runtime");
     let Outcome::Unlinked(result) =
         skill::exec(&core_for_command(runtime), Command::Unlink).expect("unlink skills")
     else {

@@ -1,20 +1,22 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
-    CONFIG_KEY_REGISTRY, ConfigScope, ConfigSnapshot, ConfigStore, ConfigValueSourceKind,
-    EffectiveConfigValue, admit_settable_config_key, config_key_options, load_effective_config,
+    CONFIG_KEY_REGISTRY, ConfigKeyDescriptor, ConfigKeyTier, ConfigScope, ConfigSnapshot,
+    ConfigValueSourceKind, EffectiveConfigValue, admit_settable_config_key, config_key_options,
 };
-use serde_json::{Value as JsonValue, json};
+use serde_json::{Map, Value as JsonValue, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::SystemTime;
 
 use super::path::{config_layer_file, config_roots, execution_not_inherited, path_rows_json};
 use super::row::{
-    CREW_FIELDS, FileRowContext, built_in_values, crew_rows, effective_sections, environment_hash,
-    file_sections, fnv1a_hash, not_inherited_keys, section_catalog, workspace_binding_json,
+    CREW_FIELDS, FileRowContext, built_in_values, crew_rows, effective_sections, file_sections,
+    fnv1a_hash, not_inherited_keys, section_catalog, workspace_binding_json,
 };
-use crate::runtime::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// Recent `file_view` resolutions. A dashboard alternates between its two
 /// file scopes, so a few slots keep both warm; the cap bounds a process
@@ -46,6 +48,128 @@ struct FileViewResolution {
     layered_values: Option<Vec<EffectiveConfigValue>>,
 }
 
+/// Surface profile for projecting [`ConfigKeyCatalog`] into JSON.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigKeysProfile {
+    /// Compact `orbit config keys` CLI shape (`{ "keys": [...] }` with `"type"` and `"tier"`).
+    Cli,
+    /// Full HTTP/dashboard shape (`{ "keys": [...], "sections": [...], "crew_fields": [...] }`
+    /// with `"value_type"`, `"options"`, `"section_title"`, and `"settable"`).
+    Http,
+}
+
+/// One registered configuration key entry in [`ConfigKeyCatalog`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfigKeyCatalogEntry {
+    /// Dotted config key.
+    pub key: &'static str,
+    /// Value type label (`string`, `integer`, `boolean`, ...).
+    pub value_type: &'static str,
+    /// Whether this key is standard or advanced in the configuration overview.
+    pub tier: ConfigKeyTier,
+    /// Valid choices for enum keys; empty otherwise.
+    pub options: Vec<&'static str>,
+    /// Section token (`machine`, `delivery`, ...).
+    pub section: &'static str,
+    /// Section heading (`Machine (machine.*)`, ...).
+    pub section_title: &'static str,
+    /// Short one-line description.
+    pub description: &'static str,
+    /// Optional extended detail text.
+    pub detail: Option<&'static str>,
+    /// JSON representation of accepted values (`null` when unconstrained).
+    pub allowed: JsonValue,
+    /// One-line summary of accepted values for human tables (`None` when unconstrained).
+    pub allowed_summary: Option<String>,
+    /// Whether `orbit config set` accepts this key.
+    pub settable: bool,
+}
+
+impl ConfigKeyCatalogEntry {
+    fn from_descriptor(descriptor: &ConfigKeyDescriptor) -> Self {
+        Self {
+            key: descriptor.key,
+            value_type: descriptor.value_type,
+            tier: descriptor.tier,
+            options: config_key_options(descriptor.key),
+            section: descriptor.section.token(),
+            section_title: descriptor.section.title(),
+            description: descriptor.description,
+            detail: descriptor.detail,
+            allowed: descriptor.allowed.to_json(),
+            allowed_summary: descriptor.allowed.summary(),
+            settable: admit_settable_config_key(descriptor.key).is_ok(),
+        }
+    }
+
+    /// Project this entry into the JSON shape required by `profile`.
+    pub fn to_json(&self, profile: ConfigKeysProfile) -> JsonValue {
+        let mut entry = Map::new();
+        entry.insert("key".to_string(), json!(self.key));
+        match profile {
+            ConfigKeysProfile::Cli => {
+                entry.insert("type".to_string(), json!(self.value_type));
+                entry.insert("tier".to_string(), json!(self.tier.token()));
+            }
+            ConfigKeysProfile::Http => {
+                entry.insert("value_type".to_string(), json!(self.value_type));
+                entry.insert("options".to_string(), json!(self.options));
+            }
+        }
+        entry.insert("section".to_string(), json!(self.section));
+        if profile == ConfigKeysProfile::Http {
+            entry.insert("section_title".to_string(), json!(self.section_title));
+        }
+        entry.insert("description".to_string(), json!(self.description));
+        entry.insert("detail".to_string(), json!(self.detail));
+        entry.insert("allowed".to_string(), self.allowed.clone());
+        if profile == ConfigKeysProfile::Http {
+            entry.insert("settable".to_string(), json!(self.settable));
+        }
+        JsonValue::Object(entry)
+    }
+}
+
+/// Static configuration key catalog shared by `orbit config keys` (CLI) and
+/// `GET /api/config/keys` (HTTP).
+#[derive(Debug)]
+pub struct ConfigKeyCatalog {
+    entries: Vec<ConfigKeyCatalogEntry>,
+    cli_json: OnceLock<JsonValue>,
+    http_json: OnceLock<JsonValue>,
+}
+
+impl ConfigKeyCatalog {
+    /// Registered configuration keys in registry order.
+    pub fn entries(&self) -> &[ConfigKeyCatalogEntry] {
+        &self.entries
+    }
+
+    /// Projected JSON document for the requested surface profile.
+    pub fn json(&self, profile: ConfigKeysProfile) -> &JsonValue {
+        match profile {
+            ConfigKeysProfile::Cli => self.cli_json.get_or_init(|| self.build_json(profile)),
+            ConfigKeysProfile::Http => self.http_json.get_or_init(|| self.build_json(profile)),
+        }
+    }
+
+    fn build_json(&self, profile: ConfigKeysProfile) -> JsonValue {
+        let keys = self
+            .entries
+            .iter()
+            .map(|entry| entry.to_json(profile))
+            .collect::<Vec<_>>();
+        match profile {
+            ConfigKeysProfile::Cli => json!({ "keys": keys }),
+            ConfigKeysProfile::Http => json!({
+                "keys": keys,
+                "sections": section_catalog(),
+                "crew_fields": CREW_FIELDS,
+            }),
+        }
+    }
+}
+
 /// Parse the `scope` a caller selects for a file view or a write.
 pub fn parse_config_scope(raw: &str) -> Option<ConfigScope> {
     match raw.trim() {
@@ -57,16 +181,17 @@ pub fn parse_config_scope(raw: &str) -> Option<ConfigScope> {
 
 /// The layered view: sections with their rows, the layer paths, the workspace
 /// registry binding, resolved paths, and the crew table.
-pub fn effective_view(runtime: &OrbitRuntime) -> Result<JsonValue, OrbitError> {
-    let effective = load_effective_config(
-        runtime.execution_env_policy().process_env(),
-        &config_roots(runtime),
-    )?;
+pub fn effective_view(runtime: &Run) -> Result<JsonValue, OrbitError> {
+    let effective = runtime
+        .base()
+        .environment()
+        .config()
+        .effective_config(&config_roots(runtime.base()))?;
     let values = effective.values();
-    let global_file = config_layer_file(&runtime.global_root())?;
-    let workspace_file = config_layer_file(&runtime.shared_root())?;
+    let global_file = config_layer_file(&runtime.base().global_root())?;
+    let workspace_file = config_layer_file(&runtime.base().shared_root())?;
     let workspace_file_exists = workspace_file.exists;
-    let execution_not_inherited = execution_not_inherited(runtime, &workspace_file);
+    let execution_not_inherited = execution_not_inherited(runtime.base(), &workspace_file);
 
     let sections = effective_sections(values);
     Ok(json!({
@@ -81,12 +206,12 @@ pub fn effective_view(runtime: &OrbitRuntime) -> Result<JsonValue, OrbitError> {
             "execution_not_inherited": execution_not_inherited,
             "not_inherited_keys": not_inherited_keys(values),
         },
-        "workspace_binding": workspace_binding_json(runtime, values),
+        "workspace_binding": workspace_binding_json(runtime.base(), values),
         "sections": sections,
-        "crews": crew_rows(runtime, values),
+        "crews": crew_rows(runtime.host(), values),
         "crews_enumerated": true,
         "crew_purposes": super::purpose::crew_purposes_view(values),
-        "paths": path_rows_json(runtime, None),
+        "paths": path_rows_json(runtime.base(), None),
         "crew_fields": CREW_FIELDS,
         "write_scope_default": ConfigScope::Workspace.label(),
         "workspace_file_exists": workspace_file_exists,
@@ -94,7 +219,9 @@ pub fn effective_view(runtime: &OrbitRuntime) -> Result<JsonValue, OrbitError> {
         // the review switches resolve from the files this view just read.
         "review": crate::app::review::review_switches_view(
             runtime,
-            &orbit_config::ResolvedConfig::load(runtime.execution_env_policy().process_env(), &config_roots(runtime))?.operation,
+            &runtime.base().environment().config().resolve_layers(&config_roots(runtime.base()),
+            )?
+            .operation,
             chrono::Utc::now(),
         ),
     }))
@@ -109,7 +236,7 @@ pub fn effective_view(runtime: &OrbitRuntime) -> Result<JsonValue, OrbitError> {
 /// value, a global row's reach into the bound workspace. Those facts need
 /// both layers to load; when they do not, they are null and the file itself
 /// still renders, so a broken layer stays repairable from here.
-pub fn file_view(runtime: &OrbitRuntime, scope: ConfigScope) -> Result<JsonValue, OrbitError> {
+pub fn file_view(runtime: &Base, scope: ConfigScope) -> Result<JsonValue, OrbitError> {
     let global_file = config_layer_file(&runtime.global_root())?;
     let workspace_file = config_layer_file(&runtime.shared_root())?;
     let file = match scope {
@@ -123,18 +250,17 @@ pub fn file_view(runtime: &OrbitRuntime, scope: ConfigScope) -> Result<JsonValue
         )),
         other => other,
     };
-    let store = ConfigStore::open(
-        runtime.execution_env_policy().process_env(),
-        scope,
-        file.path.clone(),
-    )
-    .map_err(file_error)?;
+    let store = runtime
+        .environment()
+        .config()
+        .open_config(scope, file.path.clone())
+        .map_err(file_error)?;
     // Both resolutions below re-read and re-admit the same two files on every
     // view. Their result is a pure function of the layer files, the roots,
     // the scope, the environment and the registered plugin contracts, so it
     // is cached under exactly those inputs; any edit re-resolves before it
     // can be shown.
-    let environment_hash = environment_hash(runtime.execution_env_policy().process_env());
+    let environment_hash = runtime.environment().config().config_environment_hash();
     let resolution_key = FileViewResolutionKey {
         scope: scope.label(),
         global_path: global_file.path.clone(),
@@ -151,10 +277,11 @@ pub fn file_view(runtime: &OrbitRuntime, scope: ConfigScope) -> Result<JsonValue
             let snapshot = store
                 .snapshot_with_global(&runtime.global_root())
                 .map_err(file_error)?;
-            let layered_values = match load_effective_config(
-                runtime.execution_env_policy().process_env(),
-                &config_roots(runtime),
-            ) {
+            let layered_values = match runtime
+                .environment()
+                .config()
+                .effective_config(&config_roots(runtime))
+            {
                 Ok(layered) => Some(layered.values().to_vec()),
                 Err(error) => {
                     tracing::warn!(%error, "layered config unavailable; file view omits fallback and reach");
@@ -225,44 +352,29 @@ pub fn file_view(runtime: &OrbitRuntime, scope: ConfigScope) -> Result<JsonValue
 /// The `orbit config keys` reference: every registered key with its write
 /// availability, type, section, description, and accepted choices.
 ///
-/// Every field comes from the compiled-in registry, so the document is built
-/// once per process and each read serializes the same tree.
-pub fn key_catalog() -> &'static JsonValue {
-    static CATALOG: OnceLock<JsonValue> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        let keys = CONFIG_KEY_REGISTRY
+/// Every field comes from the compiled-in registry, so the catalog is built
+/// once per process and each profile projects from the same entries.
+pub fn key_catalog() -> &'static ConfigKeyCatalog {
+    static CATALOG: OnceLock<ConfigKeyCatalog> = OnceLock::new();
+    CATALOG.get_or_init(|| ConfigKeyCatalog {
+        entries: CONFIG_KEY_REGISTRY
             .iter()
-            .map(|descriptor| {
-                json!({
-                    "key": descriptor.key,
-                    "value_type": descriptor.value_type,
-                    "options": config_key_options(descriptor.key),
-                    "section": descriptor.section.token(),
-                    "section_title": descriptor.section.title(),
-                    "description": descriptor.description,
-                    "detail": descriptor.detail,
-                    "allowed": descriptor.allowed.to_json(),
-                    "settable": admit_settable_config_key(descriptor.key).is_ok(),
-                })
-            })
-            .collect::<Vec<_>>();
-        json!({
-            "keys": keys,
-            "sections": section_catalog(),
-            "crew_fields": CREW_FIELDS,
-        })
+            .map(ConfigKeyCatalogEntry::from_descriptor)
+            .collect(),
+        cli_json: OnceLock::new(),
+        http_json: OnceLock::new(),
     })
 }
 
 /// The layered value of one key before a write, so the audit record can name
 /// what the edit replaced.
-pub(super) fn effective_value(runtime: &OrbitRuntime, key: &str) -> Result<JsonValue, OrbitError> {
-    Ok(load_effective_config(
-        runtime.execution_env_policy().process_env(),
-        &config_roots(runtime),
-    )?
-    .value_for(key)
-    .unwrap_or(JsonValue::Null))
+pub(super) fn effective_value(runtime: &Base, key: &str) -> Result<JsonValue, OrbitError> {
+    Ok(runtime
+        .environment()
+        .config()
+        .effective_config(&config_roots(runtime))?
+        .value_for(key)
+        .unwrap_or(JsonValue::Null))
 }
 
 fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {
@@ -291,11 +403,12 @@ fn store_resolution(key: FileViewResolutionKey, resolution: Arc<FileViewResoluti
 }
 
 /// The layered value of one crew, as the object its row renders.
-pub(super) fn crew_value(runtime: &OrbitRuntime, name: &str) -> Result<JsonValue, OrbitError> {
-    let effective = load_effective_config(
-        runtime.execution_env_policy().process_env(),
-        &config_roots(runtime),
-    )?;
+pub(super) fn crew_value(runtime: &Host, name: &str) -> Result<JsonValue, OrbitError> {
+    let effective = runtime
+        .base()
+        .environment()
+        .config()
+        .effective_config(&config_roots(runtime.base()))?;
     Ok(crew_rows(runtime, effective.values())
         .into_iter()
         .find(|crew| crew["name"] == json!(name))

@@ -25,8 +25,8 @@ enabled = true
 
 At most 3 experiments run at once per workspace; a readout withholds its
 verdict when any treatment arm's delivered rate is below 0.9.
-`experiments.max_running` and `experiments.min_delivered_rate` load with a
-deprecation warning, are ignored, and stop being recognised after 2026-12-08.
+`experiments.max_running` and `experiments.min_delivered_rate` are ordinary
+unknown settings.
 
 An arm's stored config key needs both the built-in typed allowlist and
 `experiments.config_keys`; any other key, a wrong-typed value, or an
@@ -170,6 +170,7 @@ Verify with `orbit experiment list [--status <status>]`, `orbit experiment show
 <id-or-name>` (arms and event log) and `orbit experiment readout <id-or-name>
 [--metric <name>]` (per-arm outcomes and intervals throughout, computed from
 recorded assignments and work records; verdict `collecting` until the horizon,
+except a concluded experiment, which is judged on its collected sample,
 `withheld` when a sample-ratio or treatment-delivery check fails).
 
 The dashboard's **Analytics › Experiments** page lists experiments with per-arm

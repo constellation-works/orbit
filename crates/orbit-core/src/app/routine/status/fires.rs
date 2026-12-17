@@ -22,11 +22,12 @@ pub(super) fn automation_fires(
     let Some((_, runtime)) = discovered
         .entries
         .iter()
-        .find(|(_, runtime)| runtime.shared_root() == routine.source_orbit_dir)
+        .find(|(_, runtime)| runtime.base().shared_root() == routine.source_orbit_dir)
     else {
         return Ok(Vec::new());
     };
     let runs = runtime
+        .stored()
         .stores()
         .jobs()
         .list_job_runs_filtered(&JobRunQuery {
@@ -141,12 +142,11 @@ pub(super) fn newest_fire(
 /// Recent fire attempts for one routine, newest first (for `routine show`).
 /// Read-only: a missing scheduler store is a setup error, never created here.
 pub fn recent_fires(
-    opener: StoreOpener,
-    global_root: &Path,
+    scheduler: RoutineStore<'_>,
     name: &str,
     limit: usize,
 ) -> Result<Vec<RoutineFireRecord>, OrbitError> {
-    let store = crate::app::routine::store::open_existing_routine_store(opener, global_root)?;
+    let store = scheduler.open_existing()?;
     store.read()?.routine().recent_fires(name, limit)
 }
 

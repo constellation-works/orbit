@@ -12,12 +12,12 @@ use orbit_types::workflow::{
 use std::collections::BTreeMap;
 
 use super::{Judgement, SettlementInputs};
-use crate::OrbitRuntime;
 use crate::app::review::CargoOwners;
 use crate::app::review::evidence::{
     covers_deferral, unreconciled_library_deferrals, unreconciled_opaque_deferrals,
 };
 use crate::app::review::unreconciled_scenario_deferrals;
+use crate::runtime::Stored;
 
 impl Judgement {
     /// Whether the report is otherwise evidence-only: with every check the
@@ -161,7 +161,7 @@ impl Judgement {
     /// ([`Self::fulfil_host_evidence`]), which count like durable ones.
     pub(in crate::app::review::gate) fn reconcile_external_evidence(
         &mut self,
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         inputs: SettlementInputs<'_>,
         carry: Option<&orbit_types::workflow::ReviewEvidenceCarried>,
         host: BTreeMap<String, ReviewExternalEvidence>,

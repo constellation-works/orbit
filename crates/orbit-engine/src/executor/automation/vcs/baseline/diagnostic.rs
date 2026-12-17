@@ -5,12 +5,15 @@ use regex::Regex;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use super::super::base::claim::normalize_output;
-use super::super::required::command::VALIDATION_PATH_LINE;
+use crate::executor::automation::vcs::base::claim::normalize_output;
+use crate::executor::automation::vcs::required::command::VALIDATION_PATH_LINE;
 
 /// Hash complete, normalized diagnostic lines. Keep this separate from parsed
 /// failures: a fingerprint can establish a hold, never test-only known red.
-pub(in super::super) fn diagnostic_fingerprint(output: &str, root: &Path) -> Option<String> {
+pub(in crate::executor::automation::vcs) fn diagnostic_fingerprint(
+    output: &str,
+    root: &Path,
+) -> Option<String> {
     let mut lines = normalized_lines(output, root)?;
     if lines.is_empty() {
         return None;

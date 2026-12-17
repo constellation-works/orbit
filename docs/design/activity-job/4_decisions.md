@@ -4,8 +4,8 @@ type: design
 title: "Activity / Job — Decisions"
 owner: codex
 created_date: 2026-04-21
-updated_date: 2026-12-07
-last_validated: 2026-11-14
+updated_date: 2026-12-09
+last_validated: 2026-12-09
 status: Draft
 feature: activity-job
 doc_role: decisions
@@ -2121,5 +2121,14 @@ condition, before any new block is wired into the prompt.
 - [T20260420-0510] — Add runtime checkpoint verifier.
 - [ORB-26860] — Refresh a held delivery to its base tip when its failure is base-inherited, through [ORB-26834]'s refresh operation, after [ORB-26854]'s no-edit rerun fails.
 - [ORB-33786] — Design activity-level instruction sections, proposed with the task-pilot instruction core.
+- [ORB-10629] — Remove the unreachable dispatch_agent opt-out.
+- [ORB-10733] — Fail the step on explicit failed or timeout envelopes instead of checkpointing success.
+- [ORB-24590] — Retire the session-binding refusal shim; job-step session: keys are ignored.
+- [ORB-24744] — Prefer a recognized usage limit over a billing diagnostic on overlapping quota text.
+- [ORB-24803] — Classify Claude's credit-balance diagnostic as provider quota exhaustion.
+- [ORB-26770] — Held delivery evidencing base-inherited failure behind the self-refresh decision.
+- [ORB-26784] — Held delivery evidencing base-inherited failure behind the self-refresh decision.
+- [ORB-29907] — Hold claimed runs on disjoint primary commit moves.
+- [ORB-29926] — Decide whether claimed runs may hold on path-disjoint primary checkout drift.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

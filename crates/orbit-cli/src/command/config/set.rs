@@ -9,14 +9,16 @@ use orbit_core::app::config::{
 };
 use std::path::Path;
 
-use crate::command::CommandOut;
+use crate::command::{CommandOut, ExecuteCore};
 
 #[derive(Args)]
 pub struct ConfigSetArgs {
     /// Dotted config.toml key, e.g. workflow.base_branch
     pub key: String,
-    /// Value to set, parsed as a TOML literal (bool/int/float/array/etc),
-    /// falling back to a plain string when it doesn't parse as one
+    /// Value to set, parsed as a TOML literal, else stored as a plain string
+    ///
+    /// Bool, int, float and array values parse as TOML; a value that does
+    /// not parse is stored as a plain string.
     pub value: String,
     /// Target the global config (~/.orbit/config.toml) instead of the
     /// workspace one
@@ -32,8 +34,8 @@ pub struct ConfigSetArgs {
     pub fresh: bool,
 }
 
-impl ConfigSetArgs {
-    pub(super) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+impl ExecuteCore for ConfigSetArgs {
+    fn execute(self, core: &Core) -> CommandOut {
         let scope = if self.global {
             ConfigScope::Global
         } else {
@@ -46,10 +48,7 @@ impl ConfigSetArgs {
         } else {
             ConfigWriteInit::RequireExisting
         };
-        let Outcome::SetLiteral {
-            outcome,
-            global_root,
-        } = exec(
+        let Outcome::SetLiteral(outcome) = exec(
             core,
             Command::SetLiteral {
                 key: self.key.clone(),
@@ -71,16 +70,13 @@ impl ConfigSetArgs {
             )
             .into());
         }
-        let warnings = orbit_cmd::service_environment::crew_env_config_write_warnings_for_root(
-            &global_root,
+        Ok(crate::output::config::set_payload(
             &self.key,
-            &outcome.new_value,
-            env,
-        );
-        Ok(
-            crate::output::config::set_payload(&self.key, outcome.scope, &outcome.path, &warnings)
-                .into(),
+            outcome.scope,
+            &outcome.path,
+            &outcome.warnings,
         )
+        .into())
     }
 }
 
@@ -99,6 +95,6 @@ pub fn preflight_indirect_workspace_write(
         return Ok(());
     }
     let cwd = std::env::current_dir().map_err(|err| OrbitError::Io(err.to_string()))?;
-    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&cwd, None)?;
+    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(env, &cwd, None)?;
     refuse_indirect_uninitialized_caller_orbit(env, &cwd, &roots.shared_root, false)
 }

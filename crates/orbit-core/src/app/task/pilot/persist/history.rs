@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-use super::super::apply::admission::PreparedTaskSnapshot;
-use crate::OrbitRuntime;
+use crate::app::task::pilot::apply::admission::PreparedTaskSnapshot;
 use crate::app::task::{TaskAutomationPort, legacy_decision};
+use crate::runtime::Run;
 
 pub(super) const MATERIAL_CHANGED_DETAIL: &str =
     "task meaning or dependency evidence changed after preparation";
@@ -17,7 +17,7 @@ pub(super) const MATERIAL_CHANGED_DETAIL: &str =
 /// separately because the shared material hash treats proposed and backlog
 /// as equally eligible under the default predicate.
 #[derive(Deserialize, Serialize)]
-pub(in super::super) struct NoTargetPilotAssessment {
+pub(in crate::app::task::pilot) struct NoTargetPilotAssessment {
     pub(super) status: TaskStatus,
     pub(super) fingerprint: String,
 }
@@ -35,14 +35,14 @@ pub(super) struct NoTargetPilotReceipt {
 /// Decode only the receipt belonging to the latest applied history event.
 /// A valid assessment's presence is sufficient, just as the old marker was:
 /// this does not compare its status or fingerprint with current material.
-pub(in super::super) fn no_target_pilot_assessment(
+pub(in crate::app::task::pilot) fn no_target_pilot_assessment(
     applied: &TaskHistoryEntry,
     comments: &[TaskComment],
 ) -> Option<NoTargetPilotAssessment> {
     // As in atomic::applied_material, the first receipt sealed by the
     // operation wins over later comments that happen to reuse its id.
     if let Some(operation_id) = applied.receipt()
-        && let Some((_, receipt)) = super::super::pilot_receipts(comments)
+        && let Some((_, receipt)) = crate::app::task::pilot::pilot_receipts(comments)
             .rev()
             .find(|(_, receipt)| receipt.operation_id == operation_id)
     {
@@ -89,7 +89,7 @@ pub(super) fn assessment_history_summary(assessment: &Value) -> String {
 }
 
 pub(super) fn status_only_fingerprint(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     current: &Task,
     snapshot: &PreparedTaskSnapshot,
     policy: &PreparationPolicy,
@@ -110,7 +110,7 @@ pub(super) fn status_only_fingerprint(
 /// component moving, and that is not a status change either. A missing
 /// component map is an older prepared payload and keeps the same sentence.
 pub(super) fn material_change_detail(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     current: &Task,
     snapshot: &PreparedTaskSnapshot,
     policy: &PreparationPolicy,

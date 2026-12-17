@@ -65,6 +65,10 @@ another OS (see [Native host evidence](#native-host-evidence)).
     names an ungranted tool only as the subject of the change — its behaviour,
     schema or documentation, proven by the task's own tests or doc check rather
     than by calling it — is not reported by the deterministic allowlist check.
+  - A criterion whose subject is an automated test (`A runtime test calls …`,
+    `Tests run …`) describes what the test code calls, so it is not reported.
+    An instruction to the implementer still is: an imperative, a passive
+    `must be invoked to …`, or an `and run …` after a test clause.
 - **Operator capability.** Governed operations — workflow run observation and
   resume, `orbit.command.exec`,
   and the other destructive surfaces — are reserved for an operator.

@@ -9,13 +9,14 @@ import { taskDetailState, taskDrainSignature, taskDrainState } from './task-data
 import { buildTaskDetail, buildTaskDetailPlaceholder, detailFeedbackSignature, refreshTaskHold } from './task-detail.js';
 import { buildHostPill, buildWorkspaceRow, sizeCrewSelect, workspaceRowShown } from './task-lifecycle.js';
 import { buildRiskChip, riskinessSignature } from './task-riskiness.js';
-import { buildCrewUpdateControl } from './task-status-controls.js';
-import { fixPrSignature, fixPrState, pilotSignature, recoverySignature, refreshFixPrControls, taskPullRequestNumber, triageSignature } from './task-agent-actions.js';
+import { buildCrewUpdateControl, buildStatusUpdateControl } from './task-status-controls.js';
+import { fixPrSignature, fixPrState, pilotSignature, recoverySignature, refreshAgentRefusals, refreshFixPrControls, taskPullRequestNumber, triageSignature } from './task-agent-actions.js';
 import { crewOptionsSignature, feedbackSignature } from './task-crew.js';
 import { buildRelationRow, drainDependencyIds, relationTargets } from './task-relations.js';
 import * as taskReadiness from './task-readiness.js';
 import * as taskComments from './task-comments.js';
 import * as taskFields from './task-fields.js';
+import { whyStuckSignature } from './task-why-stuck.js';
 import { decisionAnswerSignature, refreshDecisionAnswerFeedback, retainDecisionNotes, retireClosedDecisionCards } from './task-decision.js';
 
 // A detail kept for an open draft can refresh its read-only readiness and
@@ -26,8 +27,14 @@ function refreshDraftDetails(wrap, task, context, readinessTask = task) {
   refreshDraftRiskPill(wrap, task);
   refreshDraftWorkspaceRow(wrap, readinessTask);
   refreshDraftCrewControl(wrap, task, context);
+  const status = wrap.querySelector(".task-levers-controls .status-cell");
+  if (status) {
+    const next = buildStatusUpdateControl(readinessTask, context);
+    if (!status.isEqualNode(next)) status.replaceWith(next);
+  }
   refreshDraftComplexityControl(wrap, readinessTask, context);
   refreshFixPrControls(wrap, task, context);
+  refreshAgentRefusals(wrap, task);
   taskFields.refreshFieldCells(wrap, readinessTask);
   refreshTaskHold(wrap, readinessTask);
   taskReadiness.refreshOperatorRecordFeedback(wrap, task);
@@ -182,7 +189,7 @@ function refreshDraftComplexityControl(wrap, task, context) {
   if (newFeedback) control.appendChild(newFeedback);
 }
 function taskActionSignature(task) {
-  return [pilotSignature(task), triageSignature(task), recoverySignature(task)].join("|");
+  return [pilotSignature(task), triageSignature(task), recoverySignature(task), whyStuckSignature(task)].join("|");
 }
 
 // The pinned resolver result shares the normal detail's crew control. Only

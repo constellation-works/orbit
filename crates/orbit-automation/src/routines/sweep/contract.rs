@@ -5,9 +5,9 @@ use orbit_types::workflow::JobRunState;
 use std::path::Path;
 use std::time::Instant;
 
-use super::super::breaker::ObservedFire;
-use super::super::loader::{LoadedRoutine, RoutineLoadError};
 use crate::condition::GuardVerdict;
+use crate::routines::breaker::ObservedFire;
+use crate::routines::loader::{LoadedRoutine, RoutineLoadError};
 
 /// Core-supplied owner facts, independent of persisted run status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +18,7 @@ pub enum RunOwnerLiveness {
 }
 
 /// Dispatch seam for the sweep. The production impl
-/// (in Core) wraps one `OrbitRuntime` per source workspace and
+/// (in Core) wraps one `Run` per source workspace and
 /// dispatches through `submit_pipeline_run` / `show_job_run`; tests supply a
 /// fake so the sweep's fire / retry / overlap / outcome-sync orchestration is
 /// exercised deterministically without spawning pipeline workers.
@@ -66,6 +66,25 @@ pub trait RoutineDispatch {
         actor: &str,
         slot: &str,
     ) -> Result<String, OrbitError>;
+
+    /// [`Self::submit`] for a routine that names a run binding: the run's
+    /// input names `binding` so admission issues it, or refuses the fire. A
+    /// dispatcher that cannot issue bindings refuses rather than submitting an
+    /// unbound run.
+    fn submit_bound(
+        &self,
+        source_orbit_dir: &Path,
+        job_name: &str,
+        actor: &str,
+        slot: &str,
+        binding: &str,
+    ) -> Result<String, OrbitError> {
+        let _ = (source_orbit_dir, job_name, actor, slot);
+        Err(OrbitError::run_binding_refused(
+            orbit_common::RunBindingRefusalCode::DispatchUnauthorized,
+            format!("this host's routine dispatcher cannot issue run binding '{binding}'"),
+        ))
+    }
 
     /// Current run state for a dispatched fire, when the run is queryable.
     fn run_state(&self, source_orbit_dir: &Path, run_id: &str) -> Option<JobRunState>;

@@ -5,10 +5,13 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::checkpoints::StepCheckpoint;
-use crate::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 pub(super) fn source_repair_admission(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::SourceRepairAdmission>, OrbitError> {
     crate::app::run::get_job_run_backend(runtime, run_id)?
@@ -20,7 +23,7 @@ pub(super) fn source_repair_admission(
 }
 
 pub(super) fn final_recovery_log_tail(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     run_id: &str,
 ) -> Result<Option<String>, OrbitError> {
     Ok(crate::app::run::read_pipeline_worker_log(runtime, run_id)?
@@ -28,7 +31,7 @@ pub(super) fn final_recovery_log_tail(
 }
 
 pub(super) fn validate_step_recovery_mutation(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     step_id: &str,
     task_ids: &[String],
@@ -44,10 +47,10 @@ pub(super) fn validate_step_recovery_mutation(
 }
 
 pub(super) fn checkpoint_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     checkpoint: &StepCheckpoint<'_>,
 ) -> Result<(), orbit_engine::DispatchError> {
-    super::checkpoints::checkpoint_step(runtime, checkpoint)?;
+    super::checkpoints::checkpoint_step(runtime.stored(), checkpoint)?;
     // The step is durable, so this is a safe point to yield to an upgrade.
     crate::app::run::yield_run_at_step_boundary(runtime, checkpoint.run_id);
     Ok(())
@@ -56,7 +59,7 @@ pub(super) fn checkpoint_step(
 /// Checkpoint a completed step with its output and the compound and script
 /// output sets behind it, as the engine hands them over.
 pub(super) fn checkpoint_step_outputs(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     step_index: u32,
     step_id: &str,
@@ -81,7 +84,7 @@ pub(super) fn checkpoint_step_outputs(
 /// Checkpoint a step whose `when:` was false: a null output and the skipped
 /// marker, with no compound or script output sets.
 pub(super) fn checkpoint_skipped_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     step_index: u32,
     step_id: &str,
@@ -101,7 +104,7 @@ pub(super) fn checkpoint_skipped_step(
 }
 
 pub(super) fn acquire_deferred_footprint(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     activity_name: &str,
 ) -> Result<(), orbit_engine::DispatchError> {
@@ -120,7 +123,7 @@ pub(super) fn acquire_deferred_footprint(
 }
 
 pub(super) fn admit_final_recovery(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     request: &orbit_engine::FinalRecoveryAdmissionRequest,
 ) -> Result<orbit_engine::FinalRecoveryAdmission, OrbitError> {
@@ -128,7 +131,7 @@ pub(super) fn admit_final_recovery(
 }
 
 pub(super) fn completion_policy_digest(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     task_ids: &[String],
 ) -> Result<Option<String>, OrbitError> {
@@ -136,7 +139,7 @@ pub(super) fn completion_policy_digest(
 }
 
 pub(super) fn completion_observation_admission(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     task_id: &str,
     step_id: &str,
@@ -145,7 +148,7 @@ pub(super) fn completion_observation_admission(
 }
 
 pub(super) fn authenticate_completion_tail(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     task_id: &str,
     step_id: &str,
@@ -154,7 +157,7 @@ pub(super) fn authenticate_completion_tail(
 }
 
 pub(super) fn apply_final_recovery(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     application: &orbit_engine::FinalRecoveryApplication,
 ) -> Result<orbit_engine::FinalRecoveryApplied, OrbitError> {
@@ -162,21 +165,21 @@ pub(super) fn apply_final_recovery(
 }
 
 pub(super) fn allocate_step_recovery_decision(
-    _runtime: &OrbitRuntime,
+    _runtime: &Base,
     request: &orbit_engine::StepRecoveryDecisionRequest,
 ) -> Result<Option<orbit_engine::StepRecoveryDecisionSlot>, OrbitError> {
     crate::runtime::recovery_decision::allocate(request).map(Some)
 }
 
 pub(super) fn read_step_recovery_decision(
-    _runtime: &OrbitRuntime,
+    _runtime: &Base,
     slot: &orbit_engine::StepRecoveryDecisionSlot,
 ) -> Result<orbit_engine::StepRecoveryDecisionRead, OrbitError> {
     crate::runtime::recovery_decision::read(slot)
 }
 
 pub(super) fn owner_published_candidate(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     source_run_id: Option<&str>,
 ) -> Result<Option<orbit_types::workflow::SourceRepairBinding>, OrbitError> {
@@ -184,15 +187,12 @@ pub(super) fn owner_published_candidate(
 }
 
 pub(super) fn owner_publication_binding(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::SourceRepairBinding>, OrbitError> {
     crate::app::run::owner_publication_binding(runtime, run_id)
 }
 
-pub(super) fn validate_source_repair(
-    runtime: &OrbitRuntime,
-    run_id: &str,
-) -> Result<(), OrbitError> {
+pub(super) fn validate_source_repair(runtime: &Run, run_id: &str) -> Result<(), OrbitError> {
     crate::app::run::validate_source_repair_admission(runtime, run_id)
 }

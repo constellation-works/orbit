@@ -5,10 +5,8 @@
 )]
 #[cfg(unix)]
 mod intake;
-
 #[cfg(unix)]
 mod lease;
-
 #[allow(
     clippy::expect_used,
     clippy::unwrap_used,

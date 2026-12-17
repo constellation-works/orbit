@@ -1,6 +1,8 @@
 ---
 title: Back up and move Orbit state
 description: "Back up the Orbit state you cannot regenerate, verify a restore, and move tasks between machines with export and import."
+reader: "an operator protecting Orbit's state or moving tasks to another machine"
+question: "which files do I back up, how do I restore them, and how do I move tasks?"
 ---
 
 Back up the files Orbit cannot regenerate, check a restore, and pick the right
@@ -28,9 +30,8 @@ cannot regenerate them.
 | `<repo>/.orbit/state/worktrees/` | Run worktrees. They can hold uncommitted work from active or failed runs. |
 
 You can lose `<repo>/.orbit/state/semantic.db` (rebuilt by
-`orbit search reindex`) and `~/.orbit/state/logs/`. The
-[state and backup runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-17-state-and-backup.md)
-has the complete inventory.
+`orbit search reindex`) and `~/.orbit/state/logs/`. [Where state
+lives](/reference/scoping/#where-state-lives) shows the two roots.
 
 [Task publication](/how-to/task-publication/) is not a full backup: it covers
 task records only.
@@ -42,6 +43,9 @@ Do not copy `orbit.db` or `tasks/index.sqlite` while Orbit is running, even
 with their `-wal` and `-shm` files. The copy can miss committed changes and
 still pass an integrity check.
 :::
+
+Keep backups outside `~/.orbit`. `orbit gc deployments` treats
+`orbit.db.bak*` files there as disposable.
 
 **Cold copy.** Stop Orbit first: the dashboard, MCP servers, scheduled timers
 and any running drain. Then copy the whole directory. An atomic filesystem
@@ -59,9 +63,6 @@ sqlite3 ~/.orbit/orbit.db "VACUUM INTO '/backups/orbit.db'"
 # or
 sqlite3 ~/.orbit/orbit.db ".backup /backups/orbit.db"
 ```
-
-Keep backups outside `~/.orbit`. `orbit gc deployments` treats
-`orbit.db.bak*` files there as disposable.
 
 ## Restore and verify
 
@@ -82,7 +83,42 @@ orbit doctor --deep       # scan every database page
 
 If you restore task bundles by copying `~/.orbit/tasks/`, restore
 `tasks/index.sqlite` with them and run `orbit task reindex`. Without that
-file Orbit refuses to issue new task IDs; the runbook above has the recovery.
+file Orbit refuses to issue new task IDs; see
+[Recover a lost task registry](#recover-a-lost-task-registry).
+
+## Recover a lost task registry
+
+`tasks/index.sqlite` is not a disposable cache. One registry serves every
+workspace under the Orbit root. Only it records the highest task ID issued, the
+minting prefix, and each workspace and checkout binding. Bundles can restore the
+bindings and index rows, but not the highest ID: the IDs of deleted tasks and of
+reservations that never landed leave no bundle behind. Never delete the registry
+to fix drift; reindexing one workspace after deleting it is not a recovery.
+
+When the registry is missing or unusable:
+
+1. Stop every Orbit process that uses the root: MCP servers, the dashboard,
+   scheduled routines and running jobs.
+2. Move the registry aside; do not delete it. Keep `index.sqlite`,
+   `index.sqlite-wal` and `index.sqlite-shm` together. If you have a backup of
+   all three, restore it, then do step 5 as well if IDs may have been issued
+   after the backup.
+3. Run any Orbit command. A registry created while `tasks/workspaces/` already
+   holds partitions starts with an unknown highest ID, and every task-ID
+   allocation is refused until step 5. Reindex still works.
+4. From each workspace's checkout, run `orbit task reindex` (with `--root` for
+   an external root). Every workspace's tasks become visible again.
+5. From one checkout, set the highest ID. Choose `N` above every ID this machine
+   has ever issued, not just the highest surviving bundle. Use the moved-aside
+   registry, publication mirrors, other machines' records or delivery history
+   as evidence, and leave a margin when in doubt.
+
+```bash
+orbit workspace init --force --task-id-start <N>
+```
+
+The counter only moves forward. This explicit seed is what lifts the refusal; a
+configured `[tasks] id_start` floor does not.
 
 ## Restore tasks, or move them
 
@@ -99,7 +135,8 @@ remote, and an empty task store. Export and import need none of that.
 
 `orbit task export` packs one workspace's task bundles into a `tar.zst`
 archive. It leaves out audit events, run history, configuration and machine
-identity.
+identity. Task text and attachments can hold sensitive detail, so protect the
+archive as you protect the task store.
 
 ```bash
 orbit task export --output tasks.tar.zst                  # every task in the current workspace
@@ -110,10 +147,11 @@ orbit task export --task-workspace <ws-id> -o other.tar.zst  # another workspace
 Export fails if the workspace has no tasks or does not hold an ID you named.
 A failed export leaves an existing archive at the same path untouched.
 
-Task text and attachments can hold sensitive detail. Protect the archive as
-you protect the task store.
-
 ## Import tasks
+
+Import an archive that renumbers only once. The default policy mints a new ID
+for each collision, so a second run mints another. Keep the `.idmap.json` as
+the record of what landed.
 
 ```bash
 orbit task import tasks.tar.zst
@@ -146,9 +184,6 @@ imported into workspace 'ws_proj'
   renumbered  BOX-00001 -> DEV-00002
   id mapping written to tasks.tar.zst.idmap.json
 ```
-
-Import an archive that renumbers only once: a second run mints another new ID
-for each collision. Keep the `.idmap.json` as the record of what landed.
 
 ### Keep mirrors current with `owner-wins`
 

@@ -76,6 +76,38 @@ fn metrics_text(value: &Value) -> String {
             metric_value(&escalations["expired_unanswered"]),
             metric_value(&escalations["superseded"]),
         );
+        if let Some(marker) = mandate["usage"].as_str() {
+            let _ = writeln!(out, "  usage: {marker}");
+        } else {
+            for outcome in ["total", "progress", "idle"] {
+                let usage = &mandate["usage"][outcome];
+                let _ = writeln!(
+                    out,
+                    "  usage {outcome}: input {}, output {}, cache read {}, cache write {}, cache write 1h {}, cost USD {} ({} cycles)",
+                    metric_value(&usage["input_tokens"]),
+                    metric_value(&usage["output_tokens"]),
+                    metric_value(&usage["cache_read_tokens"]),
+                    metric_value(&usage["cache_create_tokens"]),
+                    metric_value(&usage["cache_create_1h_tokens"]),
+                    metric_value(&usage["cost_usd"]),
+                    metric_value(&usage["cycles"])
+                );
+            }
+            for cycle in mandate["usage"]["cycles"].as_array().into_iter().flatten() {
+                let _ = writeln!(
+                    out,
+                    "    {} ({}): input {}, output {}, cache read {}, cache write {}, cache write 1h {}, cost USD {}",
+                    text(&cycle["cycle"]),
+                    text(&cycle["outcome"]),
+                    metric_value(&cycle["input_tokens"]),
+                    metric_value(&cycle["output_tokens"]),
+                    metric_value(&cycle["cache_read_tokens"]),
+                    metric_value(&cycle["cache_create_tokens"]),
+                    metric_value(&cycle["cache_create_1h_tokens"]),
+                    metric_value(&cycle["cost_usd"])
+                );
+            }
+        }
         if let Some(marker) = mandate["reversals"].as_str() {
             let _ = writeln!(out, "  reversals: {marker}");
         } else {

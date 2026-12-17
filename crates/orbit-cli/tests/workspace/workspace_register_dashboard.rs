@@ -231,23 +231,37 @@ fn dashboard_registers_a_replica_and_refuses_without_writing() {
     requests += 1;
     assert_eq!(written(&fleet), after);
 
-    // A session without the operator capability is refused before the body.
-    let agent = Dashboard::start(&fleet, false);
-    refused(
-        agent.send("POST", "/api/workspaces", Some(json!("not even a body"))),
-        403,
-        "authorization_denied",
-    );
-    requests += 1;
-    drop(agent);
+    // An operator's malformed body is refused as invalid input and, never
+    // reaching the registration, leaves no row.
+    let (status, malformed) = dashboard.send("POST", "/api/workspaces", Some(json!("not a body")));
+    assert_eq!(status, 400, "{malformed}");
+    assert_eq!(malformed["code"], "invalid_input", "{malformed}");
     assert_eq!(written(&fleet), after);
+
+    // A session without the operator capability is refused before the body,
+    // whether the body is valid or malformed, and each leaves one denied row.
+    let agent = Dashboard::start(&fleet, false);
+    let other = checkout(&fleet, "denied", Some(REMOTE));
+    for denied_body in [
+        request(&other, &alpha.machine_id, "denied"),
+        json!("not even a body"),
+    ] {
+        refused(
+            agent.send("POST", "/api/workspaces", Some(denied_body)),
+            403,
+            "authorization_denied",
+        );
+        requests += 1;
+        assert_eq!(written(&fleet), after);
+    }
+    drop(agent);
 
     let rows = register_rows(&fleet);
     assert_eq!(rows.len(), requests, "one row per request: {rows:#?}");
     for row in &rows {
         assert_eq!(row["command"], "dashboard.operations", "{row}");
     }
-    let accepted_row = &rows[requests - 4];
+    let accepted_row = &rows[requests - 5];
     assert_eq!(accepted_row["workspace_id"], "ws_onboard", "{accepted_row}");
     let accepted = arguments(accepted_row);
     assert_eq!(accepted["workspace"], "ws_onboard", "{accepted}");
@@ -255,7 +269,10 @@ fn dashboard_registers_a_replica_and_refuses_without_writing() {
     assert_eq!(accepted["root"], json!(root), "{accepted}");
     assert_eq!(accepted["host_entry_added"], true, "{accepted}");
     assert!(accepted["caller"].is_string(), "{accepted}");
-    assert_eq!(rows[requests - 1]["status"], "denied", "{:#?}", rows.last());
+    for denied in &rows[requests - 2..] {
+        assert_eq!(denied["status"], "denied", "{denied}");
+        assert_eq!(arguments(denied).get("workspace"), None, "{denied}");
+    }
 }
 
 #[test]

@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, spec]
 related_features: [resident-orchestrator, activity-job, mid-run-steering]
 related_artifacts: [ORB-21229, ORB-21243, ORB-21246]
-last_updated: 2026-12-04
+created_date: 2026-11-01
 ---
 
 # Spec: Checkpoint and resume contract
@@ -111,8 +111,9 @@ refused as `resident_action_in_doubt`, and the agent checks the subject's state 
 | `requests[]` | Escalations raised this cycle or still open |
 | `notes` | ≤ 600 characters on new writes: only what changed this cycle and what is next. Standing state stays in structured fields such as `requests[]` and `decisions[]`; operator asks go in `requests[]`/notices, not notes |
 | `continuity` | `resumed`, `rebuilt` (conversation expired or absent) or `off` |
+| `continuity_reason` | Set by core when a `prefer` cycle is `rebuilt`: `no_saved_conversation`, `crew_changed`, `provider_cannot_resume` or `resume_failed`. Omitted otherwise |
 | `conversation_ref` | Optional provider conversation reference for the next cycle. The cycle copies `brief.conversation_ref` verbatim (`null`/omitted when the brief carries none) [ORB-27730]; core forces `continuity` to `rebuilt` when a claimed `resumed` has no live prior reference |
-| `outcome` | `progress`, `idle` (woke, nothing to do), `unchanged` (heartbeat-only check with unchanged wake items; core writes it, no model cycle, and the brief skips it, see [Resume](#resume); checkpoint admission refuses it from an agent), `waiting` (only open requests), `incomplete` (synthesized), `handoff`, `ended` |
+| `outcome` | `progress`, `idle` (woke, nothing to do), `unchanged` (heartbeat alone, or heartbeat with a coincident sweep whose complete qualifying-attention read matches the last complete digest, with unchanged wake items and the other skip guards held; core writes it, no model cycle, and the brief skips it, see [Resume](#resume); checkpoint admission refuses it from an agent; a failed or incomplete sweep read — degraded, truncated, missing a covered workspace, or unreadable — starts a model even with identical visible items and leaves the last complete digest in place), `waiting` (only open requests), `incomplete` (synthesized), `handoff`, `ended` |
 
 Limits: 64 KiB per record, 50 actions, 20 decisions. A cycle that reaches a limit does
 not write a second checkpoint; it stops and leaves the rest to the next cycle. Bounded cycles are
@@ -182,7 +183,7 @@ can arrive between cycles. The reported checkpoint authority never changes actua
 When the agent wrote no valid checkpoint, `resident_finalize` writes one with `outcome:
 incomplete`, `actions[]` rebuilt from the cycle's action ledger rows (the last phase of each key gives its
 `result`), empty `decisions` and `notes`, and an
-`error` field naming why (agent failed, budget exhausted, invalid record refused [ORB-28027]). If finalize
+`error` field naming why (agent failed, budget exhausted, invalid record refused [ORB-28027]). Live checkpoint validation and redaction refusals carry a typed `ResidentCheckpointRefusalCode` (`resident_record_invalid`, `resident_record_redaction_refused`, `resident_checkpoint_invalid`) and structured offending field metadata from `ResidentCommentError` through `OrbitError::ResidentCheckpointRefused` into `PipelineState.resident_checkpoint_refusal` without prose parsing; the legacy audit-log text fallback applies only to pre-existing historical runs recorded without a typed refusal [ORB-35373]. If finalize
 itself never ran (process killed), the next observe treats the cycle as dead, writes the same
 synthesized checkpoint for it, and starts a recovery cycle whose grant and checkpoint carry
 `recovery_of`. A stop, deadline or automation tick that finds a stopped mandate's cycle dead writes the same synthesized checkpoint, unless the cycle already has one, and clears the cycle. The mandate has ended, so it starts no recovery cycle; the assignment goes to review.
@@ -222,23 +223,22 @@ tool refuses any field naming rights or workspaces. A `resident.answer` is a wak
 The brief `resident_observe` builds, in order:
 
 1. the mandate artifact and the effective authority, including `observe_only` and why;
-2. `checkpoints`: the latest checkpoint whose `outcome` is not `unchanged`, in full; `earlier_checkpoint_summaries`: up to four earlier records that are not `unchanged`, newest first, each with only `cycle`, `outcome` and the first 600 characters of `notes`. There is no older-notes tail. Heartbeat `unchanged` records hold scheduling state, not an observation, so the brief leaves them out of both: after a skipped heartbeat, the full checkpoint is the last real observation, not the skip record [ORB-27731];
+2. `checkpoints`: the latest checkpoint whose `outcome` is not `unchanged`, in full — the most recent full record, which can be a synthesized `incomplete` record carrying no `warn`/`blocked` entries; `earlier_checkpoint_summaries`: up to four earlier records that are not `unchanged`, newest first, each with only `cycle`, `outcome` and the first 600 characters of `notes`. There is no older-notes tail. Heartbeat `unchanged` records hold scheduling state, not an observation, so the brief leaves them out of both: after a skipped heartbeat, the full checkpoint is the last real observation, not the skip record [ORB-27731]. The full checkpoint is one record; `standing_warns` below walks the observation history instead (item 6);
 3. open `resident.request` entries with their decision state and answers;
 4. `resident.answer` and other non-resident comments since the last checkpoint;
 5. the wake reasons with the facts behind them (task status, run outcome, PR/CI state);
-6. notices in scope, quoted as untrusted data ([notice-delivery](../../fleet-notices/specs/notice-delivery.md));
+6. notices in scope, quoted as untrusted data ([notice-delivery](../../fleet-notices/specs/notice-delivery.md)): open ones first, then closed or expired, at most 20, each body cut to 600 characters (`body_truncated`); `notices_total` counts every scoped row and `notices_omitted` the rows outside the quote, which have no id in the brief. Before relying on a notice's absence, the resident finds omitted rows with a targeted `orbit.notice.list` (`status` `closed`, `expired` or `all`; the default is open) and reads a cut body with `orbit.notice.show` in the row's home workspace. The full scoped listing still feeds the authority, maintenance and standing-warn reads; `standing_warns` lists each warn or blocked reason the newest observed checkpoint restates, with the count of consecutive observed checkpoints that carried the same wording and whether it has escalated or an open landing-stop request covers it [ORB-34181]. The walk skips synthesized `incomplete` checkpoints and escalation-only `warn-escalation` checkpoints for the same subject — neither counts nor ends the streak; only a `warn-escalation` result of `ok` or `already_done` marks its ask `escalated`, while `failed` or `refused` leaves the ask to escalate. An escalation-only checkpoint has no `warn`/`blocked` entry, so the immediate next brief omits the ask from `standing_warns`; after a failed or refused attempt, restating the warn with the same wording in that cycle's checkpoint makes it appear again as `escalate` in the following brief. Thus after a crash the entry can outlive the most recent full checkpoint, and an older escalation stays linked across an unchanged restatement. Only an ordinary observed gap restarts the count: an observed checkpoint with neither the `warn`/`blocked` entry nor a `warn-escalation` entry for the same subject. A reworded ask is a new ask and counts from one. `open_warns` lists every warn the mandate's cycles posted in its own workspace that is still open, with its key, title and evidence; a `task` evidence carries that task's current `task_status`. Each cycle re-reads the condition behind each entry, through the host-credentialed `github.*` reads for forge state, and closes the warn once the condition no longer holds instead of restating it [ORB-34696]; `shortfall_holds` lists each eligible landed partial-criteria hold (`unmet_criteria_held`) when the cycle holds `accept_shortfall`, with its consecutive deferral count and threshold (`resident.shortfall_deferral_warn_cycles`, default 3); checkpoints that neither settle nor record a `shortfall-deferral` action with a reason are refused (`resident_record_invalid`), and reaching the threshold posts one warn on the task without re-posting each cycle;
 7. for a recovery cycle, the dead cycle's audit rows;
 8. the workspace's standing goals and the resident-cycle skill reference;
 9. on a seat's first cycle, `shift_handoff` carries the previous shift's summary, notes, open requests, planned wake and inherited watched tasks. Later briefs include inherited requests and their answers in `open_requests`.
 
 **What an expired provider conversation reconstructs:** everything above. Nothing else is
 reconstructed, because nothing else is authoritative. A conversation the adapter can resume
-(`conversation_ref` in the previous checkpoint, with `continuity: prefer`) receives the same brief
+(with `continuity: prefer`, one a run recorded: Orbit reads the provider's session id from the finished run and keeps it as a `resident_conversation_ref` history entry; a previous checkpoint's `conversation_ref` is the fallback) receives the same brief
 as its next message. The checkpoint records `resumed` or `rebuilt`, and a resumed cycle must not
-act on anything the brief contradicts. Each cycle carries the reference forward by copying
-`brief.conversation_ref` into its own checkpoint's `conversation_ref`; a checkpoint that omits
-it drops the live reference and the following cycle rebuilds even though the conversation was
-still resumable.
+act on anything the brief contradicts. A cycle copies
+`brief.conversation_ref` into its own checkpoint's `conversation_ref`, which keeps the fallback
+reference alive; the recorded one does not depend on it.
 
 ## Agent Signature
 
@@ -258,5 +258,6 @@ Designed by claude (claude-opus-5-5) for [ORB-21229]; built by [ORB-21243] and [
 - [ORB-28027] — preserved the cause of a rejected resident checkpoint in the synthesized `error` field
 - [ORB-28711] — typed `ResidentCycleChange::Started` and `Cleared` in `resident_cycle_changed` history
 - [ORB-31631] — separated `publish_resident_live_cycle` and `clear_resident_live_cycle` from the `test-support` setter
+- [ORB-35373] — carried typed resident checkpoint refusal codes and fields through `OrbitError::ResidentCheckpointRefused` into `PipelineState`
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

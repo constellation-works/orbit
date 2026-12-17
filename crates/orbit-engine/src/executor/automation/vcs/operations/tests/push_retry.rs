@@ -19,7 +19,7 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use super::super::{CANDIDATE_REF_PUSH, EVIDENCE_REF_PUSH};
+use crate::executor::automation::vcs::operations::{CANDIDATE_REF_PUSH, EVIDENCE_REF_PUSH};
 
 const TARGET_REF: &str = "refs/orbit/evidence/ORB-23936";
 
@@ -147,7 +147,7 @@ sleep 120
     }
 
     fn run_evidence(&self, tree: &str) -> Result<Value, OrbitError> {
-        super::super::dispatch::run(
+        crate::executor::automation::vcs::operations::dispatch::run(
             &orbit_common::Env::capture(),
             EVIDENCE_REF_PUSH,
             &json!({
@@ -309,7 +309,7 @@ fn invalid_evidence_ref_and_head_are_refused_before_push() {
             let fixture = PushFixture::open("absent");
             let tree = empty_tree(&fixture.client);
             let bad_tree = with_stall_clock(&fixture.marker, || {
-                super::super::dispatch::run(
+                crate::executor::automation::vcs::operations::dispatch::run(
                     &orbit_common::Env::capture(),
                     EVIDENCE_REF_PUSH,
                     &json!({
@@ -330,7 +330,7 @@ fn invalid_evidence_ref_and_head_are_refused_before_push() {
             );
 
             let bad_ref = with_stall_clock(&fixture.marker, || {
-                super::super::dispatch::run(
+                crate::executor::automation::vcs::operations::dispatch::run(
                     &orbit_common::Env::capture(),
                     EVIDENCE_REF_PUSH,
                     &json!({
@@ -351,7 +351,7 @@ fn invalid_evidence_ref_and_head_are_refused_before_push() {
             );
 
             let bad_head = with_stall_clock(&fixture.marker, || {
-                super::super::dispatch::run(
+                crate::executor::automation::vcs::operations::dispatch::run(
                     &orbit_common::Env::capture(),
                     CANDIDATE_REF_PUSH,
                     &json!({

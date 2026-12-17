@@ -4,7 +4,7 @@
 #[cfg(unix)]
 pub(crate) struct SubmissionAuditFault {
     _root: tempfile::TempDir,
-    pub(crate) runtime: crate::OrbitRuntime,
+    pub(crate) runtime: crate::runtime::Run,
     pub(crate) job_path: std::path::PathBuf,
     log_path: std::path::PathBuf,
 }
@@ -22,7 +22,7 @@ impl SubmissionAuditFault {
             "[workflow]\ndefault_crew = \"system\"\n\n[crews.system]\nprovider = \"codex\"\nmodel = \"fixture-model\"\nbackend = \"cli\"\n",
         )
         .unwrap();
-        let runtime = crate::OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = crate::composition::from_roots(&global, &workspace).unwrap();
         let jobs_dir = global.join("resources/jobs");
         std::fs::create_dir_all(&jobs_dir).unwrap();
         let job_path = jobs_dir.join(format!("{job_name}.yaml"));
@@ -34,7 +34,7 @@ impl SubmissionAuditFault {
             ),
         )
         .unwrap();
-        runtime.sqlite_store().unwrap();
+        runtime.stored().sqlite_store().unwrap();
         let db = orbit_config::resolved_audit_db_path(
             &orbit_common::Env::capture(),
             &orbit_config::ConfigRoots::new(&global, &workspace),

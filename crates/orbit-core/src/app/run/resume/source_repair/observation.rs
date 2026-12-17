@@ -1,13 +1,18 @@
 //! Authenticate the host commit, review, synchronization and publication chain.
 
 use orbit_types::plugin::is_sha1_commit_id;
-use orbit_types::workflow::{SuccessfulCheckpoint, pr_auto_fix_pushes};
+use orbit_types::workflow::{SuccessfulCheckpoint, is_claimed_run, pr_auto_fix_pushes};
 
 use super::proof::PublicationReads;
 use super::*;
 use crate::app::task;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 const MAX_HELD_RETRY_HOPS: usize = 64;
+
+/// `git ls-remote --exit-code` exits 2 when the remote has no matching ref.
+const LS_REMOTE_NO_MATCH: i32 = 2;
 
 #[derive(Clone, Copy)]
 pub(super) enum PublicationMode {
@@ -15,11 +20,74 @@ pub(super) enum PublicationMode {
     Explicit { allow_base_only_merge: bool },
 }
 
+/// How a nonzero exit status from a remote-branch read is classified.
+/// Process-launch and deadline errors occur before Git returns an exit status,
+/// so they propagate from the runner in either mode.
+#[derive(Clone, Copy)]
+pub(super) enum RemoteReadFailure {
+    /// Any nonzero exit status refuses the source repair, including the
+    /// absent-branch status.
+    Refusal,
+    /// A verdict-bound read: a nonzero exit other than the absent-branch
+    /// status is an operational error because it is not an answer about the
+    /// candidate. The absent-branch status still refuses.
+    Operational,
+}
+
+impl crate::app::run::TaskPort<'_> {
+    /// The task's newest `task_pr_pipeline` run when it is `Held`.
+    pub(in crate::app::run::resume::source_repair) fn newest_held_delivery_run(
+        &self,
+        task: &Task,
+    ) -> Result<Option<JobRun>, OrbitError> {
+        let rt = self.0;
+        let newest = rt
+            .stored()
+            .stores()
+            .jobs()
+            .list_job_runs_filtered(&JobRunQuery {
+                job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
+                task_id: Some(task.id.clone()),
+                limit: Some(1),
+                include_steps: false,
+                ..Default::default()
+            })?;
+        match newest.first().filter(|run| run.state == JobRunState::Held) {
+            Some(listed) => crate::app::run::get_job_run_backend(rt.stored(), &listed.run_id),
+            None => Ok(None),
+        }
+    }
+
+    /// The task's newest delivery run with its lineage `[bound_id, ..., run]`
+    /// when it is a held completion retry of `bound_id`
+    /// ([`held_completion_retry_lineage`]). A retry the lineage refuses is
+    /// `None`: the bound run's own publication is then the one judged.
+    pub(in crate::app::run::resume::source_repair) fn newest_held_completion_retry(
+        &self,
+        task: &Task,
+        bound_id: &str,
+    ) -> Result<Option<(JobRun, Vec<String>)>, OrbitError> {
+        let Some(held) = self
+            .newest_held_delivery_run(task)?
+            .filter(|run| run.run_id != bound_id)
+        else {
+            return Ok(None);
+        };
+        Ok(
+            held_completion_retry_lineage(self.0.stored(), &held, task, Some(bound_id))
+                .ok()
+                .flatten()
+                .map(|lineage| (held, lineage)),
+        )
+    }
+}
+
 pub(super) fn observe_published_source(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     mode: PublicationMode,
+    held_retry_lineage: Option<&[String]>,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
     let (explicit, allow_base_only_merge) = match mode {
         PublicationMode::Automatic => (false, false),
@@ -33,13 +101,13 @@ pub(super) fn observe_published_source(
         task,
         explicit,
         false,
-        None,
+        held_retry_lineage,
         allow_base_only_merge,
     )
 }
 
 pub(super) fn observe_held_retry_source(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     lineage: &[String],
@@ -62,9 +130,10 @@ pub(super) fn observe_held_retry_source(
 /// the `requeued` decision that supersedes the escalation, so the next
 /// run's adoption passes the guard this skips.
 pub(super) fn observe_escalated_publication_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
+    held_retry_lineage: Option<&[String]>,
     history: Option<&[TaskHistoryEntry]>,
     observational: bool,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
@@ -76,22 +145,61 @@ pub(super) fn observe_escalated_publication_with(
         false,
         PublicationReads {
             explicit: false,
-            held_retry_lineage: None,
+            held_retry_lineage,
             history,
             observational,
         },
     )
 }
 
+/// Whether `state`'s `failure_activity_checkpoint`, if present, is a
+/// `pr_failure_handoff` receipt that kept the run's pipeline publication for
+/// `task_id` (as opposed to opening a separate `[BLOCKED]` PR or holding a
+/// pre-PR candidate). When `allowed_runs` is `Some`, `handoff_run_id` must
+/// belong to that lineage.
+fn failure_handoff_keeps_pipeline_publication(
+    state: &PipelineState,
+    task_id: &str,
+    allowed_runs: Option<&[String]>,
+) -> bool {
+    let Some(receipt) = state.failure_activity_checkpoint.as_ref() else {
+        return true;
+    };
+    let output = &receipt.output;
+    let run_ok = match allowed_runs {
+        Some(runs) => output
+            .get("handoff_run_id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| runs.iter().any(|candidate| candidate == id)),
+        None => output
+            .get("handoff_run_id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.is_empty()),
+    };
+    run_ok
+        && receipt.activity_name == "pr_failure_handoff"
+        && orbit_types::workflow::FailureHandoffDecision::from_output(output)
+            .is_some_and(orbit_types::workflow::FailureHandoffDecision::keeps_pipeline_publication)
+        && output.get("candidate_preserved").and_then(Value::as_bool) == Some(true)
+        && output.get("task_id").and_then(Value::as_str) == Some(task_id)
+        && output.get("failed_step_id").and_then(Value::as_str)
+            == Some(receipt.failed_step_id.as_str())
+}
+
 /// The stopped owner-local completion-retry chain `[owner, ..., source]`
 /// when `source` is a conclusively stopped `Held` run that reused
-/// `task.job_run_id`'s published checkpoints without a `failure_activity_checkpoint`.
+/// `owner_id` (defaulting to `task.job_run_id`)'s published checkpoints
+/// without replacing that publication (no `failure_activity_checkpoint`,
+/// or only one keeping the pipeline publication), or that republished the
+/// owner's pull request from the owner's worktree through its own
+/// final-recovery resume.
 pub(super) fn held_completion_retry_lineage(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     source: &JobRun,
     task: &Task,
+    owner_id: Option<&str>,
 ) -> Result<Option<Vec<String>>, OrbitError> {
-    let Some(owner_id) = task.job_run_id.as_deref() else {
+    let Some(owner_id) = owner_id.or(task.job_run_id.as_deref()) else {
         return Ok(None);
     };
     if source.state != JobRunState::Held
@@ -105,7 +213,7 @@ pub(super) fn held_completion_retry_lineage(
     };
     if source_state.run_id != source.run_id
         || source_state.job_id != source.job_id
-        || source_state.failure_activity_checkpoint.is_some()
+        || !failure_handoff_keeps_pipeline_publication(&source_state, &task.id, None)
         || source_state
             .pipeline
             .get("worktree")
@@ -156,8 +264,7 @@ pub(super) fn held_completion_retry_lineage(
                 .is_none_or(|o| o.machine_id != local)
             || rt.stores().jobs().local_pull_for_run(parent_id)?.is_some()
             || parent.input.as_ref().is_none_or(|i| {
-                i.get("claimed").and_then(Value::as_bool) == Some(true)
-                    || carried_task_ids(i) != BTreeSet::from([task.id.clone()])
+                is_claimed_run(i) || carried_task_ids(i) != BTreeSet::from([task.id.clone()])
             })
         {
             return Err(refuse(
@@ -170,7 +277,7 @@ pub(super) fn held_completion_retry_lineage(
         }
         let parent_state = crate::app::run::read_run_state(rt, parent_id)?
             .ok_or_else(|| refuse("held completion retry ancestor checkpoints missing"))?;
-        if parent_state.failure_activity_checkpoint.is_some() {
+        if !failure_handoff_keeps_pipeline_publication(&parent_state, &task.id, None) {
             return Ok(None);
         }
         child = parent;
@@ -179,18 +286,29 @@ pub(super) fn held_completion_retry_lineage(
         .ok_or_else(|| refuse("checkpoint owner state is missing"))?;
     if owner_state.run_id != owner.run_id
         || owner_state.job_id != owner.job_id
-        || owner_state.failure_activity_checkpoint.is_some()
+        || !failure_handoff_keeps_pipeline_publication(
+            &owner_state,
+            &task.id,
+            Some(std::slice::from_ref(&owner.run_id)),
+        )
+        || !failure_handoff_keeps_pipeline_publication(&source_state, &task.id, Some(&chain))
     {
         return Ok(None);
     }
-    for key in [
-        "worktree",
-        "commit",
-        "prepare_branch",
-        "sync_base",
-        "push",
-        "pr_open",
-    ] {
+    if source_state.pipeline.get("worktree") != owner_state.pipeline.get("worktree") {
+        return Err(refuse(
+            "held completion retry publication checkpoints disagree with owner",
+        ));
+    }
+    // A retry whose own final recovery resumed before `commit` republished
+    // the owner's pull request from the owner's worktree [ORB-34198]. Its
+    // checkpoints then carry its own host chain, which the publication proof
+    // authenticates from its state; the owner's no longer describe it.
+    if republished_by_own_recovery(&source_state, &owner_state, &source.run_id, &task.id) {
+        chain.reverse();
+        return Ok(Some(chain));
+    }
+    for key in ["commit", "prepare_branch", "sync_base", "push", "pr_open"] {
         if source_state.pipeline.get(key) != owner_state.pipeline.get(key) {
             return Err(refuse(
                 "held completion retry publication checkpoints disagree with owner",
@@ -217,8 +335,51 @@ pub(super) fn held_completion_retry_lineage(
     Ok(Some(chain))
 }
 
+/// Whether the held retry `source_id` replaced the owner's publication
+/// checkpoints only by republishing the same pull request: its own applied
+/// final-recovery `resume` for `task_id` is recorded, and its `push` and
+/// `pr_open` name the owner's branch, pull request and base. The caller has
+/// already required the owner's worktree.
+pub(super) fn republished_by_own_recovery(
+    source_state: &PipelineState,
+    owner_state: &PipelineState,
+    source_id: &str,
+    task_id: &str,
+) -> bool {
+    use orbit_types::workflow::{FinalRecoveryCheckpointOutcome, FinalRecoveryDecision};
+    let own_resume = source_state.final_recovery.as_ref().is_some_and(|receipt| {
+        receipt.key.run_id == source_id
+            && receipt.task_id == task_id
+            && matches!(receipt.decision, Some(FinalRecoveryDecision::Resume { .. }))
+            && matches!(
+                receipt.outcome,
+                Some(FinalRecoveryCheckpointOutcome::Resume)
+            )
+    });
+    let republished = ["commit", "prepare_branch", "sync_base", "push", "pr_open"]
+        .iter()
+        .any(|key| source_state.pipeline.get(*key) != owner_state.pipeline.get(*key));
+    let same = |step: &str, keys: &[&str]| {
+        keys.iter().all(|key| {
+            let value = |state: &PipelineState| {
+                state
+                    .pipeline
+                    .get(step)
+                    .and_then(|output| output.get(*key))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            };
+            value(source_state).is_some() && value(source_state) == value(owner_state)
+        })
+    };
+    own_resume
+        && republished
+        && same("push", &["branch"])
+        && same("pr_open", &["pr_number", "pr_url", "head", "base"])
+}
+
 fn observe_publication_checkpoints(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     explicit: bool,
@@ -242,7 +403,7 @@ fn observe_publication_checkpoints(
 }
 
 fn observe_publication_checkpoints_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     escalation_requeue: bool,
@@ -257,12 +418,12 @@ fn observe_publication_checkpoints_with(
     } = reads;
     let source_id = source.run_id.as_str();
     let task_id = task.id.as_str();
-    let state = crate::app::run::read_run_state(rt, source_id)?
+    let state = crate::app::run::read_run_state(rt.stored(), source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     if state.run_id != source_id || state.job_id != source.job_id {
         return Err(refuse("source checkpoint identity or claim mismatch"));
     }
-    let definition = source_repair_definition(rt, &source)?;
+    let definition = source_repair_definition(rt.host(), &source)?;
     let job = &definition;
     let inline = explicit
         && source.state == JobRunState::Failed
@@ -280,8 +441,11 @@ fn observe_publication_checkpoints_with(
                 task,
                 state,
                 definition,
-                history,
-                observational,
+                HandoffReads {
+                    history,
+                    observational,
+                    allow_adoption_conflict: true,
+                },
             );
         }
     }
@@ -289,7 +453,7 @@ fn observe_publication_checkpoints_with(
         && !inline
         && source.state == JobRunState::Failed
         && matches!(
-            task::recorded_final_recovery_with(rt, task_id, source_id, history)?,
+            task::recorded_final_recovery_with(rt.stored(), task_id, source_id, history)?,
             Some(crate::app::task::FinalRecoveryOutcome::Escalated { .. })
         )
         && source
@@ -317,6 +481,7 @@ fn observe_publication_checkpoints_with(
             allow_missing_branch: false,
             allow_base_only_merge,
             certified_tip: proof.certified_tip.as_ref(),
+            completion_repair_tip: proof.completion_repair_tip.as_ref(),
             preserved_review_tip: proof.preserved_review_tip.as_ref(),
         },
         observational,
@@ -359,13 +524,7 @@ pub(super) fn read_git_observation(
     args: &[&str],
     completion: bool,
 ) -> Result<String, OrbitError> {
-    use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT, run_git_within};
-    let timeout = if matches!(args.first(), Some(&"ls-remote" | &"fetch")) {
-        GIT_REMOTE_TIMEOUT
-    } else {
-        GIT_LOCAL_TIMEOUT
-    };
-    let output = run_git_within(&orbit_common::Env::capture(), repo, args, timeout)?;
+    let output = run_git_observation(repo, args)?;
     if !output.success {
         return Err(if completion {
             refuse("completion Git observation failed")
@@ -374,6 +533,52 @@ pub(super) fn read_git_observation(
         });
     }
     Ok(output.stdout.trim().to_string())
+}
+
+/// [`read_git_observation`] of the remote's `refs/heads/<branch>` through
+/// `git ls-remote --exit-code`. Nonzero Git exit statuses are classified by
+/// `failure`: exit 2, which means the branch is absent, refuses in either
+/// mode; other nonzero statuses are operational errors in
+/// [`RemoteReadFailure::Operational`] and refusals in
+/// [`RemoteReadFailure::Refusal`]. Process-launch errors (reported as
+/// `Execution`) and deadline errors (reported as `ProcessTimeout`) occur
+/// before an exit status is available and propagate in either mode.
+pub(super) fn read_remote_branch_head(
+    repo: &std::path::Path,
+    branch: &str,
+    failure: RemoteReadFailure,
+) -> Result<String, OrbitError> {
+    let reference = format!("refs/heads/{branch}");
+    let output = run_git_observation(repo, &["ls-remote", "--exit-code", "origin", &reference])?;
+    if !output.success {
+        return Err(
+            if matches!(failure, RemoteReadFailure::Operational)
+                && output.code != Some(LS_REMOTE_NO_MATCH)
+            {
+                OrbitError::Execution(format!(
+                    "`git ls-remote origin {reference}` could not read the remote: {}",
+                    output.stderr.trim()
+                ))
+            } else {
+                refuse(format!("Git observation failed: {}", output.stderr))
+            },
+        );
+    }
+    Ok(output.stdout.trim().to_string())
+}
+
+/// Run `git` with the deadline its first argument calls for.
+fn run_git_observation(
+    repo: &std::path::Path,
+    args: &[&str],
+) -> Result<orbit_common::fs::git::GitCommandOutput, OrbitError> {
+    use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT, run_git_within};
+    let timeout = if matches!(args.first(), Some(&"ls-remote" | &"fetch")) {
+        GIT_REMOTE_TIMEOUT
+    } else {
+        GIT_LOCAL_TIMEOUT
+    };
+    run_git_within(&orbit_common::Env::capture(), repo, args, timeout)
 }
 
 /// Non-success Git exits, including errors, never establish ancestry.

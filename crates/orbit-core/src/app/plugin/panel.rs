@@ -17,8 +17,9 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
-use crate::application::contracts::ToolInvocationPort;
+use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// One declared panel, as the API reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,11 +110,11 @@ pub(super) fn web_summaries(
 /// so a panel read names the session as an agent rather than requiring the
 /// operator session the dashboard's *mutations* require.
 pub fn read_plugin_panel(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     namespace: &str,
     panel_id: &str,
 ) -> Result<Value, OrbitError> {
-    let (plugin, panel) = plugin_panel(runtime, namespace, panel_id)?;
+    let (plugin, panel) = plugin_panel(runtime.host(), namespace, panel_id)?;
     let verb = panel.source_verb().ok_or_else(|| {
         OrbitError::InvalidInput(format!(
             "panel '{panel_id}' of plugin '{namespace}' has no `tool:<verb>` source"
@@ -158,7 +159,7 @@ pub fn read_plugin_panel(
 
 /// Effective cache window for one declared panel.
 pub fn plugin_panel_refresh_ms(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     namespace: &str,
     panel_id: &str,
 ) -> Result<u64, OrbitError> {
@@ -167,7 +168,7 @@ pub fn plugin_panel_refresh_ms(
 }
 
 fn plugin_panel<'a>(
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Host,
     namespace: &str,
     panel_id: &str,
 ) -> Result<(&'a LoadedPlugin, &'a PluginWebPanel), OrbitError> {

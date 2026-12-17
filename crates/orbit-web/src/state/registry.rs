@@ -24,84 +24,6 @@ pub(crate) struct RegistrySource {
     reported_unavailable: Mutex<HashSet<UnavailableCheckout>>,
 }
 
-/// A parsed registry view and the file identity observed before its read.
-pub(super) struct LoadedRegistry {
-    /// Workspace data derived from the registry read.
-    pub(super) data: SnapshotData,
-    /// Sampled before the read: a later rewrite cannot make old data appear
-    /// current, even if it happens before this snapshot is published.
-    pub(super) fingerprint: Option<RegistryFingerprint>,
-}
-
-/// `stat` identity of `workspaces.json`. Equal fingerprints mean the registry
-/// file has not been rewritten, so `load` would observe the same bytes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct RegistryFingerprint {
-    mtime: SystemTime,
-    len: u64,
-}
-
-/// `stat` identity for one filesystem path used to validate a registered
-/// checkout. `None` deliberately participates in the identity so a checkout
-/// that disappears, or an invalid checkout that is repaired, triggers the
-/// next request-path reload.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct FileFingerprint {
-    mtime: SystemTime,
-    len: u64,
-}
-
-impl FileFingerprint {
-    fn read(path: &Path) -> Option<Self> {
-        let metadata = std::fs::metadata(path).ok()?;
-        Some(Self {
-            mtime: metadata.modified().ok()?,
-            len: metadata.len(),
-        })
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct CheckoutFingerprint {
-    id: String,
-    repo_root: PathBuf,
-    orbit_dir: PathBuf,
-    repo_root_stat: Option<FileFingerprint>,
-    orbit_dir_stat: Option<FileFingerprint>,
-    config_stat: Option<FileFingerprint>,
-}
-
-impl CheckoutFingerprint {
-    fn read(entry: &WsEntry) -> Self {
-        Self {
-            id: entry.id.clone(),
-            repo_root: entry.repo_root.clone(),
-            orbit_dir: entry.orbit_dir.clone(),
-            repo_root_stat: FileFingerprint::read(&entry.repo_root),
-            orbit_dir_stat: FileFingerprint::read(&entry.orbit_dir),
-            config_stat: FileFingerprint::read(&entry.orbit_dir.join("config.yaml")),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct UnavailableCheckout {
-    workspace: String,
-    checkout: PathBuf,
-    error: String,
-}
-
-impl UnavailableCheckout {
-    fn warn(&self) {
-        tracing::warn!(
-            workspace = %self.workspace,
-            checkout = %self.checkout.display(),
-            error = %self.error,
-            "registered workspace is unavailable; dashboard will continue serving healthy workspaces"
-        );
-    }
-}
-
 impl RegistrySource {
     pub(crate) fn new(
         registry_path: PathBuf,
@@ -202,6 +124,84 @@ impl RegistrySource {
         for failure in new_failures {
             failure.warn();
         }
+    }
+}
+
+/// A parsed registry view and the file identity observed before its read.
+pub(super) struct LoadedRegistry {
+    /// Workspace data derived from the registry read.
+    pub(super) data: SnapshotData,
+    /// Sampled before the read: a later rewrite cannot make old data appear
+    /// current, even if it happens before this snapshot is published.
+    pub(super) fingerprint: Option<RegistryFingerprint>,
+}
+
+/// `stat` identity of `workspaces.json`. Equal fingerprints mean the registry
+/// file has not been rewritten, so `load` would observe the same bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct RegistryFingerprint {
+    mtime: SystemTime,
+    len: u64,
+}
+
+/// `stat` identity for one filesystem path used to validate a registered
+/// checkout. `None` deliberately participates in the identity so a checkout
+/// that disappears, or an invalid checkout that is repaired, triggers the
+/// next request-path reload.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FileFingerprint {
+    mtime: SystemTime,
+    len: u64,
+}
+
+impl FileFingerprint {
+    fn read(path: &Path) -> Option<Self> {
+        let metadata = std::fs::metadata(path).ok()?;
+        Some(Self {
+            mtime: metadata.modified().ok()?,
+            len: metadata.len(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct CheckoutFingerprint {
+    id: String,
+    repo_root: PathBuf,
+    orbit_dir: PathBuf,
+    repo_root_stat: Option<FileFingerprint>,
+    orbit_dir_stat: Option<FileFingerprint>,
+    config_stat: Option<FileFingerprint>,
+}
+
+impl CheckoutFingerprint {
+    fn read(entry: &WsEntry) -> Self {
+        Self {
+            id: entry.id.clone(),
+            repo_root: entry.repo_root.clone(),
+            orbit_dir: entry.orbit_dir.clone(),
+            repo_root_stat: FileFingerprint::read(&entry.repo_root),
+            orbit_dir_stat: FileFingerprint::read(&entry.orbit_dir),
+            config_stat: FileFingerprint::read(&entry.orbit_dir.join("config.yaml")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct UnavailableCheckout {
+    workspace: String,
+    checkout: PathBuf,
+    error: String,
+}
+
+impl UnavailableCheckout {
+    fn warn(&self) {
+        tracing::warn!(
+            workspace = %self.workspace,
+            checkout = %self.checkout.display(),
+            error = %self.error,
+            "registered workspace is unavailable; dashboard will continue serving healthy workspaces"
+        );
     }
 }
 

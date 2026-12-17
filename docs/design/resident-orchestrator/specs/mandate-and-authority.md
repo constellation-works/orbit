@@ -8,8 +8,8 @@ status: Draft
 feature: resident-orchestrator
 tags: [resident-orchestrator, spec, security]
 related_features: [resident-orchestrator, human-decision-channel, granted-tools]
-related_artifacts: [ORB-21229, ORB-21242, ORB-26832, ORB-26833, ORB-26834, ORB-30761]
-last_updated: 2026-12-04
+related_artifacts: [ORB-21229, ORB-21242, ORB-26832, ORB-26833, ORB-26834, ORB-30761, ORB-34717, ORB-34718]
+created_date: 2026-11-01
 ---
 
 # Spec: Mandate and authority
@@ -61,7 +61,7 @@ uses a shortened goal for a blank title. `orbit resident grant` never writes it,
 | `workspaces` | Workspaces the mandate is about; must be a superset of the authority's scope. v1: all owned by the assignment's owner host |
 | `watch` | Tasks and tags whose every change wakes the resident, in addition to the state changes of tasks its cycles acted on ([2_design.md §5.1](../2_design.md#51-slice-3-as-implemented)) |
 | `crew` | A registered crew; any provider |
-| `cadence` | Validated: `heartbeat_minutes` ≥ 5, `floor_minutes` ≥ 5, `heartbeat_minutes` ≥ `floor_minutes`. `floor_minutes` is optional, defaulting to `heartbeat_minutes` (set lower only when the operator asks for faster reaction). The host's clock cadence is not part of validation: the cycle routine's clock checks the floor at each tick, so a floor shorter than the tick interval takes effect at the next tick (a 5-minute floor on a 10-minute clock gives a 10-minute gap). `sweep_minutes` is optional and must be ≥ `floor_minutes`: with no model cycle started for that long the mandate is due with reason `sweep` and a model starts even when nothing changed (unset: no sweep) |
+| `cadence` | Validated: `heartbeat_minutes` ≥ 5, `floor_minutes` ≥ 5, `heartbeat_minutes` ≥ `floor_minutes`. `floor_minutes` is optional, defaulting to `heartbeat_minutes` (set lower only when the operator asks for faster reaction). The host's clock cadence is not part of validation: the cycle routine's clock checks the floor at each tick, so a floor shorter than the tick interval takes effect at the next tick (a 5-minute floor on a 10-minute clock gives a 10-minute gap). `sweep_minutes` is optional and must be ≥ `floor_minutes`: with no model cycle started for that long the mandate is due with reason `sweep` and a model starts even when nothing changed, except that a sweep due with the heartbeat can record `unchanged` only when the watched baseline is unchanged and a complete qualifying attention read matches the last complete read, with all other skip guards clear. A failed, degraded, truncated or unresolved-workspace read starts a model cycle and leaves the last complete digest as the baseline until a complete read is available (unset: no sweep) |
 | `continuity` | `prefer` (resume a provider conversation when the adapter can) or `off` |
 | `probe` | `true` while the mandate is run interactively as a probe |
 
@@ -101,7 +101,10 @@ the history is already the task's append-only audit trail. Folded, it reads:
 ```
 
 Rights include `dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`,
-`recover`, `promote_held`, `answer_triage`, `jobs`, `config` and `auto_task`. Unknown rights are refused.
+`recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`, `accept_shortfall` and
+`archive_superseded`. Unknown rights are refused. A right is stored by name in the authority record, so a binary older
+than the right reads a mandate that holds it as an unknown right and refuses it; adding a right is
+additive, not a breaking change, and a mandate without it reads the same on either binary.
 Releases, tags, publishing, host changes and secrets are not rights; they are not grantable to a
 resident in v1. Configuration edits are grantable only as `config`: one key at a time, never a key
 on the floor.
@@ -114,14 +117,16 @@ on the floor.
 | `dispatch` | `orbit.run.ship`, `orbit.task.recover` action `requeue`/`repilot`, drain pull and claim bind/settle, `orbit.task.update` to `in-progress` |
 | `promote` | `orbit.task.update` to `backlog` for ordinary proposals and other backlog moves, `orbit.task.add` filed `backlog` |
 | `promote_held` | `orbit.task.update` to `backlog` for eligible `no-auto-approve` proposals with a current clean pilot |
-| `merge` | `orbit.workflow` action `land`, `orbit.task.update` to `done` (refused while the task has an open pull request) |
+| `merge` | `orbit.workflow` action `land`, `orbit.task.update` to `done` (refused while the task has an open pull request, and for a `review` task held on its implementer's unmet-criteria report: see `accept_shortfall`) |
+| `accept_shortfall` | `orbit.task.update` to `done` with an `accept_shortfall` entry per held criterion, for a landed `review` task held on partly met criteria [ORB-34717] (see [Accepting a shortfall](#accepting-a-shortfall)); no other tool |
+| `archive_superseded` | `orbit.task.update` to `archived` with `archive_superseded` naming the superseding commit on the base branch or `done` task and the reason as `note`, for a `proposed`, `backlog` or `blocked` task the base branch already resolved [ORB-34718] (see [Archiving superseded work](#archiving-superseded-work)); no other tool. A cycle without it is refused any move to `archived` |
 | `plugin_upgrade` | none yet: no builtin tool installs or upgrades a plugin |
 | `refresh` | `orbit.workflow` action `refresh` [ORB-26834] (conflict-free base-branch merge commit into a held or review delivery pull request head, starting its required checks; lands nothing) |
-| `answer_triage` | brokered `orbit.decision.answer` for a block-triage request final recovery raised with no human action, every answer low risk (`routine` or `reversible`) and none archiving, rejecting or landing the task, answered only with its `recommended` answer. The answer's writer is the run's agent identity and its provenance is `resident <action key>`, so it never reads as a human's or enters the decision corpus. The other brokered answer path is for seated peers reading a leader request ([reader design](../../resident-consensus/2_design.md#5-the-reader)) |
+| `answer_triage` | brokered `orbit.decision.answer` for a block-triage request final recovery raised with no human action, whose request risk tier (the highest risk across offered answers) and recommended answer risk are `routine` or `reversible`, and whose recommended answer does not archive, reject or land the task; answer only with `recommended`. A non-recommended archive option is reversible and does not block `answer_triage` or `resume_delivery`; a higher-risk offered answer raises the request risk tier and still blocks both. The answer's writer is the run's agent identity and its provenance is `resident <action key>`, so it never reads as a human's or enters the decision corpus. The other brokered answer path is for seated peers reading a leader request ([reader design](../../resident-consensus/2_design.md#5-the-reader)) |
 | `recover` | `orbit.task.recover` action `resume_delivery` [ORB-26835] (starts a review-only recovery leaf for a preserved candidate, or continues an unchanged PR completion after a verified GitHub core quota reset); `orbit.drain.claims` (the owner's claim inspection, read in covered workspaces) and `orbit.task.recover` action `recover_claim` for an abandoned claim in the mandate's own workspace (see [Claim recovery](#claim-recovery)) [ORB-30761] |
 | `jobs` | In a covered workspace on the owner host, use `orbit.pipeline.invoke` to submit a directly runnable catalog job, or `orbit.pipeline.cancel` with `run_id` and `confirm: true` to cancel a run. Resident cycle and drain jobs are reserved. The shipped consensus lists hold `store_gc_pipeline` invocations for leader approval and place other job calls in `no_approval`. |
 | `auto_task` | A recognized `auto_task` right authorizes `orbit.auto_task.add` to create an auto-task definition or `orbit.auto_task.update` to edit one in a covered workspace on the owner host. A cycle call reaches the broker only when the activity's tool policy admits it; when admitted, the definition write follows any required approval. Neither operation mints a task. Both default to `leader_approval`. |
-| `config` | In a covered workspace on the owner host, use `orbit.config.set` with `key` as a plain dotted string and `value` and `old_value` each as JSON text (`old_value` is `null` for an unset key) to set one key in that workspace's `config.toml`. `old_value` is a binding: when the key's effective value is no longer it, the call is refused as `consensus_lapsed`, and a held approval lapses the same way. A binding to another workspace also lapses when that workspace can no longer be resolved or read. A key under `consensus`, `resident.seats`, `resident.default_rights` or `resident.keeper`, or a credential key, is refused as `resident_config_floor` whatever the mandate's rights and whatever the consensus lists say. The shipped consensus list is `leader_approval`, so the call is held until a reader approves it. |
+| `config` | In a covered workspace on the owner host, use `orbit.config.set` with `key` as a plain dotted string and `value` and `old_value` each as JSON text (`old_value` is `null` for an unset key) to set one key in that workspace's `config.toml`. `old_value` is a binding: when the key's effective value is no longer it, the call is refused as `consensus_lapsed`, and a held approval lapses the same way. A binding to another workspace also lapses when that workspace can no longer be resolved or read. A key under `consensus`, `acts`, `resident.seats`, `resident.default_rights` or `resident.keeper`, or a credential key, is refused as `resident_config_floor` whatever the mandate's rights and whatever the consensus lists say. The shipped consensus list is `leader_approval`, so the call is held until a reader approves it. |
 
 A held proposal must be a bug, refactor or chore with a current pilot
 assessment free of holds and warnings. The `breaking-change`, `design` and
@@ -182,7 +187,9 @@ conflicts with its base: the forge must report the conflict on exactly the
 authenticated published head. A review task whose pull request does not conflict,
 or whose head moved, stays refused. It records
 the action key on the home mandate and uses that key for the source-repair
-reservation. The workspace must require before-PR or before-landing review.
+reservation. A blocked task requires a workspace with before-PR or before-landing review;
+a conflicting review task is admitted under any policy, including `review.timing = off`,
+within the pull request's repair budget.
 Security tasks and publications requiring separate operator rework consent stay
 with the operator. The recovery leaf adopts the authenticated published candidate
 on the current base and makes all source changes the preserved work needs. It
@@ -200,11 +207,13 @@ review checkpoints and applies the usual completion and landing checks.
 
 For source repair, an open decision permits recovery only if it is a `block_triage`
 request raised by final recovery, has at least one answer, requires no human action,
-and both the request and every answer have routine or reversible risk. No answer
-may have an archive, reject or land action, even if its risk is reversible.
-The source-repair action never answers the request or applies its options. A
-resident granted `answer_triage` may answer this qualifying request with its
-recommended answer. Claim recovery outside [Claim recovery](#claim-recovery), review reset and reconciliation,
+and its risk tier (the highest risk across offered answers) and recommended answer
+risk are routine or reversible. The recommended answer may not archive, reject or
+land the task. A non-recommended archive option is reversible and does not block
+`answer_triage` or `resume_delivery`; a higher-risk offered answer raises the
+request risk tier and still blocks both. The source-repair action never answers
+the request or applies its options. A resident granted `answer_triage` may answer
+this qualifying request with its recommended answer. Claim recovery outside [Claim recovery](#claim-recovery), review reset and reconciliation,
 handoff retry and revocation, other decision answers, and general source-repair submission and
 reconciliation retain operator authority. There is one
 attempted recovery per cycle, one resident reservation per task per rolling 24 hours
@@ -256,6 +265,85 @@ four go through the run's authenticated broker. The guard verifies the live cycl
 mandate's home workspace, refuses an uncovered target as `resident_scope_refused` before
 the target is written, and records its `resident:<mandate>:<cycle>:<n>` row on the home
 mandate's action ledger. Every other write stays in the mandate's own workspace.
+
+### Accepting a shortfall
+
+When an implementer reports a criterion unmet or partial, completion holds the task in `review`
+on that report for a person to accept the shortfall. A cycle holding `accept_shortfall` completes
+such a task with `orbit.task.update`, `status: "done"` and `accept_shortfall`: one entry per held
+criterion, `{"criterion": n, "reason": "…", "follow_up": "<task ID>" | "none", "follow_up_reason": "…"}`.
+`follow_up_reason` is required with `none` and refused with a task ID. The right maps to this one
+call and adds no tool, since every cycle already reaches `orbit.task.update`. The call goes
+through the run's broker like any move to `done`, and is refused as `resident_done_pr_open`
+while the task has an open pull request.
+
+Under the task's write lock, core admits the call only when all of these hold, and otherwise
+refuses it as `resident_right_refused` naming the failed condition, with nothing written:
+
+- the cycle holds `accept_shortfall` (a cycle without it is refused before the lock);
+- the task is in `review`;
+- it carries none of `no-auto-approve`, `breaking-change`, `security` and `design`;
+- the cycle's grant covers the task's workspace;
+- a completion holds it on its implementer's current report: the report is followed by the
+  automation's held event, and an unreadable report is not a hold to accept;
+- every held criterion is partial: an unmet criterion stays with the operator;
+- the entries name each held criterion once, and no other, each with a non-empty reason;
+- each follow-up task exists and is not the task itself;
+- its latest delivery has landed: a merged commit is recorded in its delivery evidence.
+
+The same update that moves the task to `done` writes a `shortfall_accepted` history entry whose
+note holds the cycle's action key (`resident:<mandate>:<cycle>:<n>`), the report's run, the
+landed commit and each accepted criterion with its reason and follow-up, and a comment that
+lists them. Outside a resident cycle, or with any status but `done`, `accept_shortfall` is
+refused as invalid input. A call to `done` without it, under `merge`, is refused while the
+task is held on its implementer's report, unmet or partial: moving it would waive those
+criteria unrecorded. Waiving a partial criterion this way is the one carve-out from the
+operator-only `exception` kind
+([decision routing](../../human-decision-channel/specs/decision-routing.md)); see
+[A resident may accept a partial shortfall on a landed task](../4_decisions.md#a-resident-may-accept-a-partial-shortfall-on-a-landed-task).
+
+### Archiving superseded work
+
+A queued repair can outlive its reason: another delivery fixes the break it targets while it
+waits in backlog, and a drain would spend a run on it. A cycle holding `archive_superseded`
+archives such a task with `orbit.task.update`, `status: "archived"`, `archive_superseded` naming
+the evidence and `note` giving the reason. The evidence is one string: a revision of 7 to 40
+hexadecimal characters names a commit on the workspace's base branch, and anything else names a
+`done` task by its ID. The right maps to this
+one call and adds no tool, since every cycle already reaches `orbit.task.update`. Rejecting a
+task stays outside it: `orbit.task.reject` is refused to every cycle.
+
+Before the lock, a cycle without the right is refused, and so is a task with an open pull request
+recorded for it (a forge that cannot answer refuses as `resident_lookup_refused`). Under the
+task's write lock, core admits the call only when all of these hold, and otherwise refuses it as
+`resident_right_refused` naming the failed condition, with nothing written:
+
+- the call names the evidence, and its `note` is a non-empty, one-line reason of at most 240
+  characters;
+- the task is `proposed`, `backlog` or `blocked`;
+- it carries none of `no-auto-approve`, `breaking-change`, `security` and `design`;
+- it carries no hold (a recorded hold or the `no-drain` tag);
+- its crew is not a human crew;
+- it was not created by a human: its recorded creator is an agent or Orbit automation, and it
+  was not filed on an operator's request (`origin: operator_request`). A task with no recorded
+  creator stays with the operator;
+- the cycle's grant covers the task's workspace;
+- no live local run's selection names it, the same ownership that refuses an ordinary status
+  change as `run_still_owns_task`;
+- a commit resolves in the workspace checkout to a commit that `refs/remotes/origin/<base>` or
+  `refs/heads/<base>` contains, for the workspace's base branch; a named task exists, is `done`
+  and is not the task itself.
+
+The move to `archived` carries the archive note
+``Superseded by commit `<full revision>` on `<base>`: <reason> (resident action <key>)``, or
+``Superseded by done task `<ID>`: …``, with the cycle's action key
+(`resident:<mandate>:<cycle>:<n>`), so the task's history shows what resolved it, why, and which
+cycle acted. Outside a resident cycle, or with any status but `archived`, `archive_superseded` is
+refused as invalid input. Archiving a task is `irreversible` and operator-only; this evidenced
+archive is the one carve-out
+([decision routing §2](../../human-decision-channel/specs/decision-routing.md#2-where-a-kind-comes-from));
+see [A resident may archive work the base branch already resolved](../4_decisions.md#a-resident-may-archive-work-the-base-branch-already-resolved).
+A binary older than this right refuses a mandate that holds it as an unknown right.
 
 ## Widening
 
@@ -333,5 +421,7 @@ Designed by claude (claude-opus-5-5) for [ORB-21229]; built by [ORB-21242].
 - [ORB-26835] — add the `recover` right and bounded review-only recovery of a held delivery.
 - [ORB-27745] — warned on `resident`-tagged task writes without a valid `resident/mandate.json` and omitted them from `orbit.resident.list`
 - [ORB-30761] — let a cycle holding `recover` read `orbit.drain.claims` and recover an expired claim with no live run
+- [ORB-34717] — add the `accept_shortfall` right to complete a landed task held in review on partly met criteria
+- [ORB-34718] — add the `archive_superseded` right to archive a queued task the base branch already resolved, with recorded evidence
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

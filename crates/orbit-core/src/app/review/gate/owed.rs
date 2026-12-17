@@ -56,11 +56,12 @@ use std::path::Path;
 
 use super::context::GateContext;
 use super::judgement::Judgement;
-use crate::OrbitRuntime;
 use crate::app::review::CargoOwners;
 use crate::app::review::evidence::{RecordedCargoScope, deferred_test, recorded_cargo_scope};
 use crate::app::review::fulfilment_artifact_paths;
 use crate::app::task;
+use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Words that mark a changed test source, or its path, as touching the
 /// sandbox: a sandbox test, its fixture or its support code.
@@ -643,7 +644,7 @@ impl Judgement {
 /// run's task tags on this host. Only a claimed leaf owes evidence: a local
 /// run's host is the owner.
 pub(super) fn owed_evidence<'a>(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     context: &GateContext,
     commits: impl IntoIterator<Item = &'a CommitIdentity>,
 ) -> Result<Vec<ReviewEvidenceRequirement>, OrbitError> {
@@ -670,20 +671,20 @@ pub(super) fn owed_evidence<'a>(
         rules,
         &changed,
         &tags,
-        EvidenceHostOs::of_host(runtime.host_os()),
+        EvidenceHostOs::of_host(crate::runtime::host_os(runtime)),
     ))
 }
 
 /// Whether this review's host leaves Linux CodeQL to the owner and the pull
 /// request's hosted CI: a claimed before-landing review on a host of a
 /// known OS other than Linux.
-pub(super) fn defers_linux_codeql(runtime: &OrbitRuntime, context: &GateContext) -> bool {
+pub(super) fn defers_linux_codeql(runtime: &Base, context: &GateContext) -> bool {
     context.claimed
         && context
             .admission
             .as_ref()
             .is_some_and(|admission| admission.gates_landing())
-        && runtime.host_os().is_some_and(|os| os != HostOs::Linux)
+        && crate::runtime::host_os(runtime).is_some_and(|os| os != HostOs::Linux)
 }
 
 /// Split `owed` into what holds the review and what the owner owes instead:
@@ -714,7 +715,7 @@ fn linux_codeql(required: &ReviewEvidenceRequirement) -> bool {
 /// arrived for the held tree, and `candidate` is that tree on the held base
 /// under the same task meaning. `None` sends the candidate to a reviewer.
 pub(super) fn owed_hold_received(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     context: &GateContext,
     candidate: &CandidateIdentity,
 ) -> Result<Option<(ReviewEvidenceHold, ReviewCertificate)>, OrbitError> {

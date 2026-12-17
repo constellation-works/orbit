@@ -1,7 +1,9 @@
 //! Job execution, resume seeding, and top-level checkpoints.
 
 use orbit_types::workflow::activity_job::{ScriptOutputSet, script_failure};
-use orbit_types::workflow::{JobRunState, PipelineState, SuccessfulCheckpoint};
+use orbit_types::workflow::{
+    JobRunState, PipelineState, RunCompletion, SuccessfulCheckpoint, run_completion,
+};
 use std::collections::BTreeMap;
 
 use super::*;
@@ -67,7 +69,7 @@ pub fn execute_job_with_resume(
     let recovery_validation_continuations = super::validate::recovery_validation_continuations(
         job,
         resume,
-        host.worker_invocation().as_ref(),
+        host.worker_claim().as_ref(),
         run_id,
     );
 
@@ -271,7 +273,11 @@ pub fn execute_job_with_resume(
             Err(error) => {
                 let error = completion_quota_refusal(&ctx, step, error);
                 let failure_code = error.step_failure_code();
-                Err((error, None, failure_code))
+                // The typed code rides on the job outcome: an `Err` would
+                // collapse at the `OrbitError` boundary and persist no code.
+                let unsuccessful = matches!(error, DispatchError::InspectionCrewUnavailable(_))
+                    .then(|| error.to_string());
+                Err((error, unsuccessful, failure_code))
             }
         };
         let mut outcome = match failure {
@@ -342,7 +348,7 @@ pub fn execute_job_with_resume(
             // neither final recovery nor the failure handoff may touch it.
             // Finalization holds the run for a later admission.
             Err((error @ DispatchError::FootprintUnavailable(_), _, _)) => return Err(error),
-            // The host refused sandbox setup before the pilot could start.
+            // The host refused sandbox setup before the agent could start.
             // Retry and recovery cannot repair the host checkout.
             Err((error @ DispatchError::GitObjectLinkEscape(_), _, _)) => return Err(error),
             // A fresh claim can retry against the new primary baseline.
@@ -394,7 +400,7 @@ pub fn execute_job_with_resume(
                     });
                 }
                 if verdict.runs_failure_activity() {
-                    attempt_failure_activity(step, &ctx, &error);
+                    attempt_failure_activity(step, &ctx, &error, failure_code.as_ref());
                 }
                 match unsuccessful {
                     Some(message) => {
@@ -456,7 +462,7 @@ fn completion_quota_refusal(
     let DispatchError::CompletionCoreQuota { hold, message } = error else {
         return error;
     };
-    if ctx.input["completion"] != "done" {
+    if run_completion(&ctx.input) != Some(RunCompletion::Done) {
         return unadmitted_completion_quota(hold, message);
     }
     match ctx

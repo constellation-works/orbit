@@ -49,20 +49,6 @@ pub(crate) struct SpawnError {
     pub(crate) message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SandboxDispatchMetadata {
-    pub(crate) backend: Option<String>,
-    pub(crate) trusted_wrapper: Option<String>,
-    pub(crate) probe_outcome: Option<String>,
-    pub(crate) write_enforcement: String,
-    pub(crate) read_enforcement: String,
-}
-
-pub(crate) struct PreparedSandbox<'a> {
-    pub(crate) effective: Option<&'a ResolvedSandbox>,
-    pub(crate) metadata: SandboxDispatchMetadata,
-}
-
 impl SpawnError {
     pub(crate) fn transient(message: String) -> Self {
         Self {
@@ -92,6 +78,20 @@ impl SpawnError {
             _ => Self::transient(message),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SandboxDispatchMetadata {
+    pub(crate) backend: Option<String>,
+    pub(crate) trusted_wrapper: Option<String>,
+    pub(crate) probe_outcome: Option<String>,
+    pub(crate) write_enforcement: String,
+    pub(crate) read_enforcement: String,
+}
+
+pub(crate) struct PreparedSandbox<'a> {
+    pub(crate) effective: Option<&'a ResolvedSandbox>,
+    pub(crate) metadata: SandboxDispatchMetadata,
 }
 
 #[derive(Debug)]

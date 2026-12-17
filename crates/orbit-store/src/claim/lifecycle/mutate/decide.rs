@@ -7,13 +7,13 @@ use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::handoff::TaskHandoff;
 
-use super::super::codec::{HANDOFF_SETTLEMENT, LEAF_RUN_EVIDENCE};
-use super::super::{decode_state, invalid, row};
 use super::landing::LandingHistoryRecord;
 use crate::claim::TaskCoordination;
 use crate::claim::landing::ExternalMerge;
+use crate::claim::lifecycle::codec::{HANDOFF_SETTLEMENT, LEAF_RUN_EVIDENCE};
+use crate::claim::lifecycle::{decode_state, invalid, row};
 use crate::contract::*;
-use crate::repository::task_bundle::TaskBundleV2;
+use crate::repository::task_bundle::{self, TaskBundleV2};
 
 /// What a claim mutation has decided so far. The decision phase fills it in,
 /// and the commit phase reads it.
@@ -78,7 +78,6 @@ impl TaskCoordination {
             ClaimMutation::Update(value) => decide_update(auth, value, decision),
             ClaimMutation::Friction(value) => decide_friction(auth, value, receipt_id, decision),
             ClaimMutation::Bind { run, ship } => self.decide_bind(auth, run, ship, decision),
-            ClaimMutation::Handoff(_) => Err(invalid("typed handoff required")),
             ClaimMutation::AcceptHandoff(handoff) => {
                 self.decide_accept_handoff(auth, handoff, decision)
             }
@@ -247,6 +246,7 @@ impl TaskCoordination {
     ) -> Result<(), OrbitError> {
         let ClaimDecision {
             claim,
+            bundle,
             state,
             params,
             evidence,
@@ -254,8 +254,14 @@ impl TaskCoordination {
             handoff_effects,
             ..
         } = decision;
-        state.claim.footprint =
-            self.accept_typed_handoff(auth, state, handoff, params, handoff_effects)?;
+        state.claim.footprint = self.accept_typed_handoff(
+            auth,
+            state,
+            handoff,
+            &task_bundle::task_history_from_events(bundle.events.clone()),
+            params,
+            handoff_effects,
+        )?;
         evidence.summary = Some(handoff.execution_summary.clone());
         // Attribution only: the record keeps the crew and model
         // the follower reported beside the handoff.

@@ -21,7 +21,7 @@ fn gc_pair_with(tasks: usize, config: &str) -> Pair {
 fn replica_gc(mut pair: Pair, config: &str) -> Pair {
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 
-    let global = pair.follower.global_root();
+    let global = pair.follower.base().global_root();
     std::fs::write(
         global.join("config.toml"),
         format!(
@@ -33,25 +33,29 @@ fn replica_gc(mut pair: Pair, config: &str) -> Pair {
         .unwrap()
         .set_task_prefix("DANI")
         .unwrap();
-    pair.follower = calm_host(
-        OrbitRuntime::from_roots_with_binding(
-            &global,
-            &pair.follower_repo.join(".orbit"),
-            orbit_core::runtime::WorkspaceRuntimeBinding {
-                logical_workspace_id: pair.wire.owner.workspace_id().unwrap(),
-                task_partition_id: pair.follower.workspace_id().unwrap(),
-                owner_machine_id: Some(OWNER.into()),
-                checkout_role: None,
-                repo_root: pair.follower_repo.clone(),
-                ship_mode: orbit_core::app::run::ShipMode::Local,
-                base_branch: None,
-            },
-        )
-        .unwrap()
-        .with_automation_machine_identity(Some(FOLLOWER.into()))
-        .with_coordination_write_owner(Some(OWNER.into()))
-        .with_drain_owner_transport(pair.wire.clone()),
-    );
+    pair.follower = calm_host(orbit_core::runtime::with_drain_owner_transport(
+        orbit_core::runtime::with_coordination_write_owner(
+            orbit_core::runtime::with_automation_machine_identity(
+                orbit_core::composition::from_roots_with_binding(
+                    &global,
+                    &pair.follower_repo.join(".orbit"),
+                    orbit_core::runtime::WorkspaceRuntimeBinding {
+                        logical_workspace_id: pair.wire.owner.base().workspace_id().unwrap(),
+                        task_partition_id: pair.follower.base().workspace_id().unwrap(),
+                        owner_machine_id: Some(OWNER.into()),
+                        checkout_role: None,
+                        repo_root: pair.follower_repo.clone(),
+                        ship_mode: orbit_core::app::run::ShipMode::Local,
+                        base_branch: None,
+                    },
+                )
+                .unwrap(),
+                Some(FOLLOWER.into()),
+            ),
+            Some(OWNER.into()),
+        ),
+        pair.wire.clone(),
+    ));
     pair
 }
 
@@ -95,7 +99,7 @@ fn terminal_worktree_at(
 }
 
 fn local_done_task(pair: &Pair) -> String {
-    let local = pair.follower.clone().with_coordination_write_owner(None);
+    let local = orbit_core::runtime::with_coordination_write_owner(pair.follower.clone(), None);
     let id = task::add_task(
         &local,
         orbit_core::app::task::TaskAddParams {
@@ -122,20 +126,20 @@ fn local_done_task(pair: &Pair) -> String {
     id
 }
 
-fn mirror_tasks(pair: &Pair, source: &OrbitRuntime) {
+fn mirror_tasks(pair: &Pair, source: &Run) {
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     use orbit_store::migrate::task::{
         ExportSelection, ImportConflictPolicy, export_tasks, import_tasks,
     };
 
     let source_registry =
-        TaskRegistryStore::open(&task_registry_path(&source.global_root())).unwrap();
+        TaskRegistryStore::open(&task_registry_path(&source.base().global_root())).unwrap();
     let target_registry =
-        TaskRegistryStore::open(&task_registry_path(&pair.follower.global_root())).unwrap();
+        TaskRegistryStore::open(&task_registry_path(&pair.follower.base().global_root())).unwrap();
     let archive = pair._root.path().join("mirrors.tar.zst");
     export_tasks(
         &source_registry,
-        &source.workspace_id().unwrap(),
+        &source.base().workspace_id().unwrap(),
         ExportSelection::All,
         &archive,
         Utc::now(),
@@ -144,7 +148,7 @@ fn mirror_tasks(pair: &Pair, source: &OrbitRuntime) {
     import_tasks(
         &target_registry,
         &archive,
-        Some(&pair.follower.workspace_id().unwrap()),
+        Some(&pair.follower.base().workspace_id().unwrap()),
         ImportConflictPolicy::OwnerWins,
     )
     .unwrap();
@@ -246,7 +250,8 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
     for stable_token in [true, false] {
         for running in [false, true] {
             let pair = gc_pair(0);
-            let runtime = pair.follower.clone().with_coordination_write_owner(None);
+            let runtime =
+                orbit_core::runtime::with_coordination_write_owner(pair.follower.clone(), None);
             let task = local_done_task(&pair);
             let token = if stable_token {
                 "shared-delivery".to_string()
@@ -270,7 +275,7 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
             };
             let mut other_input = input.clone();
             other_input["task_ids"] = json!([other_task]);
-            let job_dir = runtime.global_root().join("resources/jobs");
+            let job_dir = runtime.base().global_root().join("resources/jobs");
             std::fs::create_dir_all(&job_dir).unwrap();
             let job = job_dir.join("shared_delivery.yaml");
             std::fs::write(
@@ -299,7 +304,7 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
             let delivered =
                 orbit_core::app::run::run_job_v2_from_yaml(&runtime, &job, input.clone()).unwrap();
             assert!(delivered.success, "{delivered:?}");
-            let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
+            let state = orbit_core::app::run::read_run_state(runtime.stored(), &delivered.run_id)
                 .unwrap()
                 .unwrap();
             let cleanup = &state.pipeline["worktree_cleanup"];
@@ -361,9 +366,10 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
                     orbit_core::app::run::run_job_v2_from_yaml(&runtime, &job, input.clone())
                         .unwrap();
                 assert!(delivered.success, "{delivered:?}");
-                let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
-                    .unwrap()
-                    .unwrap();
+                let state =
+                    orbit_core::app::run::read_run_state(runtime.stored(), &delivered.run_id)
+                        .unwrap()
+                        .unwrap();
                 let report = gc_report(
                     &state.pipeline["worktree_cleanup"],
                     &delivered.run_id,
@@ -388,7 +394,7 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
             let delivered =
                 orbit_core::app::run::run_job_v2_from_yaml(&runtime, &job, input).unwrap();
             assert!(delivered.success, "{delivered:?}");
-            let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
+            let state = orbit_core::app::run::read_run_state(runtime.stored(), &delivered.run_id)
                 .unwrap()
                 .unwrap();
             assert_eq!(
@@ -429,7 +435,7 @@ fn an_accepted_handoff_gives_back_its_build_output_and_then_its_worktree() {
         pair.admission(&leaf).settlement,
         Some(ClaimMutation::AcceptHandoff(_))
     ));
-    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &leaf)
         .unwrap()
         .expect("claimed leaf");
     assert_eq!(claim.settlement_phase, "settled");
@@ -627,7 +633,7 @@ fn an_unsettled_claimed_worktree_asks_its_owner_and_reports_a_transport_failure(
     let lost = pair.pass(&drain);
     assert!(error_of(&lost).contains("dropped"), "{lost}");
     let leaf = pair.leaf_runs().pop().expect("leaf");
-    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &leaf)
         .unwrap()
         .expect("claimed leaf");
     assert_eq!(claim.settlement_phase, "settling");
@@ -782,7 +788,7 @@ fn replica_gc_looks_each_id_up_on_the_host_its_prefix_names() {
     let owner_task = &pair.tasks[0];
     let local = local_done_task(&pair);
     let (third, third_repo) = open_runtime(pair._root.path(), "hm_third");
-    TaskRegistryStore::open(&task_registry_path(&third.global_root()))
+    TaskRegistryStore::open(&task_registry_path(&third.base().global_root()))
         .unwrap()
         .set_task_prefix("THIRD")
         .unwrap();
@@ -833,7 +839,7 @@ fn replica_gc_looks_each_id_up_on_the_host_its_prefix_names() {
         gc_report(&routed, &unregistered_leaf, &unregistered_path)["action"],
         "skipped:task_prefix_unroutable"
     );
-    let selector = format!("{OWNER}/{}", pair.wire.owner.workspace_id().unwrap());
+    let selector = format!("{OWNER}/{}", pair.wire.owner.base().workspace_id().unwrap());
     assert_eq!(
         *pair.wire.task_reads.lock().unwrap(),
         vec![selector],
@@ -892,7 +898,7 @@ fn park(pair: &Pair, task: &str) {
 /// only copy of a run that committed before publication failed.
 fn a_parked_tasks_failed_worktree_goes_only_when_its_commits_survive() {
     let mut pair = gc_pair_with(1, "");
-    pair.follower = pair.follower.with_worktree_parked_reclaim_after_hours(0);
+    pair.follower = orbit_core::runtime::with_worktree_parked_reclaim_after_hours(pair.follower, 0);
     let drain = pair.start_drain();
     // Cancellation's terminal hook and the launch pass both try delivery,
     // so the leaf's claim stays unsettled.
@@ -902,7 +908,7 @@ fn a_parked_tasks_failed_worktree_goes_only_when_its_commits_survive() {
     let claimed_leaf = pair.leaf_runs().pop().expect("leaf");
     let claimed = pair.claimed_task(&claimed_leaf);
     assert_eq!(
-        orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &claimed_leaf)
+        orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &claimed_leaf)
             .unwrap()
             .expect("claimed leaf")
             .settlement_phase,

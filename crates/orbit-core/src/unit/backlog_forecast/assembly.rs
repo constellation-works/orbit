@@ -13,13 +13,15 @@ use super::options::Options;
 use super::review_modes::ReviewEvidenceGap;
 use super::usage::ForecastRun;
 use super::{dependencies, model, outcomes, resource_fit, rework, usage};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::unit::admission::{forecast_admission, no_drain_exclusion};
 use crate::unit::crew_pool;
 
 /// Days the arrival rate is measured over.
 pub(super) const ARRIVAL_DAYS: i64 = 7;
+
 /// Tags whose filings count as sweep output rather than hand filings.
 const SWEEP_TAGS: [&str; 7] = [
     "ci-failure-sweep",
@@ -51,7 +53,7 @@ pub(super) struct ForecastSimulationInputs {
 }
 
 /// Complexity tier → the crews its pool draws (weight above zero).
-fn complexity_pools(runtime: &OrbitRuntime) -> BTreeMap<String, BTreeSet<String>> {
+fn complexity_pools(runtime: &Host) -> BTreeMap<String, BTreeSet<String>> {
     let pools = match crew_pool::workspace_complexity_crew_pools(runtime) {
         Ok(pools) => pools,
         Err(error) => {
@@ -98,7 +100,7 @@ pub(super) fn arrival_source(task: &Task) -> &'static str {
 }
 
 pub(super) fn assemble_forecast_simulation(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     options: &Options,
     loaded: &LoadedForecastHistory,
     cohorts: &ForecastCohorts,
@@ -121,7 +123,7 @@ pub(super) fn assemble_forecast_simulation(
             .get(id)
             .and_then(|episodes| episodes.last_setback(until))
     };
-    let pools = complexity_pools(runtime);
+    let pools = complexity_pools(runtime.host());
     let mut queued: Vec<&Task> = tasks
         .values()
         .filter(|task| {
@@ -172,7 +174,8 @@ pub(super) fn assemble_forecast_simulation(
             if (in_progress || blocked) && since.is_none() {
                 age_unknown.insert(id.clone());
             }
-            let (review_mode, review_mode_source, gap) = reviews.assumed_mode(runtime, task)?;
+            let (review_mode, review_mode_source, gap) =
+                reviews.assumed_mode(runtime.host(), task)?;
             Ok((
                 Item {
                     drain_hold: None,
@@ -243,7 +246,7 @@ pub(super) fn assemble_forecast_simulation(
 
     let (concurrency, concurrency_source) = match options.concurrency {
         Some(requested) => (u64::from(requested), "requested"),
-        None => crate::unit::workspace_auto::drain_concurrency_ceiling(runtime)?,
+        None => crate::unit::workspace_auto::drain_concurrency_ceiling(runtime.host())?,
     };
     let slots = usize::try_from(concurrency).unwrap_or(1).max(1);
 
@@ -278,11 +281,11 @@ pub(super) fn assemble_forecast_simulation(
         .iter()
         .map(|(id, task)| (id.clone(), task.clone()))
         .collect();
-    let resource_fit = resource_fit::resource_fit_inputs(runtime, concurrency_source, now)?;
+    let resource_fit = resource_fit::resource_fit_inputs(runtime.host(), concurrency_source, now)?;
     // A blocked task re-enters the queue as backlog, with its own priority
     // and footprint.
     let mut admission = forecast_admission(
-        runtime,
+        runtime.host(),
         queued
             .iter()
             .map(|task| match task.status {
@@ -318,7 +321,7 @@ pub(super) fn assemble_forecast_simulation(
                 });
         }
     }
-    let status_by_id = task::dependency_status_index(runtime, queued.iter().copied())?;
+    let status_by_id = task::dependency_status_index(runtime.stored(), queued.iter().copied())?;
     let reference_index = TaskReferenceIndex::from_status_index(&status_by_id);
     // Held work and blocked tasks without supported return evidence have no
     // drain start.

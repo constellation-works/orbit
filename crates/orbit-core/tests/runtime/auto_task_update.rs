@@ -7,7 +7,7 @@ use orbit_core::app::auto_task::{
     AutoTaskScheduleError, AutoTaskScheduleOutcome, AutoTaskScheduleProfile, AutoTaskTemplatePatch,
     AutoTaskUpdateParams, cursor_state_path,
 };
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
 use orbit_types::workflow::{AutoTaskSchedule, AutoTaskTemplate, DedupePolicy};
 use std::sync::Arc;
@@ -21,7 +21,7 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
     ) {
         return;
     }
-    let runtime = Arc::new(OrbitRuntime::in_memory().unwrap());
+    let runtime = Arc::new(orbit_core::composition::in_memory().unwrap());
     let original = orbit_core::app::auto_task::auto_task_add(
         &runtime,
         AutoTaskAddParams {
@@ -56,7 +56,7 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
     let (started_tx, started_rx) = sync_channel(1);
     let (done_tx, done_rx) = sync_channel(1);
     let worker = with_exclusive_file_lock(
-        &cursor_state_path(&runtime.paths().state_dir),
+        &cursor_state_path(&runtime.base().paths().state_dir),
         "auto-task cursor",
         || {
             let editor = Arc::clone(&runtime);
@@ -107,7 +107,7 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
     expected.priority = TaskPriority::High;
     assert_eq!(edited.template, expected);
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_show(&runtime, "concurrent-template")
+        orbit_core::app::auto_task::auto_task_show(runtime.base(), "concurrent-template")
             .unwrap()
             .unwrap()
             .template,
@@ -116,8 +116,8 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
     );
 }
 
-fn schedule_fixture(name: &str) -> OrbitRuntime {
-    let runtime = OrbitRuntime::in_memory().unwrap();
+fn schedule_fixture(name: &str) -> Run {
+    let runtime = orbit_core::composition::in_memory().unwrap();
     orbit_core::app::auto_task::auto_task_add(
         &runtime,
         AutoTaskAddParams {
@@ -157,8 +157,8 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
     let observed = |expected_schedule: &AutoTaskSchedule| AutoTaskScheduleProfile::Observed {
         expected_schedule: Box::new(expected_schedule.clone()),
     };
-    let stamp = |runtime: &OrbitRuntime| {
-        orbit_core::app::auto_task::auto_task_show(runtime, "scheduled")
+    let stamp = |runtime: &Run| {
+        orbit_core::app::auto_task::auto_task_show(runtime.base(), "scheduled")
             .unwrap()
             .unwrap()
             .updated_at

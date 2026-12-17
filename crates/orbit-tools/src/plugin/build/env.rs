@@ -98,17 +98,6 @@ pub fn is_denied_build_env(name: &str) -> bool {
             .any(|prefix| name.starts_with(prefix))
 }
 
-/// Where a bare name is found on `PATH`, before canonicalization.
-pub(super) fn invoked_path(name: &str, search_path: Option<&OsStr>) -> Option<PathBuf> {
-    if name.contains('/') {
-        return Some(PathBuf::from(name));
-    }
-    std::env::split_paths(search_path?)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
-}
-
 /// The installation a program runs from (§3.2).
 pub(super) fn toolchain_for(
     invoked: &Path,

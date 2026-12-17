@@ -7,7 +7,7 @@ use super::{ForecastAdmission, ForecastTaskSet};
 impl ForecastAdmission {
     /// Materialize initial tasks followed by sampled donor instances. This
     /// never expands a selector or reads live state. Duplicate editing donors
-    /// conflict with each other, while no-diff donors retain empty locks.
+    /// conflict with each other; no-diff donors edit nothing and lock nothing.
     pub(crate) fn with_forecast_generated_nodes(
         &self,
         templates: &[usize],
@@ -28,7 +28,7 @@ impl ForecastAdmission {
                 task
             })
             .collect();
-        let rows = |source: &[ForecastTaskSet], held: bool| {
+        let rows = |source: &[ForecastTaskSet]| {
             templates
                 .iter()
                 .enumerate()
@@ -37,12 +37,7 @@ impl ForecastAdmission {
                     for (other, donor) in templates.iter().enumerate() {
                         if own != other
                             && (source[*template].contains(*donor)
-                                || (template == donor
-                                    && self.edits[*donor]
-                                    && (!held
-                                        || !orbit_types::task::is_no_diff_expected(
-                                            &self.tasks[*donor].tags,
-                                        ))))
+                                || (template == donor && self.edits[*donor]))
                         {
                             row.insert(other);
                         }
@@ -74,8 +69,8 @@ impl ForecastAdmission {
             tasks,
             pilot: self.pilot,
             order,
-            held: rows(&self.held, true),
-            surface: rows(&self.surface, false),
+            held: rows(&self.held),
+            surface: rows(&self.surface),
             edits: copy(&self.edits),
             no_footprint,
             footprint_deadline: templates

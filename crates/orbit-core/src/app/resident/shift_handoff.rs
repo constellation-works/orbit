@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 
 pub(super) struct ShiftHandoff {
     pub(super) assignment: Task,
@@ -51,7 +51,7 @@ impl ShiftRequest {
     }
 }
 
-pub(super) struct ShiftHandoffs<'a>(pub(super) &'a OrbitRuntime);
+pub(super) struct ShiftHandoffs<'a>(pub(super) &'a Run);
 
 impl ShiftHandoffs<'_> {
     pub(super) fn previous_shift(
@@ -63,7 +63,7 @@ impl ShiftHandoffs<'_> {
         let Some(seat) = seat else {
             return Ok(None);
         };
-        let mut earlier = super::read::list_resident_task_metadata(rt)?;
+        let mut earlier = super::read::list_resident_task_metadata(rt.stored())?;
         earlier
             .retain(|task| (task.created_at, &task.id) < (assignment.created_at, &assignment.id));
         earlier.sort_unstable_by(|left, right| {
@@ -76,7 +76,7 @@ impl ShiftHandoffs<'_> {
             if mandate.seat.as_deref().map(str::trim) != Some(seat.trim()) {
                 continue;
             }
-            let row = task::get_task_row(rt, &task.id)?;
+            let row = task::get_task_row(rt.stored(), &task.id)?;
             let Some(settled) = settlement(&row.history) else {
                 return Ok(None);
             };

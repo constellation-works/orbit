@@ -10,7 +10,7 @@
 
 use orbit_common::OrbitError;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::HostEnvironment;
 use orbit_tools::ToolContext;
 use orbit_types::task::TaskStatus;
@@ -30,7 +30,7 @@ fn context_with(capabilities: [McpCapability; 1]) -> ToolContext {
     }
 }
 
-fn seed_task(runtime: &OrbitRuntime) -> String {
+fn seed_task(runtime: &Run) -> String {
     crate::admission_audit::store_support::tasks(runtime)
         .create_task(task_create_params(
             "Governed operation fixture",
@@ -50,7 +50,7 @@ fn an_agent_session_cannot_delete_a_task_through_any_tool_path() {
         return;
     }
 
-    let runtime = OrbitRuntime::in_memory().expect("build runtime");
+    let runtime = orbit_core::composition::in_memory().expect("build runtime");
     let task_id = seed_task(&runtime);
 
     let error = orbit_core::test_support::EngineHost::new(&runtime)
@@ -71,7 +71,7 @@ fn an_agent_session_cannot_delete_a_task_through_any_tool_path() {
     }
 
     // The refusal is real, not cosmetic: the task is still there.
-    assert!(task::get_task(&runtime, &task_id).is_ok());
+    assert!(task::get_task(runtime.stored(), &task_id).is_ok());
 }
 
 #[test]
@@ -99,7 +99,8 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
         )
         .unwrap();
     let events =
-        orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 200).unwrap();
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
+            .unwrap();
     assert!(
         events.iter().any(|event| event.command == "authorization"
             && event.target_id.as_deref() == Some("orbit.task.grant_tools")
@@ -111,24 +112,25 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
         activity: "agent_implement".into(),
         disallow_list: vec!["orbit.auto_task:update".into()],
     });
-    let error = runtime
-        .execute_in_process_tool_dispatch(
-            "orbit.auto_task.update",
-            json!({"name": "never-applied"}),
-            orbit_core::adapter::command::ToolEntryPoint::Cli,
-            context.session_context.clone(),
-            |input| {
-                orbit_core::test_support::EngineHost::new(&runtime).run_tool_with_context(
-                    "orbit.auto_task.update",
-                    input,
-                    context,
-                )
-            },
-        )
-        .expect_err("a mutating grant must remain denied live");
+    let error = orbit_core::adapter::command::execute_in_process_tool_dispatch(
+        runtime.host(),
+        "orbit.auto_task.update",
+        json!({"name": "never-applied"}),
+        orbit_core::adapter::command::ToolEntryPoint::Cli,
+        context.session_context.clone(),
+        |input| {
+            orbit_core::test_support::EngineHost::new(&runtime).run_tool_with_context(
+                "orbit.auto_task.update",
+                input,
+                context,
+            )
+        },
+    )
+    .expect_err("a mutating grant must remain denied live");
     assert!(error.to_string().contains("disallow list"), "{error}");
     let events =
-        orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 200).unwrap();
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
+            .unwrap();
     assert!(
         events.iter().any(|event| event.command == "authorization"
             && event.target_id.as_deref() == Some("orbit.auto_task.update")
@@ -161,10 +163,13 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
         serde_json::from_str(wrapper.arguments_json.as_deref().unwrap()).unwrap();
     assert_eq!(arguments["denial_correlation_version"], 1);
     assert_eq!(arguments["authorization_refusal"], true);
-    let denials = orbit_core::app::audit::audit_denials_by_operation(&runtime, None).unwrap();
+    let denials =
+        orbit_core::app::audit::audit_denials_by_operation(runtime.stored(), None).unwrap();
     assert_eq!(denials, vec![("orbit.auto_task.update".to_string(), 1)]);
     assert_eq!(
-        task::get_task(&runtime, &task.id).unwrap().granted_tools,
+        task::get_task(runtime.stored(), &task.id)
+            .unwrap()
+            .granted_tools,
         ["orbit.auto_task:update"]
     );
 }
@@ -180,21 +185,22 @@ fn plugin_raise_denial_correlates_even_after_refusal_remapping() {
     let (_root, runtime, _repo) = crate::admission_audit::tool_support::test_runtime();
     let context = context_with([McpCapability::Agent]);
     let name = "orbit.decision.plugin_raise";
-    let error = runtime
-        .execute_in_process_tool_dispatch(
-            name,
-            json!({}),
-            orbit_core::adapter::command::ToolEntryPoint::Cli,
-            context.session_context.clone(),
-            |input| {
-                orbit_core::test_support::EngineHost::new(&runtime)
-                    .run_tool_with_context(name, input, context)
-            },
-        )
-        .expect_err("agent cannot invoke plugin callback");
+    let error = orbit_core::adapter::command::execute_in_process_tool_dispatch(
+        runtime.host(),
+        name,
+        json!({}),
+        orbit_core::adapter::command::ToolEntryPoint::Cli,
+        context.session_context.clone(),
+        |input| {
+            orbit_core::test_support::EngineHost::new(&runtime)
+                .run_tool_with_context(name, input, context)
+        },
+    )
+    .expect_err("agent cannot invoke plugin callback");
     assert!(matches!(error, OrbitError::DecisionRefused { .. }));
     let events =
-        orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 200).unwrap();
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
+            .unwrap();
     let authorization = events
         .iter()
         .find(|event| {
@@ -218,27 +224,27 @@ fn plugin_raise_denial_correlates_even_after_refusal_remapping() {
     assert_eq!(auth_args["dispatch_execution_id"], wrapper.execution_id);
     assert_eq!(wrapper_args["authorization_refusal"], false);
     assert_eq!(
-        orbit_core::app::audit::audit_denials_by_operation(&runtime, None).unwrap(),
+        orbit_core::app::audit::audit_denials_by_operation(runtime.stored(), None).unwrap(),
         vec![(name.to_string(), 1)]
     );
 
     // A refusal produced by the tool itself has no authorization row.
-    runtime
-        .execute_in_process_tool_dispatch(
-            name,
-            json!({}),
-            orbit_core::adapter::command::ToolEntryPoint::Cli,
-            context_with([McpCapability::Agent]).session_context,
-            |_| {
-                Err(OrbitError::decision_refused(
-                    orbit_common::DecisionRefusalCode::CallerNotAllowed,
-                    "standalone refusal",
-                ))
-            },
-        )
-        .expect_err("standalone refusal");
+    orbit_core::adapter::command::execute_in_process_tool_dispatch(
+        runtime.host(),
+        name,
+        json!({}),
+        orbit_core::adapter::command::ToolEntryPoint::Cli,
+        context_with([McpCapability::Agent]).session_context,
+        |_| {
+            Err(OrbitError::decision_refused(
+                orbit_common::DecisionRefusalCode::CallerNotAllowed,
+                "standalone refusal",
+            ))
+        },
+    )
+    .expect_err("standalone refusal");
     assert_eq!(
-        orbit_core::app::audit::audit_denials_by_operation(&runtime, None).unwrap(),
+        orbit_core::app::audit::audit_denials_by_operation(runtime.stored(), None).unwrap(),
         vec![(name.to_string(), 2)]
     );
 }

@@ -9,7 +9,7 @@ feature: host-registry
 tags: [host-registry, federated-mcp, distributed-drain, spec]
 related_features: [host-registry, federated-mcp, distributed-drain]
 related_artifacts: [ORB-14448, ORB-14449, ORB-14451, ORB-14447, ORB-14261, ORB-12725, ORB-30351]
-last_updated: 2026-12-05
+created_date: 2026-10-06
 ---
 
 # Spec: Host commands
@@ -291,12 +291,21 @@ Status: implemented ([ORB-14451], on the [ORB-14448] operations).
   edit can succeed or be refused without a persisted row. The audit stores the refusal's display
   text, not the response code: invalid SSH input displays as `invalid input: …` while its response
   code is `invalid_input`; registry refusals may include their code in the display text, such as
-  `host_in_use`. An authorization denial instead returns structured HTTP 403 JSON with code
-  `authorization_denied`; it creates no host-edit row or separate durable authorization-decision
-  record. Rejections before the edit also write no host-edit row: these include origin or request
-  extraction failures, invalid or missing JSON bodies, and failure to validate the global host
-  root. A valid body whose edit is refused, including an invalid SSH target, reaches the edit and
-  triggers an audit write attempt.
+  `host_in_use`. A non-operator session that reaches admission writes one `denied` row, whatever
+  its request carries. Admission runs before the body is read, so an add, rename or remove from
+  such a session gets HTTP 403 JSON with code `authorization_denied`, and one attempted `host.edit`
+  row is written before any body is parsed. Its target is the requested host, or `unread` for an
+  add, whose body is not read. Its arguments carry the `operation`, and `force` for a remove on
+  `DELETE`. That row is the only durable record of the denial; there is no separate
+  authorization-decision record. Like the other rows it is best effort: a failed write is logged,
+  and the 403 is still returned. Rejections before admission write no row. These are origin guard
+  refusals and request extraction failures such as an unreadable path or query. Admission decides
+  the capability before it validates the global host root, so a non-operator session gets the 403
+  whatever the root. A root host-edit validation rejects (not absolute, or carrying a `.` or `..`
+  component) writes no denied row, so it cannot choose where audit storage lives. An operator
+  session on such a root gets `invalid_input` and no write. For an operator session, a missing or invalid JSON body is refused
+  before the edit and writes no row. A valid body whose edit is refused, including an invalid SSH
+  target, reaches the edit and triggers an audit write attempt.
 - The `ssh` value is checked by the host-file `ssh` validator before any process starts: a
   leading `-`, whitespace and shell metacharacters are refused. The target is passed after
   `--`. No route accepts a command or extra ssh options.
@@ -373,8 +382,8 @@ The view is Observe › Fleet (`#fleet`). Legacy `#config/hosts` links normalize
   Other hosts read resources independently, and every panel refresh rereads drain state
   for hosts that are not already known unreachable. A missing workspace row shows drain
   unavailable rather than idle. Older remote
-  hosts without the aggregate or its independent drain/pull fields retain the
-  per-workspace readiness compatibility path until they are upgraded. The serving host is answered locally. The Hosts list shows CPU load/utilization, memory, disk and I/O (Linux PSI full avg60), with stale or unavailable readings left unknown. The diagnostic drawer shows drain warnings; use the host picker to switch the dashboard to a host. Unreachable or unprobed hosts are not asked for health readings,
+  hosts without the aggregate, its independent drain/pull fields or its
+  `owner_admissions_stopped` flag retain the per-workspace readiness compatibility path until they are upgraded. The serving host is answered locally. The Hosts list shows CPU load/utilization, memory, disk and I/O (Linux PSI full avg60), with stale or unavailable readings left unknown. The diagnostic drawer shows drain warnings; use the host picker to switch the dashboard to a host. Unreachable or unprobed hosts are not asked for health readings,
   and a failed reading is shown without suppressing other hosts. The dashboard fleet poll
   uses the same rule for `/api/on/<host>/fleet/drains`: a remote known unreachable stays
   in the registry, is shown as unreachable, and is not requested again until ten minutes

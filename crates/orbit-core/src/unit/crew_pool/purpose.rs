@@ -13,15 +13,15 @@ use orbit_types::task::{Task, TaskComplexity};
 use orbit_types::workflow::{CREW_PURPOSE_TAG_PREFIX, CrewPurpose};
 
 use super::auto_effort::pool_entry_candidate;
-use super::candidate_assignment::task_crew_source;
+use super::candidate::task_crew_source;
 use super::draw::partition_inspecting;
 use super::pool::PoolHost;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::BASELINE_RED_REPAIR_TAG;
-use crate::application::contracts::{
-    CI_FAILURE_TAG, CODE_SCANNING_TAG, CrewCandidate, DEPENDABOT_TAG,
-    RECONCILIATION_FOLLOW_UP_TAG_PREFIX,
+use crate::app::task::CrewCandidate;
+use crate::runtime::Host;
+use crate::unit::crew_pool::{
+    CI_FAILURE_TAG, CODE_SCANNING_TAG, DEPENDABOT_TAG, RECONCILIATION_FOLLOW_UP_TAG_PREFIX,
 };
 
 /// The enabled members of `purpose`'s `workflow.purpose_crews` pool, with
@@ -33,7 +33,7 @@ use crate::application::contracts::{
 /// pool with none of those is `None` too, so the fallback's own inspection
 /// rules apply.
 pub(crate) fn purpose_pool_candidates(
-    rt: &OrbitRuntime,
+    rt: &Host,
     purpose: CrewPurpose,
     inspection: bool,
 ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
@@ -43,7 +43,7 @@ pub(crate) fn purpose_pool_candidates(
 /// [`purpose_pool_candidates`] for the members `host`'s hosts can
 /// run. A creation draw (`PoolHost::Serving`) never reaches a purpose pool.
 pub(super) fn purpose_pool_candidates_on(
-    rt: &OrbitRuntime,
+    rt: &Host,
     purpose: CrewPurpose,
     inspection: bool,
     host: PoolHost<'_>,
@@ -74,7 +74,7 @@ pub(super) fn purpose_pool_candidates_on(
         .into_iter()
         .filter(|candidate| match host {
             PoolHost::Executor(os) => task::crew_runs_on_os(&candidate.crew, &declared, os),
-            _ => task::crew_runs_on_host(rt, &candidate.crew, &declared),
+            _ => task::crew_runs_on_host(rt.base(), &candidate.crew, &declared),
         })
         .collect::<Vec<_>>();
     if candidates.is_empty() {
@@ -88,7 +88,7 @@ pub(super) fn purpose_pool_candidates_on(
         return Ok(Some((candidates, key.to_string())));
     }
     let (capable, unable) = partition_inspecting(
-        rt,
+        rt.stored(),
         candidates
             .into_iter()
             .filter(|candidate| candidate.weight > 0)
@@ -122,10 +122,10 @@ pub(super) fn purpose_pool_candidates_on(
 /// A hold or a usage limit retries this pool, weights included, before the
 /// complexity-pool fallback. An explicit crew never reaches it.
 pub(crate) fn purpose_assignment_candidates(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
 ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
-    let Some(purpose) = task_crew_source(rt, task)?
+    let Some(purpose) = task_crew_source(rt.stored(), task)?
         .as_ref()
         .and_then(|source| source.purpose())
         .and_then(CrewPurpose::parse)

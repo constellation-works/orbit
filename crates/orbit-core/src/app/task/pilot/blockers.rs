@@ -5,7 +5,7 @@ use orbit_types::task::{Task, TaskStatus, is_valid_orb_task_id, validate_task_de
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// The part of the dependency graph the pilot's cycle check reads: every task
 /// reachable from the assessed task's dependencies and named local blockers.
@@ -88,7 +88,7 @@ impl PilotDependencyGraph {
 
 /// Discover the graph by reading every reached task. Hold no task lock.
 pub(crate) fn discover_pilot_dependency_graph(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     named: &BTreeSet<String>,
 ) -> Result<PilotDependencyGraph, OrbitError> {
@@ -100,7 +100,7 @@ pub(crate) fn discover_pilot_dependency_graph(
 /// Direct dependency edges and every existing local dependency reachable
 /// from them.
 pub(crate) fn pilot_dependency_closure(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<Vec<String>, OrbitError> {
     Ok(discover_pilot_dependency_graph(rt, task, &BTreeSet::new())?.dependencies(task))
@@ -109,7 +109,7 @@ pub(crate) fn pilot_dependency_closure(
 /// The same local dependency closure for an advisory read. No traversal
 /// step may enter the task commit boundary or settle a pending commit.
 pub(super) fn observe_pilot_dependency_closure(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<Vec<String>, OrbitError> {
     let graph = walk_pilot_dependency_graph(task, &BTreeSet::new(), None, |id| {
@@ -125,7 +125,7 @@ pub(super) fn observe_pilot_dependency_closure(
 /// now would take its lock out of order, so the caller releases its locks
 /// and discovers again.
 pub(crate) fn reread_pilot_dependency_graph(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     named: &BTreeSet<String>,
     locked: &PilotDependencyGraph,
@@ -138,7 +138,7 @@ pub(crate) fn reread_pilot_dependency_graph(
 /// Blocker prose in the latest applied pilot receipt, for operator
 /// approval output. A newer assessment replaces these warnings, including
 /// a clean assessment; ordinary comments do not supersede the receipt.
-pub fn task_pilot_blocker_warnings(rt: &OrbitRuntime, id: &str) -> Result<Vec<String>, OrbitError> {
+pub fn task_pilot_blocker_warnings(rt: &Stored, id: &str) -> Result<Vec<String>, OrbitError> {
     let comments = crate::app::task::pilot::get_task_pilot_comments(rt, id)?;
     for (_, receipt) in super::pilot_receipts(&comments) {
         // A malformed id is not an applied receipt. An unreadable body is

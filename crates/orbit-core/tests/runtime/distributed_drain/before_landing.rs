@@ -3,8 +3,8 @@
 //! the owner accepts — and so can land — only a handoff whose before-landing
 //! review settled the exact head handed off [ORB-14849].
 
+use orbit_core::app::run::ClaimedLeafStage;
 use orbit_core::app::task;
-use orbit_core::application::contracts::ClaimedLeafStage;
 use orbit_engine::HostEnvironment;
 use orbit_engine::{Recovery, RunLifecycle};
 use orbit_types::workflow::handoff::HandoffReviewEvidence;
@@ -74,7 +74,7 @@ fn a_claimed_before_landing_review_reads_the_current_implementers_summary() {
         .unwrap();
         assert_eq!(manifest.implementer_summaries[&leaf.task], expected);
         assert_eq!(
-            task::get_task(&leaf.pair.wire.owner, &leaf.task)
+            task::get_task(leaf.pair.wire.owner.stored(), &leaf.task)
                 .unwrap()
                 .execution_summary,
             owner_summary,
@@ -181,7 +181,7 @@ fn a_reviewing_leaf_lets_its_full_drain_admit_a_replacement() {
     let drain = pair.run_drain();
     let leaf = pair.running_leaf(&drain, 1);
     let stages = || {
-        orbit_core::unit::distributed::pull_drain_claimed_leaves(&pair.follower, &drain)
+        orbit_core::unit::distributed::pull_drain_claimed_leaves(pair.follower.stored(), &drain)
             .expect("claimed leaves")
             .into_iter()
             .map(|leaf| (leaf.leaf_run_id, leaf.stage))
@@ -197,14 +197,14 @@ fn a_reviewing_leaf_lets_its_full_drain_admit_a_replacement() {
 
     // The leaf's `landing_review_gate_admit` step checkpoints that its
     // before-landing review applies.
-    let mut state = orbit_core::app::run::read_run_state(&pair.follower, &leaf)
+    let mut state = orbit_core::app::run::read_run_state(pair.follower.stored(), &leaf)
         .unwrap()
         .expect("leaf state");
     state.record_pipeline_output(
         "landing_review_gate_admit",
         crate::review_admission_shape::admitted_review("landing-attempt", "lineage", "HEAD"),
     );
-    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), &leaf, &state).unwrap();
     assert_eq!(stages(), vec![(leaf.clone(), ClaimedLeafStage::Reviewing)]);
 
     let replacement = pair.queued_leaf(&drain, 1);
@@ -272,7 +272,7 @@ fn before_landing_hosts_capture_landing_review_only_for_listed_machines() {
     // The owner's own PR delivery never reads the host list. Its run is only
     // submitted: the catalog job stands in for the shipped pipeline, and the
     // admission is captured at submission.
-    let jobs = owner.paths().global_dir.join("resources/jobs");
+    let jobs = owner.base().paths().global_dir.join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     std::fs::write(
         jobs.join("task_pr_pipeline.yaml"),
@@ -356,7 +356,7 @@ fn a_review_pool_owner_captures_one_reviewer_crew_per_claim() {
 }
 
 /// The owner's probe as `machine`'s trusted SSH session asks it.
-fn probe_as(owner: &OrbitRuntime, machine: &str) -> Value {
+fn probe_as(owner: &Run, machine: &str) -> Value {
     orbit_core::test_support::EngineHost::new(owner)
         .run_tool_with_context(
             "orbit.drain.probe",

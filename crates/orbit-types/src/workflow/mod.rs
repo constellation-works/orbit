@@ -5,10 +5,7 @@ mod auto_concurrency;
 mod auto_task;
 pub mod automation;
 mod child_dispatch;
-
-mod ci_dependency_evidence;
 mod ci_evidence;
-
 mod commit_message;
 mod completion_hold;
 mod crew_purpose;
@@ -23,9 +20,7 @@ pub mod handoff;
 mod host_evidence;
 mod image_input;
 mod job;
-
 mod pilot_note;
-
 mod post_deploy;
 mod pr_recovery;
 mod reconciliation;
@@ -34,6 +29,7 @@ mod review;
 mod review_evidence;
 mod routine;
 mod run;
+mod run_binding;
 mod ship;
 mod skill;
 mod source_repair;
@@ -53,14 +49,13 @@ pub use activity_job::{
     V2_EVENT_TYPE_SCRIPT_EXECUTION, V2_EVENT_TYPE_STEP_DENIED, V2_EVENT_TYPE_TOOL_DENIED,
     V2_INTENTIONALLY_EMPTY_TOOL_WILDCARD_ROOTS, V2_TOOL_WILDCARD_ROOTS, V2AuditEnvelope,
     V2AuditEvent, V2AuditEventKind, activity_tool_policy_deprecation, check_retired_backend_value,
-    retired_provider_id, tool_allowed, tools_allowed_by_disallow_list,
+    narrow_tool_entries, retired_provider_id, tool_allowed, tools_allowed_by_disallow_list,
     validate_activity_tool_allowlist, validate_activity_tool_allowlist_against_registered_tools,
     validate_tool_allowlist, validate_tool_allowlist_against_registered_tools,
 };
 pub use auto_concurrency::*;
 pub use auto_task::*;
 pub use child_dispatch::*;
-pub use ci_dependency_evidence::*;
 pub use ci_evidence::*;
 pub use commit_message::*;
 pub use completion_hold::*;
@@ -87,6 +82,7 @@ pub use routine::{
     RoutineRetries, RoutineTarget, RoutineTrigger,
 };
 pub use run::*;
+pub use run_binding::*;
 pub use ship::*;
 pub use skill::*;
 pub use source_repair::*;

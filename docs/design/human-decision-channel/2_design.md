@@ -2,8 +2,8 @@
 title: "Human decision channel — Design"
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-12-05
-last_validated: 2026-11-28
+updated_date: 2026-12-10
+last_validated: 2026-12-10
 status: Draft
 feature: human-decision-channel
 doc_role: design
@@ -334,15 +334,19 @@ per request:
   instead, and an older request still open for it refuses every answer. The answer records the same
   `TaskDecision::PilotAdmission` history entry a verdict comment records, against
   the hold's `operation_id`, so `operator_resolution`
-  (`crates/orbit-core/src/app/task/pilot/admission/backlog.rs`) accepts it
+  (`crates/orbit-core/src/app/task/pilot/admission/backlog/handoff.rs`) accepts it
   unchanged.
 - **Agent request** ([ORB-20736], `orbit.decision` action `raise`): an agent puts a multiple-choice question
   on a task assigned to a human crew. It carries two to four plain answers `1`..`4` (one-line
   label and consequence), the one the agent recommends first as `1`, and no rewrite or action.
   It is task-scoped: no store, table or precedent lookup; the record is the task's history.
   Raising is bounded: the same open question (case- and spacing-insensitive, same topic)
-  returns the existing request, a task holds one open request, and open agent-raised requests
-  are capped at 20 per workspace and 5 per filer, refused past either with nothing written.
+  returns the existing request, a task holds one open request, and all open agent-raised
+  requests—plain requests and act requests—are capped independently at 20 per workspace and
+  5 per resolved filer label. For raises with an MCP origin session, that session is separately
+  limited to 5 open requests across those request types. A cap refusal creates no new decision
+  request. Orbit retires ended auto-filed act holders before checking the caps, so a refusal may
+  coincide with cleanup that archives an existing holder whose request expired or was superseded.
   Only the operator answers (an agent label is refused `caller_not_allowed`): the answer
   records who, when and which option, comments the option's consequence, moves the human-crew
   task to `done` as the operator (the human-crew bypass) and so satisfies its `blocked_by`
@@ -410,6 +414,10 @@ token fingerprint.
 
 ### 2.4 Listing and surfaces
 
+The bounded history view follows [ORB-30021], which proposed listing closed requests under
+Knowledge and searching their projections. Pending act applies stay out of the closed-history
+cache as recorded in [ORB-35477].
+
 - `orbit.decision` action `list` (CLI `orbit decision list`): open requests, filterable by
   gate and task; `orbit.decision` action `show` renders one request with its answers and
   binding. Both read-only, agent-callable — an agent may *see* that a human is
@@ -431,10 +439,10 @@ token fingerprint.
   and `truncated`. The closed projection carries each request's summary row and
   searchable text. An unscoped listing (no `task_id`) serves a task from that projection,
   without reading its bundle, only while the bundle's stamp and projection context hold, every
-  request on it is closed and none is a `plugin_request`. A task-scoped read, a claimed worker
-  (whose task records the drain owner holds, with no local stamp), and a task with an open or
-  `plugin_request` record read the bundle each time; a corrupt bundle never yields a
-  projection.
+  request on it is closed, none is a `plugin_request` and none is an `act_request` with an act
+  still `pending`. A task-scoped read, a claimed worker (whose task records the drain owner
+  holds, with no local stamp), and a task with an open, `plugin_request` or pending-act record
+  read the bundle each time; a corrupt bundle never yields a projection.
   `GET /api/decisions/{id}` serves the `show` form read-only. Built ([ORB-30029]): the
   dashboard's Knowledge › Decisions view on top of it, read-only. Built ([ORB-30030]):
   `orbit.search` kind `decision`, a read-only scan of those projections.
@@ -1175,7 +1183,7 @@ plugin's object and knows nothing about what the answer does.
 | Step | Owner | What happens |
 |---|---|---|
 | Raise | Plugin, through a callback | `orbit.decision.plugin_raise` puts a request on a task (its own, or a core-filed holder) with plugin-declared answers, an apply tool and an opaque revision (§12.3) |
-| Route | Core, then transport | `orbit attention` (`decision_open`, or folded onto its subject task; §12.8), `orbit decision list/show`, `open_decisions` and the dashboard surface requests now. The request-identity `DecisionRequested` trigger remains slice 4; `decision-mail` rendering, including digest items, remains slice 5. The digest is not how a second open subject is first seen |
+| Route | Core, then transport | `orbit attention` (`decision_open`, or folded onto its subject task; §12.8), `orbit decision list/show`, `open_decisions` and the dashboard surface requests now. The request-identity `DecisionRequested` trigger remains slice 4 ([ORB-29946]); `decision-mail` rendering, including digest items, remains slice 5. The digest is not how a second open subject is first seen |
 | Answer | Human | The dashboard (operator-authorized; §12.4) and `orbit decision answer` work now. Channel and `decision-mail` support for this gate remain slice 5. Never precedent or automation (§12.6) |
 | Apply | Core calls the plugin | The operator-allowlisted apply tool runs once with the pinned input and the answer; the plugin re-checks its revision (§12.4) |
 | Record | Core | The human's answer and the apply outcome, both on the task history (§12.4) |
@@ -1193,7 +1201,7 @@ Example input (task form, e.g. `orbit-research` result acceptance while its task
 
 ```json
 {
-  "task_id": "ORB-29104",
+  "task_id": "<task-id>",
   "subject": "R-042",
   "summary": "Accept delivered research result R-042 (hypothesis H-019 rev 2)?",
   "answers": [
@@ -1203,7 +1211,7 @@ Example input (task form, e.g. `orbit-research` result acceptance while its task
   "recommended": "accept",
   "apply": {
     "tool": "research.accept-apply",
-    "input": {"task": "ORB-29104", "result": "R-042"},
+    "input": {"task": "<task-id>", "result": "R-042"},
     "revision": "sha256:5b1e…"
   }
 }
@@ -1346,7 +1354,7 @@ The input is the pinned `apply.input` with one reserved key added:
 
 ```json
 {
-  "task": "ORB-29104",
+  "task": "<task-id>",
   "result": "R-042",
   "decision": {
     "request_id": "dr-…",
@@ -1529,7 +1537,7 @@ plugin subprocess calls to `orbit attention`'s recompute loop:
 
 ### 12.9 Refusals
 
-All are `DecisionRefusalCode`s (`crates/orbit-common/src/error/kinds.rs`) exposed as
+All are `DecisionRefusalCode`s (`crates/orbit-common/src/error/kind/refusal.rs`) exposed as
 `code` on the CLI and MCP (§5). The new codes are `plugin_unavailable` and
 `host_not_owner`. An apply failure is an outcome, not a refusal.
 
@@ -1835,9 +1843,9 @@ Orbit has not verified it.
   dropped from the batch.
 - **The digest lists what still stands.** It gains a section of every open notice that §13.2
   selects, mailed or not, with its age. With none open the section is left out.
-- **The bound is the poster's.** A mandate can hold ten open non-status notices
-  ([notice-authority](../fleet-notices/specs/notice-authority.md#resident-mandates)), so one
-  resident can put at most ten notices in front of the human between closes.
+- **The bound is the poster's.** A mandate can hold ten open non-status asks, a warn and its
+  escalated incident counting as one ([notice-authority](../fleet-notices/specs/notice-authority.md#resident-mandates)),
+  so one resident can put at most ten asks in front of the human between closes.
 
 ### 13.6 Configuration
 
@@ -1895,7 +1903,7 @@ and whether such a notice waits `notice_after` or is sent at once.
 
 ORB-32134 specifies the approved [decision read and apply contract](./specs/board-decision-eligibility.md) for the task board. Board reads derive pending requests from local records. Opening a decision resolves its eligible answers. Submission checks the selected answer on the owner before applying it. The spec records the baseline and the dependencies among remote reads.
 
-Built: board reads fold each request from local records only. Task list rows, grouped and paginated pages, selected-task detail embedded in a list, the panel refresh and the aggregate list carry each open request as a summary (`id`, `gate`, `binding`, `category`, `expires_at`, `summary`, `human_action`, `topic`) with `options_state: "deferred"` and no `answers` or `options`. `GET /api/decisions?projection=board` serves the "Waiting on you" chip from the same local scan and records no closed-history projection. `GET /api/decisions/{id}?task_id=<owner>` resolves one request at its owner, including closed and older records, and derives its eligible answers there; a misdirected `task_id` falls back to the request index. When the owner's evidence cannot be read, the dashboard, `orbit decision show` and `orbit.decision` action `show` return the request with its stored answers and `derived_answers: {"state": "unavailable", "reason": …}`; answering an answer that needs that evidence is still refused. Every answer surface evaluates a chosen answer that is not stored (`accept-findings`, `land`) from fresh owner evidence before taking the task's write lock; under the lock the request is folded again from local records and the answer is admitted only while a digest of the task, its history and its artifact manifest is unchanged, otherwise it is refused as not applicable and nothing is written. A handoff landing applies the same check at its pre-merge fence. The admitted answer's effect keeps its existing candidate, review, protection and identity checks.
+Built ([ORB-32136]): board reads fold each request from local records only. Task list rows, grouped and paginated pages, selected-task detail embedded in a list, the panel refresh and the aggregate list carry each open request as a summary (`id`, `gate`, `binding`, `category`, `expires_at`, `summary`, `human_action`, `topic`) with `options_state: "deferred"` and no `answers` or `options`. `GET /api/decisions?projection=board` serves the "Waiting on you" chip from the same local scan and records no closed-history projection. `GET /api/decisions/{id}?task_id=<owner>` resolves one request at its owner, including closed and older records, and derives its eligible answers there; a misdirected `task_id` falls back to the request index. When the owner's evidence cannot be read, the dashboard, `orbit decision show` and `orbit.decision` action `show` return the request with its stored answers and `derived_answers: {"state": "unavailable", "reason": …}`; answering an answer that needs that evidence is still refused. Every answer surface evaluates a chosen answer that is not stored (`accept-findings`, `land`) from fresh owner evidence before taking the task's write lock; under the lock the request is folded again from local records and the answer is admitted only while a digest of the task, its history and its artifact manifest is unchanged, otherwise it is refused as not applicable and nothing is written. A handoff landing applies the same check at its pre-merge fence. The admitted answer's effect keeps its existing candidate, review, protection and identity checks.
 
 ## Task References
 
@@ -1904,11 +1912,14 @@ Built: board reads fold each request from local records only. Task list rows, gr
 
 - [ORB-30028] — builds the decision-history read contract: list filters, paging, the summary projection and `GET /api/decisions/{id}`.
 - [ORB-30030] — builds the `decision` kind of `orbit.search`.
+- [ORB-29999] — builds the standing-notice digest listing.
+- [ORB-30000] — builds resident wording for standing notices.
 - [ORB-30021] — proposes the decision history view, its bounded listing and the `decision` search kind ([spec](./specs/decision-history.md)).
 - [ORB-30029] — builds the Knowledge › Decisions dashboard view.
 - [ORB-29998] — implements `NoticeStanding` and `[decision_channel] notice_after` (§13.2, §13.3, §13.8 slice 1).
 - [ORB-29992] — proposes delivering standing `warn` notices through the channel (§13).
 - [ORB-29946] — specifies request-level `DecisionRequested` identity (§7.1) and assigns it to §12.11 slice 4.
+- [ORB-35477] — skips cached decision projections while an act apply remains pending.
 - [ORB-29938] — implements the apply-tool allowlist and its CLI (§12.5, slice 2).
 - [ORB-22824] — initially designed plugin-raised decision requests with an apply callback (§12).
 - [ORB-21835] — bounds decision-list scanning for the Tasks waiting count.

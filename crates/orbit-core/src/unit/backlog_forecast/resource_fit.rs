@@ -24,7 +24,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::AutoConcurrencyMode;
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 use crate::runtime::host_resource::forecast::SimulatedHost;
 use crate::unit::admission::{ForecastHostEvidence, RESOURCE_RECHECK_HOURS};
 
@@ -39,7 +39,7 @@ pub(super) struct ResourceFitInputs {
 
 /// Resource fit for a drain admitting under `concurrency_source`'s ceiling.
 pub(super) fn resource_fit_inputs(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     concurrency_source: &str,
     now: DateTime<Utc>,
 ) -> Result<ResourceFitInputs, OrbitError> {
@@ -93,6 +93,7 @@ pub(super) fn resource_fit_inputs(
     report["profiles"] = json!(profiles.profiles.len());
     let since = now - Duration::minutes(BASELINE_EVIDENCE_MINUTES);
     let recorded = runtime
+        .stored()
         .sqlite_store()?
         .read()?
         .resource_usage()
@@ -126,7 +127,7 @@ pub(super) fn resource_fit_inputs(
         evidence: Some(ForecastHostEvidence {
             host,
             profiles,
-            workspace_id: runtime.workspace_id()?,
+            workspace_id: runtime.base().workspace_id()?,
             admit_cpu_percent: settings.admit_cpu_percent,
             admit_memory_percent: orbit_config::AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT,
             head_max_wait_minutes: orbit_config::AUTO_CONCURRENCY_HEAD_MAX_WAIT_MINUTES,

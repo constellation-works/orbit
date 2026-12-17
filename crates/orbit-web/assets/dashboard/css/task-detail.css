@@ -203,6 +203,46 @@
 .why-stuck-check[data-state="failed"] .why-stuck-state { color: var(--state-failed); font-weight: 600; }
 .why-stuck-check[data-state="passed"] .why-stuck-state { color: var(--state-success); }
 .why-stuck-check[data-state="pending"] .why-stuck-state { color: var(--warn-fg); }
+/* Next steps: the command each step names, and a Run button where the step
+   is an Orbit write. The command wraps under the name at any width. */
+.why-stuck-steps {
+  display: grid;
+  align-content: start;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.why-stuck-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-12);
+  align-items: start;
+  font-size: var(--text-md);
+  line-height: 1.45;
+}
+.why-stuck-step-name { grid-column: 1; color: var(--fg-strong); }
+.why-stuck-step-command {
+  grid-column: 1;
+  min-width: 0;
+  color: var(--fg-soft);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.why-stuck-step-run { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.why-stuck-step-outcome {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-12);
+  color: var(--fg-soft);
+  font-size: var(--text-sm);
+}
+.why-stuck-step-outcome-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.why-stuck-step-outcome.applied .why-stuck-step-outcome-text { color: var(--state-success); }
+.why-stuck-step-outcome.refused .why-stuck-step-outcome-text { color: var(--warn-fg); }
 
 .row-detail > .action-error {
   grid-column: 1 / -1;
@@ -619,6 +659,19 @@
   background-repeat: no-repeat;
   background-position: right 10px center;
 }
+/* A read-only scope keeps the status pill's look without a control. */
+.task-levers .task-status-readout {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 var(--space-24);
+  border: 1px solid color-mix(in srgb, var(--dot) 40%, transparent);
+  border-radius: var(--radius-pill);
+  background-color: color-mix(in srgb, var(--dot) 12%, transparent);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--fg-strong);
+}
 .task-levers .task-complexity-select,
 .task-crew-control .task-crew-select {
   text-transform: capitalize;
@@ -882,6 +935,10 @@
 .artifact-row:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+.artifact-row > .value {
+  display: block;
+  color: var(--fg-soft);
 }
 .artifacts-list { display: grid; align-content: start; gap: 0; min-width: 0; }
 .artifacts-toolbar {
@@ -1639,6 +1696,15 @@ input.field-editor-input {
 }
 .comment-by { color: var(--fg); font-size: var(--text-sm); font-weight: 600; }
 .comment-by.agent { color: var(--accent-hover); }
+.comment-attribution,
+.record-actor-detail,
+.history-provenance:not(.badge) {
+  color: var(--fg-dim);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.record-actor-detail { display: block; }
+.comment-attribution { flex-basis: 100%; }
 .comment-at,
 .comment-age,
 .comment-size {
@@ -2018,21 +2084,70 @@ input.field-editor-input {
 .task-block-details > summary { cursor: pointer; color: var(--fg-dim); }
 .task-block-diagnosis { margin: var(--space-6) 0 0; color: var(--fg-soft); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16em; overflow: auto; }
 .task-block-details .task-attention-actions { margin-top: var(--space-8); }
-.human-task-panel { display: grid; gap: var(--space-10); padding: var(--space-12) var(--space-14); border: 1px solid var(--warn-line, var(--border)); border-radius: var(--radius); background: var(--bg-elev); }
-.human-task-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8); }
-.human-task-label { font-size: var(--text-sm); font-weight: 600; color: var(--warn-fg, var(--fg-strong)); }
-.human-task-summary { margin: 0; font-size: var(--text-md); line-height: 1.5; color: var(--fg-soft); overflow-wrap: anywhere; }
-.human-task-steps { margin: 0; padding-left: var(--space-20); display: grid; align-content: start; gap: var(--space-4); color: var(--fg-soft); font-size: var(--text-md); line-height: 1.45; }
-.human-command { display: flex; align-items: flex-start; gap: var(--space-8); }
-.human-command-code { flex: 1 1 auto; min-width: 0; margin: 0; padding: var(--space-8) var(--space-10); overflow: auto; font-family: var(--font-mono); font-size: var(--text-sm); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
-.human-copy-cmd, .human-copy-all { flex: none; }
 .decision-answered-list { display: grid; align-content: start; gap: var(--space-6); }
 .decision-answered { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-10); font-size: var(--text-sm); }
 .decision-answered-option { font-weight: 600; color: var(--fg-strong); }
 .decision-answered-meta, .decision-answered-note, .decision-answered-apply { color: var(--fg-dim); }
 .decision-apply-failed, .decision-apply-unknown { color: var(--warn-fg); }
+/* Act cards (operator acts §3.1): Orbit's account of each call above the
+   raiser's words, which sit in a tinted block of their own. Label/value rows
+   share one grid; nothing is cut or folded, so values wrap. */
+.act-card { display: grid; gap: var(--space-12); min-width: 0; }
+.act-account { display: grid; gap: var(--space-12); min-width: 0; }
+.act-option { display: grid; gap: var(--space-8); min-width: 0; }
+.act-option-head, .act-call-head, .act-raiser-title, .act-outcome-title { font-size: var(--text-md); font-weight: 600; color: var(--fg-strong); }
+.act-call { display: grid; gap: var(--space-6); min-width: 0; padding: var(--space-10) var(--space-12); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.act-call-fields, .act-raiser-fields, .act-input-fields {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-4) var(--space-14); margin: 0; align-items: baseline;
+}
+/* The call and the raiser's words share one label column, so their values start on one edge. */
+.act-call-fields, .act-raiser-fields { grid-template-columns: 160px minmax(0, 1fr); }
+.act-label { color: var(--fg-dim); font-size: var(--text-sm); }
+.act-value { margin: 0; min-width: 0; color: var(--fg-soft); font-size: var(--text-sm); overflow-wrap: anywhere; white-space: pre-wrap; }
+.act-label.mono, .act-value.mono { font-family: var(--font-mono); }
+.act-value.mono { color: var(--fg-strong); }
+.act-value > .act-input-fields { margin: 0; }
+.act-targets { display: grid; gap: var(--space-2); }
+/* A command line is shown whole: it wraps, never folds or cuts. */
+.act-value.act-line { padding: var(--space-6) var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-control); }
+.act-refused { color: var(--warn-fg); }
+.act-raiser { display: grid; gap: var(--space-8); min-width: 0; padding: var(--space-10) var(--space-12); border: 1px solid var(--warn-line); border-radius: var(--radius); background: var(--bg-control); }
+.act-raiser-head { display: grid; gap: var(--space-2); }
+.act-raiser-meta { color: var(--fg-dim); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.decision-act-answers { display: flex; flex-wrap: wrap; gap: var(--space-8); }
+.act-rows { flex-basis: 100%; display: grid; gap: var(--space-4); margin: 0; padding-left: var(--space-20); font-size: var(--text-sm); }
+.act-row { min-width: 0; color: var(--fg-soft); }
+.act-row-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-8); min-width: 0; }
+.act-row-call { color: var(--fg-strong); overflow-wrap: anywhere; white-space: pre-wrap; }
+.act-row-state, .act-row-run { color: var(--fg-dim); }
+a.act-row-run { color: var(--accent); }
+a.act-row-run:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.act-row-failed, .act-row-unknown { color: var(--warn-fg); }
+.act-row-message { flex-basis: 100%; color: var(--fg-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.act-outcomes { display: grid; gap: var(--space-12); }
+.act-outcome { display: grid; gap: var(--space-8); }
+.act-outcome-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8); }
+/* A press of one call (operator acts §9): the act card in a modal, with a
+   field for each input the call needs. */
+.act-press-dialog { width: min(640px, calc(100vw - var(--space-32))); margin: auto; padding: 0; }
+.act-press-dialog .dialog-body { display: grid; gap: var(--space-12); min-width: 0; }
+.act-press-input {
+  width: 100%;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 0 var(--space-10);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-control);
+  color: var(--fg);
+  font: var(--text-md) var(--font-sans);
+}
+.act-press-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 @media (max-width: 480px) {
   .decision-option { grid-template-columns: minmax(0, 1fr); }
+  .act-call-fields, .act-raiser-fields { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .act-call-fields > dd, .act-raiser-fields > dd { margin-bottom: var(--space-6); }
   .decision-option .decision-answer { grid-row: auto; justify-self: start; }
   .decision-option .decision-consequence { grid-column: 1; }
 }

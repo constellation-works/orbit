@@ -46,25 +46,57 @@ fn git_ok(repo: &Path, args: &[&str]) {
     );
 }
 
+/// Fail unless git itself reports a rename record, so a user's
+/// `status.renames=false` cannot turn the expected paths into a delete plus an
+/// add that matches by accident.
+fn assert_git_reports_a_rename(repo: &Path) {
+    let mut command = crate::git_test_support::command();
+    command
+        .args(["status", "--porcelain=v1", "-z"])
+        .current_dir(repo);
+    let output = command.output().unwrap();
+    let status = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        status
+            .split('\0')
+            .any(|record| record.as_bytes().iter().take(2).any(|byte| *byte == b'R')),
+        "git reports no rename record: {status:?}"
+    );
+}
+
 #[test]
 fn intent_to_add_rename_reports_destination_and_source() {
-    let repo = repo_tracking_a_file();
-    fs::rename(repo.path().join("a.txt"), repo.path().join("b.txt")).unwrap();
-    git_ok(repo.path(), &["add", "-N", "b.txt"]);
+    crate::git_fixture::isolated(
+        module_path!(),
+        "intent_to_add_rename_reports_destination_and_source",
+        || {
+            let repo = repo_tracking_a_file();
+            fs::rename(repo.path().join("a.txt"), repo.path().join("b.txt")).unwrap();
+            git_ok(repo.path(), &["add", "-N", "b.txt"]);
+            assert_git_reports_a_rename(repo.path());
 
-    assert_eq!(
-        uncommitted_paths(&orbit_common::Env::capture(), repo.path()).unwrap(),
-        vec!["a.txt", "b.txt"]
+            assert_eq!(
+                uncommitted_paths(&orbit_common::Env::capture(), repo.path()).unwrap(),
+                vec!["a.txt", "b.txt"]
+            );
+        },
     );
 }
 
 #[test]
 fn staged_rename_reports_destination_and_source() {
-    let repo = repo_tracking_a_file();
-    git_ok(repo.path(), &["mv", "a.txt", "c.txt"]);
+    crate::git_fixture::isolated(
+        module_path!(),
+        "staged_rename_reports_destination_and_source",
+        || {
+            let repo = repo_tracking_a_file();
+            git_ok(repo.path(), &["mv", "a.txt", "c.txt"]);
+            assert_git_reports_a_rename(repo.path());
 
-    assert_eq!(
-        uncommitted_paths(&orbit_common::Env::capture(), repo.path()).unwrap(),
-        vec!["a.txt", "c.txt"]
+            assert_eq!(
+                uncommitted_paths(&orbit_common::Env::capture(), repo.path()).unwrap(),
+                vec!["a.txt", "c.txt"]
+            );
+        },
     );
 }

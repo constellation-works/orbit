@@ -6,12 +6,13 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::super::git::direct_remote_target;
 use super::input::{
     optional_string, reject_option_like, required_string, valid_expected_remote_sha,
 };
 use super::process::{execute, run_vcs_process, succeeded};
 use super::{CANDIDATE_REF_PREFIX, DEFAULT_TIMEOUT_MS, LONG_TIMEOUT_MS};
+use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::git::direct_remote_target;
 
 /// A forge incident refuses pushes for minutes, not milliseconds
 /// [ORB-14617]: six attempts with exponential backoff of 10 s doubling to a
@@ -137,17 +138,6 @@ pub(super) enum PushFailure {
     Exhausted(Box<PushExhausted>),
 }
 
-pub(super) struct PushExhausted {
-    target_ref: String,
-    head_sha: String,
-    attempts: u32,
-    waited_ms: u64,
-    /// When the forge first refused this push.
-    first_refused_at: DateTime<Utc>,
-    diagnostic: String,
-    error: OrbitError,
-}
-
 impl PushFailure {
     pub(super) fn into_error(self) -> OrbitError {
         match self {
@@ -183,6 +173,17 @@ impl PushFailure {
     }
 }
 
+pub(super) struct PushExhausted {
+    target_ref: String,
+    head_sha: String,
+    attempts: u32,
+    waited_ms: u64,
+    /// When the forge first refused this push.
+    first_refused_at: DateTime<Utc>,
+    diagnostic: String,
+    error: OrbitError,
+}
+
 /// What a publication read showed for the pushed ref.
 enum PublicationObservation {
     /// Every effective push URL has `head_sha` at `target_ref`.
@@ -200,7 +201,7 @@ enum RefTip {
     OtherSha(String),
 }
 
-pub(super) fn push(process_env: &orbit_common::Env, input: &Value) -> Result<Value, OrbitError> {
+pub(super) fn push(process_env: &dyn VcsEnvironment, input: &Value) -> Result<Value, OrbitError> {
     let repo_root = required_string(input, "repo_root")?;
     let branch = required_string(input, "branch")?;
     let force_with_lease = input
@@ -264,7 +265,7 @@ pub(super) fn push(process_env: &orbit_common::Env, input: &Value) -> Result<Val
 /// Push `head_sha` to `target_ref` on `origin`, replacing whatever the ref
 /// held: the ref is owned by the one run named in it.
 pub(super) fn push_candidate_ref(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let repo_root = required_string(input, "repo_root")?;
@@ -339,7 +340,7 @@ fn bounded_diagnostic(text: &str) -> String {
 /// an exact match reports why, so a timed-out push can name the miss without
 /// a second probe.
 fn confirmed_at_publication_destination(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     target_ref: &str,
     head_sha: &str,
@@ -498,7 +499,7 @@ fn timed_out_confirmation_error(
 /// landed; an exact ref is success, and any other outcome fails without
 /// sending the push again.
 fn confirm_timed_out_push(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     target_ref: &str,
     head_sha: &str,
@@ -546,7 +547,7 @@ fn confirm_timed_out_push(
 /// and is not retried: an exact ref is a landed push, and any other outcome
 /// fails. A failed remote read stops further mutations.
 pub(super) fn execute_push_with_transient_retry(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     args: &[String],
     repo_root: &Path,
     target_ref: &str,

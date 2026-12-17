@@ -7,19 +7,20 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::adapter::tool_host::dispatch::MutationOutcome;
 use crate::app::task::audit_status_for_task_mutation_error;
+use crate::runtime::Run;
 
 pub(in crate::adapter::tool_host) fn read(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: Value,
 ) -> Result<Value, OrbitError> {
     super::read::read(runtime, session, input)
 }
+
 pub(in crate::adapter::tool_host) fn snapshot(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: Value,
 ) -> Result<Value, OrbitError> {
@@ -28,7 +29,7 @@ pub(in crate::adapter::tool_host) fn snapshot(
         runtime, &id, session,
     )?)
     .map_err(|error| OrbitError::Execution(format!("serialize desktop response: {error}")))?;
-    if let Some(url) = runtime.task_permalink_url(&id) {
+    if let Some(url) = crate::runtime::task_permalink_url(runtime.base(), &id) {
         value["url"] = serde_json::Value::String(url);
     }
     value["workspace"] = input["workspace"].clone();
@@ -39,7 +40,7 @@ pub(in crate::adapter::tool_host) fn snapshot(
 /// task it targeted and, for a revision conflict or pre-mutation refusal that
 /// still answers successfully, the unapplied status to record.
 pub(in crate::adapter::tool_host) fn write(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     mut input: Value,
     agent: Option<String>,
@@ -79,6 +80,7 @@ pub(in crate::adapter::tool_host) fn write(
         Err(
             error @ (OrbitError::InvalidInput(_)
             | OrbitError::InvalidInputDiagnostic { .. }
+            | OrbitError::ResidentCheckpointRefused(_)
             | OrbitError::UnknownWorkspaceSelector(_)
             | OrbitError::RequeueReasonRequired
             | OrbitError::ClaimRefused { .. }
@@ -105,6 +107,7 @@ pub(in crate::adapter::tool_host) fn write(
         Err(
             error @ (OrbitError::InvalidInput(_)
             | OrbitError::InvalidInputDiagnostic { .. }
+            | OrbitError::ResidentCheckpointRefused(_)
             | OrbitError::UnknownWorkspaceSelector(_)
             | OrbitError::RequeueReasonRequired
             | OrbitError::ClaimRefused { .. }
@@ -118,7 +121,7 @@ pub(in crate::adapter::tool_host) fn write(
         Err(error) => return Err(error),
     }.map_err(|error: serde_json::Error| OrbitError::Execution(format!("serialize desktop response: {error}")))?;
     if let Some(task_id) = written_task_id
-        && let Some(url) = runtime.task_permalink_url(&task_id)
+        && let Some(url) = crate::runtime::task_permalink_url(runtime.base(), &task_id)
     {
         value["url"] = serde_json::Value::String(url);
     }

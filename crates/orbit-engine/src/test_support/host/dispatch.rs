@@ -35,6 +35,31 @@ macro_rules! __orbit_test_host_dispatch {
                 fixture::refuse_script_step(request)
             }
 
+            fn run_script_line(
+                &self,
+                _run_id: &str,
+                _step_id: &str,
+                _line: &$crate::ScriptStepLine,
+            ) -> $crate::ScriptStepRun {
+                fixture::refuse_script_line()
+            }
+
+            fn load_script_act(
+                &self,
+                _run_id: &str,
+                _request_id: &str,
+            ) -> Result<$crate::ScriptActLoaded, $crate::ScriptActRefusal> {
+                Err(fixture::refuse_script_act())
+            }
+
+            fn record_script_act(
+                &self,
+                _run_id: &str,
+                _request_id: &str,
+                _end: &$crate::ScriptActEnd,
+            ) {
+            }
+
             fn verify_script_output_set(
                 &self,
                 _consumer_run_id: &str,
@@ -142,6 +167,15 @@ macro_rules! __orbit_test_host_dispatch {
             fn record_resident_continuity_rebuilt(
                 &self,
                 _run_id: &str,
+                _reason: &str,
+            ) -> Result<(), fixture::OrbitError> {
+                Ok(())
+            }
+
+            fn record_resident_conversation_ref(
+                &self,
+                _run_id: &str,
+                _reference: &str,
             ) -> Result<(), fixture::OrbitError> {
                 Ok(())
             }

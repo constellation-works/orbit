@@ -9,7 +9,6 @@ use orbit_core::app::run::ReliabilityWindow;
 use orbit_core::app::run::{JobRunListParams, job_run_to_json};
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -35,7 +34,8 @@ fn muse_model_refusal_routes_the_requeued_task_around_its_recorded_pool_assignme
     if let Ok(run) = std::env::var("ORBIT_TEST_MUSE_MODEL_ACCESS_RUN") {
         let global = std::env::var_os("ORBIT_TEST_MUSE_MODEL_ACCESS_GLOBAL").unwrap();
         let workspace = std::env::var_os("ORBIT_TEST_MUSE_MODEL_ACCESS_WORKSPACE").unwrap();
-        let runtime = OrbitRuntime::from_roots(global.as_ref(), workspace.as_ref()).unwrap();
+        let runtime =
+            orbit_core::composition::from_roots(global.as_ref(), workspace.as_ref()).unwrap();
         orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run).unwrap();
         return;
     }
@@ -89,10 +89,11 @@ model = "muse-spark-1.3"
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
-    let jobs = fx.runtime.global_root().join("resources/jobs");
+    let jobs = fx.runtime.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     let mut job = implementation_job(Provider::Muse);
     job.steps.remove(0);
@@ -146,7 +147,7 @@ model = "muse-spark-1.3"
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, input),
     )
@@ -169,7 +170,7 @@ model = "muse-spark-1.3"
         .env("ORBIT_TEST_MUSE_MODEL_ACCESS_RUN", &run.run_id)
         .env(
             "ORBIT_TEST_MUSE_MODEL_ACCESS_GLOBAL",
-            fx.runtime.global_root(),
+            fx.runtime.base().global_root(),
         )
         .env(
             "ORBIT_TEST_MUSE_MODEL_ACCESS_WORKSPACE",
@@ -216,10 +217,14 @@ model = "muse-spark-1.3"
         "muse-wonder-full-1.0\n"
     );
 
-    let different_host =
-        OrbitRuntime::from_roots(&fx.runtime.global_root(), &fx.repo.join(".orbit"))
-            .unwrap()
-            .with_automation_machine_identity(Some("hm_model_access_fixture".into()));
+    let different_host = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(
+            &fx.runtime.base().global_root(),
+            &fx.repo.join(".orbit"),
+        )
+        .unwrap(),
+        Some("hm_model_access_fixture".into()),
+    );
     let backlog = orbit_core::test_support::EngineHost::new(&different_host)
         .run_deterministic(
             "list_backlog_tasks",
@@ -326,9 +331,10 @@ fn muse_model_refusal_shares_across_automatic_implementation_tasks() {
         let global = std::env::var_os("ORBIT_TEST_MUSE_SHARED_ACCESS_GLOBAL").unwrap();
         let workspace = std::env::var_os("ORBIT_TEST_MUSE_SHARED_ACCESS_WORKSPACE").unwrap();
         let host = std::env::var("ORBIT_TEST_MUSE_SHARED_ACCESS_HOST").unwrap();
-        let runtime = OrbitRuntime::from_roots(global.as_ref(), workspace.as_ref())
-            .unwrap()
-            .with_automation_machine_identity(Some(host));
+        let runtime = orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::composition::from_roots(global.as_ref(), workspace.as_ref()).unwrap(),
+            Some(host),
+        );
         orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run).unwrap();
         return;
     }
@@ -393,10 +399,11 @@ model = "muse-spark-1.3"
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
-    let jobs = fx.runtime.global_root().join("resources/jobs");
+    let jobs = fx.runtime.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     let mut job = implementation_job(Provider::Muse);
     job.steps.remove(0);
@@ -447,7 +454,7 @@ model = "muse-spark-1.3"
             .env("ORBIT_TEST_MUSE_SHARED_ACCESS_RUN", run_id)
             .env(
                 "ORBIT_TEST_MUSE_SHARED_ACCESS_GLOBAL",
-                fx.runtime.global_root(),
+                fx.runtime.base().global_root(),
             )
             .env(
                 "ORBIT_TEST_MUSE_SHARED_ACCESS_WORKSPACE",
@@ -481,7 +488,7 @@ model = "muse-spark-1.3"
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run_a.run_id,
         &PipelineState::new(run_a.run_id.clone(), run_a.job_id, input_a),
     )
@@ -548,9 +555,14 @@ model = "muse-spark-1.3"
     );
 
     // Different host, different account, and explicit task pin are unaffected.
-    let other_host = OrbitRuntime::from_roots(&fx.runtime.global_root(), &fx.repo.join(".orbit"))
-        .unwrap()
-        .with_automation_machine_identity(Some("hm_local_shared_model_access_other".into()));
+    let other_host = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(
+            &fx.runtime.base().global_root(),
+            &fx.repo.join(".orbit"),
+        )
+        .unwrap(),
+        Some("hm_local_shared_model_access_other".into()),
+    );
     let other_backlog = orbit_core::test_support::EngineHost::new(&other_host)
         .run_deterministic(
             "list_backlog_tasks",
@@ -634,7 +646,7 @@ model = "muse-spark-1.3"
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &verify_run.run_id,
         &PipelineState::new(verify_run.run_id.clone(), verify_run.job_id, verify_input),
     )
@@ -678,7 +690,8 @@ model = "muse-spark-1.3"
                 .unwrap(),
             },
         });
-        orbit_core::app::run::write_run_state(&expiry_fx.runtime, &run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(expiry_fx.runtime.stored(), &run.run_id, &state)
+            .unwrap();
         orbit_core::test_support::EngineHost::new(&expiry_fx.runtime)
             .mark_job_run_running(&run.run_id, at, std::process::id())
             .unwrap();
@@ -741,10 +754,11 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
     // This fixture exercises finalization; OS confinement is covered separately.
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
-    let jobs_dir = fx.runtime.global_root().join("resources/jobs");
+    let jobs_dir = fx.runtime.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs_dir).unwrap();
     let mut job = implementation_job(Provider::Codex);
     job.steps.remove(0);
@@ -764,7 +778,7 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, input),
     )
@@ -826,7 +840,7 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         assert_eq!(hold.run_id, run.run_id);
         assert!(hold.not_before > stored.finished_at.unwrap());
         let deferred = orbit_core::app::audit::audit_failure_incidents(
-            &fx.runtime,
+            fx.runtime.stored(),
             &orbit_store::contract::FailureIncidentQuery::default(),
         )
         .unwrap()
@@ -839,12 +853,16 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         .map(|incident| incident.class)
         .collect::<Vec<_>>();
         assert_eq!(deferred, [orbit_store::contract::FailureClass::Deferred]);
-        let replay_count = task::get_task_history(&fx.runtime, &task).unwrap().len();
+        let replay_count = task::get_task_history(fx.runtime.stored(), &task)
+            .unwrap()
+            .len();
         orbit_core::test_support::EngineHost::new(&fx.runtime)
             .finalize_job_run(&run.run_id, JobRunState::Held, Utc::now(), Some(1))
             .unwrap();
         assert_eq!(
-            task::get_task_history(&fx.runtime, &task).unwrap().len(),
+            task::get_task_history(fx.runtime.stored(), &task)
+                .unwrap()
+                .len(),
             replay_count,
             "held cleanup is idempotent"
         );
@@ -897,7 +915,7 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
     )
     .unwrap();
     assert!(history.iter().any(|row| row.run_id == run.run_id));
-    let state = orbit_core::app::run::read_run_state(&fx.runtime, &run.run_id)
+    let state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &run.run_id)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -905,7 +923,7 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         expected.to_string()
     );
     let reliability = orbit_core::app::run::pipeline_reliability(
-        &fx.runtime,
+        fx.runtime.host(),
         &ReliabilityWindow::ending_at(
             "fixture",
             Utc::now() + Duration::seconds(1),
@@ -1019,9 +1037,10 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
-    let jobs = fx.runtime.global_root().join("resources/jobs");
+    let jobs = fx.runtime.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     let mut job = implementation_job(Provider::Codex);
     job.steps.remove(0);
@@ -1038,7 +1057,7 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, input),
     )
@@ -1056,7 +1075,7 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
     let _ = orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run.run_id);
     let stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     assert!(
         history
             .last()
@@ -1186,10 +1205,11 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
-    let resources = fx.runtime.global_root().join("resources");
+    let resources = fx.runtime.base().global_root().join("resources");
     let activities = resources.join("activities");
     std::fs::create_dir_all(&activities).unwrap();
     for (name, content) in [
@@ -1313,7 +1333,7 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         Some("task_blocked_by_agent")
     );
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     assert!(
         history.iter().any(|entry| matches!(
             &entry.decision,
@@ -1322,7 +1342,7 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         )),
         "{history:?}"
     );
-    let state = orbit_core::app::run::read_run_state(&fx.runtime, &stored.run_id)
+    let state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &stored.run_id)
         .unwrap()
         .unwrap();
     let handoff = state.failure_activity_checkpoint.as_ref().unwrap();
@@ -1350,17 +1370,20 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
     assert_eq!(handoff.output["worktree"], json!(retained_worktree));
     assert_eq!(handoff.output["blocker_kind"], CODE);
     let recovery = handoff.output["recovery"].as_str().unwrap();
+    let retained_text = retained_worktree.to_str().unwrap();
     for expected in [
-        retained_worktree.to_str().unwrap(),
-        "orbit task artifact put",
-        "orbit task requeue",
+        retained_text.to_string(),
+        "orbit task artifact put".to_string(),
+        "orbit task requeue".to_string(),
+        format!("git -C {retained_text} add -A -- <paths>"),
+        format!("git -C {retained_text} diff --cached --binary HEAD"),
     ] {
         assert!(
-            recovery.contains(expected),
+            recovery.contains(&expected),
             "{expected} missing: {recovery}"
         );
     }
-    let comment = task::get_task_comments(&fx.runtime, &task)
+    let comment = task::get_task_comments(fx.runtime.stored(), &task)
         .unwrap()
         .into_iter()
         .map(|comment| comment.message)
@@ -1399,16 +1422,17 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         other => panic!("{other:?}"),
     };
     for expected in [
-        stored.run_id.as_str(),
-        worktree_text.as_str(),
-        branch.as_str(),
-        "agent's blocker",
-        "orbit task artifact put",
-        "orbit task requeue",
-        "add -A -- <paths>",
-        "--discard-candidate",
+        stored.run_id.clone(),
+        worktree_text.clone(),
+        branch.clone(),
+        "agent's blocker".to_string(),
+        "orbit task artifact put".to_string(),
+        "orbit task requeue".to_string(),
+        format!("git -C {worktree_text} add -A -- <paths>"),
+        format!("git -C {worktree_text} diff --cached --binary HEAD"),
+        "--discard-candidate".to_string(),
     ] {
-        assert!(message.contains(expected), "{expected} missing: {message}");
+        assert!(message.contains(&expected), "{expected} missing: {message}");
     }
     assert_eq!(
         orbit_core::app::run::show_job_run(&fx.runtime, &stored.run_id)
@@ -1429,20 +1453,20 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         "?? candidate.txt"
     );
 
-    // The salvage command the comment and refusal name captures the untracked
-    // candidate in the worktree's diff.
-    git(worktree, &["add", "-A"]);
+    // The recovery and refusal name `git -C <worktree> add -A -- <paths>` and
+    // `git -C <worktree> diff --cached --binary HEAD`: run that staged-diff
+    // shape with the concrete candidate path and check it captures the file.
+    git(worktree, &["add", "-A", "--", "candidate.txt"]);
     let patch = git(worktree, &["diff", "--cached", "--binary", "HEAD"]);
     assert!(
         patch.contains("+++ b/candidate.txt") && patch.contains("+partial candidate"),
         "{patch}"
     );
 
-    // The salvage route ends with a requeue. Requeue waits until the held
-    // run's owner has stopped; this test process is that owner and is still
+    // The salvage route ends with a requeue. This test only checks the
+    // refused half: the held run's owner (this test process) is still
     // running, so the requeue is refused and the task stays blocked with the
-    // candidate in place. The owner is the per-run worker, which exits once
-    // the run stops, so the requeue succeeds after that.
+    // candidate in place.
     task::update_task_as_human(
         &fx.runtime,
         &task,

@@ -223,7 +223,7 @@ function inspectLayout() {
 const codeLinks = [
   { route: '/concepts/scheduling/', text: '--complete' },
   { route: '/contributing/', text: 'CONTRIBUTING.md' },
-  { route: '/how-to/dashboard/', text: 'hosts.toml' },
+  { route: '/how-to/dashboard/fleet/', text: 'hosts.toml' },
   { route: '/privacy/', text: 'security.txt' },
 ];
 

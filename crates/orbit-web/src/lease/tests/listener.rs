@@ -14,7 +14,7 @@ use orbit_auth::scope::{
     HardLeasePermission, LeasePriorityCeiling, LeaseTokenScope, LeaseTokenVerb, PrincipalClass,
 };
 use orbit_auth::store::LeaseTokenStore;
-use orbit_core::test_support::{FixtureRuntime, fixture_core};
+use orbit_core::test_support::fixture_core;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::net::SocketAddr;
@@ -186,7 +186,8 @@ fn a_granted_lease_carries_the_tokens_principal_and_scope_through_the_intake_soc
         ("ORBIT_AGENT_NAME", Some("orbit-web-test")),
         ("ORBIT_AGENT_MODEL", Some("orbit-web-test")),
     ]);
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp =
+        tempfile::tempdir_in(orbit_common::test_env::short_socket_temp_dir("intake.sock")).unwrap();
     let global_root = tmp.path().join("global");
     let repo_root = tmp.path().join("repo");
     let workspace_root = repo_root.join(".orbit");
@@ -197,8 +198,9 @@ fn a_granted_lease_carries_the_tokens_principal_and_scope_through_the_intake_soc
     std::fs::write(repo_root.join("src/y.rs"), "pub fn y() {}\n").unwrap();
     std::fs::write(repo_root.join("src/z.rs"), "pub fn z() {}\n").unwrap();
     super::lease::enable_leases(&workspace_root);
-    let runtime =
-        Arc::new(FixtureRuntime::from_roots(&global_root, &workspace_root).expect("runtime"));
+    let runtime = Arc::new(
+        orbit_core::composition::from_roots(&global_root, &workspace_root).expect("runtime"),
+    );
 
     let home = tmp.path().join("orbit-lease");
     let mut store = provisioned_store(&home);
@@ -486,7 +488,8 @@ fn a_granted_lease_carries_the_tokens_principal_and_scope_through_the_intake_soc
     assert!(!trace_output.contains(&alice));
     assert!(!trace_output.contains(&format!("%6F{}", &alice[1..])));
     let events =
-        orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 100).unwrap();
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 100)
+            .unwrap();
     let intake: Vec<_> = events
         .iter()
         .filter(|event| {
@@ -592,7 +595,8 @@ fn listener_notices_and_events_match_orbit_web_and_stay_in_the_tokens_workspaces
         ("ORBIT_AGENT_NAME", Some("orbit-web-test")),
         ("ORBIT_AGENT_MODEL", Some("orbit-web-test")),
     ]);
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp =
+        tempfile::tempdir_in(orbit_common::test_env::short_socket_temp_dir("intake.sock")).unwrap();
     let global_root = tmp.path().join("global");
     let repo_root = tmp.path().join("repo");
     let workspace_root = repo_root.join(".orbit");
@@ -603,8 +607,9 @@ fn listener_notices_and_events_match_orbit_web_and_stay_in_the_tokens_workspaces
         std::fs::write(repo_root.join(format!("src/{name}.rs")), "pub fn f() {}\n").unwrap();
     }
     super::lease::enable_leases(&workspace_root);
-    let runtime =
-        Arc::new(FixtureRuntime::from_roots(&global_root, &workspace_root).expect("runtime"));
+    let runtime = Arc::new(
+        orbit_core::composition::from_roots(&global_root, &workspace_root).expect("runtime"),
+    );
 
     let home = tmp.path().join("orbit-lease");
     let mut store = provisioned_store(&home);

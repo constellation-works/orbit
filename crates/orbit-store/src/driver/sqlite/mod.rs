@@ -31,14 +31,14 @@ pub(crate) mod codec {
         let workspace_id = row.get(0)?;
         let run_id = row.get(1)?;
         let minute_index = row.get(2)?;
-        let minute_started_at = crate::parse_timestamp(&row.get::<_, String>(3)?)?;
+        let minute_started_at = crate::parse_timestamp_column(&row.get::<_, String>(3)?, 3)?;
         let task_id = row.get(4)?;
         let work_class = row.get(5)?;
         let complexity = row.get(6)?;
         let resumed = row.get(7)?;
         let delivery_admitted_at = row
             .get::<_, Option<String>>(8)?
-            .map(|at| crate::parse_timestamp(&at))
+            .map(|at| crate::parse_timestamp_column(&at, 8))
             .transpose()?;
         let cpu_cores = row.get(9)?;
         let memory_bytes = unsigned(row.get(10)?);
@@ -80,7 +80,7 @@ pub(crate) mod codec {
         let rows = statement
             .query_map(params![stamp(since)], |row| {
                 Ok(HostResourceMinute {
-                    minute_at: crate::parse_timestamp(&row.get::<_, String>(0)?)?,
+                    minute_at: crate::parse_timestamp_column(&row.get::<_, String>(0)?, 0)?,
                     cpu_cores: row.get(1)?,
                     cpu_count: row.get(2)?,
                     memory_bytes: unsigned(row.get(3)?),

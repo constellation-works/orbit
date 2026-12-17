@@ -6,7 +6,10 @@
 //! task to `backlog`, `merge` lands reviewed work, `recover` resumes a held
 //! delivery or recovers an expired claim with no live run, `answer_triage`
 //! answers a qualifying final-recovery triage request, and `jobs` invokes
-//! catalog jobs or cancels runs, and `config` sets one configuration key. Filing a `proposed` task,
+//! catalog jobs or cancels runs, `config` sets one configuration key, and
+//! `accept_shortfall` moves a landed task held on partly met criteria to
+//! `done` (`merge` moves any other), and `archive_superseded` archives a
+//! queued task the base branch already resolved. Filing a `proposed` task,
 //! comments, artifacts, friction, decision requests, notices and the
 //! checkpoint need no right; everything else that writes is refused.
 
@@ -56,6 +59,7 @@ fn task_update_class(input: &Value) -> ResidentCallClass {
         Some("backlog") => ResidentCallClass::PromoteTask,
         Some("in-progress") => ResidentCallClass::Gated(ResidentRight::Dispatch),
         Some("done") => ResidentCallClass::CompleteTask,
+        Some("archived") => ResidentCallClass::ArchiveTask,
         // Refused with the route that does it: a `handoff` checkpoint.
         Some("review") => ResidentCallClass::Handoff,
         Some(_) => ResidentCallClass::Refused,
@@ -134,15 +138,17 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             DecisionVerb::List | DecisionVerb::Show | DecisionVerb::Digest => Read,
             DecisionVerb::ChannelList => Read,
             DecisionVerb::Raise => Open,
-            // Core admits only a final-recovery triage request whose every
-            // answer is low risk and reversible, with its recommended answer.
+            // Core admits only a final-recovery triage request whose request
+            // and recommended answer are low risk and reversible, answered
+            // with its recommended answer.
             DecisionVerb::Answer => Gated(AnswerTriage),
-            // Every other answer, reversals, channel administration and
-            // apply-tool consent are the human's.
+            // Every other answer, reversals, the council report, channel
+            // administration and apply-tool consent are the human's.
             DecisionVerb::Reverse
             | DecisionVerb::RuleAuto
             | DecisionVerb::Submit
             | DecisionVerb::PluginRaise
+            | DecisionVerb::CouncilReport
             | DecisionVerb::ChannelRegister
             | DecisionVerb::ChannelRevoke
             | DecisionVerb::ChannelRotateKey

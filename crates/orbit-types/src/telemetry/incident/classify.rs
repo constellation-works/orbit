@@ -6,7 +6,7 @@ use super::types::{
     RUN_DEFERRED_SURFACE,
 };
 use crate::telemetry::{AuditEvent, AuditEventStatus};
-use crate::workflow::PROVIDER_LIMIT_MARKER;
+use crate::workflow::{BASELINE_RED_MARKER, PROVIDER_LIMIT_MARKER};
 
 /// Message fragments that mark a documented negative path. Most mirror an
 /// `OrbitError` variant's `Display` rendering in `orbit-common`; the
@@ -51,6 +51,11 @@ const DOCTOR_SURFACE: &str = "doctor";
 /// recorded with `status = failure` (some surfaces translate late) still
 /// classifies as a denial so the two populations do not blur.
 const DENIAL_MARKERS: &[&str] = &["policy denied", "capability denied", "permission denied"];
+
+/// Reason the engine renders when a read runs past the completion deadline: the
+/// typed `CompletionBudgetExpired` hold, whose text the audit row keeps.
+const COMPLETION_DEADLINE_REASON: &str =
+    "workflow prerequisite evidence is unavailable (completion deadline expired)";
 
 /// Classifies one failed audit row. A deferral wins outright, then a
 /// failure-only diagnostic surface, then denial status; otherwise the
@@ -102,11 +107,20 @@ pub fn classify_failure(
     if message.is_empty() {
         return FailureClass::Unexpected;
     }
-    if DENIAL_MARKERS.iter().any(|marker| message.contains(marker)) {
-        return FailureClass::Denied;
-    }
+    // These recognized delivery holds can carry arbitrary diagnostic text,
+    // such as conflicting paths or CI excerpts, so classify the hold before
+    // scanning those details for denial fragments.
     if is_delivery_outcome(&message) {
         return FailureClass::Expected;
+    }
+    if is_footprint_unavailable_hold(&message) {
+        return FailureClass::Expected;
+    }
+    if is_baseline_red_hold(&message) {
+        return FailureClass::Expected;
+    }
+    if DENIAL_MARKERS.iter().any(|marker| message.contains(marker)) {
+        return FailureClass::Denied;
     }
     if EXPECTED_FAILURE_MARKERS
         .iter()
@@ -133,6 +147,9 @@ fn is_task_pilot_refusal(message: &str) -> bool {
 // known decision shapes within that action; a generic "stays in review" also
 // occurs on forge and executor faults and is not sufficient evidence.
 fn is_delivery_outcome(message: &str) -> bool {
+    if is_completion_deadline_hold(message) {
+        return true;
+    }
     fn refusal<'a>(message: &'a str, action: &str) -> Option<&'a str> {
         [
             format!("deterministic action `{action}` refused: "),
@@ -152,6 +169,17 @@ fn is_delivery_outcome(message: &str) -> bool {
     let Some(reason) = refusal(message, "pr_complete") else {
         return false;
     };
+    // [ORB-33592] An admitted check repair ran recovery without repairing the
+    // head, so the run holds (`delivery_repair_dispatched`). The audit row
+    // keeps this refusal text, not the typed code. [ORB-34034] The hold must
+    // lead the refusal: a forge-read gap whose transport cause quotes it is
+    // still a forge-read gap.
+    if reason.starts_with(
+        "admitted check repair ran step_failure_recovery and it did not repair the head; \
+         the run holds",
+    ) {
+        return true;
+    }
     if reason.starts_with("delivery_evidence_stale:") {
         // This code also covers forge-read gaps and contradictory merge
         // states. Only a reported head that moved away from this run's
@@ -171,6 +199,93 @@ fn is_delivery_outcome(message: &str) -> bool {
             && (reason.contains("no authorized conflict repair is admitted")
                 || reason.contains("was closed without being merged")
                 || reason.contains("has no workflow run and no run of any required check")))
+}
+
+/// True when a deterministic action's refusal is the completion-deadline hold.
+/// [ORB-34075] Any action making a deadline-bounded read raises this refusal, so
+/// the action name is read from the message rather than listed. The match is
+/// anchored at the refusal's start (past the `execution failed: ` wrapper), so
+/// the sentence quoted inside another failure's text does not match. Recovery may
+/// append the original error, or a CI retry diagnostic, after the sentence; the
+/// hold stands either way.
+fn is_completion_deadline_hold(message: &str) -> bool {
+    let message = message.trim_start();
+    let message = message
+        .strip_prefix("execution failed: ")
+        .unwrap_or(message)
+        .trim_start();
+    let Some(refusal) = message.strip_prefix("deterministic action ") else {
+        return false;
+    };
+    let Some((action, reason)) = refusal.split_once(" refused: ") else {
+        return false;
+    };
+    let action = action.trim_matches('`');
+    is_action_name(action)
+        && reason
+            .strip_prefix(COMPLETION_DEADLINE_REASON)
+            .is_some_and(|tail| {
+                tail.is_empty()
+                    || tail.starts_with("; original error before recovery: ")
+                    || tail.starts_with("; ci retry diagnostic: ")
+            })
+}
+
+/// True when the message is the deferred-footprint hold: a resumed published
+/// delivery whose context locks stayed held past its wait, so the run holds
+/// (`footprint_unavailable`) for a later admission instead of failing.
+/// [ORB-33592] The audit row keeps the message, not the typed code, so match
+/// the `footprint_unavailable:` prefix anchored at the start of the failure
+/// (past the generic `execution failed: ` wrapper): a mid-text quote inside
+/// another failure's text is not the hold.
+fn is_footprint_unavailable_hold(message: &str) -> bool {
+    let message = message.trim_start();
+    let message = message
+        .strip_prefix("execution failed: ")
+        .unwrap_or(message)
+        .trim_start();
+    message.starts_with("footprint_unavailable:")
+}
+
+/// True when the `[baseline_red]` hold leads the failure: a required command
+/// red on the candidate and on its pinned base alike. The marker must lead once
+/// the wrappers the dispatcher adds around the validation action's error are
+/// stripped (`execution failed: v2 job dispatch: deterministic action <name>
+/// failed: execution failed: [baseline_red] {...}`), so a marker quoted after
+/// any other text, such as a plugin's stderr, is not the hold. The shared
+/// `is_baseline_red_failure` predicate matches anywhere in the text, so the
+/// anchor lives here.
+fn is_baseline_red_hold(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    while !rest.starts_with(BASELINE_RED_MARKER) {
+        let Some(tail) = strip_dispatch_wrapper(rest) else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
+    true
+}
+
+/// The text after one wrapper the job dispatcher adds around an action's error,
+/// or `None` when the text leads with no such wrapper.
+fn strip_dispatch_wrapper(message: &str) -> Option<&str> {
+    if let Some(tail) = message
+        .strip_prefix("execution failed: ")
+        .or_else(|| message.strip_prefix("v2 job dispatch: "))
+    {
+        return Some(tail);
+    }
+    let refusal = message.strip_prefix("deterministic action ")?;
+    let (action, tail) = refusal.split_once(" failed: ")?;
+    is_action_name(action.trim_matches('`')).then_some(tail)
+}
+
+/// True for a deterministic action's name: lowercase letters, digits and `_`.
+fn is_action_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
 fn is_conformance_failure_summary(message: &str) -> bool {

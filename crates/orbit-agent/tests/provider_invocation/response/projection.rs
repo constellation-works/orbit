@@ -220,6 +220,7 @@ mod grok {
 
     const SUCCESS: &str =
         r#"{"schemaVersion":1,"status":"success","result":{"source":"final-text"},"error":null}"#;
+
     const FAILURE: &str = r#"{"schemaVersion":1,"status":"failed","result":{},"error":{"code":"final_failure","message":"the final answer failed","details":null}}"#;
 
     fn projected(stdout: &str) -> String {

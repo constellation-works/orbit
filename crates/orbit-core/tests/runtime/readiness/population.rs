@@ -6,7 +6,7 @@
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{TaskComplexity, TaskStatus};
@@ -62,7 +62,7 @@ impl<S: tracing::Subscriber> Layer<S> for ReadinessCommitAcquisitions {
 }
 
 fn add(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     title: &str,
     status: TaskStatus,
     parent: Option<&str>,
@@ -93,10 +93,7 @@ fn add(
     .to_string()
 }
 
-fn readiness(
-    runtime: &OrbitRuntime,
-    task_ids: &[String],
-) -> Result<Value, orbit_common::OrbitError> {
+fn readiness(runtime: &Run, task_ids: &[String]) -> Result<Value, orbit_common::OrbitError> {
     orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, task_ids, None, 50, &[])
 }
 
@@ -114,9 +111,10 @@ fn fleet_readiness_batches_backlog_commit_lock_acquisitions() {
     let global = root.path().join("global");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .unwrap()
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+        PressureProbe::calm(),
+    );
     for index in 0..8 {
         add(
             &runtime,
@@ -127,7 +125,7 @@ fn fleet_readiness_batches_backlog_commit_lock_acquisitions() {
             &["file:README.md"],
         );
     }
-    let facts = orbit_core::unit::workspace_auto::fleet_readiness_facts(&runtime);
+    let facts = orbit_core::unit::workspace_auto::fleet_readiness_facts(runtime.stored());
     orbit_core::unit::workspace_auto::workspace_fleet_readiness(&runtime, &facts).unwrap();
     let acquisitions = Arc::new(AtomicU64::new(0));
     let subscriber =
@@ -148,7 +146,7 @@ fn readiness_reads_open_work_and_the_closed_tasks_its_rules_reach() {
     let global = root.path().join("global");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     for index in 0..CLOSED {
         add(
             &runtime,
@@ -228,12 +226,13 @@ fn readiness_reads_open_work_and_the_closed_tasks_its_rules_reach() {
         &["file:src/sibling.rs"],
     );
     // One listing records the envelope stamps a later process accepts.
-    task::list_tasks(&runtime).unwrap();
+    task::list_tasks(runtime.stored()).unwrap();
     drop(runtime);
 
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .unwrap()
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+        PressureProbe::calm(),
+    );
     let reads = Arc::new(AtomicU64::new(0));
     let subscriber = tracing_subscriber::registry().with(EnvelopeReads(Arc::clone(&reads)));
     let report =
@@ -297,7 +296,7 @@ fn restored_closed_child_retains_inherited_epic_footprint() {
     let global = root.path().join("global");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let previous = add(
         &runtime,
         "previous parent",
@@ -315,13 +314,13 @@ fn restored_closed_child_retains_inherited_epic_footprint() {
         &[],
         &["file:src/child.rs"],
     );
-    task::list_tasks(&runtime).unwrap();
+    task::list_tasks(runtime.stored()).unwrap();
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(&global),
     )
     .unwrap();
     let path = registry
-        .canonical_task_bundle_path(&runtime.workspace_id().unwrap(), &child)
+        .canonical_task_bundle_path(&runtime.base().workspace_id().unwrap(), &child)
         .unwrap()
         .join(orbit_types::task::TASK_ENVELOPE_FILE_NAME);
     let mut envelope: orbit_types::task::TaskEnvelopeV2 =
@@ -336,9 +335,10 @@ fn restored_closed_child_retains_inherited_epic_footprint() {
     std::fs::rename(restored, path).unwrap();
     drop(runtime);
 
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .unwrap()
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+        PressureProbe::calm(),
+    );
     let report = readiness(&runtime, std::slice::from_ref(&epic)).unwrap();
     assert_eq!(entry(&report, &epic)["eligible"], false, "{report}");
     assert_eq!(
@@ -380,9 +380,10 @@ fn a_retained_forecast_reports_the_current_status_of_a_done_task() {
     let global = root.path().join("global");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .unwrap()
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+        PressureProbe::calm(),
+    );
     let done = add(
         &runtime,
         "finished candidate",
@@ -400,7 +401,7 @@ fn a_retained_forecast_reports_the_current_status_of_a_done_task() {
         &["file:src/held.rs"],
     );
     let now = Utc::now();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let run = jobs
         .insert_job_run("workspace_auto_pipeline", 1, now, Some(json!({})), None)
         .unwrap();
@@ -429,7 +430,7 @@ fn a_retained_forecast_reports_the_current_status_of_a_done_task() {
         json!({}),
     );
     state.pull_drain.drain_last_forecast = Some(forecast);
-    orbit_core::app::run::write_run_state(&runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
     jobs.finalize_job_run(&run.run_id, JobRunState::Success, now, Some(0))
         .unwrap();
 
@@ -476,9 +477,10 @@ fn a_terminal_built_forecast_is_projected_as_current_history() {
     let global = root.path().join("global");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .unwrap()
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+        PressureProbe::calm(),
+    );
     let done = add(
         &runtime,
         "finished candidate",
@@ -488,7 +490,7 @@ fn a_terminal_built_forecast_is_projected_as_current_history() {
         &["file:README.md"],
     );
     let now = Utc::now();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let run = jobs
         .insert_job_run("workspace_auto_pipeline", 1, now, Some(json!({})), None)
         .unwrap();
@@ -513,7 +515,7 @@ fn a_terminal_built_forecast_is_projected_as_current_history() {
         }))
         .unwrap(),
     );
-    orbit_core::app::run::write_run_state(&runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
     jobs.finalize_job_run(&run.run_id, JobRunState::Success, now, Some(0))
         .unwrap();
 

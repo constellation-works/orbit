@@ -303,6 +303,7 @@ fn display_reads_answer_the_settled_snapshot_while_a_writer_holds_the_partition(
                 actor: "human:fixture".into(),
                 status: Some(TaskStatus::Blocked),
                 append_comments: vec![orbit_types::task::TaskComment {
+                    actor: None,
                     at: chrono::Utc::now(),
                     by: "human:fixture".into(),
                     message: "held".into(),

@@ -10,10 +10,11 @@
 //! refuses every step on this host.
 
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
-use crate::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::scripts::ScriptGrantState;
 
-pub(super) fn script_grant_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
+pub(super) fn script_grant_rows(runtime: &Stored) -> Vec<WorkspaceDoctorResult> {
     let statuses = match runtime.script_statuses() {
         Ok(statuses) => statuses,
         Err(error) => {
@@ -25,6 +26,7 @@ pub(super) fn script_grant_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorRe
                     "Fix the script manifest or store error it names, then rerun `orbit doctor`."
                         .into(),
                 ),
+                call: None,
                 duration_ms: 0,
             }];
         }
@@ -35,6 +37,7 @@ pub(super) fn script_grant_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorRe
             status: WorkspaceDoctorStatus::Skipped,
             message: "This workspace declares no scripts and holds no script grants.".into(),
             remediation: None,
+            call: None,
             duration_ms: 0,
         }];
     }
@@ -86,10 +89,11 @@ pub(super) fn script_grant_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorRe
                 status.name, status.state, status.detail
             ),
             remediation,
+            call: None,
             duration_ms: 0,
         });
     }
-    rows.push(script_sandbox_row(runtime));
+    rows.push(script_sandbox_row(runtime.base()));
     if rows.len() == 1 {
         rows.push(WorkspaceDoctorResult {
             check_name: "script-grants".into(),
@@ -99,13 +103,14 @@ pub(super) fn script_grant_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorRe
                 if granted == 1 { " is" } else { "s are" }
             ),
             remediation: None,
+            call: None,
             duration_ms: 0,
         });
     }
     rows
 }
 
-fn script_sandbox_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+fn script_sandbox_row(runtime: &Base) -> WorkspaceDoctorResult {
     let report = crate::app::run::script_sandbox_report(runtime);
     let (status, message, remediation) = match report.profile {
         Err(reason) => (
@@ -146,6 +151,7 @@ fn script_sandbox_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
         status,
         message,
         remediation,
+        call: None,
         duration_ms: 0,
     }
 }

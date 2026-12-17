@@ -3,7 +3,7 @@
 //! A copy of `orbit-common::security::release`'s trust set: this app is its
 //! own Cargo workspace and depends on no Orbit crate. Every key's id,
 //! `not_after`, `revoked_at` and PEM must match that set byte for byte;
-//! `scripts/check-installer-pubkey.sh` fails CI when they drift. Rotation
+//! `scripts/release/check-installer-pubkey.sh` fails CI when they drift. Rotation
 //! edits both, as `docs/runbooks/RB-15-release.md` describes.
 
 use rsa::PublicKey;

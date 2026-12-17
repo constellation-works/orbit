@@ -3,12 +3,12 @@
 use orbit_types::task::Task;
 use serde_json::{Value, json};
 
-use super::super::FINDING_INVALID;
-use super::super::persist::task_outcome;
 use super::ApplyContext;
 use super::admission::ValidatedTask;
 use super::task::Settled;
 use crate::app::task;
+use crate::app::task::pilot::FINDING_INVALID;
+use crate::app::task::pilot::persist::task_outcome;
 use crate::app::task::{
     AnalyzedFinding, InvalidFinding, REVIEW_FINDING_TAGS, VerdictConfidence, VerdictSource,
     VerdictWrite, is_review_finding,
@@ -68,8 +68,8 @@ pub(super) fn reject_invalid_finding(context: &ApplyContext<'_>, validated: &mut
         _ => VerdictConfidence::Medium,
     };
     #[cfg(test)]
-    super::super::persist::lock_hook::fire(
-        super::super::persist::lock_hook::Point::BeforeFindingRejection,
+    crate::app::task::pilot::persist::lock_hook::fire(
+        crate::app::task::pilot::persist::lock_hook::Point::BeforeFindingRejection,
     );
     // The receipt holds what the locked pilot write left; history past it
     // happened after the judgement, on first apply and on replay alike.
@@ -77,15 +77,16 @@ pub(super) fn reject_invalid_finding(context: &ApplyContext<'_>, validated: &mut
         .applied_material
         .as_ref()
         .and_then(|material| Some((material.finding_fingerprint.clone()?, material.status?)));
-    let boundary = task::get_task_history(context.runtime, &validated.task_id).map(|history| {
-        history
-            .iter()
-            .position(|event| {
-                event.event == "task_pilot_applied"
-                    && event.receipt() == Some(validated.operation_id.as_str())
-            })
-            .map(|position| position + 1)
-    });
+    let boundary =
+        task::get_task_history(context.runtime.stored(), &validated.task_id).map(|history| {
+            history
+                .iter()
+                .position(|event| {
+                    event.event == "task_pilot_applied"
+                        && event.receipt() == Some(validated.operation_id.as_str())
+                })
+                .map(|position| position + 1)
+        });
     let (fingerprint, status, boundary) = match (sealed, boundary) {
         (Some((fingerprint, status)), Ok(Some(boundary))) => (fingerprint, status, boundary),
         (_, Err(error)) => {
@@ -122,7 +123,11 @@ pub(super) fn reject_invalid_finding(context: &ApplyContext<'_>, validated: &mut
         crew: validated.pilot_crew.as_deref(),
         run_id: validated.pilot_run_id.as_deref(),
     };
-    let report = match task::reject_invalid_finding(context.runtime, &validated.task_id, &finding) {
+    let report = match task::reject_invalid_finding(
+        context.runtime.stored(),
+        &validated.task_id,
+        &finding,
+    ) {
         Ok(VerdictWrite::Recorded(status)) => json!({ "recorded": true, "status": status }),
         Ok(VerdictWrite::Superseded { reason, detail }) => {
             json!({ "recorded": false, "reason": reason, "detail": detail })

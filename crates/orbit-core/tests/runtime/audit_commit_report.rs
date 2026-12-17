@@ -11,7 +11,7 @@
 //! SQLite's message text, so that case holds a real writer lock.
 
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -51,7 +51,7 @@ fn committed_task_add_stays_success_when_its_audit_insert_fails() {
         "the success document must not carry an error code: {failed}"
     );
 
-    let stored = task::get_task(&runtime, &id).expect("the task was committed");
+    let stored = task::get_task(runtime.stored(), &id).expect("the task was committed");
     assert_eq!(stored.title, FAILED_AUDIT_TITLE);
     let committed = tasks_titled(&runtime, FAILED_AUDIT_TITLE);
     assert_eq!(
@@ -112,7 +112,8 @@ fn audit_insert_held_out_by_a_sqlite_writer_lock_is_retried() {
             release: Mutex::new(release.clone()),
         });
         let added = tracing::subscriber::with_default(subscriber, || {
-            runtime.execute_tool_command(
+            orbit_core::adapter::command::execute_tool_command(
+                &runtime,
                 "orbit.task.add",
                 add_input(&repo_root, FAILED_AUDIT_TITLE),
                 None,
@@ -166,17 +167,24 @@ impl<S: tracing::Subscriber> Layer<S> for FirstInsertLostTheLock {
 
 /// The caller from the incident: a reported failure is retried once, and a
 /// success is not. Retrying the success path would hide the bug.
-fn add_unless_the_call_reports_failure(
-    runtime: &OrbitRuntime,
-    repo_root: &Path,
-    title: &str,
-) -> Value {
+fn add_unless_the_call_reports_failure(runtime: &Run, repo_root: &Path, title: &str) -> Value {
     let input = add_input(repo_root, title);
-    match runtime.execute_tool_command("orbit.task.add", input.clone(), None, Some("grok".into())) {
+    match orbit_core::adapter::command::execute_tool_command(
+        runtime,
+        "orbit.task.add",
+        input.clone(),
+        None,
+        Some("grok".into()),
+    ) {
         Ok(value) => value,
         Err(error) => {
-            let retry =
-                runtime.execute_tool_command("orbit.task.add", input, None, Some("grok".into()));
+            let retry = orbit_core::adapter::command::execute_tool_command(
+                runtime,
+                "orbit.task.add",
+                input,
+                None,
+                Some("grok".into()),
+            );
             panic!(
                 "orbit.task.add reported failure after committing ({error}); \
                  retrying that failure left {:?} task(s) titled {title:?}. \
@@ -199,8 +207,8 @@ fn add_input(repo_root: &Path, title: &str) -> Value {
     })
 }
 
-fn tasks_titled(runtime: &OrbitRuntime, title: &str) -> Vec<String> {
-    task::list_tasks(runtime)
+fn tasks_titled(runtime: &Run, title: &str) -> Vec<String> {
+    task::list_tasks(runtime.stored())
         .expect("list tasks")
         .into_iter()
         .filter(|task| task.title == title)
@@ -208,9 +216,9 @@ fn tasks_titled(runtime: &OrbitRuntime, title: &str) -> Vec<String> {
         .collect()
 }
 
-fn audit_rows(runtime: &OrbitRuntime) -> Vec<orbit_types::telemetry::AuditEvent> {
+fn audit_rows(runtime: &Run) -> Vec<orbit_types::telemetry::AuditEvent> {
     orbit_core::app::audit::list_audit_events(
-        runtime,
+        runtime.stored(),
         None,
         Some("orbit.task.add".to_string()),
         None,
@@ -220,7 +228,7 @@ fn audit_rows(runtime: &OrbitRuntime) -> Vec<orbit_types::telemetry::AuditEvent>
     .expect("list audit rows")
 }
 
-fn test_runtime() -> (TempDir, OrbitRuntime, PathBuf, PathBuf) {
+fn test_runtime() -> (TempDir, Run, PathBuf, PathBuf) {
     crate::scenarios::require_isolated_mutable_fixture("audit_commit_report::test_runtime");
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
     let global_root = root.path().join("global");
@@ -228,8 +236,8 @@ fn test_runtime() -> (TempDir, OrbitRuntime, PathBuf, PathBuf) {
     let workspace_root = repo_root.join(".orbit");
     std::fs::create_dir_all(&global_root).expect("global root");
     std::fs::create_dir_all(&workspace_root).expect("workspace root");
-    let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+    let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+        .expect("build test runtime");
     let database = orbit_config::resolved_audit_db_path(
         &orbit_common::Env::capture(),
         &orbit_config::ConfigRoots::new(&global_root, &workspace_root),

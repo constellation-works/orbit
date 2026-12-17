@@ -48,10 +48,6 @@ impl_test_host! {
 
 impl_test_host! { impl RuntimeHostRunSettings for FakeTaskHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for FakeTaskHost {}
-}
-
 /// Lets the tempdir delete the fixture if an assertion fails first.
 #[cfg(unix)]
 pub(super) struct Unlock(pub(super) PathBuf);

@@ -17,8 +17,9 @@ use orbit_types::workflow::{JobRun, RESIDENT_CYCLE_JOB, RESIDENT_TAG};
 
 use super::limit as limits;
 use super::resident_port::NoticeResidentPort;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
 use crate::runtime::run_input::carried_task_ids;
 
@@ -59,13 +60,6 @@ pub(crate) struct NoticePoster {
     /// writing the mandate's line for a control action. `task_id` is then
     /// the mandate's assignment.
     pub(crate) resident: Option<ResidentNoticePoster>,
-}
-
-/// What a resident mandate's notice posts are held to.
-#[derive(Debug, Clone)]
-pub(crate) struct ResidentNoticePoster {
-    /// How long the status line stays in force after the post that wrote it.
-    pub(crate) status_line_ttl: Duration,
 }
 
 impl NoticePoster {
@@ -165,10 +159,61 @@ impl NoticePoster {
     }
 }
 
+/// What a resident mandate's notice posts are held to.
+#[derive(Debug, Clone)]
+pub(crate) struct ResidentNoticePoster {
+    /// How long the status line stays in force after the post that wrote it.
+    pub(crate) status_line_ttl: Duration,
+}
+
+/// Resolves mandate-scoped notice posters using a borrowed `Run`.
+pub(super) struct MandateNoticePoster<'a>(pub(super) &'a Run);
+
+impl MandateNoticePoster<'_> {
+    pub(super) fn shortfall_warn_poster(
+        &self,
+        task_id: &str,
+        run_id: &str,
+    ) -> Result<NoticePoster, OrbitError> {
+        self.mandate_poster(task_id, Some(run_id.to_string()), false)
+    }
+
+    fn mandate_poster(
+        &self,
+        task_id: &str,
+        run_id: Option<String>,
+        lasting: bool,
+    ) -> Result<NoticePoster, OrbitError> {
+        let task = task::get_task(self.0.stored(), task_id)?;
+        let resident = if lasting {
+            ResidentNoticePoster {
+                status_line_ttl: Duration::hours(i64::from(
+                    limits::RESIDENT_CONTROL_LINE_EXPIRY_HOURS,
+                )),
+            }
+        } else {
+            resident_notice_poster(self.0, task_id)
+        };
+        Ok(NoticePoster {
+            class: AuthorClass::Agent,
+            crew: task.crew.clone(),
+            model: None,
+            task_id: Some(task.id.to_string()),
+            run_id,
+            machine_id: self
+                .0
+                .stored()
+                .automation_machine_identity()
+                .map(ToOwned::to_owned),
+            resident: Some(resident),
+        })
+    }
+}
+
 /// The mandate a resident cycle run serves: the single task id the
 /// scheduler put in its input. Only a `resident_cycle_pipeline` run has one.
 pub(crate) fn resident_cycle_mandate_of_run(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
 ) -> Result<String, OrbitError> {
     let run = rt
@@ -202,7 +247,7 @@ pub(crate) fn resident_cycle_mandate_of_run(
 /// The notice terms of the mandate on `task_id`: its status line lapses
 /// after twice the heartbeat, the same silence the stall check uses. A
 /// mandate that cannot be read falls back to the agent expiry.
-fn resident_notice_poster(rt: &OrbitRuntime, task_id: &str) -> ResidentNoticePoster {
+fn resident_notice_poster(rt: &Run, task_id: &str) -> ResidentNoticePoster {
     let status_line_ttl = match crate::app::port::NoticeResident(rt).heartbeat_minutes(task_id) {
         Some(minutes) => Duration::minutes(2 * i64::from(minutes)),
         None => Duration::hours(i64::from(limits::MAX_EXPIRY_HOURS_AGENT)),
@@ -218,38 +263,25 @@ fn resident_notice_poster(rt: &OrbitRuntime, task_id: &str) -> ResidentNoticePos
 /// again lapses like a cycle's own line, so a mandate that never does
 /// reads as silent.
 pub(super) fn resident_control_line_poster(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     lasting: bool,
 ) -> Result<NoticePoster, OrbitError> {
-    let task = task::get_task(rt, task_id)?;
-    let resident = if lasting {
-        ResidentNoticePoster {
-            status_line_ttl: Duration::hours(i64::from(limits::RESIDENT_CONTROL_LINE_EXPIRY_HOURS)),
-        }
-    } else {
-        resident_notice_poster(rt, task_id)
-    };
-    Ok(NoticePoster {
-        class: AuthorClass::Agent,
-        crew: task.crew.clone(),
-        model: None,
-        task_id: Some(task.id.to_string()),
-        run_id: None,
-        machine_id: rt.automation_machine_identity().map(ToOwned::to_owned),
-        resident: Some(resident),
-    })
+    MandateNoticePoster(rt).mandate_poster(task_id, None, lasting)
 }
 
 /// Resolve the poster class of `caller`: operator capability first, then
 /// a managed-run binding, then orchestrator attribution naming a
 /// configured crew. Anything else is refused.
 pub(super) fn resolve_notice_poster(
-    rt: &OrbitRuntime,
+    rt: &Run,
     caller: &NoticeCaller,
 ) -> Result<NoticePoster, OrbitError> {
-    let capabilities = resolved_caller_capabilities(rt.env(), &caller.session);
-    let machine_id = rt.automation_machine_identity().map(ToOwned::to_owned);
+    let capabilities = resolved_caller_capabilities(rt.base().env(), &caller.session);
+    let machine_id = rt
+        .stored()
+        .automation_machine_identity()
+        .map(ToOwned::to_owned);
     let model = non_empty(caller.model.as_deref());
     let scope_task_id = non_empty(caller.scope_task_id.as_deref());
     let scope_run_id = non_empty(caller.scope_run_id.as_deref());
@@ -260,9 +292,9 @@ pub(super) fn resolve_notice_poster(
     if caller.session.worker_invocation.is_none()
         && caller.activity.is_none()
         && (has_managed_binding
-            || rt.env().orbit_managed_run_context().is_some()
-            || rt.env().orbit_plugin_broker().is_some()
-            || crate::runtime::plugin::sandbox_mask::plugin_trees_masked(&rt.global_root()))
+            || rt.base().env().orbit_managed_run_context().is_some()
+            || rt.base().env().orbit_plugin_broker().is_some()
+            || crate::runtime::plugin::sandbox_mask::plugin_trees_masked(&rt.base().global_root()))
     {
         return Err(OrbitError::notice_refused(
             NoticeRefusalCode::PosterUnidentified,
@@ -284,7 +316,7 @@ pub(super) fn resolve_notice_poster(
         let activity_task =
             attested_activity_task(caller.activity.as_ref(), run_id, scope_task_id)?;
         let run = rt
-            .stores()
+            .stored().stores()
             .jobs()
             .get_job_run(run_id)
             .map_err(|_| {
@@ -300,12 +332,14 @@ pub(super) fn resolve_notice_poster(
                 )
             })?;
         let resident_mandate = if run.job_id == RESIDENT_CYCLE_JOB {
-            Some(resident_cycle_mandate_of_run(rt, run_id).map_err(|_| {
-                OrbitError::notice_refused(
-                    NoticeRefusalCode::PosterUnidentified,
-                    format!("resident run `{run_id}` has no single bound mandate"),
-                )
-            })?)
+            Some(
+                resident_cycle_mandate_of_run(rt.stored(), run_id).map_err(|_| {
+                    OrbitError::notice_refused(
+                        NoticeRefusalCode::PosterUnidentified,
+                        format!("resident run `{run_id}` has no single bound mandate"),
+                    )
+                })?,
+            )
         } else {
             None
         };
@@ -324,7 +358,7 @@ pub(super) fn resolve_notice_poster(
                     format!("the worker binding is invalid: {error}"),
                 )
             })?;
-            if binding.owner_workspace_id != rt.workspace_id()? {
+            if binding.owner_workspace_id != rt.base().workspace_id()? {
                 return Err(OrbitError::notice_refused(
                     NoticeRefusalCode::ScopeRefused,
                     "a managed agent posts only in its bound task's workspace",
@@ -363,7 +397,7 @@ pub(super) fn resolve_notice_poster(
         },
     };
     if let Some((task_id, run_id, machine_id)) = bound {
-        let task = task::get_task(rt, &task_id).map_err(|_| {
+        let task = task::get_task(rt.stored(), &task_id).map_err(|_| {
             OrbitError::notice_refused(
                 NoticeRefusalCode::PosterUnidentified,
                 "the bound task is not in this workspace",
@@ -373,7 +407,8 @@ pub(super) fn resolve_notice_poster(
             .as_deref()
             .filter(|_| task.tags.iter().any(|tag| tag == RESIDENT_TAG))
             .filter(|run_id| {
-                resident_cycle_mandate_of_run(rt, run_id).is_ok_and(|mandate| mandate == task_id)
+                resident_cycle_mandate_of_run(rt.stored(), run_id)
+                    .is_ok_and(|mandate| mandate == task_id)
             })
             .map(|_| resident_notice_poster(rt, &task_id));
         return Ok(NoticePoster {
@@ -390,6 +425,7 @@ pub(super) fn resolve_notice_poster(
         && let Some(orchestrator) = non_empty(caller.orchestrator.as_deref())
     {
         let crew = rt
+            .host()
             .canonical_crew_name(Some(&orchestrator))
             .ok()
             .flatten()

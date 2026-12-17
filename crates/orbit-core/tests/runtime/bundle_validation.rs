@@ -3,28 +3,24 @@
 //! An explicit empty `known_task_ids` allows no task, so only an empty plan
 //! passes. A nonempty set admits its members and refuses every other ID.
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::DispatchError;
 use orbit_tools::ToolContext;
 use serde_json::{Value, json};
 
-fn runtime() -> (tempfile::TempDir, OrbitRuntime) {
+fn runtime() -> (tempfile::TempDir, Run) {
     let root =
         tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
     let global = root.path().join("home/.orbit");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).expect("global orbit dir");
     std::fs::create_dir_all(&workspace).expect("workspace orbit dir");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
     (root, runtime)
 }
 
-fn validate(
-    runtime: &OrbitRuntime,
-    bundles: Value,
-    known_task_ids: Value,
-) -> Result<Value, DispatchError> {
+fn validate(runtime: &Run, bundles: Value, known_task_ids: Value) -> Result<Value, DispatchError> {
     orbit_core::test_support::EngineHost::new(runtime).run_deterministic(
         "validate_bundles",
         &json!({}),

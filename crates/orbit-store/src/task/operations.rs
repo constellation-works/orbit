@@ -8,6 +8,17 @@ use crate::contract::{RegisteredTaskResolution, TaskCreateParams};
 /// The task operations callers reach on the concrete store: each enters the
 /// commit boundary or the claim section it needs, then delegates.
 impl TaskV2Store {
+    /// Run an optional coordination write under the task lock, skipping a
+    /// task protected by an execution claim. Claim admission cannot race
+    /// the check because both participate in the task commit boundary.
+    pub fn with_unclaimed_task_write_lock(
+        &self,
+        id: &str,
+        op: &mut dyn FnMut() -> Result<(), OrbitError>,
+    ) -> Result<(), OrbitError> {
+        self.with_task_comment_lock(id, |claimed| if claimed { Ok(()) } else { op() })
+    }
+
     /// Accepted handoff for a claim, if one was accepted.
     pub fn find_accepted_handoff(
         &self,

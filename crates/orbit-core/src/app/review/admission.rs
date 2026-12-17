@@ -28,17 +28,19 @@ use serde_json::Value;
 
 use super::REVIEW_ADMITTED_JOBS;
 use super::crew::pre_landing_review_crew_unset;
-use crate::OrbitRuntime;
 use crate::app::run::ReviewAdmissionHook;
+#[cfg(feature = "test-support")]
+use crate::app::run::review_layer_json_for_run;
 use crate::app::task;
 use crate::app::task::{HandoffLandingReview, TaskReviewPort};
-#[cfg(feature = "test-support")]
-use crate::application::contracts::review_layer_json_for_run;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Review's implementation of the job-owned [`ReviewAdmissionHook`], bound in
 /// `app::port`.
-pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct JobPort<'a>(pub(crate) &'a Stored);
 
 impl ReviewAdmissionHook for JobPort<'_> {
     fn install_review_admission(
@@ -57,7 +59,7 @@ impl ReviewAdmissionHook for JobPort<'_> {
         review: Option<ReviewLayer>,
         local_route: bool,
     ) -> Result<(), OrbitError> {
-        admit_review_request(self.0, input, review, local_route)
+        admit_review_request(self.0.base(), input, review, local_route)
     }
 
     fn local_route_review_refusal(&self, layer: ReviewLayer) -> String {
@@ -109,7 +111,7 @@ pub(super) enum HeadRefresh<'a> {
 /// A run's captured review layer as `{"timing", "source"}` (plus
 /// `"scope": "supervisor_local"` on pull supervisors), or null when it
 /// captured no review admission.
-pub fn run_review_layer(rt: &OrbitRuntime, run_id: &str) -> Result<Value, OrbitError> {
+pub fn run_review_layer(rt: &Stored, run_id: &str) -> Result<Value, OrbitError> {
     let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
         return Ok(Value::Null);
     };
@@ -127,7 +129,7 @@ pub fn run_review_layer(rt: &OrbitRuntime, run_id: &str) -> Result<Value, OrbitE
 
 /// Authenticate the exact-head review for a security-state delivery.
 pub(crate) fn security_state_review_ready(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     head: &str,
 ) -> Result<bool, OrbitError> {
@@ -136,7 +138,7 @@ pub(crate) fn security_state_review_ready(
 
 /// Read the task tags from their authoritative records.
 pub(crate) fn delivery_requires_security_state_review<'a>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_ids: impl IntoIterator<Item = &'a str>,
 ) -> Result<bool, OrbitError> {
     for id in task_ids {
@@ -148,7 +150,7 @@ pub(crate) fn delivery_requires_security_state_review<'a>(
 }
 
 pub(super) fn handoff_landing_review_ready_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     head: Option<&str>,
     manifest: Option<&[ArtifactManifestFileV2]>,
@@ -169,7 +171,7 @@ pub(super) fn handoff_landing_review_ready_with(
         .transpose()?
         .flatten();
     let gated = |timing| matches!(timing, ReviewTiming::BeforePr | ReviewTiming::BeforeLanding);
-    let policy = rt.operation_policy();
+    let policy = rt.base().operation_policy();
     let mut security_review = requires_security_state_review(&task.tags);
     if !security_review && let Some(run_id) = &task.job_run_id {
         security_review = task::list_run_tasks(rt, run_id)?
@@ -184,7 +186,7 @@ pub(super) fn handoff_landing_review_ready_with(
     {
         return Ok(true);
     }
-    let use_snapshot = manifest.is_some() && !rt.stored().task().held_by_owner();
+    let use_snapshot = manifest.is_some() && !rt.task().held_by_owner();
     let loaded_manifest;
     let manifest = match manifest {
         Some(manifest) => manifest,
@@ -245,8 +247,8 @@ pub(super) fn handoff_landing_review_ready_with(
                     })
                     .find_map(|reference| reference.id.parse::<u64>().ok());
                 orbit_engine::verify_refreshed_head_from_base(
-                    rt.env(),
-                    &rt.paths().repo_root,
+                    rt.base().env(),
+                    &rt.base().paths().repo_root,
                     &certificate.final_candidate.commit,
                     head,
                     &base_branch,
@@ -295,7 +297,7 @@ pub(super) fn handoff_landing_review_ready_with(
         .and_then(|snapshot| {
             snapshot
                 .review()
-                .certificate(&rt.workspace_id()?, &certificate.attempt_id)
+                .certificate(&rt.base().workspace_id()?, &certificate.attempt_id)
         })?
         .as_ref()
         == Some(&certificate))
@@ -322,7 +324,7 @@ fn declares_review_admission(input: &Value) -> bool {
 /// submission that tries to supply one. `parent_run_id` is set for the
 /// parent-authorized child path; `resuming` keeps persisted input as is.
 fn install_review_admission(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     job_name: &str,
     input: &mut Value,
     parent_run_id: Option<&str>,
@@ -345,7 +347,7 @@ fn install_review_admission(
         }
         return Ok(());
     }
-    if request.is_some() && job_name == crate::application::contracts::PULL_DRAIN_JOB {
+    if request.is_some() && job_name == crate::app::run::PULL_DRAIN_JOB {
         return Err(OrbitError::InvalidInput(
             pull_review_request_refusal().to_string(),
         ));
@@ -363,7 +365,7 @@ fn install_review_admission(
     // included. A PR leaf applies its task obligations to that snapshot.
     let mut admission = match inherited {
         Some(admission) => admission,
-        None => resolve(runtime, request)?,
+        None => resolve(runtime.base(), request)?,
     };
     if job_name == workflow::TASK_PR_PIPELINE_JOB
         && delivery_requires_security_state_review(
@@ -412,7 +414,7 @@ pub(crate) fn apply_security_state_review(admission: &mut ReviewAdmission) {
 
 /// The snapshot a parent run persisted, if it carries one.
 fn parent_review_admission(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     parent_run_id: &str,
 ) -> Result<Option<ReviewAdmission>, OrbitError> {
     let Some(parent) = crate::app::run::get_job_run_backend(runtime, parent_run_id)? else {
@@ -514,7 +516,7 @@ pub fn pull_review_request_refusal() -> &'static str {
 /// route (`local_route`), against the other workspace layer, or without a
 /// reviewer crew. Submission resolves the recorded request again.
 fn admit_review_request(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     input: &mut Value,
     review: Option<ReviewLayer>,
     local_route: bool,
@@ -546,7 +548,7 @@ fn admit_review_request(
 /// `workflow.purpose_crews.pre_landing_review`, else
 /// `workflow.purpose_crews.review`.
 pub(crate) fn resolve(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     request: Option<ReviewLayer>,
 ) -> Result<ReviewAdmission, OrbitError> {
     let mut admission = snapshot(runtime)?;
@@ -659,7 +661,7 @@ fn require_reviewer_crew(
 /// the key it came from. A single review crew is captured as `crew`; a pool
 /// is captured whole as `crew_pool`, and the gate chooses one member per
 /// review [ORB-15195].
-pub(crate) fn snapshot(runtime: &OrbitRuntime) -> Result<ReviewAdmission, OrbitError> {
+pub(crate) fn snapshot(runtime: &Base) -> Result<ReviewAdmission, OrbitError> {
     let policy = runtime.operation_policy();
     let mut crew_pool = super::crew::pre_landing_review_crew_pool_members(runtime)?;
     let crew = match crew_pool.as_slice() {
@@ -692,7 +694,7 @@ pub(crate) fn snapshot(runtime: &OrbitRuntime) -> Result<ReviewAdmission, OrbitE
         required_validation_commands: Some(
             runtime.workflow_required_validation_commands().to_vec(),
         ),
-        baseline_commands: runtime.review_baseline_commands().to_vec(),
+        baseline_commands: crate::runtime::review_baseline_commands(runtime).to_vec(),
         host_evidence: policy.review_host_evidence.value.clone(),
         selective_before_landing: None,
         captured_at: Utc::now(),
@@ -702,7 +704,7 @@ pub(crate) fn snapshot(runtime: &OrbitRuntime) -> Result<ReviewAdmission, OrbitE
 /// The review admission a running pipeline was admitted under, read from its
 /// persisted run input.
 pub(crate) fn run_review_admission(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
 ) -> Result<Option<ReviewAdmission>, OrbitError> {
     let Some(run) = crate::app::run::get_job_run_backend(runtime, run_id)? else {
@@ -719,7 +721,7 @@ pub(crate) fn run_review_admission(
 /// The review admission of the run an activity executes in, named by the
 /// engine-injected `run_id` of its input.
 pub(crate) fn input_run_review_admission(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &Value,
 ) -> Result<Option<ReviewAdmission>, OrbitError> {
     match input
@@ -739,7 +741,7 @@ pub(crate) fn input_run_review_admission(
 /// successful review gate. The clock therefore resumes only when the captured
 /// admission still matches today's contract.
 fn upgrade_resume_admission_mismatch(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run: &orbit_types::workflow::JobRun,
 ) -> Option<String> {
     if !super::REVIEW_ADMITTED_JOBS.contains(&run.job_id.as_str()) {
@@ -759,6 +761,7 @@ fn upgrade_resume_admission_mismatch(
 
 /// [ORB-22808] A selective policy an earlier build captured is ignored, so
 /// it is no drift: nothing evaluates it and no current admission carries one.
+// compat-until: 2026-12-07 (675afe26ab01, ORB-22808)
 fn ignore_legacy_selective_policy(previous: &mut ReviewAdmission) {
     previous.selective_before_landing = None;
 }
@@ -767,7 +770,7 @@ fn ignore_legacy_selective_policy(previous: &mut ReviewAdmission) {
 /// obligations that apply to this unchanged candidate. Provenance-only drift
 /// and the retired after-landing state cannot add a pre-landing gate.
 fn completion_admission_mismatch(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run: &orbit_types::workflow::JobRun,
 ) -> Option<String> {
     let (mut previous, current) = match resume_admissions(runtime, run) {
@@ -826,7 +829,7 @@ fn completion_admission_mismatch(
 }
 
 fn resume_admissions(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run: &orbit_types::workflow::JobRun,
 ) -> Result<(ReviewAdmission, ReviewAdmission), String> {
     let input = run
@@ -846,7 +849,7 @@ fn resume_admissions(
         }),
         Err(error) => return Err(error.to_string()),
     };
-    let mut current = resolve(runtime, request).map_err(|error| error.to_string())?;
+    let mut current = resolve(runtime.base(), request).map_err(|error| error.to_string())?;
     if run.job_id == workflow::TASK_PR_PIPELINE_JOB
         && delivery_requires_security_state_review(
             runtime,

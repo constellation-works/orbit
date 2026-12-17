@@ -9,7 +9,7 @@
 
 use chrono::Duration;
 use chrono::{DateTime, Utc};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::RunLifecycle;
 use orbit_types::workflow::{JobRun, JobRunState};
 
@@ -18,18 +18,13 @@ use super::run_support::{insert_pending_run, test_runtime};
 const TERMINAL_OUTCOME_CONFLICT_CODE: &str = "terminal_outcome_conflict";
 
 /// Drive a run to `state`, as the owning worker would.
-fn finalize(
-    runtime: &OrbitRuntime,
-    run: &JobRun,
-    state: JobRunState,
-    finished_at: DateTime<Utc>,
-) -> bool {
+fn finalize(runtime: &Run, run: &JobRun, state: JobRunState, finished_at: DateTime<Utc>) -> bool {
     orbit_core::test_support::EngineHost::new(runtime)
         .finalize_job_run(&run.run_id, state, finished_at, Some(1_000))
         .expect("finalize run")
 }
 
-fn conflict_step(runtime: &OrbitRuntime, run_id: &str) -> Option<String> {
+fn conflict_step(runtime: &Run, run_id: &str) -> Option<String> {
     orbit_core::app::run::show_job_run(runtime, run_id)
         .expect("show run")
         .steps

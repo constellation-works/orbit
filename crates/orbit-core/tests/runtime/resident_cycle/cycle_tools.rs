@@ -25,15 +25,18 @@ fn cycle_disallow_list() -> Vec<String> {
 
 #[test]
 fn the_cycle_tool_list_follows_the_rights_its_grant_holds() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::cycle_tools::the_cycle_tool_list_follows_the_rights_its_grant_holds",
     ) {
         return;
     }
     let fx = fixture();
     let task = fx.task("Watched task");
-    let cases: [(&[&str], &[&str]); 8] = [
+    let cases: [(&[&str], &[&str]); 10] = [
         (&["promote", "plugin_upgrade"], &[]),
+        // `orbit.task.update` to `done` or `archived` is in every cycle's list.
+        (&["accept_shortfall"], &[]),
+        (&["archive_superseded"], &[]),
         (&["dispatch"], &["orbit.task.recover", "orbit.workflow"]),
         (&["merge"], &["orbit.workflow"]),
         (&["refresh"], &["orbit.workflow"]),
@@ -85,13 +88,26 @@ fn the_cycle_tool_list_follows_the_rights_its_grant_holds() {
             !effective.iter().any(|tool| tool == "orbit.auto_task:mint"),
             "mint stays denied for {rights:?}"
         );
+        // Forge reads need no right: every cycle reads tags, pull requests,
+        // required checks and delivery evidence through its broker [ORB-34696].
+        for read in [
+            "github.tag.list",
+            "github.pr.state",
+            "github.ref.checks",
+            "github.pr.delivery",
+        ] {
+            assert!(
+                effective.iter().any(|tool| tool == read),
+                "{read} for {rights:?}: {effective:?}"
+            );
+        }
         resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     }
 }
 
 #[test]
 fn a_cycle_without_a_live_grant_receives_neither_guarded_tool() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::cycle_tools::a_cycle_without_a_live_grant_receives_neither_guarded_tool",
     ) {
         return;
@@ -123,13 +139,13 @@ fn a_cycle_without_a_live_grant_receives_neither_guarded_tool() {
 #[cfg(unix)]
 #[test]
 fn each_mapped_action_keeps_the_live_grant_workspace_and_recovery_gates() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::cycle_tools::each_mapped_action_keeps_the_live_grant_workspace_and_recovery_gates",
     ) {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let task = fx.task("Watched task");
     let mapped = |workspace: &str| -> Vec<(&'static str, Value)> {
         vec![

@@ -306,3 +306,161 @@ fn task_add_shares_hold_tags_schedule_defaults_and_refusals() {
         "refused creates must not write tasks"
     );
 }
+
+#[test]
+fn task_update_shares_complexity_hold_force_and_tool_only_rules() {
+    let fixture = Fixture::new();
+    let created = json(
+        &fixture,
+        &[
+            "task",
+            "add",
+            "--title",
+            "CLI update parity",
+            "--complexity",
+            "medium",
+            "--status",
+            "backlog",
+            "--json",
+        ],
+    );
+    let id = created["id"].as_str().expect("task id").to_string();
+
+    // Native CLI `--complexity` accepts assessed enum values; `orbit tool run`
+    // accepts complexity aliases and refuses `unassessed` via shared assembly.
+    let cli_complexity = json(
+        &fixture,
+        &["task", "update", &id, "--complexity", "hard", "--json"],
+    );
+    assert_eq!(cli_complexity["complexity"], "hard", "{cli_complexity}");
+    for (alias, expected) in [
+        ("easy", "low"),
+        ("small", "low"),
+        ("trivial", "low"),
+        ("large", "hard"),
+        ("big", "hard"),
+    ] {
+        let updated = json(
+            &fixture,
+            &[
+                "tool",
+                "run",
+                "orbit.task.update",
+                "--input",
+                &serde_json::json!({ "id": id, "complexity": alias }).to_string(),
+                "--json",
+            ],
+        );
+        assert_eq!(updated["complexity"], expected, "{alias}: {updated}");
+    }
+    let unassessed = refusal(
+        &fixture,
+        &[
+            "tool",
+            "run",
+            "orbit.task.update",
+            "--input",
+            &serde_json::json!({ "id": id, "complexity": "unassessed" }).to_string(),
+        ],
+    );
+    assert!(unassessed.contains("unassessed"), "{unassessed}");
+
+    // Hold sets and releases cleanly; invalid hold object/array shapes via
+    // tool run share the task-app refusal.
+    let held = json(
+        &fixture,
+        &[
+            "task",
+            "update",
+            &id,
+            "--hold-reason",
+            "Waiting for upstream",
+            "--hold-until",
+            "Upstream merges",
+            "--json",
+        ],
+    );
+    assert_eq!(held["hold"]["reason"], "Waiting for upstream", "{held}");
+    assert_eq!(held["hold"]["until"], "Upstream merges", "{held}");
+    let released = json(
+        &fixture,
+        &["task", "update", &id, "--release-hold", "--json"],
+    );
+    assert!(released.get("hold").is_none(), "{released}");
+
+    let bad_hold_obj = refusal(
+        &fixture,
+        &[
+            "tool",
+            "run",
+            "orbit.task.update",
+            "--input",
+            &serde_json::json!({ "id": id, "hold": { "reason": "only" } }).to_string(),
+        ],
+    );
+    assert!(
+        bad_hold_obj.contains("hold must be an object with string fields reason and until"),
+        "{bad_hold_obj}"
+    );
+    let array_hold = refusal(
+        &fixture,
+        &[
+            "tool",
+            "run",
+            "orbit.task.update",
+            "--input",
+            &serde_json::json!({ "id": id, "hold": ["waiting", "tomorrow"] }).to_string(),
+        ],
+    );
+    assert!(!array_hold.is_empty(), "{array_hold}");
+
+    // `--force` without `--status` uses the converged task-app message (same as HTTP 400).
+    let force_only = refusal(&fixture, &["task", "update", &id, "--force"]);
+    assert!(
+        force_only.contains(
+            "`force` overrides the lifecycle table for a status change, so it requires \
+             `status`; send the target status or drop `force`"
+        ),
+        "{force_only}"
+    );
+
+    // `--force` with `--status` applies a forced transition; `--type` and
+    // tool-only `source_task_id` work.
+    let forced = json(
+        &fixture,
+        &[
+            "task", "update", &id, "--status", "done", "--force", "--type", "bug", "--json",
+        ],
+    );
+    assert_eq!(forced["status"], "done", "{forced}");
+    assert_eq!(forced["type"], "bug", "{forced}");
+    let reopened = json(
+        &fixture,
+        &[
+            "task", "update", &id, "--status", "backlog", "--force", "--json",
+        ],
+    );
+    assert_eq!(reopened["status"], "backlog", "{reopened}");
+    let sourced = json(
+        &fixture,
+        &[
+            "tool",
+            "run",
+            "orbit.task.update",
+            "--input",
+            &serde_json::json!({
+                "id": id,
+                "source_task_id": "TST-1",
+                "requires_labels": ["linux"],
+            })
+            .to_string(),
+            "--json",
+        ],
+    );
+    assert_eq!(sourced["source_task_id"], "TST-1", "{sourced}");
+    assert_eq!(
+        sourced["requires_labels"],
+        serde_json::json!(["linux"]),
+        "{sourced}"
+    );
+}

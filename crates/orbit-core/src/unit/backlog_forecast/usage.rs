@@ -4,6 +4,7 @@ use chrono::{DateTime, Duration, Utc};
 /// time (CI, review and gate waits inside a run); longer ones (the task
 /// waiting in the backlog between attempts) do not.
 pub(super) const GAP_BRIDGE_HOURS: f64 = 2.0;
+
 /// One managed invocation linked to a task: when it ran and what it used.
 pub(in crate::unit::backlog_forecast) struct ForecastRun {
     pub(super) start: DateTime<Utc>,

@@ -9,14 +9,14 @@ use std::collections::BTreeMap;
 
 use super::candidate::unheld_task_crew_candidates;
 use super::pool::{CapturedCrewPools, PoolHost};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// The OS wait for an assigned task, or for the default its automatic
 /// route actually reaches. Inspect the same candidates as the draw so a
 /// supported purpose/complexity pool can still run under an unsupported
 /// default. Non-OS resolution failures retain their existing handling.
 pub(crate) fn task_host_os_wait(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CapturedCrewPools,
     limits: &BTreeMap<String, ExecutorOsLimit>,
@@ -27,7 +27,7 @@ pub(crate) fn task_host_os_wait(
 /// A frozen run selection replaces the automatic fallback, while the
 /// task's stored crew and OS tags remain constraints on discovery.
 pub(crate) fn task_host_os_wait_with_admitted_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CapturedCrewPools,
     limits: &BTreeMap<String, ExecutorOsLimit>,
@@ -35,7 +35,7 @@ pub(crate) fn task_host_os_wait_with_admitted_crew(
 ) -> Option<String> {
     match TaskOsRequirement::for_crew(&task.tags, task.crew.as_deref(), limits) {
         Ok(requirement) => {
-            if let Some(wait) = requirement.unsatisfied_reason(rt.host_os()) {
+            if let Some(wait) = requirement.unsatisfied_reason(crate::runtime::host_os(rt.base())) {
                 return Some(wait);
             }
         }
@@ -43,7 +43,7 @@ pub(crate) fn task_host_os_wait_with_admitted_crew(
     }
     if let Some(crew) = admitted_crew {
         return match TaskOsRequirement::for_crew(&task.tags, Some(crew), limits) {
-            Ok(requirement) => requirement.unsatisfied_reason(rt.host_os()),
+            Ok(requirement) => requirement.unsatisfied_reason(crate::runtime::host_os(rt.base())),
             Err(reason) => Some(reason),
         };
     }

@@ -9,11 +9,12 @@
 use orbit_common::OrbitError;
 
 use super::{GlobalSearchKind, GlobalSearchParams, GlobalSearchResponse};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::runtime::workspace::catalog::WorkspaceScope;
 
 /// HTTP list ceiling, matching the dashboard's other list endpoints.
 const HTTP_MAX_LIMIT: usize = 200;
+
 /// HTTP default page size when `limit` is omitted.
 const HTTP_DEFAULT_LIMIT: usize = 10;
 
@@ -35,33 +36,6 @@ pub enum SearchRequestProfile {
     Http,
 }
 
-/// A search request after surface-specific wire decoding, before policy.
-///
-/// `limit` is the explicitly requested limit, or `None` when omitted; the
-/// profile decides what omission and zero mean. `path` is `Some` only on
-/// surfaces whose contract accepts it (HTTP); the tool spec rejects the
-/// retired field before this point.
-#[derive(Debug, Clone, Default)]
-pub struct SearchRequest {
-    pub query: Option<String>,
-    pub kind: GlobalSearchKind,
-    pub limit: Option<usize>,
-    pub tags: Vec<String>,
-    pub all: bool,
-    pub status: Vec<String>,
-    pub path: Option<String>,
-    pub workspace_selectors: Vec<String>,
-    pub all_workspaces: bool,
-    /// Explicit friction corpus scope, independent of the general search scope.
-    pub scope: Option<String>,
-    /// Filter the friction branch by origin.
-    pub origin: Option<String>,
-    /// Filter the friction branch by workspace applicability.
-    pub applies_to: Option<String>,
-    /// Number of matching friction records to skip.
-    pub offset: usize,
-}
-
 impl SearchRequestProfile {
     /// Apply this profile's policy, producing the engine parameters.
     pub fn search_params(self, request: SearchRequest) -> Result<GlobalSearchParams, OrbitError> {
@@ -80,11 +54,12 @@ impl SearchRequestProfile {
                 Some(limit) => limit.min(HTTP_MAX_LIMIT),
             },
         };
-        Ok(GlobalSearchParams {
+        let params = GlobalSearchParams {
             query: request.query,
             kind: request.kind,
             limit,
             tags: request.tags,
+            exclude_tags: request.exclude_tags,
             all: request.all,
             status: request.status,
             path: request.path,
@@ -92,7 +67,11 @@ impl SearchRequestProfile {
                 request.workspace_selectors,
                 request.all_workspaces,
             ),
-        })
+        };
+        // Refuse a malformed `exclude_tag` here, ahead of any per-workspace
+        // fan-out that would only report it as a skipped workspace.
+        params.exclusion()?;
+        Ok(params)
     }
 
     /// The noun CLI's precondition: a nonempty query, unlike the tool's
@@ -117,10 +96,38 @@ impl SearchRequestProfile {
     }
 }
 
+/// A search request after surface-specific wire decoding, before policy.
+///
+/// `limit` is the explicitly requested limit, or `None` when omitted; the
+/// profile decides what omission and zero mean. `path` is `Some` only on
+/// surfaces whose contract accepts it (HTTP); the tool spec rejects the
+/// retired field before this point.
+#[derive(Debug, Clone, Default)]
+pub struct SearchRequest {
+    pub query: Option<String>,
+    pub kind: GlobalSearchKind,
+    pub limit: Option<usize>,
+    pub tags: Vec<String>,
+    pub exclude_tags: Vec<String>,
+    pub all: bool,
+    pub status: Vec<String>,
+    pub path: Option<String>,
+    pub workspace_selectors: Vec<String>,
+    pub all_workspaces: bool,
+    /// Explicit friction corpus scope, independent of the general search scope.
+    pub scope: Option<String>,
+    /// Filter the friction branch by origin.
+    pub origin: Option<String>,
+    /// Filter the friction branch by workspace applicability.
+    pub applies_to: Option<String>,
+    /// Number of matching friction records to skip.
+    pub offset: usize,
+}
+
 /// The shared search operation every surface reaches: apply the
 /// profile's request policy, then run the existing search engine.
 pub(crate) fn search_with_profile(
-    rt: &OrbitRuntime,
+    rt: &Run,
     profile: SearchRequestProfile,
     mut request: SearchRequest,
     hub_granted: bool,
@@ -143,19 +150,19 @@ pub(crate) fn search_with_profile(
                     .into(),
             ));
         }
-        let scope = options.resolve(rt, hub_granted)?;
+        let scope = options.resolve(rt.stored(), hub_granted)?;
         return super::runtime::workspace_search(rt, params, Some((&scope, offset)), true);
     }
     if params.workspaces.is_federated() {
         super::federated::ensure_federated_scope_permitted(
-            crate::runtime::run_input::managed_run_context_from_env(rt.env()),
+            crate::runtime::run_input::managed_run_context_from_env(rt.base().env()),
         )?;
         if !hub_granted && params.kind == GlobalSearchKind::Friction {
             let mut current = params;
             current.workspaces = WorkspaceScope::Current;
             return super::runtime::workspace_search(rt, current, None, true);
         }
-        return super::federated::federated_search(rt, params, hub_granted);
+        return super::federated::federated_search(rt.stored(), params, hub_granted);
     }
     super::runtime::global_search(rt, params)
 }

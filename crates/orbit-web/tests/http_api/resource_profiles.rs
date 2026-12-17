@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::OrbitError;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use serde_json::{Value, json};
 
 use super::support::{Fixture, isolated, json_ok};
@@ -20,11 +20,11 @@ fn resource_profiles_disclose_the_all_selection_limit_with_more_retained_deliver
         || {
             let fixture = Fixture::new();
             let runtime = admitting_runtime(&fixture);
-            let ws = runtime.workspace_id().unwrap();
+            let ws = runtime.base().workspace_id().unwrap();
             let admitted = Utc::now() - chrono::Duration::days(1);
             // All deliveries share one crew model and are inside ordinary
             // age retention. Seed them in one transaction, without live workers.
-            runtime.sqlite_store().unwrap().with_transaction(|tx| {
+            runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
                 let db = tx.connection();
                 let store = |error: rusqlite::Error| OrbitError::Store(error.to_string());
                 let mut run = db.prepare(
@@ -109,7 +109,7 @@ fn resource_profiles_disclose_the_all_selection_limit_with_more_retained_deliver
 /// One finished single-run delivery admitted `hours_ago`, one row per minute
 /// at `cores` and 1 GiB.
 fn delivery(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     workspace: &str,
     run_id: &str,
     class: &str,
@@ -123,6 +123,7 @@ fn delivery(
     };
     let task = format!("task-{run_id}");
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -180,7 +181,7 @@ fn set_global_config(fixture: &Fixture, values: &[(&str, &str)]) {
 
 /// The fixture workspace reopened, so it reads the config written after the
 /// fixture opened its runtime: an admitting drain's view of the host.
-fn admitting_runtime(fixture: &Fixture) -> OrbitRuntime {
+fn admitting_runtime(fixture: &Fixture) -> Run {
     let registry = orbit_registry::workspace_registry::load_registry_from(
         &orbit_registry::workspace_registry::registry_path_for(&fixture.global),
     )
@@ -190,7 +191,7 @@ fn admitting_runtime(fixture: &Fixture) -> OrbitRuntime {
         &registry.workspaces[0],
         &registry.checkouts[0],
     )
-    .map(orbit_core::composition::Opening::into_runtime)
+    .and_then(orbit_core::composition::Opening::into_run)
     .unwrap()
 }
 
@@ -208,7 +209,7 @@ fn resource_profiles_serve_admissions_profiles_for_the_selected_workspace_with_h
                 ],
             );
             let runtime = admitting_runtime(&fixture);
-            let ws = runtime.workspace_id().unwrap();
+            let ws = runtime.base().workspace_id().unwrap();
             delivery(
                 &runtime,
                 &ws,
@@ -284,6 +285,7 @@ fn resource_profiles_serve_admissions_profiles_for_the_selected_workspace_with_h
             // Exactly the profiles admission builds for this workspace, as
             // `orbit run profiles --json` encodes them.
             let admission: Vec<Value> = runtime
+                .host()
                 .resource_profiles()
                 .unwrap()
                 .profiles

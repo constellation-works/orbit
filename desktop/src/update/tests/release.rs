@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::super::release::{MANIFEST, SIGNATURE, VERSION_FILE, Version, newest_update};
+use crate::update::release::{MANIFEST, SIGNATURE, VERSION_FILE, Version, newest_update};
 
 const BUNDLE: &str = "orbit-desktop-universal-apple-darwin.dmg";
 

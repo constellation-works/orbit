@@ -2,7 +2,6 @@ use chrono::Utc;
 use orbit_core::app::resident;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::{RESIDENT_ACTION_EVENT, ResidentActionRow};
 use serde_json::{Value, json};
@@ -15,7 +14,7 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
         return;
     }
     let fx = crate::isolated_cli_fixture::Fixture::new();
-    let runtime = OrbitRuntime::from_roots(&fx.root, &fx.repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&fx.root, &fx.repo.join(".orbit")).unwrap();
     let watched = task::add_task(
         &runtime,
         TaskAddParams {
@@ -37,7 +36,15 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
     .unwrap()
     .id
     .to_string();
-    let body = json!({"schema":"resident.mandate/v1", "goal":"Watch work", "exit_criteria":["Done"], "workspaces":[runtime.workspace_id().unwrap()], "watch":{"tasks":[watched],"tags":[]}, "crew":"sol", "cadence":{"floor_minutes":10,"heartbeat_minutes":120}});
+    let body = json!({"schema":"resident.mandate/v1",
+        "goal":"Watch work",
+        "exit_criteria":["Done"],
+        "workspaces":[runtime.base().workspace_id().unwrap()],
+        "watch":{"tasks":[watched],
+        "tags":[]},
+        "crew":"sol",
+        "cadence":{"floor_minutes":10,
+        "heartbeat_minutes":120}});
     task::update_task_as_human(
         &runtime,
         &mandate,
@@ -51,7 +58,7 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
         "human:test".into(),
     )
     .unwrap();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     jobs.insert_automation_job_run(
         "resident_cycle_pipeline",
         json!({"task_ids":[mandate]}),
@@ -95,7 +102,7 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
             .contains("missing field `mandate`"),
         "{error}"
     );
-    let rows: Vec<ResidentActionRow> = task::get_task_history(&runtime, &mandate)
+    let rows: Vec<ResidentActionRow> = task::get_task_history(runtime.stored(), &mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -126,7 +133,7 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
     .unwrap();
     assert!(denied.get("action_key").is_none(), "{denied}");
     assert_eq!(
-        task::get_task_history(&runtime, &mandate)
+        task::get_task_history(runtime.stored(), &mandate)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)

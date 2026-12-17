@@ -21,11 +21,12 @@ use super::{
     CandidateRequeue, DISCARDED_SUFFIX, OPERATOR_REQUEUE_LABEL, OPERATOR_REQUEUED_EVENT,
     RESIDENT_REQUEUE_LABEL,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use crate::app::task::{TaskRecords, TaskRunReadPort};
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Whether an explicit operator requeue resumes a preserved candidate or
 /// discards a stopped candidate so the next run implements fresh.
@@ -55,7 +56,7 @@ impl OperatorRequeueDisposition {
 /// compare-and-set write. Called under the task write lock. The run the
 /// decision names is the task's current one.
 pub(crate) fn write_candidate_requeue(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     requeue: CandidateRequeue,
 ) -> Result<Task, OrbitError> {
@@ -63,10 +64,10 @@ pub(crate) fn write_candidate_requeue(
     // preserved publication, and every reader takes the newest decision
     // for a run as its outcome. Without a preservation record nothing is
     // resumed, so the run's recorded escalation stands.
-    let decided = task
-        .job_run_id
+    let decided = requeue
+        .preserved
         .as_ref()
-        .filter(|_| requeue.preserved.is_some())
+        .and_then(|entry| super::preserved_source_run_id(entry).or_else(|| task.job_run_id.clone()))
         .map(|run_id| {
             TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, FINAL_RECOVERY_DECIDED_EVENT)
                 .with_note(Some(format!(
@@ -113,23 +114,23 @@ pub(crate) fn write_candidate_requeue(
 /// claim (or one that cannot be read) counts as live, exactly as the PR
 /// closure counts it. Once the claim is settled its leaf is fenced;
 /// a foreign binding never reads a same-ID run from this store.
-pub(crate) fn unsettled_run(rt: &OrbitRuntime, task: &Task) -> Result<Option<String>, OrbitError> {
+pub(crate) fn unsettled_run(rt: &Run, task: &Task) -> Result<Option<String>, OrbitError> {
     unsettled_run_with(rt, task, false)
 }
 
 pub(crate) fn unsettled_run_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     observational: bool,
 ) -> Result<Option<String>, OrbitError> {
-    if let Some(reason) = task::live_task_delivery_with(rt, task, observational) {
+    if let Some(reason) = task::live_task_delivery_with(rt.stored(), task, observational) {
         return Ok(Some(format!(
             "{reason}, so a failure handoff may still publish a candidate"
         )));
     }
     // A settled claim fences a follower's leaf. A same-ID local run
     // cannot supply liveness or publication evidence for that leaf.
-    if !rt.task_run_is_local(task) {
+    if !rt.stored().task_run_is_local(task) {
         return Ok(None);
     }
     let Some(run_id) = task.job_run_id.as_deref() else {
@@ -139,7 +140,7 @@ pub(crate) fn unsettled_run_with(
         // Not in this store: a follower's leaf, fenced by its settled claim.
         return Ok(None);
     };
-    let foreign = match (&run.executed_on, rt.automation_machine_identity()) {
+    let foreign = match (&run.executed_on, rt.stored().automation_machine_identity()) {
         (Some(origin), Some(local)) => origin.machine_id != local,
         _ => false,
     };
@@ -179,7 +180,7 @@ pub(crate) fn unsettled_run_with(
 /// since that asks the forge and the remote; under the lock only cheap
 /// invariants are re-checked before the compare-and-set write.
 pub fn requeue_task_as_operator(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     reason: &str,
     disposition: OperatorRequeueDisposition,
@@ -194,7 +195,7 @@ pub fn requeue_task_as_operator(
 /// person's requeue stays distinguishable. Residents may only resume a
 /// blocked task and never discard a candidate.
 pub(crate) fn requeue_blocked_task_as_resident(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     reason: &str,
     agent_actor: &str,
@@ -210,7 +211,7 @@ pub(crate) fn requeue_blocked_task_as_resident(
 }
 
 fn requeue_task_by(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     reason: &str,
     disposition: OperatorRequeueDisposition,
@@ -222,12 +223,12 @@ fn requeue_task_by(
         return Err(OrbitError::RequeueReasonRequired);
     }
     let discard = disposition == OperatorRequeueDisposition::DiscardCandidate;
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let actor = match actor {
         Some(actor) => actor.to_string(),
-        None => rt.actor().resolve_write_label(None, None)?,
+        None => rt.base().actor().resolve_write_label(None, None)?,
     };
-    let task = task::get_task(rt, id)?;
+    let task = task::get_task(rt.stored(), id)?;
     ensure_requeueable(rt, &task, disposition)?;
     let receipt = handoff_receipt(rt, &task)?;
     let resume = if discard {
@@ -238,19 +239,19 @@ fn requeue_task_by(
     let held = if discard || resume.is_some() {
         None
     } else {
-        held_candidate_requeue(rt, &task)?
+        held_candidate_requeue(rt.stored(), &task)?
     };
     let kept = if discard || resume.is_some() || held.is_some() {
         None
     } else {
-        kept_claim_requeue(rt, &task)?
+        kept_claim_requeue(rt.stored(), &task)?
     };
     // Owner-local setup follows the task's last binding. A foreign binding
     // reads the latest kept claim; a local binding can fall back only to
     // the candidate kept from that same local leaf. Claim admission can
     // still offer an older candidate after a candidate-less local attempt.
     let owner_local = kept.as_ref().is_some_and(|kept| {
-        let local = rt.automation_machine_identity();
+        let local = rt.stored().automation_machine_identity();
         task.job_run_id.is_some()
             && (kept.candidate.durable() || local == Some(kept.machine_id.as_str()))
             && (task
@@ -264,7 +265,8 @@ fn requeue_task_by(
     // host when it reached a durable ref, and on its holding host
     // otherwise.
     let held_owner_local = held.as_ref().is_some_and(|held| {
-        held.durable_ref.is_some() || held.machine_id.as_deref() == rt.automation_machine_identity()
+        held.durable_ref.is_some()
+            || held.machine_id.as_deref() == rt.stored().automation_machine_identity()
     });
     let fresh_local = !discard && resume.is_none() && !held_owner_local && !owner_local;
     if fresh_local {
@@ -277,8 +279,8 @@ fn requeue_task_by(
         )
     });
     let previous_status = task.status;
-    let task = task::with_task_write_locked(rt, id, || {
-        let current = task::get_task(rt, id)?;
+    let task = task::with_task_write_locked(rt.stored(), id, || {
+        let current = task::get_task(rt.stored(), id)?;
         ensure_requeueable(rt, &current, disposition)?;
         if current.updated_at != task.updated_at || current.job_run_id != task.job_run_id {
             return Err(OrbitError::InvalidInput(format!(
@@ -291,6 +293,7 @@ fn requeue_task_by(
         }
         let now = Utc::now();
         let comment = TaskComment {
+            actor: None,
             at: now,
             by: actor.clone(),
             message: format!(
@@ -301,8 +304,8 @@ fn requeue_task_by(
         };
         let reset = upgrade_readmission_reset(
             &current,
-            &task::get_task_history(rt, id)?,
-            &rt.paths().global_dir,
+            &task::get_task_history(rt.stored(), id)?,
+            &rt.base().paths().global_dir,
             comment_label,
             &actor,
             &reason,
@@ -368,7 +371,7 @@ fn requeue_task_by(
         };
         history.extend(reset);
         let updated = write_candidate_requeue(
-            rt,
+            rt.stored(),
             &current,
             CandidateRequeue {
                 actor: actor.clone(),
@@ -389,7 +392,7 @@ fn requeue_task_by(
         if !orbit_types::workflow::PR_CLOSE_ON_TERMINAL {
             "disabled"
         } else if task::close_task_prs_after_requeue(
-            rt,
+            rt.host(),
             previous_status,
             &task,
             Some(&reason),
@@ -576,7 +579,7 @@ fn upgrade_readmission_reset(
 }
 
 fn ensure_requeueable(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     disposition: OperatorRequeueDisposition,
 ) -> Result<(), OrbitError> {
@@ -600,7 +603,9 @@ fn ensure_requeueable(
             },
         ));
     }
-    if discard && let Some((run_id, state)) = crate::app::task::live_local_run_owning(rt, &task.id)?
+    if discard
+        && let Some((run_id, state)) =
+            crate::app::task::live_local_run_owning(rt.stored(), &task.id)?
     {
         return Err(OrbitError::InvalidInput(format!(
             "{} cannot be requeued yet: run `{run_id}` is {state}. Nothing was changed; \
@@ -633,8 +638,8 @@ pub(super) fn operator_discard_hint(id: &str, status: TaskStatus) -> String {
             "discard the candidate with `orbit task update {id} --status backlog --discard-candidate` \
              on the operator CLI (orbit.task.update MCP does not accept `discard_candidate`), or \
              requeue the blocked task with the discard option (the dashboard's requeue, or \
-             `orbit task requeue {id} --discard-candidate`), to close it and let the next run \
-             implement fresh"
+             `orbit task requeue {id} --discard-candidate --reason '<why the candidate should be discarded>'`), \
+             to close it and let the next run implement fresh"
         )
     } else {
         format!(

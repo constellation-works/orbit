@@ -6,7 +6,7 @@
 
 use orbit_common::ProviderReadThrottle;
 use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode};
-use orbit_tools::github_quota::GithubCaller::{Agent, Delivery};
+use orbit_tools::github_quota::GithubCaller::{Agent, Delivery, DeliveryMutation};
 use orbit_tools::github_quota::{
     self, ConsumerCalls, FixtureGh, GithubQuotaPolicy, GithubQuotaStore, GithubResourceStatus,
     ObservedQuota, RESOURCE_CORE, RateLimitAnswer,
@@ -229,7 +229,7 @@ fn locally_depleted_window_keeps_estimated_spend_on_both_rollover_paths() {
         .admit(
             &policy,
             account,
-            Delivery,
+            DeliveryMutation,
             RESOURCE_CORE,
             start + 1,
             &unknown,
@@ -238,7 +238,7 @@ fn locally_depleted_window_keeps_estimated_spend_on_both_rollover_paths() {
 
     let spent = core(&store, account, reset).last_exhausted_window.unwrap();
     assert!(spent.estimated);
-    assert_eq!(spent.calls.delivery, 1);
+    assert_eq!(spent.calls.delivery_mutation, 1);
     assert_eq!(spent.consumers, ranked(&[("delivery final read", 1)]));
     assert_eq!(spent.untracked_calls, None);
 
@@ -262,7 +262,7 @@ fn positive_refresh_disproves_local_exhaustion_estimate() {
         .admit(
             &policy,
             account,
-            Delivery,
+            DeliveryMutation,
             RESOURCE_CORE,
             start + 1,
             &unknown,

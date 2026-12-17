@@ -2,9 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::super::MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE;
-use super::super::failure_classification_text;
 use crate::workflow::IMAGE_NOT_SEEN_ERROR_CODE;
+use crate::workflow::run::MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE;
+use crate::workflow::run::failure_classification_text;
 
 /// Token a provider failure diagnostic carries when the provider itself could
 /// not be used on this host — its CLI refused authentication, say — as
@@ -135,6 +135,20 @@ pub(in crate::workflow::run) const OWNER_SIGNOFF_REQUIRED_DIAGNOSTIC_TOKEN: &str
 /// and cancellation is never a hold.
 pub const FOOTPRINT_UNAVAILABLE_ERROR_CODE: &str = "footprint_unavailable";
 
+/// Token a step failure carries when an activity that inspects pinned source
+/// natively (the task pilot) found no crew it may draw that can inspect:
+/// no inspection-capable member in its pool or a higher tier, and a
+/// `workflow.default_crew` that cannot inspect either [ORB-15792]. The
+/// failure is configuration's, never the task's, so a pilot that ends on it
+/// leaves its tasks unheld.
+pub const INSPECTION_CREW_UNAVAILABLE_ERROR_CODE: &str = "inspection_crew_unavailable";
+
+/// The generic code a failed step carries when no typed code names its
+/// failure. Legacy inspection-crew failures were recorded with it (or with
+/// no code at all), so [`is_inspection_crew_unavailable`] reads their
+/// message text.
+const PIPELINE_STEP_FAILED_ERROR_CODE: &str = "pipeline_step_failed";
+
 /// The claimed leaf held after a disjoint primary checkout move.
 pub const CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE: &str = "claimed_primary_checkout_moved";
 
@@ -199,6 +213,9 @@ pub enum StepFailureCode {
     ClaimedPrimaryCheckoutMoved,
     /// Muse's failed terminal refused access to the invoked model.
     MuseModelAccessRefused,
+    /// No crew an inspection-requiring activity may draw can inspect
+    /// ([`INSPECTION_CREW_UNAVAILABLE_ERROR_CODE`]).
+    InspectionCrewUnavailable,
     /// The host verified that a finished image-input turn did not return
     /// its canary code ([`IMAGE_NOT_SEEN_ERROR_CODE`]). Only the runner's
     /// canary check assigns it; a child's declaration of the same code is
@@ -221,6 +238,7 @@ impl StepFailureCode {
             CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE => Self::ClaimedPrimaryCheckoutMoved,
             MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE => Self::MuseModelAccessRefused,
             IMAGE_NOT_SEEN_ERROR_CODE => Self::ImageNotSeen,
+            INSPECTION_CREW_UNAVAILABLE_ERROR_CODE => Self::InspectionCrewUnavailable,
             other => Self::Other(other.to_string()),
         }
     }
@@ -236,6 +254,7 @@ impl StepFailureCode {
             Self::ClaimedPrimaryCheckoutMoved => CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE,
             Self::MuseModelAccessRefused => MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE,
             Self::ImageNotSeen => IMAGE_NOT_SEEN_ERROR_CODE,
+            Self::InspectionCrewUnavailable => INSPECTION_CREW_UNAVAILABLE_ERROR_CODE,
             Self::Other(code) => code,
         }
     }
@@ -269,6 +288,7 @@ impl From<String> for StepFailureCode {
             CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE => Self::ClaimedPrimaryCheckoutMoved,
             MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE => Self::MuseModelAccessRefused,
             IMAGE_NOT_SEEN_ERROR_CODE => Self::ImageNotSeen,
+            INSPECTION_CREW_UNAVAILABLE_ERROR_CODE => Self::InspectionCrewUnavailable,
             _ => Self::Other(code),
         }
     }
@@ -330,6 +350,69 @@ pub enum ClaimFailureClass {
 }
 
 impl ClaimFailureClass {
+    /// The class a typed step failure names, or `None` for an untyped one.
+    /// A provider's refusal is a `provider` failure, as its unavailability
+    /// is. A red base counts only when the failure carries its
+    /// [hold](super::super::BaselineRedHold), which the owner needs to lift it.
+    #[must_use]
+    pub fn of_step_failure(error_code: Option<&str>, message: Option<&str>) -> Option<Self> {
+        // Parse the string code once at this boundary; typed callers use
+        // [`Self::of_step_failure_code`] directly.
+        Self::of_step_failure_code(error_code.map(StepFailureCode::parse).as_ref(), message)
+    }
+
+    /// [`Self::of_step_failure`] for a failure that already carries its
+    /// typed [`StepFailureCode`]. The owner-route branch matches on the
+    /// typed code; the sibling codes not yet converted keep their
+    /// string/marker classification.
+    #[must_use]
+    pub fn of_step_failure_code(
+        failure_code: Option<&StepFailureCode>,
+        message: Option<&str>,
+    ) -> Option<Self> {
+        let error_code = failure_code.map(StepFailureCode::as_str);
+        let typed = |code: &str, marker: &str| {
+            error_code == Some(code)
+                || message
+                    .is_some_and(|message| failure_classification_text(message).contains(marker))
+        };
+        if matches!(
+            failure_code,
+            Some(StepFailureCode::WorktreeMetadataUnavailable)
+        ) {
+            Some(Self::Environment)
+        } else if error_code
+            .and_then(crate::workflow::DeliveryRefusal::from_error_code)
+            .is_some_and(crate::workflow::DeliveryRefusal::is_claimed_candidate_hold)
+        {
+            // A retained stale-branch setup refusal protects unexplained history
+            // and requires operator inspection before another attempt.
+            Some(Self::Environment)
+        } else if is_provider_failure(error_code, message) {
+            Some(Self::Provider)
+        } else if is_validation_environment_failure(error_code, message) {
+            Some(Self::Environment)
+        } else if is_owner_route_unavailable(failure_code, message) {
+            Some(Self::OwnerRoute)
+        } else if crate::workflow::run::is_baseline_red_failure(error_code, message)
+            && message
+                .and_then(crate::workflow::run::BaselineRedHold::from_text)
+                .is_some()
+        {
+            Some(Self::BaselineRed)
+        } else if is_footprint_unavailable(error_code, message)
+            || error_code == Some(CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE)
+            || typed(STALLED_ERROR_CODE, STALLED_MARKER)
+            || typed(TRANSIENT_FAILURE_ERROR_CODE, TRANSIENT_FAILURE_MARKER)
+            || crate::workflow::run::is_forge_unavailable(error_code, message)
+            || crate::workflow::run::is_upgrade_pending(error_code, message)
+        {
+            Some(Self::Transient)
+        } else {
+            None
+        }
+    }
+
     /// The class's wire name.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -400,66 +483,6 @@ impl ClaimFailureClass {
     #[must_use]
     pub const fn suppresses_host(self) -> bool {
         matches!(self, Self::Environment | Self::OwnerRoute)
-    }
-
-    /// The class a typed step failure names, or `None` for an untyped one.
-    /// A provider's refusal is a `provider` failure, as its unavailability
-    /// is. A red base counts only when the failure carries its
-    /// [hold](super::super::BaselineRedHold), which the owner needs to lift it.
-    #[must_use]
-    pub fn of_step_failure(error_code: Option<&str>, message: Option<&str>) -> Option<Self> {
-        // Parse the string code once at this boundary; typed callers use
-        // [`Self::of_step_failure_code`] directly.
-        Self::of_step_failure_code(error_code.map(StepFailureCode::parse).as_ref(), message)
-    }
-
-    /// [`Self::of_step_failure`] for a failure that already carries its
-    /// typed [`StepFailureCode`]. The owner-route branch matches on the
-    /// typed code; the sibling codes not yet converted keep their
-    /// string/marker classification.
-    #[must_use]
-    pub fn of_step_failure_code(
-        failure_code: Option<&StepFailureCode>,
-        message: Option<&str>,
-    ) -> Option<Self> {
-        let error_code = failure_code.map(StepFailureCode::as_str);
-        let typed = |code: &str, marker: &str| {
-            error_code == Some(code)
-                || message
-                    .is_some_and(|message| failure_classification_text(message).contains(marker))
-        };
-        if matches!(
-            failure_code,
-            Some(StepFailureCode::WorktreeMetadataUnavailable)
-        ) {
-            Some(Self::Environment)
-        } else if error_code == Some(crate::workflow::DeliveryRefusal::StaleBranch.error_code()) {
-            // A retained stale-branch setup refusal protects unexplained history
-            // and requires operator inspection before another attempt.
-            Some(Self::Environment)
-        } else if is_provider_failure(error_code, message) {
-            Some(Self::Provider)
-        } else if is_validation_environment_failure(error_code, message) {
-            Some(Self::Environment)
-        } else if is_owner_route_unavailable(failure_code, message) {
-            Some(Self::OwnerRoute)
-        } else if super::super::is_baseline_red_failure(error_code, message)
-            && message
-                .and_then(super::super::BaselineRedHold::from_text)
-                .is_some()
-        {
-            Some(Self::BaselineRed)
-        } else if is_footprint_unavailable(error_code, message)
-            || error_code == Some(CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE)
-            || typed(STALLED_ERROR_CODE, STALLED_MARKER)
-            || typed(TRANSIENT_FAILURE_ERROR_CODE, TRANSIENT_FAILURE_MARKER)
-            || super::super::is_forge_unavailable(error_code, message)
-            || super::super::is_upgrade_pending(error_code, message)
-        {
-            Some(Self::Transient)
-        } else {
-            None
-        }
     }
 }
 
@@ -557,6 +580,27 @@ pub fn is_owner_route_unavailable(
         None => message.is_some_and(|message| {
             failure_classification_text(message).contains(OWNER_ROUTE_UNAVAILABLE_MARKER)
         }),
+    }
+}
+
+/// Whether a step failure says no crew its inspection-requiring activity
+/// may draw can inspect ([`INSPECTION_CREW_UNAVAILABLE_ERROR_CODE`]).
+///
+/// A typed code decides alone. The message-token check is the documented
+/// legacy fallback for a record written before the typed code existed: it
+/// applies only when the record carries no code or the generic
+/// `pipeline_step_failed`, and it lives only here.
+#[must_use]
+// compat-until: 2027-01-09 (1d2fadbe81, ORB-35372)
+pub fn is_inspection_crew_unavailable(
+    error_code: Option<&str>,
+    error_message: Option<&str>,
+) -> bool {
+    match error_code {
+        Some(INSPECTION_CREW_UNAVAILABLE_ERROR_CODE) => true,
+        None | Some(PIPELINE_STEP_FAILED_ERROR_CODE) => error_message
+            .is_some_and(|message| message.contains(INSPECTION_CREW_UNAVAILABLE_ERROR_CODE)),
+        Some(_) => false,
     }
 }
 

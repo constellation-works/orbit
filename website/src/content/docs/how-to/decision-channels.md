@@ -1,12 +1,15 @@
 ---
 title: Decision channels
 description: "Answer the decision requests held work is waiting on, let agents raise them, and connect a plugin that delivers them to a human and returns authenticated answers."
+reader: "an operator answering held decisions or connecting a decision transport plugin"
+question: "how do I inspect, raise, answer, and deliver decision requests?"
 ---
 
 A decision request is held work waiting on a human answer. You can answer one
-from the terminal or the dashboard. An agent can raise one on a human task. A
-transport plugin can deliver requests through a registered decision channel and
-return the human's reply. Agents can read and raise requests, never answer them.
+from the terminal or the dashboard. An agent can raise a choice on a human task
+or ask for approval to run acts on an option. A transport plugin can deliver
+requests through a registered decision channel and return the human's reply.
+Agents can read and raise requests, never answer them.
 
 ## Inspect requests or answer directly
 
@@ -23,15 +26,16 @@ rest. You can also filter with `--state`, `--task`, `--gate`, `--topic` or `--q`
 `show` prints the request's allowed answer IDs. A stale or expired request refuses the answer.
 
 The dashboard offers the same answers. Answering directly needs no channel and
-no token. Over MCP, `orbit.decision` has the read-only actions `list` and
-`show`, and no answering action.
+no token. Over MCP, `orbit.decision` has `list`, `show` and `raise`, and no
+answering action.
 
-## Decisions an agent raises on a human task
+## Decisions and acts an agent raises
 
 An agent that needs a person to choose can raise a multiple-choice decision on
-a task assigned to a [human crew](/reference/config/#human-crews), instead of
-filing a free-text task. Raising needs no transport plugin and no channel. The
-request shows in `orbit decision list` and on the task's dashboard detail.
+an open task assigned to a [human crew](/reference/config/#human-crews), instead
+of filing a free-text task. Raising needs no transport plugin or decision
+channel. The request shows in `orbit decision list` and on the task's dashboard
+detail.
 
 ```bash
 orbit decision raise --task '<task-id>' \
@@ -42,18 +46,98 @@ orbit decision raise --task '<task-id>' \
   ]'
 ```
 
+An option can also carry one to eight acts, which Orbit runs in order after an
+approver chooses that option. If an act fails, Orbit stops and leaves later
+acts unrun. An `orbit` act calls a registered write tool with its input; a
+`script` act runs a workspace script with its manifest input as its own run; a
+`free_form` act runs one command line in an absolute checkout directory as its
+own run. A line the operator approves runs unsandboxed; a line a council
+approves runs under the script sandbox at the host's
+`[acts.council_ceiling]` — its directory read-only unless a ceiling write root
+holds it, the ceiling's write roots, the ceiling's network, and only the `env`
+names the ceiling passes — unless the host sets `acts.council_runs = "host"`,
+which runs it on the host like an operator press. A `script` or `free_form` act
+must be last in its option. With acts, `--options` may contain one option;
+Orbit adds a “Leave it” choice. You may omit `--task` only for an act request
+with no task. Orbit files a human-crew holder for that request in the routed
+workspace. Explicit targets win: a `--task` value (or a task ID named inside
+an `orbit` act) routes to the host that owns that task, and the holder is
+filed in the task owner's workspace; an explicit or bound workspace, or a
+checkout this machine owns, keeps the holder in that workspace. A taskless
+raise with no owned workspace — a host-level call, or one raised from a
+replica checkout or through a replica-bound client — files the holder in the
+host's global `acts.host_workspace`
+(`orbit config set --global acts.host_workspace <workspace>`), which must name
+a workspace this machine owns.
+
+An act request has the `act_request` gate; find it with
+`orbit decision list --gate act_request`. `orbit attention` shows a waiting
+request as `act_open`. A failed or unknown run of a pre-approved command line
+can appear as `act_failed`.
+
+For example, this one-option request adds a task comment only after approval:
+
+```bash
+orbit decision raise --task '<task-id>' --host '<host-name-or-machine-id>' \
+  --question 'Add a reminder to check the billing migration?' \
+  --options '[
+    {"label": "Add reminder", "consequence": "Adds a comment asking the team to check billing after migration.", "recommended": true,
+     "acts": [{"kind": "orbit", "tool": "orbit.task.update",
+       "input": {"id": "<task-id>", "comment": "Check billing after the migration."},
+       "reason": "Record the reminder on the task."}]}
+  ]'
+```
+
 Over MCP the same call is `orbit.decision` action `raise`.
 
 | Input | Rules |
 |---|---|
-| `--task` | A task assigned to a human crew and still open. A done, rejected or archived task refuses the raise, and so does a task that already holds a different open request. Raising an identical open question returns the existing request. |
+| `--task` | An open task assigned to a human crew. Omit it only when raising acts with no task; Orbit creates a human-crew holder for that request. A done, rejected or archived task refuses the raise. |
+| `--host` (optional) | Registered host name or machine ID where the request lives and its acts run. |
 | `--question` | One or two sentences, at most 600 characters. |
-| `--options` | A JSON array of two to four objects, each with a one-line `label`, a one-line `consequence` and a `recommended` boolean. Exactly one option is recommended. |
-| `risk_tier` (per option, optional) | `routine`, `reversible`, `irreversible`, `authority` or `spend`. Omitted means `unknown`. Any other value refuses the raise. The request takes the highest tier among its options, and `unknown` ranks above `spend`. |
-| `--topic` (optional) | A structured topic or corpus rule ID. See [Precedent for repeated decisions](#precedent-for-repeated-decisions) for the auto-answer conditions. An identical open question reuses the existing request unchanged. |
+| `--options` | A JSON array of two to four objects, or one object when it carries acts. Each has a one-line `label`, a one-line `consequence` and a `recommended` boolean; exactly one option is recommended. An option may carry one to eight acts. When `--options` contains one act-bearing option and no others, Orbit recommends it automatically and adds a non-recommended `Leave it` choice. With multiple options, mark exactly one `recommended: true`; omitted flags default to `false`. |
+| `risk_tier` (per option, optional) | `routine`, `reversible`, `irreversible`, `authority` or `spend`. Omitted means `unknown`. Any other value refuses the raise. A plain agent decision takes the highest tier among its options, and `unknown` ranks above `spend`. For an act request, Orbit assigns `authority` to each act-bearing option and the request itself, even if a non-act option declares a higher tier. |
+| `--topic` (optional) | A structured topic or corpus rule ID. See [Precedent for repeated decisions](#precedent-for-repeated-decisions) for the auto-answer conditions. |
 
-A workspace holds at most 20 open agent-raised requests, and one filer at most
-5. Past either cap the raise is refused.
+Open requests have different reuse keys. Plain requests reuse by holder,
+normalized question (case- and whitespace-insensitive), topic, and equal
+option count: each plain answer carries an empty act digest, and digests are
+compared per answer in order, so `[[], []]` does not match `[[], [], []]`.
+Retrying the same question and topic with a different number of options on the
+occupied holder is refused until the open request is answered. Act requests
+reuse by act digests (compared per answer in order) and filer; question
+wording is ignored. Supplying `--task` limits an act-request match to that
+holder. The same filer can retry the same acts with a revised question and get
+the existing request. If that holder already has a different open agent or act
+request — for example, the same question with changed acts — the raise is
+refused until it is answered. An approval request that the
+[digest](#request-an-approval-digest) raised on that holder does not block it.
+
+Agent-raised requests have three independent caps, each checked before a new
+request is written. A workspace holds at most 20 open agent-raised requests. One
+filer—the resolved writer label for the raise—holds at most 5 open requests
+across all sessions in the workspace. An explicit `agent` or `model` supplies
+that label; otherwise Orbit resolves it from the caller. For an MCP raise,
+session provenance can supply the label even when the raise omits both fields.
+If the MCP session does not identify a filer, Orbit refuses the raise rather
+than falling back to the process actor. Separately, one MCP session holds at
+most 5 open requests, regardless of filer; a raise without an MCP session, such
+as one from the local CLI, skips that per-session cap. Past any cap the raise is
+refused and no new request is created.
+
+By default, only the operator approves an act request, from `orbit decision
+answer` or the dashboard. A configured act council can approve when host
+configuration enables machine approval and the `act-council` routine is enabled
+in the workspace holding the request. The host sets the approval threshold
+separately for `orbit`, `script` and `free_form` acts; the operator can always
+approve directly. A council-approved `free_form` line runs under the sandbox
+described above, not on the host, unless the host sets
+`acts.council_runs = "host"`.
+
+A single recommended `free_form` act can also settle automatically under the
+operator's [`acts.allow` rules](/reference/config/#task-ids-decisions-seeding-and-housekeeping)
+when no other option carries acts and all pre-approval conditions hold.
+A matching command alone is insufficient.
 
 ### Answer a raised decision
 
@@ -64,9 +148,15 @@ recommended option is always `1`:
 orbit decision answer '<request-id>' 1 --note 'Confirmed with billing.'
 ```
 
-You can also press the matching button on the task's dashboard detail. Answering
-completes the task, which unblocks any task waiting on it. If the task has left
-its human crew since the raise, the answer is refused and the request stays open.
+You can also press the matching button on the task's dashboard detail.
+Answering records the selected option. If it has no acts, the holder completes
+immediately and unblocks any task waiting on it. If it carries acts, the
+request is recorded as answered while Orbit runs them, but the holder completes
+and unblocks dependents only after every selected act succeeds. If an act
+fails, the holder task stays incomplete and dependent tasks stay blocked. Use
+`orbit decision show` to inspect the recorded result of each act. If the task
+has left its human crew since the request was raised, Orbit refuses the answer
+and keeps the request open.
 
 ### Precedent for repeated decisions
 
@@ -74,13 +164,13 @@ A corpus rule lets the operator answer a kind of decision once. A precedent
 answers an eligible newly raised request only when its topic matches the exact
 qualified rule (`topic/rule`) or a unique bare rule ID, the rule is current and
 operator-approved for auto-answer (`auto`), and its answer chooses one of the
-request's offered options. Re-raising an identical open question returns the
-existing request unchanged. These commands are CLI only:
+request's offered options. Precedent matching does not change the reuse rules
+above. These commands are CLI only:
 
 | Command | Effect |
 |---|---|
 | `orbit decision rule-auto <rule> <on\|off>` | Turns auto on or off for one current rule in the workspace's decision corpus. `<rule>` is `topic/rule` or a unique rule ID. The command rewrites that rule's file. Commit the change. |
-| `orbit decision reverse <id>` | Re-opens a request that a precedent or model answered, and restores the task status that answer recorded. Operator only. |
+| `orbit decision reverse <id>` | Re-opens a request that a precedent, model or peer answered, and restores the task status that answer recorded. Operator only. |
 
 ## Decisions raised by a plugin
 
@@ -132,23 +222,22 @@ consent on the host:
 orbit decision apply-tool revoke inventory.apply_decision
 ```
 
-`subject` is a stable plugin object identifier. Optionally supply `task_id` to
-attach the request to an open task; omit it to use the plugin's holder task.
-`summary` is required and may contain up to 600 characters. Supply two to four
-answers, each with a unique `id`; after trimming, each answer's `label` and
-`consequence` must be nonempty, single-line and no longer than 240 characters.
-IDs match `[a-z][a-z0-9_]{0,31}`. `recommended` is optional;
-when present it names one of those IDs. Both `subject` and `apply.revision`
-are 1–128 printable characters.
+| Field | Rules |
+|---|---|
+| `subject` | Required. A stable plugin object identifier, 1–128 printable characters. |
+| `task_id` | Optional. Attaches the request to an open task. Omit it to use the plugin's holder task. |
+| `summary` | Required. Up to 600 characters. |
+| `answers` | Two to four objects, each with a unique `id` matching `[a-z][a-z0-9_]{0,31}`. Trimmed `label` and `consequence` must be nonempty, single-line and at most 240 characters. |
+| `recommended` | Optional. When present, names one of the answer IDs. |
+| `apply` | Required. Names the allowed plugin `tool`, `revision` (1–128 printable characters) and pinned `input` (a JSON object of at most 8 KiB with no top-level `decision` key). |
 
-The required `apply` object names the allowed plugin tool, the object revision,
-and the input pinned for the eventual call. `input` must be a JSON object of at
-most 8 KiB and must not contain a top-level `decision` key: Orbit adds that
-key with the request ID, answer, revision, human, answer surface and note.
-The plugin should check the revision before changing its object. Raising again
-for the same plugin, subject and revision on the same task returns the open
-request; a new revision replaces it. A workspace permits at most 50 open
-plugin requests, and each plugin at most 20.
+When the tool runs, Orbit adds a top-level `decision` key carrying the request
+ID, answer, revision, human, answer surface and note. The plugin should check
+the revision before changing its object.
+
+Raising again for the same plugin, subject and revision on the same task returns
+the open request; a new revision replaces it. A workspace permits at most 50
+open plugin requests, and each plugin at most 20.
 
 To withdraw the open request, call the same tool with only the subject,
 `withdraw: true`, and the same `task_id` if one was supplied:
@@ -159,16 +248,19 @@ To withdraw the open request, call the same tool with only the subject,
 
 When a human answers, Orbit checks that the plugin and tool are still available
 and allowed at the request's recorded manifest digest. If that check fails, the
-answer is refused and the request stays open. Otherwise Orbit records the answer
-and a pending apply under the task lock, then releases the lock and calls the
-plugin tool once. The apply outcome is recorded separately. Revoking consent
-after the answer is admitted does not guarantee that its apply will stop; it may
-still complete. After answering, run `orbit decision show '<request-id>'` to
-check the apply outcome before taking further action. The answer remains final
-if the apply fails or times out; a timeout has an unknown outcome, and Orbit
-does not retry it. Inspect the plugin object before deciding what to do next. An
-upgrade can supersede an existing request, so re-allowing a new digest does not
-authorize an old request at its previous digest.
+answer is refused and the request stays open.
+
+Otherwise Orbit records the answer and a pending apply under the task lock, then
+releases the lock and calls the plugin tool once. The apply outcome is recorded
+separately. Revoking consent after the answer is admitted does not guarantee
+that its apply will stop; it may still complete.
+
+After answering, run `orbit decision show '<request-id>'` to check the apply
+outcome before taking further action. The answer remains final if the apply
+fails or times out; a timeout has an unknown outcome, and Orbit does not retry
+it. Inspect the plugin object before deciding what to do next. An upgrade can
+supersede an existing request, so re-allowing a new digest does not authorize
+an old request at its previous digest.
 
 ## Enable requests in a workspace
 
@@ -290,15 +382,16 @@ The JSON includes these lists:
 | `notices` | Optional standing notices; omitted when none qualify or notices are disabled. |
 
 Each `notices` entry has five fields: `id`, `title`, `workspace` (the notice's
-home workspace `id` and `name`), `linked_task` (the linked task, or `null`) and `age_seconds`
-(whole seconds since it was opened). Only readable, effective-open `warn`
-notices from this workspace or the global scope qualify. Operator-authored
-notices and resident status-line notices are excluded, and a notice must have
-been open for at least `[decision_channel] notice_after` (60 minutes by
-default). The list includes notices that still stand whether or not the
-transport has already notified the human. It is ordered oldest first, with
-notice id breaking ties.
-Setting `notice_after = "off"` or disabling the decision channel omits it.
+home workspace `id` and `name`), `linked_task` (the linked task, or `null`) and
+`age_seconds` (whole seconds since it was opened). The list is ordered oldest
+first, with notice ID breaking ties.
+
+Only readable, effective-open `warn` notices from this workspace or the global
+scope qualify. Operator-authored notices and resident status-line notices are
+excluded, and a notice must have been open for at least
+`[decision_channel] notice_after` (60 minutes by default). Standing notices stay
+in the list whether or not the transport has already notified the human. Setting
+`notice_after = "off"` or disabling the decision channel omits `notices`.
 
 The digest sends no message and approves nothing. The plugin renders and
 delivers it. For every open request, use `orbit decision list`. Agents are

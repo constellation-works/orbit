@@ -287,6 +287,11 @@ pub(crate) fn call_error_response(error: &OrbitError, action_key: Option<&str>) 
                 effective_key,
             );
         }
+        // A run binding refusal keeps its own stable code, so the nested
+        // caller can tell an expired or changed binding from a broken call.
+        OrbitError::RunBindingRefused { code, message } => {
+            return error_envelope(code.as_str(), message, false, Value::Null, action_key);
+        }
         OrbitError::PolicyDenied(_)
         | OrbitError::CapabilityDenied(_)
         | OrbitError::CapabilityRefused(_)
@@ -301,6 +306,7 @@ pub(crate) fn call_error_response(error: &OrbitError, action_key: Option<&str>) 
         } => REFUSED,
         OrbitError::InvalidInput(_)
         | OrbitError::InvalidInputDiagnostic { .. }
+        | OrbitError::ResidentCheckpointRefused(_)
         | OrbitError::UnknownWorkspaceSelector(_)
         | OrbitError::RequeueReasonRequired
         | OrbitError::ClaimRefused { .. } => INVALID_INPUT,

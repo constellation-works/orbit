@@ -4,10 +4,10 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::Value;
 
-use super::super::super::super::input::input_string_field;
+use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::pr::delivery::UnreportedChecks;
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
-use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 
 pub(super) fn merge_wait_timeout(
     pr_number: &str,
@@ -47,6 +47,24 @@ pub(super) fn reviewed_head_sha(input: &Value) -> Option<String> {
     input_string_field(input, "reviewed_head_sha")
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
+}
+
+/// The hosted jobs a before-landing review owed the pull request's own
+/// checks, as `landing_owed_hosted_checks` names them [ORB-34907].
+pub(super) fn landing_owed_hosted_checks(input: &Value) -> Vec<String> {
+    input
+        .get("landing_owed_hosted_checks")
+        .and_then(Value::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(ToOwned::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Early diagnostic for an already moved head. The provider mutation must

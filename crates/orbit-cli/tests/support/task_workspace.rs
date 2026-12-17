@@ -58,12 +58,24 @@ pub(crate) struct TestWorkspace {
 
 impl TestWorkspace {
     pub(crate) fn new(name: &str, template: TaskSeed) -> Self {
+        Self::new_in(name, template, None)
+    }
+
+    pub(crate) fn new_unenclosed(name: &str, template: TaskSeed) -> Self {
+        let parent = orbit_common::test_env::unenclosed_temp_dir();
+        Self::new_in(name, template, Some(parent.as_path()))
+    }
+
+    fn new_in(name: &str, template: TaskSeed, parent: Option<&Path>) -> Self {
         // A fixture command re-executes the calling case only as an entrypoint.
         // Finish its requested batch before any ordinary fixture setup runs.
         if seed_if_requested() {
             std::process::exit(0);
         }
-        let temp = tempdir().expect("task fixture");
+        let temp = match parent {
+            Some(dir) => tempfile::tempdir_in(dir).expect("task fixture"),
+            None => tempdir().expect("task fixture"),
+        };
         let home = temp.path().join("home");
         let work = home.join("work");
         fs::create_dir_all(&home).expect("create fixture home");
@@ -329,9 +341,12 @@ fn seed_if_requested() -> bool {
     let (tasks, response): (Vec<TaskSeed>, PathBuf) =
         serde_json::from_slice(&fs::read(request).unwrap()).unwrap();
     let work = std::env::current_dir().unwrap();
-    let roots =
-        orbit_cmd::registry_runtime::RegisteredRuntimeFactory::resolve_roots_for_cwd(&work, None)
-            .unwrap();
+    let roots = orbit_cmd::registry_runtime::RegisteredRuntimeFactory::resolve_roots_for_cwd(
+        &orbit_common::Env::capture(),
+        &work,
+        None,
+    )
+    .unwrap();
     assert_eq!(roots.local_root, work.join(".orbit"));
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     assert!(
@@ -342,12 +357,12 @@ fn seed_if_requested() -> bool {
         roots.global_root,
         home
     );
-    let runtime = orbit_cmd::test_support::open_resolved_roots(roots)
-        .map(orbit_core::composition::Opening::into_runtime)
-        .unwrap()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "fixture",
-        ));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_cmd::test_support::open_resolved_roots(roots)
+            .and_then(orbit_core::composition::Opening::into_run)
+            .unwrap(),
+        orbit_core::runtime::context::ActorIdentity::human("fixture"),
+    );
     let seeded: Vec<Value> = tasks
         .into_iter()
         .map(|task| {

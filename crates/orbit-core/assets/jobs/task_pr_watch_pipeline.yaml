@@ -1,4 +1,4 @@
-# Review watch [ORB-23003].
+# Review watch.
 #
 # Landing follow-through for an owner-local delivery that ends in review with
 # an open pull request. `task_pr_pipeline` submits it detached as its last

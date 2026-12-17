@@ -2,7 +2,12 @@
 //! drifted from the owner's, and follower settlements not yet delivered.
 
 use crate::app::doctor::*;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 use crate::unit::distributed::PendingPullSettlements;
+
+/// The settle-only pass that delivers waiting pull settlements.
+const SETTLE_COMMAND: &str = "orbit run auto --stop";
 
 /// A workspace whose job definitions are not installed yet has run no pull
 /// drain. The report observes it without installing them, so it names the
@@ -29,9 +34,7 @@ fn pull_job_not_installed(check_name: &str, error: &OrbitError) -> Option<Worksp
 
 /// The latest pull window remains actionable after it ends on wire skew.
 /// A newer healthy window supersedes that diagnosis, avoiding stale warnings.
-pub(in crate::app::doctor) fn doctor_check_pull_protocol(
-    runtime: &OrbitRuntime,
-) -> WorkspaceDoctorResult {
+pub(in crate::app::doctor) fn doctor_check_pull_protocol(runtime: &Host) -> WorkspaceDoctorResult {
     const CHECK: &str = "pull-protocol";
     let inspect = || -> Result<Option<String>, OrbitError> {
         // [ORB-25811] Observed, not reconciled: a reconciling list finalizes a
@@ -40,7 +43,7 @@ pub(in crate::app::doctor) fn doctor_check_pull_protocol(
         let runs = crate::app::run::list_job_runs_observed(
             runtime,
             crate::app::run::JobRunListParams {
-                job_id: Some(crate::application::contracts::PULL_DRAIN_JOB.to_string()),
+                job_id: Some(crate::app::run::PULL_DRAIN_JOB.to_string()),
                 limit: Some(1),
                 ..Default::default()
             },
@@ -48,7 +51,7 @@ pub(in crate::app::doctor) fn doctor_check_pull_protocol(
         let Some(run) = runs.first() else {
             return Ok(None);
         };
-        let state = crate::app::run::read_run_state(runtime, &run.run_id)?;
+        let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)?;
         let pass = state
             .as_ref()
             .and_then(|state| state.pull_drain.drain_last_pass.as_ref());
@@ -84,16 +87,14 @@ pub(in crate::app::doctor) fn doctor_check_pull_protocol(
 /// drain recorded the owner's from its probe at submission. Claimed leaves
 /// validate against the owner's gates each claim captures, but a leaf of an
 /// older owner falls back to this copy, and untracked config drifts silently.
-pub(in crate::app::doctor) fn doctor_check_pull_gates(
-    runtime: &OrbitRuntime,
-) -> WorkspaceDoctorResult {
+pub(in crate::app::doctor) fn doctor_check_pull_gates(runtime: &Host) -> WorkspaceDoctorResult {
     const CHECK: &str = "pull-gates";
     let inspect = || -> Result<Option<Option<String>>, OrbitError> {
         // [ORB-25811] Observed, not reconciled; see `doctor_check_pull_protocol`.
         let runs = crate::app::run::list_job_runs_observed(
             runtime,
             crate::app::run::JobRunListParams {
-                job_id: Some(crate::application::contracts::PULL_DRAIN_JOB.to_string()),
+                job_id: Some(crate::app::run::PULL_DRAIN_JOB.to_string()),
                 limit: Some(1),
                 ..Default::default()
             },
@@ -101,7 +102,7 @@ pub(in crate::app::doctor) fn doctor_check_pull_gates(
         let Some(run) = runs.first() else {
             return Ok(None);
         };
-        crate::unit::distributed::pull_gate_drift(runtime, &run.run_id).map(Some)
+        crate::unit::distributed::pull_gate_drift(runtime.stored(), &run.run_id).map(Some)
     };
     match inspect() {
         Ok(None) => check(
@@ -138,12 +139,24 @@ pub(in crate::app::doctor) fn doctor_check_pull_gates(
 /// `running` until an operator runs a settle-only pass; this row is what makes
 /// that wait visible. A workspace that never pulled reports none.
 pub(in crate::app::doctor) fn doctor_check_pull_settlements(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
 ) -> WorkspaceDoctorResult {
-    pull_settlements_finding(
+    let row = pull_settlements_finding(
         crate::unit::pull_drain::pending_pull_settlements(runtime),
         chrono::Utc::now(),
-    )
+    );
+    let names_stop = row
+        .remediation
+        .as_deref()
+        .is_some_and(|text| text.contains(&format!("`{SETTLE_COMMAND}`")));
+    match runtime.base().workspace_id() {
+        Ok(workspace) if names_stop => row.with_call(RemediationCall {
+            command: SETTLE_COMMAND.to_string(),
+            tool: "orbit.workflow".to_string(),
+            input: serde_json::json!({ "action": "auto", "mode": "stop", "workspace": workspace }),
+        }),
+        _ => row,
+    }
 }
 
 fn pull_settlements_finding(
@@ -180,9 +193,10 @@ fn pull_settlements_finding(
              owner still shows those claims as running and nothing retries on a timer",
             pending.count
         ),
-        "Run `orbit run auto --stop` once the owner is reachable to deliver them, then rerun \
-         `orbit doctor`."
-            .to_string(),
+        format!(
+            "Run `{SETTLE_COMMAND}` once the owner is reachable to deliver them, then rerun \
+             `orbit doctor`."
+        ),
     )
 }
 

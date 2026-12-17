@@ -19,7 +19,7 @@ A single-task PR body for a task tagged `ui` (case-insensitive) carries the
 optional `## Screenshots` table built from the task's `screenshots/`
 artifacts. An untagged task gets no section: `pr_open` reads no screenshots
 and pushes no evidence ref. This is fixed; the former `pr.screenshot_section`
-key is ignored with a deprecation warning.
+key is an ordinary unknown setting.
 
 A multi-task bundle keeps Orbit's batch body and never gets the section; a
 `body` supplied to `pr_open` is published as given, without it. The `ui`

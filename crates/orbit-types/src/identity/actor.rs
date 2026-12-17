@@ -112,19 +112,6 @@ impl Serialize for ActorIdentity {
     }
 }
 
-/// Payload of the tagged `{"agent": {...}}` form.
-///
-/// `name` carried the agent family for writers that predate the model-only
-/// convention. It is still read as a fallback when `model` is absent, but it
-/// is no longer written, since the family is derived from the model.
-#[derive(Serialize, Deserialize)]
-struct AgentFields {
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    name: String,
-    #[serde(default)]
-    model: String,
-}
-
 impl<'de> Deserialize<'de> for ActorIdentity {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         use serde::de;
@@ -193,6 +180,19 @@ impl<'de> Deserialize<'de> for ActorIdentity {
 
         deserializer.deserialize_any(ActorVisitor)
     }
+}
+
+/// Payload of the tagged `{"agent": {...}}` form.
+///
+/// `name` carried the agent family for writers that predate the model-only
+/// convention. It is still read as a fallback when `model` is absent, but it
+/// is no longer written, since the family is derived from the model.
+#[derive(Serialize, Deserialize)]
+struct AgentFields {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    name: String,
+    #[serde(default)]
+    model: String,
 }
 
 /// Infer Orbit's agent family from a model identifier.
@@ -280,12 +280,15 @@ fn agent_label_round_trips(model: &str) -> bool {
 /// an operator. Other labels include `human:<user>`, `operator`, an
 /// `ORBIT_ACTOR` or dashboard author. Shared by recovery and pilot admission.
 /// The decision `model` actor is automation, so no guard that needs a human
-/// resolution accepts a model answer.
+/// resolution accepts a model answer; the act council (`act:council`) and a
+/// pre-approved line (`act:allow`) are automation for the same reason.
 pub fn is_automation_actor(label: &str) -> bool {
     let label = label.trim();
     label == "system"
         || label == crate::task::MODEL_ANSWER_ACTOR
         || label == crate::workflow::CONSENSUS_PEER_ACTOR
+        || label == crate::task::ACT_COUNCIL_ACTOR
+        || label == crate::task::ACT_ALLOW_ACTOR
         || label == "task-pilot"
         || label == "finding-verification"
         || label.starts_with(MACHINE_ID_PREFIX)

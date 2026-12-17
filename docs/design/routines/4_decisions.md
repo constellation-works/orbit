@@ -249,7 +249,9 @@ Routine and auto-task definitions carry no host field. A definition is evaluated
 
 The standing rule this settles: **scheduled automation acts only on the host-local store.** A definition whose effect lands on the shared remote rather than the local store (a repo-global chore: "bump dependencies weekly") will run once per owner; such a definition must dedupe against the remote itself or must not ship as an embedded default. An `owner:` field on the definition is the additive answer if that case ever bites; it is deliberately not designed now.
 
-Migration: `hosts:` is accepted and ignored with a load warning for one release, then rejected. `.orbit/routines/local/` is no longer a git-uncommitted origin ([Per-user ownership of `.orbit/` (no git re-includes)](#per-user-ownership-of-orbit-no-git-re-includes)); files there still load as a plain subdirectory for one release. Seeded defaults no longer render a host id, so the managed-asset digest changes once; reconciliation adopts the new bytes on the next `orbit workspace sync`.
+**Migration update, 2026-12-13.** The grace period for the top-level `hosts:` key extends through 0.60.x. Live routines still load with a warning and the key has no effect. The fleet inventory found no remaining live dependency on this key. The approved retirement release is 0.61.0. Its live loader must reject the key and tell operators to remove it. Managed-asset migration must still recognize historical Orbit-generated definitions so that upgrades can refresh or retire them.
+
+`.orbit/routines/local/` is no longer a git-uncommitted origin ([Per-user ownership of `.orbit/` (no git re-includes)](#per-user-ownership-of-orbit-no-git-re-includes)); files there still load as a plain subdirectory for one release. Seeded defaults no longer render a host id, so the managed-asset digest changes once; reconciliation adopts the new bytes on the next `orbit workspace sync`.
 
 ### Consequences
 

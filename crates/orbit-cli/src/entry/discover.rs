@@ -137,8 +137,20 @@ fn cli_command_with_width(
     // piped width, tells Clap to keep source formatting rather than assume a
     // terminal; it also overrides Clap's own 100-column ceiling, so a long
     // line wraps at 120 as it does at 60.
-    let root =
-        plugin_cli::augment(command::Cli::command(), groups).term_width(usize::from(term_width));
+    // `--version` adds the build commit on a second line; the first line stays
+    // `orbit <version>`, which `orbit update` reads back from a candidate.
+    let build = orbit_common::process::build::current_orbit_build();
+    let root = plugin_cli::augment(command::Cli::command(), groups)
+        .long_version(format!("{}\n{}", build.version, build.source_label()))
+        .disable_version_flag(true)
+        .arg(
+            clap::Arg::new("version")
+                .short('V')
+                .long("version")
+                .action(clap::ArgAction::Version)
+                .help("Print version (--version adds the build commit)"),
+        )
+        .term_width(usize::from(term_width));
     // The hand-rolled top-level template lists plugin groups alongside the
     // built-ins so their names share the root description column and width.
     let plugin_rows = plugin_cli::help_rows(groups);

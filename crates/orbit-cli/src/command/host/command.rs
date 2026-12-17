@@ -16,15 +16,24 @@ use crate::entry::resolved::Resolved;
 #[command(
     about = "Register and inspect the remote Orbit hosts this machine reaches over SSH",
     long_about = "Register and inspect the remote Orbit hosts this machine reaches over SSH\n\n\
-        Federated MCP, pull drains and replica worktree GC route to the hosts registered here. \
-        Each entry stores the host's name, SSH target, machine_id and task prefix, read from the \
-        host itself when it is added. Reachability, version, pull protocol and workspaces are \
-        read live from each host whenever a command asks. Use offline and online to acknowledge \
-        planned downtime while keeping the host registered."
+        Registered hosts route federated MCP, pull drains and replica worktree GC. Reachability \
+                  is read live; use offline and online to acknowledge downtime. Details: \
+                  installed orbit skill reference `cli-command-help-details.md`."
 )]
 pub struct HostCommand {
     #[command(subcommand)]
     pub command: HostSubcommand,
+}
+
+impl HostCommand {
+    pub fn execute_without_runtime(
+        self,
+        env: &orbit_common::Env,
+        resolved: &Resolved,
+    ) -> CommandOut {
+        let global_root = resolved.generation_root()?;
+        self.command.execute_without_runtime(env, global_root)
+    }
 }
 
 #[derive(Subcommand)]
@@ -45,23 +54,16 @@ pub enum HostSubcommand {
     Remove(HostRemoveArgs),
 }
 
-impl HostCommand {
-    pub fn execute_without_runtime(self, resolved: &Resolved) -> CommandOut {
-        let global_root = resolved.generation_root()?;
-        self.command.execute_without_runtime(global_root)
-    }
-}
-
 impl HostSubcommand {
-    fn execute_without_runtime(self, global_root: &Path) -> CommandOut {
+    fn execute_without_runtime(self, env: &orbit_common::Env, global_root: &Path) -> CommandOut {
         match self {
-            Self::Add(args) => add::execute(args, global_root),
-            Self::List(args) => list::execute(args, global_root),
-            Self::Show(args) => show::execute(args, global_root),
-            Self::Rename(args) => rename::execute(args, global_root),
-            Self::Offline(args) => offline::execute(args, global_root),
-            Self::Online(args) => online::execute(args, global_root),
-            Self::Remove(args) => remove::execute(args, global_root),
+            Self::Add(args) => add::execute(env, args, global_root),
+            Self::List(args) => list::execute(env, args, global_root),
+            Self::Show(args) => show::execute(env, args, global_root),
+            Self::Rename(args) => rename::execute(env, args, global_root),
+            Self::Offline(args) => offline::execute(env, args, global_root),
+            Self::Online(args) => online::execute(env, args, global_root),
+            Self::Remove(args) => remove::execute(env, args, global_root),
         }
     }
 }

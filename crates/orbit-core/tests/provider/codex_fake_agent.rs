@@ -19,7 +19,7 @@
 //! `python3` first, as `path_helper` does, under a throwaway `HOME` so no real
 //! profile is read.
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::{DispatchOutcome, V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
 use orbit_types::resource::ExecutorResource;
 use orbit_types::workflow::activity_job::{ActivityV2Spec, AgentLoopSpec, Provider};
@@ -38,7 +38,7 @@ const OWNER_HOME_ENV: &str = "ORBIT_TEST_CODEX_OWNER_HOME";
 
 struct Harness {
     dir: tempfile::TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl Harness {
@@ -69,7 +69,8 @@ impl Harness {
             config.replace("{DIR}", &root.display().to_string()),
         )
         .expect("write workspace config");
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+        let runtime =
+            orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
         seed_codex_executor(&runtime, &program);
         Self { dir, runtime }
     }
@@ -138,7 +139,7 @@ printf '%s\n' '{{"schemaVersion":1,"status":"success","result":{{"probed":true}}
     program
 }
 
-fn seed_codex_executor(runtime: &OrbitRuntime, program: &Path) {
+fn seed_codex_executor(runtime: &Run, program: &Path) {
     let resource: ExecutorResource =
         serde_yaml::from_str(include_str!("../../assets/executors/codex.yaml"))
             .expect("parse embedded Codex executor");
@@ -151,6 +152,7 @@ fn seed_codex_executor(runtime: &OrbitRuntime, program: &Path) {
     // subject here, so keep the outcome independent of host SBPL/bwrap.
     def.sandbox = None;
     runtime
+        .stored()
         .upsert_executor_def(&def)
         .expect("seed Codex executor");
 }
@@ -249,7 +251,7 @@ fn a_reviewer_shell_carries_every_required_validation_path_entry() {
     };
     let login_bin = PathBuf::from(&owner_home).join("login-bin");
     let harness = Harness::new("[workflow.validation_env]\npath = [\"{DIR}/validation-bin\"]\n");
-    let validation = harness.runtime.validation_environment();
+    let validation = harness.runtime.base().validation_environment();
     assert_eq!(
         validation
             .login_shell_path

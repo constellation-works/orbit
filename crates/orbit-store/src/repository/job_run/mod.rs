@@ -91,5 +91,17 @@ pub(crate) fn job_run_rows_hydrated() -> u64 {
     rows::JOB_RUN_ROWS_HYDRATED.with(std::cell::Cell::get)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn add_job_run_diagnostic_deltas(full_step_reads: u64, rows_hydrated: u64) {
+    if full_step_reads > 0 {
+        rows::JOB_RUN_FULL_STEP_READS
+            .with(|count| count.set(count.get().saturating_add(full_step_reads)));
+    }
+    if rows_hydrated > 0 {
+        rows::JOB_RUN_ROWS_HYDRATED
+            .with(|count| count.set(count.get().saturating_add(rows_hydrated)));
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -11,6 +11,8 @@
 //! the run resolves its intent as unmerged and asks again on fresh evidence,
 //! up to the same attempt ceiling `pr_complete` uses.
 
+#[path = "pending_check_run.rs"]
+mod pending_check_run;
 #[path = "quota.rs"]
 mod quota;
 
@@ -18,7 +20,7 @@ use orbit_engine::HandoffLandingStep;
 use orbit_types::workflow::DeliveryRefusal;
 use orbit_types::workflow::handoff::{LandingStopEvidence, LandingWaitGate};
 
-use super::absent_context::{AcceptedLanding, NEW, accepted_landing, setup};
+use super::accepted_landing::{AcceptedLanding, NEW, accepted_landing, setup};
 use super::*;
 
 const TLS: &str = "Post \"https://api.github.com/graphql\": net/http: TLS handshake timeout";

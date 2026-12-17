@@ -1,12 +1,20 @@
 //! Cancelled owner-local source recovery through the public tool/runtime carrier.
 #![cfg(unix)]
 
+#[path = "admission_recovery_context.rs"]
+mod admission_recovery_context;
+#[path = "source_repair/admission_write_back.rs"]
+mod admission_write_back;
+#[path = "source_repair/adoption_conflict.rs"]
+mod adoption_conflict;
 #[path = "source_repair/association.rs"]
 mod association;
 #[path = "source_repair/base_only_merge.rs"]
 mod base_only_merge;
 #[path = "source_repair/board_decision.rs"]
 mod board_decision;
+#[path = "source_repair/completion.rs"]
+mod completion;
 #[path = "source_repair/crew_redraw.rs"]
 mod crew_redraw;
 #[path = "source_repair/decision_answer.rs"]
@@ -16,23 +24,21 @@ mod desktop_native;
 #[path = "source_repair/discarded_successors.rs"]
 mod discarded_successors;
 #[path = "source_repair/escalated_publication.rs"]
-mod escalated_publication;
+pub(crate) mod escalated_publication;
 #[path = "source_repair/failed_publication.rs"]
 mod failed_publication;
 #[path = "source_repair/failed_successors.rs"]
 mod failed_successors;
 #[path = "source_repair/fixture.rs"]
 mod fixture;
-
-#[path = "source_repair/completion.rs"]
-mod completion;
 #[path = "source_repair/generations.rs"]
 mod generations;
 #[path = "source_repair/handoff_landing.rs"]
 mod handoff_landing;
 #[path = "source_repair/handoff_requeue.rs"]
 mod handoff_requeue;
-
+#[path = "source_repair/held_backlog_act.rs"]
+mod held_backlog_act;
 #[path = "source_repair/held_observation.rs"]
 mod held_observation;
 #[path = "source_repair/held_publication.rs"]
@@ -57,13 +63,16 @@ mod reconciliation;
 mod repair_reservations;
 #[path = "source_repair/replay.rs"]
 mod replay;
+#[path = "source_repair/requeue_command.rs"]
+mod requeue_command;
 #[path = "source_repair/resumed_in_place.rs"]
 mod resumed_in_place;
 #[path = "source_repair/resumed_recovery.rs"]
 mod resumed_recovery;
-
 #[path = "source_repair/retained_edit.rs"]
 mod retained_edit;
+#[path = "source_repair/retired_failure_handoff.rs"]
+mod retired_failure_handoff;
 #[path = "source_repair/review_requeue.rs"]
 mod review_requeue;
 #[path = "source_repair/reviewer_push.rs"]
@@ -85,6 +94,23 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use admission_write_back::{
+    acceptance_criterion_change_after_write_back_refuses_task_meaning,
+    context_files_change_after_write_back_refuses_task_meaning,
+    description_change_after_write_back_refuses_task_meaning,
+    non_system_crew_change_after_write_back_refuses_task_meaning,
+    provider_limit_draw_from_unset_crew_passes_candidate_resume,
+    provider_limit_write_back_passes_candidate_resume,
+    system_crew_assignment_outside_this_admission_refuses_task_meaning,
+    unknown_before_crew_write_back_refuses_task_meaning,
+    unset_crew_write_back_passes_candidate_resume,
+};
+use completion::base_wait::{
+    completion_requeues_under_base_wait_before_asking_recovery,
+    expired_published_base_wait_settles_through_its_options,
+    published_base_wait_past_the_requeue_bound_offers_a_settleable_answer,
+    push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidance,
+};
 use completion::mutation::{
     enabled_completion_refuses_repair_and_mutation_provenance,
     expired_completion_budget_never_merges,
@@ -92,6 +118,10 @@ use completion::mutation::{
 use completion::policy::{
     candidate_drift_refuses_equivalent_policy_retry, equivalent_policy_drift_retries_observation,
     relevant_policy_drift_preserves_publication,
+};
+use completion::post_sync::{
+    rewritten_candidate_with_both_command_kinds_validates_the_ordered_list,
+    rewritten_candidate_with_only_post_sync_checks_retries_completion,
 };
 use completion::prerequisite::{
     later_prerequisite_read_failure_resumes_only_completion,
@@ -101,6 +131,8 @@ use completion::prerequisite::{
     transient_required_check_and_merge_capability_reads_resume_completion,
 };
 use completion::quota::{
+    drain_recovery_stops_when_the_head_or_base_changes,
+    drain_resumes_an_unsent_merge_after_its_reset_and_lands,
     resident_quota_recovery_respects_operator_decisions, resident_resumes_expired_core_hold_once,
 };
 use completion::{
@@ -120,6 +152,8 @@ use completion::{
 };
 use crew_redraw::{
     crew_redraws_keep_every_other_adoption_refusal,
+    provider_limit_write_back_keeps_the_preserved_publication_adoptable,
+    provider_limit_write_back_refuses_unrelated_crew_and_meaning_changes,
     system_crew_redraws_keep_the_preserved_publication_adoptable,
 };
 use discarded_successors::{
@@ -168,15 +202,19 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
         error.to_string().contains("cancelled"),
         "generic resume retains its terminal-state boundary: {error}"
     );
-    let crew_source = task::get_task(&f.runtime, &f.task).unwrap().crew_source;
+    let crew_source = task::get_task(f.runtime.stored(), &f.task)
+        .unwrap()
+        .crew_source;
     let input = f.submit(f.inspect());
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input.clone())
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input.clone(),
+    )
+    .unwrap();
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);
-    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
     assert_eq!(
         run.retry_source_run_id.as_deref(),
         Some(f.source.run_id.as_str())
@@ -186,7 +224,7 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
         json!(crew_source),
         "source recovery must retain normal crew provenance, not invent an explicit override"
     );
-    let reserved = task::get_task_history(&f.runtime, &f.task)
+    let reserved = task::get_task_history(f.runtime.stored(), &f.task)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == "source_repair_reserved")
@@ -197,27 +235,32 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
     );
     assert_eq!(run.input.as_ref().unwrap()["completion"], "review");
     assert_eq!(run.input.as_ref().unwrap()["auto_fix"], false);
-    let state = orbit_core::app::run::read_run_state(&f.runtime, id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
         .unwrap()
         .unwrap();
     assert!(
         state.step_states.is_empty(),
         "no review/validation/commit checkpoint is inherited"
     );
-    let replay = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input.clone())
-        .unwrap();
+    let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input.clone(),
+    )
+    .unwrap();
     assert_eq!(replay["run_id"], id);
     assert_eq!(replay["replayed"], true);
     let mut changed = input;
     changed["source_repair"]["diagnosis"] = json!("different authority");
     assert!(
-        f.runtime
-            .run_tool_as_human("orbit.workflow.run.resume", changed)
-            .unwrap_err()
-            .to_string()
-            .contains("different input")
+        orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            changed
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("different input")
     );
     assert!(
         orbit_core::app::run::submit_resume_run(&f.runtime, id, Some("operator"), None)
@@ -344,11 +387,12 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
             "claimed_input" => {
                 f.source.input.as_mut().unwrap()["claimed"] = json!(true);
                 f.runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .write(|tx| {
                         tx.job_run()
-                            .put(&f.runtime.workspace_id().unwrap(), &f.source, None)
+                            .put(&f.runtime.base().workspace_id().unwrap(), &f.source, None)
                     })
                     .unwrap();
             }
@@ -393,13 +437,19 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                             .insert(index, f.state.pipeline[step].clone());
                     }
                 }
-                orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state)
-                    .unwrap();
+                orbit_core::app::run::write_run_state(
+                    f.runtime.stored(),
+                    &f.source.run_id,
+                    &f.state,
+                )
+                .unwrap();
                 // Re-inspection also refuses a self-consistent but foreign chain.
-                let error = f
-                    .runtime
-                    .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-                    .unwrap_err();
+                let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+                    &f.runtime,
+                    "orbit.workflow.run.resume",
+                    f.request("inspect"),
+                )
+                .unwrap_err();
                 assert!(
                     error.to_string().contains(expected),
                     "inspect {case}: {error}"
@@ -414,16 +464,18 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                     _ => ("head_sha", "a".repeat(40)),
                 };
                 input["source_repair"]["binding"][field] = json!(value);
-                let error = f
-                    .runtime
-                    .run_tool_as_human("orbit.workflow.run.resume", input)
-                    .unwrap_err();
+                let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+                    &f.runtime,
+                    "orbit.workflow.run.resume",
+                    input,
+                )
+                .unwrap_err();
                 assert!(
                     error.to_string().contains(expected),
                     "submit {case}: {error}"
                 );
                 assert!(
-                    !task::get_task_history(&f.runtime, &f.task)
+                    !task::get_task_history(f.runtime.stored(), &f.task)
                         .unwrap()
                         .iter()
                         .any(|e| e.event == "source_repair_reserved"),
@@ -434,11 +486,12 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
             "live" => {
                 f.source.pid = Some(std::process::id());
                 f.runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .write(|tx| {
                         tx.job_run()
-                            .put(&f.runtime.workspace_id().unwrap(), &f.source, None)
+                            .put(&f.runtime.base().workspace_id().unwrap(), &f.source, None)
                     })
                     .unwrap();
             }
@@ -459,13 +512,18 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
             }
             "missing_checkpoint" => {
                 f.state.pipeline.as_object_mut().unwrap().remove("push");
-                orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state)
-                    .unwrap();
+                orbit_core::app::run::write_run_state(
+                    f.runtime.stored(),
+                    &f.source.run_id,
+                    &f.state,
+                )
+                .unwrap();
             }
             "foreign" => {
                 // The normal upsert preserves the trusted origin. Corrupt it
                 // explicitly as hostile persisted evidence for this boundary case.
                 f.runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .with_transaction(|tx| {
@@ -514,16 +572,18 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                 std::fs::write(&f.answer, answer.to_string()).unwrap();
             }
         }
-        let error = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", input)
-            .unwrap_err();
+        let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            input,
+        )
+        .unwrap_err();
         assert!(
             error.to_string().contains(expected),
             "submit {case}: {error}"
         );
         assert!(
-            !task::get_task_history(&f.runtime, &f.task)
+            !task::get_task_history(f.runtime.stored(), &f.task)
                 .unwrap()
                 .iter()
                 .any(|e| e.event == "source_repair_reserved"),
@@ -549,25 +609,26 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
             Some("codex".into()),
         )
         .unwrap();
-        let inspection = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-            .unwrap();
+        let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            f.request("inspect"),
+        )
+        .unwrap();
         assert_eq!(inspection["review"]["timing"], timing);
         assert_eq!(
             inspection["review"]["required_validation_commands"],
             json!(["true"])
         );
-        let result = f
-            .runtime
-            .run_tool_as_human(
-                "orbit.workflow.run.resume",
-                f.submit(inspection["binding"].clone()),
-            )
-            .unwrap();
+        let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            f.submit(inspection["binding"].clone()),
+        )
+        .unwrap();
         let id = result["run_id"].as_str().unwrap();
         f.wait(id);
-        let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+        let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
         assert_eq!(run.input.as_ref().unwrap()["review"]["timing"], timing);
         assert_eq!(
             run.input.as_ref().unwrap()["__source_repair"]["review"],
@@ -659,12 +720,12 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
                     .contains("lacks this run's successful publication"),
                 "{refused}"
             );
-            let mut state = orbit_core::app::run::read_run_state(&f.runtime, id)
+            let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
                 .unwrap()
                 .unwrap();
             state.record_step(4, JobRunState::Success, Some(pushed.clone()), None);
             state.record_pipeline_output("push", pushed);
-            orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
+            orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
             f.action("candidate_validate",json!({"job_run_id":id,"completed_task_ids":[f.task],"workspace_path":checkout,"base_sha":setup["base_sha"],"base_ref":setup["base_ref"]}));
             let published = f.action("git_push", followup);
             assert_eq!(published["force_with_lease"], true);
@@ -705,13 +766,18 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
             let path = f.repo.join(".orbit/tmp/review-report.json");
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, report.to_string()).unwrap();
-            f.runtime.run_tool("orbit.task.artifact.put",json!({"id":f.task,"model":"codex","path":"review-report.json","source_path":path})).unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &f.runtime,
+                "orbit.task.artifact.put",
+                json!({"id":f.task,"model":"codex","path":"review-report.json","source_path":path}),
+            )
+            .unwrap();
             let error = orbit_core::test_support::EngineHost::new(&f.runtime)
                 .run_deterministic("review_gate_settle", &json!({}), &gate, Default::default())
                 .unwrap_err();
             assert!(error.to_string().contains("review_gate_blocked"), "{error}");
             assert_eq!(
-                task::get_task(&f.runtime, &f.task).unwrap().status,
+                task::get_task(f.runtime.stored(), &f.task).unwrap().status,
                 TaskStatus::Review
             );
         } else {
@@ -730,9 +796,12 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
     let results = std::thread::scope(|scope| {
         let submit = || {
             barrier.wait();
-            f.runtime
-                .run_tool_as_human("orbit.workflow.run.resume", input.clone())
-                .unwrap()
+            orbit_core::adapter::tool_execution::run_tool_as_human(
+                &f.runtime,
+                "orbit.workflow.run.resume",
+                input.clone(),
+            )
+            .unwrap()
         };
         let a = scope.spawn(submit);
         let b = scope.spawn(submit);
@@ -741,24 +810,27 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
     assert_eq!(results.0["run_id"], results.1["run_id"]);
     let id = results.0["run_id"].as_str().unwrap();
     f.wait(id);
-    let mut run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+    let mut run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
     run.state = JobRunState::Cancelled;
     run.finished_at = Some(Utc::now());
     f.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&f.runtime.workspace_id().unwrap(), &run, None)
+                .put(&f.runtime.base().workspace_id().unwrap(), &run, None)
         })
         .unwrap();
-    let replay = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input.clone())
-        .unwrap();
+    let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input.clone(),
+    )
+    .unwrap();
     assert_eq!(replay["run_id"], id);
     assert_eq!(replay["state"], "cancelled");
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(
         history
             .iter()
@@ -778,10 +850,12 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
         .unwrap();
     let mut another = input;
     another["source_repair"]["request_key"] = json!("new-key-after-cancel");
-    let error = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", another)
-        .unwrap_err();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        another,
+    )
+    .unwrap_err();
     assert!(
         error
             .to_string()
@@ -789,7 +863,7 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
         "{error}"
     );
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task)
+        task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .filter(|e| e.event == "source_repair_reserved")
@@ -819,6 +893,7 @@ fn exhausted_budget_and_unreadable_ledger_refuse_without_run_admission() {
                     append_history: entries
                         .into_iter()
                         .map(|(event, note)| TaskHistoryEntry {
+                            actor: None,
                             at: Utc::now(),
                             by: "system".into(),
                             event: event.into(),
@@ -835,10 +910,12 @@ fn exhausted_budget_and_unreadable_ledger_refuse_without_run_admission() {
                 },
             )
             .unwrap();
-        let error = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", input)
-            .unwrap_err();
+        let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            input,
+        )
+        .unwrap_err();
         assert!(
             error.to_string().contains(if corrupt {
                 "unreadable repair reservation"
@@ -848,7 +925,7 @@ fn exhausted_budget_and_unreadable_ledger_refuse_without_run_admission() {
             "{error}"
         );
         assert_eq!(
-            task::get_task(&f.runtime, &f.task).unwrap().status,
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
             TaskStatus::Review
         );
         f.assert_original();
@@ -858,10 +935,12 @@ fn exhausted_budget_and_unreadable_ledger_refuse_without_run_admission() {
 fn scope_and_cancellation_are_rechecked_before_source_effects() {
     for case in ["scope", "cancelled", "association"] {
         let f = Fixture::new();
-        let result = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", f.submit(f.inspect()))
-            .unwrap();
+        let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            f.submit(f.inspect()),
+        )
+        .unwrap();
         let id = result["run_id"].as_str().unwrap();
         f.wait(id);
         f.start_actions(id);
@@ -872,15 +951,17 @@ fn scope_and_cancellation_are_rechecked_before_source_effects() {
         let checkout = PathBuf::from(setup["workspace_path"].as_str().unwrap());
         let before = git(&checkout, &["branch", "--show-current"]);
         if case == "cancelled" {
-            let mut run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+            let mut run =
+                orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
             run.state = JobRunState::Cancelled;
             run.finished_at = Some(Utc::now());
             f.runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     tx.job_run()
-                        .put(&f.runtime.workspace_id().unwrap(), &run, None)
+                        .put(&f.runtime.base().workspace_id().unwrap(), &run, None)
                 })
                 .unwrap();
         } else if case == "association" {
@@ -923,10 +1004,12 @@ fn scope_and_cancellation_are_rechecked_before_source_effects() {
 
 fn model_context_and_forged_run_inputs_cannot_grant_repair_authority() {
     let f = Fixture::as_agent();
-    let error = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .unwrap_err();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .unwrap_err();
     // The agent envelope outranks the fixture's operator override, so the
     // shared authorization check refuses before source repair is reached.
     assert!(
@@ -960,7 +1043,7 @@ fn model_context_and_forged_run_inputs_cannot_grant_repair_authority() {
         "{error}"
     );
     assert!(
-        !task::get_task_history(&f.runtime, &f.task)
+        !task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .any(|e| e.event == "source_repair_reserved")
@@ -994,6 +1077,12 @@ crate::scenario_table!(
     crew_redraws_keep_every_other_adoption_refusal,
     published_requeue_is_admitted_past_held_locks_and_reuses_its_pr,
     operator_shipped_published_requeue_overrides_held_local_lock,
+);
+
+crate::scenario_table!(
+    provider_limit_publication_adoption,
+    provider_limit_write_back_keeps_the_preserved_publication_adoptable,
+    provider_limit_write_back_refuses_unrelated_crew_and_meaning_changes,
 );
 
 crate::scenario_table!(
@@ -1057,6 +1146,14 @@ crate::scenario_table!(
 );
 
 crate::scenario_table!(
+    published_completion_base_wait,
+    completion_requeues_under_base_wait_before_asking_recovery,
+    expired_published_base_wait_settles_through_its_options,
+    published_base_wait_past_the_requeue_bound_offers_a_settleable_answer,
+    push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidance,
+);
+
+crate::scenario_table!(
     published_completion_scenarios,
     timing_alias_rewrites_preserve_published_completion_authentication,
     unchanged_publication_retries_only_completion,
@@ -1069,6 +1166,8 @@ crate::scenario_table!(
     candidate_drift_refuses_equivalent_policy_retry,
     moved_base_and_empty_requirements_retry_unchanged_completion,
     empty_requirements_still_bind_completion_policy,
+    rewritten_candidate_with_only_post_sync_checks_retries_completion,
+    rewritten_candidate_with_both_command_kinds_validates_the_ordered_list,
 );
 
 crate::scenario_table!(
@@ -1120,6 +1219,25 @@ crate::scenario_table!(
 );
 
 crate::scenario_table!(
+    drain_completion_quota_scenarios,
+    drain_resumes_an_unsent_merge_after_its_reset_and_lands,
+    drain_recovery_stops_when_the_head_or_base_changes,
+);
+
+crate::scenario_table!(
     source_repair_decision_hold,
     unbound_published_candidate_resume_holds_the_run,
+);
+
+crate::scenario_table!(
+    admission_write_back_scenarios,
+    provider_limit_write_back_passes_candidate_resume,
+    unset_crew_write_back_passes_candidate_resume,
+    provider_limit_draw_from_unset_crew_passes_candidate_resume,
+    unknown_before_crew_write_back_refuses_task_meaning,
+    non_system_crew_change_after_write_back_refuses_task_meaning,
+    description_change_after_write_back_refuses_task_meaning,
+    acceptance_criterion_change_after_write_back_refuses_task_meaning,
+    context_files_change_after_write_back_refuses_task_meaning,
+    system_crew_assignment_outside_this_admission_refuses_task_meaning,
 );

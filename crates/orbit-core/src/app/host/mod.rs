@@ -13,10 +13,13 @@
 //! validation and writes have one implementation.
 //!
 //! Host-registry commands start machine-global without selecting a workspace,
-//! so they run outside the chokepoint in `app/exec.rs`: a surface calls [`run`]
-//! or the named functions directly and keeps its own authorization. The
-//! dashboard's edits go through [`dashboard_edit`], which leaves the
-//! `dashboard.operations` row in the global store. When show
+//! so CLI surfaces call [`run`] or the named functions directly and keep
+//! their own authorization.
+//! The dashboard's edits go through [`dashboard_edit`] (with
+//! [`admit_dashboard_edit`] for pre-body admission), which declares the
+//! session and the `host.edit` operation to `exec::run_global`,
+//! which authorizes it and leaves the `dashboard.operations` row in
+//! the global store. When show
 //! or remove reports a remote host's dependents, the app reads the global
 //! workspace registry and uses [`PullDrains`] to inspect matching registered
 //! replica checkouts read-only for pending or running pull drains. Those
@@ -27,15 +30,10 @@
 //! Tier: composing. Names: run, doctor.
 
 pub mod browser_kit;
-
 mod dashboard;
-
 mod dependent;
-
 mod doctor;
-
 mod list;
-
 mod mutate;
 
 use orbit_common::OrbitError;
@@ -46,7 +44,7 @@ use std::path::{Path, PathBuf};
 
 use dependent::{host_dependents, replica_owners};
 
-pub use dashboard::{DashboardHostEdit, dashboard_edit};
+pub use dashboard::{DashboardHostEdit, admit_dashboard_edit, dashboard_edit};
 pub use dependent::dependents_of;
 pub use doctor::doctor_hosts_row;
 pub use list::{
@@ -57,8 +55,7 @@ pub use mutate::{
 };
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::composition::{
-    captured_env, compiled_compatibility, composition_env, host_resource_monitor,
-    install_captured_env, pin_executable_generation_as,
+    compiled_compatibility, host_resource_monitor, pin_executable_generation_as,
 };
 pub use orbit_exec::browser_kit::{KitInspection, KitLayout, PLAYWRIGHT_VERSION};
 #[cfg(target_os = "linux")]
@@ -113,6 +110,10 @@ pub struct ProbedHost {
     pub task_prefix: Option<String>,
     /// The host's Orbit version.
     pub binary_version: Option<String>,
+    /// The commit the host's binary was built from; unknown when absent.
+    pub source_commit: Option<String>,
+    /// Whether that build had uncommitted changes; unknown when absent.
+    pub build_dirty: Option<bool>,
     /// The host's distributed-drain protocol fingerprint.
     pub protocol_fingerprint: Option<String>,
     /// The host's operating system.
@@ -210,6 +211,12 @@ pub struct HostRow {
     /// Why the live probe produced no facts for this host.
     pub error: Option<HostProbeError>,
     pub binary_version: Option<String>,
+    /// The commit the host's binary was built from. Unknown for a host not
+    /// probed, one built outside a Git checkout, or one older than this field.
+    pub source_commit: Option<String>,
+    /// Whether that build had uncommitted changes, so its commit does not
+    /// prove which fixes it holds. Unknown for a host not probed.
+    pub build_dirty: Option<bool>,
     pub protocol_fingerprint: Option<String>,
     /// The host's operating system: this machine's own, a registered entry's
     /// recorded OS, or what a live probe reported. Unknown for an entry
@@ -286,7 +293,11 @@ pub struct PullDrainDependent {
 /// Run one machine-global host command without selecting a workspace. A
 /// dependents read may inspect matching replica checkouts read-only; this app
 /// writes no audit row.
-pub fn run(ports: Ports<'_>, command: Command) -> Result<Outcome, crate::Error> {
+pub fn run(
+    env: &orbit_common::Env,
+    ports: Ports<'_>,
+    command: Command,
+) -> Result<Outcome, crate::Error> {
     Ok(match command {
         Command::List { global_root, probe } => {
             Outcome::Listed(list_hosts(ports, &global_root, probe)?)
@@ -317,7 +328,12 @@ pub fn run(ports: Ports<'_>, command: Command) -> Result<Outcome, crate::Error> 
             let offline = offline
                 .as_ref()
                 .map(|(reason, until)| (reason.as_str(), until.as_deref()));
-            Outcome::Changed(Box::new(set_host_offline(&global_root, &host, offline)?))
+            Outcome::Changed(Box::new(set_host_offline(
+                env,
+                &global_root,
+                &host,
+                offline,
+            )?))
         }
         Command::Remove {
             global_root,

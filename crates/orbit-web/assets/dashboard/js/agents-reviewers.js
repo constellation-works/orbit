@@ -20,7 +20,7 @@ const OUTCOMES = [
 ];
 // Reviews younger than this can still be charged a `review_missed`
 // regression (`roles/reviewers.rs`).
-const MISS_LOOKBACK_DAYS = 30;
+const MISS_LOOKBACK_DAYS = 14;
 
 function statValue(row, key) {
   const stat = (Array.isArray(row.stats) ? row.stats : []).find((entry) => entry.key === key);

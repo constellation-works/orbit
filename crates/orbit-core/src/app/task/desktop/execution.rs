@@ -7,18 +7,18 @@
 //! terminal settlement or the handoff the owner accepted from it. A run with
 //! the same id in this machine's own store is a different run and proves
 //! nothing about it.
+
 use orbit_common::OrbitError;
 use orbit_engine::HostEnvironment;
 use orbit_engine::PullRequestStatus;
 use orbit_store::contract::{ClaimInspection, ClaimRun, ClaimSettlementKind, ExecutionClaimPhase};
-use orbit_types::{
-    task::Task,
-    workflow::handoff::{AcceptedHandoff, HandoffDelivery},
-};
+use orbit_types::task::Task;
+use orbit_types::workflow::handoff::{AcceptedHandoff, HandoffDelivery};
 
 use super::validation::invalid;
-use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// A linked run another machine executed, with the owner's evidence for it.
 pub(crate) struct ForeignExecution {
@@ -113,7 +113,7 @@ impl HandoffPullRequest {
 /// executed it; `None` when no run is linked or this machine ran it. An
 /// unknown local identity never matches a recorded host.
 pub(crate) fn desktop_foreign_execution(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<Option<ForeignExecution>, OrbitError> {
     let (Some(run_id), Some(location)) = (&task.job_run_id, &task.job_run_machine) else {
@@ -157,23 +157,35 @@ pub(crate) fn desktop_foreign_execution(
 /// than found in a bounded recent-PR listing. A failed lookup names its
 /// cause.
 pub(crate) fn read_pull_request_status(
-    rt: &OrbitRuntime,
+    rt: &Run,
     selector: &str,
 ) -> Result<PullRequestStatus, OrbitError> {
-    let response = rt
-        .engine_host()
-        .run_private_vcs_operation(
-            "pr.status",
-            serde_json::json!({
-                "pr": selector,
-                "workspace_path": rt.paths().repo_root.to_string_lossy(),
-            }),
-        )
-        .map_err(|error| {
-            invalid(&format!(
-                "pull request {selector} could not be read from the provider: {error}"
-            ))
-        })?;
+    observe_pull_request_status(rt, selector)
+        .map_err(|error| pull_request_unreadable(selector, &error))
+}
+
+/// The refusal for a pull request the provider could not be asked about.
+pub(crate) fn pull_request_unreadable(selector: &str, error: &OrbitError) -> OrbitError {
+    invalid(&format!(
+        "pull request {selector} could not be read from the provider: {error}"
+    ))
+}
+
+/// [`read_pull_request_status`] that returns the provider's own failure.
+/// An observation that decides a verdict uses it to tell a lookup the
+/// provider could not answer (an outage, a credential or permission fault)
+/// from a pull request that answers differently than the candidate needs.
+pub(crate) fn observe_pull_request_status(
+    rt: &Run,
+    selector: &str,
+) -> Result<PullRequestStatus, OrbitError> {
+    let response = rt.engine_host().run_private_vcs_operation(
+        "pr.status",
+        serde_json::json!({
+            "pr": selector,
+            "workspace_path": rt.base().paths().repo_root.to_string_lossy(),
+        }),
+    )?;
     Ok(PullRequestStatus::from_status_response(&response))
 }
 
@@ -181,7 +193,7 @@ pub(crate) fn read_pull_request_status(
 /// answer must identify that delivery: its number, repository, source
 /// branch and landing branch.
 pub(crate) fn observe_handoff_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     number: u64,
     accepted: &AcceptedHandoff,
 ) -> Result<HandoffPullRequest, OrbitError> {

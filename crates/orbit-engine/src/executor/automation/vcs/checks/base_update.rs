@@ -4,8 +4,9 @@ use orbit_common::OrbitError;
 use orbit_types::plugin::is_full_commit_id;
 use std::path::Path;
 
-use super::super::git::{git_command_success, git_output};
-use super::super::pr_answers::PullRequestStatus;
+use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::git::{git_command_success, git_output};
+use crate::executor::automation::vcs::pr_answers::PullRequestStatus;
 
 /// A pull request the forge reports merged, and the head its stopped
 /// delivery published.
@@ -26,7 +27,7 @@ pub struct MergedBaseRefresh<'a> {
 }
 
 pub(super) fn contains(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     ancestor: &str,
     descendant: &str,
@@ -40,7 +41,7 @@ pub(super) fn contains(
 /// landing ref contains and exactly the clean tree of its parents.
 /// Any answer this cannot read is a refusal.
 pub(in crate::executor::automation::vcs) fn verified_base_update(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     candidate: &str,
     head: &str,
@@ -97,7 +98,7 @@ pub(in crate::executor::automation::vcs) fn verified_base_update(
 /// commit contained in `base_branch` (including a regular edit commit, a
 /// conflict resolution, or merging a non-base branch) is refused.
 pub fn verify_refreshed_head_from_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     reviewed_head: &str,
     head: &str,
@@ -114,8 +115,12 @@ pub fn verify_refreshed_head_from_base(
     let has_remote = git_command_success(process_env, workspace, &["remote", "get-url", "origin"])
         .unwrap_or(false);
     let landing_ref = if has_remote {
-        super::super::git::fetch_remote_base(process_env, workspace, base_branch)
-            .map_err(|error| format!("could not fetch base branch '{base_branch}': {error}"))?;
+        crate::executor::automation::vcs::git::fetch_remote_base(
+            process_env,
+            workspace,
+            base_branch,
+        )
+        .map_err(|error| format!("could not fetch base branch '{base_branch}': {error}"))?;
         format!("origin/{base_branch}")
     } else {
         base_branch.to_string()
@@ -183,7 +188,7 @@ pub fn verify_refreshed_head_from_base(
 /// base never stands in for a successful fetch. Source and native evidence
 /// continue to describe the original immutable accepted candidate.
 pub(in crate::executor::automation::vcs) fn verify_published_base_update(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     candidate: &orbit_types::workflow::handoff::HandoffCandidate,
     status: &PullRequestStatus,
@@ -195,7 +200,7 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
     else {
         return Err(refuse("published delivery required".into()));
     };
-    super::super::pr_answers::DeliveryPin::pinned(
+    crate::executor::automation::vcs::pr_answers::DeliveryPin::pinned(
         &candidate.source_branch,
         &candidate.base_branch,
         &candidate.candidate.commit,
@@ -221,7 +226,11 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
     }
     let remote = git_command_success(process_env, workspace, &["remote", "get-url", "origin"])?;
     let landing_ref = if remote {
-        super::super::git::fetch_remote_base(process_env, workspace, &candidate.landing_branch)?;
+        crate::executor::automation::vcs::git::fetch_remote_base(
+            process_env,
+            workspace,
+            &candidate.landing_branch,
+        )?;
         format!("origin/{}", candidate.landing_branch)
     } else {
         candidate.landing_branch.clone()
@@ -270,8 +279,8 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
         }
     }
     if matches!(
-        super::super::pr_answers::classify_pr_state(status),
-        super::super::pr_answers::PrMergeState::Merged
+        crate::executor::automation::vcs::pr_answers::classify_pr_state(status),
+        crate::executor::automation::vcs::pr_answers::PrMergeState::Merged
     ) {
         let merge = status
             .merge_commit
@@ -305,7 +314,7 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
 /// branch, then the pull request's retained ref. Fetch failures are not
 /// answers; the caller's later reads refuse an object still missing.
 fn fetch_provider_head(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     head: &str,
     source_branch: &str,
@@ -340,7 +349,7 @@ fn fetch_provider_head(
 /// the clean merge of `head` into the merge's first parent, the landing
 /// branch tip it merged onto. Returns that first parent.
 fn merge_delivers_head(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     merge: &str,
     head: &str,
@@ -389,7 +398,7 @@ fn merge_delivers_head(
 /// Any commit outside the candidate plus base, an unreadable object or an
 /// unclean merge refuses.
 pub fn verify_merged_base_refresh(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     refresh: &MergedBaseRefresh<'_>,
 ) -> Result<(), OrbitError> {
@@ -410,7 +419,11 @@ pub fn verify_merged_base_refresh(
     }
     let remote = git_command_success(process_env, workspace, &["remote", "get-url", "origin"])?;
     let landing_ref = if remote {
-        super::super::git::fetch_remote_base(process_env, workspace, refresh.landing_branch)?;
+        crate::executor::automation::vcs::git::fetch_remote_base(
+            process_env,
+            workspace,
+            refresh.landing_branch,
+        )?;
         fetch_provider_head(
             process_env,
             workspace,

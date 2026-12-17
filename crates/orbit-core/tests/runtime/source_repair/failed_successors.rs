@@ -40,8 +40,9 @@ fn audit_started(f: &Fixture, run: &JobRun, step_id: &str) {
         kind,
     };
     f.runtime
+        .stored()
         .insert_v2_audit_event(&orbit_core::test_support::V2AuditEventInsertParams {
-            workspace_id: f.runtime.workspace_id().unwrap(),
+            workspace_id: f.runtime.base().workspace_id().unwrap(),
             event_id: event.envelope.event_id.clone(),
             source: "v2_envelope".into(),
             schema_version: 1,
@@ -69,11 +70,11 @@ fn failed_pre_adoption(f: &Fixture, settle: bool) -> (JobRun, PathBuf) {
         )
         .unwrap();
     let (mut run, setup) = next(f);
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &run.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &run.run_id)
         .unwrap()
         .unwrap();
     state.record_step(ADOPTION, JobRunState::Failed, None, None);
-    orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &run.run_id, &state).unwrap();
     for step in ["worktree", "resume_candidate"] {
         audit_started(f, &run, step);
     }
@@ -96,6 +97,7 @@ fn failed_pre_adoption(f: &Fixture, settle: bool) -> (JobRun, PathBuf) {
 fn step_row(f: &Fixture, run: &JobRun, index: usize, target: Option<&str>) {
     let Some(target) = target else {
         f.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
@@ -129,10 +131,11 @@ fn step_row(f: &Fixture, run: &JobRun, index: usize, target: Option<&str>) {
 }
 
 fn refused_inspection(f: &Fixture, case: &str) -> String {
-    match f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-    {
+    match orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    ) {
         Ok(inspection) => panic!("{case}: inspection was accepted: {inspection}"),
         Err(error) => error.to_string(),
     }
@@ -143,13 +146,20 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
     publication(&mut f);
     requeue(&mut f);
     let source_before = serde_json::to_value(
-        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+        orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap(),
     )
     .unwrap();
-    let (mut first, _) = failed_pre_adoption(&f, true);
+    let (first, _) = failed_pre_adoption(&f, true);
+    // `save_run` derives a terminal run's duration from its wall-clock
+    // timing, which can land on any value. Pin it to 42 ms, the value a fixed
+    // edit to 42 would silently repeat, so the change below must be made
+    // relative to the stored row.
+    let mut pinned = first.clone();
+    pinned.duration_ms = Some(42);
+    save_run(&f, &pinned);
     let (second, _) = failed_pre_adoption(&f, true);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task)
+        task::get_task(f.runtime.stored(), &f.task)
             .unwrap()
             .job_run_id
             .as_deref(),
@@ -163,10 +173,12 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
         binding["superseded"]["run_id"], second.run_id,
         "the current binding names the acknowledged chain"
     );
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding))
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.submit(binding),
+    )
+    .unwrap();
     assert_eq!(result["retry_source_run_id"], f.source.run_id);
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);
@@ -183,8 +195,12 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
     assert_eq!(resumed["prior_pull_request"], "17");
 
     // The digest covers the older member too, not only the current binding.
-    first.duration_ms = Some(42);
-    save_run(&f, &first);
+    let mut changed = orbit_core::test_support::EngineHost::new(&f.runtime)
+        .get_job_run(&first.run_id)
+        .unwrap()
+        .unwrap();
+    changed.duration_ms = Some(changed.duration_ms.map_or(1, |ms| ms + 1));
+    save_run(&f, &changed);
     let refused = execute_deterministic_action(
         &orbit_core::test_support::EngineHost::new(&f.runtime),
         "candidate_resume",
@@ -201,7 +217,7 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
     );
     assert_eq!(
         serde_json::to_value(
-            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap()
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap()
         )
         .unwrap(),
         source_before,
@@ -230,10 +246,10 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
     let accepted = f.inspect();
     assert_eq!(accepted["superseded"]["run_id"], second.run_id);
 
-    let first_state = orbit_core::app::run::read_run_state(&f.runtime, &first.run_id)
+    let first_state = orbit_core::app::run::read_run_state(f.runtime.stored(), &first.run_id)
         .unwrap()
         .unwrap();
-    let second_state = orbit_core::app::run::read_run_state(&f.runtime, &second.run_id)
+    let second_state = orbit_core::app::run::read_run_state(f.runtime.stored(), &second.run_id)
         .unwrap()
         .unwrap();
     let stopped = "conclusively stopped cancelled, failed or held owner-local replacement";
@@ -347,11 +363,12 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
             (&second, &second_state)
         };
         let mut run =
-            orbit_core::app::run::show_job_run_observed(&f.runtime, &member.run_id).unwrap();
+            orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &member.run_id)
+                .unwrap();
         let mut state = member_state.clone();
         mutate(&mut run, &mut state);
         save_run(&f, &run);
-        orbit_core::app::run::write_run_state(&f.runtime, &member.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &member.run_id, &state).unwrap();
         if expected.is_empty() {
             assert_eq!(f.inspect()["superseded"]["run_id"], second.run_id, "{case}");
         } else {
@@ -359,13 +376,15 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
             assert!(refused.contains(expected), "{case}: {refused}");
         }
         save_run(&f, member);
-        orbit_core::app::run::write_run_state(&f.runtime, &member.run_id, member_state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &member.run_id, member_state)
+            .unwrap();
     }
     f.inspect();
 
     // 2 and 3: an earlier member that ran on another machine.
     let origin = |machine: &str| {
         f.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
@@ -436,7 +455,7 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
         "{refused}"
     );
     assert!(
-        !task::get_task_history(&f.runtime, &f.task)
+        !task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .any(|entry| entry.event == "source_repair_reserved"),

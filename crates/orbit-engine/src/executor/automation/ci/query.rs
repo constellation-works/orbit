@@ -15,6 +15,7 @@ use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_tools::{github_cli, github_quota};
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -131,6 +132,10 @@ pub(super) trait CiQueries {
     /// Recent runs across the whole repository, without a branch filter.
     fn repository_runs(&self, limit: u64) -> Result<Vec<Value>, OrbitError>;
     fn run_view(&self, run_id: &str) -> Result<Value, OrbitError>;
+    /// A run and its job statuses, without auxiliary runner-label requests.
+    fn run_job_statuses(&self, run_id: &str) -> Result<Value, OrbitError> {
+        self.run_view(run_id)
+    }
     /// `cached_view` is the already-verified, projected payload a caller
     /// obtained from [`Self::run_view`] for this exact run, if any. Passing
     /// it lets the per-job log fallback skip re-querying `gh run view` for
@@ -153,14 +158,107 @@ pub(super) trait CiQueries {
     fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool, OrbitError>;
 }
 
+/// One sweep's reads of run views. Investigation fetches a failing run's view,
+/// and the base-job observation then reads the same run; serving that second
+/// read from the first keeps GitHub from being asked twice for one run.
+pub(super) struct RunViewMemo<'a, Q: ?Sized> {
+    inner: &'a Q,
+    views: RefCell<BTreeMap<String, Value>>,
+}
+
+impl<'a, Q: ?Sized> RunViewMemo<'a, Q> {
+    pub(super) fn new(inner: &'a Q) -> Self {
+        Self {
+            inner,
+            views: RefCell::new(BTreeMap::new()),
+        }
+    }
+
+    fn cached(&self, run_id: &str) -> Option<Value> {
+        self.views.borrow().get(run_id).cloned()
+    }
+}
+
+impl<Q: CiQueries + ?Sized> CiQueries for RunViewMemo<'_, Q> {
+    fn auth_status(&self) -> AuthStatus {
+        self.inner.auth_status()
+    }
+
+    fn repo_view(&self) -> Result<Value, OrbitError> {
+        self.inner.repo_view()
+    }
+
+    fn open_pull_requests(&self, limit: u64) -> Result<Vec<Value>, OrbitError> {
+        self.inner.open_pull_requests(limit)
+    }
+
+    fn closed_pull_requests(&self, limit: u64) -> Result<Vec<Value>, OrbitError> {
+        self.inner.closed_pull_requests(limit)
+    }
+
+    fn closed_pull_requests_for_branch(&self, branch: &str) -> Result<Vec<Value>, OrbitError> {
+        self.inner.closed_pull_requests_for_branch(branch)
+    }
+
+    fn open_pull_requests_for_branch(&self, branch: &str) -> Result<Vec<Value>, OrbitError> {
+        self.inner.open_pull_requests_for_branch(branch)
+    }
+
+    fn repository_runs(&self, limit: u64) -> Result<Vec<Value>, OrbitError> {
+        self.inner.repository_runs(limit)
+    }
+
+    fn run_view(&self, run_id: &str) -> Result<Value, OrbitError> {
+        if let Some(view) = self.cached(run_id) {
+            return Ok(view);
+        }
+        let view = self.inner.run_view(run_id)?;
+        self.views
+            .borrow_mut()
+            .insert(run_id.to_string(), view.clone());
+        Ok(view)
+    }
+
+    fn run_job_statuses(&self, run_id: &str) -> Result<Value, OrbitError> {
+        match self.cached(run_id) {
+            Some(view) => Ok(view),
+            None => self.inner.run_job_statuses(run_id),
+        }
+    }
+
+    fn run_logs(
+        &self,
+        run_id: &str,
+        job_id: u64,
+        scope: LogScope,
+        max_bytes: usize,
+        cached_view: Option<&Value>,
+    ) -> Result<RunLog, OrbitError> {
+        self.inner
+            .run_logs(run_id, job_id, scope, max_bytes, cached_view)
+    }
+
+    fn job_concurrency_cancellation(&self, job_id: u64) -> Result<Option<String>, OrbitError> {
+        self.inner.job_concurrency_cancellation(job_id)
+    }
+
+    fn remote_branch_heads(&self) -> Result<RemoteBranchHeads, OrbitError> {
+        self.inner.remote_branch_heads()
+    }
+
+    fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool, OrbitError> {
+        self.inner.is_ancestor(ancestor, descendant)
+    }
+}
+
 /// The production implementation: `gh` and `git`, run on the host.
 pub(super) struct HostCiQueries {
-    process_env: orbit_common::Env,
+    process_env: crate::context::DeliverySettings,
     repo_root: PathBuf,
 }
 
 impl HostCiQueries {
-    pub(super) fn new(process_env: orbit_common::Env, repo_root: &Path) -> Self {
+    pub(super) fn new(process_env: crate::context::DeliverySettings, repo_root: &Path) -> Self {
         Self {
             process_env,
             repo_root: repo_root.to_path_buf(),
@@ -292,6 +390,11 @@ impl CiQueries for HostCiQueries {
     }
 
     fn run_view(&self, run_id: &str) -> Result<Value, OrbitError> {
+        self.run_job_statuses(run_id)
+            .map(|view| self.with_runner_labels(view, run_id))
+    }
+
+    fn run_job_statuses(&self, run_id: &str) -> Result<Value, OrbitError> {
         let request = github_cli::run_view_request(&json!({"run": run_id}))?;
         let stdout = run_gh(&self.process_env, &self.repo_root, request, "gh run view")?;
         let view =
@@ -307,7 +410,7 @@ impl CiQueries for HostCiQueries {
                 "gh run view returned a different or missing run identity".to_string(),
             ));
         }
-        Ok(self.with_runner_labels(view, run_id))
+        Ok(view)
     }
 
     fn run_logs(
@@ -323,7 +426,7 @@ impl CiQueries for HostCiQueries {
         )?
         .in_directory(&self.repo_root.to_string_lossy());
         let read = github_cli::read_run_log_guarded(
-            &self.process_env,
+            self.process_env.command_inputs(),
             &requests,
             github_cli::LogReadBounds::new(max_bytes),
             cached_view,
@@ -370,7 +473,7 @@ impl CiQueries for HostCiQueries {
     }
 
     fn remote_branch_heads(&self) -> Result<RemoteBranchHeads, OrbitError> {
-        let output = super::super::vcs::git::git_output(
+        let output = crate::executor::automation::vcs::git::git_output(
             &self.process_env,
             &self.repo_root,
             &["ls-remote", "--heads", "origin"],
@@ -383,7 +486,7 @@ impl CiQueries for HostCiQueries {
     /// Answered from the host checkout. A run commit this checkout has not
     /// fetched yet is fetched by object id first; that writes no ref.
     fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool, OrbitError> {
-        use super::super::vcs::git::{git_command_success, git_success};
+        use crate::executor::automation::vcs::git::{git_command_success, git_success};
 
         for sha in [ancestor, descendant] {
             if sha.len() != 40 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {

@@ -8,11 +8,11 @@ use orbit_types::workflow::automation::ConditionGuardMiss;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use super::super::loader::LoadedRoutine;
 use super::contract::{RoutineDispatch, RoutineSweepReport, RunOwnerLiveness, SweepOptions};
 use super::core::BREAKER_BYPASS_FIRE_REASON;
 use super::report::{action, duration_from_minutes, failure_report, skipped};
 use crate::condition::GuardVerdict;
+use crate::routines::loader::LoadedRoutine;
 
 pub(super) struct FireRequest<'a> {
     pub(super) slot: &'a str,
@@ -109,12 +109,22 @@ pub(super) fn fire(
     }
 
     let actor = format!("routine/{name}");
-    match dispatch.submit(
-        &routine.source_orbit_dir,
-        definition.target.job_name(),
-        &actor,
-        slot,
-    ) {
+    let submitted = match definition.binding.as_deref() {
+        Some(binding) => dispatch.submit_bound(
+            &routine.source_orbit_dir,
+            definition.target.job_name(),
+            &actor,
+            slot,
+            binding,
+        ),
+        None => dispatch.submit(
+            &routine.source_orbit_dir,
+            definition.target.job_name(),
+            &actor,
+            slot,
+        ),
+    };
+    match submitted {
         Ok(run_id) => {
             store.write(|tx| {
                 tx.routine().update_fire(

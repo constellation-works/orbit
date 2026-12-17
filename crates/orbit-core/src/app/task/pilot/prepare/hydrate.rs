@@ -8,7 +8,7 @@ use super::repilot;
 use super::run::{Hydrated, Prep, Retained, Selection, task_snapshot};
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
-use crate::app::task::pilot::validation_tools::ImplementationLane;
+use crate::app::task::pilot::validation_tool::ImplementationLane;
 use crate::app::task::pilot::{
     AGENT_CORPUS_MAPPING, COMMENT_HYGIENE_BATCH, CONTEXT_CREATION_IDENTITY,
     CONTEXT_CREATION_SELECTORS, OPERATOR_TOOL_CANDIDATES, REQUIRED_EXISTING_SELECTORS,
@@ -62,11 +62,11 @@ impl Prep<'_> {
         let history_len = if self.explicit_mode() {
             selection.history_lens.get(&task_id).copied().unwrap_or(0)
         } else {
-            task::get_task_history(runtime, &task_id)
+            task::get_task_history(runtime.stored(), &task_id)
                 .map_err(|error| self.fail(error))?
                 .len()
         };
-        let task = task::get_task(runtime, &task_id).map_err(|error| self.fail(error))?;
+        let task = task::get_task(runtime.stored(), &task_id).map_err(|error| self.fail(error))?;
         if !self.explicit_mode() {
             if let Some(outcome) = repilot::left_automatic_selection(
                 &snapshot,
@@ -86,7 +86,7 @@ impl Prep<'_> {
         }
         if comment_hygiene::is_comment_hygiene_batch_task(&task) {
             snapshot[COMMENT_HYGIENE_BATCH] = comment_hygiene::prepare_comment_hygiene_batch(
-                runtime,
+                runtime.stored(),
                 workspace_root,
                 &task,
                 source,
@@ -94,10 +94,10 @@ impl Prep<'_> {
         }
         if corpus_mapping::template_depends_on_corpus(&task.description, &task.tags) {
             snapshot[AGENT_CORPUS_MAPPING] =
-                corpus_mapping::effective_mapping(runtime.legacy_pilot_corpus_mapping());
+                corpus_mapping::effective_mapping(runtime.base().legacy_pilot_corpus_mapping());
         }
-        let creation =
-            task::context_creation_state(runtime, &task).map_err(|error| self.fail(error))?;
+        let creation = task::context_creation_state(runtime.stored(), &task)
+            .map_err(|error| self.fail(error))?;
         snapshot[CONTEXT_CREATION_SELECTORS] = json!(creation.selectors());
         snapshot[CONTEXT_CREATION_IDENTITY] = json!(creation.identity());
         let required_existing = super::required_existing::required_existing_selectors(
@@ -114,7 +114,7 @@ impl Prep<'_> {
         // may re-check a held assessment instead of piloting in full.
         if self.explicit_mode() {
             crate::app::task::pilot::recheck::plan(
-                runtime,
+                runtime.stored(),
                 workspace_root,
                 &task,
                 source.map(|source| source.source_revision.as_str()),
@@ -156,7 +156,7 @@ impl Prep<'_> {
             snapshot,
             crew: (
                 crate::runtime::engine::crew::normalized_task_crew(task.crew.as_deref()),
-                crate::app::task::pilot::pilot_effort_key(runtime, task.complexity),
+                crate::app::task::pilot::pilot_effort_key(runtime.base(), task.complexity),
                 task.complexity,
             ),
         }))
@@ -169,19 +169,19 @@ impl Prep<'_> {
 pub(in crate::app::task::pilot) mod hydration_test_hook {
     use std::cell::RefCell;
 
-    use crate::OrbitRuntime;
+    use crate::runtime::Run;
 
-    type Hook = Box<dyn FnOnce(&OrbitRuntime)>;
+    type Hook = Box<dyn FnOnce(&Run)>;
 
     thread_local! {
         static HOOK: RefCell<Option<Hook>> = RefCell::new(None);
     }
 
-    pub(in crate::app::task::pilot) fn install(hook: impl FnOnce(&OrbitRuntime) + 'static) {
+    pub(in crate::app::task::pilot) fn install(hook: impl FnOnce(&Run) + 'static) {
         HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
     }
 
-    pub(super) fn run(runtime: &OrbitRuntime) {
+    pub(super) fn run(runtime: &Run) {
         if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
             hook(runtime);
         }

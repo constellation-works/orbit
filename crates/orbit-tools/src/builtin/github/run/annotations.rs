@@ -21,10 +21,10 @@ const CONCURRENCY_CANCELLATION_PREFIX: &str = "Canceling since a higher priority
 
 /// `gh api repos/{owner}/{repo}/check-runs/<job>/annotations`.
 pub fn build_exec_request(input: &Value) -> Result<ExecRequest, OrbitError> {
-    let job = super::super::require_numeric_id(input, "job")?;
+    let job = crate::builtin::github::require_numeric_id(input, "job")?;
     let endpoint = format!(
         "repos/{}/check-runs/{job}/annotations",
-        super::super::repository_path(input)?
+        crate::builtin::github::repository_path(input)?
     );
     let args = vec![
         "api".to_string(),
@@ -34,7 +34,7 @@ pub fn build_exec_request(input: &Value) -> Result<ExecRequest, OrbitError> {
         "-F".to_string(),
         format!("per_page={ANNOTATIONS_PAGE_SIZE}"),
     ];
-    Ok(super::super::gh_exec_request(
+    Ok(crate::builtin::github::gh_exec_request(
         args,
         None,
         TIMEOUT_DEFAULT_MS,

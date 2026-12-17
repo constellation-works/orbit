@@ -13,16 +13,16 @@ use super::pilot::PilotRequestMode;
 use super::show::show;
 use super::write::TaskWriteOutput;
 use super::{TaskDispatchPort, TaskReviewPort, ToolCall};
-use crate::OrbitRuntime;
 use crate::app::port::{TaskJob, TaskReview};
 use crate::app::task;
 use crate::app::tool_fields::serialize_error;
+use crate::runtime::Run;
 
 /// Run one migrated task verb. A write also answers the id it persisted, for
 /// the redaction audit. A resident action key comes from the authenticated
 /// broker and records that the live cycle held the right this write needs.
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     call: ToolCall<'_>,
     verb: TaskVerb,
     input: Value,
@@ -37,9 +37,7 @@ pub(super) fn dispatch(
     let input = verb.spec().parse_input(input)?;
     let resident_cycle_admitted = call.resident_action_key.is_some();
     // A managed agent's declared context, read once for the verbs that refuse it.
-    let managed_agent = orbit_common::governance::authorization::agent_context_declared(
-        runtime.execution_env_policy().process_env(),
-    );
+    let managed_agent = runtime.base().environment().agent_context_declared;
     let read = |value: Result<Value, OrbitError>| value.map(|value| (value, None));
     let written = |output: Result<TaskWriteOutput, OrbitError>| {
         output.map(|output| (output.response, Some(output.persisted_id)))
@@ -59,11 +57,11 @@ pub(super) fn dispatch(
             "artifact preparation dispatch invariant violated".into(),
         )),
         TaskVerb::ArtifactGet => read(super::read::artifact_get(
-            runtime,
+            runtime.stored(),
             call.caller.session_context,
             &input,
         )),
-        TaskVerb::LocksList => read(crate::runtime::stored::locks::list(runtime)),
+        TaskVerb::LocksList => read(crate::runtime::stored::locks::list(runtime.stored())),
         TaskVerb::LocksReserve => read(job.reserve_task_locks(
             input.into_value(),
             call.caller.agent,
@@ -71,19 +69,20 @@ pub(super) fn dispatch(
             call.caller.reservation_owner,
         )),
         TaskVerb::LocksRelease => read(crate::runtime::stored::locks::release(
-            runtime,
+            runtime.stored(),
             input.into_value(),
             call.caller.agent,
             call.caller.model,
         )),
         TaskVerb::List => read(list(runtime, &input)),
-        TaskVerb::Eligible => read(eligible(runtime, &input)),
+        TaskVerb::Eligible => read(eligible(runtime.stored(), &input)),
         TaskVerb::Show => read(show(runtime, &input)),
-        TaskVerb::Lint => read(lint(runtime, &input)),
+        TaskVerb::Lint => read(lint(runtime.stored(), &input)),
         TaskVerb::ReviewReset => reviewed(review.reset_review(input.as_value())),
         TaskVerb::Repilot => {
             if !resident_cycle_admitted {
                 runtime
+                    .stored()
                     .admit_operator_operation("orbit.task.repilot", call.caller.session_context)?;
             }
             let id = input.required_string("id")?;
@@ -183,7 +182,7 @@ pub(super) fn dispatch(
             call.caller.agent,
             call.caller.model,
         )),
-        TaskVerb::Delete => read(delete(runtime, &input)),
+        TaskVerb::Delete => read(delete(runtime.stored(), &input)),
     }
 }
 

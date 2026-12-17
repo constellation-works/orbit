@@ -346,23 +346,23 @@
       "outcome": "passed"
     },
     {
-      "command": "./scripts/check-ci-macos.sh",
+      "command": "./scripts/ci/check-ci-macos.sh",
       "outcome": "passed"
     },
     {
-      "command": "python3 scripts/check-doc-links.py",
+      "command": "python3 scripts/docs/check-doc-links.py",
       "outcome": "passed"
     },
     {
-      "command": "./scripts/check-orphan-modules.sh",
+      "command": "./scripts/rust-style/check-orphan-modules.sh",
       "outcome": "passed"
     },
     {
-      "command": "python3 scripts/check-windows-portability.py",
+      "command": "python3 scripts/portability/check-windows-portability.py",
       "outcome": "passed"
     },
     {
-      "command": "python3 scripts/unit-test-inventory.py --check scripts/unit-test-baseline.json",
+      "command": "python3 scripts/test-guards/unit-test-inventory.py --check scripts/test-guards/unit-test-baseline.json",
       "outcome": "passed"
     },
     {
@@ -402,7 +402,7 @@
     "All 34 owned identities are reconciled individually: 32 relocated identities are absent from src and the baseline, with 32 passing boundary cases; two SSH identities retain specific private budget/probe admissions and pass in the library suite.",
     "All 24 originally admitted function bodies match the starting HEAD byte-for-byte and pass in the 26-test library suite. Required private seams and child entry points remain. Production edits delete only cfg(test) helpers; no behavior, dependency or visibility expansion.",
     "The regenerated orbit-web baseline exactly matches 26 current identities; every other crate record is unchanged. Empty modules and unused test support are removed, and both admission/layout documentation and the per-identity report are updated. Focused lint, formatter, inventory and supporting guardrails passed; the four required gates belong to pipeline final validation and are not claimed passed.",
-    "No relocated orbit-web identity or file is named by ci-macos.yml filters, so the workflow needs no change. ./scripts/check-ci-macos.sh passed on this native Mac host. Two existing QA inventory Node command paths now name the relocated JavaScript fixtures."
+    "No relocated orbit-web identity or file is named by ci-macos.yml filters, so the workflow needs no change. ./scripts/ci/check-ci-macos.sh passed on this native Mac host. Two existing QA inventory Node command paths now name the relocated JavaScript fixtures."
   ],
   "reconciliation": {
     "starting_head": "9ad59080955cb86df219b0bbfc1d11ba80d34417",
@@ -455,8 +455,8 @@
       "docs/design-patterns/test_layout.md",
       "docs/design-patterns/test_strategy.md",
       "docs/agents/records/reviews/unit-test-admission-orbit-web-2026-10-13.json",
-      "scripts/qa-full-sweep-inventory.json",
-      "scripts/unit-test-baseline.json"
+      "scripts/qa/qa-full-sweep-inventory.json",
+      "scripts/test-guards/unit-test-baseline.json"
     ],
     "outside_initial_selectors": "Crate-root integration modules and their relocated JS fixtures, source module declarations and unused test helpers, admission/layout documentation, per-identity report, and QA inventory command paths are necessary to complete the owned relocations.",
     "scratch": ".orbit/tmp/ contains only ignored run-scoped scripts and validation logs. No run-owned non-deliverable paths remain outside scratch. No pre-existing edits were present. Changes remain uncommitted.",

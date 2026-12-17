@@ -19,13 +19,13 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskComment, TaskHistoryEntry, TaskStatus};
-use orbit_types::workflow::{ResidentCheckpoint, ResidentComment};
+use orbit_types::workflow::ResidentCheckpoint;
 
-use super::{ResidentMandateState, resident_mandate_ended};
-use crate::OrbitRuntime;
+use super::{ResidentMandateState, due, resident_mandate_ended};
 use crate::app::task;
 use crate::app::task::task_status_transition_required_field;
 use crate::app::task::{DisabledCycleRoutine, ResidentMandateAttachment, TaskUpdateParams};
+use crate::runtime::Run;
 
 /// The outcome a checkpoint names to hand the mandate to its human.
 const RESIDENT_HANDOFF_OUTCOME: &str = "handoff";
@@ -51,7 +51,7 @@ pub(super) enum AssignmentHandoff {
 /// cycle-routine status. Attachment remains successful when activation
 /// cannot run or the routine is disabled.
 pub(super) fn finish_resident_mandate_attachment(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
 ) -> (Option<Task>, ResidentMandateAttachment) {
     let activated = activate_resident_assignment(rt, task_id);
@@ -66,13 +66,13 @@ pub(super) fn finish_resident_mandate_attachment(
 /// `in-progress`, returning the moved task. Anything else changes nothing.
 /// Never fails its caller: the mandate still works from its old status and
 /// the next cycle retries, so a refusal is only logged.
-pub(super) fn activate_resident_assignment(rt: &OrbitRuntime, task_id: &str) -> Option<Task> {
+pub(super) fn activate_resident_assignment(rt: &Run, task_id: &str) -> Option<Task> {
     let activate = || -> Result<Option<Task>, OrbitError> {
-        let task = task::get_task(rt, task_id)?;
+        let task = task::get_task(rt.stored(), task_id)?;
         if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
             return Ok(None);
         }
-        let history = task::get_task_history(rt, task_id)?;
+        let history = task::get_task_history(rt.stored(), task_id)?;
         let view = super::read::resident_view(rt, task.clone(), &history)?;
         if view.state().0 != ResidentMandateState::Active {
             return Ok(None);
@@ -111,7 +111,7 @@ pub fn with_resident_activation_signal_for_test<T>(
     operation()
 }
 
-fn resident_assignment_to_in_progress(rt: &OrbitRuntime, task: &Task) -> Result<Task, OrbitError> {
+fn resident_assignment_to_in_progress(rt: &Run, task: &Task) -> Result<Task, OrbitError> {
     #[cfg(feature = "test-support")]
     if let Ok(slot) = ACTIVATION_SIGNAL.lock()
         && let Some(signal) = slot.as_ref()
@@ -140,13 +140,13 @@ fn resident_assignment_to_in_progress(rt: &OrbitRuntime, task: &Task) -> Result<
 /// so taking it under the bundle lock would invert the order. The final
 /// `review` or `archived` write needs no admission and runs under the lock.
 pub(super) fn settle_resident_assignment(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     handoff: AssignmentHandoff,
     summary: Option<String>,
 ) -> Result<String, OrbitError> {
     if matches!(handoff, AssignmentHandoff::Review) {
-        let task = task::get_task(rt, task_id)?;
+        let task = task::get_task(rt.stored(), task_id)?;
         if task.status != TaskStatus::InProgress
             && task.status != TaskStatus::Review
             && !resident_mandate_ended(task.status)
@@ -155,8 +155,8 @@ pub(super) fn settle_resident_assignment(
             return Ok(format!("refused: {error}"));
         }
     }
-    task::with_task_write_locked(rt, task_id, || {
-        let task = task::get_task(rt, task_id)?;
+    task::with_task_write_locked(rt.stored(), task_id, || {
+        let task = task::get_task(rt.stored(), task_id)?;
         if task.status == TaskStatus::Review || resident_mandate_ended(task.status) {
             super::ConsensusLeader(rt).release(task_id)?;
             return Ok("already".into());
@@ -193,11 +193,11 @@ pub(super) fn settle_resident_assignment(
 /// execution summary the agent wrote and otherwise summarizing from the
 /// checkpoint. Returns what happened, or `None` when none is unsettled.
 pub(super) fn settle_resident_handoff(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<String>, OrbitError> {
-    let history = task::get_task_history(rt, task_id)?;
+    let history = task::get_task_history(rt.stored(), task_id)?;
     let deadline_stop = super::control::resident_control_from_history(&history)
         .ok()
         .and_then(|control| control.last)
@@ -216,11 +216,11 @@ pub(super) fn settle_resident_handoff(
             return Ok(Some(result));
         }
     }
-    let comments = task::get_task_comments(rt, task_id)?;
+    let comments = task::get_task_comments(rt.stored(), task_id)?;
     let Some(checkpoint) = unsettled_resident_handoff(task_id, &comments, &history) else {
         return Ok(None);
     };
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     let summary = task.execution_summary.trim().is_empty().then(|| {
         format!(
             "Resident handed off in cycle {}.\n\n{}",
@@ -238,15 +238,7 @@ fn unsettled_resident_handoff(
     comments: &[TaskComment],
     history: &[TaskHistoryEntry],
 ) -> Option<ResidentCheckpoint> {
-    let (at, checkpoint) =
-        comments.iter().rev().find_map(|comment| {
-            match ResidentComment::parse(&comment.message).ok()? {
-                ResidentComment::Checkpoint(checkpoint) if checkpoint.mandate == task_id => {
-                    Some((comment.at, *checkpoint))
-                }
-                _ => None,
-            }
-        })?;
+    let (at, checkpoint) = due::latest_checkpoint_with_time(task_id, comments)?;
     let settled = history
         .iter()
         .any(|entry| entry.to_status == Some(TaskStatus::Review) && entry.at >= at);

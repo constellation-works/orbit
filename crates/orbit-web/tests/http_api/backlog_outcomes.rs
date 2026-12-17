@@ -46,7 +46,7 @@ fn dated_task_with(
     .to_string();
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
+            &fixture.runtime.base().global_root(),
         ),
     )
     .unwrap();
@@ -65,6 +65,7 @@ fn dated_task_with(
     )
     .unwrap();
     let mut rows = vec![TaskEventRowV2 {
+        actor: None,
         at: steps[0].0 - Duration::minutes(1),
         to_status: Some(TaskStatus::Backlog),
         ..created.clone()
@@ -72,6 +73,7 @@ fn dated_task_with(
     let mut from = TaskStatus::Backlog;
     for (index, (at, to)) in steps.iter().enumerate() {
         rows.push(TaskEventRowV2 {
+            actor: None,
             event_id: format!("{}-{index}", created.event_id),
             at: *at,
             event_type: "status_changed".into(),
@@ -351,7 +353,7 @@ fn abandoned_and_blocked_tasks_do_not_corrupt_settled_actuals() {
                     .collect();
                 assert!(
                     record_backlog_forecast(
-                        &fixture.runtime,
+                        fixture.runtime.stored(),
                         StoredBacklogForecast {
                             workspace_id: String::new(),
                             forecast_at: done_at - Duration::hours(1) - Duration::minutes(minutes),
@@ -454,7 +456,7 @@ fn whole_forecast_baseline_scores_without_filling_withheld_adjusted_totals() {
             let store = |when, result: Value| {
                 assert!(
                     record_backlog_forecast(
-                        &fixture.runtime,
+                        fixture.runtime.stored(),
                         StoredBacklogForecast {
                             workspace_id: String::new(),
                             forecast_at: when,
@@ -615,7 +617,7 @@ fn subsecond_and_immediate_returns_stay_drawable() {
                 block_that_returned(&fixture, delay);
                 let id = backlog_task(&fixture, "Waiting", &["file:wait.rs"], &[], &[]);
                 let forecast = forecast(&fixture);
-                assert_eq!(forecast["model_version"], 25);
+                assert_eq!(forecast["model_version"], 26);
                 assert_eq!(
                     forecast["inputs"]["outcomes"]["episodes"],
                     json!({"blocked": 1, "delivered": 1})
@@ -703,7 +705,7 @@ fn forecast_queued_against(
     dated_task(&fixture, status, steps);
     let id = backlog_task(&fixture, label, &["file:queued.rs"], &[], &[]);
     let forecast = forecast(&fixture);
-    assert_eq!(forecast["model_version"], 25, "{label}");
+    assert_eq!(forecast["model_version"], 26, "{label}");
     assert_eq!(forecast["inputs"]["history_deliveries"], 5, "{label}");
     assert_eq!(forecast["forecast"]["tasks"], 1, "{label}");
     assert_eq!(
@@ -957,6 +959,7 @@ fn invocation_model(
     let run = format!("run-{id}-{}", end.timestamp());
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.clone(),
@@ -979,6 +982,7 @@ fn invocation_model(
         .unwrap();
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -1036,8 +1040,10 @@ fn stored_task_forecasts_count_failed_attempts_and_score_like_measures() {
             let cohort = &response["forecast"];
             assert_eq!(cohort["tasks"], 1, "{response}");
             let simulated = prediction(&response, &queued);
-            let stored = backlog_forecasts(&fixture.runtime, 1).unwrap().remove(0);
-            assert_eq!(stored.model_version, 25);
+            let stored = backlog_forecasts(fixture.runtime.stored(), 1)
+                .unwrap()
+                .remove(0);
+            assert_eq!(stored.model_version, 26);
             let tasks: Value = serde_json::from_str(&stored.tasks_json).unwrap();
             let task = &tasks[0]["forecast"];
             assert_eq!(tasks[0]["id"], queued.as_str());
@@ -1093,7 +1099,7 @@ fn stored_task_forecasts_count_failed_attempts_and_score_like_measures() {
                 let tasks = json!([{"id": retried, "complexity": "medium", "forecast": forecast}]);
                 assert!(
                     record_backlog_forecast(
-                        &fixture.runtime,
+                        fixture.runtime.stored(),
                         StoredBacklogForecast {
                             workspace_id: String::new(),
                             forecast_at: forecast_at - Duration::minutes(minutes),
@@ -1150,7 +1156,7 @@ fn age_task_metadata(
 ) {
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
+            &fixture.runtime.base().global_root(),
         ),
     )
     .unwrap();
@@ -1185,14 +1191,14 @@ fn age_task_metadata(
 fn append_terminal_comment(fixture: &Fixture, id: &str) {
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
+            &fixture.runtime.base().global_root(),
         ),
     )
     .unwrap();
     fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
-        fixture.runtime.workspace_id().unwrap(),
-        fixture.runtime.sqlite_store().unwrap(),
+        fixture.runtime.base().workspace_id().unwrap(),
+        fixture.runtime.stored().sqlite_store().unwrap(),
     )
     .unwrap()
     .task
@@ -1202,6 +1208,7 @@ fn append_terminal_comment(fixture: &Fixture, id: &str) {
         TaskHistoryUpdateParams {
             actor: "fixture".into(),
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "fixture".into(),
                 message: "Delivery evidence recorded after completion".into(),
@@ -1267,7 +1274,7 @@ fn mature_model10_cohort_keeps_retry_slot_hours_outside_the_sample_window() {
                 }]);
                 assert!(
                     record_backlog_forecast(
-                        &fixture.runtime,
+                        fixture.runtime.stored(),
                         StoredBacklogForecast {
                             workspace_id: String::new(),
                             forecast_at: at,
@@ -1383,7 +1390,7 @@ fn calibrated_origin_with_unmeasured_fix(
     });
     assert!(
         record_backlog_forecast(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             StoredBacklogForecast {
                 workspace_id: String::new(),
                 forecast_at: at - Duration::hours(2),
@@ -1522,7 +1529,7 @@ fn blocked_task_past_thin_return_cell_falls_back_to_wider_supported_basis() {
             backlog_task(&fixture, "Ready work", &["file:ready.rs"], &[], &[]);
 
             let body = forecast(&fixture);
-            assert_eq!(body["model_version"], 25);
+            assert_eq!(body["model_version"], 26);
             assert_eq!(body["coverage"]["return_tail_unsupported"], 0, "{body}");
             let row = prediction(&body, &blocked);
             assert!(row["unforecastable"].is_null(), "{row}");
@@ -1604,7 +1611,7 @@ fn blocked_task_past_every_return_observation_is_unforecastable_with_subset() {
             let free = backlog_task(&fixture, "Free work", &["file:free.rs"], &[], &[]);
 
             let body = forecast(&fixture);
-            assert_eq!(body["model_version"], 25);
+            assert_eq!(body["model_version"], 26);
             let coverage = &body["coverage"];
             assert_eq!(coverage["return_tail_unsupported"], 1, "{coverage}");
             assert_eq!(coverage["dependency_unforecastable"], 1, "{coverage}");

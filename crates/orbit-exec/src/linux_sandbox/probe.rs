@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use super::argv::base_namespace_args;
+use super::root::base_namespace_args;
 use super::types::BwrapProbeOutcome;
 use super::wrapper::{
     BUNDLED_BWRAP_PATH, BwrapSource, HOST_BWRAP_PATH, verified_bwrap_path,
@@ -167,7 +167,10 @@ fn probe_bwrap_now_for(identity: Option<(u32, u32)>) -> BwrapProbeMemo {
         Err(outcome) => return BwrapProbeMemo::Unsettled(outcome),
     };
     let trusted_path = source.path().to_string();
-    let args = base_namespace_args();
+    let args = match base_namespace_args() {
+        Ok(args) => args,
+        Err(error) => return BwrapProbeMemo::Unsettled(could_not_execute(source, error)),
+    };
     let mut capability_command = probe_command(source.path(), identity);
     capability_command.args(&args).arg("--").arg("/bin/true");
     let output = match run_probe(&mut capability_command) {

@@ -1,11 +1,12 @@
 //! The failure breaker's state machine against an injected clock [ORB-15639]:
 //! backoff arithmetic and half-open admission are pure, and a boundary test
 //! cannot step a real drain's clock through a cooldown.
+
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use orbit_store::contract::PullFailureStreak;
 use orbit_types::workflow::PullBreaker;
 
-use super::super::{BreakerGate, admits_request, breaker_gate, settle_breaker};
+use crate::unit::pull_drain::drain::{BreakerGate, admits_request, breaker_gate, settle_breaker};
 
 fn at(minutes: i64) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 10, 11, 16, 0, 0).unwrap() + Duration::minutes(minutes)

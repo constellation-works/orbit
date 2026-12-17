@@ -77,6 +77,7 @@ fn script_grants_need_the_operator_session_and_the_reviewed_digest() {
             assert!(
                 fixture
                     .runtime
+                    .stored()
                     .verified_script_grant("report")
                     .unwrap()
                     .is_none()
@@ -92,6 +93,7 @@ fn script_grants_need_the_operator_session_and_the_reviewed_digest() {
             assert!(
                 fixture
                     .runtime
+                    .stored()
                     .verified_script_grant("report")
                     .unwrap()
                     .is_none()

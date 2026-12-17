@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use super::dependency_delivery_cache;
 use super::{BacklogTaskExclusion, BacklogTaskExclusionReason};
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 pub(super) struct DependencyDeliveryContext<'a> {
     pub(super) env: &'a Env,

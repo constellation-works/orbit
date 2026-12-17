@@ -10,7 +10,7 @@ use std::str::FromStr;
 use super::for_each_run_id_chunk;
 use super::input_keys::parse_input_keys;
 use super::list_sql::JOB_RUN_COLUMNS;
-use crate::parse_timestamp;
+use crate::parse_timestamp_column;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -71,11 +71,11 @@ pub(super) fn row_to_job_run_with_input_keys(
         job_id: row.get(1)?,
         attempt: attempt as u32,
         state: parse_job_run_state(&state_raw, 3)?,
-        scheduled_at: parse_timestamp(&scheduled_raw)?,
-        started_at: parse_optional_timestamp(started_raw)?,
-        finished_at: parse_optional_timestamp(finished_raw)?,
+        scheduled_at: parse_timestamp_column(&scheduled_raw, 4)?,
+        started_at: parse_optional_timestamp(started_raw, 5)?,
+        finished_at: parse_optional_timestamp(finished_raw, 6)?,
         duration_ms: duration_ms.map(|value| value as u64),
-        created_at: parse_timestamp(&created_raw)?,
+        created_at: parse_timestamp_column(&created_raw, 8)?,
         pid: pid.map(|value| value as u32),
         pid_start_time: row.get(10)?,
         input: match input_keys {
@@ -181,8 +181,8 @@ pub(super) fn row_to_job_run_step_at(
         target_type: parse_job_target_type(&target_type_raw, offset + 1)?,
         target_id: row.get(offset + 2)?,
         state: parse_job_run_state(&state_raw, offset + 3)?,
-        started_at: parse_optional_timestamp(started_raw)?,
-        finished_at: parse_optional_timestamp(finished_raw)?,
+        started_at: parse_optional_timestamp(started_raw, offset + 4)?,
+        finished_at: parse_optional_timestamp(finished_raw, offset + 5)?,
         duration_ms: duration_ms.map(|value| value as u64),
         exit_code: row.get(offset + 7)?,
         // The `error_code` column is the typed code's storage; a record
@@ -243,8 +243,12 @@ fn parse_optional_json_with<T>(
     .transpose()
 }
 
-fn parse_optional_timestamp(raw: Option<String>) -> rusqlite::Result<Option<DateTime<Utc>>> {
-    raw.map(|raw| parse_timestamp(&raw)).transpose()
+fn parse_optional_timestamp(
+    raw: Option<String>,
+    index: usize,
+) -> rusqlite::Result<Option<DateTime<Utc>>> {
+    raw.map(|raw| parse_timestamp_column(&raw, index))
+        .transpose()
 }
 
 pub(super) fn parse_job_run_state(raw: &str, index: usize) -> rusqlite::Result<JobRunState> {

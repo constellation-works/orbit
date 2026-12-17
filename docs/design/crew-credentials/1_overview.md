@@ -3,7 +3,7 @@ title: Crew Credentials — Overview
 owner: claude
 created_date: 2026-10-20
 updated_date: 2026-11-28
-last_validated: 2026-11-28
+last_validated: 2026-12-08
 status: Draft
 stage: shipped
 next: "—"
@@ -25,8 +25,8 @@ auth-failure attribution to the failing crew account. No committed implementatio
 ## 1. Motivation
 
 Bearing: [`[execution.env]`](../../config/10-execution.md#executionenv--the-agent-subprocess-environment) is an
-allowlist of names, never values; [provider usage limits](../../config/06-crews.md#provider-usage-limits)
-and [auth recovery probes](../../config/08-providers.md#executor-authentication-recovery-probes) are keyed by
+allowlist of names, never values; [provider usage limits](../../config/20-provider-limits.md#provider-usage-limits)
+and [auth recovery probes](../../config/08-providers.md#re-admit-a-provider-after-an-authentication-failure) are keyed by
 provider account: the provider's default login, or a crew that sets `env`.
 
 ### The gap

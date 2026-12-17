@@ -25,6 +25,7 @@ use super::DispatchError;
 use super::boundary_guard::is_host_owned_path;
 use super::fingerprint::{GitWorktreeFingerprint, git_output_raw, git_stdout, git_stdout_bytes};
 use super::rebase_recovery::ResolutionIntent;
+use crate::context::VcsEnvironment;
 
 /// Git's buffer-is-binary heuristic: a NUL within the first 8000 bytes.
 const BINARY_SNIFF_BYTES: usize = 8000;
@@ -37,7 +38,7 @@ struct StageEntry {
 /// The authorized conflict paths that hold no repair: neither changed by
 /// this invocation (`changed`) nor repaired before it.
 pub(super) fn unrepaired_conflict_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     conflicting_paths: &[String],
     changed: &[String],
@@ -59,7 +60,7 @@ pub(super) fn unrepaired_conflict_paths(
 /// hold that exact blob and mode as a regular, marker-free file; a deletion
 /// must leave nothing at the path. Any mismatch refuses the whole intent.
 pub(super) fn adopt_resolution_intents(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     intents: &[ResolutionIntent],
     authorized: &[String],
@@ -123,7 +124,7 @@ pub(super) fn adopt_resolution_intents(
 /// Whether the worktree file's executable bit matches the stage mode, where
 /// Git tracks file modes at all.
 fn mode_matches(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     metadata: &fs::Metadata,
     mode: &str,
@@ -188,7 +189,7 @@ pub(super) fn earlier_companion_paths(
 /// as its resolution. Anything else (a symlink or
 /// directory in the way) is not adopted; the invocation must repair it.
 fn repaired_before_invocation(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     path: &str,
 ) -> Result<bool, DispatchError> {
@@ -232,7 +233,7 @@ fn repaired_before_invocation(
 
 /// The stopped merge's original worktree tree, when the Git strategy records it.
 pub(super) fn auto_merge_tree(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
 ) -> Result<Option<String>, DispatchError> {
     let output = git_output_raw(
@@ -247,7 +248,7 @@ pub(super) fn auto_merge_tree(
 
 /// Respect both the path attribute and the driver selected for unspecified paths.
 fn merge_driver(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     path: &str,
 ) -> Result<String, DispatchError> {
@@ -266,7 +267,7 @@ fn merge_driver(
 }
 
 fn conflict_stages(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     path: &str,
 ) -> Result<BTreeMap<u8, StageEntry>, DispatchError> {
@@ -305,7 +306,7 @@ fn conflict_stages(
 /// Whether a built-in text merge writes markers: both sides must exist and
 /// every present stage, including the ancestor, must be a regular text file.
 fn textual_merge(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     stages: &BTreeMap<u8, StageEntry>,
 ) -> Result<bool, DispatchError> {
@@ -323,7 +324,7 @@ fn textual_merge(
 }
 
 fn blob_is_binary(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     oid: &str,
 ) -> Result<bool, DispatchError> {

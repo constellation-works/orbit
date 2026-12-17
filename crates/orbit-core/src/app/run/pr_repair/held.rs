@@ -72,7 +72,7 @@ pub(crate) fn handed_back_hold(refusal: DeliveryRefusal) -> bool {
         // completion would not be the owner landing, and the next step is to
         // read the pull request, not to send another merge.
         | DeliveryRefusal::MergeInProgress
-        // Quota recovery waits for reset through operator or resident resume.
+        // Quota recovery has its own owner-drain admission after the reset.
         | DeliveryRefusal::MergeQuotaUnsent
         | DeliveryRefusal::BaseChaseExhausted
         | DeliveryRefusal::OriginUnavailable
@@ -86,7 +86,8 @@ pub(crate) fn handed_back_hold(refusal: DeliveryRefusal) -> bool {
         // The operator inspects explicit source repair or discards the candidate.
         | DeliveryRefusal::SourceRepairDecision
         // The operator inspects the retained branch or worktree before retrying setup.
-        | DeliveryRefusal::StaleBranch => false,
+        | DeliveryRefusal::StaleBranch
+        | DeliveryRefusal::NoDiffExpectedChanged => false,
     }
 }
 
@@ -145,12 +146,14 @@ pub(super) fn held_handbacks(
 /// `auto_fix_stopped: ...` diagnostic inside the step's message, so a stored
 /// hold is that typed code (never `auto_fix_stopped` itself) with the text in
 /// `error_message`. A stop whose typed refusal [`handed_back_hold`] already
-/// covers is handed back under that code instead.
+/// covers is handed back under that code instead. Base-chase exhaustion keeps
+/// its own recovery path even when its diagnostic carries the stop prefix.
 pub(crate) fn auto_fix_stopped(run: &JobRun) -> bool {
     let Some(refusal) = held_refusal(run) else {
         return false;
     };
-    !handed_back_hold(refusal)
+    refusal != DeliveryRefusal::BaseChaseExhausted
+        && !handed_back_hold(refusal)
         && run
             .steps
             .last()

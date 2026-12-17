@@ -1,16 +1,14 @@
 //! Preparing, validating and publishing a green-base merge during PR completion.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::PrAutoFixBlocker;
 use orbit_types::workflow::handoff::HandoffCandidate;
+use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBlocker};
 use serde_json::{Value, json};
 use std::path::Path;
 
 use super::mutation::record_completion_mutation;
-use super::poll_state::{DriveScope, WaitBudget};
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use super::poll::state::{DriveScope, WaitBudget};
+use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::candidate_validate::candidate_validate;
 use crate::executor::automation::vcs::checks::BaseTipOutcome;
 use crate::executor::automation::vcs::claim::{
@@ -23,10 +21,11 @@ use crate::executor::automation::vcs::git::{
     resolve_worktree_start_point,
 };
 use crate::executor::automation::vcs::pr::auto_fix::{
-    AutoFix, record_landed_repair, record_published_repair, reserve_base_refresh, stopped,
+    AutoFix, hold_auto_fix_stop, record_landed_repair, record_published_repair,
+    reserve_base_refresh, stopped,
 };
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     PullRequestStatus, read_pr_status, read_pr_status_before,
 };
 use crate::executor::automation::vcs::push::push_batch_changes;
@@ -78,7 +77,7 @@ pub(super) enum LandedRefresh {
 
 /// Confirm the prepared head has exactly the two parents and tree we checked.
 fn verify_refresh(
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     refresh: &RefreshContext<'_>,
     refreshed_head: &str,
     merged_tree: &str,
@@ -118,24 +117,22 @@ fn verify_refresh(
 /// Require validation on the exact refreshed candidate and diagnosed base.
 fn validate_refreshed_candidate<H>(
     host: &H,
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     input: &Value,
     refresh: &RefreshContext<'_>,
     refreshed_head: &str,
 ) -> Result<(), OrbitError>
 where
-    H: RunLifecycle
-        + ReviewGate
-        + HostEnvironment
-        + Recovery
-        + RuntimeHostProcessEnvironment
-        + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let workspace = Path::new(refresh.workspace_path);
     if commit_sha(env, workspace, refresh.base_ref)? != refresh.base_head {
-        return Err(stopped(
-            refresh.pr_number,
-            "the base advanced after the diagnosed green checks; retry on its current head",
+        return Err(hold_auto_fix_stop(
+            stopped(
+                refresh.pr_number,
+                "the base advanced after the diagnosed green checks; retry on its current head",
+            ),
+            DeliveryRefusal::BaseChaseExhausted,
         ));
     }
     let validation = candidate_validate(
@@ -168,17 +165,12 @@ where
 /// Prepare and validate the merge locally. Conflicts go to ordinary recovery.
 fn merge_refreshed_candidate<H>(
     host: &H,
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     input: &Value,
     refresh: &RefreshContext<'_>,
 ) -> Result<BaseRefresh, OrbitError>
 where
-    H: RunLifecycle
-        + ReviewGate
-        + HostEnvironment
-        + Recovery
-        + RuntimeHostProcessEnvironment
-        + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let workspace = Path::new(refresh.workspace_path);
     require_clean_checkout(
@@ -246,14 +238,14 @@ where
 /// Publish the exact validated merge after rechecking the PR and its base.
 fn publish_refreshed_candidate<H>(
     host: &H,
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     input: &Value,
     refresh: &RefreshContext<'_>,
     refreshed_head: &str,
     deadline_ms: Option<u64>,
 ) -> Result<(), OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 {
     let workspace = Path::new(refresh.workspace_path);
     let number = refresh
@@ -278,9 +270,12 @@ where
     .ensure_pinned_candidate(&status, refresh.pr_number)?;
     if remote_branch_sha(env, workspace, refresh.base_branch)?.as_deref() != Some(refresh.base_head)
     {
-        return Err(stopped(
-            refresh.pr_number,
-            "the base advanced after the diagnosed green checks; retry on its current head",
+        return Err(hold_auto_fix_stop(
+            stopped(
+                refresh.pr_number,
+                "the base advanced after the diagnosed green checks; retry on its current head",
+            ),
+            DeliveryRefusal::BaseChaseExhausted,
         ));
     }
     push_batch_changes(
@@ -310,12 +305,7 @@ pub(super) fn refresh_landed_base<H>(
     budget: &WaitBudget,
 ) -> Result<LandedRefresh, OrbitError>
 where
-    H: RunLifecycle
-        + ReviewGate
-        + HostEnvironment
-        + Recovery
-        + RuntimeHostProcessEnvironment
-        + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let (host, input, pr_number) = (scope.host, scope.input, scope.pr_number);
     let from = status
@@ -334,7 +324,7 @@ where
     let expected_base = evidence.tip();
     let base_branch = evidence.branch();
     let workspace = scope.workspace();
-    let env = host.process_env();
+    let env = host.run_settings().execution.delivery.clone();
     let base_ref = resolve_worktree_start_point(
         &env,
         workspace,
@@ -347,9 +337,12 @@ where
         &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
     )?;
     if observed_base != expected_base {
-        return Err(stopped(
-            pr_number,
-            "the base advanced after the diagnosed green checks; retry on its current head",
+        return Err(hold_auto_fix_stop(
+            stopped(
+                pr_number,
+                "the base advanced after the diagnosed green checks; retry on its current head",
+            ),
+            DeliveryRefusal::BaseChaseExhausted,
         ));
     }
     let refresh = RefreshContext {

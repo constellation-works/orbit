@@ -6,7 +6,7 @@ use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
 use orbit_common::test_env;
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_core::test_support::fixture_engine::execute_deterministic_action;
@@ -26,7 +26,7 @@ const JOB: &str = "resume_completion_fixture";
 
 struct Delivery {
     cli: Fixture,
-    runtime: OrbitRuntime,
+    runtime: Run,
     db: Connection,
     task: String,
     run: String,
@@ -37,7 +37,8 @@ impl Delivery {
     fn new() -> Self {
         let cli = Fixture::new();
         let runtime =
-            OrbitRuntime::from_roots(&cli.home.join(".orbit"), &cli.repo.join(".orbit")).unwrap();
+            orbit_core::composition::from_roots(&cli.home.join(".orbit"), &cli.repo.join(".orbit"))
+                .unwrap();
         let db = Connection::open(cli.home.join(".orbit/orbit.db")).unwrap();
         let task = cli.json(&[
             "task",
@@ -61,7 +62,13 @@ impl Delivery {
             .to_string();
         let input = json!({"task_ids": [task], "completion": "done", "crew": "sol"});
         let run = "jrun-completion-source".to_string();
-        insert_run(&db, &runtime.workspace_id().unwrap(), &run, None, &input);
+        insert_run(
+            &db,
+            &runtime.base().workspace_id().unwrap(),
+            &run,
+            None,
+            &input,
+        );
         let input = json!({
             "task_ids": [task], "completed_task_ids": [task], "completion": "done", "crew": "sol",
             "job_run_id": run, "workspace_path": cli.repo, "pr_number": "42",
@@ -89,7 +96,7 @@ impl Delivery {
         state.record_pipeline_output("implement", implementation);
         state.record_step(3, JobRunState::Success, Some(Value::Null), None);
         state.record_pipeline_output("promote_no_diff", Value::Null);
-        orbit_core::app::run::write_run_state(&runtime, &run, &state).unwrap();
+        orbit_core::app::run::write_run_state(runtime.stored(), &run, &state).unwrap();
         orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(&task, TaskAutomationUpdate {
             status: Some(TaskStatus::InProgress), job_run_id: Some(run.clone()),
@@ -151,23 +158,23 @@ impl Delivery {
         )
         .unwrap();
         assert_eq!(self.status(), TaskStatus::Review);
-        let mut state = orbit_core::app::run::read_run_state(&self.runtime, &self.run)
+        let mut state = orbit_core::app::run::read_run_state(self.runtime.stored(), &self.run)
             .unwrap()
             .unwrap();
         state.record_step(2, JobRunState::Success, Some(output.clone()), None);
         state.record_pipeline_output("promote_tasks", output);
-        orbit_core::app::run::write_run_state(&self.runtime, &self.run, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), &self.run, &state).unwrap();
     }
 
     /// The early-implementation shape: promotion is not a reused checkpoint,
     /// so a lineage block readmits `in-progress` rather than restoring review.
     fn skip_promotion(&self) {
-        let mut state = orbit_core::app::run::read_run_state(&self.runtime, &self.run)
+        let mut state = orbit_core::app::run::read_run_state(self.runtime.stored(), &self.run)
             .unwrap()
             .unwrap();
         state.step_states.insert(2, JobRunState::Skipped);
         state.step_outputs.remove(&2);
-        orbit_core::app::run::write_run_state(&self.runtime, &self.run, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), &self.run, &state).unwrap();
         let path = self
             .cli
             .home
@@ -201,8 +208,8 @@ impl Delivery {
                 task_id: self.task.clone(),
                 run_id: run.into(),
                 observed: task::final_recovery_revision(
-                    &self.runtime,
-                    &task::get_task(&self.runtime, &self.task).unwrap(),
+                    self.runtime.stored(),
+                    &task::get_task(self.runtime.stored(), &self.task).unwrap(),
                 )
                 .unwrap(),
                 repo_root: self.cli.repo.clone(),
@@ -230,42 +237,56 @@ impl Delivery {
     }
 
     fn status(&self) -> TaskStatus {
-        task::get_task(&self.runtime, &self.task).unwrap().status
+        task::get_task(self.runtime.stored(), &self.task)
+            .unwrap()
+            .status
     }
 
     fn resume(&self, source: &str, expected: &str) -> String {
-        let submitted = self.cli.json(&["job", "resume", source, "--json"]);
+        // The fixture owns the detached worker from submission, so an assertion
+        // below cannot unwind into removing the workspace while it still runs.
+        let submitted = self.cli.submit_resume(source);
         let run = submitted["run_id"].as_str().unwrap().to_string();
-        let deadline = Instant::now() + Duration::from_secs(20);
         // These workers write their own terminal state. Keep killed-worker
         // reconciliation on the shared CLI poll path used by the other cases.
         let expected_state: JobRunState = expected.parse().unwrap();
-        let poll_deadline = Instant::now() + Duration::from_secs(20);
+        // Each phase owns its budget. A budget shared across both phases would
+        // be spent by a slow terminal write, leaving the exit wait only the
+        // remainder (down to nothing) even though cleanup had barely begun.
+        let submitted_at = Instant::now();
+        let state_deadline = submitted_at + Duration::from_secs(20);
         loop {
-            let shown = orbit_core::app::run::show_job_run_observed(&self.runtime, &run).unwrap();
+            let shown =
+                orbit_core::app::run::show_job_run_observed(self.runtime.stored(), &run).unwrap();
             if shown.state == expected_state {
                 break;
             }
             assert!(
-                Instant::now() < poll_deadline,
-                "run did not reach {expected}: {shown:?}"
+                Instant::now() < state_deadline,
+                "run did not reach {expected} within {:?}: {shown:?}",
+                submitted_at.elapsed()
             );
             std::thread::sleep(Duration::from_millis(100));
         }
+        let terminal_at = Instant::now();
         let completed = orbit_core::app::run::show_job_run(&self.runtime, &run).unwrap();
         assert_eq!(completed.retry_source_run_id.as_deref(), Some(source));
         // The terminal run write precedes task cleanup. Wait for the worker
         // to finish that cleanup before asserting task status or history;
         // observing `failed` alone can still find the task readmitted.
         let pid = completed.pid.expect("resumed run has a detached worker");
+        let exit_deadline = terminal_at + Duration::from_secs(20);
         loop {
             let liveness = probe_process_liveness(pid, completed.pid_start_time.as_deref());
             if liveness == ProcessLiveness::Exited {
                 break;
             }
             assert!(
-                Instant::now() < deadline,
-                "resumed worker did not exit after {expected}: {completed:?}; {liveness:?}"
+                Instant::now() < exit_deadline,
+                "resumed worker {pid} did not exit within {:?} of reaching {expected} \
+                 ({:?} after submission): {completed:?}; {liveness:?}",
+                terminal_at.elapsed(),
+                submitted_at.elapsed()
             );
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -353,15 +374,15 @@ fn completion_resume_restores_review_and_completes_merged_pr() {
     );
     fx.block(&fx.run);
     fx.fail(&fx.run);
-    let original_state = orbit_core::app::run::read_run_state(&fx.runtime, &fx.run)
+    let original_state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &fx.run)
         .unwrap()
         .unwrap();
-    let original_history = task::get_task_history(&fx.runtime, &fx.task).unwrap();
+    let original_history = task::get_task_history(fx.runtime.stored(), &fx.task).unwrap();
 
     // First retry restores review, but the forge still refuses completion.
     let retry = fx.resume(&fx.run, "failed");
     assert_eq!(fx.status(), TaskStatus::Review);
-    let history = task::get_task_history(&fx.runtime, &fx.task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &fx.task).unwrap();
     assert_eq!(
         &history[..original_history.len()],
         original_history.as_slice()
@@ -376,7 +397,7 @@ fn completion_resume_restores_review_and_completes_merged_pr() {
     // admission event, and never replays the implementation sentinels.
     let repeated = fx.resume(&retry, "failed");
     assert_eq!(
-        task::get_task_history(&fx.runtime, &fx.task).unwrap(),
+        task::get_task_history(fx.runtime.stored(), &fx.task).unwrap(),
         history
     );
     fx.block(&repeated);
@@ -384,19 +405,19 @@ fn completion_resume_restores_review_and_completes_merged_pr() {
     let completed = fx.resume(&repeated, "success");
     assert_eq!(fx.status(), TaskStatus::Done);
     assert_eq!(
-        task::get_task(&fx.runtime, &fx.task)
+        task::get_task(fx.runtime.stored(), &fx.task)
             .unwrap()
             .job_run_id
             .as_deref(),
         Some(fx.run.as_str())
     );
     assert_eq!(
-        orbit_core::app::run::read_run_state(&fx.runtime, &fx.run)
+        orbit_core::app::run::read_run_state(fx.runtime.stored(), &fx.run)
             .unwrap()
             .unwrap(),
         original_state
     );
-    let state = orbit_core::app::run::read_run_state(&fx.runtime, &completed)
+    let state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &completed)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -404,7 +425,7 @@ fn completion_resume_restores_review_and_completes_merged_pr() {
         json!([fx.task])
     );
     assert_eq!(state.pipeline["complete_pr"]["merge"]["merged"], true);
-    let history = task::get_task_history(&fx.runtime, &fx.task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &fx.task).unwrap();
     assert!(
         history
             .last()
@@ -453,7 +474,7 @@ fn resumed_terminal_runs_block_readmitted_tasks() {
         let descendant = "jrun-previous-resume";
         insert_run(
             &fx.db,
-            &fx.runtime.workspace_id().unwrap(),
+            &fx.runtime.base().workspace_id().unwrap(),
             descendant,
             Some(&fx.run),
             &json!({"task_ids": [companion]}),
@@ -504,13 +525,15 @@ fn resumed_terminal_runs_block_readmitted_tasks() {
             let running = fx.cli.poll_run(&retry, "running", Duration::from_secs(20));
             assert_eq!(fx.status(), TaskStatus::InProgress);
             assert_eq!(
-                task::get_task(&fx.runtime, &companion).unwrap().status,
+                task::get_task(fx.runtime.stored(), &companion)
+                    .unwrap()
+                    .status,
                 TaskStatus::InProgress
             );
             if case == "superseded" {
                 insert_run(
                     &fx.db,
-                    &fx.runtime.workspace_id().unwrap(),
+                    &fx.runtime.base().workspace_id().unwrap(),
                     "jrun-unrelated",
                     None,
                     &json!({"task_ids": [fx.task]}),
@@ -534,7 +557,7 @@ fn resumed_terminal_runs_block_readmitted_tasks() {
             retry
         };
         for id in [&fx.task, &companion] {
-            let task = task::get_task(&fx.runtime, id).unwrap();
+            let task = task::get_task(fx.runtime.stored(), id).unwrap();
             if case == "superseded" && id == &fx.task {
                 assert_eq!(
                     task.status,
@@ -554,7 +577,7 @@ fn resumed_terminal_runs_block_readmitted_tasks() {
                 Some(fx.run.as_str()),
                 "delivery keeps its checkpoint batch"
             );
-            let history = task::get_task_history(&fx.runtime, id).unwrap();
+            let history = task::get_task_history(fx.runtime.stored(), id).unwrap();
             let last = history.last().unwrap();
             assert_eq!(
                 last.event,
@@ -570,13 +593,13 @@ fn resumed_terminal_runs_block_readmitted_tasks() {
         if case == "failed" {
             let repeated = fx.resume(&retry, "failed");
             for id in [&fx.task, &companion] {
-                let task = task::get_task(&fx.runtime, id).unwrap();
+                let task = task::get_task(fx.runtime.stored(), id).unwrap();
                 assert_eq!(
                     task.status,
                     TaskStatus::Blocked,
                     "repeated failures also clean up readmission"
                 );
-                let history = task::get_task_history(&fx.runtime, id).unwrap();
+                let history = task::get_task_history(fx.runtime.stored(), id).unwrap();
                 assert!(
                     history
                         .last()
@@ -627,7 +650,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
             fx.block(&fx.run);
         }
         fx.fail(&fx.run);
-        let mut state = orbit_core::app::run::read_run_state(&fx.runtime, &fx.run)
+        let mut state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &fx.run)
             .unwrap()
             .unwrap();
         match case {
@@ -665,7 +688,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
                 let other = "jrun-superseding";
                 insert_run(
                     &fx.db,
-                    &fx.runtime.workspace_id().unwrap(),
+                    &fx.runtime.base().workspace_id().unwrap(),
                     other,
                     (case != "unrelated").then_some(fx.run.as_str()),
                     &json!({"task_ids":[fx.task]}),
@@ -704,23 +727,36 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
                         },
                     )
                     .unwrap();
-                fx.runtime.run_tool("orbit.task.update", json!({"id":fx.task,"status":"blocked","model":"codex","note":"Operator holds this delivery."})).unwrap();
+                orbit_core::adapter::tool_execution::run_tool(
+                    &fx.runtime,
+                    "orbit.task.update",
+                    json!({
+                        "id":fx.task,"status":"blocked","model":"codex",
+                        "note":"Operator holds this delivery."
+                    }),
+                )
+                .unwrap();
             }
             "proposed" | "archived" | "someday" => {
                 if case != "archived" {
-                    fx.runtime
-                        .run_tool(
-                            "orbit.task.update",
-                            json!({"id":fx.task,"status":"backlog","model":"codex"}),
-                        )
-                        .unwrap();
+                    orbit_core::adapter::tool_execution::run_tool(
+                        &fx.runtime,
+                        "orbit.task.update",
+                        json!({"id":fx.task,"status":"backlog","model":"codex"}),
+                    )
+                    .unwrap();
                 }
-                fx.runtime.run_tool("orbit.task.update", json!({"id":fx.task,"status":case,"model":"codex","note":"Withdraw delivery."})).unwrap();
+                orbit_core::adapter::tool_execution::run_tool(
+                    &fx.runtime,
+                    "orbit.task.update",
+                    json!({"id":fx.task,"status":case,"model":"codex","note":"Withdraw delivery."}),
+                )
+                .unwrap();
             }
             _ => {}
         }
-        orbit_core::app::run::write_run_state(&fx.runtime, &fx.run, &state).unwrap();
-        let before = task::get_task(&fx.runtime, &fx.task).unwrap();
+        orbit_core::app::run::write_run_state(fx.runtime.stored(), &fx.run, &state).unwrap();
+        let before = task::get_task(fx.runtime.stored(), &fx.task).unwrap();
         // A task bound to a run outside this lineage is a foreign claim.
         // Resume refuses before it copies checkpoints; it does not start a
         // run that would later fail while attaching validation evidence.
@@ -745,7 +781,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
                 "{message}"
             );
             assert_eq!(
-                task::get_task(&fx.runtime, &fx.task).unwrap(),
+                task::get_task(fx.runtime.stored(), &fx.task).unwrap(),
                 before,
                 "unrelated binding stays untouched"
             );
@@ -763,7 +799,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
                 "{case}: completion guard remains authoritative"
             );
             assert!(
-                !task::get_task_history(&fx.runtime, &fx.task)
+                !task::get_task_history(fx.runtime.stored(), &fx.task)
                     .unwrap()
                     .iter()
                     .any(|entry| entry.event == "resume_review_restored"),
@@ -788,7 +824,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
                 "{case}: the refusal preserves the operator's decision"
             );
         }
-        let after = task::get_task(&fx.runtime, &fx.task).unwrap();
+        let after = task::get_task(fx.runtime.stored(), &fx.task).unwrap();
         if case == "early" {
             assert_eq!(after.status, TaskStatus::Blocked);
         }
@@ -804,7 +840,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
             "{case}: completion guard remains authoritative"
         );
         assert!(
-            !task::get_task_history(&fx.runtime, &fx.task)
+            !task::get_task_history(fx.runtime.stored(), &fx.task)
                 .unwrap()
                 .iter()
                 .any(|entry| entry.event == "resume_review_restored"),
@@ -839,7 +875,7 @@ fn failure_handoff_note(event: &str, run: &str) -> String {
 }
 
 fn latest_resume_event(fx: &Delivery) -> orbit_types::task::TaskHistoryEntry {
-    task::get_task_history(&fx.runtime, &fx.task)
+    task::get_task_history(fx.runtime.stored(), &fx.task)
         .unwrap()
         .into_iter()
         .rev()
@@ -872,15 +908,15 @@ fn resume_preserves_promotion_across_non_completion_tails() {
             fx.promote();
         }
         if case == "manual_block" {
-            fx.runtime
-                .run_tool(
-                    "orbit.task.update",
-                    json!({
-                        "id": fx.task, "status": "blocked", "model": "codex",
-                        "note": "Operator holds this delivery."
-                    }),
-                )
-                .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &fx.runtime,
+                "orbit.task.update",
+                json!({
+                    "id": fx.task, "status": "blocked", "model": "codex",
+                    "note": "Operator holds this delivery."
+                }),
+            )
+            .unwrap();
         } else {
             fx.block_handoff(
                 "review_gate_escalation",
@@ -902,7 +938,7 @@ fn resume_preserves_promotion_across_non_completion_tails() {
             "default_input": {"result": {"status": "failed", "run_id": "tail-sentinel"}},
             "spec": {"type": "deterministic", "action": "pipeline_success_guard", "config": {}}
         });
-        let mut state = orbit_core::app::run::read_run_state(&fx.runtime, &fx.run)
+        let mut state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &fx.run)
             .unwrap()
             .unwrap();
         let tail_index = if case == "post_completion_tail" {
@@ -925,9 +961,9 @@ fn resume_preserves_promotion_across_non_completion_tails() {
         } else {
             state.record_step(tail_index, JobRunState::Failed, None, None);
         }
-        orbit_core::app::run::write_run_state(&fx.runtime, &fx.run, &state).unwrap();
-        let original_history = task::get_task_history(&fx.runtime, &fx.task).unwrap();
-        let before = task::get_task(&fx.runtime, &fx.task).unwrap();
+        orbit_core::app::run::write_run_state(fx.runtime.stored(), &fx.run, &state).unwrap();
+        let original_history = task::get_task_history(fx.runtime.stored(), &fx.task).unwrap();
+        let before = task::get_task(fx.runtime.stored(), &fx.task).unwrap();
         fx.resume(
             &fx.run,
             if case == "finished_scan" {
@@ -936,21 +972,24 @@ fn resume_preserves_promotion_across_non_completion_tails() {
                 "failed"
             },
         );
-        let history = task::get_task_history(&fx.runtime, &fx.task).unwrap();
+        let history = task::get_task_history(fx.runtime.stored(), &fx.task).unwrap();
         assert_eq!(
             &history[..original_history.len()],
             original_history.as_slice(),
             "{case}"
         );
         assert_eq!(
-            orbit_core::app::run::read_run_state(&fx.runtime, &fx.run)
+            orbit_core::app::run::read_run_state(fx.runtime.stored(), &fx.run)
                 .unwrap()
                 .unwrap(),
             state,
             "{case}"
         );
         if case == "manual_block" {
-            assert_eq!(task::get_task(&fx.runtime, &fx.task).unwrap(), before);
+            assert_eq!(
+                task::get_task(fx.runtime.stored(), &fx.task).unwrap(),
+                before
+            );
             assert_eq!(history, original_history, "operator block stays untouched");
         } else {
             let expected = if case == "early" {

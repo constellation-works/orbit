@@ -20,8 +20,9 @@ means a shell that skipped `~/.zprofile`; start it from a login shell.
 
 A Claude crew whose global `[crews.<name>] env` maps its own credential
 (`env = ["ANTHROPIC_API_KEY=ANTHROPIC_CREDITS_API_KEY_1"]`) is checked on that
-composed environment instead: it runs without the shared token, and only its
-source needs exporting (plus, for the clock, a `clock.env` line).
+composed environment instead: it runs without the shared token, and only a
+variable source needs exporting (plus, for the clock, a `clock.env` line). A
+`file:` source needs neither.
 
 ## Set it up
 
@@ -75,15 +76,20 @@ the timer-started runs need there.
 
 ## Verify
 
-`orbit doctor` has a `claude-worker-token` row. On macOS, when a routed crew uses
-Claude, it warns if the workspace's effective `pass` omits the token or the
-installed clock has no token in `clock.env` that the same `pass` admits (a
-`clock.env` holding only a name the `pass` omits is a mismatch, and the row names
-it). A routed Claude crew mapping its own credential through `env` needs neither;
-the row instead warns when an installed clock's `clock.env` lacks that crew's source.
+`orbit doctor` has a `claude-worker-token` row. On macOS, it warns if a routed
+Claude crew needs the shared token but the effective `pass` omits it, or the
+installed clock's `clock.env` lacks an admitted token (a name `pass` omits is
+reported as a mismatch). Crews mapping their own credential through `env` skip
+the shared-token check. For these crews, the row warns about missing `clock.env`
+entries only for variable `env` sources; it does not check `file:` sources.
 
-`env-pass` separately reports pass-listed names that neither the shell running
-`orbit doctor` nor a non-empty `clock.env` value supplies, and crew `env` sources
-that shell lacks; `clock.env` doesn't clear the crew-source check. A manual drain
-or job start judges only its own launching environment, so it can still warn for
-a name `clock.env` holds.
+`env-pass` is a doctor-process diagnostic: for pass-listed names it checks the
+environment running `orbit doctor` and counts non-empty `clock.env` values as
+held; it checks crew `env` sources against the doctor process and can warn even
+when a CLI-launched owner job will receive that source from `clock.env`. It
+does not change the doctor process or inspect one particular job's resolved
+environment.
+
+CLI-launched drains and jobs, dashboard jobs, and MCP-triggered owner jobs
+fill admitted names and crew sources missing or empty in their launching
+process from `clock.env`. A non-empty process value wins.

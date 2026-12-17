@@ -143,10 +143,6 @@ impl_test_host! { impl Recovery for ScriptedRunHost {} }
 
 impl_test_host! { impl ReviewGate for ScriptedRunHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ScriptedRunHost {}
-}
-
 fn script_job() -> orbit_types::workflow::JobV2 {
     let asset = json!({
         "schemaVersion": 2,
@@ -187,8 +183,8 @@ fn release_readiness_example_loads_and_rejects_nested_input_names() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let fixture = Fixture::new();
     fixture.write_entry(
-        "scripts/release-readiness-adapter.py",
-        &fs::read_to_string(root.join("scripts/release-readiness-adapter.py")).unwrap(),
+        "scripts/release/release-readiness-adapter.py",
+        &fs::read_to_string(root.join("scripts/release/release-readiness-adapter.py")).unwrap(),
     );
     let manifest = fixture.scripts_dir().join("release-readiness.yaml");
     fs::copy(
@@ -201,7 +197,7 @@ fn release_readiness_example_loads_and_rejects_nested_input_names() {
 
     let mut yaml: serde_yaml::Value =
         serde_yaml::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
-    let nested_name = "scripts/qa-full-sweep-inventory.json";
+    let nested_name = "scripts/qa/qa-full-sweep-inventory.json";
     yaml["spec"]["files"]["inputs"][0]["as"] = nested_name.into();
     fs::write(&manifest, serde_yaml::to_string(&yaml).unwrap()).unwrap();
     let mut catalog =
@@ -431,10 +427,6 @@ fn a_host_without_the_script_profile_refuses_before_spawn_and_records_the_refusa
     impl_test_host! { impl Recovery for NullHost {} }
 
     impl_test_host! { impl ReviewGate for NullHost {} }
-
-    impl_test_host! {
-        impl RuntimeHostProcessEnvironment for NullHost {}
-    }
 
     let (audit, store, _audit_root) = audited_writer("jrun-script-refused");
     let error = execute_job_with_resume(

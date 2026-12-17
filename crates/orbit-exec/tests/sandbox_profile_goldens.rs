@@ -10,8 +10,9 @@
 //!   read boundary and network clause. The SBPL compiler is plain text
 //!   generation, so these goldens are checked on every platform.
 //! - `linux/<case>.txt` (Linux only, because the credential masks read the
-//!   host mount table): the Bubblewrap argv from
-//!   [`compile_linux_bwrap_argv_with_authority`], or the Landlock grants a
+//!   host mount table): the Bubblewrap argv with the varying host root
+//!   entries elided by the test-support renderer, based on
+//!   [`orbit_exec::compile_linux_bwrap_golden_argv`], or the Landlock grants a
 //!   plugin backend is confined by.
 //!
 //! The cases: a leaf worker writing its managed worktree, a reviewer with no
@@ -39,7 +40,7 @@
 //! enforcement suite.
 //!
 //! Regenerate with `make goldens UPDATE=1` (or
-//! `ORBIT_UPDATE_SANDBOX_GOLDENS=1 cargo test -p orbit-exec --test
+//! `ORBIT_UPDATE_SANDBOX_GOLDENS=1 cargo test -p orbit-exec -p orbit-cli --test
 //! sandbox_profile_goldens`) and explain every diff in the PR: a policy
 //! change is meant to arrive as a reviewed golden diff.
 
@@ -519,7 +520,7 @@ impl Fixture {
             targets: self.mask_targets(),
             files: self.mask_files(),
         };
-        let plan = orbit_exec::compile_linux_bwrap_argv_with_authority(
+        let plan = orbit_exec::compile_linux_bwrap_golden_argv(
             &orbit_common::Env::capture(),
             &case.profile,
             &orbit_exec::LinuxBwrapCommand {
@@ -530,6 +531,7 @@ impl Fixture {
             },
             Vec::new(),
             Some(&mask),
+            None,
         )
         .expect("compile Bubblewrap plan");
         let mut lines: Vec<String> = vec![format!("wrapper: {}", plan.wrapper)];
@@ -542,6 +544,7 @@ impl Fixture {
         let host_runtime = PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }))
             .canonicalize()
             .ok();
+        // Host root entries are elided by the render-only test-support compiler.
         let mut argv = plan.args.iter().peekable();
         while let Some(arg) = argv.next() {
             if arg == "--tmpfs"
@@ -550,6 +553,22 @@ impl Fixture {
                     .is_some_and(|path| host_runtime.as_deref() == Some(Path::new(path.as_str())))
             {
                 argv.next();
+                continue;
+            }
+            if arg == "--share-net" && !after_separator {
+                lines.push(arg.clone());
+                while let Some(option) =
+                    argv.next_if(|s| matches!(s.as_str(), "--ro-bind" | "--symlink"))
+                {
+                    let source = argv.next().expect("root source");
+                    let destination = argv.next().expect("root destination");
+                    assert_eq!(Path::new(destination).parent(), Some(Path::new("/")));
+                    assert!(!matches!(destination.as_str(), "/dev" | "/proc" | "/tmp"));
+                    if option == "--ro-bind" {
+                        assert_eq!(source, destination);
+                    }
+                }
+                lines.push("<read-only host entries>".to_string());
                 continue;
             }
             let starts_option = !after_separator && arg.starts_with("--");
@@ -862,4 +881,30 @@ fn sbpl_regex_spelling(path: &str, case_fold: bool) -> String {
         }
     }
     out.replace('\\', "\\\\")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn host_root_validation_rejects_untrusted_metadata() {
+    use orbit_exec::render_test_host_entries;
+    let entries = [("/bin", Some(("usr/bin", 0))), ("/etc", None)];
+    for (uid, mode) in [(1000, 0o755), (0, 0o775), (0, 0o757)] {
+        assert_eq!(
+            render_test_host_entries(uid, mode, &entries)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+    }
+    let bad_link = [("/bin", Some(("usr/bin", 1000)))];
+    assert_eq!(
+        render_test_host_entries(0, 0o755, &bad_link)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        render_test_host_entries(0, 0o755, &entries).unwrap(),
+        ["--symlink", "usr/bin", "/bin", "--ro-bind", "/etc", "/etc"]
+    );
 }

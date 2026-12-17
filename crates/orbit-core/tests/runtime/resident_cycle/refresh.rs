@@ -29,7 +29,7 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use super::*;
 
@@ -160,8 +160,7 @@ impl TaskPrForge for RefreshForge {
                 .get(&number)
                 .cloned()
                 .unwrap_or_default(),
-            unreported_required_checks: Vec::new(),
-            requires_status_checks: None,
+            ..PullRequestBlockers::default()
         }))
     }
 
@@ -358,7 +357,7 @@ fn delivery_task(fx: &Fixture, status: TaskStatus, prs: &[u64]) -> String {
 }
 
 fn live_cycle(fx: &mut Fixture, forge: &Arc<RefreshForge>, rights: &[&str]) -> (String, String) {
-    fx.runtime = fx.runtime.clone().with_task_pr_forge(forge.clone());
+    fx.runtime = orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge.clone());
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     if !rights.is_empty() {
@@ -369,32 +368,32 @@ fn live_cycle(fx: &mut Fixture, forge: &Arc<RefreshForge>, rights: &[&str]) -> (
     (mandate, run)
 }
 
-fn call_refresh(runtime: &OrbitRuntime, task: &str, workspace: &str) -> Result<Value, String> {
+fn call_refresh(runtime: &Run, task: &str, workspace: &str) -> Result<Value, String> {
     let env = orbit_common::Env::capture();
-    runtime
-        .execute_tool_command_dispatch_with_session_context_and_env(
-            &env,
-            orbit_core::adapter::command::ToolCommandCall {
-                name: "orbit.workflow",
-                input: json!({
-                    "action": "refresh",
-                    "task_id": task,
-                    "workspace": workspace,
-                    "model": "codex"
-                }),
-                agent_override: None,
-                model_override: None,
-                entry_point: ToolEntryPoint::Mcp,
-                session_context: session(McpCapability::Agent),
-            },
-        )
-        .map(|outcome| outcome.value)
-        .map_err(|error| error.to_string())
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        runtime,
+        &env,
+        orbit_core::adapter::command::ToolCommandCall {
+            name: "orbit.workflow",
+            input: json!({
+                "action": "refresh",
+                "task_id": task,
+                "workspace": workspace,
+                "model": "codex"
+            }),
+            agent_override: None,
+            model_override: None,
+            entry_point: ToolEntryPoint::Mcp,
+            session_context: session(McpCapability::Agent),
+        },
+    )
+    .map(|outcome| outcome.value)
+    .map_err(|error| error.to_string())
 }
 
 fn action_rows(fx: &Fixture, mandate: &str, tool: &str) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
-    for row in task::get_task_history(&fx.runtime, mandate)
+    for row in task::get_task_history(fx.runtime.stored(), mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -408,8 +407,12 @@ fn action_rows(fx: &Fixture, mandate: &str, tool: &str) -> Vec<ResidentActionRow
 }
 
 struct TwoWorkspaces {
+    /// The catalog itself, so `open` can bind a peer without storing a bound
+    /// runtime: a bound runtime kept here would own the `Arc` that owns it.
+    me: std::sync::Weak<TwoWorkspaces>,
     targets: Vec<FederatedWorkspaceTarget>,
-    runtimes: OnceLock<Vec<OrbitRuntime>>,
+    /// Unbound runtimes, in `targets` order.
+    runtimes: Vec<Run>,
 }
 
 impl WorkspaceCatalog for TwoWorkspaces {
@@ -432,16 +435,21 @@ impl WorkspaceCatalog for TwoWorkspaces {
         })
     }
 
-    fn open(
-        &self,
-        target: &FederatedWorkspaceTarget,
-    ) -> Result<orbit_runtime::RuntimeKernel, OrbitError> {
+    fn open(&self, target: &FederatedWorkspaceTarget) -> Result<orbit_runtime::Stored, OrbitError> {
         let index = self
             .targets
             .iter()
             .position(|known| known.workspace_id == target.workspace_id)
             .unwrap();
-        Ok(self.runtimes.get().unwrap()[index].clone().into_kernel())
+        let catalog = self
+            .me
+            .upgrade()
+            .expect("a catalog stays alive while a runtime opens through it");
+        Ok(
+            orbit_core::runtime::with_workspace_catalog(self.runtimes[index].clone(), catalog)
+                .stored()
+                .clone(),
+        )
     }
 }
 
@@ -454,7 +462,7 @@ fn record_passing_review_certificate(
     base_commit: &str,
     reviewed_head: &str,
 ) {
-    let task = task::get_task(&fx.runtime, task_id).unwrap();
+    let task = task::get_task(fx.runtime.stored(), task_id).unwrap();
     let digest = orbit_automation::review::combined_task_meaning_digest(&[(
         task_id.to_string(),
         orbit_automation::review::task_meaning_digest(&task).unwrap(),
@@ -519,8 +527,9 @@ fn record_passing_review_certificate(
         resumed_hold_attempt: None,
         issued_at: Utc::now(),
     };
-    let ws = fx.runtime.workspace_id().unwrap();
+    let ws = fx.runtime.base().workspace_id().unwrap();
     fx.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| orbit_core::test_support::review_ledger::record_certificate(tx, &ws, &cert))
@@ -528,6 +537,7 @@ fn record_passing_review_certificate(
     let artifact =
         TaskArtifact::from_text(REVIEW_GATE_ARTIFACT, serde_json::to_string(&cert).unwrap());
     fx.runtime
+        .stored()
         .stores()
         .task_artifacts()
         .upsert_task_artifacts(
@@ -545,7 +555,7 @@ fn record_passing_review_certificate(
 #[cfg(unix)]
 #[test]
 fn a_cycle_with_refresh_updates_a_behind_delivery_pr_starts_checks_and_is_noop_when_up_to_date() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::refresh::a_cycle_with_refresh_updates_a_behind_delivery_pr_starts_checks_and_is_noop_when_up_to_date",
     ) {
         return;
@@ -553,7 +563,7 @@ fn a_cycle_with_refresh_updates_a_behind_delivery_pr_starts_checks_and_is_noop_w
     let mut fx = fixture();
     let forge = Arc::new(RefreshForge::default());
     let (mandate, run) = live_cycle(&mut fx, &forge, &["refresh"]);
-    let ws = fx.runtime.workspace_id().unwrap();
+    let ws = fx.runtime.base().workspace_id().unwrap();
     let task = delivery_task(&fx, TaskStatus::Blocked, &[PR]);
     let head_branch = format!("orbit/{task}-47642870");
 
@@ -610,7 +620,7 @@ fn a_cycle_with_refresh_updates_a_behind_delivery_pr_starts_checks_and_is_noop_w
     // Refresh never lands the PR or changes task status.
     assert!(forge.0.lock().unwrap().merge_requests.is_empty());
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Blocked
     );
 
@@ -637,7 +647,7 @@ fn a_cycle_with_refresh_updates_a_behind_delivery_pr_starts_checks_and_is_noop_w
 #[cfg(unix)]
 #[test]
 fn refresh_requires_the_right_and_covered_workspace_scope() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::refresh::refresh_requires_the_right_and_covered_workspace_scope",
     ) {
         return;
@@ -646,7 +656,7 @@ fn refresh_requires_the_right_and_covered_workspace_scope() {
         let mut fx = fixture();
         let forge = Arc::new(RefreshForge::default());
         let (mandate, run) = live_cycle(&mut fx, &forge, &["dispatch", "merge"]);
-        let ws = fx.runtime.workspace_id().unwrap();
+        let ws = fx.runtime.base().workspace_id().unwrap();
         let task = delivery_task(&fx, TaskStatus::Review, &[PR]);
         let head_branch = format!("orbit/{task}-47642870");
         git_out(&fx.repo, &["checkout", "-qb", &head_branch, "main"]);
@@ -674,21 +684,24 @@ fn refresh_requires_the_right_and_covered_workspace_scope() {
     // and attempt to refresh a task outside the covered workspaces.
     let mut fx2 = fixture();
     let forge2 = Arc::new(RefreshForge::default());
-    fx2.runtime = fx2.runtime.clone().with_task_pr_forge(forge2.clone());
+    fx2.runtime = orbit_core::runtime::with_task_pr_forge(fx2.runtime.clone(), forge2.clone());
     let other_root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let other_repo = other_root.path().join("other");
     std::fs::create_dir_all(other_repo.join(".orbit")).unwrap();
     std::fs::write(other_repo.join(".orbit/config.toml"), CONFIG).unwrap();
-    let other_raw = OrbitRuntime::from_roots(&fx2.global, &other_repo.join(".orbit"))
-        .unwrap()
-        .with_task_pr_forge(forge2.clone());
-    let home_id = fx2.runtime.workspace_id().unwrap();
-    let other_id = other_raw.workspace_id().unwrap();
-    let catalog = Arc::new(TwoWorkspaces {
+    let other_raw = orbit_core::runtime::with_task_pr_forge(
+        orbit_core::composition::from_roots(&fx2.global, &other_repo.join(".orbit")).unwrap(),
+        forge2.clone(),
+    );
+    let home_id = fx2.runtime.base().workspace_id().unwrap();
+    let other_id = other_raw.base().workspace_id().unwrap();
+    let runtimes = vec![fx2.runtime.clone(), other_raw.clone()];
+    let catalog = Arc::new_cyclic(|me| TwoWorkspaces {
+        me: me.clone(),
         targets: vec![
             FederatedWorkspaceTarget {
                 workspace_id: home_id.clone(),
-                name: fx2.runtime.workspace_label(),
+                name: fx2.runtime.base().workspace_label(),
                 repo_root: fx2.repo.clone(),
             },
             FederatedWorkspaceTarget {
@@ -697,13 +710,10 @@ fn refresh_requires_the_right_and_covered_workspace_scope() {
                 repo_root: other_repo,
             },
         ],
-        runtimes: OnceLock::new(),
+        runtimes,
     });
-    let home_rt = fx2.runtime.clone().with_workspace_catalog(catalog.clone());
-    let other_rt = other_raw.with_workspace_catalog(catalog.clone());
-    let _ = catalog
-        .runtimes
-        .set(vec![home_rt.clone(), other_rt.clone()]);
+    let home_rt = orbit_core::runtime::with_workspace_catalog(fx2.runtime.clone(), catalog.clone());
+    let other_rt = orbit_core::runtime::with_workspace_catalog(other_raw, catalog.clone());
     fx2.runtime = home_rt;
 
     let watched = fx2.task("Watched");
@@ -748,7 +758,7 @@ fn refresh_requires_the_right_and_covered_workspace_scope() {
 #[cfg(unix)]
 #[test]
 fn a_conflicting_refresh_is_refused_names_conflicting_paths_and_leaves_head_unchanged() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::refresh::a_conflicting_refresh_is_refused_names_conflicting_paths_and_leaves_head_unchanged",
     ) {
         return;
@@ -756,7 +766,7 @@ fn a_conflicting_refresh_is_refused_names_conflicting_paths_and_leaves_head_unch
     let mut fx = fixture();
     let forge = Arc::new(RefreshForge::default());
     let (mandate, run) = live_cycle(&mut fx, &forge, &["refresh"]);
-    let ws = fx.runtime.workspace_id().unwrap();
+    let ws = fx.runtime.base().workspace_id().unwrap();
     let task = delivery_task(&fx, TaskStatus::Blocked, &[PR]);
     let head_branch = format!("orbit/{task}-47642870");
 
@@ -822,7 +832,7 @@ fn a_conflicting_refresh_is_refused_names_conflicting_paths_and_leaves_head_unch
 #[cfg(unix)]
 #[test]
 fn refresh_refuses_a_pr_owned_by_a_live_run_and_a_pr_not_published_by_orbit() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::refresh::refresh_refuses_a_pr_owned_by_a_live_run_and_a_pr_not_published_by_orbit",
     ) {
         return;
@@ -830,7 +840,7 @@ fn refresh_refuses_a_pr_owned_by_a_live_run_and_a_pr_not_published_by_orbit() {
     let mut fx = fixture();
     let forge = Arc::new(RefreshForge::default());
     let (mandate, run) = live_cycle(&mut fx, &forge, &["refresh"]);
-    let ws = fx.runtime.workspace_id().unwrap();
+    let ws = fx.runtime.base().workspace_id().unwrap();
 
     // Case 1: PR owned by a live delivery run.
     let live_task = delivery_task(&fx, TaskStatus::Review, &[PR]);
@@ -899,7 +909,7 @@ fn refresh_refuses_a_pr_owned_by_a_live_run_and_a_pr_not_published_by_orbit() {
 
 #[test]
 fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_other_commits() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::refresh::landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_other_commits",
     ) {
         return;
@@ -914,9 +924,10 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
     )
     .unwrap();
     let forge = Arc::new(RefreshForge::default());
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit"))
-        .unwrap()
-        .with_task_pr_forge(forge.clone());
+    fx.runtime = orbit_core::runtime::with_task_pr_forge(
+        orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
+        forge.clone(),
+    );
 
     let base0 = git_out(&fx.repo, &["rev-parse", "main"]);
 
@@ -1114,7 +1125,9 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
         "none of the unreviewed heads may merge"
     );
     assert_eq!(
-        task::get_task(&fx.runtime, &task_bad).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task_bad)
+            .unwrap()
+            .status,
         TaskStatus::Review
     );
 
@@ -1142,7 +1155,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
 
 #[test]
 fn resident_grant_adds_and_removes_refresh_like_the_other_rights() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::refresh::resident_grant_adds_and_removes_refresh_like_the_other_rights",
     ) {
         return;
@@ -1150,7 +1163,7 @@ fn resident_grant_adds_and_removes_refresh_like_the_other_rights() {
     let fx = fixture();
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
-    let ws = fx.runtime.workspace_id().unwrap();
+    let ws = fx.runtime.base().workspace_id().unwrap();
 
     let added = fx.operator_call(
         "orbit.resident.grant",

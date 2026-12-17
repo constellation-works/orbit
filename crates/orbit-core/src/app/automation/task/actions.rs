@@ -1,13 +1,9 @@
 //! Task/job adapters retain existing creation and evidence provenance boundaries.
 
 use chrono::{DateTime, Utc};
-use orbit_automation::{
-    AutomationError, DeferredReason,
-    delivery::{
-        ActionOutcome, digest, evidence,
-        evidence::{EvidenceFacts, MIN_RATIONALE_CHARS},
-    },
-};
+use orbit_automation::delivery::evidence::{EvidenceFacts, MIN_RATIONALE_CHARS};
+use orbit_automation::delivery::{ActionOutcome, digest, evidence};
+use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
     CrewSource, DERIVED_EXECUTION_SUMMARY_PREFIX, Task, TaskHistoryEntry, TaskStatus,
@@ -17,10 +13,11 @@ use orbit_types::workflow::{AutoTaskDefinition, JobRunState};
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::Source;
 use crate::app::task;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::run_input::recorded_task_ids;
 
 /// [ORB-15186] Settlement reason for a review task that closed while its
@@ -30,12 +27,12 @@ const REVIEW_WITHOUT_EXECUTION_SUMMARY: &str = "review_closed_without_execution_
 const RECEIPT_LIMIT: usize = 100;
 
 pub(crate) fn mint(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     attempt: &BatchAttempt,
 ) -> Result<String, OrbitError> {
-    let mut params =
-        crate::app::port::AutomationAutoTask(runtime).auto_task_template_task_params(definition)?;
+    let mut params = crate::app::port::AutomationAutoTask(runtime.host())
+        .auto_task_template_task_params(definition)?;
     // [ORB-13896] After-landing review is reviewed by `workflow.purpose_crews.review`,
     // one crew drawn per batch when it is a pool [ORB-15195], from the members
     // whose executor can run under the task's `os:` tags.
@@ -57,6 +54,11 @@ pub(crate) fn mint(
     params.description.push_str(&format!(
         "\n\nGive every frozen delivery one delivery_examinations entry. Its examined_paths is an array of path strings, and its skipped_paths is an array of {{\"path\": ..., \"reason\": ...}} objects. Together they must be exactly the paths `git diff --name-only --no-renames <before.commit> <after.commit>` lists for that delivery. Its verdict is \"clean\" or {{\"findings\": [\"<finding task ID>\", ...]}}, and its rationale (at least {MIN_RATIONALE_CHARS} characters, different for each delivery) says why the verdict holds for that change. Persist an execution summary of what you examined: a review whose agent records none leaves its batch owed."
     ));
+    if attempt.batch.security.is_some() {
+        params.description.push_str(
+            "\n\nSecurity coverage contract: complete the `security` object in automation-coverage.json with the exact frozen `base` and `head`, every host-classified `affected_boundaries` entry, `boundary_evidence` (naming the security `property`, `examined_paths`, `supporting_evidence`, and `status`: \"verified\", \"finding_filed\", or \"gap\"), `unresolved_gaps`, `decision` (\"clean\", \"findings_recorded\", \"incomplete\", \"skipped\", or \"failed\"), `follow_up_owners`, and `commit_coverage`. A skipped, failed, incomplete, stale, or gap-carrying review never advances security coverage. File confirmed security findings only as private Orbit tasks and never expose undisclosed finding details in public CI output.",
+        );
+    }
     params.description.push_str(&format!(
         "\n\nEvidence template (replace action_id with this task ID and fill actual checks/findings):\n```json\n{evidence_template}\n```"
     ));
@@ -89,7 +91,7 @@ pub(crate) fn mint(
 
 /// The admitted task's outcome as settlement sees it.
 pub(crate) fn outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     source: &Source<'_>,
     attempt: &BatchAttempt,
 ) -> Result<ActionOutcome, AutomationError> {
@@ -100,7 +102,7 @@ pub(crate) fn outcome(
 /// this is the evidence alone, which lets delivery derive a summary from
 /// coverage the batch would otherwise accept.
 fn task_outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     source: &Source<'_>,
     attempt: &BatchAttempt,
     settling: bool,
@@ -109,7 +111,7 @@ fn task_outcome(
         return Ok(ActionOutcome::Pending);
     };
 
-    let task = match task::get_task(runtime, id) {
+    let task = match task::get_task(runtime.stored(), id) {
         Ok(task) => task,
         Err(OrbitError::NotFound {
             kind: NotFoundKind::Task,
@@ -122,11 +124,11 @@ fn task_outcome(
         }
         Err(error) => return Err(error.into()),
     };
-    let stopped = task.status.is_terminal() || blocked_run_stopped(runtime, &task)?;
-    let artifact = task::get_task_artifact(runtime, id, COVERAGE_ARTIFACT)?;
+    let stopped = task.status.is_terminal() || blocked_run_stopped(runtime.stored(), &task)?;
+    let artifact = task::get_task_artifact(runtime.stored(), id, COVERAGE_ARTIFACT)?;
 
     if let Some(artifact) = artifact {
-        let manifest = task::get_task_artifact_manifest(runtime, id)?;
+        let manifest = task::get_task_artifact_manifest(runtime.stored(), id)?;
         let provenance = manifest.iter().find(|file| file.path == COVERAGE_ARTIFACT);
 
         if let Some(provenance) = provenance {
@@ -191,7 +193,7 @@ fn task_outcome(
 /// review the same batch twice. Run ids are machine-local and that block is
 /// written only for the local run, so a foreign run has no state to read and
 /// the history match stands alone.
-fn blocked_run_stopped(runtime: &OrbitRuntime, task: &Task) -> Result<bool, AutomationError> {
+fn blocked_run_stopped(runtime: &Stored, task: &Task) -> Result<bool, AutomationError> {
     if task.status != TaskStatus::Blocked {
         return Ok(false);
     }
@@ -242,15 +244,15 @@ pub(crate) fn blocked_by_failed_run(history: &[TaskHistoryEntry], run_id: &str) 
 /// requires the agent's own execution summary, which this does not, so a
 /// summary derived from this evidence still leaves the batch owed.
 pub(crate) fn accepted_action_coverage(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<CoverageEvidence>, OrbitError> {
-    let Some(machine) = runtime.automation_machine_identity() else {
+    let Some(machine) = runtime.stored().automation_machine_identity() else {
         return Ok(None);
     };
-    let prefix = format!("{machine}/{}/", runtime.workspace_id()?);
-    let store = runtime.sqlite_store()?;
+    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
+    let store = runtime.stored().sqlite_store()?;
     let result = crate::app::automation::for_each_workspace_consumer_state(
         &prefix,
         |after, limit| {
@@ -291,13 +293,13 @@ pub(crate) fn accepted_action_coverage(
 /// Bytes settlement would accept for `attempt` now. Unverifiable evidence is
 /// not acceptance, so a deferral here is `None`, never an error.
 fn validated_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     attempt: &BatchAttempt,
     now: DateTime<Utc>,
 ) -> Result<Option<Vec<u8>>, OrbitError> {
     let source = Source::read_only(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().environment().delivery_environment(),
     );
     let facts = match task_outcome(runtime, &source, attempt, false) {
         Ok(ActionOutcome::Evidence(facts)) => facts,
@@ -319,7 +321,7 @@ fn validated_evidence(
 /// A claim can survive the mint but miss the action-id checkpoint. Resolve
 /// its permanent key without replaying creation against a changed definition.
 pub(crate) fn action_id(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     attempt: &BatchAttempt,
 ) -> Result<Option<String>, OrbitError> {
     if let Some(id) = &attempt.action_id {
@@ -333,7 +335,7 @@ pub(crate) fn action_id(
 }
 
 pub(crate) fn job_outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     source: &Source<'_>,
     attempt: &BatchAttempt,
 ) -> Result<ActionOutcome, AutomationError> {
@@ -434,11 +436,12 @@ fn agent_summary_missing(task: &Task) -> bool {
 /// Store-authored witness proves, or `None` when the witness does not bind
 /// those bytes to this task's assigned run.
 fn evidence_owner(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     artifact_digest: &str,
 ) -> Result<Option<String>, AutomationError> {
-    let Some(artifact) = task::get_task_artifact(runtime, &task.id, EVIDENCE_AUTHORITY_ARTIFACT)?
+    let Some(artifact) =
+        task::get_task_artifact(runtime.stored(), &task.id, EVIDENCE_AUTHORITY_ARTIFACT)?
     else {
         return Ok(None);
     };
@@ -454,11 +457,11 @@ fn evidence_owner(
         return Ok(None);
     }
     if let Some(claimed) = &submission.claim {
-        return claimed_owner(runtime, task, &submission.run_id, claimed);
+        return claimed_owner(runtime.stored(), task, &submission.run_id, claimed);
     }
 
     // A follower's run is not in this store; only a claimed witness proves it.
-    if !runtime.task_run_is_local(task) {
+    if !runtime.stored().task_run_is_local(task) {
         return Ok(None);
     }
     let run = crate::app::run::show_job_run(runtime, &submission.run_id)?;
@@ -480,7 +483,7 @@ fn evidence_owner(
 /// admitted for this task to the follower machine the task's run is linked
 /// to, bound to exactly that run.
 fn claimed_owner(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task: &Task,
     run_id: &str,
     claimed: &ClaimedSubmission,
@@ -512,13 +515,13 @@ fn claimed_owner(
 /// Whether `task_id` currently owns an open (`Claimed` or `Admitted`) delivery
 /// batch attempt in this workspace's automation consumers.
 pub(crate) fn has_open_delivery_batch_attempt(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
 ) -> Result<bool, OrbitError> {
     let Some(machine) = runtime.automation_machine_identity() else {
         return Ok(false);
     };
-    let prefix = format!("{machine}/{}/", runtime.workspace_id()?);
+    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
     let store = runtime.sqlite_store()?;
     let found = crate::app::automation::for_each_workspace_consumer_state(
         &prefix,
@@ -547,18 +550,101 @@ pub(crate) fn has_open_delivery_batch_attempt(
     Ok(found.is_break())
 }
 
+/// Find an earlier attempt replaced by the active retry or an accepted receipt.
+pub(crate) fn superseded_delivery_attempt(
+    runtime: &Stored,
+    task_id: &str,
+) -> Result<Option<String>, OrbitError> {
+    let Some(machine) = runtime.automation_machine_identity() else {
+        return Ok(None);
+    };
+    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
+    let store = runtime.sqlite_store()?;
+    let tasks = runtime.stores().tasks();
+    let result = crate::app::automation::for_each_workspace_consumer_state(
+        &prefix,
+        |after, limit| {
+            store
+                .read()
+                .and_then(|snapshot| snapshot.automation().states_page(&prefix, after, limit))
+        },
+        |state| &state.consumer,
+        |state| {
+            if let Some(active) = &state.active {
+                // The current action must remain available for recovery, even if
+                // an older receipt exists for the same batch.
+                if active.action_id.as_deref() == Some(task_id) {
+                    return Ok(ControlFlow::Continue(()));
+                }
+                for prev in 1..active.attempt {
+                    if tasks
+                        .automation_task_for_key(&attempt_action_key(&active.batch.id, prev))?
+                        .is_some_and(|task| task.id == task_id)
+                    {
+                        return Ok(ControlFlow::Break(format!(
+                            "consumer {} batch {} attempt {prev} was superseded by attempt {}",
+                            state.consumer, active.batch.id, active.attempt
+                        )));
+                    }
+                }
+            }
+            let mut cursor: Option<(String, String)> = None;
+            loop {
+                let receipts = store.read().and_then(|snapshot| {
+                    snapshot.automation().receipts_page(
+                        &state.consumer,
+                        cursor
+                            .as_ref()
+                            .map(|(at, batch)| (at.as_str(), batch.as_str())),
+                        RECEIPT_LIMIT,
+                    )
+                })?;
+                if receipts.is_empty() {
+                    break;
+                }
+                for receipt in receipts {
+                    cursor = Some((receipt.accepted_at.to_rfc3339(), receipt.batch_id.clone()));
+                    if receipt.action_id == task_id {
+                        continue;
+                    }
+                    for prev in 1.. {
+                        let Some(task) = tasks.automation_task_for_key(&attempt_action_key(
+                            &receipt.batch_id,
+                            prev,
+                        ))?
+                        else {
+                            break;
+                        };
+                        if task.id == receipt.action_id {
+                            break;
+                        }
+                        if task.id == task_id {
+                            return Ok(ControlFlow::Break(format!(
+                                "consumer {} batch {} attempt {prev} was superseded by settled receipt for {}",
+                                state.consumer, receipt.batch_id, receipt.action_id
+                            )));
+                        }
+                    }
+                }
+            }
+            Ok(ControlFlow::Continue(()))
+        },
+    )?;
+    Ok(result.break_value())
+}
+
 /// Whether `run_id` is the local Orbit run that owns `task` as `evidence_owner`
 /// authenticates it: `task.job_run_id` names `run_id`, the run is local to this
 /// store, and its recorded input names `task.id`.
 pub(crate) fn is_task_own_orbit_run(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     run_id: Option<&str>,
 ) -> Result<bool, OrbitError> {
     let Some(run_id) = run_id.map(str::trim).filter(|id| !id.is_empty()) else {
         return Ok(false);
     };
-    if task.job_run_id.as_deref() != Some(run_id) || !runtime.task_run_is_local(task) {
+    if task.job_run_id.as_deref() != Some(run_id) || !runtime.stored().task_run_is_local(task) {
         return Ok(false);
     }
     let run = match crate::app::run::show_job_run(runtime, run_id) {

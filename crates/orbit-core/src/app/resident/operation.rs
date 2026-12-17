@@ -18,13 +18,13 @@ use super::grant::{
 };
 use super::metric::resident_metrics;
 use super::read::{list_resident_mandates, show_resident_mandate};
-use crate::OrbitRuntime;
 use crate::app::tool_call::Caller;
+use crate::runtime::Run;
 
 /// Run one resident verb for the caller the tool entry resolved. The entry
 /// checked `input` against the verb's spec.
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     verb: ResidentVerb,
     input: &OperationInput,
     caller: &Caller,

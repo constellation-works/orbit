@@ -1,9 +1,25 @@
 use orbit_common::OrbitError;
 use orbit_types::identity::{AgentModelPair, normalize_agent_family_for_model};
 
-use crate::RuntimeKernel;
+use crate::base::Base;
+use crate::stored::Stored;
 
-impl RuntimeKernel {
+impl Base {
+    pub fn try_canonical_agent_model_identity(
+        &self,
+        agent_cli: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<(Option<String>, Option<String>), OrbitError> {
+        let agent = normalize_agent_family_for_model(agent_cli, model)?;
+        let model = model
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned);
+        Ok((agent, model))
+    }
+}
+
+impl Stored {
     pub fn configured_agent_model_pair(&self, agent_cli: &str) -> Option<AgentModelPair> {
         self.stores()
             .executors()
@@ -17,7 +33,9 @@ impl RuntimeKernel {
                     .map(|pair| AgentModelPair::new(pair.strong.clone(), pair.weak.clone()))
             })
     }
+}
 
+impl Base {
     pub(crate) fn canonical_agent_model_identity(
         &self,
         agent_cli: Option<&str>,
@@ -65,19 +83,6 @@ impl RuntimeKernel {
         };
 
         (agent, stored_model)
-    }
-
-    pub fn try_canonical_agent_model_identity(
-        &self,
-        agent_cli: Option<&str>,
-        model: Option<&str>,
-    ) -> Result<(Option<String>, Option<String>), OrbitError> {
-        let agent = normalize_agent_family_for_model(agent_cli, model)?;
-        let model = model
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned);
-        Ok((agent, model))
     }
 
     fn legacy_canonical_agent_model_identity(

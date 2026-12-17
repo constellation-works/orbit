@@ -1,7 +1,6 @@
 ---
 type: design
 summary: "Spec: Federated workspace MCP mux, selector, capabilities, list schema, and fail-closed routing"
-last_updated: 2026-11-08
 last_validated: 2026-11-08
 title: Spec — Federated workspace MCP
 owner: grok
@@ -10,6 +9,7 @@ feature: federated-mcp
 tags: [federated-mcp, mcp, spec]
 related_features: [federated-mcp, host-registry, mcp-bridge]
 related_artifacts: [ORB-21171, ORB-14449, ORB-14448, ORB-11044, ORB-11023, ORB-11017, ORB-11015, ORB-11014, ORB-11013, ORB-11010, ORB-11009, ORB-11008]
+created_date: 2026-08-23
 ---
 
 # Spec: Federated workspace MCP
@@ -109,7 +109,7 @@ Federated `orbit_workspace_list` is an aggregate of live descriptors, not an agg
 `orbit.attention` is the one **fan-out read** [ORB-21171]. A call without a host-qualified selector is not `unknown_selector`; the mux:
 
 1. enumerates the implicit local destination and every host-file destination, narrowed by the call's `host` (a value naming no destination is an error), and skips peers the accepting machine has acknowledged offline;
-2. sends each, in parallel under the fixed 20-second fan-out budget, one `tools/call` of `orbit.attention` with `all: true` (or the `ws_*` ids that destination lists for the named workspaces), the item filters and `candidate_read: true`, and never `since` or `limit`. A destination whose live schema lacks `candidate_read` gets the public arguments instead;
+2. reads each destination in parallel under the one fixed 20-second outer deadline for the whole fan-out, one `tools/call` of `orbit.attention` per batch of up to 16 in-scope workspaces from that destination's live snapshot — the active ones when no workspace was named, else that destination's `ws_*` ids for the named workspaces — sequential batch after batch on each destination, each carrying its batch, the item filters and `candidate_read: true`, and never `since` or `limit`. When no workspace is named and the snapshot lists no active workspace, the destination gets one `all: true` read instead; a destination that lists none of the named workspaces is out of scope and gets no read. An older destination that rejects the unknown `candidate_read` field is retried with public arguments. A refused multi-workspace batch is split within the same deadline so the available members still deliver alongside the `attention_read_refused` diagnostic, and whatever a destination delivered before the deadline or before a failure is kept and merged;
 3. refuses a caller-supplied `candidate_read` with `candidate_read_not_permitted` before any hop. Destinations honour the field only on a session whose `clientInfo.name` is `orbit-federated-mux`; that self-reported name keeps ordinary clients on the public page size and is not authentication;
 4. turns each destination it cannot read into a `host_unhealthy` item (severity `critical` when it owns an in-scope workspace, else `high`) plus a `degraded` entry whose code is its routing identity: `unreachable_destination` for no answer, an answer past the deadline or a `machine_id` that differs from the pin, `tool_not_on_this_host` for a binary without the tool; a reachable destination that refuses the read's input (such as a workspace selector refusal) carries `attention_read_refused` instead and keeps its `reachability` `reachable`;
 5. merges the remaining items, attributes each to its host, attaches the `selector` the destination lists, and applies ordering, the delta cursor and the public limit once.

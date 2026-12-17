@@ -23,11 +23,12 @@ use orbit_types::telemetry::{InvocationTrace, TokenUsage, ToolCallTrace};
 use orbit_types::workflow::{AutoTaskSchedule, AutoTaskTemplate, DedupePolicy};
 use orbit_types::workflow::{JobRunState, PipelineState};
 use serde_json::{Value, json};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use super::support::{Fixture, Server, error_code, isolated, json_ok, write_json};
+use super::support::{Fixture, HOLD_PROJECTION, Server, error_code, isolated, json_ok, write_json};
 
 macro_rules! assert_fields {
     ($row:expr, $($key:literal: $val:expr),+ $(,)?) => {{
@@ -116,7 +117,7 @@ projections_test!(
     fixture,
     Fixture::new(),
     {
-        let server = fixture.server(true);
+        let server = fixture.server_with_envs(true, &[(HOLD_PROJECTION, OsStr::new("1"))]);
         let id = send_ok(
             &server,
             "POST",
@@ -174,7 +175,7 @@ projections_test!(
                 state.step_outputs.insert(
                     0,
                     json!({
-                        "workspace_path": rt.paths().repo_root.canonicalize().unwrap(),
+                        "workspace_path": rt.base().paths().repo_root.canonicalize().unwrap(),
                         "mode": "explicit", "task_ids": [id],
                         "tasks": [{"task_id": id, "crew": "triager"}], "partitions": []
                     }),
@@ -201,7 +202,7 @@ projections_test!(
                         .insert(0, json!({"proceed": true, "recovery": {"task_id": id}}));
                 }
             }
-            orbit_core::app::run::write_run_state(rt, &run_id, &state).unwrap();
+            orbit_core::app::run::write_run_state(rt.stored(), &run_id, &state).unwrap();
             let expected =
                 json!([{"run_id": run_id, "crew": if index == 0 {"triager"} else {"recoverer"}}]);
             assert_visible(&expected);
@@ -212,7 +213,7 @@ projections_test!(
                         step_id: "implement_bundle".into(),
                         rationale: "Repair handed back".into(),
                     });
-                orbit_core::app::run::write_run_state(rt, &run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(rt.stored(), &run_id, &state).unwrap();
                 assert_visible(&Value::Null);
             }
             run.state = JobRunState::Success;
@@ -251,9 +252,10 @@ projections_test!(
         run.input = Some(json!({"task_id": id, "task_ids": [id]}));
         fixture.save_run(&run);
         let state = PipelineState::new(run_id.into(), job.into(), run.input.clone().unwrap());
-        orbit_core::app::run::write_run_state(rt, run_id, &state).unwrap();
-        let workspace = rt.workspace_id().unwrap();
-        rt.sqlite_store()
+        orbit_core::app::run::write_run_state(rt.stored(), run_id, &state).unwrap();
+        let workspace = rt.base().workspace_id().unwrap();
+        rt.stored()
+            .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
                 let changed = tx
@@ -310,10 +312,12 @@ projections_test!(
         run.input = Some(json!({}));
         fixture.save_run(&run);
         let state = PipelineState::new(unread_run.into(), job.into(), json!({}));
-        orbit_core::app::run::write_run_state(&fixture.runtime, unread_run, &state).unwrap();
-        let workspace = fixture.runtime.workspace_id().unwrap();
+        orbit_core::app::run::write_run_state(fixture.runtime.stored(), unread_run, &state)
+            .unwrap();
+        let workspace = fixture.runtime.base().workspace_id().unwrap();
         fixture
             .runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
@@ -361,12 +365,12 @@ fn row_of<'a>(page: &'a Value, id: &str) -> &'a Value {
 
 fn show_task(fixture: &Fixture, id: &str) -> Value {
     let rt = &fixture.runtime;
-    rt.run_tool("orbit.task.show", json!({"id": id})).unwrap()
+    orbit_core::adapter::tool_execution::run_tool(rt, "orbit.task.show", json!({"id": id})).unwrap()
 }
 
 fn listed_tasks(fixture: &Fixture) -> Value {
     let rt = &fixture.runtime;
-    rt.run_tool("orbit.task.list", json!({})).unwrap()
+    orbit_core::adapter::tool_execution::run_tool(rt, "orbit.task.list", json!({})).unwrap()
 }
 
 fn tool_row<'a>(listed: &'a Value, id: &str) -> &'a Value {
@@ -458,6 +462,7 @@ fn record_pilot_receipt(
         .join(TASK_EVENTS_FILE_NAME);
     let count = fs::read_to_string(&path).unwrap().lines().count();
     let event = TaskEventRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         event_id: format!("EV-{:04}", count + 1),
         at: Utc::now(),
@@ -479,12 +484,12 @@ fn assert_pilot_warnings(fixture: &Fixture, server: &Server, id: &str, expected:
     check_eq!(&task_detail(server, id)["pilot_warnings"] => expected; "detail pilot_warnings for {id}");
     check_eq!(&row_of(&task_page(server), id)["pilot_warnings"] => expected; "list pilot_warnings for {id}");
     let rt = &fixture.runtime;
-    let shown = rt
-        .run_tool(
-            "orbit.task.show",
-            json!({"id": id, "fields": ["pilot_warnings"]}),
-        )
-        .unwrap();
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        rt,
+        "orbit.task.show",
+        json!({"id": id, "fields": ["pilot_warnings"]}),
+    )
+    .unwrap();
     check_eq!(&shown["pilot_warnings"] => expected; "field-scoped show pilot_warnings for {id}");
     check_eq!(&show_task(fixture, id)["pilot_warnings"] => expected; "show pilot_warnings for {id}");
     check_eq!(&tool_row(&listed_tasks(fixture), id)["pilot_warnings"] => expected; "tool list pilot_warnings for {id}");
@@ -528,7 +533,7 @@ fn assert_contains(value: &Value, key: &str, needle: &str) {
 }
 
 fn seed_null_scope(
-    rt: &orbit_core::runtime::OrbitRuntime,
+    rt: &orbit_core::runtime::Run,
     fixture: &Fixture,
     run: &str,
     activity: &str,
@@ -586,7 +591,7 @@ fn send_ok(server: &Server, method: &str, path: &str, body: Value) -> Value {
 fn seed_cli_failure(fixture: &Fixture, id: &str, ts: DateTime<Utc>, blob_ref: &str) {
     let payload = json!({"event_id": id, "ts": ts.to_rfc3339(), "body_kind": "cli_invocation_finished", "run_id": "jrun-friction-fixture", "step_id": "implement", "provider": id, "exit_code": 1, "stderr_blob_ref": blob_ref});
     let params = V2AuditEventInsertParams {
-        workspace_id: fixture.runtime.workspace_id().unwrap(),
+        workspace_id: fixture.runtime.base().workspace_id().unwrap(),
         event_id: id.into(),
         source: "v2_envelope".into(),
         schema_version: 1,
@@ -598,7 +603,11 @@ fn seed_cli_failure(fixture: &Fixture, id: &str, ts: DateTime<Utc>, blob_ref: &s
         workspace_path: None,
         payload_json: payload.to_string(),
     };
-    fixture.runtime.insert_v2_audit_event(&params).unwrap();
+    fixture
+        .runtime
+        .stored()
+        .insert_v2_audit_event(&params)
+        .unwrap();
 }
 
 projections_test!(
@@ -608,7 +617,9 @@ projections_test!(
     {
         // The dashboard API's per-message cap for list projections.
         const CAP: usize = 2048;
-        let blobs = BlobStore::new(fixture.runtime.data_root().join("state/audit/blobs"));
+        let blobs = BlobStore::new(
+            orbit_core::runtime::data_root(fixture.runtime.base()).join("state/audit/blobs"),
+        );
         let ts = "2026-04-10T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
         let cases = [
             ("oversized", "x".repeat(1024 * 1024), "x".repeat(CAP), true),
@@ -661,7 +672,9 @@ projections_test!(
     fixture,
     Fixture::new(),
     {
-        let blobs = BlobStore::new(fixture.runtime.data_root().join("state/audit/blobs"));
+        let blobs = BlobStore::new(
+            orbit_core::runtime::data_root(fixture.runtime.base()).join("state/audit/blobs"),
+        );
         let blob_ref = blobs.write(b"cached stderr").unwrap();
         let ts = "2026-04-10T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
         seed_cli_failure(&fixture, "first", ts, &blob_ref);
@@ -751,13 +764,10 @@ fn seed_row(
     place_invocation(fixture, run, at, partition);
 }
 
-fn insert_invocation(
-    runtime: &orbit_core::runtime::OrbitRuntime,
-    run: &str,
-    row: InvocationRow<'_>,
-) {
+fn insert_invocation(runtime: &orbit_core::runtime::Run, run: &str, row: InvocationRow<'_>) {
     let (activity, agent, model, task_ids, tool, result_bytes, input, output) = row;
     runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.into(),
@@ -788,7 +798,7 @@ fn insert_invocation(
 
 /// Move the newest invocation for `run` to `at` (and optionally another workspace).
 fn place_invocation(fixture: &Fixture, run: &str, at: DateTime<Utc>, partition: Option<&str>) {
-    fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
+    fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
         tx.connection().execute(
             "UPDATE invocations SET ts = ?1, workspace_id = COALESCE(?2, workspace_id)
              WHERE id = (SELECT id FROM invocations WHERE job_run_id = ?3 ORDER BY id DESC LIMIT 1)",
@@ -825,7 +835,9 @@ projections_test!(
     fixture,
     Fixture::new(),
     {
-        check_eq!(fixture.runtime.workspace_id().unwrap() => "ws_http_fixture"; "fixture workspace id");
+        check_eq!(
+            fixture.runtime.base().workspace_id().unwrap() => "ws_http_fixture";
+            "fixture workspace id");
         let now = Utc::now();
         let older = now - Duration::hours(2);
         let newer = now - Duration::hours(1);
@@ -860,6 +872,7 @@ projections_test!(
         check_eq!(runs => ["a-new", "a-old"]; "a newer foreign row must not displace either workspace row");
         let foreign_left = fixture
             .runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
@@ -891,7 +904,9 @@ projections_test!(
     fixture,
     Fixture::new(),
     {
-        check_eq!(fixture.runtime.workspace_id().unwrap() => "ws_http_fixture"; "fixture workspace id");
+        check_eq!(
+            fixture.runtime.base().workspace_id().unwrap() => "ws_http_fixture";
+            "fixture workspace id");
         let now = Utc::now();
         let selected_at = now - Duration::minutes(2);
         // Inside `since` but past `until` (now - 30 s): only the until bound excludes it.
@@ -1037,7 +1052,7 @@ projections_test!(
             .with_nanosecond(0)
             .unwrap()
             - Duration::minutes(10);
-        let cursor = cursor_state_path(&fixture.runtime.paths().state_dir);
+        let cursor = cursor_state_path(&fixture.runtime.base().paths().state_dir);
         let cursor_json = json!({"definitions":{
             "interval":{"baseline_at":baseline.to_rfc3339()},
             "cron":{"baseline_at":baseline.to_rfc3339()},
@@ -1054,8 +1069,11 @@ projections_test!(
             fs::write(routines.join(format!("{name}.yaml")), yaml).unwrap();
         }
         pause_routine(
-            orbit_core::composition::store_opener(),
-            &fixture.global,
+            orbit_core::app::routine::RoutineStore {
+                env: &orbit_common::Env::capture(),
+                opener: orbit_core::composition::store_opener(),
+                global_root: &fixture.global,
+            },
             "paused",
             "http-fixture",
         )
@@ -1275,7 +1293,7 @@ projections_test!(
         assert_contains(&refused_delete, "error", "hm_fixture_remote");
         check_eq!(fs::read(&definition_path).unwrap() => definition_before; "replica mutations wrote definition");
         check!(
-            task::list_tasks_by_tags(&fixture.runtime, &["auto-task:qa-sweep".into()])
+            task::list_tasks_by_tags(fixture.runtime.stored(), &["auto-task:qa-sweep".into()])
                 .unwrap()
                 .is_empty();
             "replica mint created a task"
@@ -1291,7 +1309,8 @@ projections_test!(
         use policy_denials_fixture::{RAW_DENIED_COUNT, SQL_POLICY_COUNT, V2_POLICY_COUNT};
         policy_denials_fixture::seed(&fixture.runtime);
         let stats =
-            orbit_core::app::audit::audit_policy_denial_stats(&fixture.runtime, None).unwrap();
+            orbit_core::app::audit::audit_policy_denial_stats(fixture.runtime.stored(), None)
+                .unwrap();
         check_eq!(stats.sql_denied => SQL_POLICY_COUNT; "SQL denial count");
         check_eq!(stats.v2_denied => V2_POLICY_COUNT; "V2 denial count");
         let counts: std::collections::BTreeMap<_, _> = stats.by_operation.into_iter().collect();
@@ -1349,7 +1368,9 @@ projections_test!(
     {
         // The friction feed starts with one row, so a poll that bypassed its
         // memo after the second row lands would return a different payload.
-        let blobs = BlobStore::new(fixture.runtime.data_root().join("state/audit/blobs"));
+        let blobs = BlobStore::new(
+            orbit_core::runtime::data_root(fixture.runtime.base()).join("state/audit/blobs"),
+        );
         let blob_ref = blobs.write(b"memoized stderr").unwrap();
         let ts = "2026-04-10T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
         seed_cli_failure(&fixture, "first", ts, &blob_ref);
@@ -1459,9 +1480,17 @@ projections_test!(
         };
         let body = json!({"title": "Projection parity", "description": "Shared JSON", "acceptance_criteria": ["Match"], "complexity": "low"});
         let id = create(&server, body);
-        let source = fixture.runtime.paths().repo_root.join("parity.txt");
+        let source = fixture.runtime.base().paths().repo_root.join("parity.txt");
         fs::write(&source, "parity artifact\n").unwrap();
-        fixture.runtime.run_tool("orbit.task.artifact", json!({"action": "put", "id": id, "source_path": source, "path": "reports/parity.txt", "model": "codex"})).unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            &fixture.runtime,
+            "orbit.task.artifact",
+            json!({
+                "action": "put", "id": id, "source_path": source,
+                "path": "reports/parity.txt", "model": "codex"
+            }),
+        )
+        .unwrap();
         let full_detail = task_detail(&server, &id);
         let mut detail = full_detail.clone();
         strip(
@@ -1518,7 +1547,7 @@ projections_test!(
 
 /// A run-blocked task with an escalation recorded without another status change.
 fn block_with_final_recovery(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     repo: &Path,
     id: &str,
     run_id: &str,
@@ -1536,8 +1565,8 @@ fn block_with_final_recovery(
     orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(id, update)
         .unwrap();
-    let task = task::get_task(runtime, id).unwrap();
-    let observed = task::final_recovery_revision(runtime, &task).unwrap();
+    let task = task::get_task(runtime.stored(), id).unwrap();
+    let observed = task::final_recovery_revision(runtime.stored(), &task).unwrap();
     let request = FinalRecoveryRequest {
         task_id: id.to_string(),
         run_id: run_id.to_string(),
@@ -1567,7 +1596,18 @@ projections_test!(
         let raw = task_detail(&server, &blocked);
         check!(raw.get("status_transitions").is_some(); "status_transitions extra: {raw}");
         check!(raw.get("job_run_navigable").is_some(); "job_run_navigable extra: {raw}");
-        check_eq!(raw["next_step"] => json!({"run_id": run_id, "resume_command": null, "requeue_command": format!("orbit task update {blocked} --status backlog")}); "blocked next_step");
+        check_eq!(
+            raw["next_step"] => json!({
+                "run_id": run_id,
+                "resume_command": null,
+                "requeue_command": format!("orbit task update {blocked} --status backlog"),
+                "requeue": {
+                    "tool": "orbit.task.update",
+                    "input": {"id": blocked, "status": "backlog"},
+                },
+            });
+            "blocked next_step"
+        );
         assert_fields!(raw["final_recovery"], "run_id": json!(run_id), "decision": json!("escalate"), "outcome": json!("escalated"));
         assert_fields!(raw["block"], "reason": json!("the failure needs an operator"), "run_id": json!(run_id), "next_action": json!("move the task back to backlog after fixing the cause"));
         check_eq!(raw["block"]["at"] => raw["final_recovery"]["at"]; "block at matches recovery at");
@@ -1689,7 +1729,7 @@ projections_test!(
             drain.input.clone().unwrap(),
         );
         let rt = &fixture.runtime;
-        orbit_core::app::run::write_run_state(rt, &drain.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(rt.stored(), &drain.run_id, &state).unwrap();
         let readiness =
             orbit_core::unit::workspace_auto::workspace_auto_readiness(rt, &[], None, 500, &[])
                 .unwrap();
@@ -1760,11 +1800,7 @@ projections_test!(
     }
 );
 
-fn add_scope_workspace(
-    fixture: &Fixture,
-    id: &str,
-    name: &str,
-) -> orbit_core::runtime::OrbitRuntime {
+fn add_scope_workspace(fixture: &Fixture, id: &str, name: &str) -> orbit_core::runtime::Run {
     let path = orbit_registry::workspace_registry::registry_path_for(&fixture.global);
     let mut registry = orbit_registry::workspace_registry::load_registry_from(&path).unwrap();
     let mut workspace = registry.workspaces[0].clone();
@@ -1783,11 +1819,11 @@ fn add_scope_workspace(
     registry.checkouts.push(checkout.clone());
     orbit_registry::workspace_registry::save_registry_to(&registry, &path).unwrap();
     orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .unwrap()
 }
 
-fn seed_scope(runtime: &orbit_core::runtime::OrbitRuntime, invocation: InvocationFixture<'_>) {
+fn seed_scope(runtime: &orbit_core::runtime::Run, invocation: InvocationFixture<'_>) {
     let InvocationFixture {
         run,
         activity,
@@ -1814,6 +1850,7 @@ fn seed_scope(runtime: &orbit_core::runtime::OrbitRuntime, invocation: Invocatio
 fn null_scope_workspace(fixture: &Fixture, run: &str) {
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -1965,7 +2002,7 @@ projections_test!(
         fs::create_dir_all(&routines).unwrap();
         fs::write(routines.join("pilot.yaml"), format!(
             "schemaVersion: 1\nname: pilot\nenabled: true\ntarget: job:task_pilot_pipeline\ntrigger:\n  state:\n    kind: preparation_eligible\n    owner_machine: {}\n    branch: agent-main\n    debounce_minutes: 2\n    max_wait_minutes: 10\n    max_items: 50\n    retries: 1\n    deadline_minutes: 90\n",
-            fixture.runtime.automation_machine_identity().unwrap()
+            fixture.runtime.stored().automation_machine_identity().unwrap()
         )).unwrap();
         let server = fixture.server(true);
         let toggle = |expected, enabled| {
@@ -1982,5 +2019,105 @@ projections_test!(
         assert!(same.get("task_pilot").is_none(), "{same}");
         let on = toggle(false, true);
         assert_eq!(on["task_pilot"], "on", "{on}");
+    }
+);
+
+projections_test!(
+    normalized_activity_and_task_metrics_match_cost,
+    fixture,
+    Fixture::new(),
+    {
+        for (run, agent, provider, model, input, read, create, one_hour, output) in [
+            (
+                "norm-claude-1",
+                "claude",
+                "anthropic",
+                "claude-sonnet-5-5",
+                10,
+                100,
+                20,
+                30,
+                5,
+            ),
+            (
+                "norm-claude-2",
+                "claude",
+                "anthropic",
+                "claude-sonnet-5-5",
+                10,
+                200,
+                20,
+                30,
+                5,
+            ),
+            (
+                "norm-codex",
+                "codex",
+                "openai",
+                "gpt-5.6-terra",
+                300,
+                200,
+                20,
+                30,
+                5,
+            ),
+            (
+                "norm-gemini",
+                "gemini",
+                "antigravity",
+                "gemini-unknown",
+                440_480,
+                20_203_502,
+                0,
+                0,
+                129_063,
+            ),
+        ] {
+            fixture
+                .runtime
+                .stored()
+                .insert_invocation_trace_record(&InvocationInsertParams {
+                    agent_execution_id: None,
+                    job_run_id: run.into(),
+                    activity_id: "normalize".into(),
+                    agent: agent.into(),
+                    provider: Some(provider.into()),
+                    account: None,
+                    model: Some(model.into()),
+                    task_ids: if agent == "gemini" {
+                        vec!["MIXED".into(), "EXCLUSIVE".into()]
+                    } else {
+                        vec!["MIXED".into()]
+                    },
+                    trace: InvocationTrace {
+                        usage: TokenUsage {
+                            input,
+                            cache_read: read,
+                            cache_create: create,
+                            cache_create_1h: one_hour,
+                            output,
+                        },
+                        ..InvocationTrace::default()
+                    },
+                })
+                .unwrap();
+        }
+        let server = fixture.server(false);
+        let get = |path: &str| get_ok(&server, path);
+        let rows = get("/api/metrics/activity?workspace=ws_http_fixture");
+        assert_fields!(rows[0], "agent": json!("gemini"), "total_tokens": json!(20_773_045));
+        assert_fields!(rows[1], "agent": json!("claude"), "total_tokens": json!(430));
+        assert_fields!(rows[1], "p50_tokens": json!(165), "p95_tokens": json!(265));
+        assert_avg(&rows[1], "avg_tokens", 215.0);
+        assert_fields!(rows[2], "agent": json!("codex"), "total_tokens": json!(305));
+        let exclusive = get("/api/metrics/task/EXCLUSIVE?workspace=ws_http_fixture");
+        assert_fields!(exclusive, "total_tokens": json!(20_773_045));
+        let mixed = get("/api/metrics/task/MIXED?workspace=ws_http_fixture");
+        assert_fields!(mixed, "total_tokens": json!(20_773_780));
+        let cost = get("/api/cost?workspace=ws_http_fixture");
+        assert_eq!(
+            cost["orchestration"]["normalized_tokens"]["normalized_token_total"],
+            mixed["total_tokens"]
+        );
     }
 );

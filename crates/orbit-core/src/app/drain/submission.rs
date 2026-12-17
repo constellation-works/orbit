@@ -17,7 +17,7 @@ pub fn pull<'a>(
     Command::new(
         Operation::command("run", "auto").target(Some("workflow"), Some("auto".into())),
         move |core| {
-            let rt = core.runtime();
+            let rt = core.run()?;
             let selector = request.selector;
             let invoke = crate::unit::distributed::submit_workspace_pull_run(rt, request, trigger)?;
             crate::app::run::auto_drain_submission_receipt(

@@ -7,7 +7,7 @@ use orbit_common::OrbitError;
 use serde::Serialize;
 
 use super::view::ExperimentView;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// One experiment with its enrollment.
 #[derive(Debug, Clone, Serialize)]
@@ -33,10 +33,8 @@ pub struct ArmEnrollment {
 }
 
 /// The workspace's experiments, oldest first, each with its enrollment.
-pub(crate) fn experiment_progress(
-    rt: &OrbitRuntime,
-) -> Result<Vec<ExperimentProgress>, OrbitError> {
-    let workspace = rt.workspace_id()?;
+pub(crate) fn experiment_progress(rt: &Stored) -> Result<Vec<ExperimentProgress>, OrbitError> {
+    let workspace = rt.base().workspace_id()?;
     let store = rt.sqlite_store()?;
     let snapshot = store.read()?;
     snapshot

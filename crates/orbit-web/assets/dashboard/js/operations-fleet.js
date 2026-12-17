@@ -2,10 +2,25 @@ import { el, getHost, getServingHost } from './common.js';
 import { FLEET_CACHE_MS, fetchFleetDrains, peekFleetDrains } from './fleet-drains.js';
 import { $, operationsState, selectedWorkspace } from './operations-shared.js';
 
-export function loadFleetSnapshot({ refreshWhenStale, onPartial = null }) {
+// A view that waits for the snapshot must not wait on every host: one that
+// does not answer holds its read for the whole request timeout. `settleMs`
+// bounds that wait; the view then paints the hosts that answered, the rest
+// stay `pending`, and the next poll reads the finished snapshot.
+export function loadFleetSnapshot({ refreshWhenStale, onPartial = null, settleMs = 0 }) {
   const seen = peekFleetDrains();
   if (seen && (!refreshWhenStale || seen.fresh)) return Promise.resolve(seen.payload);
-  return fetchFleetDrains({ onPartial });
+  if (!settleMs) return fetchFleetDrains({ onPartial });
+  let latest = null;
+  const full = fetchFleetDrains({
+    onPartial: payload => {
+      latest = payload;
+      if (typeof onPartial === "function") onPartial(payload);
+    },
+  });
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(latest || { items: [] }), settleMs);
+    full.then(payload => { clearTimeout(timer); resolve(payload); }, error => { clearTimeout(timer); reject(error); });
+  });
 }
 
 const LIVE_DRAIN_PHASES = ["draining", "pulling", "winding_down"];

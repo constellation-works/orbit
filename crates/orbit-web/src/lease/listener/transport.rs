@@ -1,6 +1,7 @@
 //! Bounded HTTP/1 connections, including TLS handshakes and header reads.
 
-use axum::{Extension, Router, extract::ConnectInfo};
+use axum::extract::ConnectInfo;
+use axum::{Extension, Router};
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;

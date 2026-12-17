@@ -1,9 +1,9 @@
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 
-use super::super::codec::RECEIPT;
-use super::super::{encode, invalid};
 use crate::claim::TaskCoordination;
+use crate::claim::lifecycle::codec::RECEIPT;
+use crate::claim::lifecycle::{encode, invalid};
 use crate::contract::*;
 use crate::repository::task_bundle;
 

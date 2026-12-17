@@ -9,7 +9,7 @@ use orbit_types::workflow::RequiredValidationFailureKind;
 use std::path::Path;
 use tempfile::TempDir;
 
-use super::super::command::{
+use crate::executor::automation::vcs::required::command::{
     RequiredCommandRun, VALIDATION_TIMEOUT_MS, capture, missing_tool, run_required_command,
 };
 use crate::test_support::impl_test_host;
@@ -26,10 +26,6 @@ struct CaptureHost;
 impl_test_host! { impl HostEnvironment for CaptureHost {} }
 
 impl_test_host! { impl RuntimeHostRunSettings for CaptureHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for CaptureHost {}
-}
 
 fn tool(exit_code: i32, output: &str) -> Option<Option<String>> {
     missing_tool(Some(exit_code), output, EMPTY_PATH).map(|missing| missing.tool)

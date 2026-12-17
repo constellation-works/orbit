@@ -1,10 +1,9 @@
 use orbit_engine::{DispatchError, ResolvedCliExecutor, ResolvedShellExecutor};
 use orbit_types::workflow::ExecutorType;
 use orbit_types::workflow::activity_job::Provider;
-use std::ffi::OsStr;
 
-use crate::OrbitRuntime;
-use crate::application::executor::{declared_image_input, declared_inspection_args};
+use crate::runtime::Stored;
+use crate::unit::executor::{declared_image_input, declared_inspection_args};
 
 /// Map a v2 provider name to the CLI executor that dispatches it. Env-var
 /// overrides (`ORBIT_V2_CLI_<PROVIDER>`) let smokes substitute a fixture
@@ -12,16 +11,14 @@ use crate::application::executor::{declared_image_input, declared_inspection_arg
 /// registered executor def, falling back to the provider name itself
 /// (`claude`, `codex`, `gemini`, `grok`, `ollama`) when no executor is registered.
 pub(crate) fn resolve_cli_executor(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     provider: &str,
 ) -> Result<ResolvedCliExecutor, DispatchError> {
-    let env = runtime.execution_env_policy().process_env();
-    let env_key = format!("ORBIT_V2_CLI_{}", provider.to_ascii_uppercase());
-    let env_command = env
-        .var(&env_key)
-        .and_then(OsStr::to_str)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
+    let env_command = runtime
+        .base()
+        .environment()
+        .cli_override(provider)
+        .map(str::to_owned);
 
     if let Some(def) = runtime.get_executor_def(provider).map_err(|err| {
         DispatchError::CliInvocationFailed(format!("load executor `{provider}`: {err}"))
@@ -105,7 +102,7 @@ pub(crate) fn resolve_cli_executor(
 /// definitions using `cli_command` must update that value before loading; their
 /// `command`, `args`, `env`, and `timeout_seconds` fields remain valid defaults.
 pub(crate) fn resolve_local_shell_executor(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     executor: &str,
 ) -> Result<ResolvedShellExecutor, DispatchError> {
     let Some(def) = runtime.get_executor_def(executor).map_err(|err| {

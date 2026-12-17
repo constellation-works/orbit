@@ -41,24 +41,17 @@ impl ShipMode {
         "nding",
     ),
     after_long_help = concat!(
-        "Examples:\n  orbit run ship\n  orbit run ship T",
-        "123\n  orbit run ship T123 T456 --mode local\n ",
-        " orbit run ship T123 --base main\n  orbit run ",
-        "ship T123 --allow-crew sol\n  orbit run ship T",
-        "123 --complete\n  orbit run ship T123 --ignore",
-        "-dependency-delivery\n  orbit run ship T123 --",
-        "review before-landing\n\nNamed tasks ship even ",
-        "when a drain would wait on them (a pending\nsc",
-        "heduled start, unassessed complexity, no cont",
-        "ext files, or\ncontext locks another in-flight",
-        " task holds); task history\nrecords which read",
-        "iness gates and lock holders it overrode.\nShi",
-        "pment is asynchronous: prints the run ID and ",
-        "returns before\nthe work completes. Follow it ",
-        "with `orbit run show <RUN_ID>`.\nDetails: the ",
-        "orbit-orchestrate skill, references/orchestra",
-        "tion-dispatch.md.\n\nDetails: the installed orb",
-        "it skill reference `cli-command-details.md`.",
+        "Examples:\n  orbit run ship\n  orbit run ship T123\n  orbit run ship T123 T456 --mode local\n",
+        "  orbit run ship T123 --base main\n  orbit run ship T123 --allow-crew sol\n",
+        "  orbit run ship T123 --complete\n  orbit run ship T123 --ignore-dependency-delivery\n",
+        "  orbit run ship T123 --review before-landing\n\n",
+        "Named tasks ship even when a drain would wait on them (a pending scheduled start, ",
+        "unassessed complexity, no context files, or context locks another in-flight task holds); ",
+        "task history records which readiness gates and lock holders it overrode. ",
+        "Shipment is asynchronous: prints the run ID and returns before the work completes. ",
+        "Follow it with `orbit run show <RUN_ID>`. ",
+        "Details: the orbit-orchestrate skill, references/orchestration-dispatch.md.\n\n",
+        "Details: the installed orbit skill reference `cli-command-details.md`.",
     )
 )]
 pub struct ShipCommand {
@@ -74,7 +67,9 @@ pub struct ShipCommand {
     #[arg(short = 'b', long)]
     pub base: Option<String>,
     /// Authorize this run to finish delivery and move shipped tasks to `done`
-    /// instead of `review`. Default off; never approves `proposed` work.
+    ///
+    /// Without it, shipped tasks go to `review`. Default off; never approves
+    /// `proposed` work.
     #[arg(long)]
     pub complete: bool,
     /// Restrict an explicit shipment to these configured crews
@@ -94,14 +89,11 @@ pub struct ShipCommand {
     /// undelivered.
     #[arg(long, requires = "task_ids")]
     pub ignore_dependency_delivery: bool,
-    /// Require a systemd user scope for this run and every worker it starts.
+    /// Require a systemd user scope for this run and every worker it starts
+    ///
     /// Treats machine.worker_containment as strict for this invocation.
     #[arg(long)]
     pub strict_worker_containment: bool,
-    /// Accepted for compatibility and has no effect: shipping named tasks
-    /// always starts them, even before their scheduled time.
-    #[arg(long, hide = true, requires = "task_ids")]
-    pub ignore_schedule: bool,
     /// Token for this workspace's exclusive claim, when another operator holds
     /// one. Falls back to `ORBIT_WORKSPACE_CLAIM_TOKEN`.
     #[arg(long)]

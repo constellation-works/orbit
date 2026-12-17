@@ -8,7 +8,7 @@ use orbit_types::workflow::JobRunState;
 use std::path::Path;
 
 use crate::app::run::running_run_owner_is_stale;
-use crate::application::store_opener::StoreOpener;
+use crate::unit::store_opener::StoreOpener;
 
 /// Run IDs of the workflow runs of one workspace that have not finished:
 /// `pending`, `running` and `retrying` (a retrying run sleeps between

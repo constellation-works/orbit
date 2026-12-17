@@ -9,7 +9,7 @@ use orbit_common::OrbitError;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::HostOs;
@@ -19,25 +19,28 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 /// A workspace runtime admitting tasks as a host running `os` would.
-fn runtime_on(os: HostOs) -> (TempDir, OrbitRuntime) {
+fn runtime_on(os: HostOs) -> (TempDir, Run) {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .expect("build runtime")
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
-        .with_host_os(Some(os));
+    let runtime = orbit_core::runtime::with_host_os(
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &workspace).expect("build runtime"),
+            super::dispatch_admission::PressureProbe::calm(),
+        ),
+        Some(os),
+    );
     (root, runtime)
 }
 
-fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], status: TaskStatus) -> Task {
+fn task(runtime: &Run, title: &str, tags: &[&str], status: TaskStatus) -> Task {
     let file = format!(
         "fixture-{}.txt",
-        task::list_task_metadata(runtime).unwrap().len()
+        task::list_task_metadata(runtime.stored()).unwrap().len()
     );
-    std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
+    std::fs::write(runtime.base().paths().repo_root.join(&file), "fixture\n").unwrap();
     task::add_task(
         runtime,
         TaskAddParams {
@@ -55,7 +58,7 @@ fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], status: TaskStatus) 
     .expect("seed task")
 }
 
-fn backlog(runtime: &OrbitRuntime) -> Value {
+fn backlog(runtime: &Run) -> Value {
     orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "list_backlog_tasks",
@@ -84,16 +87,16 @@ fn excluded<'a>(output: &'a Value, task: &str) -> Option<&'a Value> {
 }
 
 /// A running `job` run, as its worker leaves it, with `input`.
-fn running_run(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
+fn running_run(runtime: &Run, job: &str, input: Value) -> String {
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(job, 1, chrono::Utc::now(), Some(input), None)
         .expect("run");
     orbit_core::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -103,7 +106,7 @@ fn running_run(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
     run.run_id
 }
 
-fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
+fn ship(runtime: &Run, task: &str) -> OrbitError {
     orbit_core::app::run::submit_ship_run(
         runtime,
         orbit_core::app::run::ShipRunRequest {
@@ -164,7 +167,7 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
         "{wave}"
     );
     // `orbit run show` reads the wait off the drain's last pass.
-    let pass = orbit_core::app::run::read_run_state(&linux, &drain)
+    let pass = orbit_core::app::run::read_run_state(linux.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -199,8 +202,8 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
         "{refused}"
     );
     let jobs = orbit_core::runtime::JobRuns::shared(
-        linux.sqlite_store().unwrap(),
-        linux.workspace_id().unwrap(),
+        linux.stored().sqlite_store().unwrap(),
+        linux.base().workspace_id().unwrap(),
     );
     assert!(
         jobs.list_job_runs("task_auto_pipeline").unwrap().is_empty(),
@@ -213,7 +216,7 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
         "an untagged task ships as before"
     );
 
-    let mac_host = linux.clone().with_host_os(Some(HostOs::Macos));
+    let mac_host = orbit_core::runtime::with_host_os(linux.clone(), Some(HostOs::Macos));
     assert_eq!(
         admitted(&backlog(&mac_host)),
         vec![mac.id, either.id, anywhere.id]
@@ -221,9 +224,11 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
     assert!(task::host_os_backlog_warning(&mac_host).is_none());
 }
 
-/// Retagging a backlog task applies at its next admission; retagging a task
-/// already running leaves it, and the run carrying it, where they are.
-fn retagging_applies_at_the_next_admission_and_never_moves_running_work() {
+/// Retagging a backlog task applies at its next admission; the retag write on a
+/// task already running leaves its status and the run carrying it where they
+/// are. The backlog listing never reads a running task, so this does not drive
+/// an admission pass over it.
+fn retagging_applies_at_the_next_admission_and_a_retag_leaves_a_running_task_untouched() {
     let (_root, linux) = runtime_on(HostOs::Linux);
     let queued = task(&linux, "queued", &["ci-failure-sweep"], TaskStatus::Backlog);
     let running = task(&linux, "running", &[], TaskStatus::InProgress);
@@ -235,12 +240,12 @@ fn retagging_applies_at_the_next_admission_and_never_moves_running_work() {
     assert_eq!(admitted(&backlog(&linux)), vec![queued.id.clone()]);
 
     for id in [&queued.id, &running.id] {
-        linux
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": id, "tags": ["ci-failure-sweep", "os:macos"], "model": "codex"}),
-            )
-            .expect("retag");
+        orbit_core::adapter::tool_execution::run_tool(
+            &linux,
+            "orbit.task.update",
+            json!({"id": id, "tags": ["ci-failure-sweep", "os:macos"], "model": "codex"}),
+        )
+        .expect("retag");
     }
 
     let next = backlog(&linux);
@@ -250,12 +255,12 @@ fn retagging_applies_at_the_next_admission_and_never_moves_running_work() {
         "host_os_mismatch"
     );
     assert_eq!(
-        task::get_task(&linux, &running.id).unwrap().status,
+        task::get_task(linux.stored(), &running.id).unwrap().status,
         TaskStatus::InProgress
     );
     let jobs = orbit_core::runtime::JobRuns::shared(
-        linux.sqlite_store().unwrap(),
-        linux.workspace_id().unwrap(),
+        linux.stored().sqlite_store().unwrap(),
+        linux.base().workspace_id().unwrap(),
     );
     assert_eq!(
         jobs.get_job_run(&leaf).unwrap().unwrap().state,
@@ -268,40 +273,40 @@ fn retagging_applies_at_the_next_admission_and_never_moves_running_work() {
 fn an_unsupported_os_tag_is_rejected_on_add_and_update() {
     let (root, runtime) = runtime_on(HostOs::Linux);
     let workspace = root.path().join("repo").to_string_lossy().into_owned();
-    let add = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "Typo", "description": "Fixture.", "tags": ["os:mac"],
-                "acceptance_criteria": ["Observable."], "complexity": "low", "model": "codex",
-                "workspace": workspace,
-            }),
-        )
-        .expect_err("os:mac is not an OS");
+    let add = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "title": "Typo", "description": "Fixture.", "tags": ["os:mac"],
+            "acceptance_criteria": ["Observable."], "complexity": "low", "model": "codex",
+            "workspace": workspace,
+        }),
+    )
+    .expect_err("os:mac is not an OS");
     assert!(
         matches!(&add, OrbitError::InvalidInput(message)
             if message.contains("`os:mac`") && message.contains("`os:macos`")),
         "{add}"
     );
     assert!(
-        task::list_tasks(&runtime).unwrap().is_empty(),
+        task::list_tasks(runtime.stored()).unwrap().is_empty(),
         "nothing was created"
     );
 
     let valid = task(&runtime, "valid", &["os:linux"], TaskStatus::Backlog);
-    let update = runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": valid.id, "tags": ["os:linux", "os:osx"], "model": "codex",
+    let update = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": valid.id, "tags": ["os:linux", "os:osx"], "model": "codex",
                 "workspace": workspace}),
-        )
-        .expect_err("os:osx is not an OS");
+    )
+    .expect_err("os:osx is not an OS");
     assert!(
         matches!(&update, OrbitError::InvalidInput(message) if message.contains("`os:osx`")),
         "{update}"
     );
     assert_eq!(
-        task::get_task(&runtime, &valid.id).unwrap().tags,
+        task::get_task(runtime.stored(), &valid.id).unwrap().tags,
         vec!["os:linux".to_string()]
     );
 }
@@ -310,6 +315,6 @@ fn an_unsupported_os_tag_is_rejected_on_add_and_update() {
 crate::scenario_table!(
     a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait_scenarios,
     a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait,
-    retagging_applies_at_the_next_admission_and_never_moves_running_work,
+    retagging_applies_at_the_next_admission_and_a_retag_leaves_a_running_task_untouched,
     an_unsupported_os_tag_is_rejected_on_add_and_update
 );

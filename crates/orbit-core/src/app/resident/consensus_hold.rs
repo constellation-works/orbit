@@ -4,8 +4,6 @@
 //! `in_doubt` retries.
 
 use chrono::Utc;
-use orbit_common::governance::operation::OperationVerb;
-use orbit_common::governance::task::TaskVerb;
 use orbit_common::protocol::tool_input::{TOOL_INPUT_CONSENSUS_KEY, optional_string_list_alias};
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_config::{ConfigRoots, load_effective_config};
@@ -16,21 +14,19 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{
     ConsensusCallBindings, ConsensusCallRequest, ConsensusCallState, ConsensusList,
-    ConsensusSettingBinding, RESIDENT_ACTION_EVENT, RESIDENT_TAG, ResidentActionConsensus,
-    ResidentActionPhase, ResidentActionRow, ResidentAuthority, ResidentCycleGrant,
-    resident_control_ended,
+    ConsensusSettingBinding, RESIDENT_TAG, ResidentActionConsensus, ResidentActionRow,
+    ResidentAuthority, ResidentCycleGrant, resident_control_ended,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 
 use super::guard::{
-    ResidentActionTicket, ResidentCall, ResidentCallAdmission, action_rows,
-    append_resident_action_row, input_digest, refuse_scalar_field_projection, refused, subject_of,
+    ResidentCall, ResidentCallAdmission, already_done_reply, input_digest, latest_action_rows,
+    ledger_resident_action, refused,
 };
 use super::resident_mandate_ended;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 use crate::runtime::workspace::catalog::WorkspaceScope;
 
 /// The `raised_by` mechanism recorded on a `consensus_call` decision request.
@@ -48,7 +44,7 @@ struct ParsedConsensusInput {
 }
 
 /// Runtime-bound consensus-hold operations on a mandate's home workspace.
-pub(super) struct ConsensusHold<'a>(pub(super) &'a OrbitRuntime);
+pub(super) struct ConsensusHold<'a>(pub(super) &'a Run);
 
 impl ConsensusHold<'_> {
     /// Admit, replay, refuse or hold a resident write classified into
@@ -63,16 +59,13 @@ impl ConsensusHold<'_> {
         consensus: ResidentActionConsensus,
     ) -> Result<ResidentCallAdmission, OrbitError> {
         let rt = self.0;
-        let ResidentCall {
-            tool,
-            input,
-            consensus_input,
-        } = call;
+        let (tool, input, consensus_input) = (call.tool, call.input, call.consensus_input);
+        let resident_call = &call;
         let digest = input_digest(tool, input);
         let mut outcome: Option<ResidentCallAdmission> = None;
-        rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-            let task = task::get_task(rt, task_id)?;
-            let history = task::get_task_history(rt, task_id)?;
+        rt.stored().stores().tasks().with_task_write_lock(task_id, &mut || {
+            let task = task::get_task(rt.stored(), task_id)?;
+            let history = task::get_task_history(rt.stored(), task_id)?;
             let now = Utc::now();
             let mut requests = decision_requests_from_history(&task, &history, None, now);
             self.refresh_setting_bindings(&mut requests)?;
@@ -109,47 +102,23 @@ impl ConsensusHold<'_> {
                                     request.id
                                 ))
                             })?;
-                        outcome = Some(ResidentCallAdmission::AlreadyDone(json!({
-                            "resident_action": "already_done",
-                            "key": done.key,
-                            "ref": done.reference,
-                            "subject": done.subject,
-                            "request_id": request.id,
-                        })));
+                        let mut reply = already_done_reply(&done);
+                        reply["request_id"] = json!(request.id);
+                        outcome = Some(ResidentCallAdmission::AlreadyDone(reply));
                         return Ok(());
                     }
                     ConsensusCallState::Approved => {
-                        refuse_scalar_field_projection(tool, input)?;
-                        let rows = action_rows(&history, &grant.cycle);
-                        if tool == TaskVerb::ResumeDelivery.tool_name()
-                            && rows.iter().any(|row| row.tool == tool)
-                        {
-                            return Err(refused(
-                                "resident_recovery_limit",
-                                "this cycle already attempted delivery recovery",
-                            ));
-                        }
-                        let next = rows.len() + 1;
                         let mut authorized = consensus.clone();
                         authorized.request_id = Some(request.id.clone());
-                        let row = ResidentActionRow {
-                            key: format!("resident:{task_id}:{}:{next}", grant.cycle),
-                            cycle: grant.cycle.clone(),
-                            tool: tool.to_string(),
-                            input_digest: digest.clone(),
-                            subject: subject_of(input),
-                            phase: ResidentActionPhase::Started,
-                            reference: None,
-                            consensus: Some(authorized),
-                        };
-                        append_resident_action_row(rt, task_id, &row)?;
-                        outcome = Some(ResidentCallAdmission::Ledgered(ResidentActionTicket::new(
-                            cross_workspace.then(|| Box::new(rt.clone())),
-                            task_id.to_string(),
-                            row,
-                            (tool == TaskVerb::Update.tool_name())
-                                .then(|| Box::new(grant.clone())),
-                        )));
+                        outcome = Some(ResidentCallAdmission::Ledgered(ledger_resident_action(
+                            rt,
+                            task_id,
+                            grant,
+                            resident_call,
+                            &history,
+                            cross_workspace,
+                            Some(authorized),
+                        )?));
                         return Ok(());
                     }
                     ConsensusCallState::Open | ConsensusCallState::ToOperator => {
@@ -208,7 +177,7 @@ impl ConsensusHold<'_> {
             let parsed = parse_consensus_request_input(consensus_input)?;
             let reason = ("consensus.reason", parsed.reason.as_str());
             let undo = ("consensus.undo", parsed.undo.as_str());
-            super::BlindSeats(rt).check_text([reason, undo])?;
+            super::BlindSeats(rt.host()).check_text([reason, undo])?;
             let authority = ResidentAuthority::from_history(&history).map_err(|error| {
                 OrbitError::Execution(format!(
                     "mandate {task_id} authority record is unreadable: {error}"
@@ -294,10 +263,10 @@ impl ConsensusHold<'_> {
             )
             .with_summary(summary, None)
             .with_topic_and_filer(None, filer.clone())
-            .with_category(&rt.workspace_id()?)
+            .with_category(&rt.base().workspace_id()?)
             .with_consensus_call(call_request);
 
-            rt.stores().task_records().update(
+            rt.stored().stores().task_records().update(
                 task_id,
                 TaskRecordUpdateParams {
                     actor: filer.clone(),
@@ -384,13 +353,13 @@ impl ConsensusHold<'_> {
             )));
         };
         let task_id = request.task_id.as_str();
-        let task = task::get_task(rt, task_id)?;
+        let task = task::get_task(rt.stored(), task_id)?;
         if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
             return Err(not_applicable(format!(
                 "task {task_id} is no longer tagged `{RESIDENT_TAG}`"
             )));
         }
-        let history = task::get_task_history(rt, task_id)?;
+        let history = task::get_task_history(rt.stored(), task_id)?;
         if resident_mandate_ended(task.status) || resident_control_ended(&history) {
             return Err(OrbitError::decision_refused(
                 DecisionRefusalCode::RequestSuperseded,
@@ -484,16 +453,16 @@ impl ConsensusHold<'_> {
             return Ok(None);
         };
         let target = target.0;
-        let roots = ConfigRoots::new(target.global_root(), target.shared_root());
-        let effective = load_effective_config(target.env(), &roots)?;
+        let roots = ConfigRoots::new(target.base().global_root(), target.base().shared_root());
+        let effective = load_effective_config(target.base().env(), &roots)?;
         let old_value = effective.value_for(key).filter(|value| !value.is_null());
         Ok(Some(ConsensusSettingBinding {
             key: key.to_string(),
             old_value,
             workspace: if cross_workspace {
-                Some(match target.workspace_runtime_binding() {
+                Some(match target.base().workspace_runtime_binding() {
                     Some(binding) => binding.logical_workspace_id.clone(),
-                    None => target.workspace_id()?,
+                    None => target.base().workspace_id()?,
                 })
             } else {
                 None
@@ -528,8 +497,8 @@ impl ConsensusHold<'_> {
                 }
             },
         };
-        let roots = ConfigRoots::new(runtime.global_root(), runtime.shared_root());
-        let effective = match load_effective_config(runtime.env(), &roots) {
+        let roots = ConfigRoots::new(runtime.base().global_root(), runtime.base().shared_root());
+        let effective = match load_effective_config(runtime.base().env(), &roots) {
             Ok(effective) => effective,
             // The home workspace's own config is this runtime's to read, so
             // its error propagates. A bound workspace that opened but whose
@@ -555,8 +524,8 @@ impl ConsensusHold<'_> {
 
     /// Open the workspace that `workspace` selects, as the runtime that holds
     /// its live configuration.
-    fn bound_workspace(&self, workspace: &str) -> Result<OrbitRuntime, OrbitError> {
-        let catalog = self.0.workspace_catalog().ok_or_else(|| {
+    fn bound_workspace(&self, workspace: &str) -> Result<Run, OrbitError> {
+        let catalog = self.0.stored().workspace_catalog().ok_or_else(|| {
             OrbitError::Execution("missing workspace catalog for setting binding".into())
         })?;
         let targets =
@@ -566,7 +535,7 @@ impl ConsensusHold<'_> {
                 "setting binding workspace `{workspace}` could not be resolved uniquely"
             )));
         };
-        Ok(OrbitRuntime::from_kernel(catalog.open(target)?))
+        Run::open(catalog.open(target)?)
     }
 }
 
@@ -678,15 +647,7 @@ fn latest_action_for_request(
     history: &[TaskHistoryEntry],
     request_id: &str,
 ) -> Option<ResidentActionRow> {
-    let mut by_key: BTreeMap<String, ResidentActionRow> = BTreeMap::new();
-    for row in history
-        .iter()
-        .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
-        .filter_map(|entry| serde_json::from_str::<ResidentActionRow>(entry.note.as_deref()?).ok())
-    {
-        by_key.insert(row.key.clone(), row);
-    }
-    by_key.into_values().find(|row| {
+    latest_action_rows(history).into_iter().find(|row| {
         row.consensus
             .as_ref()
             .and_then(|consensus| consensus.request_id.as_deref())

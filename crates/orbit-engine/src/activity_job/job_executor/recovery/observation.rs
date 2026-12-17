@@ -22,14 +22,6 @@ pub(super) struct RecoveryObservation {
     state: ObservedState,
 }
 
-/// A component the engine could not observe is `None` and never counts as a
-/// change.
-struct ObservedState {
-    worktree: Option<String>,
-    base: Option<String>,
-    validation_env: Option<String>,
-}
-
 impl RecoveryObservation {
     /// Observe `workspace_root` and the tip of `base_ref` in it now.
     pub(super) fn take(
@@ -63,15 +55,23 @@ impl RecoveryObservation {
     }
 }
 
+/// A component the engine could not observe is `None` and never counts as a
+/// change.
+struct ObservedState {
+    worktree: Option<String>,
+    base: Option<String>,
+    validation_env: Option<String>,
+}
+
 impl ObservedState {
     fn take(ctx: &ExecCtx<'_>, workspace_root: &Path, base_ref: Option<&str>) -> Self {
-        let worktree = git_fingerprint(&ctx.host.process_env(), workspace_root)
+        let worktree = git_fingerprint(&ctx.host.run_settings().execution.delivery, workspace_root)
             .ok()
             .and_then(|fingerprint| serde_json::to_vec(&fingerprint).ok())
             .map(sha256_hex);
         let base = base_ref.and_then(|base_ref| {
             git_output(
-                &ctx.host.process_env(),
+                &ctx.host.run_settings().execution.delivery,
                 workspace_root,
                 &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
             )

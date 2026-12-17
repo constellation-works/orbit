@@ -24,6 +24,7 @@ sqlite = ["dep:rusqlite"]
 orbit-types = { path = "../orbit-types" }
 base64.workspace = true
 chrono.workspace = true
+flate2.workspace = true
 rusqlite = { workspace = true, optional = true }
 fs2.workspace = true
 getrandom.workspace = true
@@ -41,7 +42,8 @@ url.workspace = true
 wait-timeout.workspace = true
 
 # Unix-only: resolve the OS login name (getpwuid_r) to backfill USER/LOGNAME
-# in provider subprocess environments. See `redaction::backfill_login_identity`.
+# in provider subprocess environments (see `redaction::backfill_login_identity`),
+# and tell an exhausted descriptor table apart (`fs::descriptor`).
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 

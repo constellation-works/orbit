@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use super::block_cause::{SettledFailure, classify_block, entry_marks_run};
 use super::scan::entered;
 use super::types::{Anchor, Block};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// What one task's history, comments and failed claim settlements say,
 /// apart from its envelope: everything a scan otherwise rereads the bundle
@@ -27,7 +27,7 @@ pub(in crate::app::codebase) struct HistoryFacts {
     pub(in crate::app::codebase) marks_run: bool,
     pub(in crate::app::codebase) blocks: Vec<Block>,
     /// Ascending.
-    pub(in crate::app::codebase) left_backlog: Vec<DateTime<Utc>>,
+    pub(in crate::app::codebase) backlog_changes: Vec<(DateTime<Utc>, bool)>,
     /// The verified landing receipt: its commit and when it landed.
     pub(in crate::app::codebase) receipt: Option<(String, DateTime<Utc>)>,
     /// The task-pilot receipts, read for a task with a landing receipt.
@@ -42,7 +42,7 @@ impl HistoryFacts {
     /// derive its facts. The flag is false when a read failed: the facts
     /// then stand for an empty history and must not be stored.
     pub(in crate::app::codebase) fn compute(
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         id: &str,
         settlements: &[SettledFailure],
     ) -> (Self, bool) {
@@ -80,17 +80,18 @@ impl HistoryFacts {
                 cause: classify_block(entry, settlements),
             })
             .collect();
-        let mut left_backlog: Vec<DateTime<Utc>> = history
+        let mut backlog_changes: Vec<_> = history
             .iter()
-            .filter(|entry| entry.to_status.is_some_and(|to| to != TaskStatus::Backlog))
-            .map(|entry| entry.at)
+            .filter_map(|entry| Some((entry.at, entry.to_status? == TaskStatus::Backlog)))
             .collect();
-        left_backlog.sort();
-        let receipt = super::super::landed::receipt(&history);
+        // Preserve event order at equal timestamps. A repeated status is not a re-entry.
+        backlog_changes.sort_by_key(|&(at, _)| at);
+        backlog_changes.dedup_by_key(|(_, eligible)| *eligible);
+        let receipt = crate::app::codebase::landed::receipt(&history);
         let pilot = receipt
             .is_some()
             .then(|| {
-                super::super::pilot::inputs(runtime, id).unwrap_or_else(|error| {
+                crate::app::codebase::pilot::inputs(runtime, id).unwrap_or_else(|error| {
                     tracing::warn!(task_id = %id, %error, "codebase analytics: task comments unreadable");
                     complete = false;
                     None
@@ -103,7 +104,7 @@ impl HistoryFacts {
             widenings,
             marks_run: history.iter().any(entry_marks_run),
             blocks,
-            left_backlog,
+            backlog_changes,
             receipt,
             pilot,
             landed_paths: None,

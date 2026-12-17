@@ -15,8 +15,11 @@
 //! Every request builder returns an [`ExecRequest`](orbit_exec::ExecRequest) with `current_dir: None`.
 //! Set it to the repository the query is about before executing — `gh`
 //! otherwise resolves the repository from the caller's working directory.
+//! Every request carries a cleared environment that its spawn binds to
+//! [`crate::github_auth::gh_environment`].
 
 pub use crate::builtin::github::auth::build_exec_request as auth_status_request;
+pub use crate::builtin::github::auth::{AuthProbeFault, classify_probe_error};
 pub use crate::builtin::github::dependabot_alerts::{
     build_code_scanning_request as code_scanning_alerts_request,
     build_exec_request as dependabot_alerts_request,
@@ -37,7 +40,7 @@ pub use crate::builtin::github::logs::{
     LogReadBounds, LogScope, MAX_EVIDENCE_LINES, RunLogRead, RunLogRequests, SOURCE_JOB_API_LOG,
     SOURCE_RUN_LOG, log_selection_from_input, read_run_log, read_run_log_guarded,
 };
-pub use crate::builtin::github::pr_list::{
+pub use crate::builtin::github::pr::{
     build_closed_head_list_request as closed_pr_head_request,
     build_exec_request as pr_list_request, build_open_head_list_request as open_pr_head_request,
     project_pull_request,
@@ -59,6 +62,7 @@ pub use crate::builtin::github::run::view::{
 };
 pub use crate::builtin::github::task_prs::{
     authenticated_login as authenticated_login_request,
+    base_check_rollup as base_check_rollup_request,
     bound_branch_pull_request as bound_branch_pull_request_request,
     branch_protection_rules as branch_protection_rules_request,
     close_pull_request as close_pull_request_request,
@@ -77,3 +81,4 @@ pub use crate::builtin::github::{
     CheckoutEvidence, LogSelection, StreamedLog, StreamedLogCollector, parse_gh_json,
     strip_ansi_sequences,
 };
+pub use crate::gh_request::gh_exec_request;

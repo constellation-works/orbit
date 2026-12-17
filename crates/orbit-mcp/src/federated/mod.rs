@@ -17,6 +17,8 @@
 //! idle SSH session to the same destination, never what it said.
 
 mod attention_aggregate;
+mod attention_hop;
+mod attention_host_item;
 mod capability;
 mod config;
 mod descriptor;
@@ -40,4 +42,8 @@ pub use self::probe::{
     DestinationProbe, DestinationSnapshot, InProcessDestinationProbe, RoutedSession,
     RoutedSessionPool, SshDestinationProbe,
 };
-pub use self::task_route::{id_only_task_target, is_id_routed_tool};
+pub use self::task_route::{
+    DecisionOwnerError, decision_raise_has_proposed_acts, decision_raise_owner,
+    decision_raise_requested_host, decision_raise_task_targets, id_only_task_target,
+    is_decision_raise_call, is_id_routed_tool,
+};

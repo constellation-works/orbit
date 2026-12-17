@@ -14,7 +14,7 @@ use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::JobRunStepParams;
@@ -66,12 +66,12 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RunEvents {
     }
 }
 
-struct SingleWorkspace(OrbitRuntime);
+struct SingleWorkspace(Run);
 
 impl RoutineWorkspaceProvider for SingleWorkspace {
     fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
         let workspace = Workspace {
-            id: self.0.workspace_id()?,
+            id: self.0.base().workspace_id()?,
             name: "test-workspace".into(),
             retired_names: Vec::new(),
             owner_machine_id: None,
@@ -119,7 +119,7 @@ fn run_isolated_test(test_name: &str) -> bool {
 struct Fixture {
     _root: TempDir,
     global: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
 }
 
@@ -149,10 +149,10 @@ impl Fixture {
             .to_string(),
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         Self {
             _root: root,
@@ -315,7 +315,7 @@ impl Fixture {
     }
 
     fn status(&self, task: &str) -> TaskStatus {
-        task::get_task(&self.runtime, task).unwrap().status
+        task::get_task(self.runtime.stored(), task).unwrap().status
     }
 }
 
@@ -377,7 +377,7 @@ fn past_the_window_the_clock_blocks_the_task_and_a_manual_resume_readmits_it() {
 
     assert_eq!(fx.retries(&run), 0, "the clock stops retrying");
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     let entry = history.last().unwrap();
     assert_eq!(entry.event, FORGE_UNAVAILABLE_EXPIRED_EVENT, "{entry:?}");
     let note = entry.note.as_deref().unwrap();
@@ -390,7 +390,9 @@ fn past_the_window_the_clock_blocks_the_task_and_a_manual_resume_readmits_it() {
     fx.tick();
     assert_eq!(fx.retries(&run), 0);
     assert_eq!(
-        task::get_task_history(&fx.runtime, &task).unwrap().len(),
+        task::get_task_history(fx.runtime.stored(), &task)
+            .unwrap()
+            .len(),
         history.len()
     );
 
@@ -398,7 +400,7 @@ fn past_the_window_the_clock_blocks_the_task_and_a_manual_resume_readmits_it() {
         .expect("a forge-held run is resumable");
     assert_eq!(fx.retries(&run), 1);
     assert_eq!(fx.status(&task), TaskStatus::InProgress);
-    let readmitted = task::get_task_history(&fx.runtime, &task).unwrap();
+    let readmitted = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     let entry = readmitted.last().unwrap();
     assert_eq!(entry.event, "resume_readmitted", "{entry:?}");
     assert!(
@@ -406,7 +408,7 @@ fn past_the_window_the_clock_blocks_the_task_and_a_manual_resume_readmits_it() {
         "{entry:?}"
     );
     assert_eq!(
-        task::get_task(&fx.runtime, &task)
+        task::get_task(fx.runtime.stored(), &task)
             .unwrap()
             .job_run_id
             .as_deref(),
@@ -423,7 +425,7 @@ fn past_the_window_the_clock_blocks_the_task_and_a_manual_resume_readmits_it() {
     fx.hold_run(&invoke.run_id, Some(Utc::now() - Duration::hours(3)));
     fx.tick();
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
-    let retry_history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let retry_history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     let entry = retry_history.last().unwrap();
     assert_eq!(entry.event, FORGE_UNAVAILABLE_EXPIRED_EVENT);
     assert!(
@@ -435,7 +437,9 @@ fn past_the_window_the_clock_blocks_the_task_and_a_manual_resume_readmits_it() {
     );
     fx.tick();
     assert_eq!(
-        task::get_task_history(&fx.runtime, &task).unwrap().len(),
+        task::get_task_history(fx.runtime.stored(), &task)
+            .unwrap()
+            .len(),
         retry_history.len()
     );
 }
@@ -487,15 +491,16 @@ fn expired_hold_does_not_block_or_log_again_after_readmission() {
             run.clone()
         };
         let admitted_task =
-            serde_json::to_value(task::get_task(&fx.runtime, &task).unwrap()).unwrap();
+            serde_json::to_value(task::get_task(fx.runtime.stored(), &task).unwrap()).unwrap();
         let admitted_run =
             serde_json::to_value(fx.jobs.get_job_run(&current_run).unwrap().unwrap()).unwrap();
         let history =
-            serde_json::to_value(task::get_task_history(&fx.runtime, &task).unwrap()).unwrap();
+            serde_json::to_value(task::get_task_history(fx.runtime.stored(), &task).unwrap())
+                .unwrap();
         for _ in 0..2 {
             fx.tick();
             assert_eq!(
-                serde_json::to_value(task::get_task(&fx.runtime, &task).unwrap()).unwrap(),
+                serde_json::to_value(task::get_task(fx.runtime.stored(), &task).unwrap()).unwrap(),
                 admitted_task
             );
             assert_eq!(
@@ -503,7 +508,8 @@ fn expired_hold_does_not_block_or_log_again_after_readmission() {
                 admitted_run
             );
             assert_eq!(
-                serde_json::to_value(task::get_task_history(&fx.runtime, &task).unwrap()).unwrap(),
+                serde_json::to_value(task::get_task_history(fx.runtime.stored(), &task).unwrap())
+                    .unwrap(),
                 history
             );
             assert_eq!(
@@ -528,11 +534,12 @@ fn expired_hold_does_not_block_or_log_again_after_readmission() {
                 .unwrap();
             fx.tick();
             assert_eq!(
-                serde_json::to_value(task::get_task(&fx.runtime, &task).unwrap()).unwrap(),
+                serde_json::to_value(task::get_task(fx.runtime.stored(), &task).unwrap()).unwrap(),
                 admitted_task
             );
             assert_eq!(
-                serde_json::to_value(task::get_task_history(&fx.runtime, &task).unwrap()).unwrap(),
+                serde_json::to_value(task::get_task_history(fx.runtime.stored(), &task).unwrap())
+                    .unwrap(),
                 history
             );
             assert_eq!(events.load(Ordering::SeqCst), 1);
@@ -559,17 +566,18 @@ fn expiry_leaves_a_task_admitted_under_an_unrelated_run_alone() {
     let fx = Fixture::new();
     let (task, held_run) = fx.held_delivery(Some(Utc::now() - Duration::hours(3)));
     let current_run = fx.admit_unrelated_run(&task);
-    let task_before = serde_json::to_value(task::get_task(&fx.runtime, &task).unwrap()).unwrap();
+    let task_before =
+        serde_json::to_value(task::get_task(fx.runtime.stored(), &task).unwrap()).unwrap();
     let run_before =
         serde_json::to_value(fx.jobs.get_job_run(&current_run).unwrap().unwrap()).unwrap();
     let history_before =
-        serde_json::to_value(task::get_task_history(&fx.runtime, &task).unwrap()).unwrap();
+        serde_json::to_value(task::get_task_history(fx.runtime.stored(), &task).unwrap()).unwrap();
 
     fx.tick();
     fx.tick();
 
     assert_eq!(
-        serde_json::to_value(task::get_task(&fx.runtime, &task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task(fx.runtime.stored(), &task).unwrap()).unwrap(),
         task_before
     );
     assert_eq!(
@@ -577,7 +585,7 @@ fn expiry_leaves_a_task_admitted_under_an_unrelated_run_alone() {
         run_before
     );
     assert_eq!(
-        serde_json::to_value(task::get_task_history(&fx.runtime, &task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task_history(fx.runtime.stored(), &task).unwrap()).unwrap(),
         history_before
     );
     assert!(
@@ -783,22 +791,23 @@ fn completion_with_inconclusive_check_evidence_can_be_resumed() {
                 Some(DeliveryRefusal::HeadChanged.error_code())
             );
         }
-        let started = fx
-            .runtime
-            .list_v2_audit_events(orbit_store::V2AuditEventFilter {
-                workspace_id: fx.runtime.workspace_id().unwrap(),
+        let started = orbit_core::runtime::list_v2_audit_events(
+            fx.runtime.stored(),
+            orbit_store::V2AuditEventFilter {
+                workspace_id: fx.runtime.base().workspace_id().unwrap(),
                 run_id: Some(resumed.run_id.clone()),
                 event_type: Some("step.started".into()),
                 ..Default::default()
-            })
-            .unwrap()
-            .into_iter()
-            .map(|row| {
-                serde_json::from_str::<V2AuditEvent>(&row.payload_json)
-                    .unwrap()
-                    .kind
-            })
-            .collect::<Vec<_>>();
+            },
+        )
+        .unwrap()
+        .into_iter()
+        .map(|row| {
+            serde_json::from_str::<V2AuditEvent>(&row.payload_json)
+                .unwrap()
+                .kind
+        })
+        .collect::<Vec<_>>();
         assert!(
             matches!(
                 started.as_slice(),

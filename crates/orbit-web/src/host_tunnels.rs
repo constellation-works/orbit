@@ -38,6 +38,7 @@ use tokio::sync::watch;
 
 use crate::connect::DEFAULT_DASHBOARD_PORT;
 use crate::ssh_tunnel::{self, SshTunnel, TunnelOrigin, TunnelSpec, Unattended};
+use crate::state::HostApiErrorCode;
 
 /// `ssh -o ConnectTimeout`: how long the TCP connect to a host may take.
 const CONNECT_TIMEOUT_SECS: u64 = 10;
@@ -123,26 +124,45 @@ pub(crate) struct RemoteIdentity {
     pub(crate) protocol_fingerprint: Option<String>,
     #[cfg(unix)]
     pub(crate) write_socket: Option<String>,
+    #[cfg(unix)]
+    #[serde(skip)]
+    pub(crate) rejected_write_socket: bool,
+}
+
+/// Outcome of opening the private write channel to a remote dashboard.
+#[cfg(unix)]
+pub(crate) enum PrivateWrite {
+    /// Connected to the remote's `~/.orbit/run` forward socket over SSH.
+    Connected(
+        tokio::net::UnixStream,
+        Box<crate::forward_socket::WriteTunnel>,
+    ),
+    /// The remote answered identity with no `write_socket`: either it runs
+    /// without `--operator` or it predates private forwarding.
+    Unavailable,
+    /// The remote advertised a `write_socket` outside `~/.orbit/run`, such as
+    /// an older build whose forward socket lived under `/tmp`.
+    LegacyOrInvalidSocket,
 }
 
 /// A typed forward failure in the host registry's vocabulary.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ForwardError {
-    pub(crate) code: String,
+    pub(crate) code: HostApiErrorCode,
     pub(crate) message: String,
 }
 
 impl ForwardError {
     fn unreachable(message: String) -> Self {
         Self {
-            code: "unreachable_destination".to_string(),
+            code: HostApiErrorCode::UnreachableDestination,
             message,
         }
     }
 
     fn registry(code: HostRegistryCode, message: String) -> Self {
         Self {
-            code: code.as_str().to_string(),
+            code: HostApiErrorCode::Registry(code),
             message,
         }
     }
@@ -158,7 +178,7 @@ impl ForwardError {
         let message = format!("host '{}' is unreachable: {reason}", target.name);
         match error {
             OrbitError::ProcessTimeout { .. } => Self {
-                code: "process_timeout".to_string(),
+                code: HostApiErrorCode::ProcessTimeout,
                 message,
             },
             _ => Self::unreachable(message),
@@ -255,9 +275,10 @@ impl HostTunnels {
     #[cfg(unix)]
     pub(crate) async fn private_write(
         &self,
+        env: &Env,
         target: &HostTarget,
         lease: &Lease,
-    ) -> Result<Option<(tokio::net::UnixStream, crate::forward_socket::WriteTunnel)>, String> {
+    ) -> Result<PrivateWrite, String> {
         let identity_target = target.clone();
         let local_port = lease.local_port;
         let timeout = self.config.identity_timeout;
@@ -278,16 +299,21 @@ impl HostTunnels {
             return Err("the remote dashboard's identity changed".into());
         }
         let Some(path) = identity.write_socket else {
-            return Ok(None);
+            return Ok(if identity.rejected_write_socket {
+                PrivateWrite::LegacyOrInvalidSocket
+            } else {
+                PrivateWrite::Unavailable
+            });
         };
         crate::forward_socket::connect(
+            env,
             &self.config.ssh_program,
             &target.ssh,
             &unattended_ssh_options(),
             &path,
         )
         .await
-        .map(Some)
+        .map(|(stream, tunnel)| PrivateWrite::Connected(stream, Box::new(tunnel)))
     }
 
     /// Resolves once shutdown begins. Forwarded streams select on it.
@@ -639,13 +665,23 @@ fn read_identity(
     match local_row.as_ref().and_then(|row| text(row, "machine_id")) {
         Some(machine_id) => {
             let row = local_row.as_ref().unwrap_or(&Value::Null);
+            #[cfg(unix)]
+            let raw_socket = text(row, "write_socket");
+            #[cfg(unix)]
+            let write_socket = raw_socket
+                .as_ref()
+                .filter(|path| crate::forward_socket::valid_path(path))
+                .cloned();
+            #[cfg(unix)]
+            let rejected_write_socket = raw_socket.is_some() && write_socket.is_none();
             Ok(RemoteIdentity {
                 machine_id,
                 binary_version: text(row, "binary_version"),
                 protocol_fingerprint: text(row, "protocol_fingerprint"),
                 #[cfg(unix)]
-                write_socket: text(row, "write_socket")
-                    .filter(|path| crate::forward_socket::valid_path(path)),
+                write_socket,
+                #[cfg(unix)]
+                rejected_write_socket,
             })
         }
         None => Err(ForwardError::registry(

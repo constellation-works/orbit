@@ -9,16 +9,16 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::commit::{is_partial_repair_message, partial_repair_message};
-use super::super::freshness::remote_branch_sha;
-use super::super::git::{git_output, git_output_raw};
-use super::super::push::push_batch_changes_inner;
 use super::conflict::{pipeline_checkpoint_string, pipeline_step};
 use super::preserve::recorded_spec_digest;
 use super::{PipelineFailure, REVIEW_GATE_EVENT, REVIEW_VALIDATION_STEP};
 use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+    HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
 };
+use crate::executor::automation::vcs::commit::{is_partial_repair_message, partial_repair_message};
+use crate::executor::automation::vcs::freshness::remote_branch_sha;
+use crate::executor::automation::vcs::git::{git_output, git_output_raw};
+use crate::executor::automation::vcs::push::push_batch_changes_inner;
 
 /// A fresh run resets its review ledger; bound automatic continuations across
 /// those lineages by the preserved tree instead of the rewritten commit.
@@ -32,7 +32,7 @@ const REVIEW_TIMEOUT_MAX_REQUEUES: usize = 1;
 /// evidence are recoverable. The task records the bounded timeout requeue,
 /// evidence hold or substantive escalation. No PR is opened.
 pub(super) fn preserve_review_gate_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -57,8 +57,8 @@ pub(super) fn preserve_review_gate_candidate<
         .map(|admitted| admitted.attempt_id.trim())
         .filter(|attempt_id| !attempt_id.is_empty());
     let partial_repair = match &reviewer_model {
-        Some(model) => super::super::review_gate::commit_reviewer_repairs(
-            &host.process_env(),
+        Some(model) => crate::executor::automation::vcs::review_gate::commit_reviewer_repairs(
+            &host.run_settings().execution.delivery,
             workspace_path,
             model,
             &partial_repair_message(
@@ -71,10 +71,12 @@ pub(super) fn preserve_review_gate_candidate<
         )?,
         None => None,
     };
-    let leftover =
-        super::super::review_gate::uncommitted_paths(&host.process_env(), workspace_path)?;
+    let leftover = crate::executor::automation::vcs::review_gate::uncommitted_paths(
+        &host.run_settings().execution.delivery,
+        workspace_path,
+    )?;
     let head = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?
@@ -86,20 +88,21 @@ pub(super) fn preserve_review_gate_candidate<
         ));
     }
     let head_sha = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         &["rev-parse", "--verify", "HEAD^{commit}"],
     )?;
     let candidate_tree = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         &["rev-parse", "--verify", "HEAD^{tree}"],
     )?;
-    let implementation_tree = implementation_tree(&host.process_env(), workspace_path)?;
+    let implementation_tree =
+        implementation_tree(&host.run_settings().execution.delivery, workspace_path)?;
     let pushed = push_batch_changes_inner(
         host,
         &review_gate_preservation_push_input(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             input,
             &head,
             workspace_path,
@@ -248,6 +251,7 @@ pub(super) fn preserve_review_gate_candidate<
                 run_id: run_id.to_string(),
             }),
             append_comments: vec![TaskComment {
+                actor: None,
                 at,
                 by: "system".to_string(),
                 message: format!(
@@ -287,7 +291,7 @@ pub(super) fn preserve_review_gate_candidate<
 /// timeout bound is keyed on this tree: the reviewer's partial work changes
 /// the candidate tree on every timeout and must not renew the allowance.
 fn implementation_tree(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<String, OrbitError> {
     let mut commit = git_output(
@@ -331,7 +335,7 @@ fn implementation_tree(
 /// preservation (or re-implementation onto the same head) still has to replace
 /// the published candidate.
 fn review_gate_preservation_push_input(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     branch: &str,
     workspace_path: &Path,
@@ -352,7 +356,7 @@ fn review_gate_preservation_push_input(
 }
 
 fn review_gate_rewrite_lease(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     branch: &str,
     workspace_path: &Path,

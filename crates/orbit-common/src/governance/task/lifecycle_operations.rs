@@ -126,8 +126,13 @@ pub(super) const RECONCILE_REVIEW: TaskOperation = TaskOperation {
     cli_path: &["reconcile-review"],
     tool_name: "orbit.task.reconcile_review",
     tool_description: "Validate and independently review the already-merged head of a recovered follower delivery (operator only). Actions and rules: the orbit skill's setup/distributed-drain-recovery.md reference.",
-    cli_about: "Validate and independently review the already-merged head of a recovered follower delivery so its task can complete from review",
-    cli_help: CliHelp::NONE,
+    cli_about: "Validate and review the merged head of a recovered follower delivery",
+    cli_help: CliHelp {
+        long_about: Some(
+            "Validate and independently review the already-merged head of a recovered follower delivery so its task can complete from review",
+        ),
+        ..CliHelp::NONE
+    },
     // `inspect` and `status` only read, but every action keeps the
     // read-write runtime the command always opened.
     effect: Effect::Write,
@@ -174,6 +179,7 @@ pub(super) const RECONCILE_REVIEW: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Task,
 };
@@ -221,6 +227,7 @@ pub(super) const REVIEW_RESET: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Task,
 };
@@ -260,7 +267,7 @@ pub(super) const REQUEUE: TaskOperation = TaskOperation {
         required(free_text(both(
             "reason",
             ParamType::String,
-            "Audited operator reason.",
+            "Audited reason for the requeue (operator or resident cycle).",
             CliArgKind::flag("reason"),
             "Explanation recorded with the operator decision",
         ))),
@@ -270,14 +277,15 @@ pub(super) const REQUEUE: TaskOperation = TaskOperation {
             "Operator only: discard stopped candidate/PRs (any open task) and implement fresh.",
             CliArgKind::flag("discard-candidate"),
             concat!(
-                "Operator only: discard a stopped candidate on any open task (or a blocked ",
-                "task), close undelivered PRs and rerun from scratch"
+                "Operator only: discard a stopped candidate and rerun from scratch\n\n",
+                "Applies to any open task (or a blocked task) and closes undelivered PRs"
             ),
         ),
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Task,
 };
@@ -319,6 +327,7 @@ pub(super) const RESUME_DELIVERY: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Task,
 };
@@ -369,6 +378,7 @@ pub(super) const REPILOT: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Task,
 };
@@ -449,6 +459,7 @@ pub(super) const BLOCK_TRIAGE: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -488,6 +499,7 @@ pub(super) const REJECT: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Task,
 };
@@ -511,6 +523,7 @@ pub(super) const DELETE: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Task,
 };
@@ -578,6 +591,7 @@ pub(super) const RECOVER_CLAIM: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -633,6 +647,7 @@ pub(super) const REVOKE_HANDOFF: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -715,6 +730,7 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };

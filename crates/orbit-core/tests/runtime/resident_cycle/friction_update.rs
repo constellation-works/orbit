@@ -5,73 +5,31 @@
 //! update carrying `rehome_to` is refused as `resident_tool_refused` and leaves
 //! the record in its workspace (ORB-26833).
 
-use orbit_common::OrbitError;
 use orbit_core::app::resident;
 use orbit_core::app::task;
-use orbit_core::runtime::workspace::catalog::{
-    FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
-};
+use orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget;
 use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::activity_job::ActivityV2Spec;
-use std::sync::{Arc, OnceLock};
 
+use super::drain_status_read::HostWorkspaces;
 use super::*;
 
-struct HostWorkspaces {
-    targets: Vec<FederatedWorkspaceTarget>,
-    runtimes: OnceLock<Vec<OrbitRuntime>>,
-}
-
-impl WorkspaceCatalog for HostWorkspaces {
-    fn resolve_scope(
-        &self,
-        scope: &WorkspaceScope,
-    ) -> Result<Vec<FederatedWorkspaceTarget>, OrbitError> {
-        Ok(match scope {
-            WorkspaceScope::Selectors(selectors) => self
-                .targets
-                .iter()
-                .filter(|target| {
-                    selectors.iter().any(|selector| {
-                        selector == &target.workspace_id
-                            || selector == &target.name
-                            || selector == target.repo_root.to_string_lossy().as_ref()
-                    })
-                })
-                .cloned()
-                .collect(),
-            _ => self.targets.clone(),
-        })
-    }
-
-    fn open(
-        &self,
-        target: &FederatedWorkspaceTarget,
-    ) -> Result<orbit_runtime::RuntimeKernel, OrbitError> {
-        let index = self
-            .targets
-            .iter()
-            .position(|known| known.workspace_id == target.workspace_id)
-            .expect("the catalog opens only workspaces it resolved");
-        Ok(self.runtimes.get().unwrap()[index].clone().into_kernel())
-    }
-}
-
 /// Attach a second registered workspace sharing the host's `global` store.
-pub(super) fn add_host_workspace(fx: &mut Fixture) -> (String, OrbitRuntime, TempDir) {
+pub(super) fn add_host_workspace(fx: &mut Fixture) -> (String, Run, TempDir) {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let other_repo = root.path().join("other");
     std::fs::create_dir_all(other_repo.join(".orbit")).unwrap();
     std::fs::write(other_repo.join(".orbit/config.toml"), CONFIG).unwrap();
-    let other_raw = OrbitRuntime::from_roots(&fx.global, &other_repo.join(".orbit")).unwrap();
-    let home_id = fx.runtime.workspace_id().unwrap();
-    let other_id = other_raw.workspace_id().unwrap();
+    let other_raw =
+        orbit_core::composition::from_roots(&fx.global, &other_repo.join(".orbit")).unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
+    let other_id = other_raw.base().workspace_id().unwrap();
     assert_ne!(home_id, other_id);
-    let catalog = Arc::new(HostWorkspaces {
-        targets: vec![
+    let catalog = HostWorkspaces::new(
+        vec![
             FederatedWorkspaceTarget {
                 workspace_id: home_id,
-                name: fx.runtime.workspace_label(),
+                name: fx.runtime.base().workspace_label(),
                 repo_root: fx.repo.clone(),
             },
             FederatedWorkspaceTarget {
@@ -80,16 +38,15 @@ pub(super) fn add_host_workspace(fx: &mut Fixture) -> (String, OrbitRuntime, Tem
                 repo_root: other_repo,
             },
         ],
-        runtimes: OnceLock::new(),
-    });
-    let home = fx.runtime.clone().with_workspace_catalog(catalog.clone());
-    let other = other_raw.with_workspace_catalog(catalog.clone());
-    let _ = catalog.runtimes.set(vec![home.clone(), other.clone()]);
+        vec![fx.runtime.clone(), other_raw.clone()],
+    );
+    let home = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
+    let other = orbit_core::runtime::with_workspace_catalog(other_raw, catalog.clone());
     fx.runtime = home;
     (other_id, other, root)
 }
 
-fn seed_friction(runtime: &OrbitRuntime, title: &str, body: &str) -> String {
+fn seed_friction(runtime: &Run, title: &str, body: &str) -> String {
     let added = call(
         runtime,
         "orbit.friction",
@@ -100,28 +57,26 @@ fn seed_friction(runtime: &OrbitRuntime, title: &str, body: &str) -> String {
     added["id"].as_str().unwrap().to_string()
 }
 
-fn show_friction(runtime: &OrbitRuntime, id: &str) -> Value {
-    runtime
-        .run_tool("orbit.friction.show", json!({"id": id}))
+fn show_friction(runtime: &Run, id: &str) -> Value {
+    orbit_core::adapter::tool_execution::run_tool(runtime, "orbit.friction.show", json!({"id": id}))
         .unwrap()
 }
 
-fn list_frictions(runtime: &OrbitRuntime) -> Vec<Value> {
-    runtime
-        .run_tool("orbit.friction.list", json!({}))
+fn list_frictions(runtime: &Run) -> Vec<Value> {
+    orbit_core::adapter::tool_execution::run_tool(runtime, "orbit.friction.list", json!({}))
         .unwrap()
         .as_array()
         .unwrap()
         .clone()
 }
 
-fn update_friction(runtime: &OrbitRuntime, input: Value) -> Result<Value, String> {
+fn update_friction(runtime: &Run, input: Value) -> Result<Value, String> {
     call(runtime, "orbit.friction", input, McpCapability::Agent)
 }
 
 fn cycle_action_rows(fx: &Fixture, mandate: &str, cycle: &str) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
-    for row in task::get_task_history(&fx.runtime, mandate)
+    for row in task::get_task_history(fx.runtime.stored(), mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -175,7 +130,7 @@ pub(super) fn multi_workspace_mandate(
 
 #[test]
 fn resident_cycle_updates_friction_in_covered_workspaces_including_observe_only() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::friction_update::resident_cycle_updates_friction_in_covered_workspaces_including_observe_only",
     ) {
         return;
@@ -197,7 +152,7 @@ fn resident_cycle_updates_friction_in_covered_workspaces_including_observe_only(
 
     let mut fx = fixture();
     let (other_id, other_runtime, _keep_other) = add_host_workspace(&mut fx);
-    let home_id = fx.runtime.workspace_id().unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
 
     let home_fric = seed_friction(
@@ -314,7 +269,7 @@ fn resident_cycle_updates_friction_in_covered_workspaces_including_observe_only(
 
 #[test]
 fn friction_update_for_uncovered_workspace_is_refused_as_resident_scope_refused() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::friction_update::friction_update_for_uncovered_workspace_is_refused_as_resident_scope_refused",
     ) {
         return;
@@ -395,14 +350,14 @@ fn friction_update_for_uncovered_workspace_is_refused_as_resident_scope_refused(
 
 #[test]
 fn friction_update_carrying_rehome_to_is_refused_as_resident_tool_refused() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::friction_update::friction_update_carrying_rehome_to_is_refused_as_resident_tool_refused",
     ) {
         return;
     }
     let mut fx = fixture();
     let (other_id, other_runtime, _keep_other) = add_host_workspace(&mut fx);
-    let home_id = fx.runtime.workspace_id().unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
 
     let home_fric = seed_friction(&fx.runtime, "Stay in home", "Must not move.");
@@ -497,7 +452,7 @@ struct RegisteredWorkspace {
     id: String,
     name: String,
     repo_root: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     _keep: TempDir,
 }
 
@@ -510,16 +465,17 @@ fn add_colliding_basename_workspaces(
     RegisteredWorkspace,
     RegisteredWorkspace,
 ) {
-    let label = fx.runtime.workspace_label();
-    let home_id = fx.runtime.workspace_id().unwrap();
+    let label = fx.runtime.base().workspace_label();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
     let create = |basename: &str, registered_name: &str| {
         let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
         let repo_root = root.path().join(basename);
         std::fs::create_dir_all(repo_root.join(".orbit")).unwrap();
         std::fs::write(repo_root.join(".orbit/config.toml"), CONFIG).unwrap();
-        let runtime = OrbitRuntime::from_roots(&fx.global, &repo_root.join(".orbit")).unwrap();
-        assert_eq!(runtime.workspace_label(), basename);
-        let id = runtime.workspace_id().unwrap();
+        let runtime =
+            orbit_core::composition::from_roots(&fx.global, &repo_root.join(".orbit")).unwrap();
+        assert_eq!(runtime.base().workspace_label(), basename);
+        let id = runtime.base().workspace_id().unwrap();
         (id, registered_name.to_string(), repo_root, runtime, root)
     };
 
@@ -545,8 +501,8 @@ fn add_colliding_basename_workspaces(
     .collect();
     assert_eq!(unique_ids.len(), 6, "all workspaces have distinct IDs");
 
-    let catalog = Arc::new(HostWorkspaces {
-        targets: vec![
+    let catalog = HostWorkspaces::new(
+        vec![
             FederatedWorkspaceTarget {
                 workspace_id: home_id,
                 name: "home-registered".into(),
@@ -578,22 +534,23 @@ fn add_colliding_basename_workspaces(
                 repo_root: id_base_root.clone(),
             },
         ],
-        runtimes: OnceLock::new(),
-    });
-    let home = fx.runtime.clone().with_workspace_catalog(catalog.clone());
-    let covered_runtime = covered_raw.with_workspace_catalog(catalog.clone());
-    let label_runtime = label_raw.with_workspace_catalog(catalog.clone());
-    let distinct_runtime = distinct_raw.with_workspace_catalog(catalog.clone());
-    let cov_name_runtime = cov_name_raw.with_workspace_catalog(catalog.clone());
-    let id_base_runtime = id_base_raw.with_workspace_catalog(catalog.clone());
-    let _ = catalog.runtimes.set(vec![
-        home.clone(),
-        covered_runtime.clone(),
-        label_runtime.clone(),
-        distinct_runtime.clone(),
-        cov_name_runtime.clone(),
-        id_base_runtime.clone(),
-    ]);
+        vec![
+            fx.runtime.clone(),
+            covered_raw.clone(),
+            label_raw.clone(),
+            distinct_raw.clone(),
+            cov_name_raw.clone(),
+            id_base_raw.clone(),
+        ],
+    );
+    let home = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
+    let covered_runtime = orbit_core::runtime::with_workspace_catalog(covered_raw, catalog.clone());
+    let label_runtime = orbit_core::runtime::with_workspace_catalog(label_raw, catalog.clone());
+    let distinct_runtime =
+        orbit_core::runtime::with_workspace_catalog(distinct_raw, catalog.clone());
+    let cov_name_runtime =
+        orbit_core::runtime::with_workspace_catalog(cov_name_raw, catalog.clone());
+    let id_base_runtime = orbit_core::runtime::with_workspace_catalog(id_base_raw, catalog.clone());
     fx.runtime = home;
     (
         RegisteredWorkspace {
@@ -636,7 +593,7 @@ fn add_colliding_basename_workspaces(
 
 #[test]
 fn colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_friction_update() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::friction_update::colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_friction_update",
     ) {
         return;
@@ -649,7 +606,7 @@ fn colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_friction_u
         uncovered_covered_name_basename,
         uncovered_id_basename,
     ) = add_colliding_basename_workspaces(&mut fx);
-    let home_id = fx.runtime.workspace_id().unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
 
     let home_fric = seed_friction(&fx.runtime, "Home friction", "Must update.");

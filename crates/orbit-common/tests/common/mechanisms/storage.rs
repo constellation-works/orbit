@@ -4,6 +4,7 @@ use orbit_common::security::redaction::redact_all;
 use orbit_common::security::release::sha256_hex;
 use orbit_common::storage::blob_store::BlobStore;
 use orbit_common::test_env::scoped;
+use std::fs;
 use tempfile::tempdir;
 
 use crate::{debug_string_body, json_string_body};
@@ -17,16 +18,33 @@ fn write_redacts_secret_patterns_in_non_utf8_blob() {
     raw.extend_from_slice(secret);
     raw.extend_from_slice(b"\ninvalid byte follows: ");
     raw.push(0xff);
+    raw.extend_from_slice(&b"\nprovider output".repeat(512));
 
     let hash = store.write(&raw).expect("write blob");
     let stored = store.read(&hash).expect("read blob");
-    let stored_text = String::from_utf8(stored.clone()).expect("stored lossy utf8");
     let expected = redact_all(&String::from_utf8_lossy(&raw));
+    let path = store.root().join(&hash[..2]).join(&hash);
+    let compressed = fs::read(&path).expect("read compressed file");
 
+    assert!(compressed.starts_with(&[0x1f, 0x8b]));
+    assert!(compressed.len() < stored.len());
+    assert_eq!(stored, expected.as_bytes());
+    assert_eq!(store.read_prefix(&hash, 20).unwrap(), &stored[..20]);
     assert!(!stored.windows(secret.len()).any(|window| window == secret));
+    let stored_text = String::from_utf8(stored).expect("stored lossy utf8");
     assert!(!stored_text.contains("nonutf-secret-token"));
     assert!(stored_text.contains("Authorization: [REDACTED_AUTH]"));
     assert_eq!(hash, sha256_hex(expected.as_bytes()));
+
+    // Seed the pre-compression layout directly, as the old writer stored it.
+    fs::write(&path, expected.as_bytes()).expect("write legacy fixture");
+    assert_eq!(store.read(&hash).unwrap(), expected.as_bytes());
+    assert_eq!(
+        store.read_prefix(&hash, 20).unwrap(),
+        &expected.as_bytes()[..20]
+    );
+    assert_eq!(store.write(&raw).unwrap(), hash);
+    assert_eq!(fs::read(&path).unwrap(), expected.as_bytes());
 }
 
 #[test]

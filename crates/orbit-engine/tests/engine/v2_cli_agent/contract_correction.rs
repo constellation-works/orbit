@@ -85,10 +85,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for CorrectionHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for CorrectionHost {}
-}
-
 struct Run {
     outcome: orbit_engine::activity_job::JobOutcome,
     events: Vec<orbit_types::workflow::activity_job::V2AuditEvent>,

@@ -300,6 +300,7 @@ impl PluginGrantSet {
 
 impl<'a> IntoIterator for &'a PluginGrantSet {
     type Item = &'a PluginGrantEntry;
+
     type IntoIter = std::slice::Iter<'a, PluginGrantEntry>;
 
     fn into_iter(self) -> Self::IntoIter {

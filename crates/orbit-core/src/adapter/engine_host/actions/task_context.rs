@@ -10,10 +10,10 @@ use orbit_types::workflow::FleetNoticeBrief;
 use serde_json::Value;
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::app::notice::{BRIEF_BODY_CHARS, BRIEF_MAX_ITEMS, BRIEF_READ_TIMEOUT_MS};
 use crate::app::task;
 use crate::app::task::{context_workspace_root, finding_fingerprint, is_review_finding};
+use crate::runtime::Run;
 use crate::runtime::run_input::singular_task_id_from_input;
 
 /// Ceiling on the number of comments surfaced to an implementing agent.
@@ -112,7 +112,7 @@ fn envelope_load_error(
 }
 
 pub(crate) fn task_context_for_agent_input(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     step_id: &str,
     input: &Value,
@@ -120,18 +120,18 @@ pub(crate) fn task_context_for_agent_input(
     let Some(task_id) = singular_task_id_from_input(input) else {
         return Ok(None);
     };
-    let task =
-        task::get_task(runtime, task_id).map_err(|err| envelope_load_error(task_id, "", err))?;
-    let task_history = task::get_task_history(runtime, task_id)
+    let task = task::get_task(runtime.stored(), task_id)
+        .map_err(|err| envelope_load_error(task_id, "", err))?;
+    let task_history = task::get_task_history(runtime.stored(), task_id)
         .map_err(|err| envelope_load_error(task_id, " history", err))?;
-    let comments = task::get_task_comments(runtime, task_id)
+    let comments = task::get_task_comments(runtime.stored(), task_id)
         .map_err(|err| envelope_load_error(task_id, " comments", err))?;
     let mut context = agent_task_context_json(
         &task,
         &task_history,
         &comments,
         input,
-        &runtime.paths().repo_root,
+        &runtime.base().paths().repo_root,
     );
     // [ORB-16855] A `skip-validation` task leaves no command to the
     // pipeline while it stays within the light-delivery paths; the tag's
@@ -160,7 +160,7 @@ pub(crate) fn task_context_for_agent_input(
             }),
         );
     }
-    if runtime.mid_run_steering().enabled
+    if runtime.host().mid_run_steering().enabled
         && let Some(steering) = task::steer_task_prompt(runtime, run_id, step_id, &task, &comments)
             .map_err(|error| {
                 DispatchError::CliInvocationFailed(format!(
@@ -188,7 +188,7 @@ pub(crate) fn task_context_for_agent_input(
 /// reads through the worker binding's owner route as a host call to
 /// `orbit.notice.list`; every other run reads its owner's store.
 pub(crate) fn notices_for_agent_input(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     _run_id: &str,
     _activity_name: &str,
     _input: &Value,
@@ -226,10 +226,8 @@ pub(crate) fn notices_for_agent_input(
 }
 
 /// The effective-open notices a brief considers, before its bounds apply.
-fn read_open_notices_for_brief(
-    runtime: &OrbitRuntime,
-) -> Result<Vec<Notice>, orbit_common::OrbitError> {
-    if let Some(owner) = runtime.run().claim_owner() {
+fn read_open_notices_for_brief(runtime: &Run) -> Result<Vec<Notice>, orbit_common::OrbitError> {
+    if let Some(owner) = runtime.claim_owner() {
         let value = owner.host_call(
             "orbit.notice.list",
             serde_json::json!({ "status": "open", "limit": 200 }),
@@ -243,7 +241,7 @@ fn read_open_notices_for_brief(
         });
     }
     Ok(crate::app::notice::list_notices(
-        runtime,
+        runtime.stored(),
         &crate::app::notice::NoticeListFilter {
             limit: Some(200),
             ..Default::default()
@@ -347,7 +345,7 @@ fn unavailable_fleet_notice_brief(reason: &str) -> FleetNoticeBrief {
 /// validation continuation before forwarding conflict recovery's flag.
 /// Absorbed synchronization validates at
 /// the host rebase boundary before no-diff settlement.
-fn final_validation_commands(runtime: &OrbitRuntime, input: &Value) -> Option<Vec<String>> {
+fn final_validation_commands(runtime: &Run, input: &Value) -> Option<Vec<String>> {
     if input.get("final_validation").and_then(Value::as_bool) != Some(true) {
         return None;
     }

@@ -27,23 +27,29 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use super::filing::field;
-use crate::OrbitRuntime;
+use super::code_groups::CodeScanningFilingAlert;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 use crate::unit::sweep_filing::{digest, display};
 
 /// Tag every bundle prerequisite carries.
 pub(super) const CODEQL_PREREQUISITE_TAG: &str = "codeql-bundle-prerequisite";
+
 /// Tag prefix of a prerequisite's host and hosted-version identity.
 const CODEQL_PREREQUISITE_KEY_PREFIX: &str = "codeql-bundle-prerequisite:";
+
 /// One `codeql` invocation: `version` answers in about a second and a suite
 /// resolves in about the same, so this only bounds a wedged CLI.
 const CODEQL_PROBE_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Captured output kept per stream; a resolved suite lists a few hundred paths.
 const CODEQL_PROBE_OUTPUT_LIMIT: usize = 4 * 1024 * 1024;
+
 /// Bytes of a query file read for its `@id`; metadata leads the file.
 const QUERY_HEADER_LIMIT: usize = 16 * 1024;
+
 /// Friction tags in preference order; the taxonomy may know only some.
 const FRICTION_TAGS: &[&str] = &["tooling", "other"];
 
@@ -59,35 +65,12 @@ pub(super) struct LocalCodeqlBundle {
     rules_by_pack: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// Why a code-scanning group is held instead of filed as drainable work.
-#[derive(Clone)]
-pub(super) struct BundleHold {
-    pub(super) host: String,
-    pub(super) hosted_version: String,
-    pub(super) local_version: Option<String>,
-    pub(super) rule_id: String,
-}
-
-impl BundleHold {
-    /// One prerequisite per host and hosted bundle version.
-    pub(super) fn prerequisite_key(&self) -> String {
-        digest(&["codeql-bundle", &self.host, &self.hosted_version])
-    }
-
-    fn local_display(&self) -> String {
-        self.local_version.as_deref().map_or_else(
-            || "none installed".to_string(),
-            |version| version.to_string(),
-        )
-    }
-}
-
 impl LocalCodeqlBundle {
     /// Ask the owner host's CodeQL CLI for its version. Runs in the same
     /// environment owner-side repository tooling uses, so a sweep started by
     /// a service manager with a minimal PATH still finds the bundle.
-    pub(super) fn probe(runtime: &OrbitRuntime) -> Self {
-        let env = runtime.validation_environment().env;
+    pub(super) fn probe(runtime: &Stored) -> Self {
+        let env = runtime.base().validation_environment().env;
         let version = run_codeql(&env, &["version", "--format=json"])
             .and_then(|stdout| serde_json::from_slice::<Value>(&stdout).ok())
             .and_then(|value| {
@@ -108,24 +91,22 @@ impl LocalCodeqlBundle {
     /// `None` when the installed bundle offers the alert's rule, else the
     /// hold to file the group behind. Only CodeQL alerts are checked: other
     /// tools are not confirmed with the local CodeQL procedure.
-    pub(super) fn hold_for(&mut self, alert: &Value) -> Option<BundleHold> {
-        if !field(alert, "tool_name").eq_ignore_ascii_case("codeql") {
+    pub(super) fn hold_for(&mut self, alert: &CodeScanningFilingAlert) -> Option<BundleHold> {
+        if !alert.tool_name.eq_ignore_ascii_case("codeql") {
             return None;
         }
-        let rule_id = field(alert, "rule_id");
-        if rule_id.is_empty() || self.offers(&rule_id) {
+        if alert.rule_id.is_empty() || self.offers(&alert.rule_id) {
             return None;
         }
-        let hosted_version = field(alert, "tool_version");
         Some(BundleHold {
             host: self.host.clone(),
-            hosted_version: if hosted_version.is_empty() {
+            hosted_version: if alert.tool_version.is_empty() {
                 "unknown".to_string()
             } else {
-                hosted_version
+                alert.tool_version.clone()
             },
             local_version: self.version.clone(),
-            rule_id,
+            rule_id: alert.rule_id.clone(),
         })
     }
 
@@ -166,6 +147,29 @@ impl LocalCodeqlBundle {
             .iter()
             .filter_map(|path| query_rule_id(Path::new(path)))
             .collect()
+    }
+}
+
+/// Why a code-scanning group is held instead of filed as drainable work.
+#[derive(Clone)]
+pub(super) struct BundleHold {
+    pub(super) host: String,
+    pub(super) hosted_version: String,
+    pub(super) local_version: Option<String>,
+    pub(super) rule_id: String,
+}
+
+impl BundleHold {
+    /// One prerequisite per host and hosted bundle version.
+    pub(super) fn prerequisite_key(&self) -> String {
+        digest(&["codeql-bundle", &self.host, &self.hosted_version])
+    }
+
+    fn local_display(&self) -> String {
+        self.local_version.as_deref().map_or_else(
+            || "none installed".to_string(),
+            |version| version.to_string(),
+        )
     }
 }
 
@@ -221,12 +225,12 @@ fn query_rule_id(path: &Path) -> Option<String> {
 }
 
 /// The owner host's display name, as operator attention names it.
-fn owner_host_name(runtime: &OrbitRuntime) -> String {
+fn owner_host_name(runtime: &Stored) -> String {
     runtime
         .automation_execution_location()
         .and_then(|location| location.machine_name.clone())
         .or_else(|| {
-            orbit_config::load_machine_settings(&runtime.global_root())
+            orbit_config::load_machine_settings(&runtime.base().global_root())
                 .ok()
                 .and_then(|machine| machine.name)
         })
@@ -236,7 +240,7 @@ fn owner_host_name(runtime: &OrbitRuntime) -> String {
 
 /// The open prerequisite already holding repairs for `key`, if any.
 pub(super) fn open_prerequisite(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     key: &str,
 ) -> Result<Option<OrbitId>, OrbitError> {
     let tag = format!("{CODEQL_PREREQUISITE_KEY_PREFIX}{key}");
@@ -304,7 +308,7 @@ pub(super) fn prerequisite_task_params(
 /// Raise the drift once per host, installed and hosted version, as an open
 /// friction record that operator attention lists. Answers its id.
 pub(super) fn report_bundle_drift(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     hold: &BundleHold,
     prerequisite_id: &str,
     rules: &BTreeSet<String>,
@@ -334,7 +338,7 @@ pub(super) fn report_bundle_drift(
         hosted = display(&hold.hosted_version),
         host = display(&hold.host),
     );
-    let frictions = crate::runtime::stored::friction::store_for(runtime)?;
+    let frictions = crate::runtime::stored::friction::store_for(runtime.stored())?;
     let known = frictions.tags()?;
     let tags = FRICTION_TAGS
         .iter()
@@ -344,6 +348,7 @@ pub(super) fn report_bundle_drift(
     let stored = frictions.add_or_reuse_with_key(
         &key,
         FrictionAddParams {
+            actor: Some(Box::new(runtime.automated_record_actor(None))),
             model: "system".to_string(),
             title: Some(format!(
                 "CodeQL bundle drift on {}: hosted {}, installed {local}",

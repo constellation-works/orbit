@@ -27,7 +27,7 @@ use assert_cmd::Command;
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::host_resource::{DiskSample, HostResourceProbe, HostResourceSample};
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
 use orbit_types::workflow::PipelineState;
@@ -107,7 +107,7 @@ impl HostResourceProbe for CalmHost {
 }
 
 struct ShownPass {
-    rt: OrbitRuntime,
+    rt: Run,
     state: PipelineState,
     pass: Value,
     text: String,
@@ -162,6 +162,18 @@ impl Fixture {
 
     fn db(&self) -> Connection {
         Connection::open(self.home.join(".orbit/orbit.db")).expect("open fixture store")
+    }
+
+    fn set_drain_intent(&self, intent: &str) {
+        let now = chrono::Utc::now().to_rfc3339();
+        self.db()
+            .execute(
+                "INSERT INTO drain_intents \
+                 (workspace_id, intent, actor, source, reason, updated_at) \
+                 VALUES (?1, ?2, 'human:fixture', 'cli', NULL, ?3)",
+                params![self.workspace_id(), intent, now],
+            )
+            .expect("seed drain intent");
     }
 
     fn workspace_id(&self) -> String {
@@ -354,18 +366,19 @@ VALUES (?1, ?2, 'fixture_job', 1, 'failed', '2026-09-20T03:00:00+00:00', \
         self.json(&args)
     }
 
-    fn runtime(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.home.join(".orbit"), &self.work.join(".orbit")).unwrap()
+    fn runtime(&self) -> Run {
+        orbit_core::composition::from_roots(&self.home.join(".orbit"), &self.work.join(".orbit"))
+            .unwrap()
     }
 
-    fn registered_runtime(&self) -> OrbitRuntime {
+    fn registered_runtime(&self) -> Run {
         let roots = orbit_core::runtime::OrbitRuntimeRoots {
             global_root: self.home.join(".orbit"),
             shared_root: self.work.join(".orbit"),
             local_root: self.work.join(".orbit"),
         };
         orbit_cmd::test_support::open_resolved_roots(roots)
-            .map(orbit_core::composition::Opening::into_runtime)
+            .and_then(orbit_core::composition::Opening::into_run)
             .expect("registered fixture runtime")
     }
 
@@ -407,30 +420,30 @@ VALUES (?1, ?2, 'fixture_job', 1, 'failed', '2026-09-20T03:00:00+00:00', \
         self.write_job(&format!("{name}.yaml"), &yaml);
     }
 
-    fn store(&self, rt: &OrbitRuntime, id: &str, state: &PipelineState) {
-        orbit_core::app::run::write_run_state(rt, id, state).unwrap();
+    fn store(&self, rt: &Run, id: &str, state: &PipelineState) {
+        orbit_core::app::run::write_run_state(rt.stored(), id, state).unwrap();
     }
 
-    fn load_state(&self, rt: &OrbitRuntime, id: &str) -> PipelineState {
-        orbit_core::app::run::read_run_state(rt, id)
+    fn load_state(&self, rt: &Run, id: &str) -> PipelineState {
+        orbit_core::app::run::read_run_state(rt.stored(), id)
             .unwrap()
             .unwrap()
     }
 
-    fn write_state(&self, rt: &OrbitRuntime, id: &str, job: &str, input: Value) -> PipelineState {
+    fn write_state(&self, rt: &Run, id: &str, job: &str, input: Value) -> PipelineState {
         let state = PipelineState::new(id.into(), job.into(), input);
         self.store(rt, id, &state);
         state
     }
 
-    fn seed_running(&self, id: &str, job: &str, input: Value) -> (OrbitRuntime, PipelineState) {
+    fn seed_running(&self, id: &str, job: &str, input: Value) -> (Run, PipelineState) {
         let rt = self.runtime();
         self.insert_run(id, job, "running", Some(&input), Some(std::process::id()));
         let state = self.write_state(&rt, id, job, input);
         (rt, state)
     }
 
-    fn seed_pass(&self, id: &str, job: &str, pass: Value) -> (OrbitRuntime, PipelineState) {
+    fn seed_pass(&self, id: &str, job: &str, pass: Value) -> (Run, PipelineState) {
         let (rt, mut state) = self.seed_running(id, job, json!({}));
         state.pull_drain.drain_last_pass = Some(serde_json::from_value(pass).unwrap());
         self.store(&rt, id, &state);
@@ -476,13 +489,13 @@ VALUES (?1, ?2, 'fixture_job', 1, 'failed', '2026-09-20T03:00:00+00:00', \
         self.orbit().args(args).assert().success();
     }
 
-    fn add_backlog(&self, rt: &OrbitRuntime, title: &str) -> String {
+    fn add_backlog(&self, rt: &Run, title: &str) -> String {
         self.add_task(rt, title, TaskStatus::Backlog, TaskPriority::Medium, &[])
     }
 
     fn add_task(
         &self,
-        rt: &OrbitRuntime,
+        rt: &Run,
         title: &str,
         status: TaskStatus,
         priority: TaskPriority,
@@ -575,7 +588,7 @@ fn dispatch(
     state.record_child_dispatch(entry);
 }
 
-fn run_det(rt: &OrbitRuntime, name: &str, input: Value) -> Value {
+fn run_det(rt: &Run, name: &str, input: Value) -> Value {
     let host = orbit_core::test_support::EngineHost::new(rt);
     orbit_core::test_support::fixture_engine::Dispatch::run_deterministic(
         &host,
@@ -587,11 +600,7 @@ fn run_det(rt: &OrbitRuntime, name: &str, input: Value) -> Value {
     .unwrap()
 }
 
-fn submit_run(
-    rt: &OrbitRuntime,
-    job: &str,
-    input: Value,
-) -> orbit_core::app::run::PipelineInvokeResult {
+fn submit_run(rt: &Run, job: &str, input: Value) -> orbit_core::app::run::PipelineInvokeResult {
     orbit_core::app::run::submit_pipeline_run(rt, job, input, None, Some("fixture")).unwrap()
 }
 
@@ -892,6 +901,67 @@ fn readiness_reports_total_and_notifies_only_when_backlog_is_truncated(fx: &Fixt
         (&full["total"], full["tasks"].as_array().unwrap().len()),
         (&json!(3), 3)
     );
+}
+
+fn job_replay_refuses_persisted_binding_input_with_single_spaced_guidance(fx: &Fixture) {
+    fx.write_sleep_job("fixture_job", None);
+    let input =
+        json!({"seconds": 0, "marker": "persisted-replay-input", "binding": "fixture-binding"});
+    let upd = "UPDATE job_runs SET input_json = ?1 WHERE run_id = ?2";
+    fx.db()
+        .execute(upd, params![input.to_string(), FAILED])
+        .unwrap();
+    let count_runs = || {
+        fx.db()
+            .query_row("SELECT COUNT(*) FROM job_runs", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    let runs_before = count_runs();
+    let out = fx
+        .orbit()
+        .args(["job", "replay", FAILED, "--json"])
+        .output()
+        .expect("spawn orbit");
+    assert!(
+        !out.status.success(),
+        "binding replay must exit nonzero: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let err: Value = serde_json::from_slice(&out.stderr).unwrap_or_else(|_| {
+        panic!(
+            "binding replay must render JSON stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    assert_eq!(
+        err["code"], "run_binding_dispatch_unauthorized",
+        "refusal keeps its code: {err}"
+    );
+    let message = err["error"].as_str().expect("refusal message");
+    assert!(
+        message.contains("runs in the foreground"),
+        "refusal names the foreground path: {message}"
+    );
+    assert!(
+        message.contains("run binding; submit it with"),
+        "refusal joins the guidance with one space: {message}"
+    );
+    assert!(
+        !message.contains(";  "),
+        "refusal carries no embedded run of spaces: {message}"
+    );
+    assert_eq!(count_runs(), runs_before, "a refused replay creates no run");
+    let saved: String = fx
+        .db()
+        .query_row(
+            "SELECT input_json FROM job_runs WHERE run_id = ?1",
+            [FAILED],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&saved).unwrap(), input);
 }
 
 fn job_replay_cli_reexecutes_deterministic_fixture_with_persisted_lineage(fx: &Fixture) {
@@ -1235,7 +1305,7 @@ fn cancel_task_leaf_requeues_by_default_and_block_is_explicit(fx: &Fixture) {
             .task_cancellation_policy
             .expect("cancel policy");
         assert_eq!(pol.block, block);
-        let hist = task::get_task_history(&rt, &tid).expect("task history");
+        let hist = task::get_task_history(rt.stored(), &tid).expect("task history");
         let entry = hist.last().expect("cancellation status event");
         let to_st = entry.to_status.map(|st| st.to_string());
         let want_ev = if block {
@@ -1506,9 +1576,8 @@ fn cancelling_a_live_run_keeps_the_signalled_worker_exit_as_its_outcome(fx: &Fix
 }
 
 fn replacement_drain_counts_and_reports_inherited_workers_until_they_finish(fx: &Fixture) {
-    let rt = fx
-        .runtime()
-        .with_host_resource_probe(std::sync::Arc::new(CalmHost));
+    let rt =
+        orbit_core::runtime::with_host_resource_probe(fx.runtime(), std::sync::Arc::new(CalmHost));
     let tasks: Vec<_> = (0..7)
         .map(|idx| {
             let file = format!("task-{idx}.rs");
@@ -1544,7 +1613,29 @@ fn replacement_drain_counts_and_reports_inherited_workers_until_they_finish(fx: 
     let (det_leaf, done_wrap) = seed_pair(LEAF_PR, "retrying", "success", &tasks[1]);
     let kids = [(&old_wrap as &str, WRAPPER), (&done_wrap, WRAPPER)];
     let old = seed(AUTO, "running", json!({"max_active_leaf_runs": 2}), &kids);
+    let stopped_text = fx.cmd_text("run auto --stop");
+    contains(
+        &stopped_text,
+        &format!("Stopped admissions for job run {old} ({AUTO})."),
+    );
+    contains(
+        &stopped_text,
+        "Drain intent is now paused (changed from off; recorded by ",
+    );
     let stopped = fx.cmd_json("run auto --stop --json");
+    assert_eq!(stopped["drain_intent"]["intent"], "paused", "{stopped}");
+    assert_eq!(
+        stopped["drain_intent"]["previous_intent"], "paused",
+        "{stopped}"
+    );
+    assert!(!stopped["drain_intent"]["changed"].as_bool().unwrap_or(true));
+    assert!(
+        stopped["drain_intent"]["by"]
+            .as_str()
+            .is_some_and(|actor| !actor.is_empty()),
+        "stop intent has an actor: {stopped}"
+    );
+    assert_eq!(stopped["drain_intent"]["source"], "cli", "{stopped}");
     let coord = &stopped["coordinators"][0];
     assert_fields(coord, json!({"run_id": old, "job_id": AUTO}));
     assert_eq!(
@@ -1565,6 +1656,12 @@ fn replacement_drain_counts_and_reports_inherited_workers_until_they_finish(fx: 
             .drain_admissions_stop
             .is_some()
     );
+    let repeated = fx.cmd_text("run auto --stop");
+    contains(
+        &repeated,
+        &format!("job run {old} already has admissions stopped."),
+    );
+    contains(&repeated, "Drain intent was already paused");
     fx.set_run_state(&old, "success");
     let repl = seed(AUTO, "running", json!({"max_active_leaf_runs": 3}), &[]);
     let verify = |occ: u64, inh: u64, offered: usize, lim: u64| {
@@ -1617,6 +1714,50 @@ fn replacement_drain_counts_and_reports_inherited_workers_until_they_finish(fx: 
     verify(1, 0, 2, 3);
     let sum_want = json!({"admitted": 1, "succeeded": 1, "failed": 0});
     assert_fields(&fx.show_json(&repl)["drain_summary"], sum_want);
+}
+
+fn idle_stop_reports_the_recorded_drain_intent(_fx: &Fixture) {
+    let text_fx = Fixture::terminal();
+    text_fx.set_drain_intent("on");
+    let text = text_fx.cmd_text("run auto --stop");
+    contains(&text, "No active auto coordinator in this workspace.");
+    contains(
+        &text,
+        "Drain intent is now paused (changed from on; recorded by ",
+    );
+    contains(&text, " from cli).");
+
+    let repeated = text_fx.cmd_text("run auto --stop");
+    contains(&repeated, "Drain intent was already paused");
+
+    let json_fx = Fixture::terminal();
+    json_fx.set_drain_intent("on");
+    let json = json_fx.cmd_json("run auto --stop --json");
+    assert_eq!(json["outcome"], "idle", "{json}");
+    assert_eq!(json["drain_intent"]["intent"], "paused", "{json}");
+    assert_eq!(json["drain_intent"]["previous_intent"], "on", "{json}");
+    assert!(json["drain_intent"]["changed"].as_bool().unwrap_or(false));
+    assert_eq!(json["drain_intent"]["source"], "cli", "{json}");
+    assert!(
+        json["drain_intent"]["by"]
+            .as_str()
+            .is_some_and(|actor| !actor.is_empty()),
+        "stop intent has an actor: {json}"
+    );
+    let repeated_json = json_fx.cmd_json("run auto --stop --json");
+    assert_eq!(
+        repeated_json["drain_intent"]["intent"], "paused",
+        "{repeated_json}"
+    );
+    assert_eq!(
+        repeated_json["drain_intent"]["previous_intent"], "paused",
+        "{repeated_json}"
+    );
+    assert!(
+        !repeated_json["drain_intent"]["changed"]
+            .as_bool()
+            .unwrap_or(true)
+    );
 }
 
 fn run_concurrency_updates_persisted_revision_and_refuses_stale_writes(fx: &Fixture) {
@@ -2383,7 +2524,7 @@ fn warnings_hold_findings_reach_run_show_and_readiness(fx: &Fixture) {
     );
     assert_eq!(got, (Some("succeeded"), Some("warnings")));
     assert_eq!(
-        task::get_task(&rt, &tid).unwrap().status,
+        task::get_task(rt.stored(), &tid).unwrap().status,
         TaskStatus::Proposed
     );
     let sel_in = json!({"approve_proposed": true, "run_id": drain});
@@ -2548,6 +2689,7 @@ contract!(
 
 contract!(
     run_observation_contracts_1,
+    job_replay_refuses_persisted_binding_input_with_single_spaced_guidance,
     job_replay_cli_reexecutes_deterministic_fixture_with_persisted_lineage,
     no_reconcile_run_reads_leave_stale_runs_and_reservations_unchanged,
     default_run_reads_still_reconcile_stale_runs,
@@ -2627,5 +2769,6 @@ fn run_observation_contracts_6() {
 contract!(
     run_observation_contracts_7,
     warnings_hold_findings_reach_run_show_and_readiness,
-    run_show_distinguishes_pull_supervisor_local_review_from_claimed_owner_review
+    run_show_distinguishes_pull_supervisor_local_review_from_claimed_owner_review,
+    idle_stop_reports_the_recorded_drain_intent
 );

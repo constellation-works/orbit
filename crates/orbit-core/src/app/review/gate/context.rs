@@ -12,11 +12,13 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::review::{MAX_RESUME_CHAIN, automation_error, lineage_key, resumes_owner};
 use crate::app::review::{apply_security_state_review, run_review_admission};
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Shared inputs of both gate steps.
 pub(super) struct GateContext {
@@ -47,7 +49,7 @@ impl GateContext {
     /// implementer output is checkpointed locally by the compound step.
     pub(super) fn implementer_summaries(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
     ) -> Result<BTreeMap<String, String>, OrbitError> {
         let mut summaries = self
             .tasks
@@ -72,7 +74,7 @@ impl GateContext {
     }
 
     pub(super) fn load(
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         input: &Value,
         admission: Option<ReviewAdmission>,
     ) -> Result<Self, OrbitError> {
@@ -114,7 +116,9 @@ impl GateContext {
             .map(str::trim)
             .filter(|owner| !owner.is_empty() && *owner != run_id);
         let resumed_owner = match checkpoint_owner {
-            Some(owner) if claim_id.is_none() && resumes_owner(runtime, &run_id, owner)? => {
+            Some(owner)
+                if claim_id.is_none() && resumes_owner(runtime.stored(), &run_id, owner)? =>
+            {
                 Some(owner)
             }
             _ => None,
@@ -123,9 +127,9 @@ impl GateContext {
         for task_id in &task_ids {
             // A claimed leaf reads the owner's task through its binding; the
             // claim, checked above, is what ties that task to this run.
-            let task = task::get_task(runtime, task_id)?;
+            let task = task::get_task(runtime.stored(), task_id)?;
             if claim_id.is_none()
-                && (!runtime.task_run_is_local(&task)
+                && (!runtime.stored().task_run_is_local(&task)
                     || (task.job_run_id.as_deref() != Some(run_id.as_str())
                         && (resumed_owner.is_none()
                             || task.job_run_id.as_deref() != resumed_owner)))
@@ -136,7 +140,7 @@ impl GateContext {
             }
             tasks.push(task);
         }
-        let claimed_leaf = if runtime.role().is_worker() {
+        let claimed_leaf = if runtime.base().role().is_worker() {
             Some(crate::app::run::current_claimed_leaf(runtime)?)
         } else {
             None
@@ -146,7 +150,7 @@ impl GateContext {
             None => reconcile_claimed_review_admission(
                 claimed_leaf.as_ref(),
                 &run_id,
-                run_review_admission(runtime, &run_id)?,
+                run_review_admission(runtime.stored(), &run_id)?,
             )?,
         };
         if let Some(admission) = &mut admission
@@ -161,16 +165,16 @@ impl GateContext {
         // lineage, held in this executor's review store.
         let lineage_root = match &claim_id {
             Some(claim_id) => claim_id.clone(),
-            None => lineage_root(runtime, &run_id)?,
+            None => lineage_root(runtime.host(), &run_id)?,
         };
         let repository = Source::new(
-            &runtime.paths().repo_root,
-            runtime.execution_env_policy().process_env(),
+            &runtime.base().paths().repo_root,
+            runtime.base().environment().delivery_environment(),
         )
         .repository()
         .map_err(automation_error)?;
         Ok(Self {
-            env: runtime.env().clone(),
+            env: runtime.base().env().clone(),
             run_id,
             lineage_root,
             task_ids,
@@ -180,7 +184,7 @@ impl GateContext {
             base_branch,
             base_sync,
             admission,
-            workspace_id: runtime.workspace_id()?,
+            workspace_id: runtime.base().workspace_id()?,
             repository,
             task_digests,
             claimed: claim_id.is_some(),
@@ -311,11 +315,11 @@ pub(super) fn reconcile_claimed_review_admission(
 /// gate reviews exactly the claimed task as that leaf's bound run, or not at
 /// all.
 fn claimed_leaf_claim(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     task_ids: &[String],
 ) -> Result<Option<String>, OrbitError> {
-    if !runtime.role().is_worker() {
+    if !runtime.base().role().is_worker() {
         return Ok(None);
     }
     let leaf = crate::app::run::current_claimed_leaf(runtime)?;
@@ -330,7 +334,7 @@ fn claimed_leaf_claim(
 
 /// The first run of the resume chain `run_id` belongs to. A missing source
 /// run ends the chain at the last run found.
-fn lineage_root(runtime: &OrbitRuntime, run_id: &str) -> Result<String, OrbitError> {
+fn lineage_root(runtime: &Host, run_id: &str) -> Result<String, OrbitError> {
     let mut root = run_id.to_string();
     for _ in 0..MAX_RESUME_CHAIN {
         // A fresh admission carrying a published owner candidate spends the
@@ -338,8 +342,10 @@ fn lineage_root(runtime: &OrbitRuntime, run_id: &str) -> Result<String, OrbitErr
         let adopted = crate::app::run::read_owner_publication_binding(runtime, &root, false)?;
         let source = adopted
             .map(|binding| binding.source_run_id)
-            .or(crate::app::run::get_job_run_backend(runtime, &root)?
-                .and_then(|run| run.retry_source_run_id))
+            .or(
+                crate::app::run::get_job_run_backend(runtime.stored(), &root)?
+                    .and_then(|run| run.retry_source_run_id),
+            )
             .filter(|source| !source.trim().is_empty() && *source != root);
         match source {
             Some(source) => root = source,

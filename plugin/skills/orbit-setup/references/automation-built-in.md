@@ -5,7 +5,7 @@
 - [Built in: final recovery of blocked tasks](#built-in-final-recovery-of-blocked-tasks)
   - [What a block gets: mechanical steps, a recheck, then a decision card](#what-a-block-gets-mechanical-steps-a-recheck-then-a-decision-card)
 - [Built in: re-checking tasks held for a red base](#built-in-re-checking-tasks-held-for-a-red-base)
-- [Built in: Linux CodeQL evidence for held reviews](#built-in-linux-codeql-evidence-for-held-reviews)
+- [Built in: Linux evidence for held reviews](#built-in-linux-evidence-for-held-reviews)
 - [GitHub evidence sweeps](#github-evidence-sweeps)
 
 ## Built in: final recovery of blocked tasks
@@ -35,6 +35,18 @@ on a follower or inside a claimed worker.
 The crew comes from `workflow.purpose_crews.final_recovery`. Setting it to `[]`
 opts out, which also turns off final recovery inside the delivery pipelines.
 
+A `requeue` decision can include an `after` condition to keep the task in the
+backlog until an observed condition clears: `task: <id>` waits for that blocked
+dependency to reach `done`, `base_green` waits for required checks on the base
+branch to pass, and `provider: <name>` waits until no provider hold or live
+gating usage limit holds that provider (a hold or outage lifts when it ends,
+whereas a live usage limit clears on its reset or a below-limit reading).
+
+While it stands, `orbit attention` reports the task as `final_recovery_wait`
+with the condition, reason and expiry. `workflow.final_recovery_wait_hours`
+sets how long the wait can stand before Orbit turns it into a decision request;
+it defaults to `24` hours and accepts `1`–`720`.
+
 ### What a block gets: mechanical steps, a recheck, then a decision card
 
 Final recovery is the single decider for a blocked task; there is no separate
@@ -57,13 +69,16 @@ A refused step escalates with comment `<step> refused: <why>`.
 The backstop tick also runs a deterministic, agent-free recheck. It settles a
 blocked task whose pull request merged outside Orbit (task follows the merge to
 `done`), whose failing required checks were recorded as inherited from the base
-and now pass (back to `backlog`), or whose infrastructure block cleared, and
-records why in a `blocked_task_rechecked` history entry.
+and now pass (back to `backlog`), whose infrastructure block cleared, or whose delivery automation attempt was
+superseded by a retry or settled receipt (archived), and records why in a `blocked_task_rechecked` history entry.
 
 What that leaves, final recovery escalates or decides:
 
 - **`escalate`** names the diagnosis and the one human action. The task stays
-  blocked; its dashboard card shows the summary and that action.
+  blocked; its dashboard card shows the summary and that action. The required
+  `act` field is `reversible` for an Orbit operation the workspace seat can
+  perform under an existing right, or `authority` for an act outside Orbit,
+  such as changing credentials, a host or billing.
 - **`decide`** opens a decision request for a scope or requirements choice: a
   short summary, two or three options and a recommendation. Each option has a
   summary, a consequence, an optional field rewrite (`description`,
@@ -98,11 +113,16 @@ task and PR record the known-red tests. A before-PR or before-landing review
 settles the same way for a reviewer's red-base claim the host confirms. Every
 clock sweep on the owner judges those holds from cached base results only.
 
-When a held base ref has moved to an unchecked tip, the sweep dispatches one
-`baseline_hold_refresh_pipeline` run, at most one per workspace at a time. It
-executes the held command on the new tip and records the verdict; the hold lifts
-only when the command passes. The sweep never runs the command itself, so a long
-check never makes later ticks report `lock_busy`.
+When a held base ref has moved to an unchecked tip, or a `base_green`
+final-recovery wait needs a fresh cached result, the sweep dispatches one
+`baseline_hold_refresh_pipeline` run, at most one per workspace at a time.
+
+For a red-base hold, the pipeline executes the held command on the new tip and
+records its verdict. It also refreshes cached base checks for `base_green` waits.
+
+A red-base hold lifts only when its command passes; a final-recovery requeue
+resumes admission once the required checks pass. The sweep never runs the
+command itself, so a long check never makes later ticks report `lock_busy`.
 
 The same sweep files one `baseline-red-repair` task per red base failure (a
 command and the tests it fails on the base) at complexity `medium`, and links
@@ -111,13 +131,17 @@ without anyone reading worker logs. Its crew is
 `workflow.purpose_crews.baseline_red_repair` when set, else the `medium`
 complexity pool. It never runs on a follower or inside a claimed worker.
 
-## Built in: Linux CodeQL evidence for held reviews
+## Built in: Linux evidence for held reviews
 
-No enablement either. On a Linux owner, every clock sweep looks for in-progress
-tasks whose before-PR review is held only for a `codeql` result (a macOS
-reviewer, local or claimed, cannot complete that check, so it holds). The
-built-in fulfilment runs only `scripts/codeql-rust-local.sh` with optional
-`--ram <mib>` and `--toolchain <version>` and exactly one query selector.
+No enablement either. On a Linux owner, every clock sweep looks for tasks held
+only for `codeql` or Linux `host_sandbox_test` (CodeQL cannot run on macOS;
+Linux agent lanes cannot nest Bubblewrap). Before-landing holds (Linux sandbox
+tests, or CodeQL lacking a hosted check) qualify. The hold must be current.
+
+The CodeQL path runs only `scripts/codeql-rust-local.sh` with optional
+`--ram <mib>`/`--toolchain <version>` and exactly one query selector; the
+host-sandbox path admits only matching `cargo test` forms or an exact
+`workflow.required_validation_commands` entry.
 
 Download the script from
 <https://raw.githubusercontent.com/constellation-works/orbit/v0.54.0/scripts/codeql-rust-local.sh>
@@ -143,19 +167,26 @@ paths-ignore:
 Keep `paths-ignore` one top-level block list (a flow list is refused) containing
 `.orbit/**` and `**/target/**`.
 
-A custom command is not fulfilled by the built-in path: the run attaches its log
-with that refusal and the hold stays.
-
 Per such task the sweep dispatches one `review_evidence_fulfilment_pipeline`
-run, one at a time. It executes an admitted command at the held commit and
-attaches the result, which queues a fresh review. A failed or incomplete run
-attaches only its log, with a typed reason, and the hold stays. Each run needs
-`min_free_mib` free (30 GiB by default; override in a workspace copy of the job)
-and is audited as `review.evidence_fulfilment`.
+run; unadmitted commands never run. It runs each admitted command at the held
+commit and attaches the result for a fresh review. Ordinary unsuccessful runs
+attach only logs with a typed reason; the hold stays.
+
+Findings: a run reporting CodeQL findings ends `fulfilled: false`
+(`findings_reported`), accepts no result; attaches
+`review-evidence-findings.json` with the logs. Every `findings_reported`
+refusal requeues the task to repair the kept candidate; mixed refusals attach
+findings while the hold stays.
+Each run needs `min_free_mib` free (30 GiB by default; override in a workspace
+copy of the job) and is audited as `review.evidence_fulfilment`.
 
 It never runs on a follower, inside a claimed worker, or on another platform.
 See
 [owner fulfilment](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-04-codeql-local.md#owner-fulfilment).
+
+The next run queues a fresh review. It settles the held certificate without a
+reviewer only for an unchanged candidate and base tree, an evidence-only hold
+and no repair commits; a follower claim still runs its implementer first.
 
 ## GitHub evidence sweeps
 
@@ -186,8 +217,8 @@ six runs and filing to five tasks. The security job defaults to `moderate` and
 above for Dependabot/code-scanning findings; the floor is fixed.
 
 `--input min_severity=high` (`low`, `moderate`, `high` or `critical`) overrides
-it for that run only. `security_alert_sweep.min_severity` loads with a
-deprecation warning, is ignored, and stops being recognised after 2026-12-08.
+it for that run only. `security_alert_sweep.min_severity` is an ordinary
+unknown setting.
 Secret-scanning findings are always considered regardless of the floor;
 dependency alerts with an open Dependabot PR are skipped by default. Its catalog
 exposes per-source collection caps.

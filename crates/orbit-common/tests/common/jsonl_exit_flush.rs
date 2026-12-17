@@ -101,10 +101,8 @@ fn warn_then_exit_child() {
 #[test]
 fn relay_volume_does_not_evict_seven_days_of_operational_history() {
     use orbit_common::observability::log_rotation::{LogRotationConfig, rotate_and_prune};
-    use std::{
-        fs::File,
-        time::{Duration, SystemTime},
-    };
+    use std::fs::File;
+    use std::time::{Duration, SystemTime};
     let logs = tempfile::tempdir().unwrap();
     let operational = logs.path().join("orbit.jsonl");
     let agent = logging::agent_jsonl_log_path(&operational).unwrap();

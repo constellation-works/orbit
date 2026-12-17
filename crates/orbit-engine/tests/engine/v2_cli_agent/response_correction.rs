@@ -14,7 +14,8 @@ use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{Dispatch, HostEnvironment, Recovery};
 use orbit_types::workflow::activity_job::ResponseCorrectionPolicy;
 use serde_json::json;
-use std::{cell::Cell, sync::Mutex};
+use std::cell::Cell;
+use std::sync::Mutex;
 
 use super::*;
 
@@ -150,20 +151,9 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for RecordingHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for RecordingHost {}
-}
-
 struct Fixture {
     temp: TempDir,
     fake: FakeCli,
-}
-
-struct Dispatched {
-    outcome: orbit_engine::DispatchOutcome,
-    sandbox_requests: Vec<(String, Option<String>)>,
-    superseded_traces: Vec<orbit_engine::DispatchInvocationTrace>,
-    omitted_requirement_notes: Vec<String>,
 }
 
 impl Fixture {
@@ -324,6 +314,13 @@ impl Fixture {
             || self.dispatch(policy, wall_clock_timeout_seconds),
         )
     }
+}
+
+struct Dispatched {
+    outcome: orbit_engine::DispatchOutcome,
+    sandbox_requests: Vec<(String, Option<String>)>,
+    superseded_traces: Vec<orbit_engine::DispatchInvocationTrace>,
+    omitted_requirement_notes: Vec<String>,
 }
 
 fn admitted(max_rounds: u32) -> Option<ResponseCorrectionPolicy> {

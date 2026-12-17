@@ -20,6 +20,9 @@ doctest = false
 test-support = []
 
 [dependencies]
+base64.workspace = true
+reqwest.workspace = true
+rsa.workspace = true
 chrono.workspace = true
 flate2.workspace = true
 jsonschema.workspace = true

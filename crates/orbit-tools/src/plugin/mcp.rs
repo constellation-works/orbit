@@ -44,69 +44,15 @@ use crate::ToolContext;
 /// must accept.
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
+/// Most `tools/list` pages startup follows. A plugin's tools are its
+/// manifest's, so a legitimate list ends long before this.
+const MAX_TOOLS_LIST_PAGES: usize = 64;
+
 pub struct McpBackend {
     spec: Arc<PluginBackendSpec>,
     expected: Vec<McpExpectedTool>,
     state: Mutex<McpState>,
     startups: Mutex<BTreeMap<SessionKey, Arc<Mutex<()>>>>,
-}
-
-enum McpState {
-    Ready {
-        /// Live children keyed by the caller context they were spawned for.
-        /// Callers that share a key share a child; a different key never
-        /// reuses one.
-        sessions: BTreeMap<SessionKey, Arc<McpSessionHandle>>,
-    },
-    /// The server disagreed with the manifest; nothing restarts it.
-    Refused(String),
-}
-
-/// What a child is bound to, and therefore what two callers must agree on
-/// before they may share one. The workspace decides the child's working
-/// directory, its `ORBIT_WORKSPACE_ROOT` and the write roots its sandbox
-/// profile renders from `{{workspace}}`, so a session keyed by the
-/// allowed-tools intersection alone would proxy workspace B's call to a
-/// child confined to workspace A [ORB-12820].
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct SessionKey {
-    /// The writer label recorded on decisions a callback raises.
-    requested_by: Option<String>,
-    /// A decision apply step's child carries that answer's provenance in its
-    /// session, so it never serves another caller.
-    decision: Option<(String, String, String)>,
-    workspace_id: Option<String>,
-    /// The child's working directory: the caller's workspace root when it
-    /// has one, else its cwd.
-    cwd: String,
-    /// The caller's workspace root, which is not always its cwd and is what
-    /// the sandbox profile is rendered from.
-    workspace_root: Option<String>,
-    /// The sorted `permissions.orbit_tools` ∩ grant ∩ `ctx.allowed_tools`
-    /// intersection. Order in the caller's own list must not split sessions
-    /// that carry the same tools.
-    allowed_tools: Vec<String>,
-}
-
-/// One live child, plus the pid a supervisor or a test can read *while* a
-/// call holds the session. The pid is fixed for the session's life, so
-/// reading it never waits on the call in flight.
-struct McpSessionHandle {
-    pid: u32,
-    program_paths: BTreeMap<String, std::path::PathBuf>,
-    session: Mutex<McpSession>,
-}
-
-struct McpSession {
-    child: OwnedChild,
-    stdin: ChildStdin,
-    lines: LineReceiver,
-    next_id: i64,
-    /// Host-issued callback identity for this child. Dropped when the
-    /// session ends so ancestry no longer treats the pid as a plugin.
-    callback: Option<PluginCallbackSession>,
-    cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
-    ended: bool,
 }
 
 impl McpBackend {
@@ -172,6 +118,21 @@ impl McpBackend {
         }
     }
 
+    /// How many live sessions and startup entries this backend holds, for a
+    /// supervisor or a test checking that one-shot children were released.
+    pub fn retained_entries(&self) -> (usize, usize) {
+        let sessions = match &*self.state.lock().unwrap_or_else(PoisonError::into_inner) {
+            McpState::Ready { sessions } => sessions.len(),
+            McpState::Refused(_) => 0,
+        };
+        let startups = self
+            .startups
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len();
+        (sessions, startups)
+    }
+
     /// The server disagreed with the manifest: nothing restarts it, and the
     /// sessions are dropped. A session another caller is mid-call on ends
     /// when that call releases its last reference, rather than having its
@@ -185,11 +146,12 @@ impl McpBackend {
         let mut allowed_tools = self.spec.allowed_tools(ctx);
         allowed_tools.sort();
         allowed_tools.dedup();
-        let requested_by = allowed_tools
-            .iter()
-            .any(|tool| tool == orbit_common::governance::decision::PLUGIN_RAISE_TOOL)
-            .then(|| PluginCallbackSession::spawning_writer(ctx))
-            .flatten();
+        let requested_by = orbit_types::workflow::tool_allowed(
+            orbit_common::governance::decision::PLUGIN_RAISE_TOOL,
+            &allowed_tools,
+        )
+        .then(|| PluginCallbackSession::spawning_writer(ctx))
+        .flatten();
         Ok(SessionKey {
             requested_by,
             decision: ctx.decision_apply.as_ref().map(|decision| {
@@ -200,6 +162,11 @@ impl McpBackend {
                 )
             }),
             workspace_id: ctx.session_context.workspace_id.clone(),
+            run_binding: ctx
+                .run_binding_invocation
+                .as_ref()
+                .filter(|inv| inv.plugin == self.spec.provenance.name)
+                .map(|inv| (inv.run_id.clone(), inv.binding.id.clone())),
             cwd: child_cwd(ctx, tool_name)?,
             workspace_root: ctx
                 .workspace_root
@@ -242,12 +209,43 @@ impl McpBackend {
         // for this call: a value set since the child started reaches it
         // without a respawn, and none is ever in its environment.
         let params = tools_call_params(&self.spec, ctx, tool_name, verb, input, secrets);
+        let call = McpCall {
+            key: &key,
+            params: &params,
+            deadline,
+            spec: &prepared,
+        };
+        let result = self.call_in_session(&call, ctx, tool_name, secrets);
+        if key.decision.is_some() {
+            // A decision apply runs once, under a request id no later call
+            // shares: nothing could reuse or retire this child afterwards, so
+            // it is released as soon as the apply settles, either way.
+            self.release(&key);
+        }
+        result
+    }
+
+    /// Run one `tools/call` on the session for `key`, spawning it first when
+    /// there is none.
+    fn call_in_session(
+        &self,
+        call: &McpCall<'_>,
+        ctx: &ToolContext,
+        tool_name: &str,
+        secrets: &CallSecrets,
+    ) -> Result<Value, OrbitError> {
+        let McpCall {
+            key,
+            params,
+            deadline,
+            spec: prepared,
+        } = *call;
         // At most one retry: the session this call found may have been ended
         // by another caller's failure between the lookup and the lock, and
         // that caller's broken wire is not this one's error.
         let mut retried = false;
         loop {
-            let handle = self.ensure_running(&key, ctx, tool_name, deadline, &prepared)?;
+            let handle = self.ensure_running(key, ctx, tool_name, deadline, prepared)?;
             let outcome = {
                 let mut session = lock_for_call(&handle.session, ctx, deadline)?;
                 session.cancelled = ctx
@@ -257,10 +255,13 @@ impl McpBackend {
                 if !session.is_live() && !retried {
                     retried = true;
                     drop(session);
-                    self.retire(&key, &handle);
+                    self.retire(key, &handle);
                     continue;
                 }
                 secrets.record_delivery();
+                let _bound_guard = session.callback.as_ref().and_then(|callback| {
+                    callback.arm_bound_invocation(ctx.run_binding_invocation.as_ref())
+                });
                 session.request("tools/call", params.clone(), deadline)
             };
             return match outcome {
@@ -281,7 +282,7 @@ impl McpBackend {
                     // state: an unanswered request would otherwise be matched
                     // by a later call's id. Kill this context's child and let
                     // the next matching call respawn it.
-                    self.retire(&key, &handle);
+                    self.retire(key, &handle);
                     let message = format!(
                         "plugin tool '{tool_name}': the plugin's mcp server {error}; it will be \
                          restarted on the next call"
@@ -390,6 +391,32 @@ impl McpBackend {
         }
     }
 
+    /// End the session published for `key`, if any, and drop its startup
+    /// entry: for a one-shot key whose child no later call can reach. Ending
+    /// the session kills the child, which ends its reader threads, and drops
+    /// its callback record.
+    fn release(&self, key: &SessionKey) {
+        let handle = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            match &mut *state {
+                McpState::Ready { sessions } => sessions.remove(key),
+                McpState::Refused(_) => None,
+            }
+        };
+        // The map lock is released before the session lock, as in `retire`.
+        if let Some(handle) = handle {
+            handle
+                .session
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .end();
+        }
+        self.startups
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(key);
+    }
+
     /// End one session and unpublish it, so the next call with this key
     /// spawns a fresh child. The entry is removed only while it is still
     /// *this* session: another caller may already have published a
@@ -416,6 +443,65 @@ impl McpBackend {
     }
 }
 
+/// What one proxied call has settled before it reaches a session.
+#[derive(Clone, Copy)]
+struct McpCall<'a> {
+    key: &'a SessionKey,
+    params: &'a Value,
+    deadline: Instant,
+    /// The spec with this call's program grants applied.
+    spec: &'a PluginBackendSpec,
+}
+
+enum McpState {
+    Ready {
+        /// Live children keyed by the caller context they were spawned for.
+        /// Callers that share a key share a child; a different key never
+        /// reuses one.
+        sessions: BTreeMap<SessionKey, Arc<McpSessionHandle>>,
+    },
+    /// The server disagreed with the manifest; nothing restarts it.
+    Refused(String),
+}
+
+/// What a child is bound to, and therefore what two callers must agree on
+/// before they may share one. The workspace decides the child's working
+/// directory, its `ORBIT_WORKSPACE_ROOT` and the write roots its sandbox
+/// profile renders from `{{workspace}}`, so a session keyed by the
+/// allowed-tools intersection alone would proxy workspace B's call to a
+/// child confined to workspace A [ORB-12820].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct SessionKey {
+    /// The writer label recorded on decisions a callback raises.
+    requested_by: Option<String>,
+    /// A decision apply step's child carries that answer's provenance in its
+    /// session, so it never serves another caller.
+    decision: Option<(String, String, String)>,
+    workspace_id: Option<String>,
+    /// Bound run `(run_id, binding_id)` so a bound call never shares a child
+    /// (or host route) with an unbound call or another run.
+    run_binding: Option<(String, String)>,
+    /// The child's working directory: the caller's workspace root when it
+    /// has one, else its cwd.
+    cwd: String,
+    /// The caller's workspace root, which is not always its cwd and is what
+    /// the sandbox profile is rendered from.
+    workspace_root: Option<String>,
+    /// The sorted `permissions.orbit_tools` ∩ grant ∩ `ctx.allowed_tools`
+    /// intersection. Order in the caller's own list must not split sessions
+    /// that carry the same tools.
+    allowed_tools: Vec<String>,
+}
+
+/// One live child, plus the pid a supervisor or a test can read *while* a
+/// call holds the session. The pid is fixed for the session's life, so
+/// reading it never waits on the call in flight.
+struct McpSessionHandle {
+    pid: u32,
+    program_paths: BTreeMap<String, std::path::PathBuf>,
+    session: Mutex<McpSession>,
+}
+
 impl McpSessionHandle {
     /// Whether this session's child is still running, without ever waiting
     /// on the call that may be holding it: a session another caller is
@@ -428,6 +514,18 @@ impl McpSessionHandle {
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner().is_live(),
         }
     }
+}
+
+struct McpSession {
+    child: OwnedChild,
+    stdin: ChildStdin,
+    lines: LineReceiver,
+    next_id: i64,
+    /// Host-issued callback identity for this child. Dropped when the
+    /// session ends so ancestry no longer treats the pid as a plugin.
+    callback: Option<PluginCallbackSession>,
+    cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
+    ended: bool,
 }
 
 impl McpSession {
@@ -504,8 +602,24 @@ impl McpSession {
             }),
             deadline,
         )?;
-        if response["result"].get("protocolVersion").is_none() {
-            return Err("answered initialize without a protocolVersion".to_string());
+        // The server's choice is binding: a revision this host does not
+        // speak ends the handshake before `initialized`, as the lifecycle
+        // requires of a client that cannot follow it.
+        match response["result"].get("protocolVersion") {
+            None => return Err("answered initialize without a protocolVersion".to_string()),
+            Some(Value::String(version)) if version == PROTOCOL_VERSION => {}
+            Some(Value::String(version)) => {
+                return Err(format!(
+                    "selected MCP protocol revision '{version}', which this host does not \
+                     support; it supports only '{PROTOCOL_VERSION}'"
+                ));
+            }
+            Some(other) => {
+                return Err(format!(
+                    "answered initialize with a protocolVersion that is not a revision string: \
+                     {other}"
+                ));
+            }
         }
         self.send(
             &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
@@ -513,12 +627,44 @@ impl McpSession {
         )
     }
 
+    /// Every tool the server advertises, following `nextCursor` across
+    /// pages: the manifest check needs the whole list, not its first page.
+    /// Traversal stops at [`MAX_TOOLS_LIST_PAGES`] or on a cursor the server
+    /// already returned, so a server cannot keep the startup paging forever.
     fn list_tools(&mut self, deadline: Instant) -> Result<Vec<Value>, String> {
-        let response = self.request("tools/list", json!({}), deadline)?;
-        response["result"]["tools"]
-            .as_array()
-            .cloned()
-            .ok_or_else(|| "answered tools/list without a tools array".to_string())
+        let mut tools = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MAX_TOOLS_LIST_PAGES {
+            let params = match &cursor {
+                Some(cursor) => json!({ "cursor": cursor }),
+                None => json!({}),
+            };
+            let response = self.request("tools/list", params, deadline)?;
+            let page = response["result"]["tools"]
+                .as_array()
+                .ok_or_else(|| "answered tools/list without a tools array".to_string())?;
+            tools.extend(page.iter().cloned());
+            match response["result"].get("nextCursor") {
+                None | Some(Value::Null) => return Ok(tools),
+                Some(Value::String(next)) => {
+                    if !seen.insert(next.clone()) {
+                        return Err(format!(
+                            "repeated the tools/list cursor '{next}' instead of finishing the list"
+                        ));
+                    }
+                    cursor = Some(next.clone());
+                }
+                Some(other) => {
+                    return Err(format!(
+                        "answered tools/list with a nextCursor that is not a string: {other}"
+                    ));
+                }
+            }
+        }
+        Err(format!(
+            "did not finish tools/list within {MAX_TOOLS_LIST_PAGES} pages"
+        ))
     }
 
     fn request(&mut self, method: &str, params: Value, deadline: Instant) -> Result<Value, String> {

@@ -6,8 +6,9 @@ use orbit_types::resource::ResourceError;
 use orbit_types::task::TaskError;
 use orbit_types::tool::WorkerBindingError;
 use orbit_types::workflow::{
-    FinalRecoveryError, JobRunStateError, RetiredBackendError, ReviewAdmissionError,
-    ReviewHistoryError, ReviewReportError, WorkflowError,
+    FinalRecoveryError, JobRunStateError, ResidentCheckpointRefusalCode, ResidentCommentError,
+    RetiredBackendError, ReviewAdmissionError, ReviewHistoryError, ReviewReportError,
+    WorkflowError,
 };
 
 use super::OrbitError;
@@ -25,7 +26,7 @@ impl From<std::io::Error> for OrbitError {
 }
 
 // Translators for `orbit-types` errors. The orphan rule puts each `From` impl
-// in this crate, beside `OrbitError`; `scripts/check-error-translation.sh`
+// in this crate, beside `OrbitError`; `scripts/architecture/check-error-translation.sh`
 // registers them, and callers convert with `?` or `OrbitError::from`.
 
 impl From<IdentityError> for OrbitError {
@@ -36,6 +37,14 @@ impl From<IdentityError> for OrbitError {
                 message,
                 did_you_mean,
             } => Self::invalid_input_with_suggestions(message, did_you_mean),
+            IdentityError::RetiredBuiltinCrew {
+                crew,
+                replacement,
+                did_you_mean,
+            } => Self::invalid_input_with_suggestions(
+                orbit_types::identity::retired_builtin_crew_message(&crew, replacement),
+                did_you_mean,
+            ),
         }
     }
 }
@@ -163,5 +172,17 @@ impl From<ReviewHistoryError> for OrbitError {
 impl From<ReviewAdmissionError> for OrbitError {
     fn from(error: ReviewAdmissionError) -> Self {
         Self::InvalidInput(error.to_string())
+    }
+}
+
+impl From<ResidentCommentError> for OrbitError {
+    fn from(error: ResidentCommentError) -> Self {
+        let message = error.to_string();
+        let field = error.field().map(ToOwned::to_owned);
+        Self::resident_checkpoint_refused(
+            ResidentCheckpointRefusalCode::ResidentRecordInvalid,
+            field,
+            message,
+        )
     }
 }

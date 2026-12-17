@@ -13,39 +13,25 @@
 //! commands outside the registry. The scan and the facts the dashboard slices
 //! from it are read models: their [`Outcome`] is the model.
 //!
-//! Tier: composing. Names: task, codebase.
+//! Tier: composing. Names: task, run, codebase.
 
 mod api;
-
 mod attribution;
-
 mod candidate;
-
 mod ci_failure;
-
 mod crew_name;
-
 mod effort;
-
 mod effort_backfill;
-
 mod fact;
-
 mod hand;
-
 mod operation;
-
 mod query;
-
 mod rank;
-
 mod record;
-
 mod role;
-
 mod score;
-
 mod task_port;
+mod vision_probe;
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
@@ -57,7 +43,6 @@ use serde_json::Value;
 use super::exec::{self, App, Operation};
 use super::tool_call;
 use crate::Core;
-use crate::application::vision_probe::VisionProbeReport;
 #[cfg(not(feature = "test-support"))]
 use attribution::Owner;
 #[cfg(not(feature = "test-support"))]
@@ -74,6 +59,8 @@ pub use ci_failure::CiFailureQuery;
 pub use effort_backfill::{ClaimedEffortBackfill, DispatchEffortBackfill};
 pub use fact::AgentFacts;
 pub use rank::{RankQuery, RankSeasons, agent_rank};
+pub use vision_probe::{VisionProbeReport, VisionProbeResult, VisionProbeRow, VisualHold};
+pub use vision_probe::{vision_probe, visual_hold};
 // Crate-internal re-exports for sibling apps, units and adapters.
 pub(crate) use effort::leaf_reported_effort;
 #[cfg(not(feature = "test-support"))]
@@ -224,9 +211,49 @@ impl ExecutionScope {
     }
 }
 
+/// Which reviewer work the reviewers scorecard counts. Gate settlements and
+/// sweep review jobs are different populations: a gate review is a unit even
+/// when it is clean and can be charged misses, false rejects and failed
+/// fixes, while a sweep job is a unit only when it filed findings and none of
+/// those charges reach it. Mixing them ranks one against the other, so each
+/// scope has its own units, scores, ranks and fleet average.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReviewScope {
+    /// Gate settlements and review jobs together, the default.
+    #[default]
+    All,
+    /// PR review gate settlements only.
+    Gate,
+    /// Review jobs that filed findings only.
+    Sweep,
+}
+
+impl ReviewScope {
+    const ALL: [ReviewScope; 3] = [ReviewScope::All, ReviewScope::Gate, ReviewScope::Sweep];
+
+    /// The scope's wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReviewScope::All => "all",
+            ReviewScope::Gate => "gate",
+            ReviewScope::Sweep => "sweep",
+        }
+    }
+
+    /// Whether review gate settlements are counted.
+    pub(crate) fn gate(self) -> bool {
+        self != ReviewScope::Sweep
+    }
+
+    /// Whether review job attempts are counted.
+    pub(crate) fn sweep(self) -> bool {
+        self != ReviewScope::Gate
+    }
+}
+
 /// A validated selection: the window, its optional exclusive end, the units
-/// a row needs before it is ranked and which executions implementer metrics
-/// count.
+/// a row needs before it is ranked, which executions implementer metrics
+/// count and which reviewer work the reviewers scorecard counts.
 #[derive(Debug, Clone, Copy)]
 pub struct AgentQuery {
     requested: &'static str,
@@ -234,6 +261,7 @@ pub struct AgentQuery {
     span: WindowSpan,
     min_support: usize,
     execution: ExecutionScope,
+    reviews: ReviewScope,
     /// Exclusive end. `None` leaves the upper bound open, so an omitted
     /// `until` counts the same work as a window that ends now.
     until: Option<DateTime<Utc>>,
@@ -320,7 +348,9 @@ struct AgentApp;
 
 impl App for AgentApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
@@ -350,7 +380,6 @@ impl App for AgentApp {
     }
 
     fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
             Command::Operation(verb, input) => Outcome::Value(tool_call::run(
                 core,
@@ -358,24 +387,31 @@ impl App for AgentApp {
                 input,
                 |runtime, input, caller| operation::dispatch(runtime, verb, input, caller),
             )?),
-            Command::Rank(query) => Outcome::Value(rank::rank(runtime, &query)?),
+            Command::Rank(query) => Outcome::Value(rank::rank(core.run()?, &query)?),
             Command::RankCalibrate(query) => {
-                Outcome::Value(rank::agent_rank_calibrate(runtime, &query)?)
+                Outcome::Value(rank::agent_rank_calibrate(core.run()?, &query)?)
             }
             Command::VisionProbe {
                 crews,
                 timeout_seconds,
-            } => Outcome::VisionProbe(runtime.vision_probe(&crews, timeout_seconds)?),
-            Command::Scan => Outcome::Scan(Box::new(api::agent_scan(runtime)?)),
-            Command::TaskTypes => Outcome::TaskTypes(runtime.task_types().to_vec()),
-            Command::RankSeasons => Outcome::RankSeasons(rank::agent_rank_seasons(runtime)?),
+            } => Outcome::VisionProbe(crate::app::agent::vision_probe(
+                core.run()?,
+                &crews,
+                timeout_seconds,
+            )?),
+            Command::Scan => Outcome::Scan(Box::new(api::agent_scan(core.run()?)?)),
+            Command::TaskTypes => Outcome::TaskTypes(core.base().task_types().to_vec()),
+            Command::RankSeasons => Outcome::RankSeasons(rank::agent_rank_seasons(core.base())?),
             Command::CiFailures(query) => {
-                Outcome::Value(ci_failure::ci_failure_records(runtime, &query)?)
+                Outcome::Value(ci_failure::ci_failure_records(core.stored()?, &query)?)
             }
             Command::CrewDiscovery {
                 workspace_id,
                 owner_machine_id,
-            } => Outcome::CrewDiscovery(runtime.crew_discovery(&workspace_id, owner_machine_id)?),
+            } => Outcome::CrewDiscovery(
+                core.base()
+                    .crew_discovery(&workspace_id, owner_machine_id)?,
+            ),
         })
     }
 }

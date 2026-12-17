@@ -6,7 +6,6 @@
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::DispatchError;
 use orbit_engine::RunLifecycle;
@@ -191,6 +190,7 @@ fn not_applicable_and_preflight_outputs_keep_their_recorded_shape_scenario() {
     fixture.admit();
     let timing_source = fixture
         .runtime
+        .base()
         .operation_policy()
         .review_before_landing
         .source
@@ -257,11 +257,20 @@ fn a_run_captured_under_the_deprecated_switches_gates_as_it_captured_scenario() 
         )
         .unwrap();
         fixture.runtime =
-            OrbitRuntime::from_roots(&fixture._root.path().join("global"), &workspace).unwrap();
-        assert!(!fixture.runtime.operation_policy().review_before_pr.value);
+            orbit_core::composition::from_roots(&fixture._root.path().join("global"), &workspace)
+                .unwrap();
         assert!(
             !fixture
                 .runtime
+                .base()
+                .operation_policy()
+                .review_before_pr
+                .value
+        );
+        assert!(
+            !fixture
+                .runtime
+                .base()
                 .operation_policy()
                 .review_before_landing
                 .value

@@ -9,8 +9,8 @@ use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::blocking;
 use super::MAX_AGGREGATE_FAN_OUT;
+use crate::api::blocking;
 use crate::state::DashboardState;
 use crate::state::run_read;
 
@@ -62,7 +62,7 @@ fn list_workspaces_json(state: &DashboardState) -> Vec<Value> {
         .map(|(entry, lease_enabled)| {
             let mut workspace = json!({
                 "id": entry.id,
-                "creation_binding": super::super::tasks::create::binding_token(entry),
+                "creation_binding": crate::api::tasks::create::binding_token(entry),
                 "name": entry.name,
                 "root": abbreviate_home(&entry.repo_root, home.as_deref()),
                 "orbit_dir": abbreviate_home(&entry.orbit_dir, home.as_deref()),

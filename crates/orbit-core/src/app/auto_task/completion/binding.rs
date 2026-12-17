@@ -11,10 +11,11 @@ use orbit_types::workflow::{
     AutoTaskStepStatus,
 };
 
-use super::super::step_observation::StepContext;
 use super::{adapter, contract, trust};
-use crate::OrbitRuntime;
+use crate::app::auto_task::step_observation::StepContext;
 use crate::app::task;
+use crate::runtime::Base;
+use crate::runtime::Run;
 
 enum BoundCompletion {
     /// Neither the step nor the definition declares a contract.
@@ -28,7 +29,7 @@ enum BoundCompletion {
 /// Runs the adapter, so only the engine's own pass calls this; the admission
 /// and start guards share the read-only observation.
 pub(in crate::app::auto_task) fn bind_completion_result(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     observation: &mut AutoTaskObservation,
     now: DateTime<Utc>,
@@ -54,7 +55,7 @@ pub(in crate::app::auto_task) fn bind_completion_result(
 }
 
 fn bound_completion_outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     record: &AutoTaskStepRecord,
     task_id: &str,
@@ -64,7 +65,7 @@ fn bound_completion_outcome(
     let required = step.checked.require_result.as_deref();
     // A definition gone since the mint leaves a step that requires no result
     // ordinary: only a step that asked for proof can be short of it.
-    let definition = match (step.minting_definition(runtime, now), required) {
+    let definition = match (step.minting_definition(runtime.base(), now), required) {
         (Ok(Some(definition)), _) => definition,
         (_, None) => return BoundCompletion::Ordinary,
         (Ok(None), Some(_)) => {
@@ -79,7 +80,7 @@ fn bound_completion_outcome(
         Ok(None) => return BoundCompletion::Ordinary,
         Err(hold) => return BoundCompletion::Held(hold),
     };
-    let task = match task::get_task(runtime, task_id) {
+    let task = match task::get_task(runtime.stored(), task_id) {
         Ok(task) => task,
         Err(error) => {
             return BoundCompletion::Held(format!("task {task_id} is unreadable: {error}"));
@@ -93,7 +94,7 @@ fn bound_completion_outcome(
 
 /// Validate one completed task against owner records, then its adapter.
 pub(super) fn validate_completion(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     checked: &CheckedAutoTaskStep,
     record: &AutoTaskStepRecord,
@@ -101,10 +102,10 @@ pub(super) fn validate_completion(
     task: &Task,
     now: DateTime<Utc>,
 ) -> Result<AutoTaskCompletionReceipt, String> {
-    let trusted = trust::trusted_identity(runtime, step, checked, record, task)?;
+    let trusted = trust::trusted_identity(runtime.stored(), step, checked, record, task)?;
     let completed_at = trusted.completed_at;
     let (candidate, evidence, artifacts, authority) =
-        trust::admitted_evidence(runtime, contract, &trusted)?;
+        trust::admitted_evidence(runtime.stored(), contract, &trusted)?;
     let (verdict, adapter_digest) = adapter::run_adapter(
         runtime,
         step,
@@ -175,7 +176,7 @@ pub(super) fn binding_mismatch(
 /// The instructions a contract adds to a task it mints: what the owner will
 /// compare the evidence with. The task and run ids are the worker's own.
 pub(in crate::app::auto_task) fn evidence_binding_note(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     step: &StepContext,
     definition: &AutoTaskDefinition,
 ) -> Result<Option<String>, OrbitError> {

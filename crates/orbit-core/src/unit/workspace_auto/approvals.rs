@@ -57,7 +57,6 @@ use super::pilot_coordination::{
     PilotChild, is_decision_neutral, live_pilot_run, pilot_children, read_pilots, record_report,
     reusable_explicit_promotion, unresolved_pilot_failed_independently,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::pilot::{
     DECISION_PENDING, ExplicitAssessmentReuse, FOOTPRINT_UNRESOLVED, NoDiffClosure,
@@ -66,16 +65,21 @@ use crate::app::task::pilot::{
     promote_reusable_assessment, unresolved_pilot_run_id,
 };
 use crate::app::task::{TaskAutomationPort, TaskListFilter, metadata_task};
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::normalized_task_crew;
 
 pub(crate) use super::pilot_coordination::{await_approval_pilot, record_proposed_approvals};
 
 /// Most proposed tasks one pass pilots; the rest wait for the next pass.
 const MAX_CANDIDATES_PER_PASS: usize = 10;
+
 /// Bounded lists on the durable report; totals sit beside them.
 pub(super) const REPORTED_TASKS: usize = 20;
+
 /// How often a wait re-reads whether the drain's pilot is still live.
 pub(super) const PILOT_WAIT_POLL: Duration = Duration::from_secs(1);
+
 /// Longest a single wait may block, matching the `sleep` activity's bound.
 pub(super) const MAX_PILOT_WAIT_SECONDS: u64 = 3600;
 
@@ -110,7 +114,7 @@ impl ApprovalSnapshot {
 }
 
 /// The workspace's `proposed` tasks, as envelope metadata.
-pub(super) fn proposed_tasks(runtime: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
+pub(super) fn proposed_tasks(runtime: &Stored) -> Result<Vec<Task>, OrbitError> {
     Ok(task::task_candidates(
         runtime,
         &TaskListFilter {
@@ -129,7 +133,7 @@ pub(super) fn proposed_tasks(runtime: &OrbitRuntime) -> Result<Vec<Task>, OrbitE
 /// children `pilots`. With `close`, a proven `verified_no_diff` task Orbit
 /// automation filed is archived instead of held.
 pub(super) fn approval_snapshot(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     mut proposed: Vec<Task>,
     pilots: &[PilotChild],
     close: bool,
@@ -149,7 +153,7 @@ pub(super) fn approval_snapshot(
     // A stale assessment on a claimed task keeps holding: the claim is still
     // executing against the meaning the claim froze. Everywhere else a stale
     // assessment is a repilot candidate below, not an operator hold.
-    let claimed_tasks = live_execution_claim_tasks(runtime)?;
+    let claimed_tasks = live_execution_claim_tasks(runtime.stored())?;
     for task in proposed {
         let held = |reason: &str, detail: Option<String>, findings: Vec<DrainHoldFinding>| {
             DrainWaitingTask {
@@ -160,14 +164,14 @@ pub(super) fn approval_snapshot(
                 findings,
             }
         };
-        if task::has_open_plugin_decision(runtime, &task)? {
+        if task::has_open_plugin_decision(runtime.stored(), &task)? {
             snapshot.held.push(held(DECISION_PENDING, None, Vec::new()));
             continue;
         }
         // Operator work. Prepare excludes the same tasks; skipping them here
         // keeps a drain from dispatching a pilot that can only exclude them
         // and then record a hold the pilot must not write.
-        if let Some(human) = runtime.human_crew(task.crew.as_deref()) {
+        if let Some(human) = runtime.host().human_crew(task.crew.as_deref()) {
             snapshot.held.push(held(
                 "human_crew",
                 Some(format!(
@@ -180,10 +184,19 @@ pub(super) fn approval_snapshot(
         }
         let disqualified =
             approval_disqualification(&task.tags, &task.context_files, task.complexity);
-        if disqualified != Some(NO_AUTO_APPROVE_TAG)
-            && disqualified != Some(NO_DRAIN_TAG)
+        let operator_opt_out =
+            disqualified == Some(NO_AUTO_APPROVE_TAG) || disqualified == Some(NO_DRAIN_TAG);
+        // A no-diff task's result lies outside the repository, so a drain
+        // pilot could only skip it: no candidate, hold or warning, whatever
+        // its readiness gaps or earlier assessment say. An operator's
+        // `no-auto-approve` or `no-drain` still holds it. A sibling pilot
+        // that adds the tag does so after selection, so it is not affected.
+        if !operator_opt_out && crate::app::task::pilot::is_no_diff_task(&task.tags) {
+            continue;
+        }
+        if !operator_opt_out
             && let Some((_, finding)) = crate::app::task::pilot::verified_no_diff(
-                runtime,
+                runtime.stored(),
                 &task.id,
                 task.status,
                 &task.tags,
@@ -221,7 +234,7 @@ pub(super) fn approval_snapshot(
             snapshot.held.push(held(reason, None, Vec::new()));
             continue;
         }
-        let history = task::get_task_history(runtime, &task.id)?;
+        let history = task::get_task_history(runtime.stored(), &task.id)?;
         let latest = history
             .iter()
             .rev()
@@ -232,10 +245,10 @@ pub(super) fn approval_snapshot(
         {
             let findings = if matches!(classification, "warnings" | FOOTPRINT_UNRESOLVED) {
                 crate::app::task::pilot::task_pilot_warning_findings(
-                    runtime,
+                    runtime.stored(),
                     &task,
-                    &crate::app::task::pilot::get_task_pilot_comments(runtime, &task.id)?,
-                    &|id: &str| task::warning_prerequisite_is_done(runtime, id),
+                    &crate::app::task::pilot::get_task_pilot_comments(runtime.stored(), &task.id)?,
+                    &|id: &str| task::warning_prerequisite_is_done(runtime.stored(), id),
                 )
             } else {
                 Vec::new()
@@ -274,7 +287,7 @@ pub(super) fn approval_snapshot(
         }
         // Nor is one an explicit or routine pilot is running: the child this
         // pass would dispatch could only stand down.
-        if let Some(run_id) = live_pilot_run(runtime, &holders, &task.id)? {
+        if let Some(run_id) = live_pilot_run(runtime.stored(), &holders, &task.id)? {
             snapshot.held.push(held(
                 "pilot_running",
                 Some(format!("task-pilot run {run_id} is assessing it")),
@@ -301,10 +314,13 @@ pub(super) fn approval_snapshot(
                 } else {
                     let findings = if matches!(reason, "warnings" | FOOTPRINT_UNRESOLVED) {
                         crate::app::task::pilot::task_pilot_warning_findings(
-                            runtime,
+                            runtime.stored(),
                             &task,
-                            &crate::app::task::pilot::get_task_pilot_comments(runtime, &task.id)?,
-                            &|id: &str| task::warning_prerequisite_is_done(runtime, id),
+                            &crate::app::task::pilot::get_task_pilot_comments(
+                                runtime.stored(),
+                                &task.id,
+                            )?,
+                            &|id: &str| task::warning_prerequisite_is_done(runtime.stored(), id),
                         )
                     } else {
                         Vec::new()
@@ -352,7 +368,7 @@ pub(super) fn approval_snapshot(
             .rev()
             .find(|entry| entry.event == UNRESOLVED_PILOT_EVENT)
             && changed_at.is_none_or(|at| entry.at > at)
-            && !unresolved_pilot_failed_independently(runtime, entry)?
+            && !unresolved_pilot_failed_independently(runtime.stored(), entry)?
         {
             snapshot.held.push(held(
                 "pilot_unresolved",
@@ -387,7 +403,7 @@ pub(super) fn approval_snapshot(
     }
     if !snapshot.candidates.is_empty()
         && pilots.iter().any(|pilot| pilot.git_object_link_escape)
-        && let Some(error) = runtime.git_protection_unresolved()
+        && let Some(error) = crate::runtime::git_protection_unresolved(runtime.base())
     {
         let detail = match error {
             OrbitError::GitObjectLinkEscape(_) => error.to_string(),
@@ -430,7 +446,7 @@ pub(super) fn held_json(snapshot: &ApprovalSnapshot) -> Value {
 /// defined, so the loop can gate its waits on them even when the record step
 /// is skipped.
 pub(crate) fn select_proposed_approvals(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -453,7 +469,7 @@ pub(crate) fn select_proposed_approvals(
             "pilot_finished": false,
         }));
     };
-    let pilots = read_pilots(runtime, action, run_id)?;
+    let pilots = read_pilots(runtime.stored(), action, run_id)?;
     let live_pilot_run_ids = pilots
         .iter()
         .filter(|pilot| pilot.is_live())
@@ -461,8 +477,8 @@ pub(crate) fn select_proposed_approvals(
         .collect::<Vec<_>>();
     let pilot_live = !live_pilot_run_ids.is_empty();
     // A stopped drain admits nothing, so it approves and closes nothing either.
-    let admissions_stopped = live_admissions_stop(runtime, input).is_some();
-    let mut snapshot = proposed_tasks(runtime)
+    let admissions_stopped = live_admissions_stop(runtime.stored(), input).is_some();
+    let mut snapshot = proposed_tasks(runtime.stored())
         .and_then(|proposed| approval_snapshot(runtime, proposed, &pilots, !admissions_stopped))
         .map_err(|error| {
             DispatchError::action_failed(action, format!("read proposed tasks: {error}"))
@@ -481,13 +497,13 @@ pub(crate) fn select_proposed_approvals(
                 reused.push(task_id.clone());
             }
         }
-        snapshot = proposed_tasks(runtime)
+        snapshot = proposed_tasks(runtime.stored())
             .and_then(|proposed| approval_snapshot(runtime, proposed, &pilots, !admissions_stopped))
             .map_err(|error| {
                 DispatchError::action_failed(action, format!("read proposed tasks: {error}"))
             })?;
     }
-    record_report(runtime, run_id, &snapshot, &[], &reused);
+    record_report(runtime.stored(), run_id, &snapshot, &[], &reused);
     let task_ids = if admissions_stopped || pilot_live {
         Vec::new()
     } else {
@@ -530,7 +546,7 @@ pub(crate) fn select_proposed_approvals(
 /// rather than paying a second workspace-wide index freshness scan for the
 /// same tasks.
 pub(super) fn readiness_approvals(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     drain_run_id: Option<&str>,
     drain_input: Option<&Value>,
     population: &BTreeMap<String, Task>,
@@ -543,6 +559,7 @@ pub(super) fn readiness_approvals(
         return Ok(json!({ "enabled": false }));
     };
     let report = runtime
+        .stored()
         .stores()
         .jobs()
         .read_run_state(run_id)?
@@ -562,7 +579,7 @@ pub(super) fn readiness_approvals(
     let snapshot = approval_snapshot(
         runtime,
         proposed,
-        &pilot_children(runtime, run_id, false)?,
+        &pilot_children(runtime.stored(), run_id, false)?,
         false,
     )?;
     let mut value = held_json(&snapshot);

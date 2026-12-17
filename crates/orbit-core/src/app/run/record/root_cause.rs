@@ -18,8 +18,9 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 use super::projection::{job_run_task_ids, run_error_step};
-use crate::OrbitRuntime;
 use crate::app::run::JobPullSettlementPort;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::audit::run::{AuditStepOutcome, RunAuditStep};
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
 
@@ -53,7 +54,7 @@ pub struct RunIncident {
 
 /// How a run-failure query reads each descendant run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunFailureRead {
+pub(crate) enum RunFailureRead {
     /// Reconcile a stale descendant and settle orphaned pull claims, as a
     /// default `orbit run show` read does.
     Reconcile,
@@ -64,7 +65,7 @@ pub enum RunFailureRead {
 /// Which causes [`run_failure_context`] reports, how it reads
 /// descendants, and which read failures it survives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunFailureContextProfile {
+pub(crate) enum RunFailureContextProfile {
     /// `orbit run show`: every failed terminal leaf in depth-first
     /// child-dispatch order, through successful branches and without a depth
     /// ceiling. The run itself is its own cause when no descendant failed. A
@@ -114,7 +115,7 @@ impl RunFailureCause {
     }
 
     /// The dashboard's `failure_root`: `run_id`, `state`, `step`, `message`.
-    pub fn to_failure_root_json(&self) -> Value {
+    pub(crate) fn to_failure_root_json(&self) -> Value {
         json!({
             "run_id": self.run_id,
             "state": self.state.to_string(),
@@ -126,14 +127,14 @@ impl RunFailureCause {
 
 /// The causes a run-failure query found, in the profile's order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RunFailureContext {
+pub(crate) struct RunFailureContext {
     /// At most one for [`RunFailureContextProfile::DeepestObserved`].
     pub causes: Vec<RunFailureCause>,
 }
 
 /// Evidence a run-failure query could not read and went on without.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunFailureEvidence {
+pub(crate) enum RunFailureEvidence {
     /// A dispatched child's run row; the child was skipped.
     ChildRun,
     /// A run's pipeline checkpoint; its child dispatches were not followed.
@@ -144,7 +145,7 @@ pub enum RunFailureEvidence {
 
 /// One read a run-failure query survived, for the caller to report.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunFailureContextWarning {
+pub(crate) struct RunFailureContextWarning {
     /// What could not be read.
     pub evidence: RunFailureEvidence,
     /// The run it belongs to.
@@ -185,7 +186,10 @@ impl FailureWalk<'_> {
 /// stored activity steps, excluding synthetic job-level diagnostics.
 /// Observes stored records without reconciliation; `None` when the run
 /// does not exist.
-pub fn run_root_cause(rt: &OrbitRuntime, run_id: &str) -> Result<Option<RunRootCause>, OrbitError> {
+pub(crate) fn run_root_cause(
+    rt: &Stored,
+    run_id: &str,
+) -> Result<Option<RunRootCause>, OrbitError> {
     let Some(run) = super::query::get_job_run_backend(rt, run_id)? else {
         return Ok(None);
     };
@@ -243,10 +247,7 @@ pub fn run_root_cause(rt: &OrbitRuntime, run_id: &str) -> Result<Option<RunRootC
 /// `None` when the run is unknown, still active, succeeded, or recorded
 /// neither. Reads the run row and its state, never the audit trail, so a
 /// parent can afford it once per settled child [ORB-15435].
-pub(crate) fn run_outcome_reason(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<Option<String>, OrbitError> {
+pub(crate) fn run_outcome_reason(rt: &Stored, run_id: &str) -> Result<Option<String>, OrbitError> {
     let Some(run) = super::query::get_job_run_backend(rt, run_id)? else {
         return Ok(None);
     };
@@ -279,7 +280,7 @@ pub(crate) fn run_outcome_reason(
 
 /// Record on a parent run the leaf failure its own failure echoes. Best
 /// effort: the parent's failure stands whether or not the record lands.
-pub(crate) fn record_run_root_cause(rt: &OrbitRuntime, run_id: &str, cause: &RunRootCause) {
+pub(crate) fn record_run_root_cause(rt: &Stored, run_id: &str, cause: &RunRootCause) {
     #[cfg(feature = "test-support")]
     run_root_cause_write_hook();
     let result = rt
@@ -297,8 +298,8 @@ pub(crate) fn record_run_root_cause(rt: &OrbitRuntime, run_id: &str, cause: &Run
 /// `profile`. `state` is `run`'s own checkpoint, when readable. Each read
 /// failure the profile survives is passed to `warn` as it happens, so a
 /// later failure does not hide it.
-pub fn run_failure_context(
-    rt: &OrbitRuntime,
+pub(crate) fn run_failure_context(
+    rt: &Run,
     run: &JobRun,
     state: Option<&PipelineState>,
     profile: RunFailureContextProfile,
@@ -317,7 +318,7 @@ pub fn run_failure_context(
     walk_run_failure(rt, run, state, 0, &mut walk)?;
     let mut causes = std::mem::take(&mut walk.causes);
     if let Some((_, leaf)) = walk.deepest.take() {
-        causes.push(run_failure_cause(rt, &leaf, profile, walk.warn)?);
+        causes.push(run_failure_cause(rt.stored(), &leaf, profile, walk.warn)?);
     }
     Ok(RunFailureContext { causes })
 }
@@ -326,8 +327,8 @@ pub fn run_failure_context(
 /// whatever its state. [`RunFailureContextProfile::AllFailedLeaves`]
 /// fails on an unreadable audit trail; `DeepestObserved` passes it to
 /// `warn` and uses the stored steps.
-pub fn run_failure_cause(
-    rt: &OrbitRuntime,
+pub(crate) fn run_failure_cause(
+    rt: &Stored,
     run: &JobRun,
     profile: RunFailureContextProfile,
     warn: &mut dyn FnMut(&RunFailureContextWarning),
@@ -360,7 +361,7 @@ pub fn run_failure_cause(
 }
 
 fn read_failure_descendant(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     read: RunFailureRead,
 ) -> Result<JobRun, OrbitError> {
@@ -372,14 +373,14 @@ fn read_failure_descendant(
         }
         // Observed, not reconciled: naming a cause must not finalize a
         // child.
-        RunFailureRead::Observe => super::query::show_job_run_observed(rt, run_id),
+        RunFailureRead::Observe => super::query::show_job_run_observed(rt.stored(), run_id),
     }
 }
 
 /// Walk `run`'s child dispatches depth first; whether its subtree holds a
 /// cause. Depth 0 is the run being viewed.
 fn walk_run_failure(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     state: Option<&PipelineState>,
     depth: usize,
@@ -412,7 +413,7 @@ fn walk_run_failure(
             Err(error) => return Err(error),
         };
         let child_state =
-            super::action::read_run_state(rt, &child.run_id).unwrap_or_else(|error| {
+            super::action::read_run_state(rt.stored(), &child.run_id).unwrap_or_else(|error| {
                 walk.warn(RunFailureEvidence::Checkpoint, &child.run_id, &error);
                 None
             });
@@ -430,7 +431,7 @@ fn walk_run_failure(
             walk.deepest = Some((depth, run.clone()));
         }
     } else {
-        let cause = run_failure_cause(rt, run, walk.profile, walk.warn)?;
+        let cause = run_failure_cause(rt.stored(), run, walk.profile, walk.warn)?;
         walk.causes.push(cause);
     }
     Ok(true)

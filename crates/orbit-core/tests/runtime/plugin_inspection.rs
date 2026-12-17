@@ -8,7 +8,7 @@ use orbit_core::app::plugin::{
     list_plugins, plugin_doctor, show_plugin, sync_plugins, upgrade_plugin,
 };
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::plugin::PluginStatus;
 use std::path::{Path, PathBuf};
 
@@ -47,8 +47,12 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
     );
     // Bootstrap this exact root before ordinary lookup can see an ancestor's
     // .orbit when TMPDIR is inside a managed checkout.
-    init_workspace_at_root(&main.join(".orbit"), InitOptions::default())
-        .expect("initialize the fixture's main workspace");
+    init_workspace_at_root(
+        &orbit_common::Env::capture(),
+        &main.join(".orbit"),
+        InitOptions::default(),
+    )
+    .expect("initialize the fixture's main workspace");
     git(
         &main,
         &[
@@ -65,12 +69,13 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
     let malformed_pins = "schemaVersion: 1\nplugins: [\n";
     std::fs::write(shared_root.join("plugins.yaml"), malformed_pins).unwrap();
     std::env::set_current_dir(&linked).unwrap();
-    let runtime = OrbitRuntime::initialize().expect("initialize from a linked worktree");
-    assert_eq!(runtime.shared_root(), shared_root);
-    assert_eq!(runtime.paths().orbit_dir, shared_root);
-    assert_eq!(runtime.paths().local_dir, local_root);
+    let runtime = orbit_core::composition::initialize(&orbit_common::Env::capture())
+        .expect("initialize from a linked worktree");
+    assert_eq!(runtime.base().shared_root(), shared_root);
+    assert_eq!(runtime.base().paths().orbit_dir, shared_root);
+    assert_eq!(runtime.base().paths().local_dir, local_root);
 
-    let sync_error = sync_plugins(&runtime, true, &[]).expect_err("shared pins do not parse");
+    let sync_error = sync_plugins(runtime.host(), true, &[]).expect_err("shared pins do not parse");
     assert!(matches!(sync_error, OrbitError::InvalidInput(_)));
     assert!(
         sync_error
@@ -78,13 +83,13 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
             .contains(shared_root.join("plugins.yaml").to_str().unwrap())
     );
     for error in [
-        list_plugins(&runtime).unwrap_err(),
-        show_plugin(&runtime, "unknown").unwrap_err(),
-        enable_plugin(&runtime, "unknown", &PluginEnableOptions::default()).unwrap_err(),
+        list_plugins(runtime.host()).unwrap_err(),
+        show_plugin(runtime.host(), "unknown").unwrap_err(),
+        enable_plugin(runtime.host(), "unknown", &PluginEnableOptions::default()).unwrap_err(),
     ] {
         assert_eq!(error.to_string(), sync_error.to_string());
     }
-    let rows = plugin_doctor(&runtime).expect("doctor returns a finding for invalid pins");
+    let rows = plugin_doctor(runtime.host()).expect("doctor returns a finding for invalid pins");
     assert_eq!(
         rows.len(),
         1,
@@ -96,19 +101,21 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
     assert_eq!(rows[0].message, sync_error.to_string());
     std::fs::remove_file(shared_root.join("plugins.yaml")).unwrap();
     std::fs::create_dir(shared_root.join("plugins.yaml")).unwrap();
-    let io_error = list_plugins(&runtime).unwrap_err().to_string();
+    let io_error = list_plugins(runtime.host()).unwrap_err().to_string();
     assert!(io_error.contains("plugins.yaml"), "{io_error}");
     assert_eq!(
-        show_plugin(&runtime, "unknown").unwrap_err().to_string(),
-        io_error
-    );
-    assert_eq!(
-        enable_plugin(&runtime, "unknown", &PluginEnableOptions::default())
+        show_plugin(runtime.host(), "unknown")
             .unwrap_err()
             .to_string(),
         io_error
     );
-    let rows = plugin_doctor(&runtime).unwrap();
+    assert_eq!(
+        enable_plugin(runtime.host(), "unknown", &PluginEnableOptions::default())
+            .unwrap_err()
+            .to_string(),
+        io_error
+    );
+    let rows = plugin_doctor(runtime.host()).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].message, io_error);
     std::fs::remove_dir(shared_root.join("plugins.yaml")).unwrap();
@@ -122,18 +129,19 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
     .unwrap();
     std::fs::create_dir_all(&local_root).unwrap();
     std::fs::write(local_root.join("plugins.yaml"), malformed_pins).unwrap();
-    let runtime = OrbitRuntime::initialize().expect("reload with valid shared pins");
-    assert!(plugin_doctor(&runtime).unwrap().is_empty());
-    assert!(sync_plugins(&runtime, true, &[]).unwrap().is_empty());
-    assert!(list_plugins(&runtime).unwrap().is_empty());
+    let runtime = orbit_core::composition::initialize(&orbit_common::Env::capture())
+        .expect("reload with valid shared pins");
+    assert!(plugin_doctor(runtime.host()).unwrap().is_empty());
+    assert!(sync_plugins(runtime.host(), true, &[]).unwrap().is_empty());
+    assert!(list_plugins(runtime.host()).unwrap().is_empty());
     assert!(
-        show_plugin(&runtime, "unknown")
+        show_plugin(runtime.host(), "unknown")
             .unwrap_err()
             .to_string()
             .contains("neither installed")
     );
     assert!(
-        enable_plugin(&runtime, "unknown", &PluginEnableOptions::default())
+        enable_plugin(runtime.host(), "unknown", &PluginEnableOptions::default())
             .unwrap_err()
             .to_string()
             .contains("plugin add")
@@ -143,17 +151,17 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
         "schemaVersion: 1\nplugins:\n  - name: unknown\n",
     )
     .unwrap();
-    assert!(show_plugin(&runtime, "unknown").unwrap().pinned);
+    assert!(show_plugin(runtime.host(), "unknown").unwrap().pinned);
     assert!(
-        enable_plugin(&runtime, "unknown", &PluginEnableOptions::default())
+        enable_plugin(runtime.host(), "unknown", &PluginEnableOptions::default())
             .unwrap_err()
             .to_string()
             .contains("plugin sync")
     );
     std::fs::remove_file(shared_root.join("plugins.yaml")).unwrap();
-    assert!(list_plugins(&runtime).unwrap().is_empty());
+    assert!(list_plugins(runtime.host()).unwrap().is_empty());
     assert!(
-        show_plugin(&runtime, "unknown")
+        show_plugin(runtime.host(), "unknown")
             .unwrap_err()
             .to_string()
             .contains("neither installed")
@@ -185,8 +193,12 @@ fn linked_worktree_doctor_reports_faulty_routine_in_shared_catalog() {
             "fixture",
         ],
     );
-    init_workspace_at_root(&main.join(".orbit"), InitOptions::default())
-        .expect("initialize the fixture's main workspace");
+    init_workspace_at_root(
+        &orbit_common::Env::capture(),
+        &main.join(".orbit"),
+        InitOptions::default(),
+    )
+    .expect("initialize the fixture's main workspace");
     git(
         &main,
         &[
@@ -212,12 +224,16 @@ fn linked_worktree_doctor_reports_faulty_routine_in_shared_catalog() {
     std::fs::write(local_routines.join("broken-local.yaml"), malformed).unwrap();
 
     std::env::set_current_dir(&linked).unwrap();
-    let runtime = OrbitRuntime::initialize().expect("initialize from a linked worktree");
-    assert_eq!(runtime.shared_root(), shared_root);
-    assert_eq!(runtime.paths().local_dir, local_root);
-    assert_ne!(runtime.shared_root(), runtime.paths().local_dir);
+    let runtime = orbit_core::composition::initialize(&orbit_common::Env::capture())
+        .expect("initialize from a linked worktree");
+    assert_eq!(runtime.base().shared_root(), shared_root);
+    assert_eq!(runtime.base().paths().local_dir, local_root);
+    assert_ne!(
+        runtime.base().shared_root(),
+        runtime.base().paths().local_dir
+    );
 
-    let report = inspect_definition_artifacts(&runtime)
+    let report = inspect_definition_artifacts(runtime.host())
         .expect("definition-artifact health from the linked worktree");
     let routines = report
         .iter()
@@ -249,13 +265,13 @@ fn linked_worktree_doctor_reports_faulty_routine_in_shared_catalog() {
 
 struct SkillPluginFixture {
     root: tempfile::TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl SkillPluginFixture {
     fn new() -> Self {
         let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-        let runtime = OrbitRuntime::from_roots(
+        let runtime = orbit_core::composition::from_roots(
             &root.path().join("global"),
             &root.path().join("repo/.orbit"),
         )
@@ -316,7 +332,7 @@ fn enabled_upgrade_reconciles_dropped_and_renamed_skills() {
     let fixture = SkillPluginFixture::new();
     let source = fixture.source("1.0.0", &["keep", "drop", "rename"]);
     let installed = install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().unwrap(),
         &PluginAddOptions {
             enable: true,
@@ -344,7 +360,7 @@ fn enabled_upgrade_reconciles_dropped_and_renamed_skills() {
     for (version, skills) in [("2.0.0", vec!["keep", "renamed"]), ("3.0.0", vec![])] {
         let source = fixture.source(version, &skills);
         let upgraded = upgrade_plugin(
-            &fixture.runtime,
+            fixture.runtime.host(),
             "guide",
             Some(source.to_str().unwrap()),
             &PluginUpgradeOptions::default(),
@@ -373,8 +389,12 @@ fn enabled_upgrade_reconciles_dropped_and_renamed_skills() {
             create_dir_symlink(&current, &root.join("current-alias")).unwrap();
         }
         // Re-enable preserves custom links owned by the current install.
-        let enabled =
-            enable_plugin(&fixture.runtime, "guide", &PluginEnableOptions::default()).unwrap();
+        let enabled = enable_plugin(
+            fixture.runtime.host(),
+            "guide",
+            &PluginEnableOptions::default(),
+        )
+        .unwrap();
         assert!(enabled.warnings.is_empty(), "{:?}", enabled.warnings);
         for root in fixture.discovery_roots() {
             assert_eq!(
@@ -391,7 +411,7 @@ fn doctor_reports_dangling_skill_links_across_namespace_versions() {
     let fixture = SkillPluginFixture::new();
     let source = fixture.source("2.0.0", &["keep"]);
     let installed = install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().unwrap(),
         &PluginAddOptions {
             enable: true,
@@ -400,12 +420,12 @@ fn doctor_reports_dangling_skill_links_across_namespace_versions() {
     )
     .unwrap();
     let current = PathBuf::from(installed.install_path);
-    let runtime = OrbitRuntime::from_roots(
-        &fixture.runtime.global_root(),
-        &fixture.runtime.shared_root(),
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.runtime.base().global_root(),
+        &fixture.runtime.base().shared_root(),
     )
     .unwrap();
-    let baseline = plugin_doctor(&runtime).unwrap();
+    let baseline = plugin_doctor(runtime.host()).unwrap();
     let mut expected = Vec::new();
     for root in fixture.discovery_roots() {
         for version in ["1.0.0", "2.0.0", "9.0.0"] {
@@ -424,7 +444,7 @@ fn doctor_reports_dangling_skill_links_across_namespace_versions() {
             .join("global/plugins/other/1.0.0/skills/missing");
         create_dir_symlink(&foreign, &root.join("foreign-missing")).unwrap();
     }
-    let rows = plugin_doctor(&runtime).unwrap();
+    let rows = plugin_doctor(runtime.host()).unwrap();
     let findings: Vec<_> = rows.iter().filter(|row| !baseline.contains(row)).collect();
     assert_eq!(findings.len(), expected.len(), "{rows:?}");
     for link in expected {

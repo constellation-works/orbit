@@ -3,10 +3,10 @@
 use orbit_types::workflow::PipelineState;
 
 use super::auth_failures::pilot_run_crew;
-use crate::OrbitRuntime;
 use crate::app::task::TaskDistributedPort;
+use crate::runtime::Base;
 
-pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct TaskPort<'a>(pub(crate) &'a Base);
 
 impl TaskDistributedPort for TaskPort<'_> {
     fn pilot_assessment_crew(&self, state: &PipelineState) -> Option<String> {

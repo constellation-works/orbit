@@ -15,12 +15,15 @@
 //! the provider exactly as before.
 
 use orbit_types::identity::sha256_hex;
-use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use super::super::operations::{CiCommitJobEvidence, CiJobLogAnswer, CiJobStatus};
+use crate::executor::automation::vcs::operations::{
+    CiCommitJobEvidence, CiJobLogAnswer, CiJobStatus,
+};
 
 /// Answers kept at once; the oldest is pruned first.
 const MAX_ENTRIES: usize = 128;

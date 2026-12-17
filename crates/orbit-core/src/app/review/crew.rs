@@ -43,10 +43,11 @@ use orbit_types::workflow::ReviewCrewPoolMember;
 use orbit_types::workflow::automation::recovery::{ModelRefusedCrew, OsExcludedCrew};
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::CrewCandidate;
-use crate::application::contracts::CrewPoolDraw;
+use crate::app::task::CrewCandidate;
+use crate::app::task::CrewPoolDraw;
+use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::unit::crew_pool::{self, MUSE_MODEL_REFUSAL_WINDOW_HOURS, is_muse_crew};
 
 /// How each review picks from a pool, as `orbit config show` and `orbit
@@ -60,7 +61,7 @@ pub(crate) const REVIEW_CREW_SELECTION_RULE: &str = "each review draws one crew 
 /// `workflow.purpose_crews.pre_landing_review`, else
 /// `workflow.purpose_crews.review`; empty when neither is set.
 pub(crate) fn pre_landing_review_crew_pool_members(
-    rt: &OrbitRuntime,
+    rt: &Base,
 ) -> Result<Vec<ReviewCrewPoolMember>, OrbitError> {
     let pool = rt.operation_policy().pre_landing_review_pool();
     configured_pool_members(rt, pool.entries, pool.key)
@@ -69,7 +70,7 @@ pub(crate) fn pre_landing_review_crew_pool_members(
 /// The members this host can run, each with its tickets: step 1. With
 /// none left, the refusal of the first member that holds a ticket.
 pub(crate) fn review_crew_candidates(
-    rt: &OrbitRuntime,
+    rt: &Host,
     pool: &[ReviewCrewPoolMember],
 ) -> Result<Vec<CrewCandidate>, OrbitError> {
     let mut candidates = Vec::new();
@@ -102,7 +103,7 @@ pub(crate) fn review_crew_candidates(
 /// configured effort; the review gate re-resolves it against the
 /// reviewable diff ([`review_auto_effort_subject`]).
 fn resolve_review_pool_member(
-    rt: &OrbitRuntime,
+    rt: &Host,
     name: &str,
 ) -> Result<(Crew, Option<AutoEffortChoice>), OrbitError> {
     match orbit_types::identity::auto_effort_base(name) {
@@ -128,7 +129,7 @@ fn resolve_review_pool_member(
 /// reports it. The scan reads run history only when a member is a Muse
 /// crew.
 pub(crate) fn review_pool_minus_refused_models(
-    rt: &OrbitRuntime,
+    rt: &Host,
     pool: Vec<ReviewCrewPoolMember>,
     now: DateTime<Utc>,
 ) -> Result<(Vec<ReviewCrewPoolMember>, Vec<ModelRefusedCrew>), OrbitError> {
@@ -150,7 +151,7 @@ pub(crate) fn review_pool_minus_refused_models(
             Vec::new(),
         ));
     }
-    let refusals = crew_pool::workspace_muse_model_refusals(rt, now)?;
+    let refusals = crew_pool::workspace_muse_model_refusals(rt.stored(), now)?;
     let window = Duration::hours(MUSE_MODEL_REFUSAL_WINDOW_HOURS);
     let mut kept = Vec::new();
     let mut refused = Vec::new();
@@ -172,7 +173,7 @@ pub(crate) fn review_pool_minus_refused_models(
 
 /// Steps 2 to 4 over candidates [`review_crew_candidates`] left.
 pub(crate) fn draw_review_crew(
-    rt: &OrbitRuntime,
+    rt: &Host,
     candidates: Vec<CrewCandidate>,
     implementers: &BTreeSet<String>,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
@@ -192,7 +193,7 @@ pub(crate) fn draw_review_crew(
 /// and the excluded rest with the `host_os` each executor declares. Without
 /// `os:` tags no positive-ticket member is excluded.
 pub(crate) fn review_pool_by_os(
-    rt: &OrbitRuntime,
+    rt: &Host,
     pool: Vec<ReviewCrewPoolMember>,
     tags: &[String],
 ) -> Result<(Vec<ReviewCrewPoolMember>, Vec<OsExcludedCrew>), OrbitError> {
@@ -232,7 +233,7 @@ pub(crate) fn review_pool_by_os(
 /// Steps 1 to 4 over the `workflow.purpose_crews.review` members step 0
 /// kept for an after-landing review task over work `implementers` did.
 pub(crate) fn select_review_crew(
-    rt: &OrbitRuntime,
+    rt: &Host,
     eligible: &[ReviewCrewPoolMember],
     implementers: &BTreeSet<String>,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
@@ -249,7 +250,7 @@ pub(crate) fn pool_source(layer: &str) -> String {
 /// The entries of review pool `key` as canonical, weighed members. The value
 /// was admitted at load, so this re-reads a pool, never a new grammar.
 pub(crate) fn configured_pool_members(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     entries: &[String],
     key: &str,
 ) -> Result<Vec<ReviewCrewPoolMember>, OrbitError> {

@@ -1,6 +1,6 @@
 //! Task bundle v2 persistence is split into focused submodules by operation surface.
 //! The `crud` module owns task creation, listing, filtering, searching, and deletion.
-//! The `updates` module owns document and history mutations.
+//! The `update` module owns document and history mutations.
 //! The `artifacts` module owns task artifact reads, manifests, and upserts.
 //! The `sidecars` module owns comments and history row reads.
 //! The `creation_grant` module carries a task's context creation grant through envelope revisions.
@@ -26,7 +26,7 @@ mod task_artifact;
 mod task_document;
 mod task_history;
 mod task_reservation;
-mod updates;
+mod update;
 mod workspace;
 
 use chrono::Utc;
@@ -45,21 +45,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::boundary::TaskCommitBoundary;
-use crate::contract::{
-    RegisteredTaskResolution, TaskArtifactUpdateParams, TaskCreateParams, TaskDocumentUpdateParams,
-    TaskHistoryUpdateParams,
-};
+use crate::contract::{RegisteredTaskResolution, TaskArtifactUpdateParams, TaskCreateParams};
 #[cfg(doc)]
 use crate::repository::task_bundle::envelope_cache;
 use crate::repository::task_bundle::{
-    EnvelopeCache, TaskBundleStoreV2, TaskBundleV2, TaskDocumentV2, creation_state, next_event_id,
-    next_sequence, normalize_v2_artifact_path, parallel_chunks, parse_acceptance,
-    pending_done_resolves, persisted_file_stamp, render_acceptance, tags_changed_event,
-    task_and_events_from_bundle, task_comment_from_row, task_from_bundle, task_history_from_events,
+    EnvelopeCache, TaskBundleStoreV2, TaskBundleV2, TaskDocumentV2, next_event_id, next_sequence,
+    normalize_v2_artifact_path, parallel_chunks, parse_acceptance, persisted_file_stamp,
+    render_acceptance, task_comment_from_row, task_from_bundle, task_history_from_events,
 };
 use crate::repository::task_index::{TaskIndexFilter, TaskRegistryStore};
 use creation_grant::{append_creation_grant, reject_forged_grant};
-use relations::{relations_from_create_params, replace_relations};
+use relations::relations_from_create_params;
 use row_cache::RowCache;
 
 pub use task_artifact::TaskArtifactRepository;
@@ -67,7 +63,7 @@ pub use task_document::TaskDocumentRepository;
 pub use task_history::TaskHistoryRepository;
 pub use task_reservation::TaskReservationRepository;
 #[cfg(test)]
-pub(crate) use updates::pending_document_write_checkpoint;
+pub(crate) use update::pending_document_write_checkpoint;
 pub use workspace::{CoordinatedWorkspaceBackends, WorkspaceTaskBackends};
 
 pub struct TaskV2Store {

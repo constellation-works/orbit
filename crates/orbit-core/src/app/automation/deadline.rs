@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
 use super::consumer_states;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// How close to its deadline a frozen batch must be for its task to sort
 /// ahead of same-priority backlog at admission.
@@ -22,13 +22,13 @@ pub(crate) const FROZEN_BATCH_EXPIRY_WINDOW_HOURS: i64 = 2;
 /// automation identity has no consumers and returns an empty map. Pages are
 /// read to exhaustion, like the stall scan.
 pub(crate) fn expiring_frozen_batch_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     now: DateTime<Utc>,
 ) -> Result<BTreeMap<String, DateTime<Utc>>, OrbitError> {
     let Some(machine) = runtime.automation_machine_identity() else {
         return Ok(BTreeMap::new());
     };
-    let prefix = format!("{machine}/{}/", runtime.workspace_id()?);
+    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
     let horizon = now + Duration::hours(FROZEN_BATCH_EXPIRY_WINDOW_HOURS);
 
     let store = runtime.sqlite_store()?;

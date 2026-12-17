@@ -4,17 +4,15 @@ use chrono::Utc;
 use orbit_core::app::auto_task::AutoTaskDeleteParams;
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task, reset_auto_task};
 use orbit_types::workflow::automation::recovery::ResetRequest;
-use std::{
-    cell::Cell,
-    fs,
-    os::unix::fs::PermissionsExt,
-    time::{Duration, Instant},
-};
+use std::cell::Cell;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, Instant};
 
-use crate::{
-    auto_task_lifecycle_cli::{baselined_delivery_consumer, git, publish_origin_if_configured},
-    isolated_cli_fixture::Fixture,
+use crate::auto_task_lifecycle_cli::{
+    baselined_delivery_consumer, git, publish_origin_if_configured,
 };
+use crate::isolated_cli_fixture::Fixture;
 
 /// Intercept only fetch; every local ref command still runs the real Git.
 /// The supervised leader announces its PID before hanging. Advance time only
@@ -101,8 +99,8 @@ fn reset_and_delete_recover_after_fetch_exhausts_source_deadline() {
     );
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
-    let consumer = consumer_key(&runtime, "auto-task", &definition.name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", &definition.name).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let original = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -235,7 +233,7 @@ fn reset_and_delete_recover_after_fetch_exhausts_source_deadline() {
             .is_none()
     );
     assert!(
-        orbit_core::app::auto_task::auto_task_show(&runtime, &definition.name)
+        orbit_core::app::auto_task::auto_task_show(runtime.base(), &definition.name)
             .unwrap()
             .is_none()
     );

@@ -88,6 +88,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for VerifierHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),
                 pr_config: self.pr_config.lock().unwrap().clone(),
                 ..orbit_engine::RunSettings::default()
@@ -98,8 +99,11 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for VerifierHost {
-        fn worker_invocation(&self) -> Option<orbit_types::tool::WorkerInvocation> {
-            self.worker.clone()
+        fn worker_claim(&self) -> Option<orbit_engine::WorkerClaim> {
+            self.worker.as_ref().map(|worker| orbit_engine::WorkerClaim {
+                    run_id: worker.bound_run_id.clone(),
+                    task_id: worker.task_id.clone(),
+                })
         }
 
         fn get_task(&self, task_id: &str) -> Result<Task, OrbitError> {
@@ -320,10 +324,6 @@ impl_test_host! {
             Ok(())
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for VerifierHost {}
 }
 
 pub(super) fn verifier_validation_log(

@@ -35,6 +35,24 @@ pub const TAG_REQUIRES_LABELS_KEY: &str = "workflow.tag_requires_labels";
 )]
 pub struct TagLabelRequirements(BTreeMap<String, Vec<String>>);
 
+impl TagLabelRequirements {
+    /// Sorted, deduplicated union of explicit labels and all matching tags'
+    /// requirements. Explicit labels have already been normalized at write.
+    #[must_use]
+    pub fn required_labels(&self, tags: &[String], explicit: &[String]) -> Vec<String> {
+        if self.0.is_empty() {
+            return explicit.to_vec();
+        }
+        let mut required = explicit.iter().cloned().collect::<BTreeSet<_>>();
+        for tag in tags {
+            if let Some(labels) = self.0.get(&tag.trim().to_lowercase()) {
+                required.extend(labels.iter().cloned());
+            }
+        }
+        required.into_iter().collect()
+    }
+}
+
 impl TryFrom<BTreeMap<String, Vec<String>>> for TagLabelRequirements {
     type Error = TaskError;
 
@@ -53,24 +71,6 @@ impl TryFrom<BTreeMap<String, Vec<String>>> for TagLabelRequirements {
             }
         }
         Ok(Self(mappings))
-    }
-}
-
-impl TagLabelRequirements {
-    /// Sorted, deduplicated union of explicit labels and all matching tags'
-    /// requirements. Explicit labels have already been normalized at write.
-    #[must_use]
-    pub fn required_labels(&self, tags: &[String], explicit: &[String]) -> Vec<String> {
-        if self.0.is_empty() {
-            return explicit.to_vec();
-        }
-        let mut required = explicit.iter().cloned().collect::<BTreeSet<_>>();
-        for tag in tags {
-            if let Some(labels) = self.0.get(&tag.trim().to_lowercase()) {
-                required.extend(labels.iter().cloned());
-            }
-        }
-        required.into_iter().collect()
     }
 }
 

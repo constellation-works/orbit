@@ -19,12 +19,28 @@ use std::sync::Arc;
 /// Prefix of the test hooks, which only tests and `test-support` builds read.
 const TEST_HOOK_PREFIX: &str = "ORBIT_TEST_";
 
+/// Host-owned GitHub App settings. Never serialized into a child environment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GithubApp {
+    /// App client identifier and installation, validated at configuration admission.
+    pub client_id: String,
+    /// Positive installation id.
+    pub installation_id: u64,
+    /// Absolute private key path, never its contents.
+    pub private_key: std::path::PathBuf,
+    /// Global state root, independent of the selected checkout.
+    pub global_dir: std::path::PathBuf,
+}
+
 /// An immutable snapshot of the process environment.
 ///
 /// Cloning shares the snapshot. Nothing changes it after construction, so a
 /// variable set after capture is not seen.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Env {
+    app: Option<Arc<GithubApp>>,
+    app_selected: bool,
+    github_source: Option<&'static str>,
     vars: Arc<BTreeMap<OsString, OsString>>,
 }
 
@@ -45,12 +61,39 @@ impl Env {
         V: Into<OsString>,
     {
         Self {
+            app: None,
+            app_selected: false,
+            github_source: None,
             vars: Arc::new(
                 vars.into_iter()
                     .map(|(name, value)| (name.into(), value.into()))
                     .collect(),
             ),
         }
+    }
+
+    /// Bind the host's resolved choice to this runtime, never to the process.
+    #[must_use]
+    pub fn with_github(mut self, app: Option<GithubApp>, source: Option<&'static str>) -> Self {
+        self.app_selected = app.is_some();
+        self.app = app.map(Arc::new);
+        self.github_source = source;
+        self
+    }
+
+    /// The host installation whose key and token cache require sandbox denies.
+    pub fn protected_github_app(&self) -> Option<&GithubApp> {
+        self.app.as_deref()
+    }
+
+    /// The active installation, when explicitly selected.
+    pub fn github_app(&self) -> Option<&GithubApp> {
+        self.app.as_deref().filter(|_| self.app_selected)
+    }
+
+    /// The layer that selected the mode.
+    pub fn github_source(&self) -> &'static str {
+        self.github_source.unwrap_or("default")
     }
 
     /// The value of a variable whose name is known only at run time, such as
@@ -96,6 +139,22 @@ impl Env {
             })
         });
         value.map(OsString::as_os_str)
+    }
+
+    /// Retain the host binding when projecting an allowlisted environment.
+    #[must_use]
+    pub fn inherit_github(mut self, source: &Self) -> Self {
+        self.app.clone_from(&source.app);
+        self.app_selected = source.app_selected;
+        self.github_source = source.github_source;
+        self
+    }
+
+    /// Keep machine credential paths protected in workspaces using a personal login.
+    #[must_use]
+    pub fn use_personal_github(mut self) -> Self {
+        self.app_selected = false;
+        self
     }
 }
 

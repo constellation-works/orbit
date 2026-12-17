@@ -17,10 +17,13 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::super::DEFAULT_TIMEOUT_MS;
-use super::super::input::{required_string, valid_expected_remote_sha};
-use super::super::process::execute_with_transient_retry;
 use super::log_answer::CiJobLogAnswer;
+use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
+use crate::executor::automation::vcs::operations::input::{
+    required_string, valid_expected_remote_sha,
+};
+use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
 
 // Unknown provider strings remain observations, never a successful verdict.
 macro_rules! ci_job_tokens {
@@ -176,12 +179,6 @@ impl<T: Serialize> CiJobObservation<T> {
     }
 }
 
-impl<T> Serialize for CiJobObservation<T> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.wire().serialize(serializer)
-    }
-}
-
 impl CiJobObservation<String> {
     pub(in crate::executor::automation::vcs) fn text(&self) -> Option<&str> {
         self.value().map(String::as_str)
@@ -191,6 +188,12 @@ impl CiJobObservation<String> {
 impl CiJobObservation<u64> {
     pub(in crate::executor::automation::vcs) fn number(&self) -> Option<u64> {
         self.value().copied()
+    }
+}
+
+impl<T> Serialize for CiJobObservation<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.wire().serialize(serializer)
     }
 }
 
@@ -337,7 +340,7 @@ fn ci_job_steps(value: &Value) -> Option<Vec<CiJobObservation<String>>> {
 /// retain completed successful pushes on the accepted base or its descendants;
 /// the candidate rerun supplies the other half of attribution evidence.
 pub(in crate::executor::automation::vcs::operations) fn ci_commit_jobs(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let commit = required_string(input, "commit")?;
@@ -592,7 +595,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_commit_jobs(
 /// failure regions accompany the display with their source; callers must bind
 /// them to the provider's failed job and step before recovery.
 pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<CiJobLogAnswer, OrbitError> {
     let run_id = required_string(input, "run_id")?;
@@ -604,12 +607,12 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
     .in_directory(workspace_path);
     let deadline = input
         .get("deadline_ms")
-        .map(|_| super::super::super::completion_deadline::Deadline::from_input(input))
+        .map(|_| crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input))
         .transpose()?;
     let last_timeout = std::cell::Cell::new(DEFAULT_TIMEOUT_MS);
     let budget_expired = std::cell::Cell::new(false);
     let read = github_cli::read_run_log_guarded(
-        process_env,
+        process_env.command_inputs(),
         &requests,
         github_cli::LogReadBounds::new(MAX_JOB_LOG_BYTES),
         None,
@@ -618,9 +621,15 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
             let pre_timeout = match deadline {
                 Some(deadline) => match deadline.remaining() {
                     Ok(timeout) => {
+                        let bounded = request
+                            .timeout_ms
+                            .map_or(timeout, |existing| existing.min(timeout));
+                        // Classify a later killed read by the completion bound
+                        // alone: a caller's smaller per-request cap (a 401
+                        // retry's shrunk timeout) is not the deadline.
                         last_timeout.set(timeout);
-                        request.timeout_ms = Some(timeout);
-                        Some(timeout)
+                        request.timeout_ms = Some(bounded);
+                        Some(bounded)
                     }
                     Err(error) => {
                         budget_expired.set(true);
@@ -633,7 +642,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
             let admitted = crate::executor::automation::github_host::clear_gh_environment(
                 process_env,
                 &request,
-                orbit_tools::github_quota::GithubCaller::Delivery,
+                crate::executor::automation::vcs::operations::delivery_caller(),
             );
             if let (Some(deadline), Some(pre_timeout)) = (deadline, pre_timeout) {
                 // A refusal the guard counted is returned as decided; only the
@@ -653,7 +662,10 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
                 match deadline.remaining_after(pre_timeout, admit_elapsed_ms) {
                     Ok(remaining) => {
                         let mut request = admitted?;
-                        last_timeout.set(remaining);
+                        // Admission consumes part of the read's cap; the
+                        // smaller child timeout alone does not mean the
+                        // absolute completion deadline set that bound, so
+                        // `last_timeout` keeps the pre-admission deadline bound.
                         request.timeout_ms = Some(remaining);
                         return Ok(request);
                     }
@@ -681,14 +693,17 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
         if budget_expired.get() {
             return Err(deadline.expired_error());
         }
-        super::super::super::completion_deadline::probe("prerequisite log", deadline.remaining()?);
+        crate::executor::automation::vcs::completion_deadline::probe(
+            "prerequisite log",
+            deadline.remaining()?,
+        );
         deadline.remaining()?;
     }
     Ok(CiJobLogAnswer::from_read(read))
 }
 
 fn projected_ci_json(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     mut args: Vec<String>,
     workspace_path: &Path,
     label: &str,

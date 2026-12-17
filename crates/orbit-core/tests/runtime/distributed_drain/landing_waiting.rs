@@ -19,7 +19,7 @@ impl WaitingOwner {
         let mut pair =
             Pair::with_owner_config("[workflow]\ndistributed_completion = \"done\"\n", &[None]);
         let workers = LandingWorkers::new();
-        let jobs = pair.wire.owner.global_root().join("resources/jobs");
+        let jobs = pair.wire.owner.base().global_root().join("resources/jobs");
         std::fs::create_dir_all(&jobs).unwrap();
         std::fs::copy(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_landing_pipeline.yaml"),
@@ -81,8 +81,12 @@ impl WaitingOwner {
         pair.wire.accept(delivered.clone()).unwrap();
         let runtime = &pair.wire.owner;
         let accepted =
-            orbit_core::app::review::accepted_task_handoff(runtime, &delivered.claim_id).unwrap();
-        if landing::landing_attempts(runtime).unwrap().is_empty() {
+            orbit_core::app::review::accepted_task_handoff(runtime.stored(), &delivered.claim_id)
+                .unwrap();
+        if landing::landing_attempts(runtime.stored())
+            .unwrap()
+            .is_empty()
+        {
             let context = ClaimInvocation::trusted_operator(
                 delivered.task_id.clone(),
                 delivered.claim_id.clone(),
@@ -98,7 +102,7 @@ impl WaitingOwner {
                 light_delivery: vec![],
             });
             task::mutate_execution_claim(
-                runtime,
+                runtime.host(),
                 Some(&context),
                 "approve-waiting-fixture",
                 &ClaimMutation::ApproveHandoff {
@@ -110,8 +114,8 @@ impl WaitingOwner {
             landing::dispatch_landing_requests(runtime).unwrap();
         }
         pair.follower_jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         Self {
             owner: OwnerLocal {
@@ -130,7 +134,7 @@ impl WaitingOwner {
     }
 
     fn attempt(&self) -> LandingAttempt {
-        landing::landing_attempts(&self.owner.pair.wire.owner)
+        landing::landing_attempts(self.owner.pair.wire.owner.stored())
             .unwrap()
             .remove(0)
     }
@@ -283,12 +287,16 @@ fn waiting_gates_resume_and_land_the_same_handoff() {
             "the owner requested the merge"
         );
         assert_eq!(
-            landing::landing_attempt_record(&fixture.owner.pair.wire.owner, &fixture.handoff, 1)
-                .unwrap(),
+            landing::landing_attempt_record(
+                fixture.owner.pair.wire.owner.stored(),
+                &fixture.handoff,
+                1
+            )
+            .unwrap(),
             Some(stopped)
         );
         let history =
-            task::get_task_history(&fixture.owner.pair.wire.owner, &fixture.task).unwrap();
+            task::get_task_history(fixture.owner.pair.wire.owner.stored(), &fixture.task).unwrap();
         let note = history
             .iter()
             .find(|entry| entry.event == "landing_retry_reserved")
@@ -336,7 +344,7 @@ fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
             }
         }
         let history =
-            task::get_task_history(&fixture.owner.pair.wire.owner, &fixture.task).unwrap();
+            task::get_task_history(fixture.owner.pair.wire.owner.stored(), &fixture.task).unwrap();
         assert_eq!(
             history
                 .iter()
@@ -391,7 +399,7 @@ fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
     }
 }
 
-struct WaitingOwnerProvider(OrbitRuntime);
+struct WaitingOwnerProvider(Run);
 
 impl RoutineWorkspaceProvider for WaitingOwnerProvider {
     fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
@@ -399,7 +407,7 @@ impl RoutineWorkspaceProvider for WaitingOwnerProvider {
         Ok(DiscoveredWorkspaces {
             entries: vec![(
                 Workspace {
-                    id: self.0.workspace_id()?,
+                    id: self.0.base().workspace_id()?,
                     name: "waiting-owner".into(),
                     retired_names: Vec::new(),
                     owner_machine_id: Some(OWNER.into()),
@@ -423,10 +431,14 @@ fn the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not() {
     let runtime = &fixture.owner.pair.wire.owner;
     // Backdate only this fixture's stop instead of sleeping or creating load.
     stopped.updated_at = Utc::now() - TimeDelta::minutes(2);
-    runtime.sqlite_store().unwrap().with_transaction(|tx| {
+    runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
         let changed = tx.connection().execute(
             "UPDATE task_coordination_rows SET payload_json=?1 WHERE workspace_id=?2 AND kind='distributed-landing-attempt-v1' AND row_id=?3",
-            rusqlite::params![serde_json::to_string(&stopped).unwrap(), runtime.workspace_id().unwrap(), fixture.handoff],
+            rusqlite::params![
+                serde_json::to_string(&stopped).unwrap(),
+                 runtime.base().workspace_id().unwrap(),
+                 fixture.handoff
+            ],
         ).unwrap();
         assert_eq!(changed, 1, "the waiting stop from the incident is aged in isolation");
         Ok(())
@@ -435,7 +447,7 @@ fn the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not() {
     let provider = WaitingOwnerProvider(runtime.clone());
     for dry_run in [true, false] {
         orbit_core::test_support::run_sweep_at(
-            &runtime.global_root(),
+            &runtime.base().global_root(),
             SweepOptions {
                 dry_run,
                 ..Default::default()
@@ -498,7 +510,7 @@ fn a_terminal_landing_job_without_a_recorded_stop_reopens_through_the_outbox() {
     assert_eq!(reopened[0].attempt, 2);
     assert!(reopened[0].submitted);
     let runtime = &unrecorded.owner.pair.wire.owner;
-    let archived = landing::landing_attempt_record(runtime, &unrecorded.handoff, 1)
+    let archived = landing::landing_attempt_record(runtime.stored(), &unrecorded.handoff, 1)
         .unwrap()
         .expect("the terminal attempt is archived");
     assert_eq!(archived.state, LandingAttemptState::Stopped);
@@ -509,7 +521,7 @@ fn a_terminal_landing_job_without_a_recorded_stop_reopens_through_the_outbox() {
             .is_some_and(|evidence| evidence.contains("retained for guarded recovery")),
         "{archived:?}"
     );
-    let history = task::get_task_history(runtime, &unrecorded.task).unwrap();
+    let history = task::get_task_history(runtime.stored(), &unrecorded.task).unwrap();
     assert!(
         history
             .iter()
@@ -533,7 +545,7 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
         &[None, None],
     );
     let workers = LandingWorkers::new();
-    let jobs = pair.wire.owner.global_root().join("resources/jobs");
+    let jobs = pair.wire.owner.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     std::fs::copy(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_landing_pipeline.yaml"),
@@ -573,7 +585,8 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
         pair.wire.accept(delivered.clone()).unwrap();
         let runtime = &pair.wire.owner;
         let accepted =
-            orbit_core::app::review::accepted_task_handoff(runtime, &delivered.claim_id).unwrap();
+            orbit_core::app::review::accepted_task_handoff(runtime.stored(), &delivered.claim_id)
+                .unwrap();
         let context = ClaimInvocation::trusted_operator(
             delivered.task_id.clone(),
             delivered.claim_id.clone(),
@@ -589,7 +602,7 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
             light_delivery: vec![],
         });
         task::mutate_execution_claim(
-            runtime,
+            runtime.host(),
             Some(&context),
             "approve-waiting-fixture",
             &ClaimMutation::ApproveHandoff {
@@ -603,8 +616,8 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
     // Dispatch as the authorized-handoff path does, opening each landing job.
     landing::dispatch_landing_requests(&pair.wire.owner).unwrap();
     pair.follower_jobs = orbit_core::runtime::JobRuns::shared(
-        pair.wire.owner.sqlite_store().unwrap(),
-        pair.wire.owner.workspace_id().unwrap(),
+        pair.wire.owner.stored().sqlite_store().unwrap(),
+        pair.wire.owner.base().workspace_id().unwrap(),
     );
     (
         OwnerLocal {
@@ -618,12 +631,12 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
 
 /// Leave a claim's landing context invalidated while its handoff authority
 /// stays unrevoked, so its landing start request remains `Pending`.
-fn invalidate_landing_context(runtime: &OrbitRuntime, claim_id: &str) {
+fn invalidate_landing_context(runtime: &Run, claim_id: &str) {
     runtime
-        .sqlite_store()
+        .stored().sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
-            let workspace = runtime.workspace_id().unwrap();
+            let workspace = runtime.base().workspace_id().unwrap();
             let payload: String = tx.connection().query_row(
                 "SELECT payload_json FROM task_coordination_rows WHERE workspace_id=?1 AND kind='distributed-claim-lifecycle-v1' AND row_id=?2",
                 rusqlite::params![workspace, claim_id],
@@ -653,7 +666,7 @@ fn an_invalidated_pending_landing_does_not_starve_later_landings() {
     // The fixture's dispatch opened one landing job per handoff. Ending both
     // jobs leaves each handoff open without a live job, so the next pass
     // reaches the landing path for both.
-    let attempts = landing::landing_attempts(runtime).unwrap();
+    let attempts = landing::landing_attempts(runtime.stored()).unwrap();
     assert_eq!(
         attempts.len(),
         2,
@@ -730,6 +743,15 @@ elif a[:2] == ['run','view']:
     # The failing job's log. The candidate and the red base fail the same way.
     sys.stdout.write('Test\tRun tests\t2026-11-08T00:00:00.0000000Z error: shutdown test timed out\n')
     sys.exit(0)
+elif any('/check-runs' in x for x in a):
+    if any(f'/commits/{head}/check-runs' in x for x in a):
+        st = check['status'].lower()
+        conc = check['conclusion'].lower() if st == 'completed' else None
+        out = {'total_count':1,'check_runs':[{'id':100,'name':'Test','head_sha':head,'status':st,'conclusion':conc}]}
+    else:
+        red = p == 'base_pending'
+        green = p in ['base_green', 'candidate_failed']
+        out = {'total_count':1,'check_runs':[{'id':2,'name':'Test','head_sha':base,'status':'completed' if green or red else 'in_progress','conclusion':'success' if green else ('failure' if red else None)}]}
 elif any('/actions/runs/10/jobs' in x for x in a):
     out = {'total_count':1,'jobs':[{'id':100,'name':'Test','status':'completed','conclusion':'failure','steps':[{'name':'Run tests','number':1,'status':'completed','conclusion':'failure'}]}]}
 elif any('/actions/runs/1/jobs' in x for x in a):

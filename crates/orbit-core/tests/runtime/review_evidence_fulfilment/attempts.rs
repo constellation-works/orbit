@@ -38,11 +38,15 @@ fn seed_run(fixture: &Fixture, input: Value, at: DateTime<Utc>, output: Option<V
     }
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
-            tx.job_run()
-                .put(&fixture.runtime.workspace_id().unwrap(), &run, Some(&state))
+            tx.job_run().put(
+                &fixture.runtime.base().workspace_id().unwrap(),
+                &run,
+                Some(&state),
+            )
         })
         .unwrap();
 }
@@ -50,13 +54,14 @@ fn seed_run(fixture: &Fixture, input: Value, at: DateTime<Utc>, output: Option<V
 fn recent_runs(fixture: &Fixture) -> Vec<JobRun> {
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .read()
         .unwrap()
         .job_run()
         .list(
-            &fixture.runtime.workspace_id().unwrap(),
+            &fixture.runtime.base().workspace_id().unwrap(),
             &JobRunQuery {
                 job_id: Some(REVIEW_EVIDENCE_FULFILMENT_JOB.into()),
                 limit: Some(200),
@@ -115,9 +120,10 @@ fn age_out(fixture: &Fixture, key: &str) {
         .zip(states.iter())
         .map(|(run, state)| (run, Some(state)))
         .collect();
-    let workspace_id = fixture.runtime.workspace_id().unwrap();
+    let workspace_id = fixture.runtime.base().workspace_id().unwrap();
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {

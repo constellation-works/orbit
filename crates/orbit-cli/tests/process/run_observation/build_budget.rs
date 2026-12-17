@@ -12,9 +12,11 @@ fn ship_admission_wrapper(work: &Path) {
 
 /// Inserts one running local and one running pull drain, each resized to `ceiling`.
 fn seed_running_drains(fixture: &Fixture, ceiling: u32) {
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let now = chrono::Utc::now().to_rfc3339();
     for (run, job) in [
         ("jrun-budget-local", "workspace_auto_pipeline"),
@@ -27,7 +29,7 @@ fn seed_running_drains(fixture: &Fixture, ceiling: u32) {
             serde_json::json!({"max_active_leaf_runs":8}),
         );
         state.set_drain_worker_limit(ceiling, 8, "fixture".into(), None, None);
-        orbit_core::app::run::write_run_state(&runtime, run, &state).unwrap();
+        orbit_core::app::run::write_run_state(runtime.stored(), run, &state).unwrap();
     }
 }
 

@@ -142,6 +142,15 @@ pub(super) async fn stream_lease_notices(
     response
 }
 
+fn notice_stream_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [(header::RETRY_AFTER, "5")],
+        axum::Json(json!({"error": "lease stream limit reached; retry shortly"})),
+    )
+        .into_response()
+}
+
 /// Orbit Web's stream: the first page read here, the rest by a task that
 /// holds one of its [`DASHBOARD_STREAMS`] until the client goes.
 pub(super) fn open_runtime_notice_stream(
@@ -155,13 +164,7 @@ pub(super) fn open_runtime_notice_stream(
         .clone()
         .try_acquire_owned()
     else {
-        return Err(Box::new(
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "lease stream limit reached; retry shortly",
-            )
-                .into_response(),
-        ));
+        return Err(Box::new(notice_stream_unavailable()));
     };
     let runtime = backend.lease_core(caller)?;
     let (first, feed) = lease::exec(&runtime, Command::NoticeFeed(input.clone()))

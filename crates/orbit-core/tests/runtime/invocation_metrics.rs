@@ -3,7 +3,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::engine::OrchestratorMetricsBucketKind;
 use orbit_store::contract::{InvocationInsertParams, InvocationQuery};
 use orbit_types::telemetry::{InvocationTrace, TokenUsage};
@@ -11,8 +11,9 @@ use tempfile::TempDir;
 
 use super::dispatch_admission::isolated;
 
-fn record(runtime: &OrbitRuntime, task_ids: &[String], scale: u64) {
+fn record(runtime: &Run, task_ids: &[String], scale: u64) {
     runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: "fixture-run".to_string(),
@@ -55,12 +56,15 @@ fn orchestrator_accounting_excludes_other_workspaces_and_keeps_local_missing_tas
             .output()
             .expect("initialize disposable fixture checkout");
         assert!(git.status.success(), "fixture git init: {git:?}");
-        OrbitRuntime::from_roots(&global, &workspace).expect("open workspace runtime")
+        orbit_core::composition::from_roots(&global, &workspace).expect("open workspace runtime")
     };
     let a = open("a");
     let b = open("b");
-    assert_ne!(a.workspace_id().unwrap(), b.workspace_id().unwrap());
-    let task = |runtime: &OrbitRuntime| {
+    assert_ne!(
+        a.base().workspace_id().unwrap(),
+        b.base().workspace_id().unwrap()
+    );
+    let task = |runtime: &Run| {
         task::add_task(
             runtime,
             TaskAddParams {
@@ -78,6 +82,7 @@ fn orchestrator_accounting_excludes_other_workspaces_and_keeps_local_missing_tas
     // B's task exists on the host but is missing from A's task population.
     record(&a, std::slice::from_ref(&b_task), 2);
     let before = a
+        .stored()
         .orchestrator_invocation_metrics(None, None)
         .expect("metrics before foreign invocations");
     assert_eq!(before.buckets.len(), 2);
@@ -105,10 +110,13 @@ fn orchestrator_accounting_excludes_other_workspaces_and_keeps_local_missing_tas
     record(&b, &[], 20);
     record(&b, std::slice::from_ref(&a_task), 30);
     assert_eq!(
-        a.invocation_records(InvocationQuery {
-            limit: 100,
-            ..Default::default()
-        })
+        orbit_core::runtime::invocation_records(
+            a.stored(),
+            InvocationQuery {
+                limit: 100,
+                ..Default::default()
+            }
+        )
         .expect("shared host invocation listing")
         .len(),
         5,
@@ -116,6 +124,7 @@ fn orchestrator_accounting_excludes_other_workspaces_and_keeps_local_missing_tas
     );
     for lower in [None, Some(since)] {
         let after = a
+            .stored()
             .orchestrator_invocation_metrics(lower, None)
             .expect("workspace accounting with and without a lower cutoff");
         assert_eq!(
@@ -129,19 +138,21 @@ fn orchestrator_accounting_excludes_other_workspaces_and_keeps_local_missing_tas
     }
     // One task has both covered and uncovered invocations; a second is
     // fully covered, and a third has only an uncovered invocation.
-    a.insert_invocation_trace_record(&InvocationInsertParams {
-        agent_execution_id: None,
-        job_run_id: "fixture-run".to_string(),
-        account: None,
-        activity_id: "fixture".to_string(),
-        agent: "codex".to_string(),
-        provider: None,
-        model: Some("unrecognized-model".to_string()),
-        task_ids: vec![a_task, "uncovered-only".to_string()],
-        trace: InvocationTrace::default(),
-    })
-    .expect("record uncovered invocation");
+    a.stored()
+        .insert_invocation_trace_record(&InvocationInsertParams {
+            agent_execution_id: None,
+            job_run_id: "fixture-run".to_string(),
+            account: None,
+            activity_id: "fixture".to_string(),
+            agent: "codex".to_string(),
+            provider: None,
+            model: Some("unrecognized-model".to_string()),
+            task_ids: vec![a_task, "uncovered-only".to_string()],
+            trace: InvocationTrace::default(),
+        })
+        .expect("record uncovered invocation");
     let mixed = a
+        .stored()
         .orchestrator_invocation_metrics(None, None)
         .unwrap()
         .normalized_tokens;
@@ -175,7 +186,8 @@ fn linked_token_total_excludes_taskless_invocations() {
         .output()
         .expect("initialize disposable fixture checkout");
     assert!(git.status.success(), "fixture git init: {git:?}");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("open workspace runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global, &workspace).expect("open workspace runtime");
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -188,6 +200,7 @@ fn linked_token_total_excludes_taskless_invocations() {
     record(&runtime, std::slice::from_ref(&task), 1);
     record(&runtime, &[], 9);
     let tokens = runtime
+        .stored()
         .orchestrator_invocation_metrics(None, None)
         .unwrap()
         .normalized_tokens;
@@ -223,7 +236,8 @@ fn all_zero_token_invocation_is_unmeasured_not_free() {
         .output()
         .expect("initialize disposable fixture checkout");
     assert!(git.status.success(), "fixture git init: {git:?}");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("open workspace runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global, &workspace).expect("open workspace runtime");
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -239,6 +253,7 @@ fn all_zero_token_invocation_is_unmeasured_not_free() {
     record(&runtime, tasks, 0);
 
     let tokens = runtime
+        .stored()
         .orchestrator_invocation_metrics(None, None)
         .unwrap()
         .normalized_tokens;
@@ -248,13 +263,13 @@ fn all_zero_token_invocation_is_unmeasured_not_free() {
     assert_eq!(tokens.covered_linked_task_count, 0);
     assert_eq!(tokens.normalized_token_total, 140);
 
-    let totals = runtime.task_token_totals(None).unwrap();
+    let totals = runtime.stored().task_token_totals(None).unwrap();
     let all = &totals[&task].all;
     assert_eq!(all.invocation_count, 2);
     assert_eq!(all.uncovered_invocation_count, 1);
     assert_eq!(all.normalized_token_total, 140);
 
-    let spend = runtime.invocation_spend(None).unwrap();
+    let spend = runtime.stored().invocation_spend(None).unwrap();
     assert_eq!(spend.len(), 2);
     let measured = spend
         .iter()
@@ -273,15 +288,88 @@ fn all_zero_token_invocation_is_unmeasured_not_free() {
         "a positive-token invocation keeps its derived cost"
     );
 
-    let records = runtime
-        .invocation_records(InvocationQuery {
+    let records = orbit_core::runtime::invocation_records(
+        runtime.stored(),
+        InvocationQuery {
             limit: 100,
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let zero = records
         .iter()
         .find(|r| r.input_tokens == 0 && r.output_tokens == 0)
         .expect("all-zero record hydrates");
     assert_eq!(zero.derived_cost_usd, None);
+}
+
+#[test]
+fn antigravity_usage_reaches_cost_task_and_forecast_inputs_with_price() {
+    if !isolated(
+        "invocation_metrics::antigravity_usage_reaches_cost_task_and_forecast_inputs_with_price",
+    ) {
+        return;
+    }
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let workspace = root.path().join("a").join(".orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    let git = crate::git_test_support::command()
+        .args(["init", "--quiet"])
+        .arg(workspace.parent().unwrap())
+        .output()
+        .unwrap();
+    assert!(git.status.success());
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Antigravity accounting".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    runtime
+        .stored()
+        .insert_invocation_trace_record(&InvocationInsertParams {
+            agent_execution_id: None,
+            job_run_id: "fixture-run".into(),
+            account: None,
+            activity_id: "agent_implement".into(),
+            agent: "antigravity".into(),
+            provider: Some("antigravity".into()),
+            model: Some("gemini-4-neon-high".into()),
+            task_ids: vec![task.clone()],
+            trace: InvocationTrace {
+                usage: TokenUsage {
+                    input: 10,
+                    cache_read: 100,
+                    output: 5,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let metrics = runtime
+        .stored()
+        .orchestrator_invocation_metrics(None, None)
+        .unwrap();
+    assert_eq!(metrics.normalized_tokens.covered_invocation_count, 1);
+    assert_eq!(
+        metrics.normalized_tokens.unknown_input_basis_or_model_count,
+        0
+    );
+    assert_eq!(metrics.normalized_tokens.normalized_token_total, 115);
+    let bucket = &metrics.buckets[0];
+    assert_eq!(bucket.models[0].model, "gemini-4-neon-high");
+    assert_eq!(bucket.unpriced_derived_count, 0);
+    let totals = runtime.stored().task_token_totals(None).unwrap();
+    assert_eq!(totals[&task].all.normalized_token_total, 115);
+    assert_eq!(totals[&task].all.uncovered_invocation_count, 0);
+    let spend = runtime.stored().invocation_spend(None).unwrap();
+    assert_eq!(spend[0].normalized_tokens, Some(115));
+    assert!((spend[0].derived_cost_usd.unwrap() - 0.000120).abs() < 1e-12);
 }

@@ -40,6 +40,7 @@
 //! [ORB-12801].
 
 mod host_route;
+mod recheck;
 mod resolution;
 mod session;
 mod storage;
@@ -59,8 +60,9 @@ use crate::upsert_env;
 
 pub use self::host_route::{
     HostRouteOutcome, PLUGIN_HOST_ROUTE_FD, forward_host_routed_callback,
-    is_host_routed_callback_tool,
+    is_host_routed_callback_tool, recheck_run_binding_on_host_route,
 };
+pub use self::recheck::RUN_BINDING_RECHECK_CALLBACK;
 pub use self::resolution::*;
 pub use self::session::*;
 pub use self::storage::*;

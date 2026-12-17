@@ -4,11 +4,11 @@ type: design
 title: "Policy & Sandboxing — Overview"
 owner: claude
 created_date: 2026-04-26
-updated_date: 2026-11-08
+updated_date: 2026-12-14
 last_validated: 2026-11-25
 status: Draft
 stage: shipped
-next: "—"
+next: "Operator reviews the restricted reads and network proposal (specs/restricted-access.md)"
 feature: policy-sandbox
 doc_role: overview
 tags: ["policy-sandbox"]
@@ -64,7 +64,7 @@ When the default policy denies workspace `.orbit/**`, the engine host re-allows 
 
 ---
 
-Committed scope is shipped: [ORB-10552] delivered the Linux backend, [ORB-10602] and [ORB-10607] completed policy-derived grants, and [ORB-15117] aligned macOS worktree policy. The read-policy and other extensions in the vision remain future scope.
+Committed scope is shipped: [ORB-10552] delivered the Linux backend, [ORB-10602] and [ORB-10607] completed policy-derived grants, and [ORB-15117] aligned macOS worktree policy. The read-policy and other extensions in the vision remain future scope; [specs/restricted-access.md](./specs/restricted-access.md) proposes the read and network part.
 
 ## 3. At a Glance
 

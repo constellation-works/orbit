@@ -6,29 +6,27 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde_json::json;
 use std::time::Duration;
 
-use super::super::super::base::refresh::RefreshStep;
-use super::super::super::checks::{
+use super::poll::{LandingPoll, Step};
+use crate::context::{
+    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
+};
+use crate::executor::automation::vcs::base::refresh::RefreshStep;
+use crate::executor::automation::vcs::checks::{
     CheckRecoveryStep, ReadWait, failed_checks, landing_log_read_wait, landing_read_wait,
     recover_failed_checks,
 };
-use super::super::super::remote_probe::fixed_wait as sleep;
-use super::super::observe::landing_tip;
-use super::super::record::{behind_base, describe, refuse_pr};
-use super::super::run::transport_failure;
-use super::poll::{LandingPoll, Step};
-use crate::context::{
-    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::executor::automation::vcs::landing::observe::landing_tip;
+use crate::executor::automation::vcs::landing::record::{behind_base, describe, refuse_pr};
+use crate::executor::automation::vcs::landing::run::transport_failure;
 use crate::executor::automation::vcs::pr::{BlockedCheckWait, OwedHostedChecks, checked_pr_state};
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     CheckState, PullRequestStatus, ReviewDecision,
 };
 use crate::executor::automation::vcs::pr_answers::current_gate::read_current_gates;
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, diagnostics};
+use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 
-impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>
-    LandingPoll<'a, H>
-{
+impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a, H> {
     /// Refines the state with the required checks and records whether the
     /// landing is only waiting for them.
     pub(super) fn read_required_checks(
@@ -110,7 +108,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
     /// recovered before anything stops on it.
     pub(super) fn recover_failed_checks(
         &mut self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         status: &PullRequestStatus,
         state: &PrMergeState,
         owed: &OwedHostedChecks,
@@ -218,7 +216,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             CheckRecoveryStep::Stop(evidence) => return Err(self.stop(false, &evidence)?),
             CheckRecoveryStep::LogsUnavailable(reason) => {
                 self.diagnostic["log_read_gap"] = json!({"reason": reason});
-                let now = super::super::super::completion_deadline::now_ms()?;
+                let now = crate::executor::automation::vcs::completion_deadline::now_ms()?;
                 let deadline_ms = if self.max_wait_seconds == 0 {
                     now
                 } else {
@@ -249,7 +247,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
                 }
             }
             CheckRecoveryStep::ReadDeferred(read) => {
-                let now = super::super::super::completion_deadline::now_ms()?;
+                let now = crate::executor::automation::vcs::completion_deadline::now_ms()?;
                 match landing_read_wait(
                     &read,
                     &mut self.recovery.throttled_read_waits,
@@ -298,7 +296,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         if self.max_wait_seconds == 0 {
             return Err(self.timeout(&self.context.owed_hosted_checks)?);
         }
-        self.wait_one_poll();
+        self.wait_one_poll()?;
         Ok(Step::Continue)
     }
 }

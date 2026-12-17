@@ -30,7 +30,7 @@ impl Workspace {
                 return found;
             }
             if Instant::now() >= deadline {
-                let state = orbit_core::app::run::read_run_state(&self.runtime, drain)
+                let state = orbit_core::app::run::read_run_state(self.runtime.stored(), drain)
                     .unwrap()
                     .unwrap();
                 let children = state
@@ -58,8 +58,8 @@ impl Workspace {
             self.children(drain, PILOT_JOB).into_iter().nth(index)
         });
         let jobs = orbit_core::runtime::JobRuns::shared(
-            self.runtime.sqlite_store().unwrap(),
-            self.runtime.workspace_id().unwrap(),
+            self.runtime.stored().sqlite_store().unwrap(),
+            self.runtime.base().workspace_id().unwrap(),
         );
         jobs.mark_job_run_running(&pilot, Utc::now(), std::process::id())
             .unwrap();
@@ -74,6 +74,7 @@ impl Workspace {
         let mut workspace = Self::new();
         let global = workspace._root.path().join("home/.orbit");
         orbit_core::bootstrap::init::init_workspace_at_root(
+            &orbit_common::Env::capture(),
             &global,
             orbit_core::bootstrap::init::InitOptions {
                 global_only: true,
@@ -82,10 +83,14 @@ impl Workspace {
             },
         )
         .unwrap();
-        workspace.runtime = OrbitRuntime::from_roots(&global, &workspace.repo.join(".orbit"))
-            .unwrap()
-            .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm())
-            .with_automation_machine_identity(Some("fixture-machine".into()));
+        workspace.runtime = orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::runtime::with_host_resource_probe(
+                orbit_core::composition::from_roots(&global, &workspace.repo.join(".orbit"))
+                    .unwrap(),
+                crate::dispatch_admission::PressureProbe::calm(),
+            ),
+            Some("fixture-machine".into()),
+        );
         workspace
     }
 
@@ -111,7 +116,7 @@ impl Workspace {
 
     /// The children of `drain` running `job`, oldest first.
     pub(super) fn children(&self, drain: &str, job: &str) -> Vec<String> {
-        orbit_core::app::run::read_run_state(&self.runtime, drain)
+        orbit_core::app::run::read_run_state(self.runtime.stored(), drain)
             .unwrap()
             .map(|state| {
                 state
@@ -204,7 +209,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
 
     // The first pass starts the pilot, and admission does not wait for it.
     let pilot = workspace.claimed_pilot(&drain, 0);
-    let initial_input = orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
+    let initial_input = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &drain)
         .unwrap()
         .unwrap()
         .initial_input;
@@ -270,7 +275,8 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
     )
     .unwrap();
     workspace.wait_for(&drain, "the drain loop to end", || {
-        let state = orbit_core::app::run::read_run_state(&workspace.runtime, &drain).unwrap()?;
+        let state =
+            orbit_core::app::run::read_run_state(workspace.runtime.stored(), &drain).unwrap()?;
         (state.pipeline["drain"]["broke"] == true).then_some(())
     });
     // approval_join polls live pilots for up to its 3600s bound, so a claimed
@@ -293,7 +299,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
     // before the release marker and temporary root are removed.
     let mut expected_workers = vec![drain.clone()];
     expected_workers.extend(
-        orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
+        orbit_core::app::run::read_run_state(workspace.runtime.stored(), &drain)
             .unwrap()
             .unwrap()
             .child_dispatches
@@ -305,7 +311,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
     // Pin actual graph execution, including the short active-pilot branch
     // and the final authority join; checking the job text would prove neither.
     let filter = orbit_store::contract::V2AuditEventFilter {
-        workspace_id: workspace.runtime.workspace_id().unwrap(),
+        workspace_id: workspace.runtime.base().workspace_id().unwrap(),
         run_id: Some(drain.clone()),
         limit: Some(100_000),
         oldest_first: true,
@@ -313,6 +319,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
     };
     let rows = workspace
         .runtime
+        .stored()
         .stores()
         .host_store()
         .read()
@@ -337,7 +344,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
         workspace.run(&drain).input.as_ref().unwrap()["auto_concurrency"],
         "enforce"
     );
-    let state = orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
+    let state = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -355,7 +362,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
     );
 
     assert_eq!(workspace.status(&late), TaskStatus::Backlog);
-    let report = orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
+    let report = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain

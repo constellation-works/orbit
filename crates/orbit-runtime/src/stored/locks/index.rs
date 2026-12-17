@@ -5,16 +5,16 @@ use orbit_common::fs::overlap_index::OverlapIndex;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::contract::{TaskLockConflict, TaskLockHolder};
 use orbit_types::task::{
-    EpicHierarchyNode, NO_DIFF_EXPECTED_TAG, Task, TaskEnvelopeV2, TaskRelationType, TaskStatus,
-    inherited_only_epic_roots,
+    EpicHierarchyNode, Task, TaskEnvelopeV2, TaskRelationType, TaskStatus,
+    inherited_only_epic_roots, is_no_diff_expected,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::RuntimeKernel;
 use crate::base::config::unlocked::UnlockedContextPaths;
 use crate::base::path::declared_context::{DeclaredContextFiles, declared_context_files};
+use crate::stored::Stored;
 
 /// One requested selector of a candidate that overlaps a selector an
 /// `in-progress` / `review` task holds.
@@ -43,20 +43,16 @@ pub struct TaskLockIndex {
 }
 
 impl TaskLockIndex {
-    pub fn load(
-        runtime: &RuntimeKernel,
-        requested_task_ids: &[String],
-    ) -> Result<Self, OrbitError> {
+    pub fn load(runtime: &Stored, requested_task_ids: &[String]) -> Result<Self, OrbitError> {
         let envelopes = runtime
-            .stored()
             .task()
             .candidates(&Default::default(), usize::MAX)?
             .items;
         Ok(Self::from_envelopes(
             envelopes,
             requested_task_ids,
-            runtime.unlocked_context_paths().clone(),
-            runtime.footprint_lock_modes().clone(),
+            runtime.base().unlocked_context_paths().clone(),
+            runtime.base().footprint_lock_modes().clone(),
         ))
     }
 
@@ -111,6 +107,66 @@ impl TaskLockIndex {
         }
     }
 
+    pub(crate) fn get(&self, task_id: &str) -> Option<&TaskEnvelopeV2> {
+        self.tasks.get(task_id)
+    }
+
+    pub(crate) fn tasks(&self) -> impl Iterator<Item = &TaskEnvelopeV2> {
+        self.tasks.values()
+    }
+
+    /// [`lock_context_files_for_task`] over indexed envelopes.
+    pub(crate) fn lock_context_files(
+        &self,
+        task: &TaskEnvelopeV2,
+        workspace_root: &Path,
+    ) -> Vec<String> {
+        self.declared_lock_surface(task, workspace_root).retained
+    }
+
+    /// Whether `task_id` has declared any `context_files` entries at all.
+    ///
+    /// A selector for a file the task has not created yet is a declaration
+    /// like any other and reaches [`Self::lock_context_files`] intact, so this
+    /// answers the narrower question a task-scope reservation refuses on:
+    /// nothing declared at all. A root inherits nothing from its children, so
+    /// an empty root declares no surface [ORB-12491].
+    pub(crate) fn declares_context_surface(&self, task_id: &str) -> bool {
+        self.tasks
+            .get(task_id)
+            .is_some_and(|task| !task.context_files.is_empty())
+    }
+
+    /// Whether `task_id` is one of the workspace's inherited-only `epic` roots:
+    /// tagged, declaring nothing of its own, with descendants that do declare
+    /// context ([`inherited_only_epic_roots`]).
+    pub(crate) fn is_inherited_only_epic_root(&self, task_id: &str) -> bool {
+        self.inherited_only_epic_root_ids.contains(task_id)
+    }
+
+    /// The canonical lock surface for `task`, less what
+    /// `workflow.unlocked_context_paths` leaves unlocked, plus the
+    /// declarations that could not be canonicalized at all.
+    ///
+    /// Invalid entries are the only ones a lock surface loses, and they are
+    /// reported rather than dropped in silence: a task whose every declaration
+    /// is unusable would otherwise read as a claim protecting no files.
+    fn declared_lock_surface(
+        &self,
+        task: &TaskEnvelopeV2,
+        workspace_root: &Path,
+    ) -> DeclaredContextFiles {
+        let mut declared = declared_context_files(&task.context_files, workspace_root);
+        declared.retained = canonical_lock_surface(declared.retained, &self.unlocked);
+        declared.invalid = declared
+            .invalid
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        declared
+    }
+
     /// The index without `task_ids` as holders, for tasks that hold their
     /// context by status alone and have taken no file of it. A task named
     /// here that a caller still requests stays readable.
@@ -123,14 +179,6 @@ impl TaskLockIndex {
             !task_ids.contains(task_id) || requested_task_ids.contains(task_id)
         });
         self
-    }
-
-    pub(crate) fn get(&self, task_id: &str) -> Option<&TaskEnvelopeV2> {
-        self.tasks.get(task_id)
-    }
-
-    pub(crate) fn tasks(&self) -> impl Iterator<Item = &TaskEnvelopeV2> {
-        self.tasks.values()
     }
 
     pub(super) fn into_active_lock_surfaces(
@@ -164,68 +212,16 @@ impl TaskLockIndex {
             })
             .collect()
     }
-
-    /// [`lock_context_files_for_task`] over indexed envelopes.
-    pub(crate) fn lock_context_files(
-        &self,
-        task: &TaskEnvelopeV2,
-        workspace_root: &Path,
-    ) -> Vec<String> {
-        self.declared_lock_surface(task, workspace_root).retained
-    }
-
-    /// The canonical lock surface for `task`, less what
-    /// `workflow.unlocked_context_paths` leaves unlocked, plus the
-    /// declarations that could not be canonicalized at all.
-    ///
-    /// Invalid entries are the only ones a lock surface loses, and they are
-    /// reported rather than dropped in silence: a task whose every declaration
-    /// is unusable would otherwise read as a claim protecting no files.
-    fn declared_lock_surface(
-        &self,
-        task: &TaskEnvelopeV2,
-        workspace_root: &Path,
-    ) -> DeclaredContextFiles {
-        let mut declared = declared_context_files(&task.context_files, workspace_root);
-        declared.retained = canonical_lock_surface(declared.retained, &self.unlocked);
-        declared.invalid = declared
-            .invalid
-            .into_iter()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        declared
-    }
-
-    /// Whether `task_id` has declared any `context_files` entries at all.
-    ///
-    /// A selector for a file the task has not created yet is a declaration
-    /// like any other and reaches [`Self::lock_context_files`] intact, so this
-    /// answers the narrower question a task-scope reservation refuses on:
-    /// nothing declared at all. A root inherits nothing from its children, so
-    /// an empty root declares no surface [ORB-12491].
-    pub(crate) fn declares_context_surface(&self, task_id: &str) -> bool {
-        self.tasks
-            .get(task_id)
-            .is_some_and(|task| !task.context_files.is_empty())
-    }
-
-    /// Whether `task_id` is one of the workspace's inherited-only `epic` roots:
-    /// tagged, declaring nothing of its own, with descendants that do declare
-    /// context ([`inherited_only_epic_roots`]).
-    pub(crate) fn is_inherited_only_epic_root(&self, task_id: &str) -> bool {
-        self.inherited_only_epic_root_ids.contains(task_id)
-    }
 }
 
 /// An `in-progress` or `review` task holds its context against other work,
-/// unless it carries [`NO_DIFF_EXPECTED_TAG`] [ORB-14247].
+/// unless it carries `no-diff-expected` [ORB-14247].
 pub(super) fn holds_context_lock(status: TaskStatus, tags: &[String]) -> bool {
     matches!(status, TaskStatus::InProgress | TaskStatus::Review) && !context_lock_exempt(tags)
 }
 
 pub(super) fn context_lock_exempt(tags: &[String]) -> bool {
-    tags.iter().any(|tag| tag == NO_DIFF_EXPECTED_TAG)
+    is_no_diff_expected(tags)
 }
 
 /// Return the effective lock surface for one task.
@@ -268,9 +264,8 @@ pub(super) fn canonical_lock_surface(
 /// and `orbit task eligible` both build this map once and read it rather than
 /// expanding again. Holder lists are sorted and deduplicated.
 ///
-/// A task tagged [`NO_DIFF_EXPECTED_TAG`] is not a holder [ORB-14247]. It
-/// still waits on its own dependencies, on locks other tasks hold, and on
-/// its claim.
+/// A task tagged `no-diff-expected` is not a holder [ORB-14247]. It
+/// still waits on its own dependencies, explicit reservations, and its claim.
 pub fn active_task_lock_holders<'a>(
     tasks: impl IntoIterator<Item = &'a Task>,
     workspace_root: &Path,
@@ -311,6 +306,9 @@ pub fn task_lock_overlaps(
     unlocked: &UnlockedContextPaths,
     lock_modes: &FootprintLockModes,
 ) -> Vec<TaskLockOverlap> {
+    if context_lock_exempt(&task.tags) {
+        return Vec::new();
+    }
     let mut conflicts = Vec::new();
     for requested_file in lock_context_files_for_task(task, workspace_root, unlocked) {
         for (_, locking_task_ids) in holders.overlapping(&requested_file, lock_modes) {

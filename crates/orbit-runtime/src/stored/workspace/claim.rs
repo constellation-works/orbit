@@ -35,7 +35,8 @@ use orbit_store::contract::{
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
 
-use crate::RuntimeKernel;
+use crate::base::Base;
+use crate::stored::Stored;
 use crate::stored::audit::coordination::{CoordinationAuditEvent, record_coordination_audit_event};
 use crate::stored::locks::{workspace_orbit_dir, workspace_task_reservation_id};
 
@@ -50,7 +51,7 @@ const MAX_CLAIM_TTL_SECONDS: u32 = 43_200;
 
 const CLAIM_TARGET_TYPE: &str = "workspace_claim";
 
-impl RuntimeKernel {
+impl Stored {
     /// Refuse `operation` unless the caller may dispatch in this workspace.
     ///
     /// Three outcomes, and only the middle one refuses:
@@ -71,15 +72,15 @@ impl RuntimeKernel {
     ) -> Result<(), OrbitError> {
         let presented = claim_token
             .map(str::to_string)
-            .or_else(|| claim_token_from_env(self.env()))
+            .or_else(|| claim_token_from_env(self.base().env()))
             .map(|token| token.trim().to_string())
             .filter(|token| !token.is_empty());
         let result =
             self.stores()
                 .task_reservations()
                 .check_workspace_claim(WorkspaceClaimCheckParams {
-                    workspace_orbit_dir: workspace_orbit_dir(self),
-                    workspace_id: workspace_task_reservation_id(self)?,
+                    workspace_orbit_dir: workspace_orbit_dir(self.base()),
+                    workspace_id: workspace_task_reservation_id(self.base())?,
                     claim_token: presented,
                 })?;
         record_expired_claims(self, &result.expired_claims)?;
@@ -118,7 +119,7 @@ impl RuntimeKernel {
 }
 
 pub fn acquire(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -130,13 +131,13 @@ pub fn acquire(
             "`ttl_seconds` must be between 1 and {MAX_CLAIM_TTL_SECONDS} seconds"
         )));
     }
-    let actor = claim_actor_label(runtime, agent.as_deref(), model.as_deref())?;
+    let actor = claim_actor_label(runtime.base(), agent.as_deref(), model.as_deref())?;
     let result = runtime
         .stores()
         .task_reservations()
         .acquire_workspace_claim(WorkspaceClaimAcquireParams {
-            workspace_orbit_dir: workspace_orbit_dir(runtime),
-            workspace_id: workspace_task_reservation_id(runtime)?,
+            workspace_orbit_dir: workspace_orbit_dir(runtime.base()),
+            workspace_id: workspace_task_reservation_id(runtime.base())?,
             actor: actor.clone(),
             ttl_seconds,
             machine_id: optional_string(&input, "machine_id")?,
@@ -194,7 +195,7 @@ pub fn acquire(
 }
 
 pub fn release(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -207,13 +208,13 @@ pub fn release(
                 .to_string(),
         ));
     }
-    let released_by = claim_actor_label(runtime, agent.as_deref(), model.as_deref())?;
+    let released_by = claim_actor_label(runtime.base(), agent.as_deref(), model.as_deref())?;
     let result = runtime
         .stores()
         .task_reservations()
         .release_workspace_claim(WorkspaceClaimReleaseParams {
-            workspace_orbit_dir: workspace_orbit_dir(runtime),
-            workspace_id: workspace_task_reservation_id(runtime)?,
+            workspace_orbit_dir: workspace_orbit_dir(runtime.base()),
+            workspace_id: workspace_task_reservation_id(runtime.base())?,
             claim_token,
             force,
             released_by: released_by.clone(),
@@ -277,10 +278,10 @@ pub fn release(
     }))
 }
 
-pub fn show(runtime: &RuntimeKernel) -> Result<Value, OrbitError> {
+pub fn show(runtime: &Stored) -> Result<Value, OrbitError> {
     let result = runtime.stores().task_reservations().show_workspace_claim(
-        &workspace_orbit_dir(runtime),
-        workspace_task_reservation_id(runtime)?.as_deref(),
+        &workspace_orbit_dir(runtime.base()),
+        workspace_task_reservation_id(runtime.base())?.as_deref(),
     )?;
     record_expired_claims(runtime, &result.expired_claims)?;
     Ok(match result.claim {
@@ -309,7 +310,7 @@ fn holder_json(claim: &WorkspaceClaimHolder) -> Value {
 }
 
 fn claim_actor_label(
-    runtime: &RuntimeKernel,
+    runtime: &Base,
     agent: Option<&str>,
     model: Option<&str>,
 ) -> Result<String, OrbitError> {
@@ -317,7 +318,7 @@ fn claim_actor_label(
 }
 
 fn record_expired_claims(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     expired: &[orbit_store::contract::ExpiredTaskReservation],
 ) -> Result<(), OrbitError> {
     for claim in expired {
@@ -337,7 +338,7 @@ fn record_expired_claims(
 }
 
 fn record_claim_audit(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     command: &str,
     tool_name: &str,
     claim_id: Option<&str>,

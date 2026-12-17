@@ -4,7 +4,7 @@ use chrono::{Duration, Utc};
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_core::unit::backlog_forecast::{
     backlog_forecast, backlog_forecasts, record_backlog_forecast, serve_backlog_forecast,
@@ -30,7 +30,7 @@ impl Fixture {
         }
     }
 
-    fn runtime(&self, timing: &str) -> OrbitRuntime {
+    fn runtime(&self, timing: &str) -> Run {
         let global = self.root.path().join("global");
         let workspace = self.root.path().join("repo/.orbit");
         std::fs::create_dir_all(&workspace).unwrap();
@@ -45,7 +45,7 @@ impl Fixture {
         )
         .unwrap();
         super::fixture_template::seed_store(&global);
-        OrbitRuntime::from_roots_with_binding(
+        orbit_core::composition::from_roots_with_binding(
             &global,
             &workspace,
             WorkspaceRuntimeBinding {
@@ -80,7 +80,7 @@ fn admission(timing: ReviewTiming) -> ReviewAdmission {
     }
 }
 
-fn delivery(runtime: &OrbitRuntime, timing: ReviewTiming, hours: u64) -> String {
+fn delivery(runtime: &Run, timing: ReviewTiming, hours: u64) -> String {
     let task = task::add_task(
         runtime,
         TaskAddParams {
@@ -96,7 +96,7 @@ fn delivery(runtime: &OrbitRuntime, timing: ReviewTiming, hours: u64) -> String 
     task.id
 }
 
-fn record_attempt(runtime: &OrbitRuntime, task: &str, timing: ReviewTiming, hours: u64) -> String {
+fn record_attempt(runtime: &Run, task: &str, timing: ReviewTiming, hours: u64) -> String {
     let activity = if timing == ReviewTiming::None {
         "agent_implement"
     } else {
@@ -106,7 +106,7 @@ fn record_attempt(runtime: &OrbitRuntime, task: &str, timing: ReviewTiming, hour
 }
 
 fn record_activity(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &str,
     timing: ReviewTiming,
     hours: u64,
@@ -116,14 +116,18 @@ fn record_activity(
 }
 
 fn record_admitted(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &str,
     admitted: &ReviewAdmission,
     hours: u64,
     activity: &str,
 ) -> String {
     let now = Utc::now();
-    let run = orbit_core::test_support::EngineHost::new(runtime)
+    // These synthetic rows model historical runs without submission checkpoints.
+    let run = runtime
+        .stored()
+        .stores()
+        .jobs()
         .insert_job_run(
             "task_pr_pipeline",
             1,
@@ -152,6 +156,7 @@ fn record_admitted(
         )
         .unwrap();
     runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.run_id.clone(),
@@ -175,7 +180,7 @@ fn record_admitted(
     run.run_id
 }
 
-fn pending(runtime: &OrbitRuntime, complexity: TaskComplexity, crew: &str) -> String {
+fn pending(runtime: &Run, complexity: TaskComplexity, crew: &str) -> String {
     task::add_task(
         runtime,
         TaskAddParams {
@@ -191,7 +196,7 @@ fn pending(runtime: &OrbitRuntime, complexity: TaskComplexity, crew: &str) -> St
     .id
 }
 
-fn write_gate_not_applicable(runtime: &OrbitRuntime, run_id: &str, admitted: &ReviewAdmission) {
+fn write_gate_not_applicable(runtime: &Run, run_id: &str, admitted: &ReviewAdmission) {
     let output = ReviewGateAdmissionOutput::NotApplicable(ReviewGateNotApplicable::new(
         "review_before_landing_off",
         Some(admitted),
@@ -201,14 +206,14 @@ fn write_gate_not_applicable(runtime: &OrbitRuntime, run_id: &str, admitted: &Re
         "landing_review_gate_admit",
         serde_json::to_value(output).expect("gate output"),
     );
-    orbit_core::app::run::write_run_state(runtime, run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), run_id, &state).unwrap();
 }
 
 /// Plant checkpoint bytes in this fixture's own store. The preserved
 /// historical checkpoint is not this database and is not modified.
-fn plant_checkpoint(runtime: &OrbitRuntime, run_id: &str, bytes: &str) {
+fn plant_checkpoint(runtime: &Run, run_id: &str, bytes: &str) {
     let changed = runtime
-        .sqlite_store()
+        .stored().sqlite_store()
         .unwrap()
         .connection()
         .lock()
@@ -223,8 +228,9 @@ fn plant_checkpoint(runtime: &OrbitRuntime, run_id: &str, bytes: &str) {
     assert_eq!(changed, 1, "fixture checkpoint for {run_id}");
 }
 
-fn checkpoint_bytes(runtime: &OrbitRuntime, run_id: &str) -> String {
+fn checkpoint_bytes(runtime: &Run, run_id: &str) -> String {
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .connection()
@@ -238,7 +244,7 @@ fn checkpoint_bytes(runtime: &OrbitRuntime, run_id: &str) -> String {
         .unwrap()
 }
 
-fn done_task(runtime: &OrbitRuntime, title: &str) -> String {
+fn done_task(runtime: &Run, title: &str) -> String {
     task::add_task(
         runtime,
         TaskAddParams {
@@ -253,7 +259,7 @@ fn done_task(runtime: &OrbitRuntime, title: &str) -> String {
     .id
 }
 
-fn exempt_step(runtime: &OrbitRuntime, run_id: &str) {
+fn exempt_step(runtime: &Run, run_id: &str) {
     let now = Utc::now();
     orbit_core::test_support::EngineHost::new(runtime)
         .complete_job_run_step(
@@ -337,7 +343,8 @@ fn forecast_riskiness_preserves_observation_timestamps() {
     );
     // The stored tasks keep the same exact window the live forecast serves.
     let stored: Value =
-        serde_json::from_str(&backlog_forecasts(&runtime, 1).unwrap()[0].tasks_json).unwrap();
+        serde_json::from_str(&backlog_forecasts(runtime.stored(), 1).unwrap()[0].tasks_json)
+            .unwrap();
     let stored_row = stored
         .as_array()
         .unwrap()
@@ -355,7 +362,7 @@ fn forecast_riskiness_preserves_observation_timestamps() {
     );
     // The task API reads the same estimator shape: identical fields and a
     // window from the same scan, within clock skew between the two scans.
-    let task = task::get_task(&runtime, &pending_id).unwrap();
+    let task = task::get_task(runtime.stored(), &pending_id).unwrap();
     let estimated = orbit_core::app::codebase::task_riskiness_model(&runtime)
         .unwrap()
         .estimate(&task);
@@ -382,7 +389,7 @@ fn forecast_riskiness_preserves_observation_timestamps() {
     }
 }
 
-fn forecast(runtime: &OrbitRuntime) -> Value {
+fn forecast(runtime: &Run) -> Value {
     let mut forecast = backlog_forecast(runtime, Default::default(), Some(1), None).unwrap();
     // This fixture isolates review sampling, without regression-fix history.
     let predictions = forecast["forecast"]["task_predictions"].take();
@@ -590,7 +597,8 @@ fn historical_uncertainty_and_running_admission_remain_explicit() {
     let canonical = backlog_forecast(&runtime, Default::default(), None, None).unwrap();
     assert_eq!(canonical["stored"]["recorded"], true);
     let stored: Value =
-        serde_json::from_str(&backlog_forecasts(&runtime, 1).unwrap()[0].tasks_json).unwrap();
+        serde_json::from_str(&backlog_forecasts(runtime.stored(), 1).unwrap()[0].tasks_json)
+            .unwrap();
     assert_eq!(stored[0]["review_mode"], "none");
     assert_eq!(stored[0]["review_mode_source"], "captured:workspace");
 }
@@ -672,7 +680,7 @@ fn drain_scope_separates_scheduled_and_no_drain_work_from_completion() {
     // A mature snapshot can finish its drain while held work remains open.
     // Exercise the public scoring API with the same held population.
     let mature_at = Utc::now() - Duration::days(90);
-    record_backlog_forecast(&runtime, orbit_store::contract::StoredBacklogForecast {
+    record_backlog_forecast(runtime.stored(), orbit_store::contract::StoredBacklogForecast {
         workspace_id: String::new(),
         forecast_at: mature_at,
         model_version: result["model_version"].as_u64().unwrap() as u32,
@@ -699,7 +707,8 @@ fn drain_scope_separates_scheduled_and_no_drain_work_from_completion() {
     // Canonical persistence must retain the drain population for later scoring.
     backlog_forecast(&runtime, Default::default(), None, None).unwrap();
     let stored: Value =
-        serde_json::from_str(&backlog_forecasts(&runtime, 1).unwrap()[0].tasks_json).unwrap();
+        serde_json::from_str(&backlog_forecasts(runtime.stored(), 1).unwrap()[0].tasks_json)
+            .unwrap();
     let stored_rows = stored.as_array().unwrap();
     for id in [&scheduled, &excluded] {
         let row = stored_rows.iter().find(|row| row["id"] == *id).unwrap();
@@ -818,7 +827,7 @@ fn unreadable_historical_checkpoint_keeps_forecast_and_marks_review_unknown() {
     let result = serve_backlog_forecast(&runtime, Default::default(), Some(1), None, false)
         .expect("an unreadable historical checkpoint must not abort the forecast");
     assert!(
-        backlog_forecasts(&runtime, 1).unwrap().is_empty(),
+        backlog_forecasts(runtime.stored(), 1).unwrap().is_empty(),
         "a noncanonical forecast must not write the hourly snapshot"
     );
     let mut viewed = result;
@@ -911,24 +920,24 @@ fn unreadable_historical_checkpoint_keeps_forecast_and_marks_review_unknown() {
         );
     }
     assert!(
-        orbit_core::app::run::read_run_state(&runtime, &quiet_runs[0])
+        orbit_core::app::run::read_run_state(runtime.stored(), &quiet_runs[0])
             .unwrap()
             .is_none()
     );
     assert!(
-        orbit_core::app::run::read_run_state(&runtime, &skipped_run)
+        orbit_core::app::run::read_run_state(runtime.stored(), &skipped_run)
             .unwrap()
             .is_some()
     );
     for run_id in [&empty_run, &malformed_run, &running_run] {
-        let error = orbit_core::app::run::read_run_state(&runtime, run_id).unwrap_err();
+        let error = orbit_core::app::run::read_run_state(runtime.stored(), run_id).unwrap_err();
         assert!(
             error.to_string().contains("invalid pipeline_state_json"),
             "{error}"
         );
     }
     let exact = orbit_core::app::run::read_run_states_exact(
-        &runtime,
+        runtime.stored(),
         &[empty_run.clone(), malformed_run.clone()],
     )
     .unwrap_err();

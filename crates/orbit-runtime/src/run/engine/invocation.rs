@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_common::model::pricing::normalize_token_usage;
+use orbit_common::model::pricing::normalize_provider_token_usage;
 use orbit_store::contract::{
     ActivityInvocationMetrics, InvocationAccountingFact, InvocationAccountingQuery,
     InvocationInsertParams, InvocationQuery, InvocationRecord, InvocationSample,
@@ -11,11 +11,11 @@ use orbit_types::workflow::ProviderCrewOutage;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::RuntimeKernel;
 use crate::run::cost::{
     IMPLEMENT_INVOCATION_IDS, InvocationSpend, NormalizedTokenSummary, OrchestrationModelSummary,
     TaskTokenSpend, TaskTokenTotals,
 };
+use crate::stored::Stored;
 
 pub use crate::run::cost::{
     OrchestrationBucketKind as OrchestratorMetricsBucketKind,
@@ -71,78 +71,6 @@ struct BucketAccumulator {
     unpriced_derived_count: u64,
     normalized_tokens: TokenAccumulator,
     models: BTreeMap<String, TokenAccumulator>,
-}
-
-#[derive(Debug, Default)]
-struct TokenAccumulator {
-    linked_task_ids: BTreeSet<String>,
-    uncovered_task_ids: BTreeSet<String>,
-    summary: NormalizedTokenSummary,
-}
-
-impl TokenAccumulator {
-    fn add(&mut self, fact: &InvocationAccountingFact) {
-        self.summary.invocation_count = self.summary.invocation_count.saturating_add(1);
-        self.linked_task_ids.extend(fact.task_ids.iter().cloned());
-        let Some(usage) = normalized_usage(fact) else {
-            self.uncovered_task_ids
-                .extend(fact.task_ids.iter().cloned());
-            self.summary.unknown_input_basis_or_model_count = self
-                .summary
-                .unknown_input_basis_or_model_count
-                .saturating_add(1);
-            return;
-        };
-        self.add_usage(&usage, !fact.task_ids.is_empty());
-    }
-
-    /// Count one covered invocation. `linked` says it names a task, so its
-    /// tokens also join the per-linked-task numerator.
-    fn add_usage(&mut self, usage: &TokenUsage, linked: bool) {
-        self.summary.covered_invocation_count =
-            self.summary.covered_invocation_count.saturating_add(1);
-        self.summary.uncached_input_tokens = self
-            .summary
-            .uncached_input_tokens
-            .saturating_add(usage.input);
-        self.summary.cache_read_tokens = self
-            .summary
-            .cache_read_tokens
-            .saturating_add(usage.cache_read);
-        self.summary.cache_create_tokens = self
-            .summary
-            .cache_create_tokens
-            .saturating_add(usage.cache_create);
-        self.summary.cache_create_1h_tokens = self
-            .summary
-            .cache_create_1h_tokens
-            .saturating_add(usage.cache_create_1h);
-        self.summary.output_tokens = self.summary.output_tokens.saturating_add(usage.output);
-        let total = usage
-            .input
-            .saturating_add(usage.cache_read)
-            .saturating_add(usage.cache_create)
-            .saturating_add(usage.cache_create_1h)
-            .saturating_add(usage.output);
-        self.summary.normalized_token_total =
-            self.summary.normalized_token_total.saturating_add(total);
-        if linked {
-            self.summary.linked_normalized_token_total = self
-                .summary
-                .linked_normalized_token_total
-                .saturating_add(total);
-        }
-    }
-
-    fn finish(&self) -> NormalizedTokenSummary {
-        let mut summary = self.summary.clone();
-        summary.linked_task_count = self.linked_task_ids.len() as u64;
-        summary.covered_linked_task_count = self
-            .linked_task_ids
-            .difference(&self.uncovered_task_ids)
-            .count() as u64;
-        summary
-    }
 }
 
 impl BucketAccumulator {
@@ -237,6 +165,78 @@ impl BucketAccumulator {
     }
 }
 
+#[derive(Debug, Default)]
+struct TokenAccumulator {
+    linked_task_ids: BTreeSet<String>,
+    uncovered_task_ids: BTreeSet<String>,
+    summary: NormalizedTokenSummary,
+}
+
+impl TokenAccumulator {
+    fn add(&mut self, fact: &InvocationAccountingFact) {
+        self.summary.invocation_count = self.summary.invocation_count.saturating_add(1);
+        self.linked_task_ids.extend(fact.task_ids.iter().cloned());
+        let Some(usage) = normalized_usage(fact) else {
+            self.uncovered_task_ids
+                .extend(fact.task_ids.iter().cloned());
+            self.summary.unknown_input_basis_or_model_count = self
+                .summary
+                .unknown_input_basis_or_model_count
+                .saturating_add(1);
+            return;
+        };
+        self.add_usage(&usage, !fact.task_ids.is_empty());
+    }
+
+    /// Count one covered invocation. `linked` says it names a task, so its
+    /// tokens also join the per-linked-task numerator.
+    fn add_usage(&mut self, usage: &TokenUsage, linked: bool) {
+        self.summary.covered_invocation_count =
+            self.summary.covered_invocation_count.saturating_add(1);
+        self.summary.uncached_input_tokens = self
+            .summary
+            .uncached_input_tokens
+            .saturating_add(usage.input);
+        self.summary.cache_read_tokens = self
+            .summary
+            .cache_read_tokens
+            .saturating_add(usage.cache_read);
+        self.summary.cache_create_tokens = self
+            .summary
+            .cache_create_tokens
+            .saturating_add(usage.cache_create);
+        self.summary.cache_create_1h_tokens = self
+            .summary
+            .cache_create_1h_tokens
+            .saturating_add(usage.cache_create_1h);
+        self.summary.output_tokens = self.summary.output_tokens.saturating_add(usage.output);
+        let total = usage
+            .input
+            .saturating_add(usage.cache_read)
+            .saturating_add(usage.cache_create)
+            .saturating_add(usage.cache_create_1h)
+            .saturating_add(usage.output);
+        self.summary.normalized_token_total =
+            self.summary.normalized_token_total.saturating_add(total);
+        if linked {
+            self.summary.linked_normalized_token_total = self
+                .summary
+                .linked_normalized_token_total
+                .saturating_add(total);
+        }
+    }
+
+    fn finish(&self) -> NormalizedTokenSummary {
+        let mut summary = self.summary.clone();
+        summary.linked_task_count = self.linked_task_ids.len() as u64;
+        summary.covered_linked_task_count = self
+            .linked_task_ids
+            .difference(&self.uncovered_task_ids)
+            .count() as u64;
+        summary
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct ActivityMetricBucket {
     invocation_count: u64,
@@ -256,94 +256,11 @@ impl ActivityMetricBucket {
         self.total_cache_create_tokens += sample.cache_create_tokens;
         self.total_output_tokens += sample.output_tokens;
         self.total_tool_calls += sample.tool_call_count;
-        self.totals
-            .push(sample.input_tokens.saturating_add(sample.output_tokens));
+        self.totals.push(sample.total_tokens);
     }
 }
 
-impl RuntimeKernel {
-    /// Activity aggregates for this runtime's workspace partition, all time.
-    /// The partition is the job-run store's persisted identity, the same one
-    /// invocation writes use, not the logical workspace binding.
-    pub fn activity_invocation_metrics(
-        &self,
-    ) -> Result<Vec<ActivityInvocationMetrics>, OrbitError> {
-        let samples = self
-            .stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .list_model_attributed_samples(self.stores().jobs().workspace_id())?;
-        let mut grouped: BTreeMap<(String, String, Option<String>), ActivityMetricBucket> =
-            BTreeMap::new();
-        for sample in samples {
-            let key = (
-                sample.activity_id.clone(),
-                sample.agent.clone(),
-                sample.model.clone(),
-            );
-            grouped.entry(key).or_default().add(&sample);
-        }
-        let mut rows = grouped
-            .into_iter()
-            .map(|((activity_id, agent, model), bucket)| {
-                let mut totals = bucket.totals;
-                totals.sort_unstable();
-                ActivityInvocationMetrics {
-                    activity_id,
-                    agent,
-                    model,
-                    invocation_count: bucket.invocation_count,
-                    total_input_tokens: bucket.total_input_tokens,
-                    total_cache_read_tokens: bucket.total_cache_read_tokens,
-                    total_cache_create_tokens: bucket.total_cache_create_tokens,
-                    total_output_tokens: bucket.total_output_tokens,
-                    total_tokens: bucket
-                        .total_input_tokens
-                        .saturating_add(bucket.total_output_tokens),
-                    avg_tokens: average_u64(&totals),
-                    p50_tokens: percentile_u64(&totals, 50),
-                    p95_tokens: percentile_u64(&totals, 95),
-                    total_tool_calls: bucket.total_tool_calls,
-                }
-            })
-            .collect::<Vec<_>>();
-        rows.sort_by(|left, right| {
-            right
-                .total_tokens
-                .cmp(&left.total_tokens)
-                .then_with(|| left.activity_id.cmp(&right.activity_id))
-                .then_with(|| left.agent.cmp(&right.agent))
-                .then_with(|| left.model.cmp(&right.model))
-        });
-        Ok(rows)
-    }
-
-    pub fn task_invocation_metrics(
-        &self,
-        task_id: &str,
-    ) -> Result<TaskInvocationMetrics, OrbitError> {
-        self.stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .task_metrics(task_id)
-    }
-
-    /// Tool aggregates for this runtime's workspace partition, all time.
-    /// The partition is the job-run store's persisted identity, the same one
-    /// invocation writes use, not the logical workspace binding.
-    pub fn tool_invocation_metrics(&self) -> Result<Vec<ToolInvocationMetrics>, OrbitError> {
-        self.stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .tool_metrics(self.stores().jobs().workspace_id())
-    }
-
+impl Stored {
     /// Lists invocation records. A run id only names a run within one
     /// workspace, so a `job_run_id` filter without a workspace is scoped to
     /// this runtime's.
@@ -354,12 +271,7 @@ impl RuntimeKernel {
         if filter.job_run_id.is_some() && filter.workspace_id.is_none() {
             filter.workspace_id = Some(self.stores().jobs().workspace_id().to_string());
         }
-        self.stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .list(&filter)
+        self.stores().host.read()?.invocation().list(&filter)
     }
 
     /// [`Self::invocation_records`] limited to the partition this runtime
@@ -370,12 +282,7 @@ impl RuntimeKernel {
         mut filter: InvocationQuery,
     ) -> Result<Vec<InvocationRecord>, OrbitError> {
         filter.workspace_id = Some(self.stores().jobs().workspace_id().to_string());
-        self.stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .list(&filter)
+        self.stores().host.read()?.invocation().list(&filter)
     }
 
     /// Records an invocation under this runtime's workspace, whatever
@@ -385,8 +292,7 @@ impl RuntimeKernel {
         params: &InvocationInsertParams,
     ) -> Result<(), OrbitError> {
         let workspace_id = self.stores().jobs().workspace_id();
-        self.stored()
-            .stores()
+        self.stores()
             .host
             .write(|tx| tx.invocation().insert(workspace_id, params))
     }
@@ -398,8 +304,7 @@ impl RuntimeKernel {
         &self,
         observation: &ProviderLimitObservation,
     ) -> Result<bool, OrbitError> {
-        self.stored()
-            .stores()
+        self.stores()
             .host
             .write(|tx| tx.provider_limit().put(observation))
     }
@@ -414,29 +319,9 @@ impl RuntimeKernel {
         if observations.is_empty() {
             return Ok(());
         }
-        self.stored()
-            .stores()
+        self.stores()
             .host
             .write(|tx| tx.provider_limit().put_reading(observations))
-    }
-
-    /// [ORB-14695] The latest provider usage limit per provider account,
-    /// scope and window this host observed, newest first.
-    pub fn provider_limits(&self) -> Result<Vec<ProviderLimitObservation>, OrbitError> {
-        self.stored().stores().host.read()?.provider_limit().list()
-    }
-
-    /// [ORB-16379] Records a crew this host's provider was unavailable for,
-    /// unless a stored outage of the crew lasts at least as long. Returns
-    /// whether it was stored.
-    pub fn record_provider_crew_outage(
-        &self,
-        outage: &ProviderCrewOutage,
-    ) -> Result<bool, OrbitError> {
-        self.stored()
-            .stores()
-            .host
-            .write(|tx| tx.provider_limit().put_outage(outage))
     }
 
     /// [ORB-16379] This host's crew outages lasting past `now`.
@@ -444,30 +329,11 @@ impl RuntimeKernel {
         &self,
         now: DateTime<Utc>,
     ) -> Result<Vec<ProviderCrewOutage>, OrbitError> {
-        self.stored()
-            .stores()
+        self.stores()
             .host
             .read()?
             .provider_limit()
             .list_outages(now)
-    }
-
-    /// [ORB-14699] The provider account's invocations since `since`, oldest
-    /// first, across this host; `provider_names` are the names the provider
-    /// goes by, and `account` the crew account, `None` for the default login
-    /// [ORB-17288].
-    pub fn provider_ledger_entries(
-        &self,
-        provider_names: &[String],
-        account: Option<&str>,
-        since: DateTime<Utc>,
-    ) -> Result<Vec<ProviderLedgerEntry>, OrbitError> {
-        self.stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .list_provider_ledger_entries(provider_names, account, since)
     }
 
     /// Normalized token spend per linked task over this workspace's managed
@@ -478,7 +344,6 @@ impl RuntimeKernel {
         since: Option<DateTime<Utc>>,
     ) -> Result<BTreeMap<String, TaskTokenTotals>, OrbitError> {
         let facts = self
-            .stored()
             .stores()
             .host
             .read()?
@@ -516,7 +381,6 @@ impl RuntimeKernel {
         since: Option<DateTime<Utc>>,
     ) -> Result<Vec<InvocationSpend>, OrbitError> {
         let facts = self
-            .stored()
             .stores()
             .host
             .read()?
@@ -539,6 +403,106 @@ impl RuntimeKernel {
                 duration_ms: fact.duration_ms,
             })
             .collect())
+    }
+
+    /// [ORB-14695] The latest provider usage limit per provider account,
+    /// scope and window this host observed, newest first.
+    pub fn provider_limits(&self) -> Result<Vec<ProviderLimitObservation>, OrbitError> {
+        self.stores().host.read()?.provider_limit().list()
+    }
+
+    /// [ORB-14699] The provider account's invocations since `since`, oldest
+    /// first, across this host; `provider_names` are the names the provider
+    /// goes by, and `account` the crew account, `None` for the default login
+    /// [ORB-17288].
+    pub fn provider_ledger_entries(
+        &self,
+        provider_names: &[String],
+        account: Option<&str>,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<ProviderLedgerEntry>, OrbitError> {
+        self.stores()
+            .host
+            .read()?
+            .invocation()
+            .list_provider_ledger_entries(provider_names, account, since)
+    }
+
+    /// Activity aggregates for this runtime's workspace partition, all time.
+    /// The partition is the job-run store's persisted identity, the same one
+    /// invocation writes use, not the logical workspace binding.
+    pub fn activity_invocation_metrics(
+        &self,
+    ) -> Result<Vec<ActivityInvocationMetrics>, OrbitError> {
+        let samples = self
+            .stores()
+            .host
+            .read()?
+            .invocation()
+            .list_model_attributed_samples(self.stores().jobs().workspace_id())?;
+        let mut grouped: BTreeMap<(String, String, Option<String>), ActivityMetricBucket> =
+            BTreeMap::new();
+        for sample in samples {
+            let key = (
+                sample.activity_id.clone(),
+                sample.agent.clone(),
+                sample.model.clone(),
+            );
+            grouped.entry(key).or_default().add(&sample);
+        }
+        let mut rows = grouped
+            .into_iter()
+            .map(|((activity_id, agent, model), bucket)| {
+                let mut totals = bucket.totals;
+                totals.sort_unstable();
+                ActivityInvocationMetrics {
+                    activity_id,
+                    agent,
+                    model,
+                    invocation_count: bucket.invocation_count,
+                    total_input_tokens: bucket.total_input_tokens,
+                    total_cache_read_tokens: bucket.total_cache_read_tokens,
+                    total_cache_create_tokens: bucket.total_cache_create_tokens,
+                    total_output_tokens: bucket.total_output_tokens,
+                    total_tokens: totals.iter().copied().fold(0_u64, u64::saturating_add),
+                    avg_tokens: average_u64(&totals),
+                    p50_tokens: percentile_u64(&totals, 50),
+                    p95_tokens: percentile_u64(&totals, 95),
+                    total_tool_calls: bucket.total_tool_calls,
+                }
+            })
+            .collect::<Vec<_>>();
+        rows.sort_by(|left, right| {
+            right
+                .total_tokens
+                .cmp(&left.total_tokens)
+                .then_with(|| left.activity_id.cmp(&right.activity_id))
+                .then_with(|| left.agent.cmp(&right.agent))
+                .then_with(|| left.model.cmp(&right.model))
+        });
+        Ok(rows)
+    }
+
+    /// Tool aggregates for this runtime's workspace partition, all time.
+    /// The partition is the job-run store's persisted identity, the same one
+    /// invocation writes use, not the logical workspace binding.
+    pub fn tool_invocation_metrics(&self) -> Result<Vec<ToolInvocationMetrics>, OrbitError> {
+        self.stores()
+            .host
+            .read()?
+            .invocation()
+            .tool_metrics(self.stores().jobs().workspace_id())
+    }
+
+    pub fn task_invocation_metrics(
+        &self,
+        task_id: &str,
+    ) -> Result<TaskInvocationMetrics, OrbitError> {
+        self.stores()
+            .host
+            .read()?
+            .invocation()
+            .task_metrics(task_id)
     }
 
     /// Aggregates this workspace's managed invocation telemetry by canonical task orchestrator.
@@ -568,7 +532,6 @@ impl RuntimeKernel {
         }
 
         let facts = self
-            .stored()
             .stores()
             .host
             .read()?
@@ -579,7 +542,6 @@ impl RuntimeKernel {
                 until: effective_until,
             })?;
         let task_orchestrators = self
-            .stored()
             .task()
             .candidates(&TaskListFilter::default(), usize::MAX)?
             .items
@@ -606,6 +568,18 @@ impl RuntimeKernel {
             buckets,
             normalized_tokens: normalized_tokens.finish(),
         })
+    }
+
+    /// [ORB-16379] Records a crew this host's provider was unavailable for,
+    /// unless a stored outage of the crew lasts at least as long. Returns
+    /// whether it was stored.
+    pub fn record_provider_crew_outage(
+        &self,
+        outage: &ProviderCrewOutage,
+    ) -> Result<bool, OrbitError> {
+        self.stores()
+            .host
+            .write(|tx| tx.provider_limit().put_outage(outage))
     }
 }
 
@@ -797,5 +771,10 @@ fn normalized_usage(fact: &InvocationAccountingFact) -> Option<TokenUsage> {
     if usage.is_unmeasured() {
         return None;
     }
-    normalize_token_usage(fact.model.as_deref()?, fact.ts, &usage)
+    normalize_provider_token_usage(
+        fact.provider.as_deref(),
+        fact.model.as_deref()?,
+        fact.ts,
+        &usage,
+    )
 }

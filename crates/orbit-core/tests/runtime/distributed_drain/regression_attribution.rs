@@ -11,22 +11,20 @@ use super::*;
 
 /// An owner task outside the backlog, so the drain never claims it.
 fn culprit(pair: &Pair) -> String {
-    let task = pair
-        .wire
-        .owner
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "Land the change that broke CI",
-                "description": "Regression attribution fixture culprit.",
-                "acceptance_criteria": ["Landed."],
-                "type": "chore",
-                "complexity": "low",
-                "workspace": pair.owner_repo.to_string_lossy(),
-                "model": "codex",
-            }),
-        )
-        .expect("culprit task");
+    let task = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.task.add",
+        json!({
+            "title": "Land the change that broke CI",
+            "description": "Regression attribution fixture culprit.",
+            "acceptance_criteria": ["Landed."],
+            "type": "chore",
+            "complexity": "low",
+            "workspace": pair.owner_repo.to_string_lossy(),
+            "model": "codex",
+        }),
+    )
+    .expect("culprit task");
     task["id"].as_str().unwrap().to_string()
 }
 
@@ -51,17 +49,16 @@ fn hand_off_attributing(pair: &Pair, regression_from: &str) -> (Value, TaskHando
 fn a_claimed_handoff_records_its_regression_culprit() {
     let pair = Pair::new(1);
     let culprit = culprit(&pair);
-    pair.wire
-        .owner
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": pair.tasks[0],
-                "relations": [{"type": "related_to", "target": culprit}],
-                "model": "codex",
-            }),
-        )
-        .expect("existing relation");
+    orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.task.update",
+        json!({
+            "id": pair.tasks[0],
+            "relations": [{"type": "related_to", "target": culprit}],
+            "model": "codex",
+        }),
+    )
+    .expect("existing relation");
 
     let (settled, delivered, _) = hand_off_attributing(&pair, &culprit);
     assert!(settled["error"].is_null(), "{settled}");
@@ -116,22 +113,22 @@ fn claimed_qa_and_area_reviews_file_only_workspace_regressions() {
         let culprit = culprit(&leaf.pair);
         let foreign_repo = leaf.pair._root.path().join(OWNER).join("other-repo");
         std::fs::create_dir_all(foreign_repo.join(".orbit")).unwrap();
-        let foreign_runtime = OrbitRuntime::from_roots(
+        let foreign_runtime = orbit_core::composition::from_roots(
             &leaf.pair._root.path().join(OWNER).join("global"),
             &foreign_repo.join(".orbit"),
         )
         .unwrap();
-        let foreign = foreign_runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "title": "A task in another owner workspace",
-                    "description": "This is not a culprit in the claimed workspace.",
-                    "complexity": "low", "model": "codex",
-                    "workspace": foreign_repo,
-                }),
-            )
-            .unwrap()["id"]
+        let foreign = orbit_core::adapter::tool_execution::run_tool(
+            &foreign_runtime,
+            "orbit.task.add",
+            json!({
+                "title": "A task in another owner workspace",
+                "description": "This is not a culprit in the claimed workspace.",
+                "complexity": "low", "model": "codex",
+                "workspace": foreign_repo,
+            }),
+        )
+        .unwrap()["id"]
             .as_str()
             .unwrap()
             .to_string();
@@ -143,7 +140,8 @@ fn claimed_qa_and_area_reviews_file_only_workspace_regressions() {
             ])
         };
         let file = |target: &str| {
-            leaf.bound.run_tool(
+            orbit_core::adapter::tool_execution::run_tool(
+                &leaf.bound,
                 "orbit.task.add",
                 json!({
                     "title": "A confirmed QA regression",
@@ -160,16 +158,16 @@ fn claimed_qa_and_area_reviews_file_only_workspace_regressions() {
             leaf.pair.owner_task(filed["id"].as_str().unwrap())["relations"],
             stored
         );
-        let before = task::list_tasks(owner).unwrap().len();
+        let before = task::list_tasks(owner.stored()).unwrap().len();
         let refused = file(&foreign).unwrap_err().to_string();
         assert!(
             refused.contains("not a task in the claimed task's workspace"),
             "{tags:?}: {refused}"
         );
-        assert_eq!(task::list_tasks(owner).unwrap().len(), before);
+        assert_eq!(task::list_tasks(owner.stored()).unwrap().len(), before);
         let (_, worker) = leaf.claim();
         task::mutate_execution_claim(
-            owner,
+            owner.host(),
             Some(&worker),
             "release",
             &ClaimMutation::Release(ClaimEvidence {

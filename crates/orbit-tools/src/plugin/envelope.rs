@@ -34,15 +34,6 @@ pub(crate) struct CallSecrets {
     reported: RefCell<Vec<String>>,
 }
 
-impl std::fmt::Debug for CallSecrets {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CallSecrets")
-            .field("delivered", &self.delivered)
-            .field("reported", &self.reported.borrow().len())
-            .finish()
-    }
-}
-
 impl CallSecrets {
     /// Read the plugin's declared secrets for one call. A read that fails
     /// fails the call before anything is spawned or sent.
@@ -143,6 +134,15 @@ impl CallSecrets {
     }
 }
 
+impl std::fmt::Debug for CallSecrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallSecrets")
+            .field("delivered", &self.delivered)
+            .field("reported", &self.reported.borrow().len())
+            .finish()
+    }
+}
+
 /// Why the host refused one `secret_updates` entry. The diagnostic built
 /// from it names the secret and the cause, never a value.
 enum SecretUpdateRefusal {
@@ -212,6 +212,12 @@ impl<'a> PluginSecretUpdateEntry<'a> {
 /// host sets, so a backend can bind a write to the task that authorized it;
 /// they are `null` for an interactive call. Tool input never reaches them.
 ///
+/// `binding` is the owner-issued run binding of that run
+/// ([`ToolContext::run_binding`]), delivered only when its plugin namespace is
+/// this plugin's. Every other plugin, an interactive call and an unbound run
+/// get `null`. The host set it after re-validating the binding, so a backend
+/// can trust it as the run's office; tool input never reaches it.
+///
 /// `tool_name` is `Some` only for `mcp`: the `exec` envelope already names the
 /// tool at its top level, while one `mcp` child serves every tool of its
 /// plugin and has no `ORBIT_TOOL_NAME` in its environment (§4.2).
@@ -242,6 +248,7 @@ pub(crate) fn call_context(
             .activity_binding
             .as_ref()
             .map(|binding| binding.job_run_id.as_str()),
+        "binding": delivered_run_binding(spec, ctx),
     });
     if let Some(fields) = context.as_object_mut() {
         if let Some(tool_name) = tool_name {
@@ -261,6 +268,31 @@ pub(crate) fn call_context(
         }
     }
     context
+}
+
+/// The run binding this plugin's call receives as `context.binding`: the
+/// host-set binding when its plugin namespace is this plugin's, else `null`.
+/// The namespace check is repeated here so no other plugin can read it, even
+/// if a host set it for a call it should not have.
+fn delivered_run_binding(spec: &PluginBackendSpec, ctx: &ToolContext) -> Value {
+    ctx.run_binding
+        .as_ref()
+        .filter(|binding| binding.plugin == spec.provenance.name)
+        .and_then(|binding| {
+            let role = ctx.run_role.as_ref()?;
+            let mut value = serde_json::to_value(binding).ok()?;
+            value["role_revision"] = Value::String(role.role_revision.clone());
+            value["role_json"] = Value::String(role.role_json.clone());
+            if let Some(invocation) = ctx.run_binding_invocation.as_ref().filter(|inv| {
+                inv.plugin == spec.provenance.name
+                    && inv.binding == *binding
+                    && inv.role_revision == role.role_revision
+            }) {
+                value["invocation_id"] = Value::String(invocation.invocation_id.clone());
+            }
+            Some(value)
+        })
+        .unwrap_or(Value::Null)
 }
 
 /// Replace every occurrence of any pattern with one marker. Matches are found
@@ -398,6 +430,18 @@ pub(crate) fn apply_secret_updates(
         .iter()
         .map(|(name, entry)| (name, PluginSecretUpdateEntry::parse(entry)))
         .collect();
+    // A value reported for one of this plugin's declared secrets, applied or
+    // refused, is a credential: an applied rotation usually invalidates the
+    // delivered value, so the new one is the live secret. Mask it before any
+    // diagnostic or audited outcome below is built, and in whatever this
+    // call relays next.
+    for (name, entry) in &entries {
+        if let Some(value) = entry.value
+            && spec.secrets.declares(name)
+        {
+            secrets.also_mask(value);
+        }
+    }
     for (name, entry) in &entries {
         // The name is the backend's own bytes: one that is not a valid
         // secret name is neither logged nor audited, so a value put in a
@@ -438,17 +482,6 @@ pub(crate) fn apply_secret_updates(
             }
         };
         outcomes.insert(public_name, status);
-    }
-    // A value reported for one of this plugin's declared secrets, applied or
-    // refused, is a credential: an applied rotation usually invalidates the
-    // delivered value, so the new one is the live secret. Mask it in whatever
-    // this call relays next.
-    for (name, entry) in &entries {
-        if let Some(value) = entry.value
-            && spec.secrets.declares(name)
-        {
-            secrets.also_mask(value);
-        }
     }
     SECRET_UPDATES.with(|cell| *cell.borrow_mut() = outcomes.clone());
     outcomes

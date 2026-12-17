@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 
 use super::candidacy::pilot_warning_candidacy_of;
 use super::{HeldPilotWarnings, PilotWarningCandidacy};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::ESCALATION_TRIAGE_JOB;
 use crate::app::task::batch_prepare::{
     BatchHooks, BatchSpec, HeldRuns, Qualification, held_by_run_detail, prepare_batch,
 };
@@ -24,7 +24,7 @@ use crate::app::task::{
     TaskAutomationPort, TaskCrewPoolPort, TaskDistributedPort, TaskRunReadPort,
 };
 use crate::app::task::{TaskListFilter, crew_named_by};
-use crate::application::contracts::ESCALATION_TRIAGE_JOB;
+use crate::runtime::Run;
 
 /// Refuting a pilot finding takes the strongest reading of the source, so a
 /// triager with no purpose pool to draw from comes from this tier.
@@ -95,14 +95,14 @@ struct TriagerDraw {
 }
 
 pub(crate) fn prepare(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     run_id: Option<&str>,
 ) -> Result<Value, DispatchError> {
     let failed = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
     let subject = Subject::parse(action, input)?;
-    let workspace_root = requested_workspace_root(runtime, action, input)?;
+    let workspace_root = requested_workspace_root(runtime.base(), action, input)?;
     let claim = crate::app::port::TaskAutomation(runtime)
         .state_claim(input)
         .map_err(failed)?;
@@ -120,7 +120,7 @@ pub(crate) fn prepare(
     // Triagers cite the source to dispute a finding, so a Git run pins one
     // revision as finding verification does. A non-Git workspace pins none,
     // as a task pilot does, and its triagers report no observed revision.
-    let source = resolve_source_snapshot(runtime, action, input, &workspace_root)?;
+    let source = resolve_source_snapshot(runtime.base(), action, input, &workspace_root)?;
     prepare_batch(
         runtime,
         action,
@@ -134,7 +134,7 @@ pub(crate) fn prepare(
                 .map(SourceSnapshot::to_json)
                 .unwrap_or_else(|| {
                     json!({
-                        "base_branch": requested_base_branch(runtime, input),
+                        "base_branch": requested_base_branch(runtime.base(), input),
                         "source_ref": Value::Null,
                         "source_revision": Value::Null,
                         "fast_forwarded": false,
@@ -152,7 +152,7 @@ pub(crate) fn prepare(
             before_task_count: Vec::new(),
         },
         BatchHooks {
-            held: |runtime: &OrbitRuntime| {
+            held: |runtime: &Run| {
                 crate::app::port::TaskAutomation(runtime).escalation_triage_holders()
             },
             keep_automatic: |_: &Task| true,
@@ -196,12 +196,12 @@ pub(crate) fn prepare(
 /// `task`'s prepared row and the crew to pass over when it qualifies for
 /// `subject`, else the stable reason it does not.
 fn qualify(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     subject: Subject,
     task: &Task,
 ) -> Result<Result<(Value, Option<String>), &'static str>, OrbitError> {
     Ok(match subject {
-        Subject::PilotWarning => match pilot_warning_candidacy_of(runtime, task)? {
+        Subject::PilotWarning => match pilot_warning_candidacy_of(runtime.stored(), task)? {
             PilotWarningCandidacy::Qualifies(warnings) => {
                 let author = assessment_author(runtime, &warnings)?;
                 Ok((
@@ -225,7 +225,7 @@ fn qualify(
 /// The crew that wrote the held assessment: the pilot run's frozen draw.
 /// `None` when the audit names no run, or the run's state is gone.
 fn assessment_author(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     warnings: &HeldPilotWarnings,
 ) -> Result<Option<String>, OrbitError> {
     let Some(run_id) = &warnings.pilot_run_id else {
@@ -234,7 +234,9 @@ fn assessment_author(
     Ok(crate::app::port::TaskJob(runtime)
         .stored_run_state(run_id)?
         .as_ref()
-        .and_then(|state| crate::app::port::TaskDistributed(runtime).pilot_assessment_crew(state)))
+        .and_then(|state| {
+            crate::app::port::TaskDistributed(runtime.base()).pilot_assessment_crew(state)
+        }))
 }
 
 /// `task`'s triager: a draw from the subject's `workflow.purpose_crews` pool,
@@ -245,7 +247,7 @@ fn assessment_author(
 /// another. With none eligible, preparation fails with
 /// `inspection_crew_unavailable` before any triager launches.
 fn triager(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     subject: Subject,
     task: &Task,
     author: Option<&str>,

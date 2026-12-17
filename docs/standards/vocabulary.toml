@@ -1,0 +1,47 @@
+[profile.rust]
+title = "Rust source"
+kind = "language"
+detect = ["**/*.rs"]
+means = "The repository holds Rust source it builds or ships"
+
+[profile.cli]
+title = "Command-line tool"
+kind = "surface"
+detect = []
+means = "The repository ships a command-line tool"
+
+[profile.service]
+title = "Service"
+kind = "surface"
+detect = []
+means = "The repository runs a local or network service surface"
+
+[profile.stateful]
+title = "Stateful"
+kind = "property"
+detect = []
+means = "The repository persists durable state across runs"
+
+[profile.ui]
+title = "User interface"
+kind = "surface"
+detect = []
+means = "The repository renders an operator- or user-facing screen"
+
+[topic.docs]
+title = "Repository and agent documentation"
+
+[topic.errors]
+title = "Errors and failure reporting"
+
+[topic.formatting]
+title = "Code formatting"
+
+[topic.naming]
+title = "Naming conventions"
+
+[topic.style]
+title = "Source style and layout"
+
+[topic.ux]
+title = "User experience across surfaces"

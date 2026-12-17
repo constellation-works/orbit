@@ -26,7 +26,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use super::super::DispatchError;
+use crate::activity_job::workspace::DispatchError;
 
 /// The intent file's schema version, named in the leaf's input.
 pub(crate) const RESOLUTION_INTENT_SCHEMA_VERSION: u32 = 1;

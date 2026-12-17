@@ -17,9 +17,10 @@ use orbit_types::task::{LegacyContextPruningRecord, Task, TaskHistoryEntry, Task
 
 use super::TaskRecordUpdateParams;
 use super::paths::{context_files_restored_history_entry, context_workspace_root};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecords;
+use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::base::path::declared_context::{DeclaredContextFiles, declared_context_files};
 
 /// Statuses the context repair sweep reads when the caller names none.
@@ -82,7 +83,7 @@ pub struct ContextRepairCandidate {
 /// a valid declaration for work that will create it, and pruning it
 /// silently shrank the footprint the task's locks protect.
 pub fn sweep_context_repairs(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     statuses: &[TaskStatus],
     restore: bool,
 ) -> Result<Vec<ContextRepairCandidate>, OrbitError> {
@@ -104,7 +105,7 @@ pub fn sweep_context_repairs(
             let restoration = plan_context_file_restore(rt, &task.id)?;
             (task, restoration)
         };
-        let declared = declared_context_surface(rt, &task);
+        let declared = declared_context_surface(rt.base(), &task);
         let empty_surface = declared.retained.is_empty();
         if restoration.is_empty() && declared.invalid.is_empty() && !empty_surface {
             continue;
@@ -122,12 +123,12 @@ pub fn sweep_context_repairs(
 /// Report the history-backed restoration available for one task without
 /// writing anything.
 pub fn plan_context_file_restore(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
 ) -> Result<ContextFileRestoration, OrbitError> {
     let task = task::get_task(rt, id)?;
     let history = task::get_task_history(rt, id)?;
-    Ok(compute_context_file_restore(rt, &task, &history))
+    Ok(compute_context_file_restore(rt.base(), &task, &history))
 }
 
 /// Re-declare the selectors this task's pruning history recorded as
@@ -138,21 +139,21 @@ pub fn plan_context_file_restore(
 /// write, so a concurrent edit cannot be overwritten by a restoration
 /// decided against an older snapshot.
 pub fn restore_pruned_context_files(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
 ) -> Result<(Task, ContextFileRestoration), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     task::with_task_write_locked(rt, id, || {
         let task = task::get_task(rt, id)?;
         let history = task::get_task_history(rt, id)?;
-        let restoration = compute_context_file_restore(rt, &task, &history);
+        let restoration = compute_context_file_restore(rt.base(), &task, &history);
         if restoration.restored.is_empty() {
             return Ok((task, restoration));
         }
 
         let mut context_files = task.context_files.clone();
         context_files.extend(restoration.restored.iter().cloned());
-        let actor = rt.actor().resolve_write_label(None, None)?;
+        let actor = rt.base().actor().resolve_write_label(None, None)?;
         let history_entry =
             context_files_restored_history_entry(actor.as_str(), &restoration.restored);
         let updated = rt.stores().task_records().update(
@@ -179,13 +180,13 @@ pub fn restore_pruned_context_files(
 ///
 /// Operator surfaces use it to separate "declares nothing" from "declares
 /// something unusable": the two need different repairs before admission.
-pub fn declared_context_surface(rt: &OrbitRuntime, task: &Task) -> DeclaredContextFiles {
+pub fn declared_context_surface(rt: &Base, task: &Task) -> DeclaredContextFiles {
     let workspace_root = context_workspace_root(&rt.paths().repo_root, None);
     declared_context_files(&task.context_files, &workspace_root)
 }
 
 fn compute_context_file_restore(
-    rt: &OrbitRuntime,
+    rt: &Base,
     task: &Task,
     history: &[TaskHistoryEntry],
 ) -> ContextFileRestoration {

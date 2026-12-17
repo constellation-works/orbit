@@ -8,9 +8,9 @@ use orbit_types::workflow::automation::*;
 use orbit_types::workflow::{AutoTaskDefinition, RoutineDefinition};
 
 use super::{AutomationReviewPort, SourceCache, consumer_key, direct, ownership, provider, stall};
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::{members, source, task};
+use crate::runtime::Run;
 
 enum Action<'a> {
     Task(&'a AutoTaskDefinition),
@@ -18,8 +18,10 @@ enum Action<'a> {
 }
 
 struct Host<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     action: Action<'a>,
+    coverage: CoverageClass,
+    classifies_security_risk: bool,
     dry_run: bool,
     source: source::Source<'a>,
 }
@@ -57,7 +59,8 @@ impl DeliveryHost for Host<'_> {
             return Ok(Some(held));
         }
         if let Action::Task(definition) = self.action {
-            return auto_task_admission_deferral(self.runtime, definition).map_err(Into::into);
+            return auto_task_admission_deferral(self.runtime.host(), definition)
+                .map_err(Into::into);
         }
 
         Ok(None)
@@ -83,11 +86,15 @@ impl DeliveryHost for Host<'_> {
     ) -> Result<delivery::recovery::HistoryReplayInput, AutomationError> {
         let receipts = self
             .runtime
+            .stored()
             .sqlite_store()?
             .read()
             .and_then(|snapshot| snapshot.automation().receipt_count(&state.consumer))?;
         let (mut page, record) = self.source.replay_history(branch, state, receipts)?;
-        provider::attribute(self.runtime, &mut page.deliveries)?;
+        provider::attribute(self.runtime.stored(), &mut page.deliveries)?;
+        if self.classifies_security_risk {
+            self.source.populate_delivery_paths(&mut page)?;
+        }
 
         Ok(delivery::recovery::HistoryReplayInput { page, record })
     }
@@ -110,7 +117,7 @@ impl DeliveryHost for Host<'_> {
         &self,
         report: &delivery::stall::StallReport<'_>,
     ) -> Result<Option<String>, AutomationError> {
-        stall::report(self.runtime, report).map_err(Into::into)
+        stall::report(self.runtime.host(), report).map_err(Into::into)
     }
 
     fn adopts_settings(&self) -> bool {
@@ -122,7 +129,7 @@ impl DeliveryHost for Host<'_> {
         &self,
         report: &delivery::adopt::AdoptionReport<'_>,
     ) -> Result<Option<String>, AutomationError> {
-        stall::report_adoption(self.runtime, report).map_err(Into::into)
+        stall::report_adoption(self.runtime.host(), report).map_err(Into::into)
     }
 
     fn head(&self, branch: &str) -> Result<(String, SourceRevision), AutomationError> {
@@ -141,30 +148,43 @@ impl DeliveryHost for Host<'_> {
         let mut page = self.source.observe(branch, state)?;
         direct::observe(
             &self.source,
-            &self.runtime.sqlite_store()?,
+            &self.runtime.stored().sqlite_store()?,
             state,
             &mut page,
         )?;
-        provider::attribute(self.runtime, &mut page.deliveries)?;
-        // [ORB-11333] Accepted before-PR certificates become exclusions only
-        // after the shared rule proves the landed trees; the evaluator then
-        // applies them for review consumers alone.
-        crate::app::port::AutomationReview(self.runtime).certified_review_exclusions(
-            &self.source,
-            state,
-            &mut page,
-            self.dry_run,
-        )?;
+        provider::attribute(self.runtime.stored(), &mut page.deliveries)?;
+        if self.coverage == CoverageClass::ScopedSecurityReviewV1 {
+            // Scoped security review includes unattributed/manual commits and
+            // never excludes landings on ordinary before-PR or skip-review tags.
+            self.source
+                .promote_unattributed_commits(branch, state, &mut page)?;
+        } else {
+            // [ORB-11333] Accepted before-PR certificates become exclusions only
+            // after the shared rule proves the landed trees; the evaluator then
+            // applies them for review consumers alone.
+            crate::app::port::AutomationReview(self.runtime).certified_review_exclusions(
+                &self.source,
+                state,
+                &mut page,
+                self.dry_run,
+            )?;
+        }
+        if self.classifies_security_risk {
+            self.source.populate_delivery_paths(&mut page)?;
+        }
 
         Ok(page)
     }
 
     fn admit(&self, attempt: &BatchAttempt) -> Result<String, AutomationError> {
-        self.runtime.ensure_coordination_task_write_permitted()?;
+        self.runtime
+            .stored()
+            .ensure_coordination_task_write_permitted()?;
 
         // The claim this host was handed must still be the one recorded.
         let state = self
             .runtime
+            .stored()
             .sqlite_store()?
             .read()
             .and_then(|snapshot| snapshot.automation().state(&attempt.batch.consumer))?
@@ -206,9 +226,10 @@ impl DeliveryHost for Host<'_> {
             return Ok(Some(id.clone()));
         }
         match self.action {
-            Action::Task(_) => task::action_id(self.runtime, attempt).map_err(Into::into),
+            Action::Task(_) => task::action_id(self.runtime.stored(), attempt).map_err(Into::into),
             Action::Job(_) => self
                 .runtime
+                .stored()
                 .stores()
                 .jobs()
                 .automation_job_for_key(&attempt.action_key)
@@ -218,7 +239,7 @@ impl DeliveryHost for Host<'_> {
 }
 
 pub fn evaluate_auto_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -227,13 +248,14 @@ pub fn evaluate_auto_task(
 }
 
 pub(crate) fn evaluate_auto_task_with_cache(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
     cache: Option<&SourceCache>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
-    let (ownership, trigger, epoch) = ownership::resolve_delivery_auto_task(runtime, definition)?;
+    let (ownership, trigger, epoch) =
+        ownership::resolve_delivery_auto_task(runtime.stored(), definition)?;
 
     evaluate(
         runtime,
@@ -241,10 +263,10 @@ pub(crate) fn evaluate_auto_task_with_cache(
         ownership,
         cache,
         delivery::Evaluation {
-            consumer: &consumer_key(runtime, "auto-task", &definition.name)?,
+            consumer: &consumer_key(runtime.stored(), "auto-task", &definition.name)?,
             epoch: &epoch,
             trigger: &trigger,
-            enabled: super::auto_task_enabled(runtime, definition),
+            enabled: super::auto_task_enabled(runtime.base(), definition),
             dry_run,
             now,
         },
@@ -253,7 +275,7 @@ pub(crate) fn evaluate_auto_task_with_cache(
 
 #[cfg(feature = "test-support")]
 pub fn evaluate_routine(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -262,7 +284,7 @@ pub fn evaluate_routine(
 }
 
 pub(crate) fn evaluate_routine_with_cache(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -273,7 +295,7 @@ pub(crate) fn evaluate_routine_with_cache(
     }
 
     let (ownership, effective_trigger, epoch) =
-        ownership::resolve_delivery_routine(runtime, definition)?;
+        ownership::resolve_delivery_routine(runtime.stored(), definition)?;
 
     evaluate(
         runtime,
@@ -281,7 +303,7 @@ pub(crate) fn evaluate_routine_with_cache(
         ownership,
         cache,
         delivery::Evaluation {
-            consumer: &consumer_key(runtime, "routine", &definition.name)?,
+            consumer: &consumer_key(runtime.stored(), "routine", &definition.name)?,
             epoch: &epoch,
             trigger: &effective_trigger,
             enabled: definition.enabled,
@@ -292,7 +314,7 @@ pub(crate) fn evaluate_routine_with_cache(
 }
 
 fn evaluate(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: Action<'_>,
     ownership: DeliveryOwnership,
     cache: Option<&SourceCache>,
@@ -304,22 +326,24 @@ fn evaluate(
     // consumer/baseline.
     request.enabled &= ownership.owned_here;
 
-    let store = runtime.sqlite_store()?;
+    let store = runtime.stored().sqlite_store()?;
     let host = Host {
         runtime,
         action,
+        coverage: request.trigger.coverage,
+        classifies_security_risk: request.trigger.classifies_security_risk(),
         dry_run: request.dry_run,
         source: match cache {
             Some(cache) => source::Source::with_cache(
-                &runtime.paths().repo_root,
+                &runtime.base().paths().repo_root,
                 cache,
                 request.now,
-                runtime.execution_env_policy().process_env(),
+                runtime.base().environment().delivery_environment(),
             ),
             None => source::Source::at(
-                &runtime.paths().repo_root,
+                &runtime.base().paths().repo_root,
                 request.now,
-                runtime.execution_env_policy().process_env(),
+                runtime.base().environment().delivery_environment(),
             ),
         },
     };
@@ -347,7 +371,7 @@ fn evaluate(
 /// only way past an action whose liveness cannot be proved. Inspection verifies
 /// evidence against existing refs and never fetches from origin.
 pub(super) fn auto_task_action_liveness(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     state: Option<&AutomationState>,
     now: DateTime<Utc>,
@@ -355,13 +379,20 @@ pub(super) fn auto_task_action_liveness(
     let Some(state) = state else {
         return orbit_automation::delivery::ActionLiveness::default();
     };
+    let (coverage, classifies_security_risk) = state
+        .trigger
+        .as_ref()
+        .map(|trigger| (trigger.coverage, trigger.classifies_security_risk()))
+        .unwrap_or((CoverageClass::LandedCodeReviewV1, false));
     let host = Host {
         runtime,
         action: Action::Task(definition),
+        coverage,
+        classifies_security_risk,
         dry_run: true,
         source: source::Source::read_only(
-            &runtime.paths().repo_root,
-            runtime.execution_env_policy().process_env(),
+            &runtime.base().paths().repo_root,
+            runtime.base().environment().delivery_environment(),
         ),
     };
 
@@ -376,7 +407,7 @@ pub(super) fn auto_task_action_liveness(
 }
 
 pub(super) fn auto_task_admission_deferral(
-    runtime: &OrbitRuntime,
+    runtime: &crate::runtime::Host,
     definition: &AutoTaskDefinition,
 ) -> Result<Option<String>, OrbitError> {
     // Before skip_if_open, and before the evaluator claims the batch. A

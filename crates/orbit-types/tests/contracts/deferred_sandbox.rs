@@ -184,10 +184,22 @@ fn a_bubblewrap_deferral_is_derived_from_the_summary_and_orbits_probe() {
             tests_run: 42,
             base: BASE.to_string(),
             notices: notices.to_vec(),
+            bubblewrap_tests: Vec::new(),
             probe: refused_bwrap_probe(),
             other_probes: Vec::new(),
         }
     );
+}
+
+#[test]
+fn a_deferral_admits_only_recorded_nextest_identities() {
+    let mut report = summary(&[bwrap_notice()]);
+    let actual = "orbit-core::runtime setup::carrier";
+    report["executed_tests"] = json!([actual, "orbit-core::runtime setup::unrelated"]);
+    report["bubblewrap_tests"] =
+        json!([actual, "orbit-core::runtime setup::absent", "unqualified"]);
+    let record = derive(summary_handoff(), &report, refused_bwrap_probe()).unwrap();
+    assert_eq!(record.bubblewrap_tests, [actual]);
 }
 
 #[test]
@@ -323,6 +335,7 @@ fn a_seatbelt_and_ps_denied_gate_derives_one_record_naming_both_probes() {
             tests_run: 42,
             base: BASE.to_string(),
             notices: notices.to_vec(),
+            bubblewrap_tests: Vec::new(),
             probe: refused_seatbelt_probe(),
             other_probes: vec![refused_ps_probe()],
         }

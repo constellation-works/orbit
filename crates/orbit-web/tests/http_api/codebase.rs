@@ -79,7 +79,7 @@ const NEAR_ELEVEN: [&str; 11] = [
 /// Empty source files in the fixture checkout, so lock reservations and the
 /// `absent_at_head` marker see them as live.
 fn touch(fixture: &Fixture, files: &[&str]) {
-    let root = fixture.runtime.paths().repo_root.clone();
+    let root = fixture.runtime.base().paths().repo_root.clone();
     for file in files {
         fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
         fs::write(root.join(file), "").unwrap();
@@ -94,7 +94,8 @@ fn shared_file_tasks<const N: usize>(fixture: &Fixture, titles: [&str; N]) -> [S
 
 /// Run the `orbit.codebase` tool with `input` and unwrap its payload.
 fn codebase_tool(fixture: &Fixture, input: Value) -> Value {
-    fixture.runtime.run_tool("orbit.codebase", input).unwrap()
+    orbit_core::adapter::tool_execution::run_tool(&fixture.runtime, "orbit.codebase", input)
+        .unwrap()
 }
 
 /// The count of tasks per block cause, an actor-attributed cause as `cause:actor`.
@@ -293,13 +294,12 @@ analytics_test!(
             assert_eq!(request(&waiter)["reserved"], false);
         }
         assert_eq!(request(&leaver)["reserved"], false);
-        fixture
-            .runtime
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": leaver, "status": "archived"}),
-            )
-            .unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            &fixture.runtime,
+            "orbit.task.update",
+            json!({"id": leaver, "status": "archived"}),
+        )
+        .unwrap();
         orbit_core::test_support::EngineHost::new(&fixture.runtime)
             .run_deterministic(
                 "release_locks",
@@ -322,10 +322,12 @@ analytics_test!(
         };
         let waiter_denials = denied_at(&waiter);
         assert_eq!(waiter_denials.len(), 3);
-        let locks = fixture
-            .runtime
-            .run_tool("orbit.task.locks", json!({}))
-            .unwrap();
+        let locks = orbit_core::adapter::tool_execution::run_tool(
+            &fixture.runtime,
+            "orbit.task.locks",
+            json!({}),
+        )
+        .unwrap();
         let granted_at = items(&locks["by_reservation"])
             .iter()
             .find(|reservation| reservation["reservation_id"] == admitted["reservation_id"])
@@ -838,6 +840,18 @@ analytics_test!(
                 assert_eq!(lock["contending_tasks"], contenders, "{lock}");
                 assert_eq!(lock["reservations"], reservations, "{lock}");
                 assert_eq!(lock["denials"], denials, "{lock}");
+                if support == 1 && path == "src/run-lock.rs" {
+                    assert_eq!(lock["wait"], Value::Null, "file-only denial: {lock}");
+                    assert!(
+                        body["lock_contention"]["rows_by_wait"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .all(|wait_row| wait_row["path"] != path),
+                        "file-only denial is supported in the rate rows but has no wait episode: {}",
+                        body["lock_contention"]
+                    );
+                }
             }
         }
         let strict = analytics(&server, "window=all&min_support=3");
@@ -1157,7 +1171,7 @@ analytics_test!(
             "{changed}"
         );
 
-        let store = fixture.runtime.sqlite_store().unwrap();
+        let store = fixture.runtime.stored().sqlite_store().unwrap();
         let connection = store.connection();
         connection
             .lock()
@@ -1335,7 +1349,8 @@ analytics_test!(
             json!({"action": "show", "path": "src", "rollup": "dir", "min_support": 1 }),
         );
         assert_eq!(by_dir["path"], "src/");
-        let unknown = fixture.runtime.run_tool(
+        let unknown = orbit_core::adapter::tool_execution::run_tool(
+            &fixture.runtime,
             "orbit.codebase",
             json!({"action": "show", "path": "src/absent.rs", "min_support": 1 }),
         );
@@ -1702,10 +1717,12 @@ prefixes = ["crates/orbit-store/"]
             if let Some(layer) = layer {
                 query["layer"] = json!(layer);
             }
-            let detail = fixture
-                .runtime
-                .run_tool("orbit.codebase.show", query.clone())
-                .unwrap();
+            let detail = orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.codebase.show",
+                query.clone(),
+            )
+            .unwrap();
             let trace: Vec<Value> = fs::read_to_string(&trace_path)
                 .unwrap()
                 .lines()
@@ -1732,10 +1749,12 @@ prefixes = ["crates/orbit-store/"]
                 "history-only Show must not observe delivery for receipt-less done tasks: {trace:?}"
             );
             query.as_object_mut().unwrap().remove("path");
-            let analytics = fixture
-                .runtime
-                .run_tool("orbit.codebase.analytics", query)
-                .unwrap();
+            let analytics = orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.codebase.analytics",
+                query,
+            )
+            .unwrap();
             let standing = &detail["rankings"]["regressions"];
             let ranked = row(&analytics["regressions"], area).unwrap();
             for count in ["numerator", "denominator"] {
@@ -1900,7 +1919,8 @@ prefixes = ["crates/orbit-store/"]
             let bad = codebase_get(&server, endpoint, &format!("path={area}&layer=frontend"));
             assert_eq!(bad.status(), 400, "an unknown layer is refused");
         }
-        let bad = fixture.runtime.run_tool(
+        let bad = orbit_core::adapter::tool_execution::run_tool(
+            &fixture.runtime,
             "orbit.codebase",
             json!({"action": "analytics", "escape": "missed" }),
         );
@@ -2301,7 +2321,7 @@ analytics_test!(
 
         // A row stored by the previous format, which read only owner
         // landings, is recomputed rather than reused.
-        let store = fixture.runtime.sqlite_store().unwrap();
+        let store = fixture.runtime.stored().sqlite_store().unwrap();
         let stale = store
         .connection()
         .lock()
@@ -2324,7 +2344,25 @@ analytics_test!(
     lock_contention_survives_audit_gc_and_upgrade_backfill,
     |fixture| {
         let at = Utc::now() - Duration::days(75);
-        reserve(&fixture, "old-reservation", "HF-1", &["src/shared.rs"], at);
+        // The retained denials need eligible requesters, including the one
+        // whose backlog entry predates the original audit record.
+        let old = add(&fixture, "old requester", &[], vec![]);
+        let current = add(&fixture, "current requester", &[], vec![]);
+        append_event(
+            &fixture,
+            &old,
+            at - Duration::hours(1),
+            "approved",
+            None,
+            Some(TaskStatus::Backlog),
+        );
+        reserve(
+            &fixture,
+            "old-reservation",
+            "HF-999",
+            &["src/shared.rs"],
+            at,
+        );
         super::support::rewind_retention_analytics(&fixture);
         // These old rows predate the upgrade; unscoped and foreign rows must
         // not become local evidence merely because they name the same path.
@@ -2336,7 +2374,7 @@ analytics_test!(
             lock_denial_in_workspace(
                 &fixture,
                 index,
-                Some("HF-2"),
+                Some(&old),
                 None,
                 "src/shared.rs",
                 workspace,
@@ -2344,6 +2382,7 @@ analytics_test!(
         }
         fixture
             .runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
@@ -2356,7 +2395,7 @@ analytics_test!(
         super::support::upgrade_retention_analytics(&fixture);
         super::support::upgrade_retention_analytics(&fixture); // backfill runs once
         // A post-upgrade attempt exercises the ongoing durable write, too.
-        lock_denial(&fixture, 3, Some("HF-3"), None, "src/shared.rs");
+        lock_denial(&fixture, 3, Some(&current), None, "src/shared.rs");
         let read = |window: &str| {
             // A fresh server avoids the dashboard facts cache masking a prune.
             analytics(
@@ -2376,7 +2415,7 @@ analytics_test!(
             assert_eq!(lock["numerator"], 2);
             assert_eq!(lock["denominator"], 3);
         }
-        let gc = gc::gc_audit(&fixture.runtime, true, Some(60)).unwrap();
+        let gc = gc::gc_audit(fixture.runtime.stored(), true, Some(60)).unwrap();
         assert_eq!(gc.tables[0].rows_removed, 3);
         for (window, expected) in ["90d", "all"].into_iter().zip(before) {
             let after = read(window);
@@ -2561,6 +2600,7 @@ fn landed_row(fixture: &Fixture, task_id: &str, seq: usize, lines: u64) {
     };
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {

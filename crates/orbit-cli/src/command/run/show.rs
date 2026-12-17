@@ -47,8 +47,10 @@ pub struct RunShowArgs {
     #[arg(long)]
     pub no_reconcile: bool,
 
-    /// Also list the catalog layer of every job and activity reference; by
-    /// default only references that did not resolve to a shipped definition
+    /// Also list the catalog layer of every job and activity reference
+    ///
+    /// By default only references that did not resolve to a shipped
+    /// definition are listed.
     #[arg(long)]
     pub verbose: bool,
 }
@@ -94,6 +96,8 @@ pub(crate) fn run_show_payload(
         tag_instructions,
         display_steps,
         root_causes,
+        delivery_holds,
+        delivery_hold_scan_errors,
         lock_holders,
         drain_summary,
         catalog_layers,
@@ -106,6 +110,7 @@ pub(crate) fn run_show_payload(
         waiting_tasks,
         worker_limit,
         url,
+        binding,
     } = *detail;
     let steps_source = display_steps.source;
     let rescue_candidate = state
@@ -125,9 +130,20 @@ pub(crate) fn run_show_payload(
         provider_processes.last(),
     ))
     .unwrap_or(Value::Null);
+    // The owner-issued run binding and whether it still admits its plugin's
+    // calls; null for an unbound run.
+    run_projection["binding"] = binding
+        .as_ref()
+        .map(orbit_core::app::run::RunBindingView::to_json)
+        .unwrap_or(Value::Null);
     // Which catalog layer answered for each reference this run's job makes,
     // and what that layer shadowed. A plugin activity a workspace file
     // overrides is otherwise invisible (plugins design §8).
+    let visible_state = state.as_ref().map(|state| {
+        let mut state = state.clone();
+        state.terminal_pipeline_compressed = false;
+        state
+    });
     let mut doc = json!({
         "run": run_projection,
         "recovery_attempts": recovery.to_json(),
@@ -136,7 +152,7 @@ pub(crate) fn run_show_payload(
             .iter()
             .map(CatalogReferenceLayer::to_json)
             .collect::<Vec<_>>(),
-        "pipeline_state": state,
+        "pipeline_state": visible_state,
         "rescue_candidate": rescue_candidate,
         // The steps the view below renders, whichever source answered. The
         // record's own `run.steps` stay exactly as stored, so a caller can
@@ -148,6 +164,8 @@ pub(crate) fn run_show_payload(
         "drain_summary": drain_summary.as_ref().map(|summary| summary.to_json()),
         "waiting_on_lock_holders": lock_holders,
         "root_cause": root_causes.first().map(RunFailureCause::to_leaf_json),
+        "delivery_holds": delivery_holds,
+        "delivery_hold_scan_errors": delivery_hold_scan_errors,
         "additional_root_causes": root_causes
             .get(1..)
             .unwrap_or_default()
@@ -171,6 +189,17 @@ pub(crate) fn run_show_payload(
 
     let mut header =
         run_header_text_with_lock_holders(&run, state.as_ref(), &lock_holders, url.as_deref());
+    if let Some(actor) = state
+        .as_ref()
+        .and_then(|state| state.trigger.as_ref())
+        .and_then(|trigger| trigger.actor.as_deref())
+    {
+        header.push_str(&format!("\nStarted by: {actor}"));
+    }
+    if let Some(view) = &binding {
+        header.push('\n');
+        header.push_str(&binding_line(view));
+    }
     if checkpoint_unreadable {
         header.push_str(&format!(
             "\n{} pipeline checkpoint unreadable; pipeline state omitted",
@@ -338,6 +367,30 @@ pub(crate) fn run_show_payload(
     if !cause_lines.is_empty() {
         header.push('\n');
         header.push_str(&cause_lines.join("\n"));
+    }
+    for hold in &delivery_holds {
+        let tasks = hold["task_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        header.push_str(&format!(
+            "\nDelivery held: {} run {} ({})\n  {}\n  {}",
+            tasks,
+            hold["run_id"].as_str().unwrap_or("-"),
+            hold["code"].as_str().unwrap_or("held"),
+            hold["message"].as_str().unwrap_or(""),
+            hold["next"].as_str().unwrap_or("")
+        ));
+    }
+    for error in &delivery_hold_scan_errors {
+        header.push_str(&format!(
+            "\nDelivery hold scan incomplete for {}: {}",
+            error["run_id"].as_str().unwrap_or("-"),
+            error["error"].as_str().unwrap_or("unknown error")
+        ));
     }
     if let Some(leaf) = resumable_leaf {
         header.push_str(&format!("\n{} the failed work ran in {leaf}; `orbit job resume {leaf}` retries it, while resuming this run only re-checks that child's failure", crate::output::common::color::bold("Resume:")));
@@ -517,6 +570,29 @@ pub(crate) fn run_show_payload(
 /// what decided it [ORB-16572]. Pull supervisors display their local config
 /// separately because the owner decides each claim's review; legacy claimed
 /// leaves without a persisted `review_layer` fall back to `pull_claim`.
+/// One header line for a bound run: the binding, its state and expiry, and
+/// what it carries for its plugin.
+fn binding_line(view: &orbit_core::app::run::RunBindingView) -> String {
+    let binding = &view.binding;
+    let actor = binding.actor.as_ref().map_or_else(
+        || "unresolved".to_string(),
+        |actor| format!("{} ({}/{})", actor.crew, actor.provider, actor.model),
+    );
+    format!(
+        "{} {} ({}; expires {}) for plugin {}: subject {}, role {}, mandate {}, actor {}, revision {}",
+        crate::output::common::color::bold("Binding:"),
+        binding.id,
+        view.state,
+        binding.expires_at.to_rfc3339(),
+        binding.plugin,
+        binding.subject,
+        binding.role,
+        binding.mandate,
+        actor,
+        binding.revision,
+    )
+}
+
 fn review_layer_line(
     layer: &Value,
     claimed_owner_timing: Option<orbit_types::workflow::ReviewTiming>,

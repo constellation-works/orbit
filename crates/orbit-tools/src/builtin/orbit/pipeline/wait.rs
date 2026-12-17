@@ -11,7 +11,8 @@ impl Tool for OrbitPipelineWaitTool {
         let parameters = vec![
             ToolParam {
                 name: "run_ids".to_string(),
-                description: "One or more run IDs to wait for as a string or array of strings."
+                description: "One or more run IDs to wait for, as a string or array of strings: \
+                    the run_id that orbit.pipeline.invoke returns, or a run ID from orbit.run."
                     .to_string(),
                 param_type: "string_list".to_string(),
                 required: true,
@@ -40,10 +41,11 @@ impl Tool for OrbitPipelineWaitTool {
                 .to_string(),
             parameters,
             builtin: true,
+            additional_properties: None,
         }
     }
 
     fn execute(&self, ctx: &ToolContext, input: Value) -> Result<Value, OrbitError> {
-        super::super::execute_host_action(ctx, input, OrbitBuiltinAction::PipelineWait)
+        crate::builtin::orbit::execute_host_action(ctx, input, OrbitBuiltinAction::PipelineWait)
     }
 }

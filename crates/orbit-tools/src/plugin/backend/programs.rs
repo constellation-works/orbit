@@ -146,6 +146,20 @@ impl PluginBackendSpec {
     }
 }
 
+/// One declared program as a single lookup selected it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedProgramEntry {
+    /// The path a caller runs: the declared absolute path as written, or the
+    /// first absolute `PATH` entry holding an executable file of that name
+    /// (a rustup proxy keeps its own spelling here).
+    pub(crate) invoked: PathBuf,
+    /// `invoked`'s canonical executable file, which a Landlock rule binds.
+    pub(crate) target: PathBuf,
+    /// Whether `invoked` came from a `PATH` search rather than the
+    /// declaration.
+    pub(crate) searched: bool,
+}
+
 /// Whether a declared entry is a bare name the child finds on its `PATH`
 /// (`uv`), rather than an absolute path it runs as written.
 pub(super) fn is_bare_program_name(name: &str) -> bool {
@@ -200,14 +214,18 @@ pub fn resolve_declared_programs(
 /// through `search_path` the way a shell would, and either way to the
 /// canonical executable file a Landlock rule binds.
 ///
-/// Recording the canonical path means a symbolic link retargeted after
-/// consent is not followed silently: the recorded path stops matching and
-/// the program is not granted until the operator re-enables the plugin.
+/// Recording the canonical path means a `PATH` alias retargeted after
+/// consent is not followed silently: a pinned grant keeps naming the recorded
+/// executable, which stays usable while it is still its own canonical
+/// executable file, and the alias's new target is not granted until the
+/// operator re-enables the plugin. A recorded target that is itself replaced
+/// (removed, or turned into a link) stops matching. Only operator-approved
+/// follow consent carries a grant to an alias's new target.
 pub fn resolve_declared_program(
     program: &str,
     search_path: Option<&OsStr>,
 ) -> Result<PathBuf, String> {
-    resolve_program_with_link(program, search_path).map(|(target, _)| target)
+    resolve_program_entry(program, search_path).map(|entry| entry.target)
 }
 
 /// Resolve a program for consent and retain a symbolic link at the selected
@@ -216,6 +234,20 @@ pub fn resolve_program_with_link(
     program: &str,
     search_path: Option<&OsStr>,
 ) -> Result<(PathBuf, Option<PathBuf>), String> {
+    let entry = resolve_program_entry(program, search_path)?;
+    let link = (entry.searched
+        && std::fs::symlink_metadata(&entry.invoked).is_ok_and(|metadata| metadata.is_symlink()))
+    .then_some(entry.invoked);
+    Ok((entry.target, link))
+}
+
+/// The one selection rule every lookup of a declared program shares, so the
+/// spelling a caller shows and the target it records always come from the
+/// same entry: a non-executable file earlier on `PATH` is skipped for both.
+pub(crate) fn resolve_program_entry(
+    program: &str,
+    search_path: Option<&OsStr>,
+) -> Result<ResolvedProgramEntry, String> {
     let program = program.trim();
     if program.is_empty() {
         return Err("the entry is empty".to_string());
@@ -228,7 +260,11 @@ pub fn resolve_program_with_link(
                   an absolute path"
             ));
         }
-        return canonical_executable(path).map(|target| (target, None));
+        return canonical_executable(path).map(|target| ResolvedProgramEntry {
+            invoked: path.to_path_buf(),
+            target,
+            searched: false,
+        });
     }
     let Some(search_path) = search_path else {
         return Err("PATH is not set in the enabling environment".to_string());
@@ -240,10 +276,11 @@ pub fn resolve_program_with_link(
         .find(|candidate| executable_file_problem(candidate).is_none())
         .ok_or_else(|| format!("`{program}` is not an executable file on PATH"))?;
     let target = canonical_executable(&candidate)?;
-    let link = std::fs::symlink_metadata(&candidate)
-        .is_ok_and(|metadata| metadata.is_symlink())
-        .then_some(candidate);
-    Ok((target, link))
+    Ok(ResolvedProgramEntry {
+        invoked: candidate,
+        target,
+        searched: true,
+    })
 }
 
 /// The status of every declared program given what was recorded for it.

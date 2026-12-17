@@ -6,10 +6,10 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-use super::super::drains::drain_run_id;
 use super::pool::{DEFAULT_POLL_SLEEP_SECONDS, templated_u64};
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::unit::admission::PassError;
+use crate::unit::workspace_auto::drains::drain_run_id;
 
 /// Consecutive admission passes a drain defers on a busy store lock before it
 /// fails with that cause. A deferred pass has already waited out one lock
@@ -45,7 +45,7 @@ const LOCK_BUSY_PASS_CODE: &str = orbit_common::LOCK_BUSY_ERROR_CODE;
 /// still waits and retries within its existing window; it cannot count that
 /// pass durably until the store accepts writes again.
 pub(super) fn defer_lock_busy_pass(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     input: &Value,
     error: PassError,

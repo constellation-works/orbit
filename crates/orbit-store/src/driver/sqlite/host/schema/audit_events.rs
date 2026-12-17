@@ -5,6 +5,20 @@ use rusqlite::Connection;
 
 use super::introspect::{add_column_if_missing, table_exists, table_has_column};
 
+/// Drop indexes on projected command-audit fields without lookup predicates.
+pub(super) fn apply_prune_unused_command_audit_indexes(
+    conn: &Connection,
+) -> Result<(), OrbitError> {
+    conn.execute_batch(
+        "DROP INDEX IF EXISTS idx_audit_events_task_id;
+         DROP INDEX IF EXISTS idx_audit_events_trace_id;
+         DROP INDEX IF EXISTS idx_audit_events_actor;
+         DROP INDEX IF EXISTS idx_audit_events_self_reported_actor;
+         DROP INDEX IF EXISTS idx_audit_events_plugin_name;",
+    )
+    .map_err(sqlite_store_error)
+}
+
 /// v7 `trusted_mcp_audit_provenance` migration (ORB-10228): additive trusted
 /// workspace, caller/process, transport, capability-set, session/call, and
 /// lease correlation for command-audit rows. Existing rows remain untouched
@@ -212,6 +226,14 @@ pub(super) fn apply_audit_tool_call_index(conn: &Connection) -> Result<(), Orbit
 pub(super) fn apply_audit_plugin_secrets(conn: &Connection) -> Result<(), OrbitError> {
     ensure_audit_events_schema_v30(conn)?;
     add_column_if_missing(conn, "audit_events", "plugin_secrets", "TEXT")
+}
+
+/// v113 `audit_plugin_binding` migration: the id and revision of the run
+/// binding a plugin call served under, as a JSON object (design
+/// `docs/design/plugins/2_design.md` §4.2, "Run bindings"). Additive: an older
+/// binary ignores the column, and every other row leaves it `NULL`.
+pub(super) fn apply_audit_plugin_binding(conn: &Connection) -> Result<(), OrbitError> {
+    add_column_if_missing(conn, "audit_events", "plugin_binding", "TEXT")
 }
 
 /// v31 `audit_plugin_secret_updates` migration: each secret a plugin-backed

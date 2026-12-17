@@ -4,17 +4,17 @@ use orbit_types::task::{self, RecordedReviewSettlement, ReviewSettlementGate};
 use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
 use serde_json::json;
 
-use crate::OrbitRuntime;
 use crate::app::review::gate::context::GateContext;
 use crate::app::review::gate::judgement::{Delivery, verdict_comment, write_artifact};
 use crate::app::task::TaskUpdateParams;
+use crate::runtime::Run;
 
 /// Give every task the certificate artifact and verdict comment, writing
 /// only what is missing so a replay after a partial publish neither loses
 /// nor duplicates evidence. A task already carrying a later attempt's
 /// certificate keeps it.
 pub(super) fn publish_certificate(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &GateContext,
     certificate: &ReviewCertificate,
 ) -> Result<(), OrbitError> {
@@ -28,8 +28,9 @@ pub(super) fn publish_certificate(
         // [ORB-15130] A before-landing comment states the PR and the status
         // the store holds when it is written, not the before-PR template.
         let delivery = if landing {
-            let current = crate::app::task::get_task(runtime, &task.id)?;
-            let merged = super::external_merge::merged_outside_orbit(runtime, context, &current);
+            let current = crate::app::task::get_task(runtime.stored(), &task.id)?;
+            let merged =
+                super::external_merge::merged_outside_orbit(runtime.host(), context, &current);
             Delivery::before_landing(&current, merged)
         } else {
             Delivery::BeforePr
@@ -43,7 +44,8 @@ pub(super) fn publish_certificate(
                 ReviewSettlementGate::BeforePr
             },
         );
-        let current = crate::app::task::get_task_artifact(runtime, &task.id, REVIEW_GATE_ARTIFACT)?;
+        let current =
+            crate::app::task::get_task_artifact(runtime.stored(), &task.id, REVIEW_GATE_ARTIFACT)?;
         let current_matches = current
             .as_ref()
             .is_some_and(|artifact| artifact.content == certificate_bytes);
@@ -70,8 +72,8 @@ pub(super) fn publish_certificate(
         // The status line may differ on a replay, so a comment already
         // posted for this attempt and verdict counts as disclosed.
         let disclosed = task::recorded_review_settlements(
-            &crate::app::task::get_task_history(runtime, &task.id)?,
-            &crate::app::task::get_task_comments(runtime, &task.id)?,
+            &crate::app::task::get_task_history(runtime.stored(), &task.id)?,
+            &crate::app::task::get_task_comments(runtime.stored(), &task.id)?,
         )
         .iter()
         .any(|(_, held)| held.same_publication(&settlement));
@@ -85,7 +87,7 @@ pub(super) fn publish_certificate(
 /// Post the verdict comment. A claimed leaf's comment crosses its binding to
 /// the owner as claim evidence [ORB-13908].
 fn post_comment(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &GateContext,
     task_id: &str,
     comment: &str,

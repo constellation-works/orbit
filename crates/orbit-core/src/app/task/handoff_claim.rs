@@ -4,14 +4,14 @@ use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_store::contract::ClaimInspection;
 use orbit_types::workflow::handoff::AcceptedHandoff;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Resolve a handoff to the claim that owns it. Claims are few and the
 /// handoff identity is a digest of the accepted record, so this is an exact
 /// match rather than a search over task state.
 pub(crate) fn landing_claim(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     handoff_id: &str,
 ) -> Result<(ClaimInspection, AcceptedHandoff), OrbitError> {
     for claim in task::resolve_execution_claims(rt)? {

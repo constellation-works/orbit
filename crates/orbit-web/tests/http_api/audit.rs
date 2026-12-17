@@ -160,7 +160,8 @@ fn audit_list_pages_through_the_window_by_cursor_and_keeps_filters() {
                 if id.starts_with("probe") {
                     event.role = "unverified".into();
                 }
-                orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                orbit_core::app::audit::record_audit_event(fixture.runtime.stored(), &event)
+                    .unwrap();
             }
             let server = fixture.server(false);
             // Every page's execution ids, in the order the cursor yields them.
@@ -223,13 +224,14 @@ fn family_drilldown_includes_model_roles_and_denials_before_paging() {
             ] {
                 let mut event = row(id, Some("orbit.task.show"), status);
                 event.role = role.into();
-                orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                orbit_core::app::audit::record_audit_event(fixture.runtime.stored(), &event)
+                    .unwrap();
             }
             // A whole newer SQL batch belongs to another family. Family and
             // status must be evaluated before offset/limit, across batches.
             for index in 0..225 {
                 orbit_core::app::audit::record_audit_event(
-                    &fixture.runtime,
+                    fixture.runtime.stored(),
                     &row(
                         &format!("other-family-{index}"),
                         Some("orbit.task.show"),
@@ -287,10 +289,11 @@ fn incident_audit_ids_return_all_requested_rows_with_workspace_scope() {
                 );
                 event.command = "task".into();
                 event.subcommand = Some("add".into());
-                orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                orbit_core::app::audit::record_audit_event(fixture.runtime.stored(), &event)
+                    .unwrap();
             }
             orbit_core::app::audit::record_audit_event(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &row(
                     "unrelated",
                     Some("orbit.task.show"),
@@ -304,10 +307,10 @@ fn incident_audit_ids_return_all_requested_rows_with_workspace_scope() {
                 AuditEventStatus::Success,
             );
             foreign.workspace_id = Some("ws_other".into());
-            orbit_core::app::audit::record_audit_event(&fixture.runtime, &foreign).unwrap();
+            orbit_core::app::audit::record_audit_event(fixture.runtime.stored(), &foreign).unwrap();
 
             let stored = orbit_core::app::audit::list_audit_events_filtered(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &AuditEventFilter {
                     limit: 100,
                     ..AuditEventFilter::default()
@@ -368,7 +371,8 @@ fn incidents_carry_the_cause_one_failure_shares_across_surfaces() {
                 event.role = role.into();
                 event.job_run_id = Some(run.into());
                 event.error_message = Some(message.into());
-                orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                orbit_core::app::audit::record_audit_event(fixture.runtime.stored(), &event)
+                    .unwrap();
             }
 
             let payload = json_ok(
@@ -443,7 +447,8 @@ fn incident_messages_are_bounded_and_the_full_text_loads_by_audit_row() {
                 );
                 event.job_run_id = Some("run-long".into());
                 event.error_message = Some(message.clone());
-                orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                orbit_core::app::audit::record_audit_event(fixture.runtime.stored(), &event)
+                    .unwrap();
             }
             let server = fixture.server(false);
             let response = server.get("/api/audit/incidents?since=24h&workspace=ws_http_fixture");
@@ -517,7 +522,7 @@ fn failure_incident_scan_coverage_reports_truncation_against_the_cap() {
         || {
             let fixture = Fixture::new();
             orbit_core::app::audit::record_audit_event(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &row(
                     "scan-0",
                     Some("orbit.workflow.run.list"),
@@ -538,7 +543,7 @@ fn failure_incident_scan_coverage_reports_truncation_against_the_cap() {
             // avoid the first response's memoized bundle.
             for index in 1..=cap {
                 orbit_core::app::audit::record_audit_event(
-                    &fixture.runtime,
+                    fixture.runtime.stored(),
                     &row(
                         &format!("scan-{index}"),
                         Some("orbit.workflow.run.list"),
@@ -584,7 +589,8 @@ fn callable_failures_reconcile_raw_classified_and_denied_rows_with_events() {
                 if index == 0 {
                     event.workspace_id = Some("ws_other".into());
                 }
-                orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                orbit_core::app::audit::record_audit_event(fixture.runtime.stored(), &event)
+                    .unwrap();
             }
             for (id, tool, status, message) in [
                 ("denied-only", Some("orbit.friction.list"), Denied, None),
@@ -608,7 +614,8 @@ fn callable_failures_reconcile_raw_classified_and_denied_rows_with_events() {
             ] {
                 let mut event = row(id, tool, status);
                 event.error_message = message.map(str::to_string);
-                orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                orbit_core::app::audit::record_audit_event(fixture.runtime.stored(), &event)
+                    .unwrap();
             }
             for (id, command, subcommand) in [
                 ("authorization", "authorization", "run-mcp"),
@@ -617,10 +624,12 @@ fn callable_failures_reconcile_raw_classified_and_denied_rows_with_events() {
                 let mut event = row(id, Some(TOOL), Failure);
                 event.command = command.into();
                 event.subcommand = Some(subcommand.into());
-                orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                orbit_core::app::audit::record_audit_event(fixture.runtime.stored(), &event)
+                    .unwrap();
             }
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .with_transaction(|tx| {
@@ -685,7 +694,7 @@ fn callable_failures_reconcile_raw_classified_and_denied_rows_with_events() {
                 .unwrap()
                 .with_timezone(&Utc);
             let incidents = orbit_core::app::audit::audit_failure_incidents(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &FailureIncidentQuery {
                     since: Some(since),
                     ..Default::default()
@@ -769,6 +778,7 @@ fn record_modeled(
     event.role = role.into();
     fixture
         .runtime
+        .stored()
         .record_audit_event_with_invocation(
             &event,
             AuditInvocationFields {
@@ -860,25 +870,30 @@ fn inactive_tool_calls_are_denied_by_registry_and_audit_classifier() {
         "audit::inactive_tool_calls_are_denied_by_registry_and_audit_classifier",
         || {
             let fixture = Fixture::new();
-            let error = fixture
-                .runtime
-                .execute_tool_command("orbit.friction.list", json!({"model":"codex"}), None, None)
-                .unwrap_err();
+            let error = orbit_core::adapter::command::execute_tool_command(
+                &fixture.runtime,
+                "orbit.friction.list",
+                json!({"model":"codex"}),
+                None,
+                None,
+            )
+            .unwrap_err();
             assert!(
                 matches!(error, OrbitError::PolicyDenied(_)),
                 "inactive tool is a policy refusal: {error}"
             );
             // The second registry refusal site is the already-set inactive toggle.
-            let error = fixture
-                .runtime
-                .enable_tool("orbit.friction.list")
-                .unwrap_err();
+            let error = orbit_core::adapter::command::enable_tool(
+                fixture.runtime.host(),
+                "orbit.friction.list",
+            )
+            .unwrap_err();
             assert!(
                 matches!(error, OrbitError::PolicyDenied(_)),
                 "inactive no-op toggle is a policy refusal: {error}"
             );
             let events = orbit_core::app::audit::list_audit_events(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 None,
                 Some("orbit.friction.list".into()),
                 None,
@@ -893,7 +908,7 @@ fn inactive_tool_calls_are_denied_by_registry_and_audit_classifier() {
             );
             assert_eq!(events[0].status, AuditEventStatus::Denied);
             let report = orbit_core::app::audit::audit_failure_incidents(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &FailureIncidentQuery::default(),
             )
             .unwrap();
@@ -914,7 +929,8 @@ fn duration_ranking_excludes_unnamed_events_before_selecting_top_tools() {
                 let tool = format!("fixture.tool.{index}");
                 let mut event = row(&tool, Some(&tool), AuditEventStatus::Success);
                 event.duration_ms = (index + 1) * 100;
-                orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                orbit_core::app::audit::record_audit_event(fixture.runtime.stored(), &event)
+                    .unwrap();
             }
             for (index, tool) in [None, Some(""), Some(" "), Some("unknown")]
                 .into_iter()
@@ -923,7 +939,8 @@ fn duration_ranking_excludes_unnamed_events_before_selecting_top_tools() {
                 let mut event = row(&format!("unnamed-{index}"), tool, AuditEventStatus::Success);
                 event.command = "job-run".into();
                 event.duration_ms = 90_000;
-                orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                orbit_core::app::audit::record_audit_event(fixture.runtime.stored(), &event)
+                    .unwrap();
             }
             let server = fixture.server(false);
             let summary =
@@ -954,7 +971,7 @@ fn zero_limit_returns_an_empty_page_with_and_without_predicates() {
             // store's internal default is visible as more than one page.
             for index in 0..250 {
                 orbit_core::app::audit::record_audit_event(
-                    &fixture.runtime,
+                    fixture.runtime.stored(),
                     &row(
                         &format!("zero-{index}"),
                         Some("orbit.task.show"),
@@ -1008,6 +1025,40 @@ fn zero_limit_returns_an_empty_page_with_and_without_predicates() {
             let positive =
                 json_ok(server.get("/api/audit?workspace=ws_http_fixture&since=24h&limit=5"));
             assert_eq!(positive.as_array().unwrap().len(), 5);
+        },
+    );
+}
+
+#[test]
+fn audit_summary_limits_distinct_cached_windows() {
+    isolated(
+        "audit::audit_summary_limits_distinct_cached_windows",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.server(false);
+            let base = Utc::now() - Duration::hours(1);
+            let path = |index| {
+                format!(
+                    "/api/audit/summary?workspace=ws_http_fixture&since={}",
+                    (base + Duration::milliseconds(index))
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                )
+            };
+            for index in 0..129 {
+                assert_eq!(server.get(&path(index)).status(), 200);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+            let cached = server.get(&path(0));
+            assert!(
+                cached.headers()["age"]
+                    .to_str()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap()
+                    >= 1
+            );
+            let overflow = server.get(&path(128));
+            assert_eq!(overflow.headers()["age"], "0");
         },
     );
 }

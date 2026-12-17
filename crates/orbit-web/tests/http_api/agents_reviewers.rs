@@ -76,6 +76,7 @@ fn comment_at(fixture: &Fixture, task_id: &str, at: DateTime<Utc>, message: &str
         .lines()
         .count();
     let row = TaskCommentRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         comment_id: format!("CM-{:04}", rows + 1),
         at,
@@ -232,6 +233,7 @@ fn filed_finding(fixture: &Fixture, filer: &str, verdict: &str, severity: Option
     let events = bundle_dir(fixture, &id).join(orbit_types::task::TASK_EVENTS_FILE_NAME);
     let rows = fs::read_to_string(&events).unwrap().lines().count();
     let row = orbit_types::task::TaskEventRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         event_id: format!("EV-{:04}", rows + 1),
         at: now,
@@ -289,16 +291,18 @@ fn recorded_invocation(
 ) {
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(
             &orbit_core::test_support::fixture_store::InvocationInsertParams {
                 agent_execution_id: Some(
                     fixture
                         .runtime
+                        .stored()
                         .sqlite_store()
                         .unwrap()
                         .write(|tx| {
                             tx.invocation().insert_agent_execution(
-                                fixture.runtime.stores().jobs().workspace_id(),
+                                fixture.runtime.stored().stores().jobs().workspace_id(),
                                 run_id,
                                 activity,
                                 "codex",
@@ -417,7 +421,7 @@ fn stat<'a>(row: &'a Value, key: &str) -> &'a Value {
 /// them; a review job earns its CONFIRMED findings and is charged its
 /// REJECTED ones; rejecting more without being right never raises a score; a
 /// `review_missed` regression filed weeks after the accepting review still
-/// lowers that row; and reviews younger than the 30-day lookback are
+/// lowers that row; and gate reviews at or after the 14-day cutoff are
 /// provisional per row and in total.
 #[test]
 fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() {
@@ -822,14 +826,15 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             assert_eq!(stat(vega, "accepts_often"), &json!(false), "{vega}");
             assert_eq!(stat(vega, "median_review_minutes"), &json!(10));
 
-            // Provisional: reviews younger than 30 days, per row and in total.
+            // Provisional: gate reviews at or after the 14-day cutoff, per
+            // row and in total. Review-job units never count as provisional.
             assert_eq!(
-                lyra["provisional"], 5,
-                "the review 40 days ago is past the lookback: {lyra}"
+                lyra["provisional"], 4,
+                "the reviews 20 and 40 days ago are past the lookback: {lyra}"
             );
             assert_eq!(vega["provisional"], 4);
-            assert_eq!(orion["provisional"], 1);
-            assert_eq!(scorecard["provisional"], 10, "{scorecard}");
+            assert_eq!(orion["provisional"], 0);
+            assert_eq!(scorecard["provisional"], 8, "{scorecard}");
             let recent = reviewers(&facts, "24h");
             assert_eq!(
                 (
@@ -838,7 +843,7 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
                 ),
                 (&json!(4), &json!(4))
             );
-            assert_eq!(recent["provisional"], 9);
+            assert_eq!(recent["provisional"], 8);
             let quiet = reviewers(&facts, "1h");
             assert_eq!(
                 (
@@ -1260,6 +1265,151 @@ fn reviewer_scorecard_attributes_review_job_units_to_filing_executor_effort() {
                         && row["counts"]["findings_held"] == json!(4)),
                 "{payload}"
             );
+        },
+    );
+}
+
+/// The `reviews` selection splits the review gate's settlements from sweep
+/// review jobs: each scope counts only its own units and charges, ranks its
+/// own rows, and averages the fleet over its own rows. A sweep job's findings
+/// never inflate the gate reviewers' benchmark, and a gate reviewer's clean
+/// accepts never dilute the sweep one.
+#[test]
+fn reviewer_scorecard_separates_gate_settlements_from_sweep_jobs() {
+    isolated(
+        "agents_reviewers::reviewer_scorecard_separates_gate_settlements_from_sweep_jobs",
+        || {
+            let fixture = Fixture::new();
+            let repo = fixture.work.parent().unwrap().to_path_buf();
+            git(&repo, &["init", "-q"]);
+            let reviewed = commit(&repo, &[("src/a.rs", "reviewed")]);
+            let now = Utc::now();
+
+            // vega accepts two clean PRs at the review gate.
+            for (title, attempt) in [
+                ("first clean PR", "rv-clean-1"),
+                ("second clean PR", "rv-clean-2"),
+            ] {
+                let clean = task(&fixture, title);
+                settle(
+                    &fixture,
+                    ReviewSettlement {
+                        task_id: &clean,
+                        attempt,
+                        at: now - Duration::minutes(2),
+                        verdict: "accept",
+                        reviewer: "vega",
+                        findings: &[],
+                        reviewed: &reviewed,
+                    },
+                );
+            }
+
+            // sol's sweep job filed three findings that landed; it settled no
+            // gate review.
+            let sol = review_job(&fixture, "sol");
+            for title in ["sweep one", "sweep two", "sweep three"] {
+                let finding = unverified_finding(&fixture, &sol, title, vec![]);
+                settle_task(&fixture, &finding, TaskStatus::Done);
+            }
+
+            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let scoped = |reviews: &str| {
+                agent_scorecard(
+                    &facts,
+                    AgentRole::Reviewers,
+                    &AgentQuery::parse(Some("30d"), Some(1))
+                        .unwrap()
+                        .with_reviews(Some(reviews))
+                        .unwrap(),
+                    std::time::Duration::ZERO,
+                )
+            };
+            let crews = |payload: &Value| -> Vec<String> {
+                payload["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row["crew"].as_str().unwrap().to_string())
+                    .collect()
+            };
+
+            let all = scoped("all");
+            assert_eq!(all["reviews"], "all", "{all}");
+            assert_eq!(all["provisional"], 2, "{all}");
+            assert_eq!(row(&all, "sol")["provisional"], 0, "{all}");
+            assert_eq!(row(&all, "vega")["provisional"], 2, "{all}");
+            assert_eq!(row(&all, "sol")["counts"]["findings_held"], 3, "{all}");
+            assert_eq!(crews(&all), vec!["sol", "vega"], "{all}");
+            assert_eq!(
+                (&row(&all, "sol")["rank"], &row(&all, "vega")["rank"]),
+                (&json!(1), &json!(2)),
+                "unscoped, the sweep job outranks the gate reviewer: {all}"
+            );
+
+            let gate = scoped("gate");
+            assert_eq!(gate["reviews"], "gate", "{gate}");
+            assert_eq!(gate["provisional"], 2, "{gate}");
+            assert_eq!(
+                crews(&gate),
+                vec!["vega"],
+                "the sweep-only row is excluded: {gate}"
+            );
+            let vega = row(&gate, "vega");
+            assert_eq!(
+                (
+                    &vega["units"],
+                    stat(vega, "gate_reviews"),
+                    stat(vega, "review_jobs")
+                ),
+                (&json!(2), &json!(2), &json!(0)),
+                "{vega}"
+            );
+            assert_eq!(
+                gate["fleet_average"], vega["raw"],
+                "the gate fleet average is over gate reviews alone: {gate}"
+            );
+
+            let sweep = scoped("sweep");
+            assert_eq!(sweep["reviews"], "sweep", "{sweep}");
+            assert_eq!(sweep["provisional"], 0, "{sweep}");
+            assert_eq!(
+                crews(&sweep),
+                vec!["sol"],
+                "the gate-only row is excluded: {sweep}"
+            );
+            let sol = row(&sweep, "sol");
+            assert_eq!(sol["provisional"], 0, "{sol}");
+            assert_eq!(sol["counts"]["findings_held"], 3, "{sol}");
+            assert_eq!(
+                (
+                    &sol["units"],
+                    stat(sol, "gate_reviews"),
+                    stat(sol, "review_jobs")
+                ),
+                (&json!(1), &json!(0), &json!(1)),
+                "{sol}"
+            );
+            assert_eq!(sweep["fleet_average"], sol["raw"], "{sweep}");
+            assert_ne!(
+                gate["fleet_average"], sweep["fleet_average"],
+                "each scope benchmarks against its own fleet"
+            );
+
+            // The route takes the same selection and refuses an unknown one.
+            let server = fixture.counted_task_server();
+            let payload = json_ok(server.get(&format!(
+                "/api/agents/reviewers/scorecard?{WS}&window=30d&min_support=1&reviews=gate"
+            )));
+            assert_eq!(
+                (payload["reviews"].clone(), crews(&payload)),
+                (json!("gate"), vec!["vega".to_string()]),
+                "{payload}"
+            );
+            let refused = server.get(&format!(
+                "/api/agents/reviewers/scorecard?{WS}&window=30d&reviews=pr"
+            ));
+            assert_eq!(refused.status().as_u16(), 400);
         },
     );
 }

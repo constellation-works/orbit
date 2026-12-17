@@ -7,12 +7,12 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use super::super::review::{Fixture, GET, PUT};
 use super::broker::{SHOW, TaskOwner, raw_call};
+use crate::adapter::command::dispatch::claimed::tests::review::{Fixture, GET, PUT};
 
 #[test]
 fn claimed_task_detail_pages_preserve_broker_scope_and_owner_validation() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &claimed_task_detail_pages_preserve_broker_scope_and_owner_validation,
     )) {
         return;
@@ -45,11 +45,12 @@ fn claimed_task_detail_pages_preserve_broker_scope_and_owner_validation() {
             .unwrap();
     }
     fixture.binding.task_id = id.into();
-    fixture.runtime = fixture
-        .runtime
-        .without_worker_routing()
-        .with_worker_invocation(fixture.binding.clone(), owner.clone())
-        .unwrap();
+    fixture.runtime = crate::runtime::with_worker_invocation(
+        crate::runtime::without_worker_routing(&fixture.runtime),
+        fixture.binding.clone(),
+        owner.clone(),
+    )
+    .unwrap();
     let mut run = fixture.run("agent_implement");
     run.task_id = Some(id.into());
     let dispatch = Arc::new(

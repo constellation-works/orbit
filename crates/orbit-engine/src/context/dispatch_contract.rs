@@ -416,6 +416,15 @@ pub enum DispatchError {
     #[error("job validation failed: {0}")]
     JobValidation(String),
 
+    /// An activity that inspects pinned source natively has no crew it may
+    /// draw that can inspect. Displays exactly as
+    /// [`DispatchError::JobValidation`]; the variant carries the typed
+    /// `inspection_crew_unavailable` step-failure code the host parsed from
+    /// the crew draw's `OrbitError`, so a failed pilot is classified as
+    /// independent of its tasks from the code, not the message.
+    #[error("job validation failed: {0}")]
+    InspectionCrewUnavailable(String),
+
     /// A step's `retry:` block violates a config invariant (ORB-10006).
     /// Caught by `validate_job` before any step executes; the message names
     /// the offending values.
@@ -436,6 +445,19 @@ pub enum DispatchError {
 }
 
 impl DispatchError {
+    /// A deterministic action's failure carrying `error`'s message, keeping
+    /// the typed `inspection_crew_unavailable` code that a plain
+    /// [`DispatchError::action_failed`] would drop.
+    pub fn action_failed_from(action: &str, error: &OrbitError) -> Self {
+        let message = format!("deterministic action `{action}` failed: {error}");
+        match error {
+            OrbitError::InspectionCrewUnavailable(_) => {
+                DispatchError::InspectionCrewUnavailable(message)
+            }
+            _ => Self::action_failed(action, error.to_string()),
+        }
+    }
+
     /// Structured failure detail, independently redacted before persistence.
     pub fn error_diagnostic(&self) -> Option<Value> {
         let (code, diagnostic) = match self {
@@ -477,6 +499,7 @@ impl DispatchError {
                 | DispatchError::DeterministicActionNotRegistered(_)
                 | DispatchError::DeterministicActionUnavailable { .. }
                 | DispatchError::JobValidation(_)
+                | DispatchError::InspectionCrewUnavailable(_)
                 | DispatchError::RetryConfigInvalid { .. }
                 | DispatchError::HostRequired(_)
                 | DispatchError::CliInvocationPermanent(_)
@@ -534,6 +557,9 @@ impl DispatchError {
             DispatchError::ReviewGateRefused { refusal, .. } => refusal.error_code(),
             DispatchError::DeliveryRefused { refusal, .. } => refusal.error_code(),
             DispatchError::FootprintUnavailable(_) => wf::FOOTPRINT_UNAVAILABLE_ERROR_CODE,
+            DispatchError::InspectionCrewUnavailable(_) => {
+                wf::INSPECTION_CREW_UNAVAILABLE_ERROR_CODE
+            }
             DispatchError::RunTerminal { .. } => "run_terminal",
             _ if wf::is_validation_environment_failure(None, Some(&text())) => {
                 wf::VALIDATION_ENVIRONMENT_ERROR_CODE
@@ -572,6 +598,9 @@ impl DispatchError {
             }
             DispatchError::ClaimedPrimaryCheckoutMoved { .. } => {
                 Some(orbit_types::workflow::StepFailureCode::ClaimedPrimaryCheckoutMoved)
+            }
+            DispatchError::InspectionCrewUnavailable(_) => {
+                Some(orbit_types::workflow::StepFailureCode::InspectionCrewUnavailable)
             }
             _ => None,
         }
@@ -638,7 +667,10 @@ pub fn dispatch_error_to_orbit(error: DispatchError) -> OrbitError {
         // holds the run instead of failing it.
         DispatchError::FootprintUnavailable(message) => OrbitError::FootprintUnavailable(message),
         DispatchError::GitObjectLinkEscape(message) => OrbitError::GitObjectLinkEscape(message),
-        DispatchError::JobValidation(message) => OrbitError::JobValidation(message),
+        // The message keeps its job-validation wording; the typed code rides
+        // on the step outcome, not on this boundary.
+        DispatchError::JobValidation(message)
+        | DispatchError::InspectionCrewUnavailable(message) => OrbitError::JobValidation(message),
         terminal @ DispatchError::RunTerminal { .. } => {
             OrbitError::JobValidation(terminal.to_string())
         }

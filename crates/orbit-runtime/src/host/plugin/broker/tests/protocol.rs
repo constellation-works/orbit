@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use super::super::protocol::{FrameError, MAX_REQUEST_BYTES, read_frame};
+use crate::host::plugin::broker::protocol::{FrameError, MAX_REQUEST_BYTES, read_frame};
 
 #[test]
 fn an_oversized_frame_is_refused_before_its_body_is_read() {

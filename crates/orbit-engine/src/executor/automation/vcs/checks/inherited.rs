@@ -10,7 +10,7 @@ use super::base_tip::base_tip_check_evidence;
 use super::jobs::{concluded_stopped, job_label};
 use super::log::{CheckReadGap, prerequisite_log};
 use super::suspect::cites_changed_candidate;
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::HostEnvironment;
 
 /// What the base-inherited reading decided for one head.
 pub(in crate::executor::automation::vcs) enum InheritedFailure {
@@ -31,9 +31,7 @@ pub(in crate::executor::automation::vcs) enum InheritedFailure {
 /// log cites a path the candidate changed against its fork point. A stopped
 /// job with no log, or a log that cannot be read, proves nothing and is not
 /// inherited; a throttled read defers.
-pub(in crate::executor::automation::vcs) fn base_inherited_failure<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation::vcs) fn base_inherited_failure<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     head: &str,
@@ -80,7 +78,13 @@ pub(in crate::executor::automation::vcs) fn base_inherited_failure<
                 return Ok(InheritedFailure::NotInherited(reason));
             }
         };
-        match cites_changed_candidate(&host.process_env(), workspace, head, fork_point, &log) {
+        match cites_changed_candidate(
+            &host.run_settings().execution.delivery,
+            workspace,
+            head,
+            fork_point,
+            &log,
+        ) {
             Ok(false) => {}
             Ok(true) => {
                 return Ok(InheritedFailure::NotInherited(format!(

@@ -206,6 +206,9 @@ function validateManifest(manifest) {
     if (view.clip !== undefined && typeof view.clip !== "string") {
       fail(source, `view ${view.id}: clip must be a selector string`);
     }
+    if (view.activate !== undefined && typeof view.activate !== "string") {
+      fail(source, `view ${view.id}: activate must be a selector string`);
+    }
     if (view.mask === undefined) view.mask = [];
     if (!isStringArray(view.mask)) {
       fail(source, `view ${view.id}: mask must be a string array`);

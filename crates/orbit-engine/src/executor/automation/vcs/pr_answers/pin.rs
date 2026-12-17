@@ -2,7 +2,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
-use super::answers::PullRequestStatus;
+use super::answer::PullRequestStatus;
 use crate::executor::automation::input::input_string_field;
 
 /// The candidate identity a completion-authorized run is allowed to deliver.
@@ -15,17 +15,6 @@ pub(in crate::executor::automation::vcs) struct DeliveryPin {
     base: Option<String>,
     candidate_sha: Option<String>,
     previous_candidate_sha: Option<String>,
-}
-
-/// What a merged pull request proved, recorded on the activity output and in
-/// the durable authorization note.
-pub(in crate::executor::automation::vcs) struct DeliveryEvidence {
-    pr_number: String,
-    merged_at: String,
-    head_ref: Option<String>,
-    base_ref: Option<String>,
-    head_sha: Option<String>,
-    merge_commit: String,
 }
 
 impl DeliveryPin {
@@ -167,7 +156,31 @@ impl DeliveryPin {
     }
 }
 
+/// What a merged pull request proved, recorded on the activity output and in
+/// the durable authorization note.
+pub(in crate::executor::automation::vcs) struct DeliveryEvidence {
+    pr_number: String,
+    merged_at: String,
+    head_ref: Option<String>,
+    base_ref: Option<String>,
+    head_sha: Option<String>,
+    merge_commit: String,
+}
+
 impl DeliveryEvidence {
+    pub(in crate::executor::automation::vcs) fn pr_number(&self) -> &str {
+        &self.pr_number
+    }
+
+    /// The head commit the merged pull request reported.
+    pub(in crate::executor::automation::vcs) fn head_sha(&self) -> Option<&str> {
+        self.head_sha.as_deref()
+    }
+
+    pub(in crate::executor::automation::vcs) fn merge_commit(&self) -> &str {
+        &self.merge_commit
+    }
+
     pub(in crate::executor::automation::vcs) fn as_json(&self) -> Value {
         json!({
             "pr_number": self.pr_number,

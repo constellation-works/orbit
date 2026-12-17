@@ -2,22 +2,22 @@
 title: Standing Residents — Overview
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-05
+updated_date: 2026-12-13
 status: Accepted
-stage: building
-next: "Measure would-wake data, set cadence, then build condition wakes (ORB-32066)"
+stage: shipped
+next: "—"
 feature: standing-residents
 doc_role: overview
 type: design
 summary: "A seat per workspace filled by a daily resident mandate that a keeper opens, and a wake rule that starts a cycle when attention the resident can act on appears, with a short floor and a long sweep"
 tags: [standing-residents, resident-orchestrator, standing-drain, operator-attention, routines]
 related_features: [resident-orchestrator, standing-drain, operator-attention, resident-consensus, routines]
-related_artifacts: [ORB-32037, ORB-32065, ORB-32067, ORB-32068, ORB-32069, ORB-32070, ORB-32071]
+related_artifacts: [ORB-32037, ORB-32065, ORB-32066, ORB-32067, ORB-32068, ORB-32069, ORB-32070, ORB-32071]
 ---
 
 # Standing Residents — Overview
 
-A standing resident is a [resident orchestrator](../resident-orchestrator/1_overview.md) that a workspace always has. The workspace holds a **seat**. A **shift**, one resident mandate lasting a day, fills it, and a keeper opens the next shift when the last one ends. A resident on a seat is woken when something it has the right to act on appears in its workspaces, not on a fixed hour. This is the design deliverable of [ORB-32037]. Its decisions are settled ([§4](#4-decisions)); the would-wake log ([ORB-32065]), `cadence.sweep_minutes` ([ORB-32067]), default rights ([ORB-32068]), seats and the shift keeper ([ORB-32069]), shift handoff ([ORB-32070]), and the dashboard seats view ([ORB-32071]) are built. Condition wakes and the hold remain to be built.
+A standing resident is a [resident orchestrator](../resident-orchestrator/1_overview.md) that a workspace always has. The workspace holds a **seat**. A **shift**, one resident mandate lasting a day, fills it, and a keeper opens the next shift when the last one ends. A resident on a seat is woken when something it has the right to act on appears in its workspaces, not on a fixed hour. This is the design deliverable of [ORB-32037]. Its decisions are settled ([§4](#4-decisions)), and every slice is built: the would-wake log ([ORB-32065]), condition wakes and the 10-minute hold ([ORB-32066]), `cadence.sweep_minutes` ([ORB-32067]), default rights ([ORB-32068]), seats and the shift keeper ([ORB-32069]), shift handoff ([ORB-32070]), and the dashboard seats view ([ORB-32071]).
 
 ## 1. Motivation
 
@@ -52,13 +52,13 @@ The hour did two jobs under one number. As the cadence floor it capped reaction:
 
 ## 3. At a Glance
 
-Slice 1 ([ORB-32065]), the sweep field ([ORB-32067]), default rights ([ORB-32068]), seats and the shift keeper ([ORB-32069]), shift handoff ([ORB-32070]), and the dashboard seats view ([ORB-32071]) are built; the remaining slices are filed as tasks. The table maps each concern to where it is designed.
+All slices are built: the would-wake log ([ORB-32065]), condition wakes and the hold ([ORB-32066]), the sweep field ([ORB-32067]), default rights ([ORB-32068]), seats and the shift keeper ([ORB-32069]), shift handoff ([ORB-32070]), and the dashboard seats view ([ORB-32071]). The table maps each concern to where it is designed.
 
 | Concern | Designed in | Task |
 |---|---|---|
 | Seats, the keeper and succession | [2_design.md §1 to §3](./2_design.md#1-seats) | [ORB-32069] (built), [ORB-32070] (built), [ORB-32071] (built) |
 | Default rights | [2_design.md §4](./2_design.md#4-default-rights) | [ORB-32068] (built) |
-| Condition wakes, the hold and the cursor | [2_design.md §5 and §6](./2_design.md#5-what-wakes-a-resident-today) | [ORB-32066] |
+| Condition wakes, the hold and the cursor | [2_design.md §5 and §6](./2_design.md#5-what-wakes-a-resident-today) | [ORB-32066] (built) |
 | Heartbeat and sweep | [2_design.md §7](./2_design.md#7-floor-heartbeat-and-sweep) | [ORB-32067] (built) |
 | The would-wake log | [2_design.md §8](./2_design.md#8-measure-first-the-would-wake-log) | [ORB-32065] (built) |
 | Other homes for the wake trigger | [2_design.md §9](./2_design.md#9-other-homes-for-the-trigger) | — |
@@ -71,14 +71,14 @@ Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the de
 |---|---|---|---|
 | 1 | Where the wake trigger lives | a. Orbit's due check reads attention items. b. An external watch process calls `orbit resident control wake`. c. Condition-triggered routines | a |
 | 2 | How a shift opens and ends | a. A keeper opens it, with default rights, and the handoff goes to the next shift and the digest. b. Default rights only; the operator opens and reviews each shift. c. As today | a |
-| 3 | Starting cadence | A 10-minute floor, a 10-minute hold, a 60-minute heartbeat and a 6-hour sweep, none measured | The would-wake log runs first. The values are set from its data before condition wakes are turned on, and that step stays held until then ([ORB-32066]) |
+| 3 | Starting cadence | A 10-minute floor, a 10-minute hold, a 60-minute heartbeat and a 6-hour sweep | Adopted 2026-12-13 (delegated on [ORB-32066]) after 128 `ws_orbit` `resident.wake.would` records across eight shifts (Dec 6–13): 10-minute floor, 10-minute hold (`since + hold`), 60-minute heartbeat, 360-minute sweep |
 | 4 | Order | a. This feature before [resident consensus](../resident-consensus/1_overview.md). b. After. c. Side by side | a |
 
 ## Task References
 
 - [ORB-32037] — wrote this design and the resident-consensus design, and settled the decisions in §4
 - [ORB-32065] — builds the would-wake log
-- [ORB-32066] — builds condition wakes and the hold; held until the cadence is set from the would-wake data
+- [ORB-32066] — built condition wakes, the 10-minute hold and the 50-item severity-ordered brief projection
 - [ORB-32067] — builds the sweep
 - [ORB-32068] — built `resident.default_rights`
 - [ORB-32069] — built seats and the shift keeper

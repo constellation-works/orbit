@@ -213,8 +213,12 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
                 recovery_run.job_id.clone(),
                 json!({"task_id": task.id}),
             );
-            orbit_core::app::run::write_run_state(&fixture.runtime, &recovery_run.run_id, &state)
-                .unwrap();
+            orbit_core::app::run::write_run_state(
+                fixture.runtime.stored(),
+                &recovery_run.run_id,
+                &state,
+            )
+            .unwrap();
             await_notice(&mut stream, "delivery before recovery", |n| {
                 kind(n) == "run" && n["id"] == recovery_run.run_id.as_str()
             });
@@ -226,8 +230,12 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
                 }))
                 .unwrap(),
             );
-            orbit_core::app::run::write_run_state(&fixture.runtime, &recovery_run.run_id, &state)
-                .unwrap();
+            orbit_core::app::run::write_run_state(
+                fixture.runtime.stored(),
+                &recovery_run.run_id,
+                &state,
+            )
+            .unwrap();
             await_notice(&mut stream, "recovery started", |n| {
                 kind(n) == "task" && n["id"] == task.id.as_str()
             });
@@ -236,8 +244,12 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
                     step_id: "implement_bundle".into(),
                     rationale: "Continue repaired work".into(),
                 });
-            orbit_core::app::run::write_run_state(&fixture.runtime, &recovery_run.run_id, &state)
-                .unwrap();
+            orbit_core::app::run::write_run_state(
+                fixture.runtime.stored(),
+                &recovery_run.run_id,
+                &state,
+            )
+            .unwrap();
             await_notice(&mut stream, "recovery ended", |n| {
                 kind(n) == "task" && n["id"] == task.id.as_str()
             });
@@ -254,6 +266,7 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
             for age in [0, 601] {
                 fixture
                     .runtime
+                    .stored()
                     .stores()
                     .tasks()
                     .record_executor_census(&fixture_store::contract::ExecutorCensusEntry {
@@ -267,11 +280,15 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
                     })
                     .unwrap();
                 if age != 0 {
-                    let connection =
-                        rusqlite::Connection::open(fixture.runtime.global_root().join("orbit.db"))
-                            .unwrap();
+                    let connection = rusqlite::Connection::open(
+                        fixture.runtime.base().global_root().join("orbit.db"),
+                    )
+                    .unwrap();
                     connection.execute("UPDATE executor_census SET seen_at = ?1 WHERE workspace_id = ?2 AND machine_id = 'hm_remote_mac'",
-                        rusqlite::params![(chrono::Utc::now() - chrono::Duration::seconds(age)).to_rfc3339(), fixture.runtime.workspace_id().unwrap()]).unwrap();
+                        rusqlite::params![
+                            (chrono::Utc::now() - chrono::Duration::seconds(age)).to_rfc3339(),
+                             fixture.runtime.base().workspace_id().unwrap()
+                        ]).unwrap();
                 }
                 let (_, changed, _) =
                     await_notice(&mut stream, "remote executor", |n| kind(n) == "drain");
@@ -304,7 +321,7 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
             let future = (chrono::Utc::now() + chrono::Duration::days(1))
                 .timestamp_millis()
                 .to_string();
-            for id in ["not-an-id", future.as_str()] {
+            for id in ["not-an-id", future.as_str(), "-8334601228800000"] {
                 let mut unknown = open(&server, Some(id));
                 let (_, resync, _) = await_notice(&mut unknown, "resync", |n| kind(n) == "resync");
                 assert_eq!(resync["reason"], "unknown_event_id", "{id}: {resync}");
@@ -363,7 +380,8 @@ fn active_triage_scan_reads_run_state_once_and_skips_a_bad_checkpoint() {
                     0,
                     json!({"proceed": true, "recovery": {"task_id": task.id}}),
                 );
-                orbit_core::app::run::write_run_state(&fixture.runtime, &run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run_id, &state)
+                    .unwrap();
                 expected.push(json!({"run_id": run_id, "crew": "recoverer"}));
             }
             let server = fixture.counted_run_state_server();

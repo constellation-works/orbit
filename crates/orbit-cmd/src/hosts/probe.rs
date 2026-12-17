@@ -31,11 +31,14 @@ pub fn local_host_facts(global_root: &Path, machine_id: &str) -> HostFacts {
         Ok(MachineIdentityState::Present(identity)) => Some(identity),
         _ => None,
     };
+    let build = orbit_common::process::build::current_orbit_build();
     HostFacts {
         machine_id: machine_id.to_string(),
         machine_name: identity.as_ref().map(|identity| identity.name.clone()),
         task_prefix: identity.map(|identity| identity.task_prefix),
         binary_version: Some(local_binary_version().to_string()),
+        source_commit: build.source_commit,
+        build_dirty: Some(build.dirty),
         protocol_fingerprint: Some(local_protocol_fingerprint().to_string()),
         host_os: orbit_types::task::HostOs::current(),
     }
@@ -48,21 +51,30 @@ pub fn local_host_facts(global_root: &Path, machine_id: &str) -> HostFacts {
 ///
 /// Transport errors name the host by its SSH target, which an operator can
 /// check with `ssh` itself, and carry the tail of ssh's stderr.
-pub(super) fn probe_ssh(ssh: &str, caller_machine_id: &str) -> Result<LiveHost, OrbitError> {
-    probe_ssh_with_timeout(ssh, caller_machine_id, DEFAULT_PROBE_TIMEOUT)
+pub(super) fn probe_ssh(
+    env: &orbit_common::Env,
+    ssh: &str,
+    caller_machine_id: &str,
+) -> Result<LiveHost, OrbitError> {
+    probe_ssh_with_timeout(env, ssh, caller_machine_id, DEFAULT_PROBE_TIMEOUT)
 }
 
-pub(super) fn doctor_probe_ssh(ssh: &str, caller_machine_id: &str) -> Result<LiveHost, OrbitError> {
-    probe_ssh_with_timeout(ssh, caller_machine_id, DOCTOR_PROBE_TIMEOUT)
+pub(super) fn doctor_probe_ssh(
+    env: &orbit_common::Env,
+    ssh: &str,
+    caller_machine_id: &str,
+) -> Result<LiveHost, OrbitError> {
+    probe_ssh_with_timeout(env, ssh, caller_machine_id, DOCTOR_PROBE_TIMEOUT)
 }
 
 fn probe_ssh_with_timeout(
+    env: &orbit_common::Env,
     ssh: &str,
     caller_machine_id: &str,
     timeout: Duration,
 ) -> Result<LiveHost, OrbitError> {
     let probe = SshDestinationProbe::new(
-        &super::host_route_env(),
+        env,
         caller_machine_id.to_string(),
         timeout,
         DEFAULT_ROUTED_DELIVERY_TIMEOUT,

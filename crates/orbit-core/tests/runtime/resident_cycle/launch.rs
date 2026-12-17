@@ -13,7 +13,7 @@ use super::*;
 
 #[test]
 fn cycle_pipeline_launches_in_its_declared_checkout_or_the_primary_fallback() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::launch::cycle_pipeline_launches_in_its_declared_checkout_or_the_primary_fallback",
     ) {
         return;
@@ -47,13 +47,30 @@ fn cycle_pipeline_launches_in_its_declared_checkout_or_the_primary_fallback() {
 import json, pathlib, sys
 envelope = json.loads(sys.stdin.read().strip().splitlines()[-1])
 pathlib.Path({invocation:?}).write_text(json.dumps({{"cwd": str(pathlib.Path.cwd()), "input": envelope["input"]}}))
-print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome": "idle", "summary": "ok"}}, "error": None}}))
+print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome": "idle", "summary": "ok"}}, "error": None}})}}}}))
+print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 100, "cached_input_tokens": 30, "output_tokens": 20}}}}))
 "#,
                 invocation = invocation.to_str().unwrap(),
             ),
         );
 
         launch_cycle_step(&fx, &run, &brief);
+        let evidence =
+            orbit_core::app::run::activity_invocation_evidence(fx.runtime.stored(), &run).unwrap();
+        let invocation = evidence
+            .iter()
+            .find(|row| {
+                row.activity_id
+                    == if managed_worktree {
+                        "cycle"
+                    } else {
+                        "cycle_fallback"
+                    }
+            })
+            .unwrap();
+        let usage = invocation.usage.as_ref().unwrap();
+        assert_eq!((usage.input, usage.output, usage.cache_read), (100, 20, 30));
+        let invocation = fx._root.path().join("invocation.json");
         let launched: Value = serde_json::from_slice(&std::fs::read(invocation).unwrap()).unwrap();
         assert_eq!(launched["cwd"], expected_cwd.to_str().unwrap());
         if managed_worktree {
@@ -100,7 +117,7 @@ fn launch_cycle_step(fx: &Fixture, run: &str, brief: &Value) {
     let audit = V2AuditWriter::with_disk_sinks(
         &fx._root.path().join("audit"),
         orbit_store::Store::open_in_memory().unwrap(),
-        fx.runtime.workspace_id().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
         run,
         "codex:test",
         None,
@@ -122,7 +139,7 @@ fn launch_cycle_step(fx: &Fixture, run: &str, brief: &Value) {
 
 #[test]
 fn codex_resident_discovers_granted_delivery_tools_and_reads_status_through_its_broker() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::launch::codex_resident_discovers_granted_delivery_tools_and_reads_status_through_its_broker",
     ) {
         return;
@@ -150,7 +167,7 @@ fn codex_resident_discovers_granted_delivery_tools_and_reads_status_through_its_
     ] {
         let fx = fixture();
         let (watched, mandate) = fx.watched_mandate("Ship the next slice");
-        let workspace = fx.runtime.workspace_id().unwrap();
+        let workspace = fx.runtime.base().workspace_id().unwrap();
         fx.grant(&mandate, rights);
         if observe_only {
             fx.operator_call(
@@ -239,7 +256,7 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
         }
         assert_eq!(replies["control"]["ok"], false, "{replies}");
         assert!(
-            orbit_core::app::run::workspace_drain_intent(&fx.runtime)
+            orbit_core::app::run::workspace_drain_intent(fx.runtime.stored())
                 .unwrap()
                 .is_none()
         );
@@ -313,7 +330,7 @@ fn delivery_broker(
             activity_name: activity.name.clone(),
             agent_name: Some("codex".into()),
             model_name: Some("test".into()),
-            workspace: Some(fx.runtime.workspace_id().unwrap()),
+            workspace: Some(fx.runtime.base().workspace_id().unwrap()),
             allowed_tools: vec![],
             tool_deny_policy: Some(ActivityToolDenyPolicy {
                 activity: activity.name,

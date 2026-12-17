@@ -10,8 +10,12 @@ pub(super) fn record_payload(value: &Value) -> CommandOut {
     let mut lines = vec![
         format!("ID: {}", value_string(value, "id")),
         format!("Status: {}", value_string(value, "status")),
-        format!("Model: {}", value_string(value, "model")),
     ];
+    if let Some(actor) = crate::output::common::record_actor::read_actor(&value["actor"]) {
+        lines.push(format!("Reported by: {actor}"));
+    } else {
+        lines.push(format!("Model: {}", value_string(value, "model")));
+    }
     let tags = value_string_list(value, "tags");
     if !tags.is_empty() {
         lines.push(format!("Tags: {tags}"));

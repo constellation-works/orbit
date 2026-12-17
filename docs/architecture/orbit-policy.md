@@ -3,6 +3,7 @@ type: context
 summary: "Architecture map for orbit-policy: what it owns, main modules, dependencies and entry points."
 last_validated: 2026-12-05
 tags: [architecture, orbit-policy]
+created_date: 2026-11-08
 ---
 
 # orbit-policy
@@ -20,7 +21,7 @@ Filesystem-profile policy: evaluates deny-read/deny-modify rules for a profile a
 - Depends on (internal, production): `orbit-common`, `orbit-types`.
 - Depended on by: `orbit-runtime`, `orbit-tools`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

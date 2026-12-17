@@ -11,10 +11,10 @@ use orbit_types::workflow::automation::members::{
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::Host;
-use crate::OrbitRuntime;
+use crate::app::automation::members::Host;
 use crate::app::task;
 use crate::app::task::{PilotWarningCandidacy, triaged_at};
+use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
 impl MemberHost for Host<'_> {
@@ -52,7 +52,7 @@ impl MemberHost for Host<'_> {
                 .guard_verdict
                 .borrow_mut()
                 .get_or_insert_with(|| {
-                    super::super::super::condition::evaluate_guard(
+                    crate::app::automation::condition::evaluate_guard(
                         self.runtime,
                         when,
                         "trigger.when",
@@ -91,18 +91,21 @@ impl MemberHost for Host<'_> {
         // Only a status inspection (`dry_run`) reads the shared index: a real
         // evaluation retires members from this check, so it keeps its fresh
         // per-evaluation read.
-        let workspace_key = self.runtime.shared_root().display().to_string();
+        let workspace_key = self.runtime.base().shared_root().display().to_string();
         let cached_index;
         let direct_index;
         let indexed: &std::collections::BTreeMap<String, TaskStatus> = match self.inspection_cache {
             Some(cache) if self.dry_run => {
                 cached_index = cache.status_index(&workspace_key, || {
-                    task::task_status_index_for(self.runtime, &std::collections::BTreeSet::new())
+                    task::task_status_index_for(
+                        self.runtime.stored(),
+                        &std::collections::BTreeSet::new(),
+                    )
                 })?;
                 &cached_index
             }
             _ => {
-                direct_index = task::task_status_index_for(self.runtime, keys)?;
+                direct_index = task::task_status_index_for(self.runtime.stored(), keys)?;
                 &direct_index
             }
         };
@@ -115,6 +118,7 @@ impl MemberHost for Host<'_> {
             | StateTriggerKind::PilotWarningsHeld
             | StateTriggerKind::BlockEscalated
             | StateTriggerKind::DecisionRequested
+            | StateTriggerKind::ActRequested
             | StateTriggerKind::NoticeStanding
             | StateTriggerKind::ResidentDue => None,
         };
@@ -135,6 +139,7 @@ impl MemberHost for Host<'_> {
 
     fn lookup(&self, attempt: &MemberAttempt) -> Result<Option<String>, AutomationError> {
         self.runtime
+            .stored()
             .stores()
             .jobs()
             .automation_job_for_key(&attempt.action_key)
@@ -142,10 +147,13 @@ impl MemberHost for Host<'_> {
     }
 
     fn admit(&self, attempt: &MemberAttempt) -> Result<String, AutomationError> {
-        self.runtime.ensure_coordination_task_write_permitted()?;
+        self.runtime
+            .stored()
+            .ensure_coordination_task_write_permitted()?;
 
         let state = self
             .runtime
+            .stored()
             .sqlite_store()?
             .read()
             .and_then(|snapshot| snapshot.automation().state(&attempt.consumer))?
@@ -170,6 +178,7 @@ impl MemberHost for Host<'_> {
                 "escalation_triage"
             }
             StateTriggerKind::DecisionRequested => "decision_request",
+            StateTriggerKind::ActRequested => "act_council",
             StateTriggerKind::NoticeStanding => "notice_standing",
             StateTriggerKind::ResidentDue => "resident_cycle",
         };
@@ -207,7 +216,7 @@ impl MemberHost for Host<'_> {
         let [task_id] = member.task_ids.as_slice() else {
             return Ok(None);
         };
-        crate::app::task::pilot::task_pilot_preparation_assessment(self.runtime, task_id)
+        crate::app::task::pilot::task_pilot_preparation_assessment(self.runtime.stored(), task_id)
             .map_err(Into::into)
     }
 
@@ -240,10 +249,12 @@ impl Host<'_> {
     pub(super) fn cached_task(&self, id: &str) -> Result<Task, OrbitError> {
         match self.inspection_cache {
             Some(cache) if self.dry_run => {
-                let workspace_key = self.runtime.shared_root().display().to_string();
-                cache.task(&workspace_key, id, || task::get_task(self.runtime, id))
+                let workspace_key = self.runtime.base().shared_root().display().to_string();
+                cache.task(&workspace_key, id, || {
+                    task::get_task(self.runtime.stored(), id)
+                })
             }
-            _ => task::get_task(self.runtime, id),
+            _ => task::get_task(self.runtime.stored(), id),
         }
     }
 
@@ -259,7 +270,7 @@ impl Host<'_> {
     ) -> Result<BTreeMap<String, std::collections::BTreeSet<String>>, OrbitError> {
         match self.inspection_cache {
             Some(cache) if self.dry_run => {
-                let workspace_key = self.runtime.shared_root().display().to_string();
+                let workspace_key = self.runtime.base().shared_root().display().to_string();
                 cache.preparations(&workspace_key, kind, fetch)
             }
             _ => fetch(),
@@ -275,7 +286,7 @@ impl Host<'_> {
             return cached.withhold.clone();
         }
         let withhold = crew_pool::task_pilot_provider_withhold(self.runtime, now);
-        *self.pilot_hold.borrow_mut() = Some(super::super::PilotHoldCache {
+        *self.pilot_hold.borrow_mut() = Some(crate::app::automation::members::PilotHoldCache {
             now,
             withhold: withhold.clone(),
         });
@@ -310,6 +321,15 @@ impl Host<'_> {
                 TaskStatus::Proposed,
                 TaskStatus::Review,
             ],
+            // An act request sits on a human crew's task, most often the
+            // holder Orbit filed for it in the backlog.
+            StateTriggerKind::ActRequested => vec![
+                TaskStatus::Backlog,
+                TaskStatus::Proposed,
+                TaskStatus::InProgress,
+                TaskStatus::Blocked,
+                TaskStatus::Review,
+            ],
             // A mandate cycles while its assignment is open and not handed
             // off; review, done, archived and rejected end its cycles.
             StateTriggerKind::ResidentDue => vec![
@@ -336,6 +356,7 @@ impl Host<'_> {
             | StateTriggerKind::ExecutionFailed
             | StateTriggerKind::FindingUnverified
             | StateTriggerKind::DecisionRequested
+            | StateTriggerKind::ActRequested
             | StateTriggerKind::NoticeStanding
             | StateTriggerKind::ResidentDue => None,
         }
@@ -345,7 +366,7 @@ impl Host<'_> {
     /// fingerprint it would carry: the held assessment's receipt.
     pub(super) fn escalation_of(&self, task: &Task) -> Result<Escalation, OrbitError> {
         Ok(
-            match task::pilot_warning_candidacy_of(self.runtime, task)? {
+            match task::pilot_warning_candidacy_of(self.runtime.stored(), task)? {
                 PilotWarningCandidacy::Qualifies(held) => Escalation::Qualifies(held.operation_id),
                 other => Escalation::Gone(format!("pilot_warning_{}", other.as_str())),
             },
@@ -365,7 +386,7 @@ impl Host<'_> {
     /// recorded. A member whose assessment carries its `pilot_warning_triaged`
     /// marker is applied;
     /// once the run stopped, one that no longer qualifies (an operator
-    /// decided or touched it, the task moved on, was re-piloted or blocked
+    /// decided its assessment, the task moved on, was re-piloted or blocked
     /// again, or was deleted) is released, and one still qualifying without
     /// a marker failed.
     pub(super) fn escalation_outcome(
@@ -382,7 +403,7 @@ impl Host<'_> {
                 failed.insert(member.key.clone(), "malformed_member".into());
                 continue;
             };
-            let task = match task::get_task(self.runtime, task_id) {
+            let task = match task::get_task(self.runtime.stored(), task_id) {
                 Ok(task) => task,
                 Err(OrbitError::NotFound {
                     kind: NotFoundKind::Task,
@@ -393,7 +414,7 @@ impl Host<'_> {
                 }
                 Err(error) => return Err(error.into()),
             };
-            let history = task::get_task_history(self.runtime, task_id)?;
+            let history = task::get_task_history(self.runtime.stored(), task_id)?;
             if let Some(at) = self.escalation_triaged_at(&history, &member.fingerprint) {
                 applied.push(MemberEvidence {
                     action_id: action_id.into(),
@@ -446,7 +467,13 @@ impl Host<'_> {
         let [task_id] = member.task_ids.as_slice() else {
             return Ok(None);
         };
-        Ok(task::get_task_decision_requests(self.runtime, task_id)?
+        // An act request derives nothing from review or forge evidence.
+        let requests = if self.trigger.kind == StateTriggerKind::ActRequested {
+            task::local_task_decision_requests(self.runtime, task_id)?.requests
+        } else {
+            task::get_task_decision_requests(self.runtime, task_id)?
+        };
+        Ok(requests
             .into_iter()
             .find(|request| request.id == member.fingerprint))
     }
@@ -475,7 +502,7 @@ impl Host<'_> {
                 failed.insert(member.key.clone(), "malformed_member".into());
                 continue;
             };
-            match task::get_task(self.runtime, task_id) {
+            match task::get_task(self.runtime.stored(), task_id) {
                 Ok(_) => {}
                 Err(OrbitError::NotFound {
                     kind: NotFoundKind::Task,
@@ -559,7 +586,7 @@ pub(super) fn already_preparing(run_ids: &BTreeSet<String>) -> String {
 /// execution-failed member's ids come from incident grouping and can
 /// themselves carry mixed crews [ORB-12796].
 pub(super) fn incident_crew(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_ids: &[String],
 ) -> Result<Option<Option<String>>, AutomationError> {
     let mut agreed: Option<Option<String>> = None;

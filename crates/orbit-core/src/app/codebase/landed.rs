@@ -6,10 +6,11 @@ use orbit_types::workflow::LandingObservationStatus;
 use orbit_types::workflow::handoff::{ExternalMergeSettlementEvidence, LandingCompletedNote};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::run::CodebaseDeliveryScan;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::pull_request_delivery;
+use crate::runtime::Base;
+use crate::runtime::Run;
 
 #[derive(Debug, Clone)]
 pub(super) struct Landed {
@@ -27,6 +28,14 @@ pub(super) struct Scanner {
 }
 
 impl Scanner {
+    pub(super) fn new(runtime: &Base) -> Self {
+        Self {
+            repo: git2::Repository::open(&runtime.paths().repo_root).ok(),
+            paths: BTreeMap::new(),
+            delivery: CodebaseDeliveryScan::default(),
+        }
+    }
+
     /// A notice is about this base only when its local ref actually contains
     /// the landed commit. Missing objects or refs cannot establish that fact.
     pub(super) fn base_contains(&self, base: &str, commit: &str) -> bool {
@@ -45,14 +54,6 @@ impl Scanner {
         base.id() == commit || repo.graph_descendant_of(base.id(), commit).unwrap_or(false)
     }
 
-    pub(super) fn new(runtime: &OrbitRuntime) -> Self {
-        Self {
-            repo: git2::Repository::open(&runtime.paths().repo_root).ok(),
-            paths: BTreeMap::new(),
-            delivery: CodebaseDeliveryScan::default(),
-        }
-    }
-
     /// The files `commit` changed, diffed at most once per scan. `None`
     /// when the repository, the commit or its objects are missing: never
     /// fetched by a read-only analytics request, and counted separately from
@@ -68,7 +69,7 @@ impl Scanner {
     /// For a done task without a landing receipt, the landed diff its
     /// delivery run observed as merged. Only a window-scoped related scan
     /// asks, so nothing it returns is stored with the task.
-    pub(super) fn observe(&mut self, runtime: &OrbitRuntime, id: &str) -> Option<Landed> {
+    pub(super) fn observe(&mut self, runtime: &Run, id: &str) -> Option<Landed> {
         let delivery =
             crate::app::run::observe_codebase_task_delivery(runtime, id, &self.delivery).ok()?;
         if delivery.landing.status != LandingObservationStatus::Merged {

@@ -1,16 +1,32 @@
-use orbit_types::workflow::{COMPLETE_PR_STEP_ID, COMPLETE_REVIEWED_PR_STEP_ID, SYNC_BASE_STEP_ID};
+use orbit_types::workflow::{
+    COMPLETE_PR_STEP_ID, COMPLETE_REVIEWED_PR_STEP_ID, RunCompletion, SYNC_BASE_STEP_ID,
+    run_completion,
+};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::super::DispatchError;
-use super::super::fingerprint::{
+use crate::activity_job::workspace::DispatchError;
+use crate::activity_job::workspace::fingerprint::{
     GitWorktreeFingerprint, git_command_error, git_is_ancestor, git_output_raw, git_stdout_bytes,
     nul_paths,
 };
-use super::super::recovery::safe_relative_path;
-use crate::context::ReviewGate;
+use crate::activity_job::workspace::recovery::safe_relative_path;
+use crate::context::{ReviewGate, VcsEnvironment};
 use crate::executor::automation::vcs::git::{BaseSyncMode, GitBytesOutcome, git_run_bytes};
+
+/// What lets a conflict recovery resolve a completion's stopped rebase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CompletionAuthority {
+    /// The failed step is not a completion (`sync_base`).
+    None,
+    /// The run was granted completion (`completion: done`).
+    Done,
+    /// A review-only `--auto-fix` completion. Admission must still find the
+    /// conflict repair the watcher recorded for this run and head; the flag
+    /// alone grants nothing.
+    AutoFixRepair,
+}
 
 /// Whether the provider left the index as it found it. The fingerprint's
 /// index identity covers only dirty paths, so a companion edit that dirties a
@@ -47,7 +63,7 @@ pub(super) fn validate_failed_step_identity<'a>(
     input: &'a Value,
     prepared: &Value,
     original: &str,
-) -> Result<&'a str, &'static str> {
+) -> Result<(&'a str, CompletionAuthority), &'static str> {
     let activity_name = input
         .get("activity_name")
         .and_then(Value::as_str)
@@ -64,10 +80,18 @@ pub(super) fn validate_failed_step_identity<'a>(
     ) {
         return Err("failed_step_id and activity_name do not name a supported rebase step");
     }
+    let mut authority = CompletionAuthority::None;
     if activity_name == "pr_complete" {
-        if prepared.get("completion").and_then(Value::as_str) != Some("done") {
-            return Err("pr_complete recovery requires prepared completion == 'done'");
-        }
+        authority = if run_completion(prepared) == Some(RunCompletion::Done) {
+            CompletionAuthority::Done
+        } else if prepared.get("auto_fix").and_then(Value::as_bool) == Some(true) {
+            CompletionAuthority::AutoFixRepair
+        } else {
+            return Err(
+                "pr_complete recovery requires prepared completion == 'done' or an \
+                 --auto-fix conflict repair",
+            );
+        };
         if prepared.get("published_head_sha").and_then(Value::as_str) != Some(original) {
             return Err("prepared published_head_sha does not match original HEAD");
         }
@@ -79,7 +103,7 @@ pub(super) fn validate_failed_step_identity<'a>(
             return Err("missing prepared pr_number");
         }
     }
-    Ok(failed_step_id)
+    Ok((failed_step_id, authority))
 }
 
 pub(super) fn recovery_conflicting_paths(input: &Value) -> Result<Vec<String>, &'static str> {
@@ -123,7 +147,7 @@ pub(super) fn completion_recovery_base_ref(prepared: &Value) -> Option<String> {
 /// `onto` or a pick replayed onto it. Earlier repairs are adopted only from
 /// file edits; an actor that re-attached or moved HEAD is not continued.
 pub(super) fn stopped_head_on_pin(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     onto: &str,
 ) -> Result<bool, DispatchError> {
@@ -134,7 +158,7 @@ pub(super) fn stopped_head_on_pin(
 }
 
 pub(super) fn unmerged_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
 ) -> Result<Vec<String>, DispatchError> {
     let mut paths = nul_paths(&git_stdout_bytes(
@@ -167,7 +191,7 @@ pub(super) fn recheck_recovery_owner(
 }
 
 pub(super) fn git_mutation(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     args: &[&str],
 ) -> Result<(), DispatchError> {
@@ -180,7 +204,7 @@ pub(super) fn git_mutation(
 }
 
 pub(in crate::activity_job::workspace) fn git_mutation_output(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     args: &[&str],
 ) -> Result<GitBytesOutcome, DispatchError> {

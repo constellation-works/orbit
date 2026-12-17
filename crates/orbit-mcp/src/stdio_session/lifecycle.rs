@@ -285,10 +285,10 @@ async fn serve_handing_over(
     loop {
         tokio::select! {
             finished = &mut service => {
-                finished
-                    .map_err(|error| OrbitError::Execution(format!("mcp serve_stdio wait: {error}")))??;
                 let _ = stop.send(unix::PumpStop::Always).await;
                 let _ = pump.await;
+                finished
+                    .map_err(|error| OrbitError::Execution(format!("mcp serve_stdio wait: {error}")))??;
                 return Ok(StdioExit::Closed);
             }
             _ = interval.tick() => {}
@@ -350,7 +350,6 @@ async fn serve_handing_over(
         tokio::time::sleep(Duration::from_millis(100)).await;
         let _ = cancel.send(());
         let _ = service.await;
-        unix::restore_blocking_stdin();
         return Ok(match decision {
             Lifecycle::HandOver(executable) => {
                 let resume = serde_json::to_string(&ResumeState {

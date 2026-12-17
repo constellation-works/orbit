@@ -6,12 +6,12 @@ use orbit_common::governance::operation::OperationInput;
 use serde_json::{Value, json};
 
 use super::{ExperimentActor, ExperimentChange, ExperimentDefinitionInput, ExperimentView};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// Run one experiment verb for the caller the tool entry resolved. The entry
 /// checked `input` against the verb's spec.
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     verb: ExperimentVerb,
     input: &OperationInput,
     agent: Option<&str>,
@@ -21,7 +21,7 @@ pub(super) fn dispatch(
         Ok(ExperimentActor {
             actor: agent
                 .or(model)
-                .unwrap_or_else(|| runtime.actor_label())
+                .unwrap_or_else(|| runtime.base().actor_label())
                 .to_string(),
             reason: input.optional_string("reason")?,
         })
@@ -36,19 +36,19 @@ pub(super) fn dispatch(
     };
     match verb {
         ExperimentVerb::Create => view_json(super::create_experiment(
-            runtime,
+            runtime.stored(),
             &input.required_string("name")?,
             definition_input(input, None)?,
             by()?,
         )?),
         ExperimentVerb::Update => view_json(super::update_experiment(
-            runtime,
+            runtime.stored(),
             &input.required_string("id")?,
             definition_input(input, input.optional_string("name")?)?,
             by()?,
         )?),
         ExperimentVerb::Clone => view_json(super::clone_experiment(
-            runtime,
+            runtime.stored(),
             &input.required_string("id")?,
             &input.required_string("name")?,
             by()?,
@@ -61,7 +61,7 @@ pub(super) fn dispatch(
             retire: input.optional_string_list("retire")?.unwrap_or_default(),
         }),
         ExperimentVerb::Assign => Ok(
-            json!({"experiments": super::force_experiment_assignment(runtime,
+            json!({"experiments": super::force_experiment_assignment(runtime.host(),
             &input.required_string("id")?,
             &input.required_string("task_id")?,
             &input.required_string("arm")?,
@@ -72,21 +72,23 @@ pub(super) fn dispatch(
         }),
         ExperimentVerb::Abandon => change(ExperimentChange::Abandon),
         ExperimentVerb::Delete => {
-            super::delete_experiment(runtime, &input.required_string("id")?, by()?)
+            super::delete_experiment(runtime.stored(), &input.required_string("id")?, by()?)
         }
         ExperimentVerb::Show => view_json(super::experiment_view(
-            runtime,
+            runtime.stored(),
             &input.required_string("id")?,
         )?),
         ExperimentVerb::Readout => serde_json::to_value(super::experiment_readout(
-            runtime,
+            runtime.stored(),
             &input.required_string("id")?,
             input.optional_string("metric")?.as_deref(),
         )?)
         .map_err(|error| OrbitError::Execution(format!("serialize experiment readout: {error}"))),
         ExperimentVerb::List => {
-            let experiments =
-                super::experiment_views(runtime, input.optional_string("status")?.as_deref())?;
+            let experiments = super::experiment_views(
+                runtime.stored(),
+                input.optional_string("status")?.as_deref(),
+            )?;
             Ok(json!({
                 "count": experiments.len(),
                 "experiments": experiments,

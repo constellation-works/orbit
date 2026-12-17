@@ -73,6 +73,7 @@ pub fn host_quota_status(env: &orbit_common::Env) -> Option<GithubQuotaStatus> {
     let mut probe = crate::gh_request::gh_exec_request(Vec::new(), None, 0);
     // Status inspection has no caller deadline; use the full refresh timeout.
     probe.timeout_ms = None;
+    let probe = crate::github_auth::bind_gh_environment_by_deadline(env, &probe, None).ok()?;
     let account = request::request_account(env, &probe);
     let now = now_epoch_seconds();
     store.refresh_if_due(&policy, &account, now, &|| {

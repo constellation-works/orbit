@@ -1,7 +1,7 @@
 //! Open-time task-id allocator seeding.
 //!
 //! The request-time export, import and reindex use cases live in
-//! [`crate::application::task_bundle::migration`]; only the seeding that
+//! [`crate::migrate::task_bundle`]; only the seeding that
 //! runs before or at runtime open stays here.
 
 use orbit_common::OrbitError;

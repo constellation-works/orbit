@@ -157,7 +157,8 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         .as_str()
         .unwrap()
         .to_string();
-    let accepted = orbit_core::app::review::accepted_task_handoff(owner, &claim_id).unwrap();
+    let accepted =
+        orbit_core::app::review::accepted_task_handoff(owner.stored(), &claim_id).unwrap();
     let expected = orbit_core::app::review::ExpectedCandidate {
         candidate_commit: accepted.handoff.candidate.candidate.commit.clone(),
         base_commit: accepted.handoff.candidate.base.commit.clone(),
@@ -176,7 +177,7 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         "owner-landing".into(),
     );
     task::mutate_execution_claim(
-        owner,
+        owner.host(),
         Some(&landing),
         "dispatch-ci-history",
         &ClaimMutation::DispatchLanding {
@@ -206,7 +207,7 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         )
         .unwrap();
     }
-    let history = task::get_task_history(owner, &accepted.handoff.task_id).unwrap();
+    let history = task::get_task_history(owner.stored(), &accepted.handoff.task_id).unwrap();
     for (event, note) in [
         ("ci_check_rerun", r#"{"run_id":7}"#),
         ("ci_base_suspect", r#"{"check":"CI"}"#),
@@ -232,6 +233,7 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         &accepted.handoff.task_id,
         orbit_engine::TaskAutomationUpdate {
             append_history: vec![orbit_types::task::TaskHistoryEntry {
+                actor: None,
                 at: Utc::now(),
                 by: "system".into(),
                 event: "unscoped-test-event".into(),
@@ -281,7 +283,8 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         "owner-landing".into(),
     );
     assert!(
-        task::mutate_execution_claim(owner, Some(&other_claim), "wrong-claim", &mutation).is_err(),
+        task::mutate_execution_claim(owner.host(), Some(&other_claim), "wrong-claim", &mutation)
+            .is_err(),
         "a scoped mutation for another claim is refused"
     );
     let wrong_run = ClaimInvocation::trusted_worker(
@@ -294,7 +297,8 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         }),
     );
     assert!(
-        task::mutate_execution_claim(owner, Some(&wrong_run), "wrong-run", &mutation).is_err(),
+        task::mutate_execution_claim(owner.host(), Some(&wrong_run), "wrong-run", &mutation)
+            .is_err(),
         "a scoped mutation for another run is refused"
     );
     assert!(
@@ -314,11 +318,16 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         decision: None,
     };
     assert!(
-        task::mutate_execution_claim(owner, Some(&landing), "wrong-handoff", &wrong_handoff)
-            .is_err(),
+        task::mutate_execution_claim(
+            owner.host(),
+            Some(&landing),
+            "wrong-handoff",
+            &wrong_handoff
+        )
+        .is_err(),
         "the scoped mutation rejects a different handoff identity"
     );
-    let final_history = task::get_task_history(owner, &accepted.handoff.task_id).unwrap();
+    let final_history = task::get_task_history(owner.stored(), &accepted.handoff.task_id).unwrap();
     assert_eq!(
         final_history
             .iter()
@@ -338,11 +347,12 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     let console = orbit_core::app::review::distributed_claim_console(owner).unwrap();
     let claim = &console["claims"][0];
     let claim_id = claim["claim_id"].as_str().unwrap();
-    let accepted = orbit_core::app::review::accepted_task_handoff(owner, claim_id).unwrap();
-    let original = task::get_task(owner, &accepted.handoff.task_id).unwrap();
+    let accepted =
+        orbit_core::app::review::accepted_task_handoff(owner.stored(), claim_id).unwrap();
+    let original = task::get_task(owner.stored(), &accepted.handoff.task_id).unwrap();
     assert_eq!(
         accepted.required_commands,
-        owner.workflow_required_validation_commands()
+        owner.base().workflow_required_validation_commands()
     );
     assert_eq!(
         accepted.handoff.validation.len(),
@@ -350,7 +360,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         "native evidence is pinned before the provider moves the head"
     );
 
-    let jobs = owner.global_root().join("resources/jobs");
+    let jobs = owner.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     std::fs::copy(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_landing_pipeline.yaml"),
@@ -381,10 +391,10 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         )
         .unwrap();
     }
-    let stopped = landing::landing_attempts(owner).unwrap().remove(0);
+    let stopped = landing::landing_attempts(owner.stored()).unwrap().remove(0);
     orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     )
     .finalize_job_run(
         stopped.job_run_id.as_deref().unwrap(),
@@ -480,7 +490,9 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         }
         if automatic {
             let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-                &orbit_store::maintenance::task_registry::task_registry_path(&owner.global_root()),
+                &orbit_store::maintenance::task_registry::task_registry_path(
+                    &owner.base().global_root(),
+                ),
             )
             .unwrap();
             let binding = registry
@@ -509,7 +521,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         .unwrap();
     }
     let request = json!({
-        "workspace": owner.workspace_id().unwrap(), "handoff_id": accepted.handoff_id,
+        "workspace": owner.base().workspace_id().unwrap(), "handoff_id": accepted.handoff_id,
         "expected_candidate_commit": accepted.handoff.candidate.candidate.commit,
         "expected_base_commit": accepted.handoff.candidate.base.commit,
         "expected_latest_attempt": stopped.attempt, "expected_latest_state":stopped.state,
@@ -657,7 +669,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
                 "{field} refuses before dispatch"
             );
             assert_eq!(
-                landing::landing_attempts(owner).unwrap()[0],
+                landing::landing_attempts(owner.stored()).unwrap()[0],
                 stopped,
                 "refusal preserves original stop"
             );
@@ -692,17 +704,21 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
             "cached proof cannot replace a fresh successful fetch"
         );
         git(&reviewed.repo, &["remote", "set-url", "origin", &origin]);
-        assert_eq!(landing::landing_attempts(owner).unwrap()[0], stopped);
+        assert_eq!(
+            landing::landing_attempts(owner.stored()).unwrap()[0],
+            stopped
+        );
     }
     // Corrupt only this isolated fixture's certificate blob: the public retry
     // must re-read its pinned bytes. No handoff or authority row is rewritten.
-    let manifest = task::get_task_artifact_manifest(owner, &accepted.handoff.task_id).unwrap();
+    let manifest =
+        task::get_task_artifact_manifest(owner.stored(), &accepted.handoff.task_id).unwrap();
     let certificate = manifest
         .iter()
         .find(|file| file.path == orbit_types::workflow::REVIEW_GATE_ARTIFACT)
         .unwrap();
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-        &orbit_store::maintenance::task_registry::task_registry_path(&owner.global_root()),
+        &orbit_store::maintenance::task_registry::task_registry_path(&owner.base().global_root()),
     )
     .unwrap();
     let binding = registry
@@ -721,7 +737,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         .canonical_path
         .join(orbit_types::task::TASK_ARTIFACTS_DIR_NAME)
         .join(&native.blob);
-    let history_before = task::get_task_history(owner, &accepted.handoff.task_id).unwrap();
+    let history_before = task::get_task_history(owner.stored(), &accepted.handoff.task_id).unwrap();
     let native_bytes = std::fs::read(&native_blob).unwrap();
     std::fs::write(&native_blob, b"{}").unwrap();
     let update_request = orbit_types::workflow::PrBaseUpdateReservation {
@@ -761,10 +777,13 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
             .is_err(),
         "unreadable pinned native evidence cannot dispatch a retry"
     );
-    assert_eq!(landing::landing_attempts(owner).unwrap()[0], stopped);
+    assert_eq!(
+        landing::landing_attempts(owner.stored()).unwrap()[0],
+        stopped
+    );
     std::fs::write(&native_blob, native_bytes).unwrap();
     assert_eq!(
-        task::get_task_history(owner, &accepted.handoff.task_id).unwrap(),
+        task::get_task_history(owner.stored(), &accepted.handoff.task_id).unwrap(),
         history_before,
         "refused authority spends no base-update reservation"
     );
@@ -787,7 +806,10 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         "an invalidated native certificate cannot reserve a retry"
     );
     std::fs::write(&blob, certified_bytes).unwrap();
-    assert_eq!(landing::landing_attempts(owner).unwrap()[0], stopped);
+    assert_eq!(
+        landing::landing_attempts(owner.stored()).unwrap()[0],
+        stopped
+    );
     let submitted = orbit_core::test_support::EngineHost::new(owner)
         .run_tool_with_context(
             "orbit.task.retry_handoff",
@@ -811,7 +833,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     )
     .unwrap();
     assert!(
-        task::get_task_history(owner, &accepted.handoff.task_id)
+        task::get_task_history(owner.stored(), &accepted.handoff.task_id)
             .unwrap()
             .iter()
             .any(
@@ -846,17 +868,18 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     )
     .unwrap();
     assert_eq!(result["phase"], "landed");
-    let completed = task::get_task(owner, &accepted.handoff.task_id).unwrap();
+    let completed = task::get_task(owner.stored(), &accepted.handoff.task_id).unwrap();
     assert_eq!(completed.status.to_string(), "done");
     assert_eq!(completed.job_run_id, original.job_run_id);
     assert_eq!(completed.job_run_machine, original.job_run_machine);
     assert_eq!(
-        orbit_core::app::review::accepted_task_handoff(owner, claim_id).unwrap(),
+        orbit_core::app::review::accepted_task_handoff(owner.stored(), claim_id).unwrap(),
         accepted
     );
-    let historical = landing::landing_attempt_record(owner, &accepted.handoff_id, stopped.attempt)
-        .unwrap()
-        .unwrap();
+    let historical =
+        landing::landing_attempt_record(owner.stored(), &accepted.handoff_id, stopped.attempt)
+            .unwrap()
+            .unwrap();
     if stop {
         assert_eq!(historical, stopped);
     } else {
@@ -874,7 +897,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
                 .contains(stopped.job_run_id.as_deref().unwrap())
         );
     }
-    let settled = landing::landing_attempts(owner).unwrap();
+    let settled = landing::landing_attempts(owner.stored()).unwrap();
     let replay = orbit_core::test_support::EngineHost::new(owner)
         .run_tool_with_context(
             "orbit.task.retry_handoff",
@@ -890,15 +913,16 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         .unwrap();
     assert_eq!(replay["run_id"], submitted["run_id"]);
     assert_eq!(replay["submitted"], false);
-    assert_eq!(landing::landing_attempts(owner).unwrap(), settled);
+    assert_eq!(landing::landing_attempts(owner.stored()).unwrap(), settled);
     assert_eq!(
         owner
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
             .and_then(|snapshot| snapshot
                 .review()
-                .certificate(&owner.workspace_id().unwrap(), "follower-attempt"))
+                .certificate(&owner.base().workspace_id().unwrap(), "follower-attempt"))
             .unwrap(),
         Some(reviewed.certificate.clone()),
         "the original native certificate is never copied onto the provider head"
@@ -917,7 +941,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         if automatic {
             assert_eq!(
                 orbit_types::workflow::pr_base_update_reservations(
-                    &task::get_task_history(owner, &accepted.handoff.task_id).unwrap()
+                    &task::get_task_history(owner.stored(), &accepted.handoff.task_id).unwrap()
                 )
                 .unwrap()
                 .len(),
@@ -967,7 +991,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
             .as_str()
             .unwrap()
             .to_string();
-    let accepted = orbit_core::app::review::accepted_task_handoff(owner, &claim).unwrap();
+    let accepted = orbit_core::app::review::accepted_task_handoff(owner.stored(), &claim).unwrap();
     let expected = orbit_core::app::review::ExpectedCandidate {
         candidate_commit: accepted.handoff.candidate.candidate.commit.clone(),
         base_commit: accepted.handoff.candidate.base.commit.clone(),
@@ -1018,7 +1042,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         "owner-ci-retry".into(),
     );
     task::mutate_execution_claim(
-        owner,
+        owner.host(),
         Some(&landing),
         "dispatch-ci-retry",
         &ClaimMutation::DispatchLanding {
@@ -1095,11 +1119,14 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
             .count(),
         1
     );
-    let reopened = calm_host(
-        OrbitRuntime::from_roots(&owner.paths().global_dir, &owner.paths().orbit_dir)
-            .unwrap()
-            .with_automation_machine_identity(Some(OWNER.to_string())),
-    );
+    let reopened = calm_host(orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(
+            &owner.base().paths().global_dir,
+            &owner.base().paths().orbit_dir,
+        )
+        .unwrap(),
+        Some(OWNER.to_string()),
+    ));
     assert!(
         matches!(
             ReviewGate::admit_ci_rerun(
@@ -1114,15 +1141,16 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         ),
         "a fresh runtime re-observes the durable authorization after an unknown reply, without admitting another send"
     );
-    let reserved = task::get_task_history(&reopened, &accepted.handoff.task_id)
+    let reserved = task::get_task_history(reopened.stored(), &accepted.handoff.task_id)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == orbit_types::workflow::CI_RERUN_RESERVED_EVENT)
         .collect::<Vec<_>>();
     assert_eq!(reserved.len(), 1);
-    // [ORB-25127] The reservation note is one readable line (STD-08 §R7);
-    // the complete plan, `authentication` included, is the entry's typed
-    // decision instead of a serialized-JSON note.
+    // [ORB-25127] The reservation note is one readable line (Orbit design
+    // rules, "Records agents read and write"); the complete plan,
+    // `authentication` included, is the entry's typed decision instead of a
+    // serialized-JSON note.
     let note = reserved[0].note.as_deref().unwrap_or_default();
     assert!(
         !note.contains('\n') && note.chars().count() <= 200 && !note.contains("authentication"),
@@ -1156,13 +1184,14 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         "a later infrastructure attempt gets its own durable claim receipt"
     );
     assert!(
-        matches!(ReviewGate::admit_ci_rerun(&orbit_core::test_support::EngineHost::new(&reopened),
+        matches!(ReviewGate::admit_ci_rerun(
+        &orbit_core::test_support::EngineHost::new(&reopened),
         std::slice::from_ref(&accepted.handoff.task_id), Some(&accepted.handoff_id), &next, later).unwrap(),
         orbit_types::workflow::CiRerunAdmission::Observe(prior) if *prior == next),
         "the second reservation is replayed, never sent twice"
     );
     assert_eq!(
-        task::get_task_history(&reopened, &accepted.handoff.task_id)
+        task::get_task_history(reopened.stored(), &accepted.handoff.task_id)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == orbit_types::workflow::CI_RERUN_RESERVED_EVENT)
@@ -1170,7 +1199,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         2
     );
     orbit_core::app::review::revoke_handoff_as_operator(
-        owner,
+        owner.host(),
         &accepted.handoff_id,
         &expected,
         "operator",
@@ -1179,7 +1208,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         "withdraw-update-authority",
     )
     .unwrap();
-    let history = task::get_task_history(owner, &accepted.handoff.task_id).unwrap();
+    let history = task::get_task_history(owner.stored(), &accepted.handoff.task_id).unwrap();
     assert!(
         ReviewGate::admit_handoff_base_update(
             &orbit_core::test_support::EngineHost::new(owner),
@@ -1201,11 +1230,11 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         "a revoked source/PR lease cannot reauthorize a reserved CI action"
     );
     assert_eq!(
-        task::get_task_history(owner, &accepted.handoff.task_id).unwrap(),
+        task::get_task_history(owner.stored(), &accepted.handoff.task_id).unwrap(),
         history
     );
     assert_eq!(
-        orbit_core::app::review::accepted_task_handoff(owner, &claim).unwrap(),
+        orbit_core::app::review::accepted_task_handoff(owner.stored(), &claim).unwrap(),
         accepted
     );
 
@@ -1295,7 +1324,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
     )
     .expect("operator sets the light-delivery tag");
     assert!(
-        task::get_task(&owner, &task_id)
+        task::get_task(owner.stored(), &task_id)
             .unwrap()
             .tags
             .iter()
@@ -1342,9 +1371,9 @@ fn light_base_update(tag: LightTag, outside: bool) {
         ..admission_ship_contract()
     };
     let boundary = TaskCoordination::open(
-        owner.sqlite_store().unwrap(),
-        TaskRegistryStore::open(&task_registry_path(&owner.global_root())).unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        TaskRegistryStore::open(&task_registry_path(&owner.base().global_root())).unwrap(),
+        owner.base().workspace_id().unwrap(),
     )
     .unwrap();
     let request = AdmissionRequest {
@@ -1389,7 +1418,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
         run_id: "leaf".into(),
     };
     task::mutate_execution_claim(
-        &owner,
+        owner.host(),
         Some(&ClaimInvocation::trusted_worker(
             task_id.clone(),
             claim.claim_id.clone(),
@@ -1412,7 +1441,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
     let carried = vec![tag.as_str().to_string()];
     let handoff = TaskHandoff {
         schema_version: 1,
-        workspace_id: owner.workspace_id().unwrap(),
+        workspace_id: owner.base().workspace_id().unwrap(),
         task_id: task_id.clone(),
         claim_id: claim.claim_id.clone(),
         machine_id: FOLLOWER.into(),
@@ -1431,6 +1460,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
         validation: vec![],
         footprint_widening: vec![],
         owed_criteria: vec![],
+        unmet_criteria: Some(vec![]),
         regression_from: vec![],
         visual: None,
     };
@@ -1455,7 +1485,8 @@ fn light_base_update(tag: LightTag, outside: bool) {
     };
     orbit_core::app::review::accept_task_handoff(&owner, &worker, "handoff", handoff, observation)
         .expect("light handoff accepted without logs or review");
-    let accepted = orbit_core::app::review::accepted_task_handoff(&owner, &claim.claim_id).unwrap();
+    let accepted =
+        orbit_core::app::review::accepted_task_handoff(owner.stored(), &claim.claim_id).unwrap();
     assert!(
         accepted.handoff.validation.is_empty(),
         "a light handoff carries no validation logs"
@@ -1478,7 +1509,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
         evidence: json!({"cause":"light-delivery"}),
     };
     if outside {
-        let history = task::get_task_history(&owner, &task_id).unwrap();
+        let history = task::get_task_history(owner.stored(), &task_id).unwrap();
         let error = ReviewGate::admit_handoff_base_update(
             &orbit_core::test_support::EngineHost::new(&owner),
             &accepted.handoff_id,
@@ -1490,9 +1521,13 @@ fn light_base_update(tag: LightTag, outside: bool) {
             error.contains(tag.refusal()),
             "outside path refused for the tag's own check: {error}"
         );
-        assert_eq!(task::get_task_history(&owner, &task_id).unwrap(), history);
         assert_eq!(
-            orbit_core::app::review::accepted_task_handoff(&owner, &claim.claim_id).unwrap(),
+            task::get_task_history(owner.stored(), &task_id).unwrap(),
+            history
+        );
+        assert_eq!(
+            orbit_core::app::review::accepted_task_handoff(owner.stored(), &claim.claim_id)
+                .unwrap(),
             accepted
         );
         return;
@@ -1542,7 +1577,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
     // authorized.
     document.tags.retain(|carried| carried != tag.as_str());
     std::fs::write(&envelope, serde_yaml::to_string(&document).unwrap()).unwrap();
-    let history = task::get_task_history(&owner, &task_id).unwrap();
+    let history = task::get_task_history(owner.stored(), &task_id).unwrap();
     let error = ReviewGate::admit_handoff_base_update(
         &orbit_core::test_support::EngineHost::new(&owner),
         &accepted.handoff_id,
@@ -1554,11 +1589,14 @@ fn light_base_update(tag: LightTag, outside: bool) {
         error.contains(tag.refusal()),
         "withdrawn tag refused for the tag's own check: {error}"
     );
-    assert_eq!(task::get_task_history(&owner, &task_id).unwrap(), history);
+    assert_eq!(
+        task::get_task_history(owner.stored(), &task_id).unwrap(),
+        history
+    );
     std::fs::write(&envelope, original).unwrap();
 
     orbit_core::app::review::revoke_handoff_as_operator(
-        &owner,
+        owner.host(),
         &accepted.handoff_id,
         &expected,
         "operator",
@@ -1567,7 +1605,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
         "withdraw-light-base-update",
     )
     .unwrap();
-    let history = task::get_task_history(&owner, &task_id).unwrap();
+    let history = task::get_task_history(owner.stored(), &task_id).unwrap();
     let error = ReviewGate::admit_handoff_base_update(
         &orbit_core::test_support::EngineHost::new(&owner),
         &accepted.handoff_id,
@@ -1579,17 +1617,20 @@ fn light_base_update(tag: LightTag, outside: bool) {
         error.contains("landing authority revoked"),
         "revoked authority is the refusal: {error}"
     );
-    assert_eq!(task::get_task_history(&owner, &task_id).unwrap(), history);
     assert_eq!(
-        orbit_core::app::review::accepted_task_handoff(&owner, &claim.claim_id).unwrap(),
+        task::get_task_history(owner.stored(), &task_id).unwrap(),
+        history
+    );
+    assert_eq!(
+        orbit_core::app::review::accepted_task_handoff(owner.stored(), &claim.claim_id).unwrap(),
         accepted
     );
 }
 
 /// The published envelope of `task_id` on `owner`.
-fn task_envelope_path(owner: &OrbitRuntime, task_id: &str) -> PathBuf {
-    let registry =
-        TaskRegistryStore::open(&task_registry_path(&owner.global_root())).expect("task registry");
+fn task_envelope_path(owner: &Run, task_id: &str) -> PathBuf {
+    let registry = TaskRegistryStore::open(&task_registry_path(&owner.base().global_root()))
+        .expect("task registry");
     let binding = registry
         .find_task_binding(task_id)
         .expect("binding lookup")

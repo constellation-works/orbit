@@ -6,7 +6,21 @@
 //! leaves the task in `review` for a person to decide instead of moving it to
 //! `done`. A later handoff that reports every criterion met clears the
 //! report.
+//!
+//! A `partial` criterion may name the post-handoff evidence it is owed to
+//! ([`PostHandoffEvidence`]): evidence only the pipeline can observe after the
+//! handoff, such as the pull request's required checks. A completion or
+//! landing step that observed that evidence on the head it landed records the
+//! criterion met by the pipeline ([`UNMET_CRITERIA_MET_BY_PIPELINE_EVENT`])
+//! instead of holding the task. Any other shortfall still holds.
+//!
+//! A resident holding the `accept_shortfall` right may complete a landed
+//! task held this way when every held criterion is only partly met: it
+//! names, per held criterion, why it accepts the shortfall and the follow-up
+//! task or `none` with a reason ([`ShortfallAcceptance`]), and the
+//! completion records them as a [`SHORTFALL_ACCEPTED_EVENT`].
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -25,8 +39,100 @@ pub const UNMET_CRITERIA_REPORTED_EVENT: &str = "unmet_criteria_reported";
 /// task in `review` because its current report names an unmet criterion.
 pub const UNMET_CRITERIA_HELD_EVENT: &str = "unmet_criteria_held";
 
+/// Task history event recording that a completion or landing step observed
+/// the post-handoff evidence a `partial` criterion was owed to, so it did not
+/// hold the task for it. Its note is a [`MetByPipelineRecord`].
+pub const UNMET_CRITERIA_MET_BY_PIPELINE_EVENT: &str = "unmet_criteria_met_by_pipeline";
+
+/// The field of an owner landing's completion evidence that carries the
+/// [`ObservedEvidence`] list the landing step observed on the merged head.
+pub const POST_HANDOFF_EVIDENCE_FIELD: &str = "post_handoff_evidence";
+
+/// Task history event recording a resident's acceptance of the partly met
+/// criteria that held a landed task in review, written with the move to
+/// `done`. Its note is a [`ShortfallAcceptedNote`].
+pub const SHORTFALL_ACCEPTED_EVENT: &str = "shortfall_accepted";
+
+/// The `follow_up` value of a [`ShortfallAcceptance`] that files no
+/// follow-up task.
+pub const NO_FOLLOW_UP: &str = "none";
+
+/// Longest acceptance or no-follow-up reason, in characters.
+const MAX_ACCEPTANCE_REASON_CHARS: usize = 1000;
+
+/// The post-handoff evidence a `partial` criterion is owed to: something only
+/// the pipeline can observe after the implementer hands off.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PostHandoffEvidence {
+    /// Every check branch protection requires passed on the pull request head
+    /// that landed.
+    RequiredChecks,
+    /// Hosted Linux CI actually ran the named Bubblewrap tests on the PR head.
+    BubblewrapTests,
+    /// The delivery merged into its target branch at the handed-off head.
+    Merged,
+    /// The base branch's CI passed on the commit the delivery landed as.
+    BaseCi,
+}
+
+impl PostHandoffEvidence {
+    /// Every kind, in a fixed order.
+    pub const ALL: [Self; 4] = [
+        Self::RequiredChecks,
+        Self::BubblewrapTests,
+        Self::Merged,
+        Self::BaseCi,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RequiredChecks => "required_checks",
+            Self::BubblewrapTests => "bubblewrap_tests",
+            Self::Merged => "merged",
+            Self::BaseCi => "base_ci",
+        }
+    }
+}
+
+/// Post-handoff evidence a completion or landing step observed on the head it
+/// landed, with what it saw.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObservedEvidence {
+    pub kind: PostHandoffEvidence,
+    /// What was observed, such as `pull request #42 merged as <sha>`.
+    pub detail: String,
+    /// Exact nextest test identities for a hosted Linux observation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bubblewrap_tests: Vec<String>,
+}
+
+impl ObservedEvidence {
+    /// The list under [`POST_HANDOFF_EVIDENCE_FIELD`] of a JSON completion
+    /// evidence string. Absent, unparseable or malformed evidence observes
+    /// nothing, so every owed criterion keeps holding.
+    pub fn from_completion_evidence(evidence: &str) -> Vec<Self> {
+        serde_json::from_str::<serde_json::Value>(evidence)
+            .ok()
+            .and_then(|value| value.get(POST_HANDOFF_EVIDENCE_FIELD).cloned())
+            .and_then(|list| serde_json::from_value(list).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn new(kind: PostHandoffEvidence, detail: impl Into<String>) -> Self {
+        Self {
+            kind,
+            detail: detail.into(),
+            bubblewrap_tests: Vec::new(),
+        }
+    }
+}
+
 /// How far short of an acceptance criterion a handoff falls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CriterionShortfall {
     /// Nothing the criterion asks for is delivered.
@@ -45,7 +151,7 @@ impl CriterionShortfall {
 }
 
 /// One acceptance criterion a handoff does not fully meet.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UnmetCriterion {
     /// 1-based index of the task's acceptance criteria.
@@ -54,6 +160,14 @@ pub struct UnmetCriterion {
     pub status: CriterionShortfall,
     /// What is missing and why.
     pub reason: String,
+    /// The post-handoff evidence a `partial` criterion is owed to. A step
+    /// that observes it on the landed head records the criterion met instead
+    /// of holding the task. Never set on an `unmet` criterion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owed_to: Option<PostHandoffEvidence>,
+    /// The deferred tests that must all pass for this criterion.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bubblewrap_tests: Vec<String>,
 }
 
 impl UnmetCriterion {
@@ -67,15 +181,17 @@ impl UnmetCriterion {
         let unmet: Vec<Self> = serde_json::from_value(value.clone()).map_err(|error| {
             format!(
                 "`{UNMET_CRITERIA_FIELD}` must be `[{{\"criterion\": N, \"status\": \
-                 \"unmet\"|\"partial\", \"reason\": ...}}]`: {error}"
+                 \"unmet\"|\"partial\", \"reason\": ..., \"owed_to\": \
+                 \"required_checks\"|\"bubblewrap_tests\"|\"merged\"|\"base_ci\" (optional, partial only)}}]`: \
+                 {error}"
             )
         })?;
         Self::check_all(&unmet)?;
         Ok(unmet)
     }
 
-    /// Refuse a list that names a criterion twice, names criterion 0 or
-    /// leaves a reason empty.
+    /// Refuse a list that names a criterion twice, names criterion 0, leaves
+    /// a reason empty or owes an `unmet` criterion to post-handoff evidence.
     pub fn check_all(unmet: &[Self]) -> Result<(), String> {
         let mut seen = Vec::new();
         for entry in unmet {
@@ -90,10 +206,30 @@ impl UnmetCriterion {
                     entry.criterion
                 ));
             }
+            if entry.owed_to.is_some() && entry.status != CriterionShortfall::Partial {
+                return Err(format!(
+                    "`{UNMET_CRITERIA_FIELD}` criterion {} is unmet; only a partial criterion \
+                     may be owed to post-handoff evidence",
+                    entry.criterion
+                ));
+            }
             if seen.contains(&entry.criterion) {
                 return Err(format!(
                     "`{UNMET_CRITERIA_FIELD}` names criterion {} twice",
                     entry.criterion
+                ));
+            }
+            if (entry.owed_to == Some(PostHandoffEvidence::BubblewrapTests))
+                == entry.bubblewrap_tests.is_empty()
+                || entry
+                    .bubblewrap_tests
+                    .iter()
+                    .any(|test| !is_nextest_identity(test))
+            {
+                return Err(format!(
+                    "`{UNMET_CRITERIA_FIELD}` criterion {} must name exact `binary-id test` \
+                     identities in `bubblewrap_tests` only when owed to `bubblewrap_tests`",
+                    entry.criterion,
                 ));
             }
             seen.push(entry.criterion);
@@ -140,6 +276,167 @@ impl UnmetCriteriaReport {
         Ok((!report.criteria.is_empty()).then_some(report))
     }
 
+    /// The current report when a completion held the task on it: an
+    /// automation-written [`UNMET_CRITERIA_HELD_EVENT`] follows the report's
+    /// entry. Criteria the pipeline has since recorded met
+    /// ([`UNMET_CRITERIA_MET_BY_PIPELINE_EVENT`]) no longer hold it, so they
+    /// are left out. `Ok(None)` when there is no current report or nothing
+    /// held the task on it; an unreadable newest report is an error, as in
+    /// [`Self::current`].
+    pub fn current_hold(history: &[TaskHistoryEntry]) -> Result<Option<Self>, String> {
+        let report = Self::current_unmet(history)?;
+        Ok(report.filter(|_| Self::has_completion_hold(history)))
+    }
+
+    /// The current report less every criterion an automation-written
+    /// [`UNMET_CRITERIA_MET_BY_PIPELINE_EVENT`] recorded at or after the
+    /// newest report's entry. `Ok(None)` when there is no current report or
+    /// the pipeline has met every criterion; an unreadable newest report is an
+    /// error, as in [`Self::current`].
+    pub fn current_unmet(history: &[TaskHistoryEntry]) -> Result<Option<Self>, String> {
+        let Some(mut report) = Self::current(history)? else {
+            return Ok(None);
+        };
+        let reported = history
+            .iter()
+            .rposition(|entry| {
+                entry.event == UNMET_CRITERIA_REPORTED_EVENT && is_automation_actor(&entry.by)
+            })
+            .unwrap_or_default();
+        for met in history[reported..]
+            .iter()
+            .filter(|entry| {
+                entry.event == UNMET_CRITERIA_MET_BY_PIPELINE_EVENT
+                    && is_automation_actor(&entry.by)
+            })
+            .filter_map(|entry| entry.note.as_deref())
+            .filter_map(|note| serde_json::from_str::<MetByPipelineRecord>(note).ok())
+        {
+            report.criteria.retain(|held| {
+                met.criteria
+                    .iter()
+                    .all(|met| met.criterion != held.criterion)
+            });
+        }
+        Ok((!report.criteria.is_empty()).then_some(report))
+    }
+
+    /// Whether an automation-written [`UNMET_CRITERIA_HELD_EVENT`] follows the
+    /// newest automation-written [`UNMET_CRITERIA_REPORTED_EVENT`] in `history`,
+    /// including when that report is unreadable.
+    pub fn has_completion_hold(history: &[TaskHistoryEntry]) -> bool {
+        let Some(reported) = history.iter().rposition(|entry| {
+            entry.event == UNMET_CRITERIA_REPORTED_EVENT && is_automation_actor(&entry.by)
+        }) else {
+            return false;
+        };
+        history[reported..]
+            .iter()
+            .any(|entry| entry.event == UNMET_CRITERIA_HELD_EVENT && is_automation_actor(&entry.by))
+    }
+
+    /// Why a completion-authorized run must keep the task in `review`, or
+    /// `None` when its current report names no criterion the pipeline has not
+    /// since recorded met ([`UNMET_CRITERIA_MET_BY_PIPELINE_EVENT`]). An
+    /// unreadable report holds too. No post-handoff evidence is observed here;
+    /// see [`Self::settle`].
+    pub fn hold_reason(history: &[TaskHistoryEntry]) -> Option<String> {
+        match Self::current_unmet(history) {
+            Ok(None) => None,
+            Ok(Some(report)) => report.settle_with(&[]).hold,
+            Err(reason) => Some(format!("held for review: {reason}")),
+        }
+    }
+
+    /// Weigh the task's current report against the post-handoff evidence a
+    /// completion or landing step `observed` on the head it landed. A
+    /// `partial` criterion owed to an observed kind is met by the pipeline;
+    /// every other criterion still holds, and an unreadable report holds.
+    pub fn settle(
+        history: &[TaskHistoryEntry],
+        observed: &[ObservedEvidence],
+    ) -> CriteriaSettlement {
+        match Self::current(history) {
+            Ok(None) => CriteriaSettlement::default(),
+            Ok(Some(report)) => report.settle_with(observed),
+            Err(reason) => CriteriaSettlement {
+                hold: Some(format!("held for review: {reason}")),
+                met: None,
+                remaining: None,
+            },
+        }
+    }
+
+    /// [`Self::settle`] for this report.
+    pub fn settle_with(&self, observed: &[ObservedEvidence]) -> CriteriaSettlement {
+        let mut met = Vec::new();
+        let mut remaining = Vec::new();
+        for entry in &self.criteria {
+            let evidence = entry
+                .owed_to
+                .filter(|_| entry.status == CriterionShortfall::Partial)
+                .and_then(|kind| {
+                    observed.iter().find(|seen| {
+                        seen.kind == kind
+                            && (kind != PostHandoffEvidence::BubblewrapTests
+                                || (!entry.bubblewrap_tests.is_empty()
+                                    && entry
+                                        .bubblewrap_tests
+                                        .iter()
+                                        .all(|test| seen.bubblewrap_tests.contains(test))))
+                    })
+                });
+            match evidence {
+                Some(evidence) => met.push(MetCriterion {
+                    criterion: entry.criterion,
+                    owed_to: evidence.kind,
+                    evidence: if evidence.kind == PostHandoffEvidence::BubblewrapTests {
+                        format!(
+                            "{} ({})",
+                            evidence.detail,
+                            entry.bubblewrap_tests.join(", ")
+                        )
+                    } else {
+                        evidence.detail.clone()
+                    },
+                }),
+                None => remaining.push(entry.clone()),
+            }
+        }
+        let remaining = Self {
+            run_id: self.run_id.clone(),
+            criteria: remaining,
+        };
+        CriteriaSettlement {
+            hold: (!remaining.criteria.is_empty()).then(|| {
+                format!(
+                    "held for review: the implementer of run {} handed off {}",
+                    remaining.run_id,
+                    remaining.summary()
+                )
+            }),
+            met: (!met.is_empty()).then(|| MetByPipelineRecord {
+                run_id: self.run_id.clone(),
+                criteria: met,
+            }),
+            remaining: (!remaining.criteria.is_empty()).then_some(remaining),
+        }
+    }
+
+    /// The post-handoff evidence kinds this report's `partial` criteria are
+    /// owed to, so a step reads only the evidence a criterion waits on.
+    pub fn owed_kinds(&self) -> Vec<PostHandoffEvidence> {
+        let mut kinds: Vec<_> = self
+            .criteria
+            .iter()
+            .filter(|entry| entry.status == CriterionShortfall::Partial)
+            .filter_map(|entry| entry.owed_to)
+            .collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        kinds
+    }
+
     /// One line naming each criterion and its shortfall, such as
     /// `criterion 1 partial, criterion 4 unmet`.
     pub fn summary(&self) -> String {
@@ -149,4 +446,254 @@ impl UnmetCriteriaReport {
             .collect::<Vec<_>>()
             .join(", ")
     }
+}
+
+/// The outcome of weighing an unmet-criteria report against observed
+/// post-handoff evidence.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CriteriaSettlement {
+    /// Why the task stays in `review`, or `None` when nothing holds it.
+    pub hold: Option<String>,
+    /// The criteria the observed evidence met, to record beside the
+    /// transition, or `None` when it met none.
+    pub met: Option<MetByPipelineRecord>,
+    /// The readable report's criteria the evidence did not meet; `None` when
+    /// none remain or the report is unreadable.
+    pub remaining: Option<UnmetCriteriaReport>,
+}
+
+/// One `partial` criterion the pipeline met with the evidence it was owed to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetCriterion {
+    pub criterion: usize,
+    pub owed_to: PostHandoffEvidence,
+    /// What the step observed.
+    pub evidence: String,
+}
+
+/// The note of an [`UNMET_CRITERIA_MET_BY_PIPELINE_EVENT`]: the run whose
+/// implementer handed the criteria off, and each criterion the pipeline met
+/// with its evidence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetByPipelineRecord {
+    pub run_id: String,
+    pub criteria: Vec<MetCriterion>,
+}
+
+impl MetByPipelineRecord {
+    /// The history note: this record as JSON.
+    pub fn note(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| self.summary())
+    }
+
+    /// One line naming each criterion and the evidence that met it.
+    pub fn summary(&self) -> String {
+        self.criteria
+            .iter()
+            .map(|entry| {
+                format!(
+                    "criterion {} met by {}: {}",
+                    entry.criterion,
+                    entry.owed_to.as_str(),
+                    entry.evidence
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+}
+
+/// A resident's acceptance of one partly met criterion that holds a landed
+/// task in review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShortfallAcceptance {
+    /// 1-based index of the held acceptance criterion.
+    pub criterion: usize,
+    /// Why the resident accepts the shortfall.
+    pub reason: String,
+    /// The follow-up task's ID, or [`NO_FOLLOW_UP`].
+    pub follow_up: String,
+    /// Why no follow-up is needed; required when `follow_up` is
+    /// [`NO_FOLLOW_UP`], refused otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_up_reason: Option<String>,
+}
+
+impl ShortfallAcceptance {
+    /// The acceptances a call's `value` carries, refused when malformed.
+    pub fn from_input(value: &Value) -> Result<Vec<Self>, String> {
+        serde_json::from_value(value.clone()).map_err(|error| {
+            format!(
+                "`accept_shortfall` must be `[{{\"criterion\": N, \"reason\": ..., \
+                 \"follow_up\": \"<task ID>\"|\"none\", \"follow_up_reason\": ...}}]`: {error}"
+            )
+        })
+    }
+
+    /// Why `acceptances` do not accept exactly the criteria `report` holds,
+    /// or `Ok` when they do: every held criterion must be `partial` (an
+    /// `unmet` one stays with the operator) and accepted once, with a reason
+    /// and a follow-up task or [`NO_FOLLOW_UP`] with a reason, and no
+    /// criterion the report does not hold may be accepted.
+    pub fn check_against(report: &UnmetCriteriaReport, acceptances: &[Self]) -> Result<(), String> {
+        if let Some(unmet) = report
+            .criteria
+            .iter()
+            .find(|entry| entry.status != CriterionShortfall::Partial)
+        {
+            return Err(format!(
+                "criterion {} is held {}, not partial; only the operator waives it",
+                unmet.criterion,
+                unmet.status.as_str()
+            ));
+        }
+        let mut seen = Vec::new();
+        for acceptance in acceptances {
+            let criterion = acceptance.criterion;
+            if seen.contains(&criterion) {
+                return Err(format!("criterion {criterion} is accepted twice"));
+            }
+            seen.push(criterion);
+            if !report
+                .criteria
+                .iter()
+                .any(|held| held.criterion == criterion)
+            {
+                return Err(format!("criterion {criterion} is not held"));
+            }
+            check_reason(&acceptance.reason, criterion, "reason")?;
+            match (acceptance.follow_up_task(), &acceptance.follow_up_reason) {
+                (Some(""), _) => {
+                    return Err(format!(
+                        "criterion {criterion} needs a `follow_up` task ID or `{NO_FOLLOW_UP}`"
+                    ));
+                }
+                (Some(_), Some(_)) => {
+                    return Err(format!(
+                        "criterion {criterion} names a follow-up task, so it takes no \
+                         `follow_up_reason`"
+                    ));
+                }
+                (Some(_), None) => {}
+                (None, reason) => check_reason(
+                    reason.as_deref().unwrap_or_default(),
+                    criterion,
+                    "follow_up_reason",
+                )?,
+            }
+        }
+        if let Some(missing) = report
+            .criteria
+            .iter()
+            .find(|held| !seen.contains(&held.criterion))
+        {
+            return Err(format!(
+                "held criterion {} has no acceptance reason",
+                missing.criterion
+            ));
+        }
+        Ok(())
+    }
+
+    /// The follow-up task's ID, or `None` for [`NO_FOLLOW_UP`].
+    pub fn follow_up_task(&self) -> Option<&str> {
+        let follow_up = self.follow_up.trim();
+        (follow_up != NO_FOLLOW_UP).then_some(follow_up)
+    }
+}
+
+/// The note of a [`SHORTFALL_ACCEPTED_EVENT`]: the resident action that
+/// accepted the shortfall, the report and landed commit it judged, and each
+/// acceptance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShortfallAcceptedNote {
+    /// The cycle's `resident:<mandate>:<cycle>:<n>` ledger key.
+    pub action_key: String,
+    /// The run whose implementer's report held the task.
+    pub report_run_id: String,
+    /// The commit the task's delivery landed as.
+    pub landed_commit: String,
+    /// One acceptance per held criterion.
+    pub criteria: Vec<ShortfallAcceptance>,
+}
+
+impl ShortfallAcceptedNote {
+    /// The task comment beside the event: one line per criterion.
+    pub fn comment(&self) -> String {
+        let lines = self
+            .criteria
+            .iter()
+            .map(|acceptance| {
+                let follow_up = match acceptance.follow_up_task() {
+                    Some(task) => format!("follow-up {task}"),
+                    None => format!(
+                        "no follow-up: {}",
+                        acceptance
+                            .follow_up_reason
+                            .as_deref()
+                            .unwrap_or_default()
+                            .trim()
+                    ),
+                };
+                format!(
+                    "- criterion {} (partial): {}; {follow_up}",
+                    acceptance.criterion,
+                    acceptance.reason.trim()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "Shortfall accepted by resident action {} on landed commit {}, completing the task \
+             held on the report of run {}:\n{lines}",
+            self.action_key, self.landed_commit, self.report_run_id
+        )
+    }
+}
+
+/// An exact nextest binary ID and Rust test path, in nextest's display format.
+pub fn is_nextest_identity(identity: &str) -> bool {
+    let Some((binary, test)) = identity.split_once(' ') else {
+        return false;
+    };
+    !binary.is_empty()
+        && binary.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':' | b'.' | b'/')
+        })
+        && test.split("::").all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+}
+
+/// The note of an [`UNMET_CRITERIA_HELD_EVENT`]: the hold's `reason` and the
+/// completion run it held.
+pub fn unmet_criteria_hold_note(reason: &str, run_id: &str) -> String {
+    format!("{reason}; completion run {run_id}")
+}
+
+/// The task comment beside an [`UNMET_CRITERIA_HELD_EVENT`].
+pub fn unmet_criteria_hold_comment(reason: &str, run_id: &str) -> String {
+    format!(
+        "{reason}. Run {run_id} was authorized to complete this task; it stays in review for a \
+         person to accept the shortfall or follow it up."
+    )
+}
+
+fn check_reason(reason: &str, criterion: usize, field: &str) -> Result<(), String> {
+    if reason.trim().is_empty() {
+        return Err(format!("criterion {criterion} needs a non-empty `{field}`"));
+    }
+    if reason.chars().count() > MAX_ACCEPTANCE_REASON_CHARS {
+        return Err(format!(
+            "criterion {criterion} `{field}` is longer than {MAX_ACCEPTANCE_REASON_CHARS} characters"
+        ));
+    }
+    Ok(())
 }

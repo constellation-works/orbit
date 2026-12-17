@@ -7,6 +7,7 @@
 //! module, so a decision means the same thing whichever path produced it.
 
 mod apply;
+mod base_check;
 mod mechanical;
 mod persist;
 mod plan;
@@ -16,6 +17,7 @@ mod request;
 mod requeue_count;
 mod revision;
 mod verify;
+pub(super) mod wait;
 
 pub use crate::runtime::run::task_coupling::FINAL_RECOVERY_REQUEUED_EVENT;
 pub(crate) use apply::FINAL_RECOVERY_COMPLETED_EVENT;
@@ -36,9 +38,11 @@ pub use revision::FinalRecoveryTaskRevision;
 /// History event a `resume_run` step appends; the requeue bound counts it
 /// with requeues, and its note names the resumed run so a run resumes once.
 pub const FINAL_RECOVERY_RESUMED_EVENT: &str = "final_recovery_resumed";
+
 /// History event a `rerun_ci` step appends; its note names the head whose
 /// failed checks were re-run so a head is re-run once.
 pub const FINAL_RECOVERY_CI_RERUN_EVENT: &str = "final_recovery_ci_rerun";
+
 /// History event a final-recovery requeue appends when it refuses to
 /// preserve a publication whose source the next run's candidate resume would
 /// refuse; its JSON note names the source run and the failed identity

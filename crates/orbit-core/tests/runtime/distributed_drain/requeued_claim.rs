@@ -71,7 +71,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         &["commit", "-q", "-am", "The candidate the claim keeps"],
     );
     let kept = git(&checkout, &["rev-parse", "HEAD"]).trim().to_string();
-    let workspace = owner.pair.wire.owner.workspace_id().unwrap();
+    let workspace = owner.pair.wire.owner.base().workspace_id().unwrap();
     let mut ledger = ReviewLedger::new(
         &format!("{workspace}/{task}/main/{first_claim}"),
         vec![task.clone()],
@@ -83,13 +83,14 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         .pair
         .wire
         .owner
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             orbit_core::test_support::review_ledger::import_claimed_ledger(tx, &workspace, &ledger)
         })
         .unwrap();
-    let mut state = orbit_core::app::run::read_run_state(&owner.pair.follower, &first)
+    let mut state = orbit_core::app::run::read_run_state(owner.pair.follower.stored(), &first)
         .unwrap()
         .unwrap();
     state.pipeline["worktree"] = worktree.clone();
@@ -108,6 +109,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         base_ref: Some("main".into()),
         admitted_at: Utc::now(),
         decision: Some(FinalRecoveryDecision::Escalate {
+            act: None,
             diagnosis: "review budget exhausted".into(),
             human_action: "Authorize a review reset".into(),
             summary: None,
@@ -116,7 +118,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
             detail: "recorded for the claim settlement".into(),
         }),
     });
-    orbit_core::app::run::write_run_state(&owner.pair.follower, &first, &state).unwrap();
+    orbit_core::app::run::write_run_state(owner.pair.follower.stored(), &first, &state).unwrap();
     owner.pair.leaf_fails_with(
         &first,
         "review_budget_exhausted: review_minutes_exhausted for this claim's lineage",
@@ -133,7 +135,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         "the escalation names the owner's requeue, never a resume: {comments}"
     );
     // [ORB-16770] The owner's task records the candidate the claim kept.
-    let recorded = task::get_task_history(&owner.pair.wire.owner, &task)
+    let recorded = task::get_task_history(owner.pair.wire.owner.stored(), &task)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == orbit_types::task::CLAIM_CANDIDATE_KEPT_EVENT)
@@ -188,14 +190,15 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     owner.pair.advance(&next, LocalPullMutation::Bound);
     owner.pair.advance(&next, LocalPullMutation::LaunchIntent);
     owner.pair.advance(&next, LocalPullMutation::Launched);
-    let offered = super::super::candidate_carry::claim_candidate(&owner.pair, &next)
+    let offered = crate::distributed_drain::candidate_carry::claim_candidate(&owner.pair, &next)
         .expect("the requeue keeps the candidate");
     assert_eq!(offered.head_sha, kept);
 
     // The shipped job and activities, as `orbit init` deploys them. No worker
     // without this claim's binding runs the leaf.
     orbit_core::bootstrap::init::init_workspace_at_root(
-        &owner.pair.wire.owner.global_root(),
+        &orbit_common::Env::capture(),
+        &owner.pair.wire.owner.base().global_root(),
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,
             refresh_defaults: true,
@@ -203,7 +206,12 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         },
     )
     .expect("deploy the shipped jobs and activities");
-    let binding = owner.bound(&next).worker_invocation().cloned().unwrap();
+    let binding = owner
+        .bound(&next)
+        .claim_owner()
+        .map(|owner| owner.binding())
+        .cloned()
+        .unwrap();
     let refusals = [
         ("an unbound worker", owner.pair.follower.clone()),
         (
@@ -230,7 +238,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         );
         assert_eq!(owner.pair.run_state(&next), JobRunState::Pending, "{case}");
         assert!(
-            orbit_core::app::run::read_run_state(&owner.pair.follower, &next)
+            orbit_core::app::run::read_run_state(owner.pair.follower.stored(), &next)
                 .unwrap()
                 .is_none_or(|state| state
                     .step_states
@@ -246,7 +254,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     orbit_core::app::run::execute_pipeline_run_worker(&owner.bound(&next), &next)
         .expect("the claim's bound worker runs its leaf");
     assert_eq!(owner.pair.run_state(&next), JobRunState::Success);
-    let state = orbit_core::app::run::read_run_state(&owner.pair.follower, &next)
+    let state = orbit_core::app::run::read_run_state(owner.pair.follower.stored(), &next)
         .unwrap()
         .unwrap();
     let resumed = &state.pipeline["resume_candidate"];
@@ -292,9 +300,10 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         .validation
         .iter()
         .map(|log| {
-            let artifact = task::get_task_artifact(&owner.pair.wire.owner, &task, &log.path)
-                .unwrap()
-                .expect("the owner holds the validation log");
+            let artifact =
+                task::get_task_artifact(owner.pair.wire.owner.stored(), &task, &log.path)
+                    .unwrap()
+                    .expect("the owner holds the validation log");
             serde_json::from_slice::<orbit_types::workflow::handoff::HandoffValidationLog>(
                 &artifact.content,
             )
@@ -336,10 +345,14 @@ fn implementer_succeeds(pair: &Pair) {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let mut executor = runtime.get_executor_def(provider).unwrap().unwrap();
+        let mut executor = runtime
+            .stored()
+            .get_executor_def(provider)
+            .unwrap()
+            .unwrap();
         executor.command = Some(script.to_string_lossy().into_owned());
         executor.sandbox = Some(ExecutorSandboxKind::Off);
-        runtime.upsert_executor_def(&executor).unwrap();
+        runtime.stored().upsert_executor_def(&executor).unwrap();
     }
 }
 

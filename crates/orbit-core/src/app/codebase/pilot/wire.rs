@@ -2,7 +2,8 @@
 //! that attribution reads.
 
 use orbit_types::workflow::ActivityCrewDraw;
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
 
 /// Shared fallback for the JSON scalars no projection decodes: booleans,
@@ -41,9 +42,7 @@ macro_rules! scalar_empty_fallback {
 /// pilot runs seconds; this projection skips everything else as it parses.
 /// A state whose projection does not parse reads as absent, as an
 /// unreadable checkpoint did when it was parsed whole.
-#[derive(Deserialize)]
 pub(super) struct PilotRunStateView {
-    #[serde(default)]
     pub(super) activity_crew_draws: BTreeMap<String, ActivityCrewDraw>,
     pipeline: PilotPipeline,
 }
@@ -53,6 +52,46 @@ impl PilotRunStateView {
     /// `pipeline`, as `PipelineState::pipeline_step_output` reads them.
     pub(super) fn step_tasks(&self, step_id: &str) -> Option<&[PilotTaskRef]> {
         self.pipeline.0.get(step_id)?.tasks.as_deref()
+    }
+}
+
+impl<'de> Deserialize<'de> for PilotRunStateView {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Wire<'a> {
+            #[serde(default)]
+            activity_crew_draws: BTreeMap<String, ActivityCrewDraw>,
+            #[serde(borrow)]
+            pipeline: &'a serde_json::value::RawValue,
+            #[serde(default)]
+            terminal_pipeline_compressed: bool,
+        }
+
+        #[derive(Deserialize)]
+        struct CompressedPipeline<'a> {
+            #[serde(rename = "_orbit_zstd_pipeline_v1")]
+            payload: &'a str,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        let pipeline = if wire.terminal_pipeline_compressed {
+            let compressed: CompressedPipeline<'_> =
+                serde_json::from_str(wire.pipeline.get()).map_err(D::Error::custom)?;
+            let decoded =
+                orbit_types::workflow::decode_terminal_pipeline_payload(compressed.payload)
+                    .map_err(D::Error::custom)?;
+            serde_json::from_slice(&decoded).map_err(D::Error::custom)?
+        } else {
+            serde_json::from_str(wire.pipeline.get()).map_err(D::Error::custom)?
+        };
+
+        Ok(Self {
+            activity_crew_draws: wire.activity_crew_draws,
+            pipeline,
+        })
     }
 }
 

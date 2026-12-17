@@ -32,6 +32,7 @@ pub const SHIPPED_DEFAULT_ROUTINES: &[&str] = &[
     "dependabot_alert_sweep",
     "task_pilot",
     "resident_cycle",
+    "act_council",
     "worktree_gc",
     "task_publication",
     "store_gc",

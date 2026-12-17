@@ -2,7 +2,6 @@
 
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskActivityUpdate;
@@ -22,7 +21,7 @@ fn archive_of_a_run_owned_task_requires_explicit_force() {
     }
     let fixture = Fixture::new();
     let workspace = fixture.json(&["workspace", "show", "--json"]);
-    let runtime = OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &fixture.root,
         Path::new(workspace["orbit_root"].as_str().unwrap()),
     )
@@ -88,12 +87,14 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
         canonical(shown["orbit_root"].as_str().unwrap())
             .starts_with(fixture._temp.path().canonicalize().unwrap())
     );
-    let runtime = OrbitRuntime::from_roots(
-        &fixture.root,
-        Path::new(shown["orbit_root"].as_str().unwrap()),
-    )
-    .unwrap()
-    .with_actor(ActorIdentity::human("live-run-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(
+            &fixture.root,
+            Path::new(shown["orbit_root"].as_str().unwrap()),
+        )
+        .unwrap(),
+        ActorIdentity::human("live-run-fixture"),
+    );
     let id = fixture.json(&["task", "list", "--json"])[0]["id"]
         .as_str()
         .unwrap()
@@ -162,7 +163,12 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     )
     .unwrap();
     // The task deliberately has no job_run_id and no distributed claim.
-    assert!(task::get_task(&runtime, &id).unwrap().job_run_id.is_none());
+    assert!(
+        task::get_task(runtime.stored(), &id)
+            .unwrap()
+            .job_run_id
+            .is_none()
+    );
     let before = fixture.json(&["task", "show", &id, "--json"]);
     let input = json!({"id": id, "status": "someday", "comment": "must not persist"}).to_string();
     for (args, expect_force) in [
@@ -235,9 +241,14 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     // The task still has no job_run_id and no execution claim. Approval must
     // refuse on the non-terminal run's task_ids alone, without writing a
     // comment or a history entry.
-    assert!(task::get_task(&runtime, &id).unwrap().job_run_id.is_none());
     assert!(
-        task::inspect_execution_claims(&runtime)
+        task::get_task(runtime.stored(), &id)
+            .unwrap()
+            .job_run_id
+            .is_none()
+    );
+    assert!(
+        task::inspect_execution_claims(runtime.stored())
             .unwrap()
             .iter()
             .all(|inspection| inspection.claim.task_id != id)
@@ -333,13 +344,13 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     ]);
     let trusted_id = trusted["id"].as_str().unwrap();
     assert!(
-        task::get_task(&runtime, trusted_id)
+        task::get_task(runtime.stored(), trusted_id)
             .unwrap()
             .job_run_id
             .is_none()
     );
     assert!(
-        task::inspect_execution_claims(&runtime)
+        task::inspect_execution_claims(runtime.stored())
             .unwrap()
             .iter()
             .all(|inspection| inspection.claim.task_id != trusted_id)

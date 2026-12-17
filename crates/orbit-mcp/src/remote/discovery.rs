@@ -1,6 +1,9 @@
 //! MCP machine-local discovery definitions and execution.
 
-use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
+use orbit_common::protocol::tool_input::{
+    TOOL_INPUT_IDENTITY_KEYS, optional_csv_or_string_list_alias,
+    reject_unknown_tool_fields_with_schema,
+};
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_registry::workspace_registry::WorkspaceListRow;
 use orbit_types::tool::{
@@ -41,6 +44,15 @@ pub struct HostFacts {
     /// The destination's running binary version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binary_version: Option<String>,
+    /// The commit the destination's binary was built from. Omitted when the
+    /// build had no Git checkout, or by a destination built before it;
+    /// readers treat both as unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_commit: Option<String>,
+    /// Whether that build had uncommitted changes, so its commit does not
+    /// prove which fixes it holds. Omitted by a destination built before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_dirty: Option<bool>,
     /// The destination's distributed-drain pull-protocol fingerprint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_fingerprint: Option<String>,
@@ -63,6 +75,8 @@ impl HostFacts {
             machine_name: text("machine_name"),
             task_prefix: text("task_prefix"),
             binary_version: text("binary_version"),
+            source_commit: text("source_commit"),
+            build_dirty: content["build_dirty"].as_bool(),
             protocol_fingerprint: text("protocol_fingerprint"),
             host_os: text("host_os").and_then(|value| orbit_types::task::HostOs::parse(&value)),
         })
@@ -104,9 +118,15 @@ pub fn workspace_list_include_param() -> ToolParam {
     }
 }
 
-/// Whether a workspace-list call asked for crews. An unknown `include` value
-/// is refused rather than ignored, so a typo does not read as "no crews".
+/// Whether a workspace-list call asked for crews. Unknown fields and unknown
+/// `include` values are refused rather than ignored, so a typo does not read
+/// as an unfiltered listing or "no crews". The unadvertised `model`
+/// attribution key is allowed like every other builtin's input and does not
+/// affect the answer.
 pub fn workspace_list_includes_crews(input: &Value) -> Result<bool, OrbitError> {
+    let mut allowed = vec!["include"];
+    allowed.extend(TOOL_INPUT_IDENTITY_KEYS.iter().copied());
+    reject_unknown_tool_fields_with_schema(input, &allowed, &["include"])?;
     let include = optional_csv_or_string_list_alias(input, &["include"])?.unwrap_or_default();
     let mut crews = false;
     for value in include {
@@ -131,6 +151,7 @@ fn workspace_list_definition() -> McpToolDefinition {
                 .to_string(),
             parameters: vec![workspace_list_include_param()],
             builtin: true,
+            additional_properties: None,
         },
         McpToolScope::Global,
     )

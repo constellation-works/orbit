@@ -11,27 +11,16 @@
 //! doctor, host.
 
 mod gitignore;
-
 mod host_workspace;
-
 mod listing;
-
 mod live_run;
-
 mod migrate;
-
 mod preset;
-
 mod product_profile;
-
 mod register;
-
-mod replica_report;
-
 mod registry;
-
+mod replica_report;
 mod sync;
-
 mod tasks;
 
 use chrono::{DateTime, Utc};
@@ -55,8 +44,8 @@ use crate::app::agent::{
 };
 use crate::app::codebase::{self, DiffStatsBackfill};
 use crate::app::task::{TaskCandidateKey, TaskListFilter, TaskRow};
-use crate::application::seeding_policy::SeedingPolicyExclusions;
 use crate::unit::crew_pool::{self, TaskCrewBackfill};
+use crate::unit::seeding_policy::SeedingPolicyExclusions;
 use crate::{Core, ShipMode};
 use preset::AppliedWorkspacePreset;
 
@@ -89,9 +78,10 @@ pub use orbit_runtime::{
 pub use preset::WorkspacePreset;
 pub(crate) use product_profile::{claim_root, validate_roots};
 pub use register::{
-    CheckoutRegistration, DashboardRegistration, HubCoordinationExecutor, RegisterRefusal,
-    RegisterReplicaError, RegisteredCheckout, RegisteredReplica, ReplicaRegistration,
-    ReplicaWorkspace, record_register_denied, register_checkout, register_replica,
+    AdmittedRegistration, CheckoutRegistration, DashboardRegistration, HubCoordinationExecutor,
+    RegisterRefusal, RegisterReplicaError, RegisteredCheckout, RegisteredReplica,
+    ReplicaRegistration, ReplicaWorkspace, admit_register_replica, register_checkout,
+    register_replica,
 };
 pub use replica_report::{
     READINESS_ROWS, ReadinessRow, ReadinessState, ReplicaReadiness, refuse_non_replica,
@@ -218,6 +208,10 @@ pub struct AggregateTaskRequest<'a> {
     /// Index in `workspaces` where a continuation cursor resumes; earlier
     /// workspaces contribute only to `total`.
     pub resume_index: usize,
+    /// Test-only control for the row hydration deadline.
+    pub hold_row_hydration: bool,
+    /// Test-only delay inside row hydration workers.
+    pub row_hydration_delay: std::time::Duration,
 }
 
 /// One workspace slot in an aggregate task read, in response order.
@@ -410,7 +404,9 @@ struct WorkspaceApp<'a>(std::marker::PhantomData<&'a ()>);
 
 impl<'a> App for WorkspaceApp<'a> {
     type Command = Command<'a>;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {
@@ -471,7 +467,6 @@ impl<'a> App for WorkspaceApp<'a> {
     }
 
     fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
             Command::List { include_replicas } => {
                 Outcome::Listed(registry::list(core, include_replicas)?)
@@ -529,7 +524,7 @@ impl<'a> App for WorkspaceApp<'a> {
                 Outcome::PublicationRemoved(Box::new(registry::unbind_publication(core)?))
             }
             Command::Remove(flow) | Command::Teardown { teardown: flow, .. } => {
-                flow(&runtime.global_root())?;
+                flow(&core.base().global_root())?;
                 Outcome::Done
             }
             Command::Rename {
@@ -547,27 +542,35 @@ impl<'a> App for WorkspaceApp<'a> {
             } => {
                 let input = verb.spec().parse_input(input)?.into_value();
                 Outcome::Answer(match verb {
-                    WorkspaceClaimVerb::Acquire => {
-                        crate::runtime::workspace::claim::acquire(runtime, input, agent, model)?
+                    WorkspaceClaimVerb::Acquire => crate::runtime::workspace::claim::acquire(
+                        core.stored()?,
+                        input,
+                        agent,
+                        model,
+                    )?,
+                    WorkspaceClaimVerb::Release => crate::runtime::workspace::claim::release(
+                        core.stored()?,
+                        input,
+                        agent,
+                        model,
+                    )?,
+                    WorkspaceClaimVerb::Show => {
+                        crate::runtime::workspace::claim::show(core.stored()?)?
                     }
-                    WorkspaceClaimVerb::Release => {
-                        crate::runtime::workspace::claim::release(runtime, input, agent, model)?
-                    }
-                    WorkspaceClaimVerb::Show => crate::runtime::workspace::claim::show(runtime)?,
                 })
             }
             Command::ApplyMigrations => Outcome::MigrateStatus(Box::new(migrate::apply(core)?)),
-            Command::BackfillDiffStats(limit) => {
-                Outcome::DiffStatsBackfill(codebase::backfill_landed_diff_stats(runtime, limit)?)
-            }
+            Command::BackfillDiffStats(limit) => Outcome::DiffStatsBackfill(
+                codebase::backfill_landed_diff_stats(core.run()?, limit)?,
+            ),
             Command::BackfillTaskCrews => {
-                Outcome::TaskCrewBackfill(crew_pool::backfill_admitted_task_crews(runtime)?)
+                Outcome::TaskCrewBackfill(crew_pool::backfill_admitted_task_crews(core.stored()?)?)
             }
             Command::BackfillDispatchEffort => {
-                Outcome::DispatchEffortBackfill(backfill_dispatch_effort(runtime)?)
+                Outcome::DispatchEffortBackfill(backfill_dispatch_effort(core.stored()?)?)
             }
             Command::BackfillClaimedEffort => {
-                Outcome::ClaimedEffortBackfill(backfill_claimed_leaf_effort(runtime)?)
+                Outcome::ClaimedEffortBackfill(backfill_claimed_leaf_effort(core.run()?)?)
             }
         })
     }
@@ -581,13 +584,13 @@ pub fn enable_preset_definitions(
     core: &Core,
     preset: &WorkspacePreset,
 ) -> Result<Vec<String>, OrbitError> {
-    preset::enable_preset_definitions(core.runtime(), preset)
+    preset::enable_preset_definitions(core.run()?, preset)
 }
 
 /// The retired-name forwarding warning carried by the workspace `core` opened,
 /// when an explicit selector resolved through a retired name.
 pub fn workspace_forward_warning(core: &Core) -> Option<&str> {
-    core.runtime().workspace_forward_warning()
+    core.base().workspace_forward_warning()
 }
 
 /// Authorize, audit and run one workspace command.

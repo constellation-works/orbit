@@ -18,16 +18,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::TaskAddParams;
 use crate::app::task::pilot::source::{
     fetch_origin_branch, install_fetch_deadline_override,
     install_fetch_deadline_override_with_retry,
 };
-use crate::application::contracts::EngineHostPort;
-use crate::application::test_support::runtime_with_workspace_config;
+use crate::composition::tests::fixture::runtime_with_workspace_config;
 use crate::git_test_support::run as run_git;
+use crate::runtime::Run;
 
 const FETCH_COUNT_FILE: &str = "fetch.count";
 
@@ -41,7 +41,7 @@ const TEST_FETCH_RETRY_DEADLINE: Duration = Duration::from_secs(30);
 
 struct PreparedOriginFixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo: PathBuf,
     origin_commit: String,
     task_id: String,
@@ -249,6 +249,7 @@ fn timed_out_origin_fetch_retries_once_and_pins_snapshot() {
 
 #[test]
 fn twice_timed_out_origin_fetch_fails_with_timeout() {
+    const TEST_FETCH_TIMEOUT_RETRY_DEADLINE: Duration = Duration::from_secs(3);
     let test_name = concat!(
         "app::task::pilot::source::tests::source::",
         "twice_timed_out_origin_fetch_fails_with_timeout"
@@ -260,7 +261,11 @@ fn twice_timed_out_origin_fetch_fails_with_timeout() {
         |stub_dir| {
             let fixture = PreparedOriginFixture::new();
             let error = fixture
-                .prepare("main")
+                .prepare_with_retry(
+                    "main",
+                    TEST_FETCH_DEADLINE,
+                    TEST_FETCH_TIMEOUT_RETRY_DEADLINE,
+                )
                 .expect_err("two consecutive timeouts must fail preparation");
             assert!(
                 error

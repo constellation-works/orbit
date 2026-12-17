@@ -2,6 +2,7 @@
 type: design
 summary: "Spec: Steering Delivery"
 last_validated: 2026-10-28
+created_date: 2026-10-17
 ---
 
 # Spec: Steering Delivery

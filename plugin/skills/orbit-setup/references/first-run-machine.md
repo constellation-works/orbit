@@ -1,5 +1,12 @@
 # Setting Orbit up: detect, install and initialize the machine
 
+## Contents
+
+- [Step 1 — Detect current state](#step-1--detect-current-state)
+- [Step 2 — Install](#step-2--install)
+- [Step 3 — Initialize the machine](#step-3--initialize-the-machine)
+  - [Migrate a legacy host identity](#migrate-a-legacy-host-identity)
+
 Reach a workspace for the requested workflow; task tracking and search stand
 alone, so configure execution only when wanted. Use when `.orbit/` is absent, the
 user is weighing Orbit, or a second machine or repository needs onboarding.
@@ -57,6 +64,42 @@ checkout and follow the [executor onboarding runbook](https://github.com/constel
 Don't change a production login or workspace configuration just to test a new executor.
 
 ## Step 3 — Initialize the machine
+
+### Migrate a legacy host identity
+
+If `~/.orbit/host.toml` is the only place holding this machine's identity,
+Orbit refuses it by name during initialization. Use this mapping to move the
+identity into the `[machine]` table in `~/.orbit/config.toml`:
+
+| Legacy `host.toml` key | Global `config.toml` key |
+|---|---|
+| `machine_id` | `machine.id` |
+| `host_id` | `machine.name` |
+| `task_prefix` | `machine.task_prefix` |
+
+If `config.toml` already has a `[machine]` table, Orbit uses that identity and
+ignores a leftover `host.toml`; do not overwrite it blindly. For a legacy-only
+identity, add the mapped values under `[machine]`. Preserve any other global
+settings, then delete `~/.orbit/host.toml`. Verify what Orbit will load with
+the read-only global lookups:
+
+```bash
+orbit config get machine.id --scope global
+orbit config get machine.name --scope global
+orbit config get machine.task_prefix --scope global
+```
+
+Confirm the ID, name and prefix match the identity you intend to keep. The
+machine ID and task prefix are immutable: `orbit config set` refuses changes
+to them, and an incomplete or conflicting identity fails closed. A plain
+`orbit init` keeps an existing identity.
+
+Do not use `orbit init --force` to migrate an identity. It deletes the global
+Orbit root, including the current machine identity and executor sandbox
+settings, then seeds defaults with a new ID. It prompts for the machine name
+and task prefix; a non-interactive reset must pass both `--machine-name` and
+`--task-prefix`. Missing or invalid values are rejected before deletion. See
+`orbit init --help` before an intentional reset.
 
 ```bash
 orbit init

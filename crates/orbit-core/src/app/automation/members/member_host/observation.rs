@@ -8,9 +8,9 @@ use orbit_types::workflow::automation::members::{StateMember, StateTriggerKind, 
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::Host;
 use super::host::{already_preparing, incident_crew};
 use crate::app::automation::SourceCache;
+use crate::app::automation::members::Host;
 use crate::app::automation::preparation;
 use crate::app::task;
 use crate::app::task::pilot;
@@ -54,7 +54,7 @@ impl Host<'_> {
         // it in memory, exactly as the store's in-memory selection derives
         // it. Every observed status is in the snapshot's status set. A real
         // evaluation keeps its per-evaluation candidate read, as at base.
-        let workspace_key = self.runtime.shared_root().display().to_string();
+        let workspace_key = self.runtime.base().shared_root().display().to_string();
         let tasks = match self.inspection_cache {
             Some(cache)
                 if self.dry_run
@@ -67,7 +67,7 @@ impl Host<'_> {
                 })?;
                 filter.select_ordered_snapshot(&snapshot, 50)
             }
-            _ => task::task_candidates(self.runtime, &filter, 50)?,
+            _ => task::task_candidates(self.runtime.stored(), &filter, 50)?,
         };
 
         let next = if tasks.total > tasks.items.len() {
@@ -101,6 +101,7 @@ impl Host<'_> {
             | StateTriggerKind::PilotWarningsHeld
             | StateTriggerKind::BlockEscalated
             | StateTriggerKind::DecisionRequested
+            | StateTriggerKind::ActRequested
             | StateTriggerKind::NoticeStanding
             | StateTriggerKind::ResidentDue => BTreeMap::new(),
         };
@@ -110,23 +111,31 @@ impl Host<'_> {
             .then(|| self.pilot_provider_withhold(now))
             .flatten();
         let execution_claims = if self.trigger.kind == StateTriggerKind::PreparationEligible {
-            pilot::live_execution_claim_tasks(self.runtime)?
+            pilot::live_execution_claim_tasks(self.runtime.stored())?
         } else {
             BTreeSet::new()
         };
 
+        // Read once for the page: while `acts.machine_approval` is off the
+        // act trigger is inert and reads no task.
+        let councils_sit = self.trigger.kind == StateTriggerKind::ActRequested
+            && task::act_councils_sit(self.runtime.base());
+
         for envelope in tasks.items {
+            if self.trigger.kind == StateTriggerKind::ActRequested && !councils_sit {
+                break;
+            }
             let task = match self.inspection_cache {
                 Some(cache) if self.dry_run => cache.task(&workspace_key, &envelope.id, || {
-                    task::get_task(self.runtime, &envelope.id)
+                    task::get_task(self.runtime.stored(), &envelope.id)
                 })?,
-                _ => task::get_task(self.runtime, &envelope.id)?,
+                _ => task::get_task(self.runtime.stored(), &envelope.id)?,
             };
 
             match self.trigger.kind {
                 StateTriggerKind::PreparationEligible => {
                     // Operator work: the pilot never assesses a human crew's task.
-                    if self.runtime.is_human_crew(task.crew.as_deref()) {
+                    if self.runtime.host().is_human_crew(task.crew.as_deref()) {
                         withheld.insert(task.id, "human_crew".into());
                         continue;
                     }
@@ -183,7 +192,7 @@ impl Host<'_> {
                     // the same binding notified once never refires, and a
                     // fresh request for a later binding is a new member.
                     // With the channel off the trigger is inert, as raising is.
-                    let requests = if self.runtime.decision_channel_enabled() {
+                    let requests = if self.runtime.base().decision_channel_enabled() {
                         task::get_task_decision_requests(self.runtime, &task.id)?
                     } else {
                         Vec::new()
@@ -200,6 +209,43 @@ impl Host<'_> {
                                 "request_id": request.id,
                                 "gate": request.gate.as_str(),
                                 "binding": request.binding.key(),
+                            }),
+                            fingerprint: request.id.clone(),
+                            source: source.clone(),
+                            first_seen: now,
+                            changed_at: now,
+                            crew: bundle_crew(task.crew.as_deref()),
+                        });
+                    }
+                }
+                StateTriggerKind::ActRequested => {
+                    // One member per open act request a council may sit on,
+                    // keyed by the task that holds it and fingerprinted by
+                    // the request id, so one request gets one council. A
+                    // request whose approval is `operator`, or whose council
+                    // already settled, is the operator's and no member.
+                    if !self.runtime.host().is_human_crew(task.crew.as_deref()) {
+                        continue;
+                    }
+                    let requests =
+                        task::local_task_decision_requests(self.runtime, &task.id)?.requests;
+                    for request in requests {
+                        if request.act_council.as_deref().is_some_and(|council| {
+                            council.state != orbit_types::task::ActCouncilState::Open
+                        }) {
+                            continue;
+                        }
+                        let Ok(plan) = task::ActCouncils(self.runtime).plan(&request) else {
+                            continue;
+                        };
+                        candidates.push(StateMember {
+                            key: task.id.clone(),
+                            task_ids: vec![task.id.clone()],
+                            evidence: json!({
+                                "task_id": task.id,
+                                "request_id": request.id,
+                                "gate": request.gate.as_str(),
+                                "approval": plan.approval.as_str(),
                             }),
                             fingerprint: request.id.clone(),
                             source: source.clone(),
@@ -247,7 +293,7 @@ impl Host<'_> {
                             // diagnose grouped, not one task's stored crew,
                             // so the member's own bundle must agree before
                             // it can carry a crew identity at all [ORB-12796].
-                            let crew = match incident_crew(self.runtime, &task_ids) {
+                            let crew = match incident_crew(self.runtime.stored(), &task_ids) {
                                 Ok(Some(crew)) => crew,
                                 Ok(None) => {
                                     withheld.insert(task.id, "incident_mixed_crew".into());
@@ -306,12 +352,12 @@ impl Host<'_> {
             ..Default::default()
         };
         if !self.dry_run {
-            return Ok(task::task_candidates(self.runtime, &filter, usize::MAX)?.items);
+            return Ok(task::task_candidates(self.runtime.stored(), &filter, usize::MAX)?.items);
         }
         if let Some(envelopes) = self.indexed_snapshot(cache, workspace_key)? {
             return Ok(envelopes);
         }
-        Ok(task::observe_task_candidates(self.runtime, &filter, usize::MAX)?.items)
+        Ok(task::observe_task_candidates(self.runtime.stored(), &filter, usize::MAX)?.items)
     }
 
     /// Snapshot envelopes selected through the cached status index alone, or
@@ -324,7 +370,7 @@ impl Host<'_> {
         workspace_key: &str,
     ) -> Result<Option<Vec<TaskEnvelopeV2>>, OrbitError> {
         let index = cache.status_index(workspace_key, || {
-            task::task_status_index_for(self.runtime, &BTreeSet::new())
+            task::task_status_index_for(self.runtime.stored(), &BTreeSet::new())
         })?;
         if index.is_empty() {
             return Ok(None);
@@ -334,7 +380,12 @@ impl Host<'_> {
             .filter(|(_, status)| SNAPSHOT_STATUSES.contains(status))
             .map(|(id, _)| id.clone())
             .collect();
-        let mut envelopes = self.runtime.stores().tasks().task_envelopes_for_ids(&ids)?;
+        let mut envelopes = self
+            .runtime
+            .stored()
+            .stores()
+            .tasks()
+            .task_envelopes_for_ids(&ids)?;
         if envelopes.len() != ids.len()
             || envelopes
                 .iter()

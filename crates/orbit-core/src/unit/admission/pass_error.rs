@@ -16,15 +16,6 @@ pub(crate) enum PassError {
     Store(Box<StoreFailure>),
 }
 
-/// A store failure inside an admission pass.
-#[derive(Debug)]
-pub(crate) struct StoreFailure {
-    action: String,
-    /// What the pass was doing, as the failure message names it.
-    context: String,
-    error: OrbitError,
-}
-
 impl PassError {
     /// A store failure while the pass was doing `context`.
     pub(crate) fn store(action: &str, context: impl Into<String>, error: OrbitError) -> Self {
@@ -78,4 +69,13 @@ impl std::fmt::Display for PassError {
             }
         }
     }
+}
+
+/// A store failure inside an admission pass.
+#[derive(Debug)]
+pub(crate) struct StoreFailure {
+    action: String,
+    /// What the pass was doing, as the failure message names it.
+    context: String,
+    error: OrbitError,
 }

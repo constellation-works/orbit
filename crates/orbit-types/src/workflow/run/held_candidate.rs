@@ -51,21 +51,6 @@ pub struct HeldCandidate {
 }
 
 impl HeldCandidate {
-    /// The history note: the marker, this candidate and a readable summary.
-    #[must_use]
-    pub fn text(&self) -> String {
-        let held = serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string());
-        let place = match (&self.durable_ref, &self.carry_failure) {
-            (Some(reference), _) => format!("durable at {reference}"),
-            (None, Some(failure)) => format!("host-local: {failure}"),
-            (None, None) => "host-local".to_string(),
-        };
-        format!(
-            "{CANDIDATE_HELD_MARKER} {held} run={}, candidate={}, branch={}; {place}",
-            self.run_id, self.head_sha, self.branch
-        )
-    }
-
     /// The held candidate a history entry records: its decision, or for an
     /// entry written before typed decisions, its note.
     #[must_use]
@@ -86,5 +71,20 @@ impl HeldCandidate {
             .into_iter::<Self>()
             .next()?
             .ok()
+    }
+
+    /// The history note: the marker, this candidate and a readable summary.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let held = serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string());
+        let place = match (&self.durable_ref, &self.carry_failure) {
+            (Some(reference), _) => format!("durable at {reference}"),
+            (None, Some(failure)) => format!("host-local: {failure}"),
+            (None, None) => "host-local".to_string(),
+        };
+        format!(
+            "{CANDIDATE_HELD_MARKER} {held} run={}, candidate={}, branch={}; {place}",
+            self.run_id, self.head_sha, self.branch
+        )
     }
 }

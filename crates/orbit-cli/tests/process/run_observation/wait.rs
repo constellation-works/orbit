@@ -133,7 +133,7 @@ fn invalid_wait_deadline_does_not_submit_work() {
 #[cfg(unix)]
 fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
     use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-    use orbit_core::runtime::OrbitRuntime;
+
     use orbit_types::task::TaskStatus;
     use std::os::unix::fs::PermissionsExt;
 
@@ -148,9 +148,11 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
     ] {
         crate::git_repo::run(&fixture.work, &args);
     }
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let calls = fixture.home.join("provider-calls");
     fs::write(&calls, "").unwrap();
     let response = fixture.home.join("pilot-response.json");
@@ -172,6 +174,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
     executor.spec.command = Some(provider.display().to_string());
     executor.spec.sandbox = Some(orbit_types::workflow::ExecutorSandboxKind::Off);
     runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let add = |title: &str| {
@@ -229,22 +232,26 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
             .collect(),
     ));
     let open = || {
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap()
+        orbit_core::composition::from_roots(
+            &fixture.home.join(".orbit"),
+            &fixture.work.join(".orbit"),
+        )
+        .unwrap()
     };
     let snapshot = || {
         let runtime = open();
         std::iter::once(allowed.id.as_str())
             .chain(unsupported.iter().map(|(id, _)| id.as_str()))
             .map(|id| {
-                serde_json::json!({"task": task::get_task(&runtime, id).unwrap(),
-                "history": task::get_task_history(&runtime, id).unwrap()})
+                serde_json::json!({"task": task::get_task(runtime.stored(), id).unwrap(),
+                "history": task::get_task_history(runtime.stored(), id).unwrap()})
             })
             .collect::<Vec<_>>()
     };
     let before = snapshot();
     let runs_before = fixture.snapshot();
     let reservations = runtime
+        .base()
         .paths()
         .state_dir
         .join("task-pilot-reservations.json");
@@ -357,7 +364,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
             shown["pipeline_state"]["pipeline"]["apply"]["applied_count"], 1,
             "{shown}"
         );
-        let after = task::get_task(&open(), &task.id).unwrap();
+        let after = task::get_task(open().stored(), &task.id).unwrap();
         assert_eq!(after.status, status);
         assert_eq!(after.context_files, ["file:README.md"]);
     }
@@ -367,7 +374,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
 /// Installs a fake codex provider that assesses every task id its prompt
 /// names, so a pilot run completes without a real provider.
 #[cfg(unix)]
-fn install_pilot_provider(fixture: &Fixture, runtime: &orbit_core::runtime::OrbitRuntime) {
+fn install_pilot_provider(fixture: &Fixture, runtime: &orbit_core::runtime::Run) {
     use orbit_types::resource::ExecutorResource;
     use orbit_types::workflow::ExecutorSandboxKind;
     use std::os::unix::fs::PermissionsExt;
@@ -433,6 +440,7 @@ sys.stdout.write(json.dumps({
     executor.spec.command = Some(provider.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 }
@@ -440,7 +448,7 @@ sys.stdout.write(json.dumps({
 #[cfg(unix)]
 fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
     use orbit_core::app::task::TaskAddParams;
-    use orbit_core::runtime::OrbitRuntime;
+
     use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
     use orbit_types::workflow::JobRunState;
 
@@ -464,9 +472,11 @@ fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
     config["crews"]["haiku"]["backend"] = toml_edit::value("cli");
     fs::write(&config_path, config.to_string()).unwrap();
 
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     install_pilot_provider(&fixture, &runtime);
     let add = |title: &str, crew: &str| {
         task::add_task(
@@ -521,7 +531,7 @@ fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
         let run = orbit_core::app::run::show_job_run(&runtime, entry["run_id"].as_str().unwrap())
             .unwrap();
         assert_eq!(run.state, JobRunState::Success, "{run:?}");
-        let state = orbit_core::app::run::read_run_state(&runtime, &run.run_id)
+        let state = orbit_core::app::run::read_run_state(runtime.stored(), &run.run_id)
             .unwrap()
             .expect("completed pilot run state");
         assert_eq!(
@@ -654,7 +664,7 @@ fn explicit_task_pilot_honors_job_default_max_tasks() {
     let submitted: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(submitted["state"], "success", "{submitted}");
     let run_id = submitted["run_id"].as_str().expect("submitted run id");
-    let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
         .unwrap()
         .expect("completed pilot run state");
     let prepared = state.pipeline["prepare"]["task_ids"]
@@ -674,7 +684,7 @@ fn explicit_task_pilot_honors_job_default_max_tasks() {
 #[cfg(unix)]
 fn task_pilot_wait_held_provider_capacity_exits_nonzero() {
     use orbit_core::app::task::TaskAddParams;
-    use orbit_core::runtime::OrbitRuntime;
+
     use orbit_types::task::TaskStatus;
     use std::os::unix::fs::PermissionsExt;
 
@@ -689,9 +699,11 @@ fn task_pilot_wait_held_provider_capacity_exits_nonzero() {
     ] {
         crate::git_repo::run(&fixture.work, &args);
     }
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let calls = fixture.home.join("provider-calls-held");
     fs::write(&calls, "").unwrap();
     let provider = fixture.home.join("empty-bin/codex");
@@ -711,6 +723,7 @@ fn task_pilot_wait_held_provider_capacity_exits_nonzero() {
     executor.spec.command = Some(provider.display().to_string());
     executor.spec.sandbox = Some(orbit_types::workflow::ExecutorSandboxKind::Off);
     runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let add = |title: &str| {

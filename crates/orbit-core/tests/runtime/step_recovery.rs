@@ -17,7 +17,7 @@
 mod repair_commit;
 
 use orbit_common::OrbitError;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::activity_job::{V2ActivityCatalog, load_activity_asset, load_job_asset};
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
@@ -27,8 +27,7 @@ use orbit_engine::{
     resolve_job_catalog_refs_for_execution,
 };
 use orbit_engine::{Recovery, ReviewGate};
-use orbit_types::task::{ContextWideningStep, ExecutionLocation};
-use orbit_types::tool::WorkerInvocation;
+use orbit_types::task::ContextWideningStep;
 use orbit_types::workflow::activity_job::{
     JobV2, StepRecoveryDecisionRecord, V2AuditEvent, V2AuditEventKind,
 };
@@ -75,7 +74,48 @@ struct Fixture {
     _root: TempDir,
     root: PathBuf,
     repo: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
+}
+
+struct Observed {
+    deliveries: usize,
+    /// The job's terminal hooks the engine dispatched, with their inputs.
+    hooks: Vec<(String, Value)>,
+    /// Each final-recovery event's outcome and detail.
+    final_recovery: Vec<(String, Option<String>)>,
+    result: Result<(bool, Option<String>), String>,
+    attempted: StepRecoveryDecisionAttempt,
+    post_recovery: Vec<String>,
+    envelopes: Vec<Value>,
+    task_writes: usize,
+    projection: orbit_core::runtime::audit::run::RunRecoveryAttempts,
+    /// The worktree's HEAD and `git status --porcelain` at each `validate`
+    /// attempt.
+    attempts_saw: Vec<(String, String)>,
+    worktree: PathBuf,
+    /// Actual host-allocated invocation slots, retained for public-reader guards.
+    slots: Vec<StepRecoveryDecisionSlot>,
+}
+
+impl Observed {
+    fn decision(&self) -> &StepRecoveryDecisionRecord {
+        self.attempted
+            .decision
+            .as_ref()
+            .unwrap_or_else(|| panic!("no decision was recorded: {:?}", self.attempted))
+    }
+
+    fn failed_with_original(&self) -> bool {
+        match &self.result {
+            Ok((false, message)) => message
+                .as_deref()
+                .is_some_and(|m| m.contains(ORIGINAL_FAILURE)),
+            Err(message) => {
+                message.contains(ORIGINAL_FAILURE) && !message.contains("post-recovery")
+            }
+            Ok((true, _)) => false,
+        }
+    }
 }
 
 fn git(dir: &Path, args: &[&str]) {
@@ -106,7 +146,7 @@ fn fixture() -> Fixture {
     std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "seed"]);
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let root_path = root.path().to_path_buf();
     Fixture {
         _root: root,
@@ -157,26 +197,6 @@ impl Default for Case<'_> {
     }
 }
 
-struct Observed {
-    deliveries: usize,
-    /// The job's terminal hooks the engine dispatched, with their inputs.
-    hooks: Vec<(String, Value)>,
-    /// Each final-recovery event's outcome and detail.
-    final_recovery: Vec<(String, Option<String>)>,
-    result: Result<(bool, Option<String>), String>,
-    attempted: StepRecoveryDecisionAttempt,
-    post_recovery: Vec<String>,
-    envelopes: Vec<Value>,
-    task_writes: usize,
-    projection: orbit_core::runtime::audit::run::RunRecoveryAttempts,
-    /// The worktree's HEAD and `git status --porcelain` at each `validate`
-    /// attempt.
-    attempts_saw: Vec<(String, String)>,
-    worktree: PathBuf,
-    /// Actual host-allocated invocation slots, retained for public-reader guards.
-    slots: Vec<StepRecoveryDecisionSlot>,
-}
-
 /// The `step.recovery_attempted` event's activity completion, failure phase
 /// and decision.
 #[derive(Debug)]
@@ -187,31 +207,10 @@ struct StepRecoveryDecisionAttempt {
     decision: Option<StepRecoveryDecisionRecord>,
 }
 
-impl Observed {
-    fn decision(&self) -> &StepRecoveryDecisionRecord {
-        self.attempted
-            .decision
-            .as_ref()
-            .unwrap_or_else(|| panic!("no decision was recorded: {:?}", self.attempted))
-    }
-
-    fn failed_with_original(&self) -> bool {
-        match &self.result {
-            Ok((false, message)) => message
-                .as_deref()
-                .is_some_and(|m| m.contains(ORIGINAL_FAILURE)),
-            Err(message) => {
-                message.contains(ORIGINAL_FAILURE) && !message.contains("post-recovery")
-            }
-            Ok((true, _)) => false,
-        }
-    }
-}
-
 /// Script only the failing step and the provider binary; slot allocation and
 /// read-back are the composed runtime's.
 struct RecoveryHost<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     provider: PathBuf,
     retry_succeeds: bool,
     retry_refusal: bool,
@@ -308,7 +307,7 @@ impl_test_host! {
 impl_test_host! {
     impl HostEnvironment for RecoveryHost<'_> {
         fn validation_subprocess_environment(&self) -> orbit_exec::ValidationEnvironment {
-            let mut environment = self.runtime.validation_environment();
+            let mut environment = self.runtime.base().validation_environment();
             if self.change_validation_env && self.validation_env_marker.exists() {
                 if let Some((_, value)) = environment
                     .env
@@ -331,18 +330,10 @@ impl_test_host! { impl RuntimeHostRunSettings for RecoveryHost<'_> {} }
 
 impl_test_host! {
     impl RunLifecycle for RecoveryHost<'_> {
-        fn worker_invocation(&self) -> Option<WorkerInvocation> {
-            self.claimed.then(|| WorkerInvocation {
-                owner_machine_id: "hm_owner".to_string(),
-                owner_workspace_id: "ws_owner".to_string(),
-                owner_destination: "owner".to_string(),
+        fn worker_claim(&self) -> Option<orbit_engine::WorkerClaim> {
+            self.claimed.then(|| orbit_engine::WorkerClaim {
+                run_id: "leaf".to_string(),
                 task_id: TASK.to_string(),
-                claim_id: "claim-1".to_string(),
-                execution: ExecutionLocation {
-                    machine_id: "hm_follower".to_string(),
-                    machine_name: None,
-                },
-                bound_run_id: "leaf".to_string(),
             })
         }
 
@@ -444,7 +435,8 @@ impl_test_host! {
             activity: &str,
             disallow_list: &[String],
         ) -> Result<ResolvedActivityTools, DispatchError> {
-            orbit_core::test_support::EngineHost::new(self.runtime).resolve_activity_tool_denials(
+            orbit_core::test_support::EngineHost::new(self.runtime)
+                .resolve_activity_tool_denials(
                 None,
                 &[],
                 activity,
@@ -477,10 +469,6 @@ impl_test_host! {
                 .read_step_recovery_decision(slot)
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for RecoveryHost<'_> {}
 }
 
 /// The failing step under the shipped recovery activity, in a job with a
@@ -618,8 +606,8 @@ fn run(fixture: &Fixture, case: &Case<'_>) -> Observed {
     let run_id = format!("run-{}", case.name);
     let audit = V2AuditWriter::with_disk_sinks(
         &dir.join("audit"),
-        fixture.runtime.stores().host_store().clone(),
-        fixture.runtime.workspace_id().unwrap(),
+        fixture.runtime.stored().stores().host_store().clone(),
+        fixture.runtime.base().workspace_id().unwrap(),
         &run_id,
         "fixture",
         Some(&worktree),
@@ -704,6 +692,7 @@ fn run(fixture: &Fixture, case: &Case<'_>) -> Observed {
         task_writes: host.task_writes.load(Ordering::SeqCst),
         projection: fixture
             .runtime
+            .stored()
             .collect_run_recovery_attempts(&run_id)
             .unwrap(),
         attempts_saw: std::mem::take(&mut *host.attempts_saw.lock().unwrap()),

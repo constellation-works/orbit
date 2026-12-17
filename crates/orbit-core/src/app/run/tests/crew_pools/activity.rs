@@ -8,16 +8,17 @@ use serde_json::{Value, json};
 use std::cell::Cell;
 use tempfile::{TempDir, tempdir};
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::unit::crew_pool;
 
 /// Sorted canonically, the pool below is `opus:20, sol:100`: tickets 0..20
 /// draw opus and 20..120 draw sol. Ticket values at or above 16 clear the
 /// rejection-sampling threshold for a 120-ticket pool.
 const OPUS_TICKET: u64 = 120;
+
 const SOL_TICKET: u64 = 120 + 50;
 
-fn runtime_with_pool(pool: &str) -> (TempDir, OrbitRuntime) {
+fn runtime_with_pool(pool: &str) -> (TempDir, Run) {
     let root = tempdir().expect("create tempdir");
     let global_root = root.path().join("global");
     let workspace_root = root.path().join("repo/.orbit");
@@ -48,18 +49,20 @@ model = "grok-model"
     )
     .expect("write crew config");
     let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+        crate::composition::from_roots(&global_root, &workspace_root).expect("build test runtime");
     (root, runtime)
 }
 
 /// A run seeded the way execution seeds one before its first step.
-fn persisted_run(runtime: &OrbitRuntime) -> String {
+fn persisted_run(runtime: &Run) -> String {
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(json!({})), None)
         .expect("insert run");
     runtime
+        .stored()
         .stores()
         .jobs()
         .write_run_state(
@@ -70,13 +73,13 @@ fn persisted_run(runtime: &OrbitRuntime) -> String {
     run.run_id
 }
 
-fn draw(runtime: &OrbitRuntime, input: &Value, ticket: u64) -> Result<String, OrbitError> {
+fn draw(runtime: &Run, input: &Value, ticket: u64) -> Result<String, OrbitError> {
     crew_pool::final_recovery_crew(runtime, input, &mut || Ok(ticket)).map(|crew| crew.name)
 }
 
 #[test]
 fn final_recovery_crew_is_drawn_once_and_frozen_for_the_run() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &final_recovery_crew_is_drawn_once_and_frozen_for_the_run,
     )) {
         return;
@@ -102,7 +105,7 @@ fn final_recovery_crew_is_drawn_once_and_frozen_for_the_run() {
     );
     assert_eq!(calls.get(), 0, "a frozen draw never rolls again");
     assert!(
-        crate::app::run::read_run_state(&runtime, &failed_run_id)
+        crate::app::run::read_run_state(runtime.stored(), &failed_run_id)
             .expect("read originating state")
             .expect("originating state exists")
             .activity_crew_draws
@@ -110,7 +113,7 @@ fn final_recovery_crew_is_drawn_once_and_frozen_for_the_run() {
         "ORB-13964: recovery never freezes its draw in the originating run"
     );
 
-    let state = crate::app::run::read_run_state(&runtime, &run_id)
+    let state = crate::app::run::read_run_state(runtime.stored(), &run_id)
         .expect("read state")
         .expect("state exists");
     let frozen = &state.activity_crew_draws[FINAL_RECOVERY_CREWS_KEY];
@@ -134,7 +137,7 @@ fn final_recovery_crew_is_drawn_once_and_frozen_for_the_run() {
 
 #[test]
 fn final_recovery_crew_draw_honours_the_run_allowlist() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &final_recovery_crew_draw_honours_the_run_allowlist,
     )) {
         return;
@@ -157,7 +160,7 @@ fn final_recovery_crew_draw_honours_the_run_allowlist() {
 
 #[test]
 fn empty_final_recovery_pool_refuses_to_draw() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &empty_final_recovery_pool_refuses_to_draw,
     )) {
         return;

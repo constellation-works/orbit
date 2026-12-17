@@ -9,27 +9,34 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 use super::display_steps::{RunDisplayStep, RunDisplaySteps};
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::runtime::audit::run::{RunExecutionProgress, RunProviderProcess, RunRecoveryAttempts};
 use crate::runtime::audit::run_logs::bounded_redacted_text;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Byte cap on a bounded read's agent answer.
-pub const BOUNDED_RUN_ANSWER_MAX_BYTES: usize = 4096;
+const BOUNDED_RUN_ANSWER_MAX_BYTES: usize = 4096;
+
 /// Step cap on a bounded read's displayed steps.
-pub const BOUNDED_RUN_STEP_LIMIT: usize = 50;
+const BOUNDED_RUN_STEP_LIMIT: usize = 50;
 
 /// Durable provider/model evidence for one completed agent invocation.
 ///
 /// This is intentionally separate from a run's resolved crew: the crew is the
 /// routing decision made before dispatch, while this evidence says what the
 /// provider actually reported after an activity ran.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ActivityInvocationEvidence {
     pub execution: Option<orbit_types::telemetry::AgentExecutionIdentity>,
     pub activity_id: String,
     pub provider: String,
     pub model: Option<String>,
+    /// Provider counters, absent when the invocation did not report usage.
+    pub usage: Option<orbit_types::telemetry::TokenUsage>,
+    /// Cost computed from the configured model price table.
+    pub derived_cost_usd: Option<f64>,
+    /// Cost reported by the provider, when available.
+    pub provider_cost_usd: Option<f64>,
 }
 
 /// Pipeline states for one run-list page, read in one store round-trip.
@@ -128,8 +135,8 @@ pub struct JobRunProjectionEvidence<'a> {
 /// and their retry sources'. An empty page reads nothing. A failed read
 /// is returned, so each surface keeps its own policy for a listing
 /// without states.
-pub fn read_job_run_list_states(
-    rt: &OrbitRuntime,
+pub(crate) fn read_job_run_list_states(
+    rt: &Stored,
     runs: &[JobRun],
 ) -> Result<JobRunListStates, OrbitError> {
     let mut run_ids = runs
@@ -338,8 +345,7 @@ pub fn job_run_to_json(run: &JobRun, state: Option<&PipelineState>) -> Value {
         .and_then(|input| orbit_types::workflow::ReviewAdmission::from_run_input(input).ok())
         .flatten()
     {
-        value["review_layer"] =
-            crate::application::contracts::review_layer_json_for_run(&run.job_id, &admission);
+        value["review_layer"] = crate::app::run::review_layer_json_for_run(&run.job_id, &admission);
     }
     value["task_ids"] = json!((!task_ids.is_empty()).then_some(task_ids));
     value["drain_window_extension"] = drain_window_extension;
@@ -374,7 +380,7 @@ pub fn job_run_to_json(run: &JobRun, state: Option<&PipelineState>) -> Value {
 /// because that would turn a requested route into a false claim about token
 /// usage. A deterministic workflow wrapper has no activity evidence of its
 /// own.
-pub fn job_run_to_json_with_activity_provenance(
+fn job_run_to_json_with_activity_provenance(
     run: &JobRun,
     state: Option<&PipelineState>,
     evidence: &[ActivityInvocationEvidence],
@@ -394,6 +400,9 @@ pub fn job_run_to_json_with_activity_provenance(
                         "crew": record.execution.as_ref().and_then(|identity| identity.crew.as_deref()),
                         "reasoning_effort": record.execution.as_ref().map(|identity| identity.reasoning_effort.map(|effort| effort.to_string())).unwrap_or(Some("unknown".to_string())),
                         "model": record.model,
+                        "usage": record.usage,
+                        "derived_cost_usd": record.derived_cost_usd,
+                        "provider_cost_usd": record.provider_cost_usd,
                     })
                 })
                 .collect::<Vec<_>>();
@@ -415,6 +424,8 @@ pub fn job_run_to_json_with_activity_provenance(
         .collect::<Vec<_>>();
     value["agent_executions"] = json!(evidence.iter().map(|record| json!({
         "activity_id": record.activity_id, "provider": record.provider, "model": record.model,
+        "usage": record.usage, "derived_cost_usd": record.derived_cost_usd,
+        "provider_cost_usd": record.provider_cost_usd,
         "crew": record.execution.as_ref().and_then(|identity| identity.crew.as_deref()),
         "reasoning_effort": record.execution.as_ref().map(|identity| identity.reasoning_effort.map(|effort| effort.to_string())).unwrap_or(Some("unknown".to_string())),
     })).collect::<Vec<_>>());
@@ -527,7 +538,7 @@ pub fn project_job_run(
 /// Drop the raw answer duplicates a full tool-show run carries: the parsed
 /// answer already holds the useful fields, while `final_message` repeats
 /// the provider envelope and `preview` its head. Durable blob refs stay.
-pub fn trim_full_show_agent_invocation_answer(value: &mut Value) {
+pub(crate) fn trim_full_show_agent_invocation_answer(value: &mut Value) {
     if let Some(invocation) = value["agent_invocation"].as_object_mut()
         && invocation.get("answer").is_some_and(Value::is_object)
     {
@@ -541,7 +552,7 @@ pub fn trim_full_show_agent_invocation_answer(value: &mut Value) {
 
 /// What a run is doing right now: active step and provider processes.
 /// Shared by the full tool show and the bounded read [ORB-11752].
-pub fn run_execution_progress_to_json(progress: &RunExecutionProgress) -> Value {
+pub(crate) fn run_execution_progress_to_json(progress: &RunExecutionProgress) -> Value {
     json!({
         "state": progress.state,
         "complete": progress.complete,
@@ -567,7 +578,7 @@ pub fn run_execution_progress_to_json(progress: &RunExecutionProgress) -> Value 
 /// steps, `steps_source`, `steps_total` (null when the trail is
 /// incomplete) and `steps_truncated`. Provider responses and original
 /// inputs stay absent; error messages are bounded and redacted.
-pub fn add_bounded_display_steps_to_json(
+pub(crate) fn add_bounded_display_steps_to_json(
     value: &mut Value,
     steps: &RunDisplaySteps,
     state: Option<&PipelineState>,
@@ -609,7 +620,7 @@ pub fn add_bounded_display_steps_to_json(
 /// summary first, then whole fields that still fit; dropped fields are
 /// named and `answer_retrieval` (built by the caller from its own routing
 /// input) points at the full read. Persisted/full-view answers stay intact.
-pub fn bound_bounded_agent_invocation_answer(
+pub(crate) fn bound_bounded_agent_invocation_answer(
     invocation: &mut Value,
     answer_retrieval: Value,
 ) -> Result<(), OrbitError> {

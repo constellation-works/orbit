@@ -52,14 +52,15 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::super::super::input::input_string_field;
-use super::super::delivery_marker::{delivery_markers, marker_reachable};
-use super::super::git::{
+use crate::context::VcsEnvironment;
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::delivery_marker::{delivery_markers, marker_reachable};
+use crate::executor::automation::vcs::freshness::remote_branch_sha;
+use crate::executor::automation::vcs::git::commit_sha;
+use crate::executor::automation::vcs::git::{
     BaseSyncMode, base_sync_mode_from_input, git_command_success, git_output_raw,
     normalize_base_branch, resolve_worktree_start_point,
 };
-use crate::executor::automation::vcs::freshness::remote_branch_sha;
-use crate::executor::automation::vcs::git::commit_sha;
 
 /// How much unique base history the squash-landing test will read. A stacked
 /// base carries a handful of commits; anything longer is a long-lived
@@ -110,7 +111,7 @@ fn base_obsolescence_mode_from_input(input: &Value) -> Result<BaseObsolescenceMo
 /// from* has already landed. Only the landing branch is resolved live, because
 /// its current tip is exactly what the question is about.
 pub(in crate::executor::automation) fn ensure_base_can_still_land(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     phase: &str,
     base: &str,
@@ -149,7 +150,7 @@ pub(in crate::executor::automation) fn ensure_base_can_still_land(
 }
 
 fn classify_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     base: &str,
     base_sha: &str,
@@ -206,7 +207,7 @@ fn classify_base(
 /// with no marker, or one marker that has not reached the landing branch, is
 /// enough to mean the base still carries undelivered work.
 fn squash_landed_markers(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     base_sha: &str,
     landing_sha: &str,
@@ -262,7 +263,7 @@ fn squash_landed_markers(
 }
 
 fn has_origin_remote(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
 ) -> Result<bool, OrbitError> {
     git_command_success(process_env, repo_root, &["remote", "get-url", "origin"])

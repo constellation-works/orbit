@@ -49,12 +49,15 @@ fn single_task_and_run_urls_match_configured_origin_and_execution_location() {
         .as_str()
         .expect("workspace id")
         .to_string();
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )
     .expect("fixture runtime");
-    let partition_workspace_id = runtime.workspace_id().expect("partition workspace id");
+    let partition_workspace_id = runtime
+        .base()
+        .workspace_id()
+        .expect("partition workspace id");
     let machine_id = orbit_registry::inspect_machine_identity(&workspace.home.join(".orbit"))
         .expect("inspect local machine identity")
         .id()

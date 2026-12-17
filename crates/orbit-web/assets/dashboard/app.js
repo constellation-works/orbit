@@ -14,6 +14,7 @@ import { fetchAndRenderScoreboard, placeholdScoreboardAggregate } from './js/sco
 import { fetchAndRenderAgents, getAgentsRole, placeholdAgentsAggregate, setAgentsRole, wireAgentControls } from './js/agents.js';
 import { fetchAndRenderReliability, wireReliabilityWindowSelector } from './js/reliability.js';
 import { openDoctor, peekDoctor, wireDoctorPanel } from './js/doctor.js';
+import { openAttention, wireAttentionPanel } from './js/attention.js';
 import { initLogTail, fitLogPanelToViewport, noticesDockShown, residentsDockShown, setDockMode, setDockRouteShown } from './js/log-tail.js';
 import { initDockToggle, showDockBesideList } from './js/dock-toggle.js';
 import { initRailToggle } from './js/rail-toggle.js';
@@ -43,7 +44,7 @@ import { fetchAndRenderPlugins, initPlugins, syncPluginTabs } from './js/plugins
 import { getActivePluginPage, initPluginPage, leavePluginPageView, setPluginPageRoute } from './js/plugin-page.js';
 import { fetchAndRenderLeaseLandings, fetchAndRenderLeases, syncLeasesRailItem } from './js/leases.js';
 import { fetchAndRenderNoticeBanner, fetchAndRenderNotices } from './js/notices.js';
-import { fetchAndRenderResidents, setResidentDetailId } from './js/operations-residents.js';
+import { fetchAndRenderResidents, finishResidentScopeDiscovery, residentDetailHash, setResidentDetailId } from './js/operations-residents.js';
 import { checkHostConnection, chooseHost, hostLevelFailure, initHostSwitcher, showHostFailure } from './js/host-switch.js';
 import {
   RUN_EVENTS_LIMIT,
@@ -339,30 +340,19 @@ function routerContext() {
     // callbacks (close over app.js scope)
     refreshDashboard,
     renderDiagnostics: () => renderDiagnostics(diagnosticsContext()),
-    // ORB-10588: Reliability › Pipeline aggregates server-side across
-    // workspaces, so opening it can fetch straight away instead of waiting
-    // for the next refresh tick (and without the aggregate-view guard the
-    // per-workspace views need).
-    fetchReliability: () => fetchAndRenderReliability().catch((e) => console.error("Failed to fetch reliability metrics", e)),
-    fetchMetrics: () => fetchAndRenderMetrics().catch((e) => console.error("Failed to fetch metrics", e)),
-    fetchResources: () => fetchAndRenderResources().catch((e) => console.error("Failed to fetch resource profiles", e)),
-    fetchForecast: () => fetchForecastView().catch((e) => console.error("Failed to fetch the forecast", e)),
     forecastTabRoute,
     setForecastTab,
     onForecastTabPick,
     // The experiment on screen is owned by experiments.js, which renders it.
-    fetchExperiments: () => fetchAndRenderExperiments().catch((e) => console.error("Failed to fetch experiments", e)),
     setExperimentId,
     experimentsRoute: () => experimentsRoute(),
     onExperimentTabPick,
-    fetchAgents: () => fetchAndRenderAgents().catch((e) => console.error("Failed to fetch the agent scorecard", e)),
-    // ORB-14830: Doctor reads its report when the view opens, never per tick.
-    openDoctor: () => openDoctor().catch((e) => console.error("Failed to run doctor", e)),
     fitLogPanelToViewport,
     setDrainView: (mode) => setDockMode(mode),
     setDockRouteShown,
     showDockBesideList,
     setResidentDetailId,
+    residentDetailHash,
 
     // Events and Codebase pass-throughs (re-exported here for router;
     // imported at top of this file)
@@ -1106,6 +1096,11 @@ function activeRefreshJobs({ poll = false } = {}) {
     return jobs;
   }
 
+  if (activeTab === "attention") {
+    add("Attention", openAttention());
+    return jobs;
+  }
+
   if (activeTab === "jobs") {
     add(`Jobs › ${activeJobsSubtab}`, activeJobsSubtab === "history" ? fetchAndRenderRuns() : fetchAndRenderJobs({ routinesRead: chrome?.routines }));
     return jobs;
@@ -1357,9 +1352,9 @@ function fetchAndRenderRunDetail() {
     renderRunDetailEmpty(
       e.status === 404
         ? (e.code ? e.message : `Run not found: ${runId}`)
-        : `Unable to load run ${runId}: ${e.message}. Reload the page to retry.`,
+        : `Unable to load run ${runId}: ${e.message}. Retrying automatically.`,
     );
-    setActiveRunDetailError(`Unable to load steps: ${e.message}. Reload the page to retry.`);
+    setActiveRunDetailError(`Unable to load steps: ${e.message}. Retrying automatically.`);
     renderRunSteps();
     throw e;
   });
@@ -1524,6 +1519,7 @@ async function ensureHostScope() {
         // Rebuild scope chips after both cardinality and selection settle. A
         // shared id across hosts does not trigger a workspace-change listener.
         if (loaded) {
+          finishResidentScopeDiscovery();
           setWorkspaceNames(dashboardWorkspaces);
           syncLeasesRailItem(dashboardWorkspaces, getWorkspace());
           refreshChips(taskContext());
@@ -1713,6 +1709,7 @@ wireChangeStream();
 wireReliabilityWindowSelector();
 wireWindowSelector("tools-window-selector", { windows: TOOLS_WINDOWS });
 wireDoctorPanel();
+wireAttentionPanel();
 setScopeChangeListener(() => {
   persistScopeToUrl();
   syncWindowSelectors();

@@ -13,14 +13,16 @@
 use orbit_engine::ci_log_signature::{LineKind, classify_log_lines, log_payload};
 use orbit_tools::github_cli::strip_ansi_sequences;
 use orbit_types::workflow::{
-    CiDependencyEvidenceRecord, CiErrorOperation, CiErrorStage, CiRetryableError,
+    CiDependencyEvidenceRecord, CiErrorOperation, CiErrorStage, CiEvidenceSnapshot, CiFailureRow,
+    CiRetryableError,
 };
-use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::cluster::FailureCluster;
-use super::evidence::{CapturedFailure, DeferredFailure, run_id_key, selected_diagnostic};
-use super::fields::value_string;
+use super::evidence::{
+    CapturedFailure, DeferralKind, DeferredFailure, run_id_key, selected_diagnostic,
+};
+use super::fields::text;
 use super::log_signature::error_signature;
 
 /// One failed dependency named by a dependency-only failure in one run.
@@ -42,7 +44,7 @@ pub(super) struct DependencyIdentity {
 /// (or a transitive dependency) escalated out of `current_failures` into
 /// `persistently_incomplete` / `landing_evidence_incomplete`.
 pub(super) struct IncompleteWaiter {
-    pub(super) failure: Value,
+    pub(super) failure: CiFailureRow,
     pub(super) dependency_jobs: Vec<String>,
     pub(super) leaf_jobs: Vec<String>,
 }
@@ -68,10 +70,9 @@ pub(super) fn normalized_job_name(name: &str) -> String {
 pub(super) fn dependency_only_failed_jobs(
     failure: &CapturedFailure,
 ) -> Option<Vec<DependencyIdentity>> {
-    let raw = selected_diagnostic(failure)
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(|| value_string(&failure.row, "log_excerpt"));
-    let text = strip_ansi_sequences(&raw);
+    let raw =
+        selected_diagnostic(failure).unwrap_or_else(|| text(failure.row.log_excerpt.as_deref()));
+    let text = strip_ansi_sequences(raw);
     if text.trim().is_empty() {
         return None;
     }
@@ -135,7 +136,7 @@ pub(super) fn dependency_only_failed_jobs(
         .filter(|line| !is_dependency_conclusion_line(line, &failed_names))
         .collect();
     let step = failing_step(&failure.row);
-    let signature = error_signature(&remaining.join("\n"), &step);
+    let signature = error_signature(&remaining.join("\n"), step);
     if !signature.step_fallback {
         return None;
     }
@@ -154,16 +155,14 @@ fn is_dependency_conclusion_line(line: &str, failed_names: &[String]) -> bool {
     })
 }
 
-fn failing_step(failure: &Value) -> String {
-    failure
-        .get("failed_jobs")
-        .and_then(Value::as_array)
-        .and_then(|jobs| jobs.first())
-        .and_then(|job| job.get("failed_steps"))
-        .and_then(Value::as_array)
-        .and_then(|steps| steps.first())
-        .map(|step| value_string(step, "name"))
-        .unwrap_or_default()
+fn failing_step(failure: &CiFailureRow) -> &str {
+    text(
+        failure
+            .failed_jobs
+            .as_ref()
+            .and_then(|jobs| jobs.first())
+            .and_then(|job| job.failed_steps.as_ref()?.first()?.name.as_deref()),
+    )
 }
 
 /// Hold back dependency-only waiters whose named failed sibling is deferred
@@ -182,12 +181,13 @@ fn failing_step(failure: &Value) -> String {
 pub(super) fn split_waiters_of_deferred_leaves(
     complete: Vec<CapturedFailure>,
     deferred: &mut Vec<DeferredFailure>,
-    evidence: &Value,
+    evidence: &CiEvidenceSnapshot,
 ) -> (Vec<CapturedFailure>, Vec<IncompleteWaiter>) {
-    let escalated_roots: Vec<&Value> = ["persistently_incomplete", "landing_evidence_incomplete"]
-        .into_iter()
-        .filter_map(|key| evidence.get(key).and_then(Value::as_array))
+    let escalated_roots: Vec<&CiFailureRow> = evidence
+        .persistently_incomplete
+        .iter()
         .flatten()
+        .chain(evidence.landing_evidence_incomplete.iter().flatten())
         .collect();
     let mut candidates = complete;
     let mut incomplete_waiters: Vec<IncompleteWaiter> = Vec::new();
@@ -212,17 +212,7 @@ pub(super) fn split_waiters_of_deferred_leaves(
             });
             if let Some(pending) = pending_deferred {
                 held_deferred.push(DeferredFailure {
-                    row: json!({
-                        "job_id": row.get("job_id"),
-                        "failed_jobs": row.get("failed_jobs"),
-                        "run_id": row.get("run_id"),
-                        "url": row.get("url"),
-                        "workflow": row.get("workflow"),
-                        "head_branch": row.get("head_branch"),
-                        "ref_kind": row.get("ref_kind"),
-                        "investigated": true,
-                        "retryable": true,
-                    }),
+                    row: row.clone(),
                     reasons: vec![
                         CiRetryableError::new(
                             CiErrorStage::Investigation,
@@ -233,9 +223,10 @@ pub(super) fn split_waiters_of_deferred_leaves(
                                 pending.job_name
                             ),
                         )
-                        .with_run_id(row.get("run_id"))
-                        .with_job_id(row.get("job_id")),
+                        .with_run_id(Some(&row.run.run_id.to_json()))
+                        .with_job_id(Some(&row.job_id.to_json())),
                     ],
+                    kind: DeferralKind::Investigation,
                 });
                 continue;
             }
@@ -276,22 +267,16 @@ pub(super) fn split_waiters_of_deferred_leaves(
 
 /// Whether a deferred failure entry is the job a dependency record names: by
 /// job id when the record carries one, otherwise by name.
-fn names_deferred_job(dependency: &DependencyIdentity, entry: &Value) -> bool {
-    let entry_job = entry
-        .get("failed_jobs")
-        .and_then(Value::as_array)
-        .and_then(|jobs| jobs.first());
+fn names_deferred_job(dependency: &DependencyIdentity, entry: &CiFailureRow) -> bool {
+    let entry_job = entry.failed_jobs.as_ref().and_then(|jobs| jobs.first());
     match dependency.job_id {
         Some(job_id) => {
-            entry.get("job_id").and_then(Value::as_u64) == Some(job_id)
-                || entry_job
-                    .and_then(|job| job.get("job_id"))
-                    .and_then(Value::as_u64)
-                    == Some(job_id)
+            entry.job_id.as_u64() == Some(job_id)
+                || entry_job.and_then(|job| job.job_id.as_u64()) == Some(job_id)
         }
-        None => entry_job
-            .map(|job| value_string(job, "name"))
-            .is_some_and(|name| name.eq_ignore_ascii_case(&dependency.job_name)),
+        None => entry_job.is_some_and(|job| {
+            text(job.name.as_deref()).eq_ignore_ascii_case(&dependency.job_name)
+        }),
     }
 }
 
@@ -305,7 +290,7 @@ pub(super) fn cluster_dependency_refs(cluster: &FailureCluster) -> Option<Vec<De
     let mut refs = Vec::new();
     for run in &cluster.runs {
         let deps = dependency_only_failed_jobs(run)?;
-        let run_id = value_string(&run.row, "run_id");
+        let run_id = run.row.run.run_id.display();
         if run_id.is_empty() {
             return None;
         }
@@ -332,25 +317,21 @@ pub(super) fn sibling_cluster_index(
     for (position, cluster) in clusters.iter().enumerate() {
         for run in &cluster.runs {
             let row = &run.row;
-            let run_id = value_string(row, "run_id");
+            let run_id = row.run.run_id.display();
             if run_id.is_empty() {
                 continue;
             }
             let mut names: Vec<String> = Vec::new();
             let mut ids: Vec<u64> = Vec::new();
-            if let Some(job_id) = row.get("job_id").and_then(Value::as_u64) {
+            if let Some(job_id) = row.job_id.as_u64() {
                 ids.push(job_id);
             }
-            if let Some(job) = row
-                .get("failed_jobs")
-                .and_then(Value::as_array)
-                .and_then(|jobs| jobs.first())
-            {
-                let name = value_string(job, "name");
+            if let Some(job) = row.failed_jobs.as_ref().and_then(|jobs| jobs.first()) {
+                let name = text(job.name.as_deref()).to_owned();
                 if !name.is_empty() && !names.contains(&name) {
                     names.push(name);
                 }
-                if let Some(job_id) = job.get("job_id").and_then(Value::as_u64)
+                if let Some(job_id) = job.job_id.as_u64()
                     && !ids.contains(&job_id)
                 {
                     ids.push(job_id);

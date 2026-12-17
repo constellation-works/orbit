@@ -4,8 +4,8 @@ use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 
 use super::{FINAL_RECOVERY_REQUEUED_EVENT, FINAL_RECOVERY_RESUMED_EVENT};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 #[cfg(test)]
 thread_local! {
@@ -18,7 +18,7 @@ thread_local! {
 /// by every final-recovery planner. A caller that cannot
 /// read it must not requeue or resume.
 pub(crate) fn recent_requeues(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     window: Duration,
 ) -> Result<usize, OrbitError> {

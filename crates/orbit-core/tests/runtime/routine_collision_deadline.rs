@@ -4,7 +4,7 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 struct SlowPeerScan {
-    runtime: OrbitRuntime,
+    runtime: Run,
     seen_deadline: Cell<Option<Instant>>,
     seen_routine_names: Cell<Option<BTreeSet<String>>>,
 }
@@ -20,7 +20,7 @@ struct SlowPeerScan {
 impl RoutineWorkspaceProvider for SlowPeerScan {
     fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
         let workspace = Workspace {
-            id: self.runtime.workspace_id()?,
+            id: self.runtime.base().workspace_id()?,
             name: "horizon".into(),
             retired_names: Vec::new(),
             owner_machine_id: None,
@@ -77,7 +77,7 @@ fn a_peer_collision_scan_past_the_deadline_defers_the_workspace() {
         "schemaVersion: 1\nname: every-minute\nenabled: true\ntrigger:\n  cron: '* * * * *'\n  missed_run: skip\ntarget: job:fixture_pipeline\npolicy:\n  overlap: allow\n  timeout_minutes: 30\n",
     )
     .expect("write routine");
-    let runtime = OrbitRuntime::from_roots(&global, &orbit).expect("build test runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &orbit).expect("build test runtime");
     let provider = SlowPeerScan {
         runtime,
         seen_deadline: Cell::new(None),

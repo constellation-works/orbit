@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::body::{RunTrailBody, RunTrailRow, RunTrailScriptExecution};
 use super::trail::RunAuditEvent;
-use crate::RuntimeKernel;
+use crate::stored::Stored;
 
 const SCRIPT_HISTORY_PAGE_SIZE: usize = 500;
 
@@ -26,7 +26,13 @@ pub struct RunScriptExecution {
 
 impl RunScriptExecution {
     pub fn to_json(&self) -> Value {
-        let mut value = serde_json::to_value(&self.record).unwrap_or(Value::Null);
+        let mut record = self.record.clone();
+        // Older audit records assigned capabilities before refusal checks.
+        // Don't repeat that false claim in the read-only JSON projection.
+        if record.refusal_code.is_some() {
+            record.capabilities.clear();
+        }
+        let mut value = serde_json::to_value(record).unwrap_or(Value::Null);
         if let Some(object) = value.as_object_mut() {
             object.insert("event_id".into(), Value::String(self.event_id.clone()));
             object.insert("run_id".into(), Value::String(self.run_id.clone()));
@@ -57,10 +63,15 @@ impl RunScriptExecution {
                 (None, None) => record.outcome.clone(),
             },
         };
+        // An approved line has no script name: its entry is the line.
+        let what = if record.script.is_empty() && !record.entry.is_empty() {
+            format!("line `{}`", record.entry)
+        } else {
+            format!("script `{}`", record.script)
+        };
         let mut line = format!(
-            "{} script `{}` digest {} grant {}: {outcome}",
+            "{} {what} digest {} grant {}: {outcome}",
             self.step_id,
-            record.script,
             if record.digest.is_empty() {
                 "?".to_string()
             } else {
@@ -71,6 +82,15 @@ impl RunScriptExecution {
         if let Some(duration_ms) = record.duration_ms {
             line.push_str(&format!(" in {:.3}s", duration_ms as f64 / 1000.0));
         }
+        if record.refusal_code.is_none() && !record.capabilities.is_empty() {
+            line.push_str(&format!("; ran with {}", record.capabilities.join(", ")));
+            if let Some(cwd) = &record.cwd {
+                line.push_str(&format!(" in {}", cwd.display()));
+            }
+            if let Some(head) = &record.head {
+                line.push_str(&format!(" at {}", short(head)));
+            }
+        }
         if let Some(log) = &record.log_blob_ref {
             line.push_str(&format!("; log {log}"));
         }
@@ -78,7 +98,7 @@ impl RunScriptExecution {
     }
 }
 
-impl RuntimeKernel {
+impl Stored {
     /// The newest `limit` attempts of script `name` in this workspace,
     /// newest first.
     pub fn script_execution_history(

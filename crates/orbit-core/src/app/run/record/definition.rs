@@ -13,7 +13,8 @@ use orbit_types::workflow::{JobRun, JobV2};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Host;
 
 /// The YAML pinned beside `run_id`, when this run has one.
 ///
@@ -23,7 +24,7 @@ use crate::OrbitRuntime;
 /// cannot be read or parsed is an error: resume must not silently
 /// substitute a catalog asset of the same name.
 pub(crate) fn read_run_definition_snapshot(
-    rt: &OrbitRuntime,
+    rt: &Base,
     run_id: &str,
 ) -> Result<Option<(JobV2, String)>, OrbitError> {
     let snapshot = run_definition_snapshot_path(&rt.paths().job_runs_dir, run_id)?;
@@ -62,11 +63,11 @@ pub(crate) fn read_run_definition_snapshot(
 /// The definition a persisted run must execute: its own snapshot when the
 /// submission pinned one, otherwise the catalog asset named by the run.
 pub(crate) fn resolve_run_definition(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
 ) -> Result<(PathBuf, JobV2), OrbitError> {
-    let snapshot = run_definition_snapshot_path(&rt.paths().job_runs_dir, &run.run_id)?;
-    if let Some((spec, _)) = read_run_definition_snapshot(rt, &run.run_id)? {
+    let snapshot = run_definition_snapshot_path(&rt.base().paths().job_runs_dir, &run.run_id)?;
+    if let Some((spec, _)) = read_run_definition_snapshot(rt.base(), &run.run_id)? {
         return Ok((snapshot, spec));
     }
     crate::app::run::load_v2_job_asset_by_name(rt, &run.job_id)

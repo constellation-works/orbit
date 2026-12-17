@@ -25,8 +25,8 @@ use serde_json::Value;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use super::super::audit_writer::V2AuditWriter;
-use super::super::dispatcher::{DispatchError, DispatchOutcome};
+use crate::activity_job::audit_writer::V2AuditWriter;
+use crate::activity_job::dispatcher::{DispatchError, DispatchOutcome};
 
 /// The canary probe activity. A miss here is that crew's probe result.
 const PROBE_ACTIVITY: &str = "image_input_probe";
@@ -36,18 +36,6 @@ const PROBE_ACTIVITY: &str = "image_input_probe";
 pub(super) struct ImageInputPlan {
     declaration: ExecutorImageInput,
     images: Vec<PathBuf>,
-}
-
-/// The staged images of one invocation. Dropping it removes them.
-pub(super) struct StagedImages {
-    _directory: tempfile::TempDir,
-    mode: ImageInputMode,
-    code: String,
-    paths: Vec<String>,
-    /// argv appended at launch (`attach_args` only).
-    pub(super) args: Vec<String>,
-    /// The prompt section that tells the agent where the images are.
-    pub(super) instruction: String,
 }
 
 impl ImageInputPlan {
@@ -94,6 +82,18 @@ impl ImageInputPlan {
             instruction,
         })
     }
+}
+
+/// The staged images of one invocation. Dropping it removes them.
+pub(super) struct StagedImages {
+    _directory: tempfile::TempDir,
+    mode: ImageInputMode,
+    code: String,
+    paths: Vec<String>,
+    /// argv appended at launch (`attach_args` only).
+    pub(super) args: Vec<String>,
+    /// The prompt section that tells the agent where the images are.
+    pub(super) instruction: String,
 }
 
 impl StagedImages {

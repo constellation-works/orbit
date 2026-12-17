@@ -5,17 +5,18 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{TaskRelationType, TaskStatus, is_valid_orb_task_id};
-use serde_json::{Value, json};
+use serde::Serialize;
 use std::collections::BTreeMap;
 
 use super::cluster::FailureCluster;
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use super::identity::CiTaskIdentities;
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
-use crate::app::task;
-use crate::application::contracts::CI_FAILURE_TAG;
-use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
+use crate::app::task::ci_sweep_resolution::RESOLVED_ELSEWHERE_EVENT;
+use crate::app::task::{self, FailedOperatorCover};
+use crate::runtime::Run;
+use crate::unit::crew_pool::CI_FAILURE_TAG;
+use crate::unit::sweep_filing::duplicate_task::DuplicateTaskLookup;
 use crate::unit::sweep_filing::{full_revision, landed_task_commit};
 
 /// Hours an archived or rejected CI sweep task suppresses re-filing.
@@ -24,13 +25,60 @@ use crate::unit::sweep_filing::{full_revision, landed_task_commit};
 pub(crate) const OPERATOR_SUPPRESSION_HOURS: i64 = 6;
 
 pub(super) struct OperatorAssessment {
-    pub(super) withheld: Option<Value>,
-    pub(super) failed_covers: Vec<Value>,
+    pub(super) withheld: Option<OperatorCoverWithholding>,
+    pub(super) failed_covers: Vec<FailedOperatorCover>,
 }
 
-/// An owner's latest transition into its current status: `(actor, at)`,
-/// with the whole decision absent when no such transition is recorded.
-type StatusDecision = Option<(Option<String>, DateTime<Utc>)>;
+#[derive(Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub(super) enum OperatorCoverWithholding {
+    Withheld {
+        reason: ArchiveWithholdingReason,
+        archive_actor: Option<String>,
+        task_id: String,
+        owner: Option<String>,
+        candidate_owner: Option<String>,
+        failure_key: String,
+        cluster_key: String,
+        status: TaskStatus,
+        until: Option<DateTime<Utc>>,
+    },
+    Covered {
+        reason: CoverWithholdingReason,
+        archive_actor: Option<String>,
+        task_id: String,
+        owner: String,
+        cover: String,
+        landed_commit: Option<String>,
+        failure_key: String,
+        cluster_key: String,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ArchiveWithholdingReason {
+    ArchiveIdentityUnavailable,
+    AutomationArchived,
+    OperatorArchived,
+    ArchiveProvenanceUnavailable,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CoverWithholdingReason {
+    OperatorCoverOpen,
+    OperatorCoverUnavailable,
+    AwaitingCoverCommit,
+}
+
+/// Provenance of an owner's latest transition into its current status.
+#[derive(Clone)]
+struct StatusDecision {
+    actor: Option<String>,
+    at: DateTime<Utc>,
+    resolved_elsewhere: bool,
+}
 
 enum CoverState {
     Open,
@@ -40,51 +88,50 @@ enum CoverState {
 }
 
 pub(super) struct OperatorCovers<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     source: Source<'a>,
     now: DateTime<Utc>,
     suppression: Duration,
     covers: BTreeMap<String, CoverState>,
-    /// The status decision `(actor, at)` per assessed owner, read at most
+    /// The status decision per assessed owner, read at most
     /// once however many clusters name the same owner.
-    decisions: BTreeMap<String, StatusDecision>,
+    decisions: BTreeMap<String, Option<StatusDecision>>,
 }
 
 impl<'a> OperatorCovers<'a> {
-    pub(super) fn new(runtime: &'a OrbitRuntime) -> Result<Self, OrbitError> {
+    pub(super) fn new(runtime: &'a Run) -> Result<Self, OrbitError> {
         Ok(Self {
             runtime,
             source: Source::new(
-                &runtime.paths().repo_root,
-                runtime.execution_env_policy().process_env(),
+                &runtime.base().paths().repo_root,
+                runtime.base().environment().delivery_environment(),
             ),
-            now: runtime.ci_failure_time().unwrap_or_else(Utc::now),
+            now: runtime.base().ci_failure_time().unwrap_or_else(Utc::now),
             suppression: Duration::hours(OPERATOR_SUPPRESSION_HOURS),
             covers: BTreeMap::new(),
             decisions: BTreeMap::new(),
         })
     }
 
-    /// The owner's latest transition into its current status, as
-    /// `(actor, at)` with an empty actor already filtered out.
+    /// The owner's latest transition into its current status, with its
+    /// provenance and an empty actor already filtered out.
     fn decision(
         &mut self,
         owner_id: &str,
         status: TaskStatus,
-    ) -> Result<StatusDecision, OrbitError> {
+    ) -> Result<Option<StatusDecision>, OrbitError> {
         if let Some(decision) = self.decisions.get(owner_id) {
             return Ok(decision.clone());
         }
-        let history = task::get_task_history(self.runtime, owner_id)?;
+        let history = task::get_task_history(self.runtime.stored(), owner_id)?;
         let decision = history
             .iter()
             .rev()
             .find(|event| event.to_status == Some(status))
-            .map(|event| {
-                (
-                    Some(event.by.clone()).filter(|actor| !actor.trim().is_empty()),
-                    event.at,
-                )
+            .map(|event| StatusDecision {
+                actor: Some(event.by.clone()).filter(|actor| !actor.trim().is_empty()),
+                at: event.at,
+                resolved_elsewhere: event.event == RESOLVED_ELSEWHERE_EVENT,
             });
         self.decisions
             .insert(owner_id.to_string(), decision.clone());
@@ -99,10 +146,13 @@ impl<'a> OperatorCovers<'a> {
     ) -> Result<OperatorAssessment, OrbitError> {
         let mut owners = BTreeMap::new();
         for key in std::iter::once(&cluster.failure_key).chain(&cluster.legacy_keys) {
-            for task in lookup.list_tasks_by_tags(&[format!("{CI_FAILURE_KEY_TAG_PREFIX}{key}")])? {
+            for task in
+                lookup.list_task_metadata_by_tags(&[format!("{CI_FAILURE_KEY_TAG_PREFIX}{key}")])?
+            {
                 if matches!(task.status, TaskStatus::Archived | TaskStatus::Rejected)
                     && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
                 {
+                    let task = lookup.get_listed_task(&task.id)?;
                     if cluster.compiler_cause.is_none()
                         && !cluster.signature_is_step_fallback
                         && identities.for_task(&task)?.is_some_and(|record| {
@@ -136,16 +186,18 @@ impl<'a> OperatorCovers<'a> {
         // closed CI-sweep owners on the same location-free diagnostic set the
         // open-owner lookup uses; the exact key stays the reported evidence.
         if let Some(identity) = cluster.open_compiler_identity() {
-            for task in lookup.list_tasks()?.iter() {
+            for task in lookup.list_task_metadata()?.iter() {
                 if matches!(task.status, TaskStatus::Archived | TaskStatus::Rejected)
                     && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
-                    && identities.for_task(task)?.is_some_and(|record| {
-                        record.identity.open_compiler_set.as_ref() == Some(&identity)
-                    })
                 {
-                    owners
-                        .entry(task.id.clone())
-                        .or_insert_with(|| task.clone());
+                    // Judge identity on the listed read: an unrelated archive's
+                    // unreadable payload must not fail the batch first.
+                    let task = lookup.get_listed_task(&task.id)?;
+                    if identities.for_task(&task)?.is_some_and(|record| {
+                        record.identity.open_compiler_set.as_ref() == Some(&identity)
+                    }) {
+                        owners.entry(task.id.clone()).or_insert(task);
+                    }
                 }
             }
         }
@@ -157,7 +209,15 @@ impl<'a> OperatorCovers<'a> {
             // Later metadata edits must neither change provenance nor restart
             // the window taken from the status decision.
             let decision = self.decision(&owner.id, owner.status)?;
-            let actor = decision.as_ref().and_then(|(actor, _)| actor.as_deref());
+            if decision
+                .as_ref()
+                .is_some_and(|decision| decision.resolved_elsewhere)
+            {
+                continue;
+            }
+            let actor = decision
+                .as_ref()
+                .and_then(|decision| decision.actor.as_deref());
             let cause_known = cluster.compiler_cause.is_some()
                 || (!cluster.signature_is_step_fallback
                     && identities.for_task(owner)?.is_some_and(|record| {
@@ -171,25 +231,31 @@ impl<'a> OperatorCovers<'a> {
             if covers.is_empty() || !cause_known {
                 let archived_at = decision
                     .as_ref()
-                    .map(|(_, at)| *at)
+                    .map(|decision| decision.at)
                     .unwrap_or(owner.updated_at);
                 let reason = if !cause_known {
-                    "archive_identity_unavailable"
+                    ArchiveWithholdingReason::ArchiveIdentityUnavailable
                 } else {
                     match actor {
-                        Some(actor) if is_automation_actor(actor) => "automation_archived",
-                        Some(_) => "operator_archived",
-                        None => "archive_provenance_unavailable",
+                        Some(actor) if is_automation_actor(actor) => {
+                            ArchiveWithholdingReason::AutomationArchived
+                        }
+                        Some(_) => ArchiveWithholdingReason::OperatorArchived,
+                        None => ArchiveWithholdingReason::ArchiveProvenanceUnavailable,
                     }
                 };
                 if self.now < archived_at + self.suppression || !covers.is_empty() {
-                    assessment.withheld = Some(json!({
-                        "outcome": "withheld", "reason": reason, "archive_actor": actor,
-                        "task_id": owner.id, "owner": cause_known.then_some(&owner.id),
-                        "candidate_owner": (!cause_known).then_some(&owner.id),
-                        "failure_key": cluster.failure_key, "cluster_key": cluster.cluster_key,
-                        "status": owner.status, "until": covers.is_empty().then_some(archived_at + self.suppression),
-                    }));
+                    assessment.withheld = Some(OperatorCoverWithholding::Withheld {
+                        reason,
+                        archive_actor: actor.map(str::to_owned),
+                        task_id: owner.id.clone(),
+                        owner: cause_known.then(|| owner.id.clone()),
+                        candidate_owner: (!cause_known).then(|| owner.id.clone()),
+                        failure_key: cluster.failure_key.clone(),
+                        cluster_key: cluster.cluster_key.clone(),
+                        status: owner.status,
+                        until: covers.is_empty().then_some(archived_at + self.suppression),
+                    });
                     return Ok(assessment);
                 }
                 continue;
@@ -207,29 +273,39 @@ impl<'a> OperatorCovers<'a> {
                 }
                 let (reason, landed) = match &self.covers[target] {
                     CoverState::Closed => continue,
-                    CoverState::Open => ("operator_cover_open", None),
-                    CoverState::Unavailable => ("operator_cover_unavailable", None),
+                    CoverState::Open => (CoverWithholdingReason::OperatorCoverOpen, None),
+                    CoverState::Unavailable => {
+                        (CoverWithholdingReason::OperatorCoverUnavailable, None)
+                    }
                     CoverState::Landed(commit) => {
                         if matches!(
                             self.source.is_ancestor(commit, &cluster.tested_commit),
                             Ok(true)
                         ) {
-                            assessment.failed_covers.push(json!({
-                                "task_id": owner.id, "cover": target, "landed_commit": commit,
-                                "reason": "cover_did_not_hold", "failure_key": cluster.failure_key,
-                            }));
+                            assessment.failed_covers.push(FailedOperatorCover {
+                                task_id: owner.id.clone(),
+                                cover: target.clone(),
+                                landed_commit: commit.clone(),
+                                failure_key: cluster.failure_key.clone(),
+                            });
                             continue;
                         }
-                        ("awaiting_cover_commit", Some(commit))
+                        (
+                            CoverWithholdingReason::AwaitingCoverCommit,
+                            Some(commit.clone()),
+                        )
                     }
                 };
-                assessment.withheld = Some(json!({
-                    "outcome": "covered", "reason": reason,
-                    "archive_actor": actor,
-                    "task_id": owner.id, "owner": owner.id, "cover": target,
-                    "landed_commit": landed,
-                    "failure_key": cluster.failure_key, "cluster_key": cluster.cluster_key,
-                }));
+                assessment.withheld = Some(OperatorCoverWithholding::Covered {
+                    reason,
+                    archive_actor: actor.map(str::to_owned),
+                    task_id: owner.id.clone(),
+                    owner: owner.id.clone(),
+                    cover: target.clone(),
+                    landed_commit: landed,
+                    failure_key: cluster.failure_key.clone(),
+                    cluster_key: cluster.cluster_key.clone(),
+                });
                 return Ok(assessment);
             }
         }

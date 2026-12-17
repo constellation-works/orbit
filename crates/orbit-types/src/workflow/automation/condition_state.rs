@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use super::super::error::WorkflowError;
+use crate::workflow::error::WorkflowError;
 
 /// Schema version of [`ConditionState`]. A row with another version is never
 /// read as a fresh baseline; it fails closed as a diagnostic.

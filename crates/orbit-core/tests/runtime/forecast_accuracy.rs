@@ -2,7 +2,6 @@
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use orbit_core::app::gc::test_support as gc;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::host_resource::accuracy::AccuracySelection;
 use orbit_store::contract::{
     AdmissionForecastPoint, AdmissionForecastRecord, ForecastDelivery, HostResourceMinute,
@@ -21,8 +20,8 @@ fn unfinished_minutes_stay_pending_and_only_mature_measurements_form_pairs() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let minute: DateTime<Utc> = "2026-10-15T12:00:00Z".parse().unwrap();
     let report_at = minute + Duration::seconds(30);
     let selection = AccuracySelection::since(report_at - Duration::days(30));
@@ -93,7 +92,7 @@ fn unfinished_minutes_stay_pending_and_only_mature_measurements_form_pairs() {
         .host_minutes(selection.since)
         .unwrap();
     let report = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-        &runtime,
+        runtime.stored(),
         selection.clone(),
         report_at,
     )
@@ -134,7 +133,7 @@ fn unfinished_minutes_stay_pending_and_only_mature_measurements_form_pairs() {
 
     // Exactly at the end boundary the partial minute becomes an error pair.
     let matured = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-        &runtime,
+        runtime.stored(),
         selection.clone(),
         minute + Duration::minutes(1),
     )
@@ -148,7 +147,7 @@ fn unfinished_minutes_stay_pending_and_only_mature_measurements_form_pairs() {
     }
     // Once the future minute ends without a row, it moves from pending to missing.
     let missing = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-        &runtime,
+        runtime.stored(),
         selection.clone(),
         minute + Duration::minutes(6),
     )
@@ -161,9 +160,12 @@ fn unfinished_minutes_stay_pending_and_only_mature_measurements_form_pairs() {
     }
     let mut empty = selection.clone();
     empty.drain = Some("jrun-absent".into());
-    let empty =
-        orbit_core::unit::workspace_auto::forecast_accuracy_selected(&runtime, empty, report_at)
-            .unwrap();
+    let empty = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
+        runtime.stored(),
+        empty,
+        report_at,
+    )
+    .unwrap();
     assert_eq!(empty.forecasts, 0);
     assert!(empty.pairs.is_empty() && empty.drains.is_empty());
     for offset in empty.offsets {
@@ -216,8 +218,8 @@ fn default_selection_reads_the_newest_forecasts_after_a_break() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let report_at: DateTime<Utc> = "2026-10-27T12:00:00Z".parse().unwrap();
     // The newest drain ran 45 days before the report.
     let last_drain = report_at - Duration::days(45);
@@ -263,7 +265,7 @@ fn default_selection_reads_the_newest_forecasts_after_a_break() {
     }
 
     let latest = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-        &runtime,
+        runtime.stored(),
         AccuracySelection::latest(),
         report_at,
     )
@@ -277,7 +279,7 @@ fn default_selection_reads_the_newest_forecasts_after_a_break() {
     );
 
     let last_one = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-        &runtime,
+        runtime.stored(),
         AccuracySelection::last(1),
         report_at,
     )
@@ -286,7 +288,7 @@ fn default_selection_reads_the_newest_forecasts_after_a_break() {
     assert_eq!(last_one.pairs[0].run_id, "jrun-newest");
 
     let calendar = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-        &runtime,
+        runtime.stored(),
         AccuracySelection::since(report_at - Duration::days(30)),
         report_at,
     )
@@ -306,8 +308,8 @@ fn gc_retained_forecast_excludes_missing_worker_attribution() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let forecast_at = (Utc::now() - Duration::days(45))
         .duration_trunc(Duration::minutes(1))
         .unwrap();
@@ -380,7 +382,7 @@ fn gc_retained_forecast_excludes_missing_worker_attribution() {
         .unwrap();
     let report = || {
         orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-            &runtime,
+            runtime.stored(),
             AccuracySelection::latest(),
             Utc::now(),
         )
@@ -389,7 +391,7 @@ fn gc_retained_forecast_excludes_missing_worker_attribution() {
     let before = report();
     assert_eq!(before.pairs[0].attributed_cpu_cores, Some(5.0));
     assert_eq!(before.pairs[0].attributed_memory_bytes, Some(5_000.0));
-    gc::gc_runs(&runtime, true, Some(30)).unwrap();
+    gc::gc_runs(runtime.stored(), true, Some(30)).unwrap();
     assert!(
         !store
             .read()

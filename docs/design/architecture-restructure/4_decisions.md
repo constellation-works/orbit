@@ -2,8 +2,8 @@
 title: Architecture Restructure — Decisions
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-11-30
-last_validated: 2026-11-27
+updated_date: 2026-12-17
+last_validated: 2026-12-14
 status: Accepted
 feature: architecture-restructure
 doc_role: decisions
@@ -84,7 +84,8 @@ The runtime is `Base`, `Stored`, `Host` and `Run`, each a concrete struct that h
 
 ### Consequences
 
-- A flow's first parameter says what it can reach, and a command that needs only `Base` opens no store.
+- A flow's first parameter says what it can reach. A flow that needs only `Base` opens no store.
+- **Clarified 2026-12-13 by the chief under Daniel's delegation [ORB-28455].** The file read for a scoped configuration view is the database-free example. Effective `orbit config show` must retain the persisted automation state, task records and review health shown by `review_switches_view`. It may request those capabilities on demand. Invocation auditing is a separate operation and retains its store access for both views.
 - A group can later become a parameter for one case without changing the others.
 - Cost: nothing stops a flow from taking a higher layer than it needs, and folding the role checks changes code paths that drains depend on, so that step is not a pure move.
 
@@ -152,7 +153,10 @@ Most of about 88 tables are plural, and a rename is a schema step per table acro
 
 ### Decision
 
-Existing tables keep their names. New tables are singular (decision 7).
+Existing tables keep their names. New tables are singular (decision 7). The
+STD-12@7 R1 waiver covers these existing plural database tables; the separate
+STD-12@4 R1 waiver covers pre-existing plural source names under the
+differential source-style gate.
 
 ### Consequences
 
@@ -180,7 +184,7 @@ Existing tables keep their names. New tables are singular (decision 7).
 ## Ratchets first, and the surface boundary before the inside of core
 
 **Recorded:** 2026-11 · [ORB-28318]
-**Code anchors:** `scripts/architecture-ratchet-baseline.json`
+**Code anchors:** `scripts/architecture/architecture-ratchet-baseline.json`
 
 ### Context
 
@@ -203,7 +207,7 @@ The root and desktop workspaces use the template groups for
 [STD-12@4 §R20 and §R23](../../standards/STD-12-source-style/STD-12.md#rust-profile).
 Clippy checks declarations, tests-last placement and local struct literals.
 The root production and folded test builds reject compiler warnings through
-[the Cargo diagnostic checker](../../../scripts/check-rust-source-order.py).
+[the Cargo diagnostic checker](../../../scripts/rust-style/check-rust-source-order.py).
 Desktop uses the same Clippy configuration with its native Linux and macOS
 `-D warnings` gate.
 
@@ -217,7 +221,7 @@ inventory found 11 declaration and four literal occurrences on Linux.
 Those were corrected along with the out-of-line desktop test module placement
 and the macOS installer declarations.
 
-The [root baseline](../../../scripts/rust-source-order-baseline.tsv) admits
+The [root baseline](../../../scripts/rust-style/rust-source-order-baseline.tsv) admits
 only the recorded occurrences. The checker keys them by file, lint and a
 fingerprint of the reported declaration pair or literal fields. Counts permit
 line shifts and reject additional occurrences with the same fingerprint.
@@ -251,7 +255,7 @@ baseline once these batches leave it empty.
 
 **Recorded:** 2026-11-26 · [ORB-29039]
 
-[The source guard](../../../scripts/check-rust-module-order.py) supplements
+[The source guard](../../../scripts/rust-style/check-rust-module-order.py) supplements
 Clippy for STD-12@4 §R20. It reads file and inline-module scopes in `crates/`
 and `desktop/`, including underscore-prefixed items and written declarations
 in inactive platform and feature branches. Put test-only modules last whether
@@ -282,7 +286,7 @@ and test-module ordering and §R23 type resolution are outside its rule set.
 The complementary guard uses the repository's Rust tokenizer and leaves the
 shared checker and its pins independent.
 
-The [seeded tests](../../../scripts/test-rust-source-order.py) reproduced
+The [seeded tests](../../../scripts/rust-style/test-rust-source-order.py) reproduced
 these results under Clippy 1.98.1.
 
 | Seed | Clippy | Source guard |
@@ -351,7 +355,6 @@ Routed tool calls do not go through the task access. `Run::claim_owner()` return
 - The engine still reads the invocation through `RuntimeHost::worker_invocation`: 18 calls in `orbit-engine` and the one implementation in `orbit-core`. The engine-host phase removes them, and `OrbitRuntime::worker_invocation` stays until then for that implementation and the drain tests.
 - Cost: each site that writes keeps a branch, the owner call for a worker and the local use case otherwise. One write access behind one type would remove the branch, and needs the callback this design deletes.
 - Cost: `held_by_owner()` and `is_worker()` are true in the same processes, so which of the two a site asks is a judgement made per site.
->
 
 ## Composition routes the workspace before it opens
 
@@ -370,12 +373,12 @@ The CLI entry read the worker binding itself (`OrbitRuntime::current_worker_invo
 
 - Both root choices, lazy first use per root, the existing refusals and the commands that open no workspace are unchanged.
 - The MCP server and host routing read the binding through the same composition type, so the read has one home outside the runtime.
-- The read still calls the runtime's forwarder; it leaves when `orbit-core` closes its exports [ORB-28417].
+- The read called the runtime's forwarder until `orbit-core` closed its exports in [ORB-28417] (`9e01a28836`).
 
 ## Apps sit in three tiers above a frame
 
-**Recorded:** 2026-11-30 · [ORB-31016] · approved by the operator on 2026-11-30; not built
-**Code anchors:** `crates/orbit-core/src/app/`, `scripts/check-dependency-direction.sh`, `scripts/check-architecture-ratchet.py`
+**Recorded:** 2026-11-30 · [ORB-31016] · approved by the operator on 2026-11-30; built in [ORB-31022]–[ORB-31738] and gated in [ORB-28456]
+**Code anchors:** `crates/orbit-core/src/app/`, `scripts/architecture/check-dependency-direction.sh`, `scripts/architecture/check-architecture-ratchet.py`
 
 ### Context
 
@@ -400,7 +403,8 @@ Three tiers of apps above a frame that names none: leaf apps, the core chain and
 ## Shared source-style checker gates new findings
 
 **Recorded:** 2026-11-26 · [ORB-28985]
-**Code anchors:** `scripts/check-source-style.py`, `scripts/check-source-style-diff.py`, `rustfmt.toml`
+**Code anchors:** `scripts/rust-style/check-source-style.py`, `scripts/rust-style/check-source-style-diff.py`, `rustfmt.toml`
+**Principles:** CP-8, CP-4: a gate fails each new finding, so old debt blocks no change; the debt is a CP-3 gap, which the retirements below close one rule at a time.
 
 ### Context
 
@@ -408,12 +412,23 @@ Three tiers of apps above a frame that names none: leaf apps, the core chain and
 
 ### Decision
 
-- The checker is carried unchanged from `constellation-works/rust-cli-template` at `7539c089`: `scripts/check-source-style.py` (sha256 `edf6a6e8…`, 34,783 bytes) and `rustfmt.toml` (sha256 `a72f2301…`), which also sits at `desktop/rustfmt.toml`. The wrapper pins those digests and fails when either changes.
-- `scripts/check-source-style-diff.py` runs the checker's `names` (R1) and `style` (R12, R13, R16, R19, R21, R22, R26) modes on this checkout and on the merge base of HEAD and `origin/agent-main`, or of `CI_TEST_BASE`. It fails on each finding this checkout adds. A finding's identity is its file (followed across a rename), its rule, its message and its line text, except that the R12 module-documentation boundary finding (`no blank line after the module documentation`) omits line text. That finding names the line after the module documentation, so reordering the imports below it would change the text without changing the finding. The merge base's findings with the same identity are recorded debt.
-- The checker's rules are per file and per path, and a run over this repository lexes all 4,985 Rust files. So the wrapper runs the checker on a snapshot that keeps every path and `Cargo.toml` but carries text only for the files that differ from the merge base and for untouched files whose text contains `@generated`. Recorded debt in other untouched files cancels out, and the run takes about two seconds.
+- The original checker snapshot imported from `constellation-works/rust-cli-template` at
+  `7539c089` had SHA-256 `edf6a6e8…` and was 34,783 bytes. That is a historical digest,
+  not the digest of Orbit's checker at the time of the later path move. The checker was
+  subsequently extended for STD-12@6 R12 and R27. Immediately before relocation, it was
+  already 60,736 bytes with SHA-256
+  `f3345970f23a40f83690325b87295d7d37998ed9220ecfe14bcfa5cbd1284b10`. The current
+  checker is 60,749 bytes with SHA-256
+  `626e3dd521d9d68c9dd5e6c8b702cc7b14b89f1251c8b205219b9c51c1c1f487`; this live pin is
+  verified by `scripts/rust-style/check-source-style-diff.py`. The wrapper also pins
+  `rustfmt.toml` and `desktop/rustfmt.toml` at SHA-256
+  `a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3` and fails if any
+  pinned file changes.
+- `scripts/rust-style/check-source-style-diff.py` runs the checker's `names` (R1) and `style` (R12, R13, R16, R19, R21, R22, R26) modes on this checkout and on the merge base of HEAD and `origin/agent-main`, or of `CI_TEST_BASE`. It fails on each finding this checkout adds. A finding's identity is its file (followed across a rename), its rule, its message and its line text, except that the R12 module-documentation boundary finding (`no blank line after the module documentation`) omits line text. That finding names the line after the module documentation, so reordering the imports below it would change the text without changing the finding. The merge base's findings with the same identity are recorded debt.
+- The checker's rules are per file and per path, and a run over this repository lexes all 4,985 Rust files. So the wrapper runs the checker on a snapshot that keeps every path and `Cargo.toml` but carries text only for the files that differ from the merge base and for untouched files whose text contains `@generated`. Recorded debt in other untouched files cancels out. The whole-tree rules in `WHOLE_TREE_RULES` read every file, so the full gate took 43 s on this checkout on 2026-12-09 (see [R16 is retired on the whole tree](#r16-is-retired-on-the-whole-tree)).
 - A file whose leading comment says `@generated` is exempt, as STD-12 allows. The checker enforces it, and the wrapper inherits it on both sides. An empty placeholder would drop that exemption: the base would report `R1` for a generated-only directory, and the head's `R1` for its first handwritten source would cancel against that base finding as recorded debt. The wrapper carries generated text so that case stays a new finding.
 - The Rust format gate is `cargo fmt --all -- --check` at the root and `cargo fmt --check` in `desktop/`. Both read the same stable profile, `edition = "2024"` and `max_width = 100`, the rustfmt default that STD-12 R11 fixes.
-- `scripts/test-check-source-style-diff.py` seeds R1, R12, R22 and R26 violations in scratch repositories and expects the gate to fail, then expects the corrected fixtures to pass. It also covers a change inside recorded debt, a rename, a new file in a recorded directory, `@generated`, a pin mismatch and an unresolved base.
+- `scripts/rust-style/test-check-source-style-diff.py` seeds R1, R12, R22 and R26 violations in scratch repositories and expects the gate to fail, then expects the corrected fixtures to pass. It also covers a change inside recorded debt, a rename, a new file in a recorded directory, `@generated`, a pin mismatch and an unresolved base.
 - `ci-guardrails.sh` runs the gate beside the Clippy source-order checker. `desktop.yml` also runs when `rustfmt.toml` changes.
 
 ### Scoped deviation: recorded debt
@@ -439,21 +454,23 @@ No R19 breach exists. A change that adds one of these findings fails the gate, i
 | R1 | the wrapper's `names` mode | 1,809 plural names |
 | R2, R14 | Clippy `min_ident_chars`, desktop only | the root does not enable it, and `allowed-idents-below-min-chars` stays empty |
 | R3, R11 | `cargo fmt --check` in both workspaces | none |
-| R4, R12 | the wrapper | 8,181 breaches |
+| R4 | the wrapper, with the fixer `--fix --mod-block` | none |
 | R5, R13 | the wrapper | 3,706 breaches |
 | R15 | none | `clippy::wildcard_imports` and `clippy::enum_glob_use` are enabled in neither workspace |
-| R16 | the wrapper | 251 breaches |
+| R16 | the wrapper, whole tree | none |
 | R18 | `missing_docs` at warn in both workspaces | presence only, and 142 files in 15 crates carry `allow(missing_docs)`; the content is review |
 | R19 | the wrapper | none |
 | R20, R23 | Clippy `arbitrary_source_item_ordering` and `inconsistent_struct_constructor`, plus the baseline in `check-rust-source-order.py` ([ORB-28969]) | coverage gaps tracked by [ORB-29039] |
-| R21, R22 | the wrapper | 605 and 1,886 breaches |
-| R26 | the wrapper | 2,585 breaches |
+| R21 | the wrapper, whole tree | none |
+| R22 | the wrapper | 1,886 breaches |
+| R26 | the wrapper, whole tree | none |
+| R27 | the wrapper, whole tree | none |
 | R6–R10, R17, R24, R25 | review only | none |
 
 ## Source-style checker gates STD-12@6 R12's mod block and R27 ahead of the re-pin
 
 **Recorded:** 2026-11-29 · [ORB-30229]
-**Code anchors:** `scripts/check-source-style.py`, `scripts/check-source-style-diff.py`
+**Code anchors:** `scripts/rust-style/check-source-style.py`, `scripts/rust-style/check-source-style-diff.py`
 
 ### Context
 
@@ -467,14 +484,86 @@ STD-12@6 changes R12 (v5: consecutive `mod x;` declarations form one block) and 
 - `--fix` regroups each use block and sorts each comment-free stretch as rustfmt does; `--mod-block` closes and sorts each run of `mod x;` lines. It changes nothing else and is idempotent. Over the whole tree at `8954e268e` it rewrote 3,033 files, after which `cargo fmt --check` passed in both workspaces, the checker reported no R27 finding and every other rule's count was unchanged. That run was reverted: this change edits no Rust source.
 - The wrapper gates R27 like the other rules: a changed file may not add a finding.
 
-### Scoped deviation: recorded R27 debt
+### Recorded R27 debt, now retired
 
-At `8954e268e` the checker reports 3,838 R27 findings in 2,942 Rust files. The task's `r27-violations.json` artifact lists them by crate; the cleanup is filed as crate-sized tasks from that list.
+At `8954e268e` the checker reports 3,838 R27 findings in 2,942 Rust files. The task's `r27-violations.json` artifact lists them by crate; the cleanup was filed as crate-sized tasks from that list. The debt is retired on the whole tree and its `STD-12@6 §R27` deviation is removed, per [R27 is retired on the whole tree](#r27-is-retired-on-the-whole-tree) below.
+
+## R12 is retired on the whole tree at STD-12@10
+
+**Recorded:** 2026-12-09 · [ORB-34246]
+**Code anchors:** `scripts/rust-style/check-source-style.py`, `scripts/rust-style/check-source-style-diff.py`, `canon.toml`
+
+### Context
+
+STD-12@10 (v10) forbids a blank line between consecutive `mod x;` declarations, where v5 neither required nor reported one (the R12 bullet in the section above is superseded). Orbit's debt was retired rule by rule with mechanical fixer runs; R12 comes first.
+
+### Decision
+
+- The checker reports `blank line between `mod x;` declarations`; an inline `mod x { … }` is an item and ends the run. `--fix` now inserts every missing R12 blank line (above the item's doc comments and attributes), and `--fix --mod-block` still closes and sorts each file-scope run. The wrapper pins the new digest.
+- The fixer ran on every tracked Rust file but 41 that open PRs or in-progress tasks touch. It rewrote 351 files by blank lines and the `mod x;` sort alone: the non-blank lines of each file are unchanged as a multiset, and `cargo fmt --check` passes in both workspaces. That is a few over the 300-file guide, kept in one change so no commit leaves the gate red.
+- The initial whole-tree R12 count was 667 at `95e85f928`; the follow-up measured 52 on the latest `origin/agent-main` (`9b9edd8ca998`) after the in-flight changes landed: the prior 48 findings in six `orbit-core` files plus one each in `orbit-cli/src/output/common/mod.rs`, `orbit-common/src/storage/mod.rs`, `orbit-core/src/bootstrap/mod.rs` and `orbit-core/src/unit/mod.rs`. `python3 scripts/rust-style/check-source-style.py --fix --mod-block` rewrote 10 files, and the after count was 0.
+- `check-source-style-diff.py` lists R12 in its per-rule whole-tree set, so any R12 finding fails even when present at the merge base. Other listed rules remain diff-gated. The `STD-12@10 §R12` deviation and the R12 entry in “Remaining gates” are removed.
+
+## R12 lets R20's test module follow the mod block at STD-12@11
+
+**Recorded:** 2026-12-10 · [ORB-34460]
+**Code anchors:** `scripts/rust-style/check-source-style.py`, `scripts/rust-style/check-source-style-diff.py`
+
+### Context
+
+In a file whose only items are `mod x;` declarations, a test module that rustfmt sorts before a later module cannot be tight: rustfmt sorts it first and R20 puts it last. The retirement above left four such files (`orbit-cli/src/output/common/mod.rs`, `orbit-common/src/storage/mod.rs`, `orbit-core/src/bootstrap/mod.rs`, `orbit-core/src/unit/mod.rs`) held by a `#[rustfmt::skip]` workaround. STD-12@11 allows R20's test module to follow the block after one blank line.
+
+### Decision
+
+- `scan_units` reads a `#[cfg(test)] mod x;` that follows a non-test `mod x;` after a blank line as outside the block when it and every `mod x;` after it are test-only. A blank line between two test-only modules, or between a test-only module and a module after it, is still an R12 finding.
+- `--fix --mod-block` keeps its rules and, where it puts a test module after modules in a run that ends the file, parts it from them with one blank line. The four files drop the workaround for that layout, and the wrapper pins the new digest.
+
+## R16 is retired on the whole tree
+
+**Recorded:** 2026-12-09 · [ORB-34247]
+**Code anchors:** `scripts/rust-style/check-source-style-diff.py::WHOLE_TREE_RULES`, `scripts/rust-style/check-source-style-diff.py::whole_tree_findings`, `canon.toml`
+**Principles:** CP-3 over CP-4: a diff gate would miss R16 drift in files no change touches, and the whole-tree read is already paid for R12; CP-8 for the gate itself.
+
+At `fdf610bf1` the whole-tree count (`python3 scripts/rust-style/check-source-style.py style`, R16 only) was 171 findings in 140 files; after the change it is 0. No nightly toolchain was installed, so the fixer was a one-off script (not committed) that parsed each flagged `use` tree and rewrote it as one `use` per module, followed by stable `cargo fmt` and `check-source-style.py --fix crates`, which rewrote no file. Splitting four `use super::super::{…}` groups turned one R26 line into several, so those lines now name `crate::` paths. Requalifying one `use super::super::pr_answers::{…}` group and two standalone deep-relative imports changed their paths and kept their line count. No file was left out for in-flight work. The wrapper lists R16 in its whole-tree set, and the `STD-12@4 §R16` deviation is removed from `canon.toml`.
+
+### Decision
+
+R16 joins R12 in the whole-tree set (`WHOLE_TREE_RULES`), so a finding in any tracked Rust file fails the gate, not only one in a file the change touches.
+
+### Consequences
+
+- Cost: a finding in any file now fails every change until it is fixed, including one in a file no change touches. The whole-tree pass reads every tracked Rust file on each run (5,301 here); the full gate took 43 s on this checkout on 2026-12-09. R12 already imposes that read, so R16 adds no second pass.
+- Alternative not taken: keep R16 diff-gated, as before. Dropping R16 from `WHOLE_TREE_RULES` would not remove the read, because R12 still needs it; it would only let an R16 finding in an untouched file pass.
+
+## R27 is retired on the whole tree
+
+**Recorded:** 2026-12-09 · [ORB-34248]
+**Code anchors:** `scripts/rust-style/check-source-style-diff.py`, `canon.toml`, `scripts/rust-style/test-check-source-style-diff.py`
+
+At `06e83cf6e` the whole-tree count (`python3 scripts/rust-style/check-source-style.py style`, R27 lines) is 0. At `b229dc4daf` it was 1 finding in 1 file, `crates/orbit-tools/src/github_quota/store/mod.rs` (a blank line split its re-exports). The `--fix` regroup in [ORB-34246] (`bf0ac823e`) removed that finding, so this change edits no Rust source. The wrapper lists R27 in its whole-tree set, a whole-tree regression test covers it, and the `STD-12@6 §R27` deviation is removed from `canon.toml`.
+
+## R26 is retired on the whole tree
+
+**Recorded:** 2026-12-10 · [ORB-34584] (after [ORB-34249])
+**Code anchors:** `scripts/rust-style/fix-super-super.py`, `scripts/rust-style/check-source-style-diff.py`, `canon.toml`, `scripts/rust-style/test-check-source-style-diff.py`
+
+[ORB-34249] introduced `scripts/rust-style/fix-super-super.py` and retired R26 across 13 crates (289 files, reducing whole-tree findings from 1,687 in 548 files at `1179d31c2` to 745 in 259 files). At `e534f7e0a2cb`, the remaining whole-tree count (`python3 scripts/rust-style/check-source-style.py style`, R26 lines) was 731 findings in 256 files (`orbit-core` 529, `orbit-store` 86, `orbit-runtime` 59, `orbit-web` 57). Running `fix-super-super.py` across those four crates rewrote 728 paths in 256 files (leaving 0), followed by `check-source-style.py --fix` (149 files) and `cargo fmt --all`; two lines pushed past 100 characters (`dispatch.rs` and `apply_task.rs`) were shortened by importing the module, and two `impl TaskCoordination` blocks in `orbit-store` (`inspect.rs`, `releases.rs`) whose `pub(in super::super)` signatures changed to `pub(in crate::claim)` were reordered to satisfy R22 without changing behaviour. No file was left out for in-flight work. The after count is 0. The wrapper lists R26 in `WHOLE_TREE_RULES`, a whole-tree regression test covers it, and the `STD-12@4 §R26` deviation is removed from `canon.toml`.
+
+## R21 is retired on the whole tree
+
+**Recorded:** 2026-12-10 · [ORB-34250]
+**Code anchors:** `scripts/rust-style/fix-impl-order.py`, `scripts/rust-style/check-source-style.py`, `scripts/rust-style/check-source-style-diff.py`, `canon.toml`
+
+At `2e8a29870` the whole-tree count (`python3 scripts/rust-style/check-source-style.py style`, R21 only) was 396 findings in 246 files; after the change it is 0. The fixer is `scripts/rust-style/fix-impl-order.py`, kept in the repository with a self-test: in each scope (a file or an inline `mod`) it moves each impl, with its doc comments and attributes and changing nothing inside it, to follow its type in the checker's order (inherent, then standard-library traits, then the rest), and it refuses to write a file whose non-blank lines would change. `cargo fmt --all` then changed nothing. The module-order guard (R20) names a finding by the item and the nearest earlier function, so an impl that moved away from its old neighbour would read as a new finding; the fixer therefore also moves a type group (the type and its impls) above the run of functions and types that stood before it, and a `const` that stood right after a moved impl above the scope's first type or function. Both moves are whole items within one scope, and the guard reports no new finding. `cargo check --workspace --all-targets` and `cargo check --all-targets` in `desktop/` pass, so no name resolved differently.
+
+No file was left out for in-flight work, and no impl was left for macro scope: the fixer pins an impl that uses a `macro_rules!` macro defined above it, and none did.
+
+Five of the 396 findings were unsatisfiable: a type written twice under opposite `cfg`s (`OrphanWatchdog`, `OwnedWorkers`) always had one definition's impls "not directly following" the other. The checker now gives each definition of a name its own run and asks only that an impl follow one of them, so the count at the base is 391 in 245 files. The checker's sha256 pin in the wrapper moved with that edit, and the wrapper's tests cover the case. The wrapper lists R21 in its whole-tree set, and the `STD-12@4 §R21` deviation is removed from `canon.toml`.
 
 ## Pass A moves raise the baseline's `&OrbitRuntime` count until Pass B
 
 **Recorded:** 2026-11-27 · [ORB-29440] for [ORB-28427], landed at `4022037bf`
-**Code anchors:** `scripts/architecture-ratchet-baseline.json`, `scripts/check-architecture-ratchet.py`
+**Code anchors:** `scripts/architecture/architecture-ratchet-baseline.json`, `scripts/architecture/check-architecture-ratchet.py`
 
 ### Context
 
@@ -482,18 +571,18 @@ The baseline for `orbit_runtime_ref_param_fns` is 1524, up from 1171 before [ORB
 
 ### Decision
 
-[ORB-28427] changed two entries of `scripts/architecture-ratchet-baseline.json`:
+[ORB-28427] changed two entries of `scripts/architecture/architecture-ratchet-baseline.json`:
 
 | Count | Before (`a19679759`) | Landed (`4022037bf`) | At `f1df352b3` |
 | --- | ---: | ---: | ---: |
 | `impl_orbit_runtime_files` | 324 | 308 (-16) | 258 |
 | `orbit_runtime_ref_param_fns` | 1171 | 1240 (+69) | 1524 |
 
-Other phase 5 landings also raised the count by hand; `git log -p -- scripts/architecture-ratchet-baseline.json` lists each step. The +69 is the landing's share, not the current rise.
+Other phase 5 landings also raised the count by hand; `git log -p -- scripts/architecture/architecture-ratchet-baseline.json` lists each step. The +69 is the landing's share, not the current rise.
 
 **Approved source.** Daniel approved the design as proposed on 2026-11-25 [ORB-28318]. The design does not name a count rise. The rise follows from decision 2 above, "Operations are functions in one app per subject", and Pass A as approved. The formation chief's audit receipt 104 judged that the temporary increase fits that approval.
 
-**Retirement.** Phase 5, Pass B: [ORB-28451] to [ORB-28454] change each `&OrbitRuntime` parameter to the lowest layer it reaches (`&Base`, `&Stored`, `&Host` or `&Run`). Phase 7, [ORB-28455], deletes the wrapper, and with it both counts reach zero. Until then each pass lowers its baseline with `--write-baseline` as it lands.
+**Retirement.** Phase 5, Pass B: [ORB-28451] to [ORB-28454] changed each `&OrbitRuntime` parameter to the lowest layer it reaches (`&Base`, `&Stored`, `&Host` or `&Run`). Phase 7, [ORB-28455] (`b8fa69bd54`), deleted the wrapper, and [ORB-28456] (`bad6e4e869`) removed both zeroed counts from the ratchet.
 
 ### Consequences
 
@@ -538,6 +627,32 @@ Verification: at `f1df352b3` each item name was searched with `rg -w` across `cr
 - Crew memory is dormant (`proposal.rs` header), so the proposal and operator-write rows stay test-only until a surface uses them.
 - `reconcile_evolution_checkpoint` repairs a projection after an interrupted post-commit ingestion, and no production path runs it. Whether one should is a separate decision.
 
+## Authorization and audit stay behind the execution boundary
+
+**Recorded:** 2026-12-14 · [ORB-36487]
+**Code anchors:** `crates/orbit-core/src/app/exec/`, `crates/orbit-core/src/app/invocation.rs`
+
+### Decision
+
+The raw `require`, `authorize_session` and `record_audit_event` functions are no longer exported from `app/exec/`. Admission and row writing are private children of that boundary. The global dashboard audit guard is also visible only inside it. Another app cannot reach those functions even through their implementation modules.
+
+- A run's replay or resume flow reads its source, then declares the completion requirement on a nested run command. That operation has no command governance row, tool row or invocation audit row: its enclosing command retains the original row and error mapping. This preserves the former record-dependent check's timing and grants. Drain readiness projects each start control through the same kind of row-free run command, preserving its short-circuit order and boolean result.
+- Host edits declare their requirement and row to `run_global`, which admits the session before the edit and settles its one global row afterward. Pre-body host admission records only a denied attempt and only with a validated audit root. Replica registration admits twice against the same requirement through the same row executor: `register_workspace` calls `admit_register_replica` before reading the body, which passes the unvalidated global root to `exec::admit_global_request` with an operation requiring `DASHBOARD_WORKSPACE_REGISTER` and returns an `AdmittedRegistration` capability token; it does not first validate the root with `validated_host_root` as host edits do. `register_replica` then declares `.requires(&DASHBOARD_WORKSPACE_REGISTER)` on its own operation before calling `exec::run_global`, which admits the session again before settling its one global row.
+- Invocation settlement lives in `exec/audit/scope.rs`; `app/invocation.rs` only exports its types. CLI dispatch, rendering, unwind, streaming and the already-recorded marker retain their existing order.
+- Council delegation and child lifecycle evidence use the closed `RecordedOperation` variants. They are records of already-admitted internal work, not new user commands: re-admitting them or running a normal command audit would change authority or add a row. Their row constructors and raw writer now live in `exec`; callers can supply only the variant's event fields, not arbitrary command names or row attribution. Council persistence remains required before delegation proceeds. Child dispatch keeps its existing fatal versus best-effort error handling.
+
+### Retained boundaries
+
+These are explicit compatibility exceptions to a literal reading of “once,” not exports of the raw functions:
+
+- `dashboard_access` is an operation preview for capability projections and HTTP refusal before opening a workspace or reading a body. It declares a governed requirement and executes the same session admission inside `exec`; it records nothing. The actual command still admits and audits according to its existing contract. Removing these previews would change HTTP error precedence and denied-row behavior. The old `dashboard_authorize` name exists only under `test-support` as an alias of this operation preview, keeping existing authorization fixtures unchanged.
+- Under `test-support`, `app::audit::record_audit_event` aliases `exec::seed_audit_event`. Existing audit fixtures can still seed arbitrary historical rows. The production row writer stays private, including when that feature is enabled; the fixture wrapper is absent from a normal build.
+- Desktop task projections and record validation retain the pure kernel decisions in `app/task/desktop/authorization.rs`, `snapshot.rs` and `write.rs`. These consume an explicit `ToolSessionContext` through `CallerEnvelope::mcp_session`, interleaved with coordination permission, task state, receipt and execution-evidence checks. They project available actions and enforce the same record checks at write time. Replacing them with dashboard admission would change session provenance and refusal order; wrapping every projection in ordinary command audit would add rows. The authorization helpers are private to the desktop module, its writes require the explicit typed session and receipt-bound request, and the existing desktop authorization/write scenarios hold the outcomes. These are record-policy checks, not access to the private command helpers.
+- Strict proposed-task capture on `POST /api/tasks/create` uses dashboard session admission. `create_proposal` calls `task::admit_dashboard(state.session(), DashboardOperation::Propose)` at the start of its handler, and Core evaluates `Session::capabilities()` for that check. The handler sends `DashboardAction::Propose` through the audited web task mutation; `TaskApp` calls `create_proposed_task` with `ProposalCaptureCaller::Dashboard(session)`, whose shared `admit_proposal_capture` authorizes the caller and enforces the owner-host rule before writing. The former private `authorize_creation` preflight and handler-built MCP session are no longer part of this route ([ORB-37910] moved the admission into the task app; [ORB-37943] updated this entry to match).
+- The generic tool entry owns tool policy, invocation attribution and its tool audit row before an app runs under `Caller::Tool`; its private no-workspace plugin authorizer (`adapter/command/dispatch/execute/global.rs`) keeps the kernel decision because it resolves CLI versus MCP provenance and per-operation capabilities without a `Core`; the task mutation writer owns owner-side `task.mutation` evidence and its existing lock-busy retry. They continue using the runtime's specialized audit API rather than the now-private default row writer. Their separate existing contracts and unchanged authorization/audit tests hold the behavior: moving them into normal command audit would duplicate rows or lose tool/session fields. Task `session_audit` remains a callback selected and invoked by `exec`, with dashboard authorization denials suppressing the task row as before. Lower-layer subsystem event logs are not command admission entry points.
+
+No command, tool or HTTP output, grant, audit row shape or audit-row count is intentionally changed. No cross-crate dependency is added. The compile-fail evidence attached to the task records attempts from the audit app against both the former facade names and the private implementation modules.
+
 ## Task References
 
 - [ORB-28318] — carried the proposal to Daniel's approval.
@@ -555,9 +670,32 @@ Verification: at `f1df352b3` each item name was searched with `rg -w` across `cr
 - [ORB-28675] — carried the pre-open routing question to Daniel.
 - [ORB-28647] — resolved the root, worker invocation and actor once in the CLI entry.
 - [ORB-28390] — resolved the process role once in `Base`.
-- [ORB-28417] — will close `orbit-core`'s exports.
+- [ORB-28417] — closed `orbit-core`'s exports to `app`, `Core` and `Error`.
 - [ORB-28427] — moved the notice, search, evolution and crew memory operations into `app/` at `4022037bf`; the ratchet change and the 13 exemptions above are its record. A commit with the same subject, `6425e2200`, is not an ancestor of `f1df352b3`.
+- [ORB-28451] — narrowed flows reaching only `Base` to `&Base`.
+- [ORB-28454] — narrowed the remaining flows to `&Run`, ending Pass B.
+- [ORB-28455] — deleted `OrbitRuntime` and `RuntimeKernel` and built runtime layers on demand.
+- [ORB-28456] — retired zeroed ratchet counts to hard gates.
 - [ORB-29440] — recorded the count changes, the approved source, the retirement condition and the 13 exemptions.
+- [ORB-31022] — declared `orbit-core`'s app order, tiers and tier-line gate.
+- [ORB-31738] — eliminated the last wrong-direction app edges.
+- [ORB-34246] — retired STD-12@10 R12 on the whole tree but for six files in flight; ORB-34452 finishes it.
+- [ORB-34460] — made R12 accept R20's trailing test module after one blank line (STD-12@11).
+- [ORB-34248] — gated STD-12@6 R27 on the whole tree and removed its deviation; the regroup that fixed its last finding was ORB-34246's.
+- [ORB-34247] — retired the STD-12@4 R16 debt and gated R16 on the whole tree, removing its deviation.
+- [ORB-34249] — added `fix-super-super.py` and retired STD-12@4 R26 in 13 crates (289 files).
+- [ORB-34584] — finished retiring STD-12@4 R26 in `orbit-core`, `orbit-runtime`, `orbit-store` and `orbit-web`, gated R26 on the whole tree and removed its deviation.
 - [ORB-30772] — recorded the temporary STD-12@6 R27 group 1 ordering deviation before the v7 re-pin.
+- [ORB-37910] — moved dashboard proposal-capture admission into the task app.
+- [ORB-37943] — updated the Retained boundaries entry after the proposal-capture move.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
+
+## Adopt the portable Rust layout checks
+
+The approved transition to STD-12 v12 records existing R13 line width, R22 member
+order and R27 import findings at d8f37633bc in `canon.baseline`. The portable
+checker identified 2,966, 1,037 and 65 findings respectively. Keep the local
+checks. The vendored checker also rejects a new path or a higher count for any
+rule and path. Lower counts as files are fixed and remove each deviation at zero.
+This decision covers only these layout findings. All security checks remain in force.

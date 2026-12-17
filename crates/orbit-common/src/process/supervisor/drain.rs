@@ -16,9 +16,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-#[cfg(unix)]
-use super::super::pipe::set_nonblocking;
 use super::{OutputSink, ProcessStopCause, SinkVerdict};
+#[cfg(unix)]
+use crate::process::pipe::set_nonblocking;
 
 /// How often a worker without a wakeup descriptor rechecks the stop flag.
 #[cfg(unix)]

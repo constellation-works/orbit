@@ -1,9 +1,6 @@
 //! HTTP contracts through the public server entry point, in disposable child processes.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-#[path = "support/git.rs"]
-mod git_test_support;
-
 #[path = "http_api/agents.rs"]
 mod agents;
 #[path = "http_api/agents_implementers.rs"]
@@ -14,6 +11,8 @@ mod agents_pilots;
 mod agents_reviewers;
 #[path = "http_api/aggregate_pages.rs"]
 mod aggregate_pages;
+#[path = "http_api/attention.rs"]
+mod attention;
 #[path = "http_api/audit.rs"]
 mod audit;
 #[path = "http_api/audit_contracts.rs"]
@@ -48,17 +47,20 @@ mod diagnostics_errors;
 mod distributed_contracts;
 #[path = "http_api/doctor.rs"]
 mod doctor;
+#[path = "http_api/doctor_remediation.rs"]
+mod doctor_remediation;
 #[path = "http_api/embedded.rs"]
 mod embedded;
 #[path = "http_api/events.rs"]
 mod events;
 #[path = "http_api/experiments.rs"]
 mod experiments;
-
 #[path = "http_api/friction_refresh.rs"]
 mod friction_refresh;
 #[path = "http_api/friction_writes.rs"]
 mod friction_writes;
+#[path = "support/git.rs"]
+mod git_test_support;
 #[path = "http_api/guards.rs"]
 mod guards;
 #[path = "http_api/host.rs"]
@@ -98,21 +100,20 @@ mod metrics_trends;
 mod notices;
 #[path = "http_api/pagination.rs"]
 mod pagination;
-
 #[path = "http_api/permalink.rs"]
 mod permalink;
-
 #[path = "http_api/plugin_page.rs"]
 #[cfg(unix)]
 mod plugin_page;
-
 #[path = "http_api/plugin_page_action.rs"]
 #[cfg(unix)]
 mod plugin_page_action;
-
 #[path = "http_api/plugins.rs"]
 #[cfg(unix)]
 mod plugins;
+#[path = "http_api/press_binding.rs"]
+#[cfg(unix)]
+mod press_binding;
 #[path = "http_api/projections.rs"]
 mod projections;
 #[path = "http_api/provider_auth.rs"]
@@ -140,12 +141,16 @@ mod support;
 mod task_auto_fix;
 #[path = "http_api/task_candidate_discard.rs"]
 mod task_candidate_discard;
+#[path = "http_api/task_close.rs"]
+mod task_close;
 #[path = "http_api/task_contracts.rs"]
 mod task_contracts;
 #[path = "http_api/task_create.rs"]
 mod task_create;
 #[path = "http_api/task_hands.rs"]
 mod task_hands;
+#[path = "http_api/task_next_step.rs"]
+mod task_next_step;
 #[path = "http_api/task_operator_records.rs"]
 mod task_operator_records;
 #[path = "http_api/task_pilot.rs"]

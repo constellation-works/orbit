@@ -20,8 +20,7 @@ use orbit_engine::test_support::{with_prerequisite_clock, with_vcs_retry_wait};
 use orbit_engine::{
     BaseSyncMode, CandidateCheckout, DispatchError, HandoffLandingContext, HandoffLandingStep,
     HandoffLandingUpdate, HostEnvironment, PrConfig, ReviewGate, RunLifecycle,
-    RuntimeHostProcessEnvironment, TaskAutomationUpdate, dispatch_error_to_orbit,
-    execute_job_with_resume, observe_candidate,
+    TaskAutomationUpdate, dispatch_error_to_orbit, execute_job_with_resume, observe_candidate,
 };
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::automation::DirectLandingRequest;
@@ -32,8 +31,8 @@ use orbit_types::workflow::{
     CI_BASE_SUSPECT_RECLASSIFIED_EVENT, CI_FAILURE_RECLASSIFIED_EVENT, CI_FAILURE_RECORDED_EVENT,
     CiBaseSuspectReclassification, CiFailureClass, CiInfrastructureRetryPolicy, CiRerunAdmission,
     CiRerunPlan, DeliveryRefusal, HeldFailure, JobRunState, PR_BASE_UPDATE_RESERVED_EVENT,
-    PrBaseUpdateAdmission, PrBaseUpdateReservation, ci_failure_ledger, decide_ci_rerun_with_policy,
-    decide_pr_base_update,
+    PrBaseUpdateAdmission, PrBaseUpdateReservation, UNMET_CRITERIA_REPORTED_EVENT,
+    ci_failure_ledger, decide_ci_rerun_with_policy, decide_pr_base_update,
 };
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -117,6 +116,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for LandingHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),
                 ..orbit_engine::RunSettings::default()
             })
@@ -158,10 +158,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for LandingHost {}
-}
-
 /// Rechecked stale NoDiff/already-landed evidence stops and holds in review [ORB-25394].
 struct StaleEvidenceHost {
     context: HandoffLandingContext,
@@ -197,10 +193,6 @@ impl_test_host! {
         Ok(())
     }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for StaleEvidenceHost {}
 }
 
 /// Journal guards: Stop needs a resolved intent; settled attempts reject further writes.
@@ -258,10 +250,6 @@ impl_test_host! {
             Ok(())
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ReconciliationHost {}
 }
 
 /// An open PR fixture with fixed merge state and rollup; records any non-read op.
@@ -359,10 +347,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for OpenPullRequestHost {}
-}
-
 struct FakeJob {
     run_id: u64,
     job_id: u64,
@@ -428,6 +412,10 @@ struct ForgeState {
     required_check_transients: u32,
     /// Scripted transient `pr.merge_capabilities` read failures remaining.
     merge_capabilities_transients: u32,
+    bubblewrap: VecDeque<Result<Option<orbit_types::workflow::ObservedEvidence>, String>>,
+    bubblewrap_calls: Vec<(u64, String)>,
+    merge_errors: VecDeque<(bool, String)>,
+    merge_not_sent: bool,
 }
 
 /// PR #42 fake forge with one `CI / clippy` check per commit and real Git updates.
@@ -439,6 +427,7 @@ struct FakeForge {
     ops: Mutex<Vec<(String, Value)>>,
     updates: Mutex<Vec<HandoffLandingUpdate>>,
     history: Mutex<Vec<TaskHistoryEntry>>,
+    fail_stop: Mutex<bool>,
     ci_retry_policy: CiInfrastructureRetryPolicy,
 }
 
@@ -460,6 +449,7 @@ impl FakeForge {
             ops: Mutex::default(),
             updates: Mutex::default(),
             history: Mutex::default(),
+            fail_stop: Mutex::default(),
             ci_retry_policy: Default::default(),
         }
     }
@@ -569,6 +559,22 @@ impl FakeForge {
 
 impl_test_host! {
     impl HostEnvironment for FakeForge {
+        fn hosted_bubblewrap_tests(
+            &self,
+            _: &Path,
+            number: u64,
+            head: &str,
+            _final_pass: bool,
+        ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
+            let mut s = self.state.lock().unwrap();
+            s.bubblewrap_calls.push((number, head.to_string()));
+            match s.bubblewrap.pop_front() {
+                Some(Ok(coverage)) => Ok(coverage),
+                Some(Err(message)) => Err(OrbitError::Execution(message)),
+                None => Ok(None),
+            }
+        }
+
         fn run_private_vcs_operation(&self, op: &str, input: Value) -> Result<Value, OrbitError> {
             self.ops
                 .lock()
@@ -741,6 +747,35 @@ impl_test_host! {
                     });
                     Ok(v)
                 }
+                "ci.commit_check_runs" => {
+                    let commit = input["commit"].as_str().unwrap();
+                    let (status, conclusion) = match s.jobs.get(commit).map(|j| j.conclusion) {
+                        None if s.queued_rerun => ("completed", Some("failure")),
+                        None => ("in_progress", None),
+                        Some(conc) => ("completed", Some(conc)),
+                    };
+                    let mut runs = vec![json!({
+                        "id": 1,
+                        "name": "clippy",
+                        "status": status,
+                        "conclusion": conclusion,
+                        "head_sha": commit,
+                    })];
+                    if s.aggregate.is_some() {
+                        runs.push(json!({
+                            "id": 2,
+                            "name": "CodeQL",
+                            "status": "completed",
+                            "conclusion": "failure",
+                            "head_sha": commit,
+                        }));
+                    }
+                    Ok(json!({
+                        "commit": commit,
+                        "total_count": runs.len(),
+                        "check_runs": runs,
+                    }))
+                }
                 "ci.commit_jobs" => {
                     if s.base_push_provider && input["base_push_tip"].is_string() {
                         return orbit_engine::run_private_vcs_operation(
@@ -889,6 +924,20 @@ impl_test_host! {
                 }
                 "pr.merge" => {
                     assert_eq!(input["reviewed_head_sha"], s.head.as_str());
+                    if std::mem::take(&mut s.merge_not_sent) {
+                        assert_eq!(input["report_merge_not_sent"], true);
+                        let diagnostic = concat!(
+                            "Put \"https://api.github.com/repos/a/b/pulls/42/merge\": ",
+                            "net/http: TLS handshake timeout"
+                        );
+                        return Ok(json!({"merge_not_sent": diagnostic}));
+                    }
+                    if let Some((merged, message)) = s.merge_errors.pop_front() {
+                        if merged {
+                            s.merged = true;
+                        }
+                        return Err(OrbitError::Execution(message));
+                    }
                     if let Some(merged) = s.merge_in_progress {
                         s.saw_in_progress_merge = true;
                         if let Some((clock, now_ms)) = &s.in_progress_clock {
@@ -917,6 +966,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for FakeForge {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 pr_config: PrConfig {
                     ci_infrastructure_retry: self.ci_retry_policy,
                     ..Default::default()
@@ -989,6 +1039,19 @@ impl_test_host! {
         }
 
         fn record_handoff_landing(&self, update: &HandoffLandingUpdate) -> Result<(), OrbitError> {
+            if is_stop(&update.step) && std::mem::take(&mut *self.fail_stop.lock().unwrap()) {
+                return Err(task_boundary_busy());
+            }
+            let record_intent = |intent_id: &str, resolved: bool| {
+                let note = serde_json::to_string(&(intent_id, resolved, &update.evidence))
+                    .expect("serialize claim_merge_intent note");
+                self.push_history(history_row("owner-landing", "claim_merge_intent", Some(note)));
+            };
+            match &update.step {
+                PublishIntent { intent_id } => record_intent(intent_id, false),
+                ResolveIntent { intent_id, .. } => record_intent(intent_id, true),
+                _ => {}
+            }
             self.updates.lock().unwrap().push(update.clone());
             Ok(())
         }
@@ -1023,10 +1086,6 @@ impl_test_host! {
             Ok(())
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for FakeForge {}
 }
 
 fn pick<T>(cond: bool, t: T, f: T) -> T {
@@ -1117,6 +1176,7 @@ fn owner_checkout(repo: &Path) -> LandingHost {
             workspace_path: repo.to_path_buf(),
             owed_hosted_checks: Vec::new(),
             automatic_repair_spent: false,
+            operator_approved: false,
             owner_distributed_completion_done: false,
         },
         steps: Mutex::default(),
@@ -1132,14 +1192,12 @@ fn owner_fixture() -> (TempDir, LandingHost) {
     (sandbox, host)
 }
 
-fn land(
-    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment),
-) -> Result<Value, OrbitError> {
+fn land(host: &(impl RunLifecycle + ReviewGate + HostEnvironment)) -> Result<Value, OrbitError> {
     land_with(host, json!({}))
 }
 
 fn land_with(
-    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment),
+    host: &(impl RunLifecycle + ReviewGate + HostEnvironment),
     extra: Value,
 ) -> Result<Value, OrbitError> {
     let mut input = json!({"handoff_id": "handoff-1", "task_id": TASK_ID, "run_id": RUN_ID});
@@ -1150,13 +1208,13 @@ fn land_with(
 }
 
 fn land_now(
-    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment),
+    host: &(impl RunLifecycle + ReviewGate + HostEnvironment),
 ) -> Result<Value, OrbitError> {
     land_with(host, json!({"max_wait_seconds": 0}))
 }
 
 fn land_cycles(
-    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment),
+    host: &(impl RunLifecycle + ReviewGate + HostEnvironment),
     cycles: u64,
 ) -> Result<Value, OrbitError> {
     let input =
@@ -1165,7 +1223,7 @@ fn land_cycles(
 }
 
 fn counted_land(
-    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment),
+    host: &(impl RunLifecycle + ReviewGate + HostEnvironment),
     input: Value,
 ) -> (Result<Value, OrbitError>, Vec<u64>) {
     let waits = Rc::new(RefCell::new(Vec::new()));
@@ -1179,7 +1237,7 @@ fn counted_land(
 }
 
 fn land_poll(
-    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment),
+    host: &(impl RunLifecycle + ReviewGate + HostEnvironment),
     max: u64,
     iv: u64,
 ) -> (Result<Value, OrbitError>, Vec<u64>) {
@@ -1283,6 +1341,7 @@ fn set_times(forge: &FakeForge, times: &[(u64, &str, &str)]) {
 
 fn history_row(by: &str, event: &str, note: Option<String>) -> TaskHistoryEntry {
     TaskHistoryEntry {
+        actor: None,
         at: chrono::Utc::now(),
         by: by.into(),
         event: event.into(),
@@ -1772,14 +1831,24 @@ fn an_owed_hosted_check_must_pass_before_the_owner_merges() {
     };
     let ok = check_run("fast", "CI", "COMPLETED", "SUCCESS");
     let st_ok = json!({"__typename": "StatusContext", "context": OWED, "state": "SUCCESS"});
-    let run = |case: &str, rollup: Value, merges: bool, stop_reason: Option<&str>| {
+    // The fixture grants no merge method, so a row whose gate opens stops at the
+    // capability read; none reaches `pr.merge`.
+    let run = |case: &str, rollup: Value, gate_opens: bool, stop_reason: Option<&str>| {
         let mut host = OpenPullRequestHost::new("CLEAN", rollup);
         host.context.owed_hosted_checks = vec![OWED.into()];
         let msg = land_now(&host)
             .expect_err("the fixture never reports a merge")
             .to_string();
         let sent = host.sent_ops();
-        assert_eq!(!sent.is_empty(), merges, "{case}: {sent:?} {msg}");
+        assert_eq!(
+            sent.iter().any(|op| op == "pr.merge_capabilities"),
+            gate_opens,
+            "{case}: {sent:?} {msg}"
+        );
+        assert!(
+            !sent.iter().any(|op| op == "pr.merge"),
+            "{case}: no merge is sent: {sent:?}"
+        );
         assert_steps(&host.steps(), &[STOP], case);
         match stop_reason {
             None => assert!(
@@ -1816,6 +1885,37 @@ fn pending_policy(head: &str, status: &str, required: bool) -> Value {
     json!({"pull_request":{"headRefOid":head,"commits":{"nodes":[{"commit":{"oid":head,"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[{"__typename":"CheckRun","name":"clippy","status":status,"conclusion":pick(status=="COMPLETED","SUCCESS",""),"isRequired":required,"checkSuite":{"workflowRun":{"workflow":{"name":"CI"}}}}]}}}}]}}})
 }
 
+fn completed_check_policy(head: &str, conclusion: &str, failed_history: Option<&[&str]>) -> Value {
+    let mut policy = pending_policy(head, "COMPLETED", true);
+    policy["effective_rules"] = json!([]);
+    policy["pull_request"]["baseRefName"] = json!("main");
+    policy["pull_request"]["baseRef"] = json!({
+        "branchProtectionRule": {
+            "requiredStatusChecks": [{"context": "clippy", "app": null}]
+        }
+    });
+    let commit = &mut policy["pull_request"]["commits"]["nodes"][0]["commit"];
+    commit["statusCheckRollup"]["contexts"]["nodes"][0]["conclusion"] = json!(conclusion);
+    let suite = &mut commit["statusCheckRollup"]["contexts"]["nodes"][0]["checkSuite"];
+    suite["app"] = json!({"databaseId": 1});
+    suite["workflowRun"]["workflow"]["databaseId"] = json!(10);
+    if let Some(failed_names) = failed_history {
+        let failed_runs: Vec<_> = failed_names
+            .iter()
+            .map(|name| json!({"name":name,"conclusion":"FAILURE"}))
+            .collect();
+        policy["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"] = json!({
+            "pageInfo":{"hasNextPage":false},
+            "nodes":[{
+                "app":{"databaseId":1},
+                "workflowRun":{"workflow":{"databaseId":10,"name":"CI"}},
+                "checkRuns":{"pageInfo":{"hasNextPage":false},"nodes":failed_runs}
+            }],
+        });
+    }
+    policy
+}
+
 fn pending_forge(
     obs: Vec<Value>,
     make_policies: impl FnOnce(&str) -> Vec<Value>,
@@ -1832,6 +1932,71 @@ fn pending_forge(
 
 fn blocked_aggregate() -> Value {
     json!({"mergeStateStatus":"BLOCKED","statusCheckRollup":[{"__typename":"CheckRun","name":"CodeQL","status":"COMPLETED","conclusion":"NEUTRAL"}]})
+}
+
+fn unchanged_pending_checks_back_off_to_120_seconds_and_a_change_resets() {
+    fn drive(observations: Vec<Value>, max_wait: u64) -> (String, Vec<u64>) {
+        let (_sb, forge, _) = pending_forge(observations, |head| {
+            vec![pending_policy(head, "COMPLETED", false)]
+        });
+        let clock = Rc::new(Cell::new(1_000_000_u64));
+        let (now, waited) = (clock.clone(), clock.clone());
+        let waits = Rc::new(RefCell::new(Vec::new()));
+        let recorded = waits.clone();
+        let result = with_prerequisite_clock(
+            move || now.get(),
+            |_, _| {},
+            || {
+                with_vcs_retry_wait(
+                    move |duration| {
+                        let millis = u64::try_from(duration.as_millis()).expect("wait fits u64");
+                        recorded.borrow_mut().push(millis / 1000);
+                        waited.set(waited.get().saturating_add(millis));
+                    },
+                    || {
+                        land_with(
+                            &forge,
+                            json!({
+                                "max_wait_seconds": max_wait,
+                                "poll_interval_seconds": 30
+                            }),
+                        )
+                    },
+                )
+            },
+        );
+        forge.assert_none(&["pr.merge"], "pending checks do not merge");
+        (
+            result
+                .expect_err("the landing budget still ends the wait")
+                .to_string(),
+            waits.borrow().clone(),
+        )
+    }
+
+    let running = json!({
+        "mergeStateStatus": "BLOCKED",
+        "statusCheckRollup": [{
+            "name": "clippy",
+            "workflowName": "CI",
+            "status": "IN_PROGRESS"
+        }]
+    });
+    let (err, waits) = drive(vec![running.clone()], 330);
+    assert_contains(&err, &["within 330s", "CI / clippy"], "backoff budget");
+    assert_eq!(waits, [30, 60, 120, 120]);
+
+    let queued = json!({
+        "mergeStateStatus": "BLOCKED",
+        "statusCheckRollup": [{
+            "name": "clippy",
+            "workflowName": "CI",
+            "status": "QUEUED"
+        }]
+    });
+    let (err, waits) = drive(vec![running.clone(), running, queued], 180);
+    assert_contains(&err, &["within 180s"], "reset budget");
+    assert_eq!(waits, [30, 60, 30, 60]);
 }
 
 fn owner_landing_waits_for_exact_required_checks_before_one_verified_merge() {
@@ -1901,10 +2066,13 @@ fn owner_landing_waits_out_pending_only_block_before_checks_pass() {
             vec![pend],
         );
         let (_sb, forge, _) = pending_forge(obs, |h| vec![pending_policy(h, "COMPLETED", false)]);
-        let (result, waits) = land_poll(&forge, 15, 5);
+        // An unchanged pending rollup doubles 5s to 10s. The passing case needs
+        // room for that second wait and the following clean read.
+        let max_wait = pick(passes, 20, 15);
+        let (result, waits) = land_poll(&forge, max_wait, 5);
         if passes {
             assert_landed(result, "pending-only BLOCKED must keep waiting");
-            assert_eq!(waits, [5, 5]);
+            assert_eq!(waits, [5, 10]);
             forge.assert_sent("pr.merge", 1, "checks passed");
             assert_eq!(forge.steps().last(), Some(&Complete));
         } else {
@@ -1919,7 +2087,7 @@ fn owner_landing_waits_out_pending_only_block_before_checks_pass() {
                 &["within 15s", "CI / clippy", "still running"],
                 "deadline",
             );
-            assert_eq!(waits, [5, 5, 5]);
+            assert_eq!(waits, [5, 10]);
             forge.assert_none(&["pr.merge"], "checks still pending");
             forge.assert_step(STOP, "deadline");
         }
@@ -1965,7 +2133,7 @@ fn owner_landing_waits_for_required_checks_the_head_has_not_reported() {
     };
     let s1 = "within 10s (required checks the head has not reported: clippy)";
     let s2 = "required reviews or checks are not satisfied";
-    run("appears", true, false, 15, 2, None);
+    run("appears", true, false, 20, 2, None);
     run("never", false, false, 10, 2, Some(s1));
     run("unreadable", false, true, 60, 4, Some(s2));
 }
@@ -2310,17 +2478,6 @@ fn passed(run_id: u64, job_id: u64) -> FakeJob {
         run_attempt: 1,
         event: "push",
     }
-}
-
-fn handoff_fake_refuses_unscoped_automation_updates() {
-    let (_sb, forge, _, _) = forge_fixture(true, false);
-    let u = TaskAutomationUpdate::default();
-    let err = RunLifecycle::apply_task_automation_update(&forge, TASK_ID, u).expect_err("fenced");
-    assert_contains(
-        &err.to_string(),
-        &["active execution claim requires a claim-scoped mutation"],
-        "unscoped",
-    );
 }
 
 /// ORB-19342: fresh base pass warrants a flake rerun before repair, including spent/shared/transient cases.
@@ -3434,7 +3591,6 @@ scenario_family! {
         a_candidate_that_cannot_fast_forward_records_no_landing_intent,
         a_mismatched_merged_pr_resolves_the_intent_before_stopping_later_attempts,
         an_already_landed_landing_holds_when_its_evidence_went_stale,
-        handoff_fake_refuses_unscoped_automation_updates,
 }
 
 scenario_family! {
@@ -3452,6 +3608,7 @@ scenario_family! {
 
 scenario_family! {
     handoff_landing_contracts_3:
+        unchanged_pending_checks_back_off_to_120_seconds_and_a_change_resets,
         owner_landing_waits_for_exact_required_checks_before_one_verified_merge,
         owner_landing_waits_out_pending_only_block_before_checks_pass,
         owner_landing_waits_for_required_checks_the_head_has_not_reported,
@@ -3467,6 +3624,113 @@ scenario_family! {
         owner_landing_waits_for_unknown_then_clean_and_retains_expired_or_blocked_evidence,
         externally_merged_base_chain_lands_after_fetching_the_retained_pull_ref,
         handoff_merge_in_progress_contracts,
+        unsent_merge_holds_and_next_attempt_lands,
+        recovered_merge_intent_carries_post_handoff_evidence,
+        approved_handoff_with_bubblewrap_partial_lands,
+        bubblewrap_partial_lands_when_second_artifact_read_fails,
+        uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head,
+}
+
+fn unsent_merge_holds_and_next_attempt_lands() {
+    let (_sb, forge, head, _) = forge_fixture(false, false);
+    forge.job(&head, passed(1, 11));
+    forge.with_state(|s| s.merge_not_sent = true);
+    *forge.fail_stop.lock().unwrap() = true;
+    let error = land_now(&forge).expect_err("unrecorded stop holds");
+    let message = error.to_string();
+    assert!(
+        matches!(
+            error,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                ..
+            }
+        ),
+        "{message}"
+    );
+    assert!(message.contains("candidate stays in review"), "{message}");
+    assert!(
+        message.contains("no stop or waiting gate was recorded"),
+        "{message}"
+    );
+    assert!(
+        message.contains("owner's landing outbox reopens"),
+        "{message}"
+    );
+    assert!(message.contains("`orbit task retry-handoff`"), "{message}");
+    let steps = forge.steps();
+    assert!(matches!(
+        steps.as_slice(),
+        [PublishIntent { .. }, ResolveIntent { merged: false, .. }]
+    ));
+    let before = forge.ops.lock().unwrap().len();
+    assert_landed(land_now(&forge), "retry after unrecorded stop");
+    let ops = forge.ops.lock().unwrap();
+    let retry = &ops[before..];
+    let status = retry.iter().position(|(op, _)| op == "pr.status").unwrap();
+    let merge = retry.iter().position(|(op, _)| op == "pr.merge").unwrap();
+    assert!(
+        status < merge,
+        "retry rechecks candidate before merging: {retry:?}"
+    );
+    drop(ops);
+    forge.assert_sent("pr.merge", 2, "one unsent merge and one retry");
+
+    let (_sb, forge, head, _) = forge_fixture(false, false);
+    forge.job(&head, passed(1, 11));
+    forge.with_state(|s| s.merge_not_sent = true);
+    let error = land_now(&forge).expect_err("unsent merge holds");
+    assert!(
+        matches!(
+            error,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                ..
+            }
+        ),
+        "{error}"
+    );
+    let updates = forge.updates.lock().unwrap().clone();
+    assert!(matches!(updates[0].step, PublishIntent { .. }));
+    assert!(
+        updates
+            .iter()
+            .any(|u| matches!(u.step, ResolveIntent { merged: false, .. }))
+    );
+    assert!(
+        updates
+            .iter()
+            .any(|u| u.step == STOP && u.evidence.contains("forge_observation_unavailable"))
+    );
+    forge.assert_sent("pr.merge", 1, "only the unsent request in first attempt");
+    assert_landed(land_now(&forge), "retry after unsent merge");
+    forge.assert_sent("pr.merge", 2, "one retry after the unsent request");
+
+    let (_sb, mut forge, head, _) = forge_fixture(false, false);
+    forge.job(&head, passed(1, 11));
+    forge.with_state(|s| s.merge_errors = vec![(true, "timeout after send".into())].into());
+    assert!(
+        land_now(&forge)
+            .expect_err("uncertain merge fails")
+            .to_string()
+            .contains("timeout after send")
+    );
+    let updates = forge.updates.lock().unwrap().clone();
+    let intent = updates
+        .iter()
+        .find_map(|u| match &u.step {
+            PublishIntent { intent_id } => Some(intent_id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        !updates
+            .iter()
+            .any(|u| matches!(u.step, ResolveIntent { .. }))
+    );
+    forge.context.unresolved_merge_intent = Some(intent);
+    assert_landed(land_now(&forge), "reconcile uncertain merge");
+    forge.assert_sent("pr.merge", 1, "uncertain merge is never resent");
 }
 
 #[cfg(unix)]
@@ -3597,9 +3861,34 @@ fn owner_landing_waits_for_unknown_then_clean_and_retains_expired_or_blocked_evi
                     forge.assert_sent("pr.status", 1, case);
                     forge.assert_none(&["pr.merge"], case);
                     forge.assert_step(STOP, case);
+                    let evidence = forge.last_evidence();
+                    let orbit_types::workflow::handoff::LandingStopEvidence::OwnerRefusal(ev) =
+                        orbit_types::workflow::handoff::LandingStopEvidence::parse(&evidence)
+                    else {
+                        panic!("{case}: stop evidence is the owner landing refusal: {evidence}");
+                    };
+                    let (reason, merge_state, class) = match case {
+                        "expires" => ("did not reach a merged state", "UNKNOWN", "pending"),
+                        "review" => (
+                            "review is required (REVIEW_REQUIRED)",
+                            "BLOCKED",
+                            "required_check_refusal",
+                        ),
+                        _ => ("did not reach a merged state", "BLOCKED", "pending"),
+                    };
                     assert!(
-                        !forge.last_evidence().is_empty(),
-                        "retains evidence: {case}"
+                        ev.reason.value.contains(reason),
+                        "{case}: {}",
+                        ev.reason.value
+                    );
+                    let seen: Value = serde_json::from_str(&evidence).unwrap();
+                    assert_eq!(
+                        seen["observation"]["pr"]["merge_state"]["value"], merge_state,
+                        "{case}: {evidence}"
+                    );
+                    assert_eq!(
+                        seen["observation"]["classification"]["value"], class,
+                        "{case}: {evidence}"
                     );
                 }
             };
@@ -3688,6 +3977,682 @@ fn externally_merged_base_chain_lands_after_fetching_the_retained_pull_ref() {
         ev["external_merge"], true,
         "completion records external merge"
     );
+}
+
+fn approved_handoff_with_bubblewrap_partial_lands() {
+    let report = json!({"run_id": "run-1", "criteria": [
+        {"criterion": 1, "status": "partial", "reason": "deferred",
+         "owed_to": "bubblewrap_tests", "bubblewrap_tests": ["orbit-engine example::test"]},
+        {"criterion": 2, "status": "unmet", "reason": "operator accepted"}
+    ]});
+    for (approved, blocked) in [(true, false), (false, false), (true, true)] {
+        let (_sb, mut forge, head, _) = forge_fixture(false, false);
+        forge.context.operator_approved = approved;
+        forge.job(&head, passed(1, 11));
+        forge.push_history(history_row(
+            "system",
+            UNMET_CRITERIA_REPORTED_EVENT,
+            Some(report.to_string()),
+        ));
+        if blocked {
+            forge.with_state(|s| {
+                s.merge_states = ["BLOCKED"].into();
+                s.review_decision = Some("REVIEW_REQUIRED");
+            });
+        }
+        let outcome = land_now(&forge);
+        if approved && !blocked {
+            assert_landed(outcome, "approved partial");
+            forge.assert_sent("pr.merge", 1, "approved handoff merges once");
+        } else {
+            assert!(
+                outcome.is_err(),
+                "unapproved coverage or required review must hold"
+            );
+            forge.assert_none(&["pr.merge"], "landing must not bypass its gates");
+        }
+    }
+}
+
+fn bubblewrap_partial_report(test: &str) -> TaskHistoryEntry {
+    let report = json!({"run_id": "run-1", "criteria": [
+        {"criterion": 1, "status": "partial", "reason": "deferred",
+         "owed_to": "bubblewrap_tests", "bubblewrap_tests": [test]}
+    ]});
+    history_row(
+        "system",
+        UNMET_CRITERIA_REPORTED_EVENT,
+        Some(report.to_string()),
+    )
+}
+
+fn bubblewrap_coverage_evidence(
+    head: &str,
+    tests: &[&str],
+) -> orbit_types::workflow::ObservedEvidence {
+    let mut coverage = orbit_types::workflow::ObservedEvidence::new(
+        orbit_types::workflow::PostHandoffEvidence::BubblewrapTests,
+        format!("hosted Linux CI passed on head {head}"),
+    );
+    coverage.bubblewrap_tests = tests.iter().map(|test| (*test).to_string()).collect();
+    coverage
+}
+
+fn bubblewrap_partial_lands_when_second_artifact_read_fails() {
+    let test_id = "orbit-engine example::test";
+    for case in ["synchronous", "in_progress"] {
+        let (_sb, forge, head, _) = forge_fixture(false, false);
+        forge.job(&head, passed(1, 11));
+        forge.push_history(bubblewrap_partial_report(test_id));
+        forge.with_state(|s| {
+            s.policies = vec![completed_check_policy(&head, "SUCCESS", Some(&[]))].into();
+            if case == "in_progress" {
+                s.merge_in_progress = Some(true);
+            }
+            s.bubblewrap = vec![
+                Ok(Some(bubblewrap_coverage_evidence(&head, &[test_id]))),
+                Err("transient artifact read failure".into()),
+            ]
+            .into();
+        });
+        assert_landed(
+            land_with(
+                &forge,
+                json!({"max_wait_seconds": 30, "poll_interval_seconds": 5}),
+            ),
+            case,
+        );
+        forge.assert_sent("pr.merge", 1, case);
+        let updates = forge.updates.lock().unwrap().clone();
+        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
+        let seen =
+            orbit_types::workflow::ObservedEvidence::from_completion_evidence(&complete.evidence);
+        let settlement = orbit_types::workflow::UnmetCriteriaReport::settle(
+            &forge.history.lock().unwrap(),
+            &seen,
+        );
+        assert!(settlement.hold.is_none(), "{case}: {settlement:?}");
+        let met = settlement.met.expect("criterion met by pipeline");
+        assert_eq!(met.criteria.len(), 1, "{case}: {met:?}");
+        assert_eq!(met.criteria[0].criterion, 1, "{case}");
+        assert_eq!(
+            met.criteria[0].owed_to,
+            orbit_types::workflow::PostHandoffEvidence::BubblewrapTests,
+            "{case}"
+        );
+        assert_eq!(
+            forge.state.lock().unwrap().bubblewrap_calls,
+            vec![(42, head)],
+            "{case}: verified preflight head once without failing on second read"
+        );
+    }
+}
+
+fn uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head() {
+    let test_id = "orbit-engine example::test";
+
+    // Matching verified head: Attempt 1 fails uncertainly after PublishIntent and
+    // remote merge; Attempt 2 reconciles with a failing second artifact read and
+    // settles the Bubblewrap partial once.
+    {
+        let (_sb, mut forge, head, _) = forge_fixture(false, false);
+        forge.job(&head, passed(1, 11));
+        forge.push_history(bubblewrap_partial_report(test_id));
+        forge.with_state(|s| {
+            s.policies = vec![completed_check_policy(&head, "SUCCESS", Some(&[]))].into();
+            s.bubblewrap = vec![
+                Ok(Some(bubblewrap_coverage_evidence(&head, &[test_id]))),
+                Err("transient artifact read failure".into()),
+            ]
+            .into();
+            s.merge_errors = vec![(true, "connection reset after merge".into())].into();
+        });
+
+        let first_err = land_now(&forge).expect_err("first attempt stops on uncertain merge");
+        assert!(
+            first_err
+                .to_string()
+                .contains("connection reset after merge"),
+            "{first_err}"
+        );
+        let intent_id = forge
+            .updates
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|u| match &u.step {
+                PublishIntent { intent_id } => Some(intent_id.clone()),
+                _ => None,
+            })
+            .expect("publish intent recorded before merge");
+        forge.updates.lock().unwrap().clear();
+        forge.context.unresolved_merge_intent = Some(intent_id.clone());
+
+        assert_landed(
+            land_now(&forge),
+            "uncertain merge recovery at verified head",
+        );
+        forge.assert_sent("pr.merge", 1, "reconciliation never sends another merge");
+        let updates = forge.updates.lock().unwrap().clone();
+        assert!(
+            matches!(updates[0].step, ResolveIntent { merged: true, .. }),
+            "reconciled intent resolved merged first"
+        );
+        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
+        let seen =
+            orbit_types::workflow::ObservedEvidence::from_completion_evidence(&complete.evidence);
+        let settlement = orbit_types::workflow::UnmetCriteriaReport::settle(
+            &forge.history.lock().unwrap(),
+            &seen,
+        );
+        assert!(settlement.hold.is_none(), "{settlement:?}");
+        let met = settlement.met.expect("criterion met once");
+        assert_eq!(met.criteria.len(), 1, "{met:?}");
+        assert_eq!(met.criteria[0].criterion, 1);
+        assert_eq!(
+            met.criteria[0].owed_to,
+            orbit_types::workflow::PostHandoffEvidence::BubblewrapTests
+        );
+        assert_eq!(
+            forge.state.lock().unwrap().bubblewrap_calls,
+            vec![(42, head)],
+            "recovery consumes persisted preflight for matching head"
+        );
+    }
+
+    // Head mismatch: Attempt 1 verified `cand` in PublishIntent, then a clean
+    // base update moved the PR to `new_head` and merged `new_head` while
+    // hosted_bubblewrap_tests fails. Preflight for `cand` must not settle `new_head`.
+    {
+        let (remote, _sb, mut forge, cand, _) = published_forge(false, false);
+        let new_head = provider_update(remote.path(), &cand, UpdateShape::CleanMerge);
+        let tree = git_rev(remote.path(), &format!("{new_head}^{{tree}}"));
+        let merged = commit_tree(remote.path(), &tree, &["main"], "merged updated head");
+        git(remote.path(), &["update-ref", "refs/heads/main", &merged]);
+        git(
+            remote.path(),
+            &["update-ref", "refs/pull/42/head", &new_head],
+        );
+
+        forge.push_history(bubblewrap_partial_report(test_id));
+        let intent_id = "handoff-1:42".to_string();
+        let proof = json!({
+            "sending": "pull_request_merge",
+            "pull_request": 42,
+            "strategy": "squash",
+            "candidate": cand,
+            "head": cand,
+            "post_handoff_evidence": [bubblewrap_coverage_evidence(&cand, &[test_id])],
+        })
+        .to_string();
+        forge.push_history(history_row(
+            "owner-landing",
+            "claim_merge_intent",
+            Some(serde_json::to_string(&(&intent_id, false, proof)).unwrap()),
+        ));
+        forge.context.unresolved_merge_intent = Some(intent_id);
+        forge.with_state(|s| {
+            s.head = new_head.clone();
+            s.merged = true;
+            s.merge_commit = Some(merged);
+            s.policies = vec![completed_check_policy(&new_head, "SUCCESS", Some(&[]))].into();
+            s.bubblewrap = vec![Err("transient artifact read failure".into())].into();
+        });
+
+        assert_landed(land_now(&forge), "head mismatch reconciliation");
+        forge.assert_none(&["pr.merge"], "no merge sent during reconciliation");
+        let updates = forge.updates.lock().unwrap().clone();
+        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
+        let seen =
+            orbit_types::workflow::ObservedEvidence::from_completion_evidence(&complete.evidence);
+        assert!(
+            !seen.iter().any(|ev| {
+                ev.kind == orbit_types::workflow::PostHandoffEvidence::BubblewrapTests
+            }),
+            "preflight for old head must not apply to new_head: {seen:?}"
+        );
+        let settlement = orbit_types::workflow::UnmetCriteriaReport::settle(
+            &forge.history.lock().unwrap(),
+            &seen,
+        );
+        assert!(
+            settlement.hold.is_some(),
+            "missing coverage for new_head keeps criterion held: {settlement:?}"
+        );
+        assert!(settlement.met.is_none(), "{settlement:?}");
+        assert_eq!(
+            forge.state.lock().unwrap().bubblewrap_calls,
+            vec![(42, new_head)],
+            "mismatch falls back to fresh lookup for the merged head"
+        );
+    }
+}
+
+/// A current unmet-criteria report with one partial criterion owed to each kind.
+fn owed_report(kinds: &[&str]) -> TaskHistoryEntry {
+    let criteria: Vec<Value> = kinds
+        .iter()
+        .enumerate()
+        .map(|(i, kind)| {
+            json!({"criterion": i + 1, "status": "partial", "reason": "owed", "owed_to": kind})
+        })
+        .collect();
+    let report = json!({"run_id": "run-1", "criteria": criteria});
+    history_row(
+        "system",
+        UNMET_CRITERIA_REPORTED_EVENT,
+        Some(report.to_string()),
+    )
+}
+
+fn multi_check_policy(
+    head: &str,
+    rollup_nodes: Vec<Value>,
+    classic: Option<Vec<Value>>,
+    effective_rules: Option<Value>,
+) -> Value {
+    let mut pr = json!({
+        "headRefOid": head,
+        "baseRefName": "main",
+        "commits": {
+            "nodes": [{
+                "commit": {
+                    "oid": head,
+                    "statusCheckRollup": {
+                        "contexts": {
+                            "pageInfo": {"hasNextPage": false},
+                            "nodes": rollup_nodes,
+                        }
+                    }
+                }
+            }]
+        }
+    });
+    if let Some(checks) = classic {
+        pr["baseRef"] = json!({
+            "branchProtectionRule": {
+                "requiredStatusChecks": checks
+            }
+        });
+    } else {
+        pr["baseRef"] = json!({
+            "branchProtectionRule": null
+        });
+    }
+    let mut response = json!({ "pull_request": pr });
+    if let Some(rules) = effective_rules {
+        response["effective_rules"] = rules;
+    }
+    response
+}
+
+fn check_node(name: &str, app_id: Option<u64>, required: bool, conclusion: &str) -> Value {
+    json!({
+        "__typename": "CheckRun",
+        "name": name,
+        "status": "COMPLETED",
+        "conclusion": conclusion,
+        "isRequired": required,
+        "checkSuite": {
+            "app": app_id.map(|id| json!({"databaseId": id})),
+            "workflowRun": {"workflow": {"databaseId": 10, "name": "CI"}}
+        }
+    })
+}
+
+/// Recovering a merge intent whose pull request merged carries the post-handoff
+/// evidence the ordinary route does, so a partial owed to the merge or to the
+/// required checks is met only by what the recovery observed.
+fn recovered_merge_intent_carries_post_handoff_evidence() {
+    // (label, required-checks answer, whether the checks partial is met)
+    type ChecksAnswer = fn(&str) -> Value;
+    let rows: [(&str, ChecksAnswer, bool); 23] = [
+        (
+            "successful rerun after failure",
+            |head| completed_check_policy(head, "SUCCESS", Some(&["clippy"])),
+            true,
+        ),
+        (
+            "pending",
+            |head| pending_policy(head, "IN_PROGRESS", true),
+            false,
+        ),
+        (
+            "other head",
+            |_| {
+                pending_policy(
+                    "0000000000000000000000000000000000000000",
+                    "COMPLETED",
+                    true,
+                )
+            },
+            false,
+        ),
+        ("unreadable", |_| json!("auth"), false),
+        (
+            "unrelated workflow",
+            |head| {
+                let mut p = completed_check_policy(head, "SKIPPED", Some(&["clippy"]));
+                let suite = &mut p["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"]
+                    ["nodes"][0];
+                suite["workflowRun"]["workflow"]["databaseId"] = json!(11);
+                p
+            },
+            true,
+        ),
+        (
+            "unrelated app",
+            |head| {
+                let mut p = completed_check_policy(head, "NEUTRAL", Some(&["clippy"]));
+                p["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"]["nodes"][0]["app"]
+                    ["databaseId"] = json!(2);
+                p
+            },
+            true,
+        ),
+        (
+            "unresolved failed identity",
+            |head| {
+                let mut p = completed_check_policy(head, "SKIPPED", Some(&["clippy"]));
+                let suite = &mut p["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"]
+                    ["nodes"][0];
+                suite["app"] = Value::Null;
+                p
+            },
+            false,
+        ),
+        (
+            "unresolved required identity",
+            |head| {
+                let mut p = completed_check_policy(head, "NEUTRAL", Some(&[]));
+                p["pull_request"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
+                    ["nodes"][0]["checkSuite"]["app"] = Value::Null;
+                p
+            },
+            false,
+        ),
+        (
+            "truncated history",
+            |head| {
+                let mut p = completed_check_policy(head, "SKIPPED", Some(&[]));
+                let suites = &mut p["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"];
+                suites["pageInfo"]["hasNextPage"] = json!(true);
+                p
+            },
+            false,
+        ),
+        (
+            "success with unresolved identity",
+            |head| {
+                let mut p = completed_check_policy(head, "SUCCESS", None);
+                p["pull_request"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
+                    ["nodes"][0]["checkSuite"] = Value::Null;
+                p
+            },
+            true,
+        ),
+        (
+            "skipped after failure",
+            |head| completed_check_policy(head, "SKIPPED", Some(&["clippy"])),
+            false,
+        ),
+        (
+            "neutral after failure",
+            |head| completed_check_policy(head, "NEUTRAL", Some(&["clippy"])),
+            false,
+        ),
+        (
+            "skipped with inconclusive history",
+            |head| completed_check_policy(head, "SKIPPED", None),
+            false,
+        ),
+        (
+            "neutral with inconclusive history",
+            |head| completed_check_policy(head, "NEUTRAL", None),
+            false,
+        ),
+        (
+            "skipped with complete never-failed history",
+            |head| completed_check_policy(head, "SKIPPED", Some(&[])),
+            true,
+        ),
+        (
+            "classic policy missing configured check from head rollup",
+            |head| {
+                multi_check_policy(
+                    head,
+                    vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    Some(vec![
+                        json!({"context": "Build", "app": {"databaseId": 1}}),
+                        json!({"context": "Test", "app": {"databaseId": 1}}),
+                    ]),
+                    Some(json!([])),
+                )
+            },
+            false,
+        ),
+        (
+            "ruleset policy missing configured check from head rollup",
+            |head| {
+                multi_check_policy(
+                    head,
+                    vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    None,
+                    Some(json!([{
+                        "type": "required_status_checks",
+                        "parameters": {
+                            "required_status_checks": [
+                                {"context": "Build", "integration_id": 1},
+                                {"context": "Test", "integration_id": 1}
+                            ]
+                        }
+                    }])),
+                )
+            },
+            false,
+        ),
+        (
+            "configured check answered only by wrong app",
+            |head| {
+                multi_check_policy(
+                    head,
+                    vec![
+                        check_node("Build", Some(1), true, "SUCCESS"),
+                        check_node("Test", Some(2), false, "SUCCESS"),
+                    ],
+                    Some(vec![
+                        json!({"context": "Build", "app": {"databaseId": 1}}),
+                        json!({"context": "Test", "app": {"databaseId": 1}}),
+                    ]),
+                    Some(json!([])),
+                )
+            },
+            false,
+        ),
+        (
+            "classic and ruleset configured checks both covered",
+            |head| {
+                multi_check_policy(
+                    head,
+                    vec![
+                        check_node("Build", Some(1), true, "SUCCESS"),
+                        check_node("Test", Some(1), true, "SUCCESS"),
+                    ],
+                    Some(vec![json!({"context": "Build", "app": {"databaseId": 1}})]),
+                    Some(json!([{
+                        "type": "required_status_checks",
+                        "parameters": {
+                            "required_status_checks": [
+                                {"context": "Test", "integration_id": 1}
+                            ]
+                        }
+                    }])),
+                )
+            },
+            true,
+        ),
+        (
+            "unknown classic policy (baseRef null)",
+            |head| {
+                let mut p = completed_check_policy(head, "SUCCESS", Some(&[]));
+                p["pull_request"]["baseRef"] = Value::Null;
+                p
+            },
+            false,
+        ),
+        (
+            "unknown ruleset policy (effective_rules omitted)",
+            |head| {
+                multi_check_policy(
+                    head,
+                    vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    Some(vec![json!({"context": "Build", "app": {"databaseId": 1}})]),
+                    None,
+                )
+            },
+            false,
+        ),
+        (
+            "truncated ruleset policy",
+            |head| {
+                let rules: Vec<_> = (0..100)
+                    .map(|_| json!({"type": "non_fast_forward"}))
+                    .collect();
+                multi_check_policy(
+                    head,
+                    vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    Some(vec![json!({"context": "Build", "app": {"databaseId": 1}})]),
+                    Some(Value::Array(rules)),
+                )
+            },
+            false,
+        ),
+        (
+            "empty branch policy",
+            |head| {
+                multi_check_policy(
+                    head,
+                    vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    None,
+                    Some(json!([])),
+                )
+            },
+            false,
+        ),
+    ];
+    for (label, policy, checks_met) in rows {
+        let (_sb, mut forge, head, _) = forge_fixture(false, false);
+        forge.context.unresolved_merge_intent = Some("handoff-1:42".into());
+        forge.push_history(owed_report(&["merged", "required_checks"]));
+        let policy = policy(&head);
+        forge.with_state(|s| {
+            s.merged = true;
+            s.policies = vec![policy].into();
+        });
+        assert_landed(land_now(&forge), label);
+        forge.assert_none(&["pr.merge"], label);
+        let updates = forge.updates.lock().unwrap().clone();
+        assert!(
+            matches!(updates[0].step, ResolveIntent { merged: true, .. }),
+            "{label}: the recovered intent resolves merged first"
+        );
+        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
+        let evidence: Value = serde_json::from_str(&complete.evidence).unwrap();
+        let kinds: Vec<&str> = evidence["post_handoff_evidence"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{label}: no post-handoff evidence: {evidence}"))
+            .iter()
+            .map(|seen| seen["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            if checks_met {
+                vec!["merged", "required_checks"]
+            } else {
+                vec!["merged"]
+            },
+            "{label}"
+        );
+        forge.assert_sent("pr.required_checks", 1, label);
+    }
+
+    // Nothing owed to the checks: they are not read at all.
+    let (_sb, mut forge, _, _) = forge_fixture(false, false);
+    forge.context.unresolved_merge_intent = Some("handoff-1:42".into());
+    forge.push_history(owed_report(&["merged"]));
+    forge.with_state(|s| s.merged = true);
+    assert_landed(land_now(&forge), "merge-only partial");
+    forge.assert_none(&["pr.merge", "pr.required_checks"], "merge-only partial");
+    let updates = forge.updates.lock().unwrap().clone();
+    let complete = updates.iter().find(|u| u.step == Complete).unwrap();
+    let evidence: Value = serde_json::from_str(&complete.evidence).unwrap();
+    assert_eq!(evidence["post_handoff_evidence"][0]["kind"], "merged");
+
+    // Ordinary already-merged settlement (without unresolved merge intent) uses
+    // the same configured-check coverage check.
+    for (label, policy, checks_met) in [
+        (
+            "already-merged settle_merged with missing configured check",
+            (|head: &str| {
+                multi_check_policy(
+                    head,
+                    vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    Some(vec![
+                        json!({"context": "Build", "app": {"databaseId": 1}}),
+                        json!({"context": "Test", "app": {"databaseId": 1}}),
+                    ]),
+                    Some(json!([])),
+                )
+            }) as ChecksAnswer,
+            false,
+        ),
+        (
+            "already-merged settle_merged with all configured checks covered",
+            (|head: &str| {
+                multi_check_policy(
+                    head,
+                    vec![
+                        check_node("Build", Some(1), true, "SUCCESS"),
+                        check_node("Test", Some(1), true, "SUCCESS"),
+                    ],
+                    Some(vec![
+                        json!({"context": "Build", "app": {"databaseId": 1}}),
+                        json!({"context": "Test", "app": {"databaseId": 1}}),
+                    ]),
+                    Some(json!([])),
+                )
+            }) as ChecksAnswer,
+            true,
+        ),
+    ] {
+        let (_sb, forge, head, _) = forge_fixture(false, false);
+        forge.push_history(owed_report(&["merged", "required_checks"]));
+        let policy = policy(&head);
+        forge.with_state(|s| {
+            s.merged = true;
+            s.policies = vec![policy].into();
+        });
+        assert_landed(land_now(&forge), label);
+        forge.assert_none(&["pr.merge"], label);
+        let updates = forge.updates.lock().unwrap().clone();
+        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
+        let evidence: Value = serde_json::from_str(&complete.evidence).unwrap();
+        let kinds: Vec<&str> = evidence["post_handoff_evidence"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|seen| seen["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            if checks_met {
+                vec!["merged", "required_checks"]
+            } else {
+                vec!["merged"]
+            },
+            "{label}"
+        );
+    }
 }
 
 fn handoff_merge_in_progress_contracts() {

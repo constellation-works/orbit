@@ -1,7 +1,11 @@
 use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
-use orbit_exec::{EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process};
+use orbit_exec::{ExecRequest, NoSandbox, run_process};
+use orbit_tools::github_auth::permission::permission_failure_hint;
+use orbit_tools::github_auth::refusal::{GithubRefusal, classify_github_refusal};
 use std::path::Path;
 use std::time::Duration;
+
+use crate::context::VcsEnvironment;
 
 /// Bounded attempts for private automation PR lookup and reconciled creation,
 /// including the first try. `pr_open` must survive a single GitHub API blip
@@ -29,7 +33,7 @@ pub(in crate::executor::automation::vcs) const GITHUB_TRANSIENT_RETRY_DELAY: Dur
 /// GitHub's authenticated rate limit typed ([`succeeded_read`]), so the
 /// caller's policy can wait for the reset.
 pub(super) fn execute_with_transient_retry(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     program: &str,
     args: &[String],
     current_dir: Option<&Path>,
@@ -48,7 +52,9 @@ pub(super) fn execute_with_transient_retry(
                     attempt,
                     "retrying private automation VCS operation after a transient GitHub failure"
                 );
-                super::super::remote_probe::fixed_wait(GITHUB_TRANSIENT_RETRY_DELAY);
+                crate::executor::automation::vcs::remote_probe::fixed_wait(
+                    GITHUB_TRANSIENT_RETRY_DELAY,
+                );
                 attempt += 1;
             }
             Err(error) => return Err(error),
@@ -128,8 +134,12 @@ pub(in crate::executor::automation::vcs) fn carry_read_hold(
 /// as auth, an unknown head, or an invalid selector must fail on the first
 /// attempt [ORB-16340]. A transient failure is an observation failure unless
 /// a credential, permission, rate-limit or permanent-HTTP diagnostic appears
-/// anywhere in it. Orbit's own refusals never reach this text: they stay
-/// [`OrbitError::Execution`], which is never transient.
+/// anywhere in it. A failure that is not transient is a typed
+/// [`PrivateVcsFailureClass::Credential`] or
+/// [`PrivateVcsFailureClass::Permission`] refusal when
+/// `orbit_tools::github_auth::refusal` reads one, else `Other`. Orbit's own
+/// refusals never reach this text: they stay [`OrbitError::Execution`], which
+/// is never transient.
 fn classify(message: &str) -> PrivateVcsFailureClass {
     let text = message.to_ascii_lowercase();
     let transient = transient_http_499(&text)
@@ -146,7 +156,11 @@ fn classify(message: &str) -> PrivateVcsFailureClass {
         || text.contains("network is unreachable")
         || text.contains("error connecting to ");
     if !transient {
-        PrivateVcsFailureClass::Other
+        match classify_github_refusal(message) {
+            Some(GithubRefusal::Credential) => PrivateVcsFailureClass::Credential,
+            Some(GithubRefusal::Permission) => PrivateVcsFailureClass::Permission,
+            None => PrivateVcsFailureClass::Other,
+        }
     } else if [
         "http 400",
         "http 401",
@@ -196,7 +210,7 @@ fn transient_http_499(text: &str) -> bool {
 }
 
 pub(in crate::executor::automation::vcs) fn execute(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     program: &str,
     args: Vec<String>,
     current_dir: Option<&Path>,
@@ -209,8 +223,23 @@ pub(in crate::executor::automation::vcs) fn execute(
     )
 }
 
+fn build_unbound_gh_request(
+    program: &str,
+    args: Vec<String>,
+    current_dir: Option<&Path>,
+    timeout_ms: u64,
+) -> ExecRequest {
+    let mut request = orbit_tools::github_cli::gh_exec_request(
+        args,
+        current_dir.map(|path| path.to_string_lossy().into_owned()),
+        timeout_ms,
+    );
+    request.program = program.to_owned();
+    request
+}
+
 fn build_vcs_request(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     program: &str,
     args: Vec<String>,
     current_dir: Option<&Path>,
@@ -221,117 +250,162 @@ fn build_vcs_request(
             OrbitError::InvalidInput("Git operation requires a working directory".to_string())
         })?;
         let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-        Ok(super::super::git::git_request(
-            process_env,
-            root,
-            &args,
-            timeout_ms,
-        ))
+        crate::executor::automation::vcs::git::git_request(process_env, root, &args, timeout_ms)
     } else {
-        Ok(ExecRequest {
-            program: program.to_string(),
-            args,
-            current_dir: current_dir.map(|path| path.to_string_lossy().into_owned()),
-            timeout_ms: Some(timeout_ms),
-            stdin_mode: StdinMode::Null,
-            environment_mode: EnvironmentMode::ClearAndSet(super::super::git::gh_environment(
-                process_env,
-            )),
-            debug: false,
-        })
+        let request = build_unbound_gh_request(program, args, current_dir, timeout_ms);
+        orbit_tools::github_auth::bind_gh_environment(process_env.command_inputs(), &request)
+    }
+}
+
+fn timed_out_during_auth(started: std::time::Instant) -> orbit_exec::ExecutionResult {
+    orbit_exec::ExecutionResult {
+        success: false,
+        timed_out: true,
+        stdout: String::new(),
+        stderr: "process timed out during GitHub App authentication".to_string(),
+        exit_code: None,
+        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        output: None,
     }
 }
 
 /// Bind a held completion to the credential used by the guarded request.
 pub fn bind_completion_core_hold(
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     checkout: &Path,
     hold: &orbit_common::GithubCoreQuotaHold,
 ) -> Option<orbit_common::GithubCoreQuotaHold> {
     let request = build_vcs_request(env, "gh", Vec::new(), Some(checkout), 15_000).ok()?;
-    orbit_tools::github_quota::bind_core_hold_credential(env, &request, hold)
+    orbit_tools::github_quota::bind_core_hold_credential(env.command_inputs(), &request, hold)
 }
 
 /// Observe fresh quota using the same process environment as delivery.
 pub fn completion_core_capacity_restored(
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     checkout: &Path,
     hold: &orbit_common::GithubCoreQuotaHold,
 ) -> bool {
-    build_vcs_request(env, "gh", Vec::new(), Some(checkout), 15_000)
-        .is_ok_and(|request| orbit_tools::github_quota::core_capacity_restored(env, &request, hold))
+    build_vcs_request(env, "gh", Vec::new(), Some(checkout), 15_000).is_ok_and(|request| {
+        orbit_tools::github_quota::core_capacity_restored(env.command_inputs(), &request, hold)
+    })
+}
+
+/// The latest exhausted reset of `resources` in the host's shared GitHub quota
+/// record, read with the same process environment and credential as delivery
+/// from `checkout`. A drain re-checks it before it resumes a merge the local
+/// quota guard held.
+pub fn shared_github_quota_reset(
+    env: &dyn VcsEnvironment,
+    checkout: &Path,
+    resources: &[&str],
+) -> Result<orbit_tools::github_quota::SharedReset, OrbitError> {
+    shared_exhausted_reset(env, checkout, 15_000, resources)
 }
 
 /// Run one VCS process and return its outcome, failed or not.
 ///
-/// A `gh` call is delivery's spend of the host's GitHub quota: it is admitted
+/// A `gh` call is delivery's spend of the host's GitHub quota, as polling or as
+/// a delivery mutation (see [`super::quota_scope`]): it is admitted
 /// against the host record first, so a hold after a rate-limit answer refuses
 /// it locally with a typed throttle and nothing runs, and its result is
 /// recorded so a rate-limit answer holds every other reader on the host.
 pub(in crate::executor::automation::vcs) fn run_vcs_process(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     program: &str,
     args: Vec<String>,
     current_dir: Option<&Path>,
     timeout_ms: u64,
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
-    let request = build_vcs_request(process_env, program, args, current_dir, timeout_ms)?;
     if program == "git" {
-        return run_process(process_env, &request, &NoSandbox);
+        let request = build_vcs_request(process_env, program, args, current_dir, timeout_ms)?;
+        return run_process(process_env.command_inputs(), &request, &NoSandbox);
     }
+    let request = build_unbound_gh_request(program, args, current_dir, timeout_ms);
     orbit_tools::github_quota::run_gh_request(
-        process_env,
-        orbit_tools::github_quota::GithubCaller::Delivery,
+        process_env.command_inputs(),
+        super::quota_scope::delivery_caller(),
         &request,
     )
 }
 
-/// [`run_vcs_process`] for a deadline-bounded caller: admission sees
-/// `timeout_ms`, and `remaining_after_admission` validates and bounds the
-/// remaining budget (both elapsed wall clock and any caller clock) before the
-/// original `gh` process may spawn.
+/// [`run_vcs_process`] for a deadline-bounded caller: token acquisition and
+/// admission see `timeout_ms`, and `remaining_after_admission` validates and
+/// bounds the remaining budget (both elapsed wall clock and any caller clock)
+/// before the original `gh` process may spawn. Any 401 refresh and retry stay
+/// inside that same remaining deadline.
 pub(in crate::executor::automation::vcs) fn run_vcs_process_within(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     program: &str,
     args: Vec<String>,
     current_dir: Option<&Path>,
     timeout_ms: u64,
     remaining_after_admission: impl FnOnce(u64) -> Result<u64, OrbitError>,
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
-    let mut request = build_vcs_request(process_env, program, args, current_dir, timeout_ms)?;
-    if program == "git" {
-        return run_process(process_env, &request, &NoSandbox);
-    }
     let admit_started = std::time::Instant::now();
-    // The instant the original budget runs out; the post-child accounting
-    // waits for the quota record only until then.
-    let deadline = orbit_tools::github_quota::gh_request_deadline(&request, admit_started);
-    let admission = orbit_tools::github_quota::admit_gh_request(
-        process_env,
-        orbit_tools::github_quota::GithubCaller::Delivery,
-        &request,
+    if program == "git" {
+        let request = build_vcs_request(process_env, program, args, current_dir, timeout_ms)?;
+        return run_process(process_env.command_inputs(), &request, &NoSandbox);
+    }
+    let unbound = build_unbound_gh_request(program, args, current_dir, timeout_ms);
+    let admission = orbit_tools::github_quota::admit_gh_request_for_deadline(
+        process_env.command_inputs(),
+        super::quota_scope::delivery_caller(),
+        &unbound,
     );
     let admit_elapsed_ms = u64::try_from(admit_started.elapsed().as_millis()).unwrap_or(u64::MAX);
     // A refusal the guard counted is returned as decided, so the outcome
-    // matches the host record. An admission that ended on the spent budget was
-    // not counted: it is the caller's expiry, whatever whole milliseconds the
-    // caller's own clock measured.
-    let remaining_ms = match admission {
-        Ok(()) => remaining_after_admission(admit_elapsed_ms)?,
+    // matches the host record. Binding or admission that ended on the spent
+    // budget was not counted: it is the caller's expiry, whatever whole
+    // milliseconds the caller's own clock measured.
+    let (mut request, deadline, remaining_ms) = match admission {
+        Ok((bound, deadline)) => (
+            bound,
+            deadline,
+            remaining_after_admission(admit_elapsed_ms)?,
+        ),
         Err(timed_out @ OrbitError::ProcessTimeout { .. }) => {
             remaining_after_admission(admit_elapsed_ms.max(timeout_ms))?;
             return Err(timed_out);
         }
         Err(refusal) => return Err(refusal),
     };
+    let effective_deadline = orbit_tools::github_quota::tighten_deadline(deadline, remaining_ms);
     request.timeout_ms = Some(remaining_ms);
-    let result = run_process(process_env, &request, &NoSandbox)?;
+    let result = run_process(process_env.command_inputs(), &request, &NoSandbox)?;
     orbit_tools::github_quota::observe_gh_result_by_deadline(
-        process_env,
+        process_env.command_inputs(),
         &request,
         &result,
-        deadline,
+        effective_deadline,
     );
+    let retry = match orbit_tools::github_auth::retry_rejected_by_deadline(
+        process_env.command_inputs(),
+        &request,
+        &result,
+        effective_deadline,
+    ) {
+        Ok(retry) => retry,
+        Err(OrbitError::ProcessTimeout { .. }) => {
+            return Ok(timed_out_during_auth(admit_started));
+        }
+        Err(error) => return Err(error),
+    };
+    if let Some(mut retry) = retry {
+        let retry_ms = effective_deadline
+            .map(orbit_tools::github_quota::remaining_deadline_ms)
+            .unwrap_or(remaining_ms);
+        if effective_deadline.is_some() && retry_ms == 0 {
+            return Ok(timed_out_during_auth(admit_started));
+        }
+        retry.timeout_ms = Some(retry_ms);
+        return orbit_tools::github_quota::run_bound_retry_by_deadline(
+            process_env.command_inputs(),
+            super::quota_scope::delivery_caller(),
+            &retry,
+            admit_started,
+            effective_deadline,
+        );
+    }
     Ok(result)
 }
 
@@ -340,7 +414,7 @@ pub(in crate::executor::automation::vcs) fn run_vcs_process_within(
 /// within the refresh interval. [`orbit_tools::github_quota::SharedReset::Unguarded`]
 /// while the guard is off.
 pub(in crate::executor::automation::vcs) fn shared_exhausted_reset(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     timeout_ms: u64,
     resources: &[&str],
@@ -353,26 +427,10 @@ pub(in crate::executor::automation::vcs) fn shared_exhausted_reset(
         timeout_ms,
     )?;
     Ok(orbit_tools::github_quota::shared_exhausted_reset(
-        process_env,
+        process_env.command_inputs(),
         &request,
         resources,
     ))
-}
-
-/// Whether `gh`'s diagnostic says it holds no usable GitHub credential: no
-/// login or token found, or GitHub rejecting the one it sent. A permission or
-/// missing-repository answer is a different failure and does not match.
-fn credentials_unavailable(stderr: &str) -> bool {
-    let text = stderr.to_ascii_lowercase();
-    [
-        "gh auth login",
-        "gh_token environment variable",
-        "bad credentials",
-        "not logged in",
-    ]
-    .iter()
-    .any(|token| text.contains(token))
-        || text.contains("http 401")
 }
 
 pub(in crate::executor::automation::vcs) fn succeeded(
@@ -380,12 +438,15 @@ pub(in crate::executor::automation::vcs) fn succeeded(
     operation: &str,
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
     if !result.success {
-        // Name a missing credential as such, so the caller's refusal is not
-        // read as a missing review or a landing hold [ORB-28025].
-        let reason = if credentials_unavailable(&result.stderr) {
-            "GitHub credentials are unavailable to the host's guarded read: "
-        } else {
-            ""
+        // Name a missing credential or permission as such, so the caller's
+        // refusal is not read as a missing review or a landing hold
+        // [ORB-28025].
+        let reason = match classify_github_refusal(&result.stderr) {
+            Some(GithubRefusal::Credential) => {
+                "GitHub credentials are unavailable to the host's guarded read: ".to_string()
+            }
+            Some(GithubRefusal::Permission) => format!("{}: ", permission_failure_hint()),
+            None => String::new(),
         };
         let message = format!(
             "private automation VCS {operation} failed: {reason}{}",

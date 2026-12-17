@@ -10,7 +10,7 @@ use chrono::{DateTime, Duration, SubsecRound, Utc};
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_store::contract::{TaskDocumentUpdateParams, TaskHistoryUpdateParams};
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
@@ -55,23 +55,25 @@ impl Fixture {
     }
 
     /// The runtime over the current configuration.
-    fn runtime(&self) -> OrbitRuntime {
+    fn runtime(&self) -> Run {
         let repo = self.root.path().join("repo");
-        OrbitRuntime::from_roots_with_binding(
-            &self.root.path().join("global"),
-            &repo.join(".orbit"),
-            WorkspaceRuntimeBinding {
-                logical_workspace_id: "ws_provider_limit".into(),
-                task_partition_id: "ws_provider_limit".into(),
-                owner_machine_id: None,
-                checkout_role: None,
-                repo_root: repo,
-                ship_mode: ShipMode::Local,
-                base_branch: Some("main".into()),
-            },
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots_with_binding(
+                &self.root.path().join("global"),
+                &repo.join(".orbit"),
+                WorkspaceRuntimeBinding {
+                    logical_workspace_id: "ws_provider_limit".into(),
+                    task_partition_id: "ws_provider_limit".into(),
+                    owner_machine_id: None,
+                    checkout_role: None,
+                    repo_root: repo,
+                    ship_mode: ShipMode::Local,
+                    base_branch: Some("main".into()),
+                },
+            )
+            .unwrap(),
+            super::dispatch_admission::PressureProbe::calm(),
         )
-        .unwrap()
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
     }
 
     /// An admissible hard backlog task, on `crew` when one is named.
@@ -122,8 +124,9 @@ impl Fixture {
         exhausted: bool,
         resets_at: DateTime<Utc>,
     ) {
-        self.runtime()
-            .record_provider_limit(&ProviderLimitObservation {
+        orbit_core::runtime::record_provider_limit(
+            self.runtime().stored(),
+            &ProviderLimitObservation {
                 provider: provider.into(),
                 account: None,
                 model: None,
@@ -139,8 +142,9 @@ impl Fixture {
                 run_id: None,
                 crew: None,
                 detail: String::new(),
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
 
     /// Every live reading in `orbit run readiness --json`.
@@ -162,8 +166,9 @@ impl Fixture {
     /// (exit 0 or not): exhausted, no window, from an error, resetting at
     /// `resets_at`.
     fn read_antigravity_quota(&self, resets_at: DateTime<Utc>) {
-        self.runtime()
-            .record_provider_limit(&ProviderLimitObservation {
+        orbit_core::runtime::record_provider_limit(
+            self.runtime().stored(),
+            &ProviderLimitObservation {
                 provider: "antigravity".into(),
                 account: None,
                 model: None,
@@ -179,8 +184,9 @@ impl Fixture {
                 run_id: Some("jrun-quota".into()),
                 crew: Some("flash".into()),
                 detail: "Individual quota reached. Resets in 20h52m17s.".into(),
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
 
     /// `task`'s entry in `orbit run readiness --json`.
@@ -262,8 +268,8 @@ impl Fixture {
         .unwrap();
         let runtime = self.runtime();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         let source = jobs
             .insert_job_run("task_auto_pipeline", 1, Utc::now(), Some(input), None)
@@ -333,8 +339,9 @@ fn a_reading_below_exhaustion_stops_gating_six_hours_after_it_was_taken() {
     let task = fx.task(None);
     let reset = (Utc::now() + Duration::days(4)).trunc_subsecs(6);
     let record = |used: f64, exhausted: bool, age: Duration| {
-        fx.runtime()
-            .record_provider_limit(&ProviderLimitObservation {
+        orbit_core::runtime::record_provider_limit(
+            fx.runtime().stored(),
+            &ProviderLimitObservation {
                 provider: "claude".into(),
                 account: None,
                 model: None,
@@ -350,8 +357,9 @@ fn a_reading_below_exhaustion_stops_gating_six_hours_after_it_was_taken() {
                 run_id: None,
                 crew: None,
                 detail: String::new(),
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     };
 
     // The store keeps a window's newest reading, so each one below is newer
@@ -405,8 +413,9 @@ fn a_reading_below_exhaustion_stops_gating_six_hours_after_it_was_taken() {
         .with_timezone(&Utc);
     let same_day_reset = same_day + Duration::days(4);
     let record_at = |used: f64, exhausted: bool, observed_at: DateTime<Utc>| {
-        fx.runtime()
-            .record_provider_limit(&ProviderLimitObservation {
+        orbit_core::runtime::record_provider_limit(
+            fx.runtime().stored(),
+            &ProviderLimitObservation {
                 provider: "claude".into(),
                 account: None,
                 model: None,
@@ -422,11 +431,12 @@ fn a_reading_below_exhaustion_stops_gating_six_hours_after_it_was_taken() {
                 run_id: None,
                 crew: None,
                 detail: String::new(),
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     };
     let seven_day = || {
-        task::provider_limits_view(&fx.runtime(), same_day)
+        task::provider_limits_view(fx.runtime().host(), same_day)
             .readings
             .into_iter()
             .find(|reading| reading.window.as_deref() == Some("seven_day"))
@@ -787,8 +797,8 @@ fn live_provider_policy_reloads_and_keeps_the_last_good_config() {
     fx.read_claude(93.0, false, Utc::now() + Duration::hours(2));
     let runtime = fx.runtime();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(
@@ -800,7 +810,7 @@ fn live_provider_policy_reloads_and_keeps_the_last_good_config() {
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -818,7 +828,7 @@ fn live_provider_policy_reloads_and_keeps_the_last_good_config() {
             .unwrap()
     };
     assert_eq!(pass()["loose_task_ids"], json!([]));
-    let global_config = runtime.global_root().join("config.toml");
+    let global_config = runtime.base().global_root().join("config.toml");
     std::fs::write(
         &global_config,
         "[workflow]\nprovider_limit_overrides = [\"claude:100\"]\n",
@@ -892,7 +902,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     assert_eq!(admitted["crew"], "sol", "{admitted}");
 
     let runtime = fx.runtime();
-    let stored = task::get_task(&runtime, &task).unwrap();
+    let stored = task::get_task(runtime.stored(), &task).unwrap();
     assert_eq!(stored.crew.as_deref(), Some("sol"), "{stored:?}");
     assert_eq!(
         stored
@@ -903,7 +913,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         Some("pool:hard"),
         "{stored:?}"
     );
-    let warnings = task::get_task_comments(&runtime, &task)
+    let warnings = task::get_task_comments(runtime.stored(), &task)
         .unwrap()
         .into_iter()
         .filter(|comment| comment.message.starts_with("Provider-limit reassignment:"))
@@ -917,7 +927,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     // The atomic write tags the `crew_assigned` history entry with the typed
     // cause at the warning comment's timestamp, keeping the existing note and
     // before/after state. Records without a cause omit `"cause"` on the wire.
-    let history = task::get_task_history(&runtime, &task).unwrap();
+    let history = task::get_task_history(runtime.stored(), &task).unwrap();
     let typed_reassignments: Vec<_> = history
         .iter()
         .filter_map(|entry| {
@@ -981,7 +991,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     let admitted = fx.replay_admission(json!({ "task_ids": [task] }));
     assert_eq!(admitted["crew"], "sol", "{admitted}");
     assert_eq!(
-        task::get_task_comments(&runtime, &task)
+        task::get_task_comments(runtime.stored(), &task)
             .unwrap()
             .iter()
             .filter(|comment| comment.message.starts_with("Provider-limit reassignment:"))
@@ -992,9 +1002,10 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     // Rewording the display comment does not weaken the typed reassignment:
     // an operator crew change after it is still respected by planning and
     // admission.
-    let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
+    let registry =
+        TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root())).unwrap();
     let comments_path = registry
-        .canonical_task_bundle_path(&runtime.workspace_id().unwrap(), &task)
+        .canonical_task_bundle_path(&runtime.base().workspace_id().unwrap(), &task)
         .unwrap()
         .join(TASK_COMMENTS_FILE_NAME);
     let reworded_comments = std::fs::read_to_string(&comments_path)
@@ -1012,7 +1023,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         + "\n";
     std::fs::write(&comments_path, reworded_comments).unwrap();
     assert!(
-        task::get_task_comments(&runtime, &task)
+        task::get_task_comments(runtime.stored(), &task)
             .unwrap()
             .iter()
             .all(|comment| !comment.message.starts_with("Provider-limit reassignment:")),
@@ -1033,7 +1044,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     .unwrap();
     let admitted = fx.replay_admission(json!({ "task_ids": [task] }));
     assert_eq!(admitted["crew"], "opus", "{admitted}");
-    let stored = task::get_task(&runtime, &task).unwrap();
+    let stored = task::get_task(runtime.stored(), &task).unwrap();
     assert_eq!(stored.crew.as_deref(), Some("opus"));
     assert_eq!(stored.crew_source, Some(CrewSource::Explicit));
     let entry = fx.readiness(&task);
@@ -1049,6 +1060,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     );
     let prior_reassignment_at = Utc::now() + Duration::seconds(1);
     runtime
+        .stored()
         .stores()
         .task_history()
         .update_task_history(
@@ -1056,6 +1068,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
             TaskHistoryUpdateParams {
                 actor: "system".into(),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: prior_reassignment_at,
                     by: "system".into(),
                     event: CREW_ASSIGNED_EVENT.into(),
@@ -1084,6 +1097,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
                     caller: None,
                 }],
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: prior_reassignment_at,
                     by: "system".into(),
                     message: "Reworded display notice: crew moved from opus to sol.".into(),
@@ -1097,7 +1111,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     assert_eq!(entry["eligible"], true, "{entry}");
     let admitted = fx.replay_admission(json!({ "task_ids": [same_ts.id] }));
     assert_eq!(admitted["crew"], "sol", "{admitted}");
-    let stored = task::get_task(&runtime, &same_ts.id).unwrap();
+    let stored = task::get_task(runtime.stored(), &same_ts.id).unwrap();
     assert_eq!(stored.crew.as_deref(), Some("sol"));
     assert_eq!(
         stored.crew_source,
@@ -1122,6 +1136,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
             let reassigned_at = Utc::now() + Duration::seconds(1);
             let override_at = reassigned_at + Duration::seconds(1);
             runtime_in_hook
+                .stored()
                 .stores()
                 .task_history()
                 .update_task_history(
@@ -1130,6 +1145,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
                         actor: "system".into(),
                         append_history: vec![
                             TaskHistoryEntry {
+                                actor: None,
                                 at: reassigned_at,
                                 by: "system".into(),
                                 event: CREW_ASSIGNED_EVENT.into(),
@@ -1158,6 +1174,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
                                 caller: None,
                             },
                             TaskHistoryEntry {
+                                actor: None,
                                 at: override_at,
                                 by: "codex".into(),
                                 event: CREW_ASSIGNED_EVENT.into(),
@@ -1184,6 +1201,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
                             },
                         ],
                         append_comments: vec![TaskComment {
+                            actor: None,
                             at: reassigned_at,
                             by: "system".into(),
                             message: "Reworded display notice: crew moved from opus to sol.".into(),
@@ -1201,14 +1219,14 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         "admission reached the selection checkpoint before locked revalidation"
     );
     assert!(
-        task::get_task_comments(&runtime, &revalidated.id)
+        task::get_task_comments(runtime.stored(), &revalidated.id)
             .unwrap()
             .iter()
             .all(|comment| !comment.message.starts_with("Provider-limit reassignment:")),
         "locked revalidation refused the reassignment warning"
     );
     assert_eq!(
-        task::get_task_history(&runtime, &revalidated.id)
+        task::get_task_history(runtime.stored(), &revalidated.id)
             .unwrap()
             .iter()
             .filter(|entry| {
@@ -1221,7 +1239,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         "locked revalidation did not append a second typed reassignment"
     );
     assert_ne!(
-        task::get_task(&runtime, &revalidated.id)
+        task::get_task(runtime.stored(), &revalidated.id)
             .unwrap()
             .crew_source,
         Some(CrewSource::Pool(TaskComplexity::Hard)),
@@ -1236,7 +1254,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         &["auto-task:ux-review-ui"],
         "file:auto-legacy-fallback.txt",
     );
-    let legacy_created_at = task::get_task_history(&runtime, &legacy.id)
+    let legacy_created_at = task::get_task_history(runtime.stored(), &legacy.id)
         .unwrap()
         .iter()
         .map(|entry| entry.at)
@@ -1244,6 +1262,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         .unwrap();
     let legacy_at = Utc::now().max(legacy_created_at + Duration::microseconds(1));
     runtime
+        .stored()
         .stores()
         .task_history()
         .update_task_history(
@@ -1251,6 +1270,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
             TaskHistoryUpdateParams {
                 actor: "system".into(),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: legacy_at,
                     by: "system".into(),
                     event: CREW_ASSIGNED_EVENT.into(),
@@ -1273,6 +1293,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
                     caller: None,
                 }],
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: legacy_at,
                     by: "system".into(),
                     message: "Provider-limit reassignment: warning: crew `opus` \
@@ -1287,7 +1308,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         .unwrap();
     assert_eq!(
         RecordedCrewAssignment::latest_cause_at(
-            &task::get_task_history(&runtime, &legacy.id).unwrap(),
+            &task::get_task_history(runtime.stored(), &legacy.id).unwrap(),
             CrewAssignmentCause::ProviderLimitReassignment
         ),
         None
@@ -1298,6 +1319,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         "legacy same-timestamp crew_assigned does not count as an override: {entry}"
     );
     runtime
+        .stored()
         .stores()
         .task_documents()
         .update_task_document(
@@ -1326,11 +1348,11 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     assert_eq!(entry["reason"], "provider_limit", "{entry}");
     let admitted = fx.replay_admission(json!({ "task_ids": [legacy.id] }));
     assert_eq!(admitted["crew"], "opus", "{admitted}");
-    let stored = task::get_task(&runtime, &legacy.id).unwrap();
+    let stored = task::get_task(runtime.stored(), &legacy.id).unwrap();
     assert_eq!(stored.crew.as_deref(), Some("opus"));
     assert_eq!(stored.crew_source, Some(CrewSource::Explicit));
     assert_eq!(
-        task::get_task_comments(&runtime, &legacy.id)
+        task::get_task_comments(runtime.stored(), &legacy.id)
             .unwrap()
             .iter()
             .filter(|comment| comment.message.starts_with("Provider-limit reassignment:"))
@@ -1342,10 +1364,10 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     let plain = fx.filed_task(Some("opus"), &[], "file:auto-plain.txt");
     let admitted = fx.replay_admission(json!({ "task_ids": [plain.id] }));
     assert_eq!(admitted["crew"], "opus", "{admitted}");
-    let stored = task::get_task(&runtime, &plain.id).unwrap();
+    let stored = task::get_task(runtime.stored(), &plain.id).unwrap();
     assert_eq!(stored.crew.as_deref(), Some("opus"), "{stored:?}");
     assert!(
-        task::get_task_comments(&runtime, &plain.id)
+        task::get_task_comments(runtime.stored(), &plain.id)
             .unwrap()
             .iter()
             .all(|comment| !comment.message.starts_with("Provider-limit reassignment:")),
@@ -1371,7 +1393,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     )
     .unwrap();
     let admitted = fx.replay_admission(json!({ "task_ids": [running.id] }));
-    let stored = task::get_task(&runtime, &running.id).unwrap();
+    let stored = task::get_task(runtime.stored(), &running.id).unwrap();
     assert_eq!(
         stored.crew.as_deref(),
         admitted["crew"].as_str(),
@@ -1387,7 +1409,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         "{stored:?}"
     );
     assert!(
-        task::get_task_comments(&runtime, &running.id)
+        task::get_task_comments(runtime.stored(), &running.id)
             .unwrap()
             .iter()
             .all(|comment| !comment.message.starts_with("Provider-limit reassignment:")),
@@ -1409,11 +1431,14 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     assert_eq!(admitted["crew"], "opus", "{admitted}");
     let runtime = fx.runtime();
     assert_eq!(
-        task::get_task(&runtime, &gated.id).unwrap().crew.as_deref(),
+        task::get_task(runtime.stored(), &gated.id)
+            .unwrap()
+            .crew
+            .as_deref(),
         Some("opus")
     );
     assert!(
-        task::get_task_comments(&runtime, &gated.id)
+        task::get_task_comments(runtime.stored(), &gated.id)
             .unwrap()
             .iter()
             .all(|comment| !comment.message.starts_with("Provider-limit reassignment:"))
@@ -1434,14 +1459,14 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     assert_eq!(admitted["crew"], "opus", "{admitted}");
     let runtime = fx.runtime();
     assert_eq!(
-        task::get_task(&runtime, &ungated.id)
+        task::get_task(runtime.stored(), &ungated.id)
             .unwrap()
             .crew
             .as_deref(),
         Some("opus")
     );
     assert!(
-        task::get_task_comments(&runtime, &ungated.id)
+        task::get_task_comments(runtime.stored(), &ungated.id)
             .unwrap()
             .iter()
             .all(|comment| !comment.message.starts_with("Provider-limit reassignment:"))
@@ -1479,7 +1504,7 @@ fn muse_windows_gate_admission_and_remain_visible_with_gating_off() {
     );
     let entry = fx.readiness(&task);
     assert_eq!(entry["reason"], "provider_limit", "{entry}");
-    let view = task::provider_limits_view(&fx.runtime(), Utc::now());
+    let view = task::provider_limits_view(fx.runtime().host(), Utc::now());
     let muse = view
         .providers
         .iter()
@@ -1507,7 +1532,7 @@ fn muse_windows_gate_admission_and_remain_visible_with_gating_off() {
         assert_eq!(reading["gated"], false);
         assert_eq!(reading["source"], "event");
     }
-    let view = task::provider_limits_view(&fx.runtime(), Utc::now());
+    let view = task::provider_limits_view(fx.runtime().host(), Utc::now());
     assert!(!view.crew("wonder").unwrap().gated);
     assert!(
         view.providers
@@ -1593,7 +1618,7 @@ fn allowlist_redraws_a_purpose_assignment() {
         admitted["crew_selection"]["eligible_pool"],
         json!([{"name":"luna","weight":1}, {"name":"sol","weight":3}])
     );
-    let updated = task::get_task(&fx.runtime(), &task.id).unwrap();
+    let updated = task::get_task(fx.runtime().stored(), &task.id).unwrap();
     assert_eq!(updated.crew.as_deref(), admitted["crew"].as_str());
     assert_eq!(
         updated
@@ -1640,7 +1665,7 @@ fn creation_pool_draws_skip_provider_limited_crews() {
                 ),
             )
             .expect("write pool configuration");
-            OrbitRuntime::from_roots(&root.path().join("global"), &workspace)
+            orbit_core::composition::from_roots(&root.path().join("global"), &workspace)
                 .expect("reload runtime")
         };
         let runtime = configure("[\"implementer\"]");
@@ -1661,10 +1686,9 @@ fn creation_pool_draws_skip_provider_limited_crews() {
             crew: Some("implementer".into()),
             detail: "Individual quota reached".into(),
         };
-        runtime
-            .record_provider_limit(&reading)
+        orbit_core::runtime::record_provider_limit(runtime.stored(), &reading)
             .expect("record quota");
-        let add = |runtime: &OrbitRuntime, crew| {
+        let add = |runtime: &Run, crew| {
             task::add_task(
                 runtime,
                 TaskAddParams {
@@ -1704,8 +1728,7 @@ fn creation_pool_draws_skip_provider_limited_crews() {
         );
 
         reading.resets_at = Some(Utc::now() - Duration::minutes(1));
-        runtime
-            .record_provider_limit(&reading)
+        orbit_core::runtime::record_provider_limit(runtime.stored(), &reading)
             .expect("reset quota");
         let runtime = configure("[\"implementer\"]");
         let reset = add(&runtime, None);

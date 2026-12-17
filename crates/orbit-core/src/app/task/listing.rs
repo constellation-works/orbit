@@ -8,7 +8,6 @@ use orbit_types::task::{
 use serde_json::{Map, Value, json};
 
 use super::input::{parse_optional_task_origin, parse_task_type};
-use crate::OrbitRuntime;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::TaskFieldProjection;
 use crate::app::task::{self, parse_task_status};
@@ -17,6 +16,8 @@ use crate::app::task::{
     task_listing_field_json,
 };
 use crate::app::tool_fields::parse_task_priority;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 pub(super) fn statuses(input: &OperationInput) -> Result<Vec<TaskStatus>, OrbitError> {
     input
@@ -30,7 +31,7 @@ pub(super) fn statuses(input: &OperationInput) -> Result<Vec<TaskStatus>, OrbitE
 /// `orbit.task.list`. An empty page also reports how many on-disk task
 /// bundles the index is missing, so a caller can tell "no tasks" from "an
 /// index that needs `orbit task reindex`".
-pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+pub(super) fn list(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let statuses = Some(statuses(input)?).filter(|values| !values.is_empty());
     let priority = input
         .optional_string("priority")?
@@ -88,7 +89,7 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
         && !pilot_warnings_filter
         && input.as_value().get("view").is_none_or(Value::is_null);
     let page = task::query_task_rows_status_aware(
-        runtime,
+        runtime.host(),
         &TaskListQuery {
             filter: TaskListFilter {
                 statuses,
@@ -135,7 +136,7 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
     let os_readout = if compact {
         None
     } else {
-        Some(TaskOsReadout::new(runtime)?)
+        Some(TaskOsReadout::new(runtime.host())?)
     };
     let mut warnings = Vec::new();
     let mut tasks = Vec::with_capacity(page.items.len());
@@ -159,10 +160,10 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
                     object.insert(
                         "pilot_warnings".into(),
                         json!(crate::app::task::pilot::task_pilot_warning_findings(
-                            runtime,
+                            runtime.stored(),
                             &row.task,
                             &row.comments,
-                            &|id: &str| task::warning_prerequisite_is_done(runtime, id),
+                            &|id: &str| task::warning_prerequisite_is_done(runtime.stored(), id),
                         )),
                     );
                 }
@@ -203,7 +204,7 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
         payload["warnings"] = json!(warnings);
     }
     if empty {
-        let unindexed = runtime.unindexed_task_bundle_count()?;
+        let unindexed = crate::migrate::task_bundle::unindexed_task_bundle_count(runtime.stored())?;
         if unindexed > 0 {
             payload["unindexed_bundle_count"] = json!(unindexed);
         }
@@ -215,7 +216,7 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
 /// field name, so the list's element shape never depends on how many fields
 /// were asked for.
 fn project_listed_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &TaskRow,
     fields: &[String],
     os_readout: &TaskOsReadout,
@@ -278,10 +279,7 @@ pub(super) fn projection_fields(
 /// `orbit.task.eligible`: candidates whose lock surface overlaps no
 /// `in-progress` / `review` task's surface. `conflicting` is present only with
 /// `explain`.
-pub(super) fn eligible(
-    runtime: &OrbitRuntime,
-    input: &OperationInput,
-) -> Result<Value, OrbitError> {
+pub(super) fn eligible(runtime: &Stored, input: &OperationInput) -> Result<Value, OrbitError> {
     let eligibility = task::task_eligibility(
         runtime,
         &TaskEligibilityQuery {

@@ -1,17 +1,29 @@
+use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
-use orbit_types::tool::{AttentionItem, AttentionKind, AttentionNext};
+use orbit_types::tool::{AttentionItem, AttentionKind, AttentionNext, ToolSessionContext};
 use serde_json::json;
+use std::path::Path;
 use std::time::Instant;
 
 use super::{AttentionCandidates, AttentionSourceContext, ProviderRead, Subject, item};
 use crate::app::run::StalledReviewDelivery;
 use crate::app::task;
+use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Base;
+use crate::runtime::task_pr_forge::{
+    ReviewDelivery, fresh_review_delivery, store_review_delivery_answer,
+};
+
+/// The host-credentialed read a caller behind a plugin broker reaches the
+/// forge through.
+const PULL_REQUEST_DELIVERY_TOOL: &str = "github.pr.delivery";
 
 const KIND: AttentionKind = AttentionKind::ReviewDeliveryStalled;
 
 pub(super) fn read_stalled_reviews(
     context: &AttentionSourceContext<'_>,
     tasks: &[Task],
+    session: &ToolSessionContext,
     provider_read: ProviderRead,
     result: &mut AttentionCandidates,
 ) {
@@ -37,17 +49,23 @@ pub(super) fn read_stalled_reviews(
             && task.github_pr_number().is_some()
             && filter.matches_task(Some(&item::attention_task(task)), Some(&task.id))
     }) {
-        match task::observe_listed_task_row(runtime, &task.id) {
+        match task::observe_listed_task_row(runtime.stored(), &task.id) {
             Ok(Some(row)) => rows.push(row),
             Ok(None) => degrade(format!("{}: current task row unavailable", task.id)),
             Err(error) => degrade(format!("{}: {error}", task.id)),
         }
     }
+    let brokered = |repo: &Path, number: u64, deadline: Instant| {
+        read_through_broker(runtime, session, repo, number, deadline)
+    };
     let source = match provider_read {
         ProviderRead::CacheOnly => crate::app::run::ReviewDeliverySource::Cached,
+        ProviderRead::Live if behind_broker(runtime.base()) => {
+            crate::app::run::ReviewDeliverySource::Brokered(&brokered)
+        }
         ProviderRead::Live => crate::app::run::ReviewDeliverySource::Live,
     };
-    let deliveries = crate::app::run::stalled_review_deliveries(runtime, &rows, now, source);
+    let deliveries = crate::app::run::stalled_review_deliveries(runtime.host(), &rows, now, source);
     match deliveries {
         Ok(mut read) => {
             for (task, error) in read.errors {
@@ -71,6 +89,64 @@ pub(super) fn read_stalled_reviews(
     result
         .timings
         .insert(KIND.as_str().into(), started.elapsed().as_micros());
+}
+
+/// Whether this caller reaches host-credentialed reads through a plugin
+/// broker: a sandboxed agent, which holds no forge credentials of its own.
+/// Tool dispatch forwards such a caller's `github.*` reads by the same test.
+fn behind_broker(runtime: &Base) -> bool {
+    cfg!(unix) && runtime.env().orbit_plugin_broker().is_some()
+}
+
+/// One pull request's observation, read through `github.pr.delivery` under the
+/// caller's own session, so its host broker runs `gh` with the host's
+/// credentials and none reach this process. The answer fills the shared
+/// review-delivery cache that cache-only reads use. A refused or failed read
+/// is an error, never an absent pull request.
+fn read_through_broker(
+    tools: &impl ToolInvocationPort,
+    session: &ToolSessionContext,
+    repo: &Path,
+    number: u64,
+    deadline: Instant,
+) -> Result<Option<ReviewDelivery>, OrbitError> {
+    if let Some(fresh) = fresh_review_delivery(repo, number) {
+        return Ok(Some(fresh));
+    }
+    if Instant::now() >= deadline {
+        return Err(OrbitError::Execution(
+            "Review delivery read budget exhausted".into(),
+        ));
+    }
+    // Never let the broker infer a repository from its own checkout.
+    let repository = task::origin_repository(repo).ok_or_else(|| {
+        OrbitError::Execution("Cannot identify the workspace GitHub repository".into())
+    })?;
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let deadline_ms = std::time::SystemTime::now()
+        .checked_add(remaining)
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+        .ok_or_else(|| OrbitError::Execution("Review delivery read budget unavailable".into()))?;
+    let input = json!({"number": number.to_string(), "deadline_ms": deadline_ms,
+        "repo": repository, "hostname": "github.com"});
+    let read_started = Instant::now();
+    let answer = tools.run_tool_command_with_session(
+        PULL_REQUEST_DELIVERY_TOOL,
+        input,
+        None,
+        None,
+        session.clone(),
+    )?;
+    if !answer["repository"]
+        .as_str()
+        .is_some_and(|actual| actual.eq_ignore_ascii_case(&repository))
+    {
+        return Err(OrbitError::Execution(
+            "Review delivery repository mismatch or unavailable".into(),
+        ));
+    }
+    store_review_delivery_answer(repo, number, read_started, &answer).map(Some)
 }
 
 fn stalled_item(subject: &Subject<'_>, stalled: &StalledReviewDelivery) -> AttentionItem {

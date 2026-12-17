@@ -65,33 +65,12 @@ pub enum FailureHandoffDecision {
     BlockedConflictPr,
     /// A `[BLOCKED]` PR was opened for a failed candidate.
     BlockedFailurePr,
+    /// An adopted candidate's merge conflict was left unresolved in the
+    /// worktree; nothing was committed, pushed or opened.
+    BlockedAdoptionConflict,
 }
 
 impl FailureHandoffDecision {
-    /// The persisted token for this decision.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::BlockedByAgent => "blocked_by_agent",
-            Self::HeldOwnerSignoff => "held_owner_signoff",
-            Self::BlockedValidationEnvironment => "blocked_validation_environment",
-            Self::HeldProviderFailure => "held_provider_failure",
-            Self::HeldUpgradePending => "held_upgrade_pending",
-            Self::HeldChildTimeout => "held_child_timeout",
-            Self::HeldBaselineRed => "held_baseline_red",
-            Self::LandingReviewFailure => "landing_review_failure",
-            Self::ReviewCompletionFailure => "review_completion_failure",
-            Self::ForeignRebaseRefused => "foreign_rebase_refused",
-            Self::AwaitingReviewEvidence => "awaiting_review_evidence",
-            Self::BlockedReviewGate => "blocked_review_gate",
-            Self::IncompleteReviewTimeout => "incomplete_review_timeout",
-            Self::ReviewRepairAfterMerge => "review_repair_after_merge",
-            Self::NoCandidate => "no_candidate",
-            Self::BlockedConflictPr => "blocked_conflict_pr",
-            Self::BlockedFailurePr => "blocked_failure_pr",
-        }
-    }
-
     /// The decision a failure-handoff `output` records, or `None` when its
     /// `decision` is missing, not a string, or not a known token.
     #[must_use]
@@ -114,7 +93,33 @@ impl FailureHandoffDecision {
             "no_candidate" => Some(Self::NoCandidate),
             "blocked_conflict_pr" => Some(Self::BlockedConflictPr),
             "blocked_failure_pr" => Some(Self::BlockedFailurePr),
+            "blocked_adoption_conflict" => Some(Self::BlockedAdoptionConflict),
             _ => None,
+        }
+    }
+
+    /// The persisted token for this decision.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BlockedByAgent => "blocked_by_agent",
+            Self::HeldOwnerSignoff => "held_owner_signoff",
+            Self::BlockedValidationEnvironment => "blocked_validation_environment",
+            Self::HeldProviderFailure => "held_provider_failure",
+            Self::HeldUpgradePending => "held_upgrade_pending",
+            Self::HeldChildTimeout => "held_child_timeout",
+            Self::HeldBaselineRed => "held_baseline_red",
+            Self::LandingReviewFailure => "landing_review_failure",
+            Self::ReviewCompletionFailure => "review_completion_failure",
+            Self::ForeignRebaseRefused => "foreign_rebase_refused",
+            Self::AwaitingReviewEvidence => "awaiting_review_evidence",
+            Self::BlockedReviewGate => "blocked_review_gate",
+            Self::IncompleteReviewTimeout => "incomplete_review_timeout",
+            Self::ReviewRepairAfterMerge => "review_repair_after_merge",
+            Self::NoCandidate => "no_candidate",
+            Self::BlockedConflictPr => "blocked_conflict_pr",
+            Self::BlockedFailurePr => "blocked_failure_pr",
+            Self::BlockedAdoptionConflict => "blocked_adoption_conflict",
         }
     }
 
@@ -135,6 +140,7 @@ impl FailureHandoffDecision {
             | Self::HeldChildTimeout
             | Self::HeldOwnerSignoff => true,
             Self::BlockedByAgent
+            | Self::BlockedAdoptionConflict
             | Self::LandingReviewFailure
             | Self::ReviewCompletionFailure
             | Self::ForeignRebaseRefused

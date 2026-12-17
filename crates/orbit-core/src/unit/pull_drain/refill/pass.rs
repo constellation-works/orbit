@@ -4,19 +4,19 @@ use orbit_types::workflow::PipelineState;
 use serde_json::Value;
 use std::sync::Arc;
 
-use super::super::drain::{PullDrain, PullTransportPort, RefusedDelivery};
 use super::cancel::cancelling_pass;
 use super::gate::PassLedger;
 use super::input::RefillInput;
 use super::request::RequestTrail;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
+use crate::unit::pull_drain::drain::{PullDrain, PullTransportPort, RefusedDelivery};
 use crate::unit::pull_drain::settle::reconcile_orphaned_claimed_leaves;
 
 /// What one pass works against, fixed when it starts: the runtime, the
 /// drain's inputs, the owner it talks to and the one clock reading its
 /// breaker checks and records.
 pub(super) struct Pass<'a, 'd> {
-    pub(super) runtime: &'a OrbitRuntime,
+    pub(super) runtime: &'a Run,
     pub(super) action: &'a str,
     pub(super) input: &'a Value,
     pub(super) refill: &'a RefillInput,
@@ -60,12 +60,14 @@ impl Pass<'_, '_> {
     }
 
     pub(super) fn read_state(&self) -> Result<Option<PipelineState>, DispatchError> {
-        crate::app::run::read_run_state(self.runtime, &self.refill.run_id).map_err(|error| {
-            deterministic_failure(
-                self.action,
-                format!("pull drain could not read cancellation and pass health: {error}"),
-            )
-        })
+        crate::app::run::read_run_state(self.runtime.stored(), &self.refill.run_id).map_err(
+            |error| {
+                deterministic_failure(
+                    self.action,
+                    format!("pull drain could not read cancellation and pass health: {error}"),
+                )
+            },
+        )
     }
 
     /// Whether the drain's last pass latched degraded. A pass the drain's
@@ -103,7 +105,7 @@ pub(super) fn deterministic_failure(action: &str, message: String) -> DispatchEr
 }
 
 pub(crate) fn pull_refill(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -127,9 +129,9 @@ pub(crate) fn pull_refill(
     let peer = runtime.follower_pull_peer(transport.clone());
     let launcher = runtime.bound_leaf_launcher();
     let claimed_review =
-        |run_id: &str| crate::unit::distributed::claimed_review_carry(runtime, run_id);
+        |run_id: &str| crate::unit::distributed::claimed_review_carry(runtime.stored(), run_id);
     let drain = PullDrain {
-        jobs: runtime.stores().jobs(),
+        jobs: runtime.stored().stores().jobs(),
         peer: peer.as_ref(),
         launcher: launcher.as_ref(),
         refused_delivery: RefusedDelivery::WhenDue,

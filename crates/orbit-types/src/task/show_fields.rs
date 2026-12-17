@@ -55,6 +55,7 @@ define_task_show_projection_fields!(
     "context_files",
     "created_by",
     "created_by_model",
+    "actor",
     "planned_by",
     "implemented_by",
     "status",
@@ -191,7 +192,7 @@ pub fn unknown_task_show_field_message(name: &str) -> String {
             "{message}. Read `finding_fingerprint` from the injected task context for an invalid-review-finding task; it is not a projection field."
         ),
         "blocked_reason" => format!(
-            "{message}. `blocked_reason` is not a task projection field; omit it or select a supported projection field."
+            "{message}. `blocked_reason` is not a task projection field; select `history` to read the status-transition note that records why the task was blocked."
         ),
         "related_to" => format!(
             "{message}. `related_to` is a relation type; select `relations` to read task relations."
@@ -202,8 +203,8 @@ pub fn unknown_task_show_field_message(name: &str) -> String {
         "created" => format!(
             "{message}. Use `created_at` for the creation time, `updated_at` for the latest change, or `status` for the current lifecycle state."
         ),
-        "pr_url" => format!(
-            "{message}. `pr_url` is not a projection field; use `pr_status` for the task's pull-request status."
+        "pr_url" | "pr_number" | "pr" => format!(
+            "{message}. `{name}` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded)."
         ),
         "url" => format!(
             "{message}. `url` is not a projection field; it is returned on an unprojected single-task result only when a public URL is configured. Omit `fields` to receive it."
@@ -413,14 +414,18 @@ pub fn task_artifact_manifest_json(files: &[ArtifactManifestFileV2]) -> Value {
         files
             .iter()
             .map(|file| {
-                json!({
+                let mut value = json!({
                     "path": file.path,
                     "media_type": file.media_type,
                     "size_bytes": file.size_bytes,
                     "sha256": file.sha256,
                     "created_by": file.created_by,
                     "created_at": file.created_at.to_rfc3339(),
-                })
+                });
+                if let Some(actor) = &file.actor {
+                    value["actor"] = json!(actor);
+                }
+                value
             })
             .collect(),
     )

@@ -6,16 +6,18 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
-use super::super::cluster::FailureCluster;
-use super::super::evidence::{retryable_pipeline_error, single_retryable_error};
-use super::super::identity::CiTaskIdentities;
-use super::super::landed_repair::LandedRepairs;
-use super::super::operator_cover::{OperatorAssessment, OperatorCovers};
-use super::super::repair_assessment;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::unit::sweep_filing::bounded_error;
-use crate::unit::sweep_filing::duplicate_tasks::{
+use crate::unit::sweep_filing::ci_failure::cluster::FailureCluster;
+use crate::unit::sweep_filing::ci_failure::evidence::{
+    retryable_pipeline_error, single_retryable_error,
+};
+use crate::unit::sweep_filing::ci_failure::identity::CiTaskIdentities;
+use crate::unit::sweep_filing::ci_failure::landed_repair::LandedRepairs;
+use crate::unit::sweep_filing::ci_failure::operator_cover::{OperatorAssessment, OperatorCovers};
+use crate::unit::sweep_filing::ci_failure::repair_assessment;
+use crate::unit::sweep_filing::duplicate_task::{
     DuplicateMatchKind, DuplicateTaskLookup, DuplicateTaskMatch, SnapshotDuplicateLookup,
 };
 
@@ -33,7 +35,7 @@ pub(super) struct ClusterAssessments {
 }
 
 pub(super) fn assess_clusters<L>(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     lookup: &L,
     clusters: &[FailureCluster],
     audit: &Value,
@@ -47,18 +49,21 @@ where
     // task list is hydrated at most once per filing and each open task's
     // comments are read at most once, however many clusters the run has.
     let lookup = SnapshotDuplicateLookup::new(lookup);
-    let identities = CiTaskIdentities::new(runtime);
+    let identities = CiTaskIdentities::new(runtime.stored());
     // Each cluster otherwise pays a store query per failure and legacy
     // key for operator, exact and legacy coverage. Past this many keys
-    // one hydrated listing is cheaper, and the snapshot then answers
-    // every tag selection from it.
+    // pre-warm metadata once without hydrating unrelated or expired task bundles.
     let tag_queries: usize = clusters
         .iter()
         .map(|cluster| 2 + cluster.legacy_keys.len())
         .sum();
     if tag_queries >= 16 {
-        lookup.list_tasks()?;
+        lookup.list_task_metadata()?;
     }
+    let now = runtime
+        .base()
+        .ci_failure_time()
+        .unwrap_or_else(chrono::Utc::now);
     let mut operator_covers = OperatorCovers::new(runtime)?;
     let operator_assessments = clusters
         .iter()
@@ -73,30 +78,30 @@ where
             if operator.withheld.is_some() {
                 return Ok(None);
             }
-            let mut existing =
-                cluster
-                    .find_covering_task(&lookup, &identities)
-                    .map_err(|error| {
-                        retryable_pipeline_error(
-                            "dedupe_lookup",
-                            audit,
-                            vec![single_retryable_error(
-                                "registration",
-                                "find_covering_task",
-                                json!({"failure_key": cluster.failure_key}),
-                                &bounded_error(&error.to_string()),
-                            )],
-                        )
-                    })?;
+            let mut existing = cluster
+                .find_covering_task(&lookup, &identities, now)
+                .map_err(|error| {
+                    retryable_pipeline_error(
+                        "dedupe_lookup",
+                        audit,
+                        vec![single_retryable_error(
+                            "registration",
+                            "find_covering_task",
+                            json!({"failure_key": cluster.failure_key}),
+                            &bounded_error(&error.to_string()),
+                        )],
+                    )
+                })?;
             // Only the disproven cover (or its owner) loses coverage. A
             // later completed repair remains a valid duplicate owner.
             if existing.as_ref().is_some_and(|matched| {
-                operator.failed_covers.iter().any(|cover| {
-                    cover["cover"].as_str() == Some(matched.task_id.as_str())
-                        || cover["task_id"].as_str() == Some(matched.task_id.as_str())
-                }) && lookup
-                    .get_task(&matched.task_id)
-                    .is_ok_and(|task| task.status == TaskStatus::Done)
+                let disproven = operator.failed_covers.iter().any(|cover| {
+                    cover.cover == matched.task_id || cover.task_id == matched.task_id
+                });
+                disproven
+                    && lookup
+                        .get_task(&matched.task_id)
+                        .is_ok_and(|task| task.status == TaskStatus::Done)
             }) {
                 existing = None;
             }
@@ -107,10 +112,12 @@ where
             if !assessment.evidence.is_null() {
                 repair_assessments.push(assessment.evidence.clone());
             }
-            Ok(assessment.owner.map(|task_id| DuplicateTaskMatch {
-                task_id,
-                match_kind: DuplicateMatchKind::CoveredByRepair,
-                evidence: assessment.evidence,
+            Ok(assessment.owner.map(|task_id| {
+                DuplicateTaskMatch::owned(
+                    task_id,
+                    DuplicateMatchKind::CoveredByRepair,
+                    assessment.evidence,
+                )
             }))
         })
         .collect::<Result<Vec<_>, OrbitError>>()?;
@@ -146,7 +153,7 @@ where
             duplicate_match
                 .as_ref()
                 .map(|matched| {
-                    task::get_task(runtime, &matched.task_id).map_err(|error| {
+                    task::get_task(runtime.stored(), &matched.task_id).map_err(|error| {
                         retryable_pipeline_error(
                             "pilot_candidate_lookup",
                             audit,

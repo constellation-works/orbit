@@ -157,7 +157,8 @@ fn resident_cycle_routine(state: &DashboardState, scope: Option<&CycleRoutineSco
     let Some(scope) = scope else {
         return Value::Null;
     };
-    let Ok(report) = routine_statuses_for_workspace(state.global_root(), &scope.workspace_id)
+    let Ok(report) =
+        routine_statuses_for_workspace(state.env(), state.global_root(), &scope.workspace_id)
     else {
         return Value::Null;
     };

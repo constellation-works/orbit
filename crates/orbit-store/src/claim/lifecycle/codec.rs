@@ -5,7 +5,7 @@ use crate::contract::{ClaimInspection, TaskCoordinationRow};
 
 pub(crate) const CLAIM: &str = "distributed-execution-claim-v1";
 
-pub(in super::super) const STATE: &str = "distributed-claim-lifecycle-v1";
+pub(in crate::claim) const STATE: &str = "distributed-claim-lifecycle-v1";
 
 /// Immutable attribution, separate from the closed settlement vocabulary older
 /// lifecycle readers understand. Published in the handoff's commit transaction.
@@ -54,15 +54,15 @@ pub(super) const RELEASE_BUDGET_WINDOW_HOURS: i64 = 24;
 /// one, and holds the task from the drain that released it.
 pub(super) const OWNER_BUSY_RELEASE_ALLOWANCE: usize = 3;
 
-pub(in super::super) fn invalid(message: &str) -> OrbitError {
+pub(in crate::claim) fn invalid(message: &str) -> OrbitError {
     OrbitError::InvalidInput(message.into())
 }
 
-pub(in super::super) fn encode<T: Serialize>(value: &T) -> Result<String, OrbitError> {
+pub(in crate::claim) fn encode<T: Serialize>(value: &T) -> Result<String, OrbitError> {
     serde_json::to_string(value).map_err(|e| OrbitError::Store(e.to_string()))
 }
 
-pub(in super::super) fn decode<T: serde::de::DeserializeOwned>(
+pub(in crate::claim) fn decode<T: serde::de::DeserializeOwned>(
     value: &str,
 ) -> Result<T, OrbitError> {
     serde_json::from_str(value).map_err(|e| OrbitError::Store(e.to_string()))
@@ -70,13 +70,13 @@ pub(in super::super) fn decode<T: serde::de::DeserializeOwned>(
 
 /// Decode one claim lifecycle ([`STATE`]) row's payload. Every lifecycle
 /// decode goes through here, so a test can count what one section decodes.
-pub(in super::super) fn decode_state(value: &str) -> Result<ClaimInspection, OrbitError> {
+pub(in crate::claim) fn decode_state(value: &str) -> Result<ClaimInspection, OrbitError> {
     #[cfg(test)]
     crate::boundary::section_probe::STATE_DECODES.with(|decodes| decodes.set(decodes.get() + 1));
     decode(value)
 }
 
-pub(in super::super) fn row<T: Serialize>(
+pub(in crate::claim) fn row<T: Serialize>(
     kind: &str,
     id: &str,
     value: &T,

@@ -19,7 +19,9 @@ Options:
           [env: ORBIT_SKIP_HOST_PREREQUISITES=]
 
       --non-interactive
-          Skip interactive prompts. config.toml is still seeded from detected agent surfaces, but a CI runner that pipes nothing into stdin will not hang
+          Skip interactive prompts and never wait on stdin
+          
+          config.toml is still seeded from detected agent surfaces, but a CI runner that pipes nothing into stdin will not hang.
 
       --machine-name <MACHINE_NAME>
           Display name for this machine
@@ -27,7 +29,9 @@ Options:
           Used only when no identity exists yet or --force resets it. Required with --non-interactive on a fresh machine or reset; interactively, the OS hostname is the default.
 
       --task-prefix <PREFIX>
-          Immutable task-id namespace for this machine (2-5 uppercase ASCII letters). Required on first init or with --force; reserved artifact namespaces cannot be chosen
+          Immutable task-id namespace for this machine (2-5 uppercase ASCII letters)
+          
+          Required on first init or with --force; reserved artifact namespaces cannot be chosen.
 
       --human-name <NAME>
           Name of your human crew, for operator work no drain or pilot picks up

@@ -2,20 +2,21 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::JobRun;
 use std::path::Path;
 
-use super::super::super::git::git_success;
-use super::super::cleanup::remove_worktree;
-use super::super::rescue;
 use super::leftovers::worker_may_be_alive;
 use super::paths::{attributed_task_ids, branch_exists, directory_bytes};
 use super::reclaim::reclaim_patterns;
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
+use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::git::git_success;
+use crate::executor::automation::vcs::worktree::cleanup::remove_worktree;
+use crate::executor::automation::vcs::worktree::{reclaim, rescue};
 
 /// Remove a settled run's dirty worktree once its candidate is recoverable:
 /// a ref on `origin` holding exactly the candidate, or a verified rescue
 /// patch. Whatever GC cannot capture, or a tree that changes under it, keeps
 /// the worktree as a rescue candidate with the reason in `detail`.
 pub(super) fn rescue_dirty_worktree(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     path: &Path,
     run: &JobRun,
@@ -72,19 +73,29 @@ pub(super) fn rescue_dirty_worktree(
         return Ok(report);
     }
     // Declared build output goes first, without a Git deadline, so the forced
-    // removal below has only source left to delete.
-    if let Err(error) =
-        super::super::reclaim::collect(process_env, path, reclaim_patterns(options), true)
-    {
-        tracing::warn!(path = %path.display(), %error,
-            "worktree GC could not reclaim declared output before removing a rescued worktree");
-    }
+    // removal below has only source left to delete. Only ignored output goes:
+    // an untracked, non-ignored path is part of the candidate the recovery
+    // covers, and deleting it would invalidate the snapshot check below.
+    let reclaimed = reclaim::collect_ignored(process_env, path, reclaim_patterns(options), true);
+    let reclaimed_bytes = match reclaimed {
+        Ok(reports) => reports
+            .iter()
+            .filter(|reclaimed| reclaimed.action == "removed")
+            .map(|reclaimed| reclaimed.bytes_reclaimed)
+            .sum(),
+        Err(error) => {
+            tracing::warn!(path = %path.display(), %error,
+                "worktree GC could not reclaim declared output before removing a rescued worktree");
+            0
+        }
+    };
     // The recovery covers the tree it was checked against. Content written
     // since then is not in it, so the worktree stays.
     match rescue::candidate_snapshot(process_env, path) {
         Ok(current) if current == snapshot => {}
         _ => {
-            report.bytes_reclaimed = 0;
+            // Keep the bytes the reclaim above already freed.
+            report.bytes_reclaimed = reclaimed_bytes;
             return retain(
                 report,
                 "the worktree changed while its candidate was being preserved".to_string(),
@@ -107,7 +118,7 @@ pub(super) fn rescue_dirty_worktree(
 /// there, in one compare-and-delete, so a commit made after GC checked the
 /// branch's commits keeps it.
 pub(super) fn delete_run_branch(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     branch: &str,
     checked_tip: Option<&str>,

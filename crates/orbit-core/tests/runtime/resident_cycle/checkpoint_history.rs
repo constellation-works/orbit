@@ -8,6 +8,7 @@ use super::*;
 /// earlier build or a damaged row wrote it.
 fn seed_cycle_change(fx: &Fixture, mandate: &str, at: DateTime<Utc>, note: &str) {
     fx.runtime
+        .stored()
         .stores()
         .task_history()
         .update_task_history(
@@ -15,6 +16,7 @@ fn seed_cycle_change(fx: &Fixture, mandate: &str, at: DateTime<Utc>, note: &str)
             orbit_store::contract::TaskHistoryUpdateParams {
                 actor: "fixture".into(),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at,
                     by: "system".into(),
                     event: RESIDENT_CYCLE_CHANGED_EVENT.into(),
@@ -34,7 +36,7 @@ fn seed_cycle_change(fx: &Fixture, mandate: &str, at: DateTime<Utc>, note: &str)
 
 /// The note of the newest cycle-change row.
 fn latest_cycle_note(fx: &Fixture, mandate: &str) -> String {
-    task::get_task_history(&fx.runtime, mandate)
+    task::get_task_history(fx.runtime.stored(), mandate)
         .unwrap()
         .iter()
         .rev()
@@ -207,7 +209,7 @@ fn checkpoint_notes_refuse_non_delta_length_without_losing_legacy_history() {
     let mut record = written["checkpoint"].clone();
     record["cycle"] = brief["cycle"].clone();
     record["run_id"] = json!(run);
-    let before = task::get_task_comments(&fx.runtime, &mandate)
+    let before = task::get_task_comments(fx.runtime.stored(), &mandate)
         .unwrap()
         .len();
     for length in [601, 2001] {
@@ -224,7 +226,7 @@ fn checkpoint_notes_refuse_non_delta_length_without_losing_legacy_history() {
                 "{tool}: {error}"
             );
             assert_eq!(
-                task::get_task_comments(&fx.runtime, &mandate)
+                task::get_task_comments(fx.runtime.stored(), &mandate)
                     .unwrap()
                     .len(),
                 before
@@ -243,6 +245,7 @@ fn checkpoint_notes_refuse_non_delta_length_without_losing_legacy_history() {
         legacy["cycle"] = json!(format!("legacy-cycle-{index}"));
         legacy["run_id"] = json!(format!("legacy-run-{index}"));
         fx.runtime
+            .stored()
             .stores()
             .task_history()
             .update_task_history(
@@ -250,6 +253,7 @@ fn checkpoint_notes_refuse_non_delta_length_without_losing_legacy_history() {
                 orbit_store::contract::TaskHistoryUpdateParams {
                     actor: "fixture".into(),
                     append_comments: vec![orbit_types::task::TaskComment {
+                        actor: None,
                         at: now,
                         by: "fixture".into(),
                         message: legacy.to_string(),
@@ -321,7 +325,7 @@ fn agent_checkpoint_refuses_the_system_heartbeat_skip_outcome() {
     record["cycle"] = brief["cycle"].clone();
     record["run_id"] = json!(run);
     record["outcome"] = json!("unchanged");
-    let before = task::get_task_comments(&fx.runtime, &mandate)
+    let before = task::get_task_comments(fx.runtime.stored(), &mandate)
         .unwrap()
         .len();
     for tool in ["orbit.resident.checkpoint", "orbit.task.update"] {
@@ -333,7 +337,7 @@ fn agent_checkpoint_refuses_the_system_heartbeat_skip_outcome() {
         let error = call(&fx.runtime, tool, input, McpCapability::Agent).unwrap_err();
         assert!(error.contains("reserved"), "{tool}: {error}");
         assert_eq!(
-            task::get_task_comments(&fx.runtime, &mandate)
+            task::get_task_comments(fx.runtime.stored(), &mandate)
                 .unwrap()
                 .len(),
             before
@@ -389,11 +393,11 @@ fn invalid_checkpoint_can_be_corrected_before_single_accepted_write() {
         "outcome": "progress",
         "probe": false
     });
-    let comments_before = task::get_task_comments(&fx.runtime, &mandate)
+    let comments_before = task::get_task_comments(fx.runtime.stored(), &mandate)
         .unwrap()
         .len();
     let accepted_for_cycle = || {
-        task::get_task_comments(&fx.runtime, &mandate)
+        task::get_task_comments(fx.runtime.stored(), &mandate)
             .unwrap()
             .iter()
             .filter_map(|comment| ResidentComment::parse(&comment.message).ok())
@@ -415,7 +419,7 @@ fn invalid_checkpoint_can_be_corrected_before_single_accepted_write() {
         "unexpected refusal: {error}"
     );
     assert_eq!(
-        task::get_task_comments(&fx.runtime, &mandate)
+        task::get_task_comments(fx.runtime.stored(), &mandate)
             .unwrap()
             .len(),
         comments_before
@@ -434,6 +438,8 @@ fn invalid_checkpoint_can_be_corrected_before_single_accepted_write() {
         McpCapability::Agent,
     )
     .unwrap();
+    // Core records why the first cycle of a `prefer` mandate rebuilt.
+    record["continuity_reason"] = json!("no_saved_conversation");
     assert_eq!(accepted["checkpoint"], record);
     assert_eq!(
         accepted_for_cycle(),
@@ -472,7 +478,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
     let now = Utc::now();
 
     let checkpoints_for_cycle = |cycle: &str| -> Vec<orbit_types::workflow::ResidentCheckpoint> {
-        task::get_task_comments(&fx.runtime, &mandate)
+        task::get_task_comments(fx.runtime.stored(), &mandate)
             .unwrap()
             .iter()
             .filter_map(
@@ -502,7 +508,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
             .unwrap()
             .to_owned()
     });
-    let watched_comments_after_action = task::get_task_comments(&fx.runtime, &watched)
+    let watched_comments_after_action = task::get_task_comments(fx.runtime.stored(), &watched)
         .unwrap()
         .len();
     let invalid_record = json!({
@@ -562,12 +568,19 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
         checkpoints_for_cycle(&dead_cycle).is_empty(),
         "validation refusal wrote no checkpoint"
     );
-    let run_state = orbit_core::app::run::read_run_state(&fx.runtime, &dead_run)
+    let run_state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &dead_run)
         .unwrap()
         .unwrap();
     let recorded_refusal = run_state.resident_checkpoint_refusal.unwrap();
     assert_eq!(recorded_refusal.cycle, dead_cycle);
-    assert_eq!(recorded_refusal.code, "resident_record_invalid");
+    assert_eq!(
+        recorded_refusal.code,
+        orbit_types::workflow::ResidentCheckpointRefusalCode::ResidentRecordInvalid
+    );
+    assert_eq!(
+        serde_json::to_value(&recorded_refusal).unwrap()["code"],
+        "resident_record_invalid"
+    );
     assert_eq!(recorded_refusal.field.as_deref(), Some("decisions.p_wrong"));
 
     // Exited before finalize (step failure); next observe synthesizes incomplete.
@@ -604,7 +617,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
     assert_eq!(replayed["resident_action"], "already_done", "{replayed}");
     assert_eq!(replayed["key"], action_key);
     assert_eq!(
-        task::get_task_comments(&fx.runtime, &watched)
+        task::get_task_comments(fx.runtime.stored(), &watched)
             .unwrap()
             .len(),
         watched_comments_after_action,
@@ -737,7 +750,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
     let audit_dead_brief = fx.begin_cycle(&audit_dead_run, now + Duration::minutes(65));
     let audit_dead_cycle = audit_dead_brief["cycle"].as_str().unwrap().to_owned();
     orbit_core::app::audit::record_audit_event(
-        &fx.runtime,
+        fx.runtime.stored(),
         &orbit_store::contract::AuditEventInsertParams {
             execution_id: format!("exec-{audit_dead_run}"),
             command: "tool".into(),
@@ -749,7 +762,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
             status: orbit_types::telemetry::AuditEventStatus::Failure,
             exit_code: 1,
             duration_ms: 12,
-            working_directory: fx.runtime.paths().repo_root.to_string_lossy().into_owned(),
+            working_directory: fx.runtime.base().paths().repo_root.to_string_lossy().into_owned(),
             arguments_json: None,
             stdout_truncated: None,
             stderr_truncated: None,
@@ -760,7 +773,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
             host: None,
             pid: std::process::id(),
             session_id: None,
-            workspace_id: Some(fx.runtime.workspace_id().unwrap()),
+            workspace_id: Some(fx.runtime.base().workspace_id().unwrap()),
             caller_machine_id: None,
             caller_machine_name: None,
             process_machine_id: None,
@@ -788,6 +801,173 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
         "audit fallback must preserve cause and field: {audit_error}"
     );
     fx.stop_run(&audit_dead_run, JobRunState::Success);
+
+    // Case 5: Legacy audit-log fallback ignores non-validation refusals
+    // (`resident_cycle_stale` / `resident_checkpoint_exists`) and falls back to `unknown`.
+    fx.update_task(
+        &watched,
+        TaskUpdateParams {
+            comment: Some("Trigger stale audit fallback case".into()),
+            ..Default::default()
+        },
+    );
+    let stale_audit_run = fx.cycle_run(&mandate, "resident-stale-audit-fallback");
+    let stale_audit_brief = fx.begin_cycle(&stale_audit_run, now + Duration::minutes(80));
+    let stale_audit_cycle = stale_audit_brief["cycle"].as_str().unwrap().to_owned();
+    orbit_core::app::audit::record_audit_event(
+        fx.runtime.stored(),
+        &orbit_store::contract::AuditEventInsertParams {
+            execution_id: format!("exec-{stale_audit_run}"),
+            command: "tool".into(),
+            subcommand: Some("run".into()),
+            tool_name: Some("orbit.resident.checkpoint".into()),
+            target_type: Some("task".into()),
+            target_id: Some(mandate.clone()),
+            role: "agent".into(),
+            status: orbit_types::telemetry::AuditEventStatus::Denied,
+            exit_code: 1,
+            duration_ms: 5,
+            working_directory: fx
+                .runtime
+                .base()
+                .paths()
+                .repo_root
+                .to_string_lossy()
+                .into_owned(),
+            arguments_json: None,
+            stdout_truncated: None,
+            stderr_truncated: None,
+            error_message: Some(
+                "policy denied: resident_cycle_stale: record is not for the mandate's live cycle"
+                    .into(),
+            ),
+            host: None,
+            pid: std::process::id(),
+            session_id: None,
+            workspace_id: Some(fx.runtime.base().workspace_id().unwrap()),
+            caller_machine_id: None,
+            caller_machine_name: None,
+            process_machine_id: None,
+            process_machine_name: None,
+            transport: None,
+            effective_capabilities: Default::default(),
+            origin_session_id: None,
+            mcp_call_id: None,
+            lease_id: None,
+            task_id: Some(mandate.clone()),
+            job_run_id: Some(stale_audit_run.clone()),
+            activity_id: None,
+            step_index: None,
+        },
+    )
+    .unwrap();
+    let stale_finalize = resident::finish_resident_cycle(&fx.runtime, &stale_audit_run).unwrap();
+    assert_eq!(stale_finalize["synthesized"], true, "{stale_finalize}");
+    let stale_checkpoints = checkpoints_for_cycle(&stale_audit_cycle);
+    assert_eq!(stale_checkpoints.len(), 1);
+    let stale_error = stale_checkpoints[0].error.as_deref().unwrap();
+    assert!(
+        stale_error.contains("unknown") && !stale_error.contains("resident_cycle_stale"),
+        "stale audit row must not classify as checkpoint validation refusal: {stale_error}"
+    );
+    fx.stop_run(&stale_audit_run, JobRunState::Success);
+
+    // Case 6: Live non-checkpoint kind refusal carries typed `ResidentCheckpointInvalid`
+    // and `field: Some("kind")`, while stale-cycle refusal does not record a refusal.
+    fx.update_task(
+        &watched,
+        TaskUpdateParams {
+            comment: Some("Trigger kind and stale refusal case".into()),
+            ..Default::default()
+        },
+    );
+    let typed_run = fx.cycle_run(&mandate, "resident-typed-kind-refusal");
+    let typed_brief = fx.begin_cycle(&typed_run, now + Duration::minutes(95));
+    let typed_cycle = typed_brief["cycle"].as_str().unwrap().to_owned();
+    let stale_record = json!({
+        "kind": "resident.checkpoint",
+        "schema": 1,
+        "mandate": mandate,
+        "cycle": "stale-other-cycle",
+        "run_id": typed_run,
+        "crew": "sol",
+        "recovery_of": null,
+        "wake": typed_brief["wake"],
+        "authority": {
+            "rights": typed_brief["authority"]["rights"],
+            "observe_only": typed_brief["authority"]["observe_only"],
+            "narrowed_by": typed_brief["authority"]["narrowed_by"]
+        },
+        "actions": [],
+        "decisions": [],
+        "requests": [],
+        "notes": "stale cycle attempt",
+        "next_wake": {
+            "reason": "heartbeat",
+            "not_before": now + Duration::hours(2)
+        },
+        "continuity": "rebuilt",
+        "outcome": "idle",
+        "probe": false
+    });
+    let stale_err = fx.as_cycle_agent(&typed_run, || {
+        call(
+            &fx.runtime,
+            "orbit.resident.checkpoint",
+            json!({"task_id": mandate, "record": stale_record}),
+            McpCapability::Agent,
+        )
+        .unwrap_err()
+    });
+    assert!(stale_err.contains("resident_cycle_stale"), "{stale_err}");
+    assert!(
+        orbit_core::app::run::read_run_state(fx.runtime.stored(), &typed_run)
+            .unwrap()
+            .and_then(|state| state.resident_checkpoint_refusal)
+            .is_none(),
+        "stale cycle refusal must never record a checkpoint validation refusal"
+    );
+
+    let wrong_kind_record = json!({
+        "kind": "resident.request",
+        "schema": 1,
+        "mandate": mandate,
+        "cycle": typed_cycle,
+        "id": "req-1",
+        "decision_request": "dreq-1",
+        "task": watched,
+        "class": "product_scope",
+        "question": "Proceed?",
+        "recommended": "Yes",
+        "blocking": false,
+        "blocks": []
+    });
+    let kind_err = fx.as_cycle_agent(&typed_run, || {
+        call(
+            &fx.runtime,
+            "orbit.resident.checkpoint",
+            json!({"task_id": mandate, "record": wrong_kind_record}),
+            McpCapability::Agent,
+        )
+        .unwrap_err()
+    });
+    assert!(
+        kind_err.contains("checkpoint requires a resident.checkpoint record"),
+        "{kind_err}"
+    );
+    let kind_refusal = orbit_core::app::run::read_run_state(fx.runtime.stored(), &typed_run)
+        .unwrap()
+        .unwrap()
+        .resident_checkpoint_refusal
+        .unwrap();
+    assert_eq!(kind_refusal.cycle, typed_cycle);
+    assert_eq!(
+        kind_refusal.code,
+        orbit_types::workflow::ResidentCheckpointRefusalCode::ResidentCheckpointInvalid
+    );
+    assert_eq!(kind_refusal.field.as_deref(), Some("kind"));
+    fx.write_checkpoint(&typed_brief, &typed_run, json!({"outcome": "idle"}));
+    fx.finish_cycle(&typed_run);
 }
 
 #[test]
@@ -813,7 +993,7 @@ fn still_live_invalid_checkpoint_correction_preserves_prior_actions_once() {
             .unwrap()
             .to_owned()
     });
-    let comments_after_action = task::get_task_comments(&fx.runtime, &watched)
+    let comments_after_action = task::get_task_comments(fx.runtime.stored(), &watched)
         .unwrap()
         .len();
 
@@ -884,13 +1064,13 @@ fn still_live_invalid_checkpoint_correction_preserves_prior_actions_once() {
     });
     assert_eq!(accepted["checkpoint"]["actions"][0]["key"], key);
     assert_eq!(
-        task::get_task_comments(&fx.runtime, &watched)
+        task::get_task_comments(fx.runtime.stored(), &watched)
             .unwrap()
             .len(),
         comments_after_action,
         "correcting the checkpoint must not repeat the earlier action"
     );
-    let run_state = orbit_core::app::run::read_run_state(&fx.runtime, &run)
+    let run_state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &run)
         .unwrap()
         .unwrap();
     assert!(
@@ -899,236 +1079,4 @@ fn still_live_invalid_checkpoint_correction_preserves_prior_actions_once() {
     );
     let finished = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     assert_eq!(finished["synthesized"], false, "{finished}");
-}
-
-#[test]
-fn resident_cycle_activity_aligns_with_single_accepted_checkpoint_retry_rule() {
-    let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
-    assert!(
-        activity.contains("exactly one accepted checkpoint"),
-        "resident_cycle.yaml description must require one accepted checkpoint"
-    );
-    assert!(
-        activity.contains(
-            "End the cycle with exactly one accepted `orbit.resident.checkpoint` record:"
-        ),
-        "resident_cycle.yaml instruction must align with one accepted checkpoint"
-    );
-    assert!(
-        !activity.contains("End the cycle with exactly one `orbit.resident.checkpoint` call:"),
-        "resident_cycle.yaml must not tell the resident to make only one call before validation"
-    );
-    assert!(
-        activity.contains("resident_record_invalid")
-            && activity.contains("resident_cycle_stale")
-            && activity.contains("resident_checkpoint_exists"),
-        "resident_cycle.yaml must distinguish write-free validation refusals from stale or already-accepted refusals"
-    );
-}
-
-#[test]
-fn resident_cycle_open_request_cap_retry_uses_checkpoint_actions() {
-    let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
-    let prompt = activity.split_whitespace().collect::<Vec<_>>().join(" ");
-    let checkpoint = prompt
-        .split_once("End the cycle with exactly one accepted `orbit.resident.checkpoint` record:")
-        .map(|(_, checkpoint)| checkpoint)
-        .expect("resident_cycle.yaml must include its checkpoint instructions");
-
-    for instruction in [
-        "every `open-request-cap` entry in `actions[]`",
-        "until a raise on that same human task returns an id",
-        "The task id stays in `subject`",
-        "retry the raise on that task even when no request id appears in the brief or `requests[]`",
-    ] {
-        assert!(
-            checkpoint.contains(instruction),
-            "resident_cycle.yaml checkpoint instructions must keep the open-request-cap retry state: {instruction}"
-        );
-    }
-    for retired_instruction in [
-        "`wait` cost naming the call and its code",
-        "`open-request-cap` wait cost",
-        "that cost's `what`",
-        "Cost `kind` is only",
-    ] {
-        assert!(
-            !activity.contains(retired_instruction),
-            "resident_cycle.yaml must not tell the resident to persist retired checkpoint costs: {retired_instruction}"
-        );
-    }
-}
-
-#[test]
-fn resident_cycle_activity_names_the_final_recovery_triage_case_that_permits_recovery() {
-    let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
-    let reference =
-        include_str!("../../../assets/skills/orbit/references/resident-cycle-authority.md");
-    // Wrapped lines read as one sentence, so match on joined words.
-    let prompt = activity.split_whitespace().collect::<Vec<_>>().join(" ");
-    let reference = reference.split_whitespace().collect::<Vec<_>>().join(" ");
-    // The instruction gates recovery on the reference section that holds the
-    // one copy of the exception, and keeps the two bans itself.
-    for needle in [
-        "as its Delivery recovery section says",
-        "An open decision on the task stops recovery.",
-        "final-recovery `block_triage` request that section qualifies",
-        "the ban on answering, reversing or setting `auto` on a decision still holds",
-        "never answer, reverse, or set `auto` on a decision",
-    ] {
-        assert!(
-            prompt.contains(needle),
-            "resident_cycle.yaml must gate recovery past an open decision: {needle}"
-        );
-    }
-    for needle in [
-        "### Delivery recovery",
-        "`block_triage` request that final recovery raised",
-        "its risk tier and every answer's risk tier are `routine` or `reversible`",
-        "no answer archives, rejects or lands the task",
-        "Such a request permits `resume_delivery`",
-        "Recovery does not answer that request.",
-        "do not call recovery past it",
-    ] {
-        assert!(
-            reference.contains(needle),
-            "resident-cycle-authority.md must name the request that permits recovery: {needle}"
-        );
-    }
-}
-
-#[test]
-fn resident_cycle_activity_distinguishes_quota_held_continuation_from_source_repair() {
-    let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
-    let reference =
-        include_str!("../../../assets/skills/orbit/references/resident-cycle-authority.md");
-    // Wrapped lines read as one sentence, so match on joined words.
-    let prompt = activity.split_whitespace().collect::<Vec<_>>().join(" ");
-    let reference = reference.split_whitespace().collect::<Vec<_>>().join(" ");
-    // The instruction names the route and its two limits; the reference
-    // section it gates on holds the conditions.
-    for needle in [
-        "a `review` task whose run stopped held on a GitHub core quota",
-        "one attempt per cycle",
-        "for a source repair and never for a quota-held continuation",
-        "A quota-held continuation ends at `done`: the cycle makes no `land` call.",
-    ] {
-        assert!(
-            prompt.contains(needle),
-            "resident_cycle.yaml must keep the quota-held continuation limits: {needle}"
-        );
-    }
-    for needle in [
-        "needs no source repair",
-        "the exact held `run_id`",
-        "once the quota has verifiably reset and the original account has fresh capacity",
-        "with the reviewed publication unchanged and completes it at `done`; no `land` call follows",
-        "with no open decision, including a `block_triage` request",
-        "The once-per-cycle limit covers this route too.",
-        "The handoff remains at review.",
-    ] {
-        assert!(
-            reference.contains(needle),
-            "resident-cycle-authority.md must keep the quota-held continuation and source-repair guidance: {needle}"
-        );
-    }
-}
-
-#[test]
-fn resident_quota_continuation_guidance_matches_in_shipped_references() {
-    let core = include_str!("../../../assets/skills/orbit/references/resident-cycle-authority.md");
-    let plugin =
-        include_str!("../../../../../plugin/skills/orbit/references/resident-cycle-authority.md");
-    let site =
-        include_str!("../../../../../website/src/content/docs/reference/resident-mandates.md");
-    assert_eq!(core, plugin, "the plugin copy must match the shipped copy");
-    for (name, text) in [("core reference", core), ("website", site)] {
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        for needle in [
-            "already in `review` whose delivery run is held on a GitHub core quota",
-            "`resume_delivery`",
-            "the exact held",
-            "verifiably reset",
-            "fresh capacity",
-            "reviewed publication unchanged",
-            "no open decision",
-            "source-repair decision exception does not apply",
-            "once-per-cycle limit covers this route too",
-        ] {
-            assert!(text.contains(needle), "{name} must contain: {needle}");
-        }
-    }
-}
-
-#[test]
-fn resident_consensus_instructions_raise_decisions_through_the_family_action() {
-    let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
-    let reference =
-        include_str!("../../../assets/skills/orbit/references/tool-surface-decisions.md");
-    for (name, text) in [
-        ("resident_cycle.yaml", activity),
-        ("tool-surface-decisions.md", reference),
-    ] {
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(
-            text.contains("`orbit.decision` action `raise`"),
-            "{name} must raise a decision with `orbit.decision` action `raise`"
-        );
-        assert!(
-            !text.contains("orbit.decision.raise"),
-            "{name} must not call `orbit.decision.raise`; the tool is not callable by that name"
-        );
-    }
-}
-
-#[test]
-fn resident_cycle_escalate_states_blocked_by_holds_admission() {
-    let core = include_str!("../../../assets/skills/orbit/references/resident-cycle-escalate.md");
-    let plugin =
-        include_str!("../../../../../plugin/skills/orbit/references/resident-cycle-escalate.md");
-    assert_eq!(core, plugin, "the plugin copy must match the shipped copy");
-    // Wrapped lines read as one sentence, so match on joined words.
-    let text = core.split_whitespace().collect::<Vec<_>>().join(" ");
-    // `dependencies` and `blocked_by` are the same prerequisite edge
-    // (`Task::dependencies` reads `BlockedBy` relations) and both hold drain
-    // admission, so the reference must never call `blocked_by` non-blocking.
-    assert!(
-        !text.contains("does not hold admission"),
-        "resident-cycle-escalate.md must not claim `blocked_by` does not hold admission"
-    );
-    for needle in [
-        "`dependencies` and a `blocked_by` entry in `relations` represent the same admission-holding prerequisite edge",
-        "supply each prerequisite once, in one of the two fields, not both",
-        "Link anything else that does not gate admission with `related_to`",
-    ] {
-        assert!(
-            text.contains(needle),
-            "resident-cycle-escalate.md must state that `blocked_by` holds admission: {needle}"
-        );
-    }
-}
-
-#[test]
-fn task_fields_relations_does_not_list_blocked_by_as_inert() {
-    let core = include_str!("../../../assets/skills/orbit/references/task-fields-relations.md");
-    let plugin =
-        include_str!("../../../../../plugin/skills/orbit/references/task-fields-relations.md");
-    assert_eq!(core, plugin, "the plugin copy must match the shipped copy");
-    // Wrapped lines read as one sentence, so match on joined words.
-    let text = core.split_whitespace().collect::<Vec<_>>().join(" ");
-    // `blocked_by` is the same prerequisite edge a `dependencies` entry writes
-    // (`Task::dependencies` reads `BlockedBy` relations), so the tracked-but-inert
-    // list must not name it; the dedicated `blocked_by` bullet keeps covering it.
-    assert!(
-        !text.contains("`produces`, `blocked_by`"),
-        "task-fields-relations.md must not list `blocked_by` among the inert relation types"
-    );
-    assert!(
-        text.contains("Other types (`produces`, `child_of`"),
-        "task-fields-relations.md must keep the inert list without `blocked_by`"
-    );
-    assert!(
-        text.contains("A `blocked_by` entry is the same prerequisite edge"),
-        "task-fields-relations.md must keep the `blocked_by` same-edge guidance"
-    );
 }

@@ -31,6 +31,7 @@ impl Tool for ExternalTool {
             description: external_tool_description(&self.description),
             parameters: self.parameters.clone(),
             builtin: false,
+            additional_properties: None,
         }
     }
 

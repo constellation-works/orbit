@@ -15,7 +15,7 @@ Options:
       --grant <GRANTS>
           Grants to consent to for this run (comma-separated)
           
-          Consent to these grants for this run (repeatable, comma-separated): fs, network, env_pass, orbit_tools, unsandboxed, agent_tools. Same names as `orbit plugin enable --grant`. Required when the manifest asks for an unconfined backend, a write root that resolves outside the run's temp directory, `network: any`, or `env_pass`, unless `--accept-requested` is set. Does not record a host grant.
+          Consent to grants for this test run. See the installed Orbit skill reference `cli-flag-details.md` for details.
 
       --accept-requested
           Run under the profile the manifest requests

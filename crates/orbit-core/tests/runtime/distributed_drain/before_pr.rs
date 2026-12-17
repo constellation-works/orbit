@@ -75,12 +75,14 @@ fn an_accepted_before_pr_handoff_covers_its_landing() {
     assert_eq!(
         reviewed
             .owner
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
-            .and_then(|snapshot| snapshot
-                .review()
-                .certificate(&reviewed.owner.workspace_id().unwrap(), "follower-attempt"))
+            .and_then(|snapshot| snapshot.review().certificate(
+                &reviewed.owner.base().workspace_id().unwrap(),
+                "follower-attempt"
+            ))
             .unwrap(),
         Some(reviewed.certificate.clone()),
         "the owner's review store holds the follower's certificate"
@@ -105,7 +107,7 @@ fn an_accepted_before_pr_handoff_covers_its_landing() {
 /// sent is recorded in the owner's review store.
 pub(super) struct ReviewedHandoff {
     _root: TempDir,
-    pub(super) owner: OrbitRuntime,
+    pub(super) owner: Run,
     pub(super) repo: PathBuf,
     definition: AutoTaskDefinition,
     pub(super) branch: String,
@@ -153,26 +155,26 @@ impl ReviewedHandoff {
             ],
         );
         install_pull_lookup();
-        owner
-            .run_tool(
-                "orbit.auto_task.add",
-                json!({
-                    "name": CONSUMER,
-                    "schedule": {"deliveries_landed": {
-                        "branch": "main",
-                        "owner_machine": OWNER,
-                        "threshold": 1,
-                        "max_wait_minutes": 60,
-                        "coverage": "landed_code_review_v1",
-                        "max_items": 20,
-                        "retries": 0,
-                    }},
-                    "template": {"title": "Review landed deliveries"},
-                }),
-            )
-            .expect("consumer");
+        orbit_core::adapter::tool_execution::run_tool(
+            &owner,
+            "orbit.auto_task.add",
+            json!({
+                "name": CONSUMER,
+                "schedule": {"deliveries_landed": {
+                    "branch": "main",
+                    "owner_machine": OWNER,
+                    "threshold": 1,
+                    "max_wait_minutes": 60,
+                    "coverage": "landed_code_review_v1",
+                    "max_items": 20,
+                    "retries": 0,
+                }},
+                "template": {"title": "Review landed deliveries"},
+            }),
+        )
+        .expect("consumer");
         orbit_core::app::auto_task::auto_task_toggle(&owner, CONSUMER, true).unwrap();
-        let definition = orbit_core::app::auto_task::auto_task_show(&owner, CONSUMER)
+        let definition = orbit_core::app::auto_task::auto_task_show(owner.base(), CONSUMER)
             .unwrap()
             .unwrap();
         publish_origin(&repo);
@@ -202,9 +204,9 @@ impl ReviewedHandoff {
             ..admission_ship_contract()
         };
         let boundary = TaskCoordination::open(
-            owner.sqlite_store().unwrap(),
-            TaskRegistryStore::open(&task_registry_path(&owner.global_root())).unwrap(),
-            owner.workspace_id().unwrap(),
+            owner.stored().sqlite_store().unwrap(),
+            TaskRegistryStore::open(&task_registry_path(&owner.base().global_root())).unwrap(),
+            owner.base().workspace_id().unwrap(),
         )
         .unwrap();
         let request = AdmissionRequest {
@@ -249,7 +251,7 @@ impl ReviewedHandoff {
             run_id: "leaf".into(),
         };
         task::mutate_execution_claim(
-            &owner,
+            owner.host(),
             Some(&ClaimInvocation::trusted_worker(
                 task_id.clone(),
                 claim.claim_id.clone(),
@@ -271,7 +273,7 @@ impl ReviewedHandoff {
         );
 
         // The leaf's gate issued this certificate and sent it as claim evidence.
-        let task = task::get_task(&owner, &task_id).unwrap();
+        let task = task::get_task(owner.stored(), &task_id).unwrap();
         let mut certificate = ReviewCertificate {
             schema_version: REVIEW_CONTRACT_VERSION,
             attempt_id: "follower-attempt".into(),
@@ -349,7 +351,7 @@ impl ReviewedHandoff {
             sha256: lower_hex(Sha256::digest(&content)),
         };
         task::mutate_execution_claim(
-            &owner,
+            owner.host(),
             Some(&worker),
             "review-certificate",
             &ClaimMutation::Evidence(ClaimEvidence {
@@ -382,7 +384,7 @@ impl ReviewedHandoff {
         };
         let mut handoff = TaskHandoff {
             schema_version: 1,
-            workspace_id: owner.workspace_id().unwrap(),
+            workspace_id: owner.base().workspace_id().unwrap(),
             task_id: task_id.clone(),
             claim_id: claim.claim_id.clone(),
             machine_id: FOLLOWER.into(),
@@ -405,6 +407,7 @@ impl ReviewedHandoff {
             validation: vec![],
             footprint_widening: vec![],
             owed_criteria: vec![],
+            unmet_criteria: Some(vec![]),
             regression_from: vec![],
             visual: None,
         };
@@ -422,7 +425,7 @@ impl ReviewedHandoff {
                 );
                 let log = orbit_types::workflow::handoff::HandoffValidationLog {
                     schema_version: 1,
-                    workspace_id: owner.workspace_id().unwrap(),
+                    workspace_id: owner.base().workspace_id().unwrap(),
                     task_id: task_id.clone(),
                     claim_id: claim.claim_id.clone(),
                     machine_id: FOLLOWER.into(),
@@ -441,7 +444,7 @@ impl ReviewedHandoff {
                     sha256: lower_hex(Sha256::digest(&content)),
                 };
                 task::mutate_execution_claim(
-                    &owner,
+                    owner.host(),
                     Some(&worker),
                     &format!("native-gate-{index}"),
                     &ClaimMutation::Evidence(ClaimEvidence {
@@ -483,7 +486,10 @@ impl ReviewedHandoff {
         )
         .expect("reviewed handoff accepted");
         assert_eq!(
-            task::get_task(&owner, &task_id).unwrap().status.to_string(),
+            task::get_task(owner.stored(), &task_id)
+                .unwrap()
+                .status
+                .to_string(),
             "review"
         );
 

@@ -1,15 +1,15 @@
 ---
 type: design
-summary: "When no task pilot is enabled, automatic admission waives missing context files and unassessed complexity for backlog work"
-last_validated: 2026-11-29
+summary: "When no task pilot is enabled, automatic admission waives missing context files and unassessed complexity for backlog work. An unreadable or invalid preparation catalog does not."
+last_validated: 2026-12-12
 title: Spec — Unprepared admission when the task pilot is off
 owner: claude
 status: Draft
 feature: automation-triggers
 tags: [automation-triggers, spec, pilot, admission, readiness]
 related_features: [automation-triggers, distributed-drain, user-interface]
-related_artifacts: [ORB-30077, ORB-30083, ORB-15191, ORB-25084]
-last_updated: 2026-11-29
+related_artifacts: [ORB-30077, ORB-30083, ORB-15191, ORB-25084, ORB-36173]
+created_date: 2026-11-28
 ---
 
 # Spec: Unprepared admission when the task pilot is off
@@ -51,11 +51,20 @@ No host of ours runs with the pilot off, so this cost is read from
 
 ## 1. When the pilot is off
 
-The pilot is **off** for a checkout when its routine definitions declare no enabled routine
-whose state trigger is `preparation_eligible`, whatever machine owns it. `enabled` is the
-definition's versioned field, which only an operator changes (`orbit routine disable`,
-audited). A new workspace seeds the routine enabled, so the pilot is off only after an
-operator turned it off or removed it.
+The pilot is **off** for a checkout only when every routine definition was read and parsed,
+and those definitions declare no enabled routine whose state trigger is
+`preparation_eligible`, whatever machine owns it. `enabled` is the definition's versioned
+field, which only an operator changes (`orbit routine disable`, audited). A new workspace
+seeds the routine enabled, so the pilot is off only after an operator turned it off or
+removed it.
+
+Two catalogs are off:
+
+- **Genuine absence.** The routines directory is missing, or every definition that parsed
+  is something other than an enabled `preparation_eligible` routine. Removing the pilot
+  file is this case.
+- **Explicit disablement.** Every `preparation_eligible` routine that parsed has
+  `enabled: false`.
 
 These states are **not** off, and admission in them does not change:
 
@@ -66,9 +75,43 @@ These states are **not** off, and admission in them does not change:
 | A pilot assessed the task and left it without selectors | Runs only alone. |
 | A pilot is enabled and its eligibility excludes the task (`no-pilot`, a tag, type or status filter) | Runs only alone. |
 | A pilot is enabled and another machine owns it | Runs only alone. |
+| A routine definition cannot be read, or the routines directory cannot be listed | Runs only alone (`awaiting_exclusive_slot`). Unassessed complexity stays blocking. |
+| A routine definition cannot be parsed | Same as an unreadable definition. |
 
 A pause is host-local and is how an operator stops the pilot for a while. It must not remove
 the collision guard, so only the versioned `enabled: false` counts.
+
+A catalog failure is not off. An unreadable file, a file that does not parse as a routine
+definition, and a routines directory that cannot be listed used to be treated as absence.
+That granted the pilot-off waiver after an accidental configuration error, so a multi-slot
+drain could admit selector-free editing work beside other editing work with neither a file
+lock nor an exclusive tree hold. Automatic admission now keeps both readiness guards. A
+selector-free backlog task runs only alone and holds the tree while it runs. Unassessed
+complexity stays blocking. The drain reports the configuration problem on the task-pilot
+warning — drain start, the admission pass, run show and readiness (readiness copies the
+last pass, so it carries the same names) — naming up to eight problems as
+`<workspace-relative path>: <message>`, joined with `; `. Problems sort by path, then
+message, so the warning names the first eight in that order and appends `and N more`
+for the rest instead of growing with the catalog.
+
+The catalog is read from the workspace's data root, the shared Orbit directory. That is
+`.orbit/` in the checkout by default, or the directory a `--root` option names when the
+workspace was initialized with one. Definitions are read from `<data root>/routines` and
+`<data root>/routines/local`; the examples in this section use the default, `.orbit/routines`.
+When the data root is inside the Git checkout, each problem path is rendered relative to the
+checkout. With `--root <checkout>/scratch-root`, the warning names
+`scratch-root/routines/task_pilot.yaml: parse failed: …` or
+`scratch-root/routines: failed to list routines: …`. A data root outside the checkout cannot be
+rendered relative, so the same paths render as absolute paths. The eight-problem limit and the
+`and N more` count apply in both forms.
+
+A file that cannot be read or parsed
+is named by its definition path with `read failed: …` or `parse failed: …`; a routines
+directory that cannot be listed is named by the directory path (`<data root>/routines` or
+`<data root>/routines/local`, `.orbit/routines` by default) with `failed to list routines: …`. It does not report the pilot as off, it does not mark the gaps
+waived, and it does not record `admitted_unprepared`. Fixing the definition applies the
+ordinary rule on the next pass: a parsed `enabled: false` pilot waives, and an enabled one
+waits for preparation.
 
 The state is read once per admission pass from the checkout the drain runs in, by the same
 read that loads the pilots today
@@ -149,7 +192,7 @@ Two slices. The second depends on the first.
    footprint rule and the complexity gate reading the one waiver predicate, the backlog
    forecast, the two gap messages with `waived_by`, the task write warning and the
    `admitted_unprepared` history entry. The same change updates
-   [workflow configuration](../../../config/03-workflow.md),
+   [workflow configuration](../../../config/24-workflow-budgets-and-pilot.md#backlog-work-with-no-footprint),
    [Declared footprints](../../../principles/04-declared-footprints.md),
    [Pilot before promote](../../../principles/06-pilot-before-promote.md), this feature's design
    and the distributed-drain design.
@@ -169,6 +212,13 @@ Two slices. The second depends on the first.
 - **A narrowed pilot is not off.** A routine whose eligibility excludes some tasks leaves
   those tasks under the present rule, and the operator's `readiness-waived` tag is still
   the release for them.
+- **A broken catalog is not a disabled pilot.** An unreadable or invalid definition is not
+  absence and not `enabled: false`. The footprint and complexity guards stay, and the
+  task-pilot warning names the file that could not be loaded, within the eight-problem bound
+  section 1 defines. Correcting or removing the failing definition can restore the waiver on
+  the next admission pass, once the scan succeeds and finds no enabled preparation routine.
+  That includes a parsed `enabled: false` routine, and a routines directory that is missing
+  or holds no preparation routine.
 - **Each checkout reads its own definitions.** Routine definitions are per checkout and not
   synced, so two checkouts of one workspace can disagree about whether the pilot is off.
 - **The cost is not measured.** No host here runs with the pilot off. Slice 1 lands the

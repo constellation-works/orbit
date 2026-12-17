@@ -32,7 +32,7 @@ fn recover_claim(fx: &Fixture, workspace: &str, status: &str) -> Result<Value, S
 
 #[cfg(unix)]
 fn recover_claim_rows(fx: &Fixture, mandate: &str) -> Vec<ResidentActionRow> {
-    task::get_task_history(&fx.runtime, mandate)
+    task::get_task_history(fx.runtime.stored(), mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -49,7 +49,7 @@ fn a_cycle_with_recover_reads_the_claim_inspection_and_no_other_caller_does() {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
 
     let recoverer = fx.mandate(&watched);
@@ -97,7 +97,7 @@ fn a_brokered_cycle_with_recover_reaches_claim_recovery_on_its_ledger() {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     fx.grant(&mandate, &["recover"]);
@@ -165,13 +165,13 @@ fn record_abandoned_claim(fx: &Fixture, task_id: &str, claim_id: &str) {
         "reservation_expires_at": (Utc::now() - chrono::Duration::hours(1)).to_rfc3339(),
         "phase": "claimed",
     });
-    rusqlite::Connection::open(fx.runtime.global_root().join("orbit.db"))
+    rusqlite::Connection::open(fx.runtime.base().global_root().join("orbit.db"))
         .unwrap()
         .execute(
             "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
              VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
             rusqlite::params![
-                fx.runtime.workspace_id().unwrap(),
+                fx.runtime.base().workspace_id().unwrap(),
                 claim_id,
                 claim.to_string(),
                 Utc::now().to_rfc3339(),
@@ -213,7 +213,7 @@ fn a_real_recovery_repeated_in_its_cycle_replays_its_receipt() {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
     let abandoned = fx.task("Abandoned");
     // A claimed attempt belongs to a task the owner has in progress.
@@ -255,13 +255,15 @@ fn a_real_recovery_repeated_in_its_cycle_replays_its_receipt() {
         assert!(error.contains("mutation_mismatch"), "{error}");
     });
     assert_eq!(
-        task::get_task(&fx.runtime, &abandoned).unwrap().status,
+        task::get_task(fx.runtime.stored(), &abandoned)
+            .unwrap()
+            .status,
         orbit_types::task::TaskStatus::Blocked
     );
 
     // The recovery reason names the mandate and cycle on the task itself.
     let scope = format!("resident:{mandate}:rcy-{run}");
-    let named = task::get_task_history(&fx.runtime, &abandoned)
+    let named = task::get_task_history(fx.runtime.stored(), &abandoned)
         .unwrap()
         .iter()
         .any(|entry| {

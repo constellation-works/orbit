@@ -3,19 +3,29 @@
 use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
 use orbit_types::workflow::{
-    DeliveryRefusal, PR_COMPLETION_MUTATION_STARTED_EVENT, pr_completion_has_merge_provenance,
-    pr_completion_has_mutation_provenance,
+    DeliveryRefusal, POST_HANDOFF_EVIDENCE_FIELD, PR_COMPLETION_MUTATION_STARTED_EVENT,
+    pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance,
 };
 use serde_json::{Value, json};
 
-use super::super::super::super::input::input_string_field;
-use super::super::super::commit::squash_merge_fields;
-use super::super::super::handoff::load_handoff_context;
-use super::super::super::operations;
-use super::super::merge::{MergeStrategy, PermittedMerge, resolve_permitted_merge};
 use super::merge_quota::record_unsent_merge;
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
-use crate::executor::automation::vcs::pr_answers::answers::ReviewedMergeOutcome;
+use crate::context::{HostEnvironment, RunLifecycle};
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::commit::squash_merge_fields;
+use crate::executor::automation::vcs::handoff::load_handoff_context;
+use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr::merge::{
+    MergeStrategy, PermittedMerge, resolve_permitted_merge,
+};
+use crate::executor::automation::vcs::pr_answers::answer::ReviewedMergeOutcome;
+use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
+
+/// The provider response from a merge request plus any preflight Bubblewrap
+/// coverage verified for that exact head.
+pub(super) struct RequestedMerge {
+    pub(super) outcome: ReviewedMergeOutcome,
+    pub(super) preflight_bubblewrap: Option<PreflightBubblewrap>,
+}
 
 /// What completion's durable task history allows a failed read to become.
 enum CompletionHistory {
@@ -55,7 +65,8 @@ pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
     error: OrbitError,
 ) -> OrbitError {
     let within_budget = deadline_ms.is_none_or(|deadline| {
-        super::super::super::completion_deadline::now_ms().is_ok_and(|now| now < deadline)
+        crate::executor::automation::vcs::completion_deadline::now_ms()
+            .is_ok_and(|now| now < deadline)
     });
     let Some(failure) = error.private_vcs_failure() else {
         return error;
@@ -186,9 +197,7 @@ pub(super) fn append_completion_history<H: RunLifecycle + ?Sized>(
     Ok(())
 }
 
-pub(super) fn request_merge<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     workspace_path: &str,
@@ -196,21 +205,47 @@ pub(super) fn request_merge<
     strategy: MergeStrategy,
     auto: bool,
     reviewed_head_sha: Option<&str>,
-) -> Result<ReviewedMergeOutcome, OrbitError> {
+) -> Result<RequestedMerge, OrbitError> {
     let context = load_handoff_context(host, input, "pr_complete")?;
+    let task_ids = context
+        .tasks
+        .iter()
+        .map(|task| task.id.clone())
+        .collect::<Vec<_>>();
+    let head = reviewed_head_sha.or_else(|| input["published_head_sha"].as_str());
+    let bubblewrap =
+        crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_merge(
+            host,
+            &context.workspace_path,
+            pr_number,
+            head,
+            &task_ids,
+        )?;
+    let auto = auto && bubblewrap.is_none();
+    let reviewed_head_sha = if bubblewrap.is_some() {
+        head
+    } else {
+        reviewed_head_sha
+    };
+    let preflight_bubblewrap = bubblewrap.and_then(|coverage| {
+        head.map(|head_sha| PreflightBubblewrap::new(pr_number, head_sha, coverage))
+    });
     let attempt_id = orbit_common::security::token::random_hex(16)?;
+    let mut mutation_note = json!({
+        "run_id": context.batch_id,
+        "attempt_id": attempt_id,
+        "operation": if auto { "auto_merge" } else { "merge" },
+        "pr_number": pr_number,
+        "head_sha": reviewed_head_sha.or_else(|| input["published_head_sha"].as_str()),
+    });
+    if let Some(preflight) = &preflight_bubblewrap {
+        mutation_note[POST_HANDOFF_EVIDENCE_FIELD] = json!([&preflight.evidence]);
+    }
     append_completion_history(
         host,
         &context.tasks,
         PR_COMPLETION_MUTATION_STARTED_EVENT,
-        json!({
-            "run_id": context.batch_id,
-            "attempt_id": attempt_id,
-            "operation": if auto { "auto_merge" } else { "merge" },
-            "pr_number": pr_number,
-            "head_sha": reviewed_head_sha.or_else(|| input["published_head_sha"].as_str()),
-        })
-        .to_string(),
+        mutation_note.to_string(),
     )?;
     let mut request = json!({
         "pr": pr_number,
@@ -218,11 +253,12 @@ pub(super) fn request_merge<
         "auto": auto,
         "reviewed_head_sha": reviewed_head_sha,
         "report_base_modified": reviewed_head_sha.is_some(),
+        "report_merge_throttled": reviewed_head_sha.is_some(),
         "report_ambiguous": reviewed_head_sha.is_some(),
         "report_conflict": reviewed_head_sha.is_some(),
         "workspace_path": workspace_path,
-        (super::super::super::PR_MERGE_ATTRIBUTION_FIELD):
-            super::super::super::pr_merge_attribution(input),
+        (crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD):
+            crate::executor::automation::vcs::pr_merge_attribution(input),
     });
     if let Value::Object(request) = &mut request {
         request.extend(squash_merge_fields(
@@ -242,7 +278,10 @@ pub(super) fn request_merge<
             ));
         }
     };
-    Ok(ReviewedMergeOutcome::from_response(&response))
+    Ok(RequestedMerge {
+        outcome: ReviewedMergeOutcome::from_response(&response),
+        preflight_bubblewrap,
+    })
 }
 
 pub(super) fn resolved_capabilities<H: HostEnvironment + ?Sized>(
@@ -260,7 +299,7 @@ pub(super) fn resolved_capabilities<H: HostEnvironment + ?Sized>(
                 "pr_complete: could not resolve a permitted merge method for pull request \
              #{pr_number}: {error}; the task stays in review"
             ));
-            super::super::super::operations::carry_class(&error, wrapper)
+            crate::executor::automation::vcs::operations::carry_class(&error, wrapper)
         })?;
     *selected = Some(capabilities.clone());
     Ok(capabilities)

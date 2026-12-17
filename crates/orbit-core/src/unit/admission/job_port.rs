@@ -9,13 +9,13 @@ use std::collections::BTreeSet;
 
 use super::backlog_exclusion;
 use super::claim_holder::ClaimHolders;
-use crate::OrbitRuntime;
 use crate::app::run::JobAdmissionPort;
-use crate::application::contracts::PublishedDelivery;
+use crate::app::run::PublishedDelivery;
+use crate::runtime::Run;
 use crate::runtime::stored::locks::ReservationOutcome;
 
 /// Adapter binding the job admission port to the admission unit.
-pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct JobPort<'a>(pub(crate) &'a Run);
 
 impl JobAdmissionPort for JobPort<'_> {
     fn preview_named_ship(&self, input: &Value) -> Result<Value, OrbitError> {
@@ -40,7 +40,7 @@ impl JobAdmissionPort for JobPort<'_> {
         &self,
         task_ids: &BTreeSet<String>,
     ) -> (Vec<Value>, Option<String>) {
-        let claim_holders = ClaimHolders::read(self.0);
+        let claim_holders = ClaimHolders::read(self.0.stored());
         (
             claim_holders.json_for(task_ids.iter().map(String::as_str)),
             claim_holders.detail_for(task_ids.iter().map(String::as_str)),
@@ -52,7 +52,7 @@ impl JobAdmissionPort for JobPort<'_> {
     }
 
     fn lock_conflict_gate(&self, conflicts: &[TaskLockConflict]) -> String {
-        backlog_exclusion::lock_conflict_gate(self.0, conflicts)
+        backlog_exclusion::lock_conflict_gate(self.0.stored(), conflicts)
     }
 
     fn record_readiness_override(
@@ -61,6 +61,6 @@ impl JobAdmissionPort for JobPort<'_> {
         gates: &[String],
         actor: &str,
     ) -> Result<(), OrbitError> {
-        backlog_exclusion::record_readiness_override(self.0, task_id, gates, actor)
+        backlog_exclusion::record_readiness_override(self.0.stored(), task_id, gates, actor)
     }
 }

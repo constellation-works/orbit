@@ -16,16 +16,16 @@ use super::staging::{
     StagedInstall, copy_tree, lock_plugin_namespace, prune_namespace, refuse_in_repository_source,
 };
 use super::{PluginAddOptions, PluginInstallOutcome, PluginUpgradeOptions, PluginUpgradeResult};
-use crate::OrbitRuntime;
 use crate::app::plugin::inspect::{PluginSummary, summary_for_installed};
 use crate::app::plugin::lifecycle::{resolve_consented_programs, unrequested_grant_warnings};
 use crate::app::plugin::secret::{prune_undeclared_secrets, unset_secret_warnings};
+use crate::runtime::Host;
 use crate::runtime::plugin::build_witness::record_build_witness;
 use crate::runtime::plugin::grants::{
     PageActionConsent, record_authorization, record_authorized_grants, verify_install_path,
 };
 use crate::runtime::plugin::host::projected_status;
-use crate::runtime::plugin::paths::plugin_install_path;
+use crate::runtime::plugin::paths::{plugin_install_path, plugin_install_root};
 
 /// Where a digest came from when the operator passed one directly, named in
 /// the refusal an unpinned or mismatching archive produces.
@@ -43,7 +43,7 @@ struct ExpectedPluginIdentity<'a> {
 /// reference, a local archive, or a digest-pinned `https://` archive.
 #[cfg(feature = "test-support")]
 pub fn install_plugin(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     source: &str,
     options: &PluginAddOptions,
 ) -> Result<PluginSummary, OrbitError> {
@@ -56,7 +56,7 @@ pub fn install_plugin(
 /// the adapter boundary can render `add --enable` the same way `orbit plugin
 /// enable` does instead of collapsing it into the install summary.
 pub(crate) fn install_plugin_reporting_enable(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     source: &str,
     options: &PluginAddOptions,
 ) -> Result<PluginInstallOutcome, OrbitError> {
@@ -67,7 +67,7 @@ pub(crate) fn install_plugin_reporting_enable(
 /// manifest. The checks happen before the install tree or host row is written,
 /// so a mismatching pin is refused the same way on every sync attempt.
 pub(in crate::app::plugin) fn install_pinned_plugin(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     expected_name: &str,
     expected_version: Option<&str>,
     source: &str,
@@ -93,13 +93,13 @@ pub(in crate::app::plugin) fn install_pinned_plugin(
 /// An explicit grant list is re-consent for the new manifest and enables it;
 /// otherwise the same widening rules as plain `add` apply.
 pub fn upgrade_plugin(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     name: &str,
     source: Option<&str>,
     options: &PluginUpgradeOptions,
 ) -> Result<PluginUpgradeResult, OrbitError> {
     runtime
-        .stores().host_store().read().and_then(|snapshot| snapshot.plugin().get(name))?
+        .stored().stores().host_store().read().and_then(|snapshot| snapshot.plugin().get(name))?
         .ok_or_else(|| {
             OrbitError::InvalidInput(format!(
                 "plugin '{name}' is not installed on this host; run `orbit plugin add <source>` first"
@@ -140,7 +140,7 @@ pub fn upgrade_plugin(
 }
 
 fn install_plugin_inner(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     source: &str,
     options: &PluginAddOptions,
     expected_identity: Option<ExpectedPluginIdentity<'_>>,
@@ -152,16 +152,28 @@ fn install_plugin_inner(
                 .to_string(),
         ));
     }
-    let resolved = resolve_plugin_source(
-        runtime.env(),
+    // Fetch, validate and build from the host install tree. The system
+    // temporary directory is writable by sandboxed processes on macOS.
+    let global_root = runtime.base().global_root();
+    let scratch_root = plugin_install_root(&global_root);
+    orbit_common::fs::io::create_private_dir_all(&scratch_root)
+        .map_err(|error| OrbitError::Io(format!("create {}: {error}", scratch_root.display())))?;
+    let mut resolved = resolve_plugin_source(
+        runtime.base().env(),
         &PluginSourceRequest {
             source,
+            scratch_root: &scratch_root,
             expected_digest: options.digest.as_deref(),
             digest_origin,
         },
     )?;
+    // Only a local directory identifies an operator-supplied plugin tree.
+    // Host scratch can be below the runtime root for a global invocation.
+    if resolved.scratch.is_none() {
+        refuse_in_repository_source(runtime.base(), &resolved.root)?;
+        super::staging::snapshot_local_source(&mut resolved, &scratch_root)?;
+    }
     let source_root = resolved.root.clone();
-    refuse_in_repository_source(runtime, &source_root)?;
 
     let plugin = load_plugin_dir(&source_root)?;
     let first_party = plugin.manifest.claims_first_party_namespace() && first_party_source(source);
@@ -200,7 +212,6 @@ fn install_plugin_inner(
             }
         }
     }
-    let global_root = runtime.global_root();
     if plugin.manifest.spec.build.is_some()
         && !options.force
         && plugin_install_path(&global_root, &name, &version).exists()
@@ -212,8 +223,8 @@ fn install_plugin_inner(
     }
     // A build runs before the namespace lock, as source resolution does, so
     // a long build never blocks another lifecycle operation on the namespace.
-    let prepared_build = super::super::build::prepare_build(
-        runtime,
+    let prepared_build = crate::app::plugin::build::prepare_build(
+        runtime.base(),
         &plugin,
         &resolved,
         source,
@@ -225,6 +236,7 @@ fn install_plugin_inner(
     // `Drop` also runs under the lock.
     let _namespace_lock = lock_plugin_namespace(&global_root, &name)?;
     let existing = runtime
+        .stored()
         .stores()
         .host_store()
         .read()
@@ -261,7 +273,12 @@ fn install_plugin_inner(
             if fs_request_references_config(&previous.manifest)
                 || fs_request_references_config(&plugin.manifest) =>
         {
-            Some(fs_compare_layout(runtime, &global_root, &name, &version)?)
+            Some(fs_compare_layout(
+                runtime.base(),
+                &global_root,
+                &name,
+                &version,
+            )?)
         }
         _ => None,
     };
@@ -291,7 +308,12 @@ fn install_plugin_inner(
     copy_tree(&source_root, staged.staging())?;
     let build = prepared_build
         .map(|prepared| {
-            super::super::build::finish_build(runtime, &name, prepared, staged.staging())
+            crate::app::plugin::build::finish_build(
+                runtime.base(),
+                &name,
+                prepared,
+                staged.staging(),
+            )
         })
         .transpose()?;
     staged.publish()?;
@@ -350,8 +372,9 @@ fn install_plugin_inner(
     // Likewise the build witness: written first, so a failed row write leaves
     // the old row disagreeing with it and refused at load.
     record_build_witness(&global_root, &name, record.build.as_ref())?;
-    runtime.with_mutation(|| {
+    runtime.base().with_mutation(|| {
         runtime
+            .stored()
             .stores()
             .host_store()
             .write(|tx| tx.plugin().put(&record))?;
@@ -385,7 +408,7 @@ fn install_plugin_inner(
         let (programs, warnings) = resolve_consented_programs(
             &global_root,
             &plugin,
-            runtime.execution_env_policy().process_env(),
+            runtime.base().environment().search_path.as_deref(),
             &[],
             None,
         )?;
@@ -413,7 +436,11 @@ fn install_plugin_inner(
         // `--force` on `add` replaces an install of the same version; it is
         // deliberately not an answer about a definition the operator edited.
         // Overwriting one of those stays `orbit plugin enable <ns> --force`.
-        match super::super::lifecycle::apply_enabled_contributions(runtime, &install_path, false) {
+        match crate::app::plugin::lifecycle::apply_enabled_contributions(
+            runtime,
+            &install_path,
+            false,
+        ) {
             Ok(contributions) => {
                 // Same report `orbit plugin enable` returns, so the two ways
                 // of enabling render identically rather than this path
@@ -442,16 +469,18 @@ fn install_plugin_inner(
     // Report the status the next runtime will register it with, so `add
     // --enable` on an incompatible host says so now rather than at first use.
     let stored = runtime
+        .stored()
         .stores()
         .host_store()
         .read()
         .and_then(|snapshot| snapshot.plugin().get(&name))?
         .unwrap_or(record);
     let projection = if enabled {
-        let config = orbit_config::ResolvedConfig::load(
-            runtime.execution_env_policy().process_env(),
-            &orbit_config::ConfigRoots::global_only(&global_root),
-        )?;
+        let config = runtime
+            .base()
+            .environment()
+            .config()
+            .resolve_layers(&orbit_config::ConfigRoots::global_only(&global_root))?;
         Some(projected_status(
             &stored,
             &plugin,
@@ -467,15 +496,7 @@ fn install_plugin_inner(
     // Held until the copy above finished, so a fetched tree is not collected
     // out from under it.
     drop(resolved);
-    let mut summary = summary_for_installed(
-        &stored,
-        Some(&plugin),
-        status,
-        &runtime.global_root(),
-        runtime.execution_env_policy().process_env(),
-        &runtime.paths().repo_root,
-        &runtime.shared_root(),
-    );
+    let mut summary = summary_for_installed(&stored, Some(&plugin), status, runtime.base());
     summary.diagnostic = if grants_reset {
         Some(permission_widening_message(
             &name,

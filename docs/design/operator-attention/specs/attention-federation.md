@@ -9,7 +9,7 @@ feature: operator-attention
 tags: [operator-attention, federated-mcp, spec]
 related_features: [operator-attention, federated-mcp, host-registry, distributed-drain, mcp-session-context]
 related_artifacts: [ORB-21164, ORB-21171]
-last_updated: 2026-11-23
+created_date: 2026-11-01
 ---
 
 # Spec: Attention federation
@@ -54,8 +54,12 @@ beyond the folding rule inside one host.
 1. **One workspace, one host.** The core tool with `workspace` set (or the session binding)
    derives that workspace's items from the answering host's checkout. This is slice 1.
 2. **All workspaces on one host.** `all: true` makes the accepting server's local aggregator
-   iterate its registry's active workspaces, derive each, and merge. A workspace whose
-   derivation fails contributes `degraded` entries and does not fail the call. Per workspace,
+   derive each of its registry's active workspaces, up to 16 at once, and merge them in
+   registry order, so the merge equals reading each workspace alone. A workspace whose
+   derivation fails or exceeds the 12-second per-workspace read deadline contributes `degraded`
+   entries (`source_unavailable` or `source_timeout`) and does not fail or withhold the other
+   workspaces. In `candidate_read` mode, a selector that became stale since discovery degrades
+   the same way instead of rejecting sibling workspaces in its batch. Per workspace,
    at most 200 items are kept, highest severity
    first, with `degraded` code `item_cap` when it cuts. The public response limit is applied
    once, after this merge, not once per workspace.
@@ -73,10 +77,15 @@ receives `orbit.attention` **without** a workspace selector:
 
 1. Enumerates destinations: the implicit local one plus every host in `~/.orbit/hosts.toml`,
    narrowed by `--host`.
-2. Issues one [candidate read](#candidate-read) per destination, in parallel. The hop carries
-   `all: true` (or the resolved per-host `workspace` list when `--workspace` named workspaces;
-   names and ids are resolved against the live federated workspace list, never guessed) and
-   the item filters. It carries neither `since` nor `limit`. Destinations are stateless and
+2. Reads each destination in parallel, one [candidate read](#candidate-read) per batch of up
+   to 16 in-scope workspaces the destination's snapshot lists, batch after batch: the active
+   ones when no `--workspace` was named, else the resolved per-host `workspace` list (names
+   and ids are resolved against the live federated workspace list, never guessed). Each read
+   carries its batch and the item filters, and the destination derives the batch's workspaces
+   side by side, so a host's fleet costs about its slowest workspace. If a destination refuses
+   a multi-workspace batch with an input or selector refusal, the hop splits the refused batch
+   so available workspaces still deliver alongside the `attention_read_refused` diagnostic. A destination that lists
+   no workspace gets one read with `all: true`. It carries neither `since` nor `limit`. Destinations are stateless and
    unaware of the outer cursor.
 3. Keeps a destination's items as its candidate set only when the [completeness](#completeness)
    rule says so. Merges those items, attaches `selector` to each item's `workspace` from the
@@ -124,10 +133,8 @@ The caller's item filters are included: `kind`, `exclude_kind`, `severity`, `sta
 outer call named workspaces, `workspace` replaces `all` and `candidate_read` stays `true`.
 
 `candidate_read` is a reserved input, not a filter. The CLI has no flag for it, and the
-public filter table does not list it. The MCP text tells agents and other user sessions not
-to send it. The federation slice adds it to the tool schema so the mux can check the field
-against the destination's advertised input before dispatch. A schema that does not advertise
-`candidate_read` cannot take a candidate read. The aggregator then issues the public
+public filter table and MCP schema do not list it. The aggregator sends it directly; if an
+older destination specifically rejects the unknown field, the aggregator retries with public
 arguments without `since` and without `limit`, and judges that body by the no-echo rule
 in [Completeness](#completeness). A truncated public page becomes `response_truncated`.
 It is not merged as the destination's full candidate set.
@@ -244,7 +251,11 @@ do not return the other 50. The degraded entry is the record of the cut.
 
 Each destination gets the federated probe budget for connect, handshake and discovery and the
 call budget for the routed read, both bounded by a fixed 20 seconds as an outer deadline for the whole fan-out. A destination still running at the deadline is
-treated as unreachable for this call. One slow host never delays the others past the deadline.
+treated as unreachable for this call, but the batches it finished before the deadline
+are kept and merged like any answer. Its `host_unhealthy` item and `degraded` entry then name
+how many of its workspaces were read and which were not. One slow host never delays the
+others past the deadline. Raising the deadline is not the remedy for a slow destination: its
+candidate read must stay cheap (see [Local host health](#local-host-health)).
 
 ## Unreachable hosts are items
 
@@ -289,9 +300,12 @@ the accepting host's, as `orbit host list` reports skew, is still read. The aggr
 ### Local host health
 
 Each destination reports its own health as part of its candidate read, once per in-scope
-workspace checkout: one `host_unhealthy` item when any default `orbit doctor` workspace check
+workspace checkout: one `host_unhealthy` item when any doctor workspace check the read runs
 fails or warns, with `detail.cause = doctor` and the failing checks in `detail.checks` (errors
-first, at most 32). Those checks include the follower's latest pull drain, so an owner refusing
+first, at most 32). The read runs every default `orbit doctor` workspace check except those the
+doctor marks slow, whose cost grows with the host's history (the search index, task relations,
+routine freshness, store retention, worktree reclaim and task bundles). Those stay with `orbit
+doctor`, so a poll costs the same on a long-lived host as on a new one. Those checks include the follower's latest pull drain, so an owner refusing
 its `orbit.drain.probe` on protocol skew appears here. Severity is `critical` only when the
 answering host owns the workspace and a check errors; a result with warnings alone is `high`, as
 is any non-owner result. `since` is `null` because the doctor records no onset, and the

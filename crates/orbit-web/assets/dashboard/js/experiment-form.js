@@ -180,7 +180,7 @@ function armFromView(arm) {
   if (overlay.config) {
     state.config = {
       rows: Object.entries(overlay.config.values || {}).map(([name, value]) => ({
-        key: key(), name, value: typeof value === "string" ? value : JSON.stringify(value),
+        key: key(), name, value: configText(value),
       })),
       roles: [...(overlay.config.roles || ["implement"])],
     };
@@ -235,11 +235,30 @@ function list(value) {
   return String(value || "").split(",").map((item) => item.trim()).filter(Boolean);
 }
 
-// A whole number is sent as one; anything else is sent as typed, so core's
-// parser, not the form, refuses it.
+// A whole number (an optional minus sign, then digits, surrounding space
+// trimmed) is sent as a number; any other text is sent as the trimmed string.
+// The backend then checks each field against its type. The top-level
+// min_sample and max_days are unsigned in the API body, so the API's JSON
+// extractor refuses anything but an unsigned integer, and core then refuses
+// zero. Arm and crew-pool weights sit inside `arms`, which the API forwards
+// untyped, so core's parser refuses anything but an unsigned integer there,
+// and zero.
 function count(raw) {
   const value = String(raw).trim();
   return /^-?\d+$/.test(value) ? Number(value) : value;
+}
+
+// The editor text for a stored config value, such that configValue(text)
+// returns the stored value exactly. A string that reads as JSON (true, 5, null,
+// a list, text in quotes) is shown quoted so reopening it keeps it a string.
+function configText(value) {
+  if (typeof value !== "string") return JSON.stringify(value);
+  try {
+    JSON.parse(value);
+  } catch {
+    return value;
+  }
+  return JSON.stringify(value);
 }
 
 // A config value is JSON when it parses (numbers, booleans, lists) and a
@@ -878,7 +897,7 @@ function configBody(arm) {
   });
   return [
     el("p", { class: "exf-hint", text: keys.length
-      ? "Only the keys experiments.config_keys allows. A value that parses as JSON is sent as JSON, anything else as text."
+      ? "Only the keys experiments.config_keys allows. A value that parses as JSON is sent as JSON, anything else as text; quote text that reads as JSON, such as \"true\"."
       : "experiments.config_keys allows no key in this workspace." }),
     ...rows,
     keys.length ? el("div", { class: "exf-buttons" }, [smallButton("Add config value", () => {

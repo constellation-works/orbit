@@ -43,9 +43,9 @@ evidence. Removal of legacy handlers is separate later work.
 **Removed [ORB-22808]:** [Design §3.3](./2_design.md#33-selective-before-landing-review-orb-20087)
 records the selective risk-threshold and path rules [ORB-20087] that shipped
 default off and were never enabled. They were removed on 2026-11-08: the
-`review.selective_before_landing` keys load with a deprecation warning and are
-ignored until 2026-12-08, and the legacy admission, handoff and capability
-fields stay readable. A stored claim that captured only that policy is not a
+`review.selective_before_landing` keys were deprecated and ignored until 2026-12-08 and are now ordinary
+unknown settings. The legacy admission, handoff and capability fields stay
+readable as stored records. A stored claim that captured only that policy is not a
 review requirement. The fields are never produced, so the distributed protocol
 fingerprint is unchanged.
 

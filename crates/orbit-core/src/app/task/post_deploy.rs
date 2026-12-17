@@ -10,7 +10,7 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_types::task::{Task, TaskHistoryEntry};
+use orbit_types::task::{Task, TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
     OwedCriterion, POST_DEPLOY_HEADER, POST_DEPLOY_OWED_EVENT, POST_DEPLOY_RECORDED_EVENT,
     PostDeployOutcome, PostDeployOwed, PostDeployRecord as OwedRecord, PostDeployResult,
@@ -20,9 +20,10 @@ use serde_json::{Value, json};
 
 use super::helpers::SYSTEM_ACTOR_LABEL;
 use super::{TaskRecordUpdateParams, TaskUpdateParams};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecords;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Why an operator's post-deploy record was refused before any task was
 /// read. Each surface renders these through its own refusal contract.
@@ -106,7 +107,7 @@ impl PostDeployOperatorRecord {
 /// its criterion post-deploy for the same host. This is the only way a
 /// criterion goes unmet at handoff; every other one still fails.
 pub(crate) fn check_owed_criteria(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     owed: &[OwedCriterion],
 ) -> Result<(), OrbitError> {
@@ -147,28 +148,30 @@ pub(crate) fn check_owed_criteria(
 /// it as the task's owed record; a claimed leaf only checks it, because
 /// the owner checks it again and records it when it accepts the handoff.
 pub(crate) fn admit_owed_criteria(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     run_id: &str,
     owed: &[OwedCriterion],
 ) -> Result<(), OrbitError> {
     let task = task::get_task(rt, task_id)?;
     check_owed_criteria(rt, &task, owed)?;
-    if owed.is_empty() || rt.stored().task().held_by_owner() {
+    if owed.is_empty() || rt.task().held_by_owner() {
         return Ok(());
     }
-    let note = serde_json::to_string(&PostDeployOwed {
+    let record = PostDeployOwed {
         run_id: run_id.to_string(),
         criteria: owed.to_vec(),
-    })
-    .map_err(|error| OrbitError::Execution(format!("encode owed criteria: {error}")))?;
+    };
+    let note = serde_json::to_string(&record)
+        .map_err(|error| OrbitError::Execution(format!("encode owed criteria: {error}")))?;
     rt.stores().task_records().update(
         task_id,
         TaskRecordUpdateParams {
             actor: SYSTEM_ACTOR_LABEL.to_string(),
             append_history: vec![
                 TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, POST_DEPLOY_OWED_EVENT)
-                    .with_note(Some(note.clone())),
+                    .with_note(Some(note))
+                    .with_decision(Some(TaskDecision::PostDeployOwed(record))),
             ],
             ..Default::default()
         },
@@ -179,7 +182,7 @@ pub(crate) fn admit_owed_criteria(
 /// The criteria of the task's current owed record that no operator has
 /// recorded met; with `run_id`, only when that run made the record.
 pub(crate) fn outstanding_owed_criteria(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     run_id: Option<&str>,
 ) -> Result<Vec<usize>, OrbitError> {
@@ -194,14 +197,14 @@ pub(crate) fn outstanding_owed_criteria(
 /// `actor_label`: the canonical comment and its history entry land
 /// together, or nothing is written.
 pub fn record_post_deploy_as_human(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     record: &PostDeployOperatorRecord,
     actor_label: String,
 ) -> Result<Task, OrbitError> {
     if record.criterion == 0 {
         // Index 0 names no criterion and has no canonical comment form.
-        task::get_task(rt, task_id)?;
+        task::get_task(rt.stored(), task_id)?;
         return Err(criterion_not_owed(task_id, 0));
     }
     let params = TaskUpdateParams {
@@ -216,7 +219,7 @@ pub fn record_post_deploy_as_human(
 /// update path calls this; a worker's comment of the same shape records
 /// nothing.
 pub(crate) fn post_deploy_resolution(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     comment: Option<&str>,
     actor: &str,
@@ -235,14 +238,17 @@ pub(crate) fn post_deploy_resolution(
     if !owes {
         return Err(criterion_not_owed(&task.id, record.criterion));
     }
-    let note = serde_json::to_string(&PostDeployResult {
+    let result = PostDeployResult {
         criterion: record.criterion,
         outcome: record.outcome,
         evidence: record.evidence,
-    })
-    .map_err(|error| OrbitError::Execution(format!("encode post-deploy result: {error}")))?;
+    };
+    let note = serde_json::to_string(&result)
+        .map_err(|error| OrbitError::Execution(format!("encode post-deploy result: {error}")))?;
     Ok(Some(
-        TaskHistoryEntry::new(Utc::now(), actor, POST_DEPLOY_RECORDED_EVENT).with_note(Some(note)),
+        TaskHistoryEntry::new(Utc::now(), actor, POST_DEPLOY_RECORDED_EVENT)
+            .with_note(Some(note))
+            .with_decision(Some(TaskDecision::PostDeployResult(result))),
     ))
 }
 

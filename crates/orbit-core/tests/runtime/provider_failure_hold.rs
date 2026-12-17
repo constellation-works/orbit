@@ -19,7 +19,7 @@ use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_engine::WORKFLOW_RUN_FAILED_EVENT;
 #[cfg(unix)]
@@ -90,6 +90,20 @@ provider = "codex"
 model = "luna-model"
 "#;
 
+/// Two Muse crews, for the Muse server outage [F2026-12-346].
+const MUSE_ONLY: &str = r#"[workflow]
+default_crew = "sol"
+medium_complexity_crews = ["sol", "luna"]
+
+[crews.sol]
+provider = "muse"
+model = "sol-model"
+
+[crews.luna]
+provider = "muse"
+model = "luna-model"
+"#;
+
 /// An empty `[crews]` table: no crew and no default, so a run that names no
 /// crew resolves none.
 const NO_CREWS: &str = "[workflow]\n\n[crews]\n";
@@ -102,53 +116,9 @@ const CONTENT_FILTER: &str = "This content was flagged for possible cybersecurit
 
 pub(super) struct Fixture {
     _root: TempDir,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) repo: PathBuf,
     jobs: Arc<JobRuns>,
-}
-
-pub(super) fn fixture(config: &str) -> Fixture {
-    fixture_on(config, None)
-}
-
-/// [`fixture`] on a host registered as `machine`, when one is given.
-fn fixture_on(config: &str, machine: Option<&str>) -> Fixture {
-    fixture_in(None, config, machine)
-}
-
-/// [`fixture`] with `global` as the host's global `config.toml`, where a
-/// crew's `env` is set [ORB-17288].
-pub(super) fn fixture_with_global(global: &str, config: &str) -> Fixture {
-    fixture_in(Some(global), config, None)
-}
-
-pub(super) fn fixture_in(
-    global_config: Option<&str>,
-    config: &str,
-    machine: Option<&str>,
-) -> Fixture {
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("global");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    if let Some(global_config) = global_config {
-        std::fs::write(global.join("config.toml"), global_config).unwrap();
-    }
-    std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-        .unwrap()
-        .with_automation_machine_identity(machine.map(ToOwned::to_owned));
-    let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-    );
-    Fixture {
-        _root: root,
-        runtime,
-        repo,
-        jobs,
-    }
 }
 
 impl Fixture {
@@ -286,13 +256,13 @@ impl Fixture {
     }
 
     pub(super) fn status(&self, task: &str) -> TaskStatus {
-        task::get_task(&self.runtime, task).unwrap().status
+        task::get_task(self.runtime.stored(), task).unwrap().status
     }
 
     /// The hold the task's last history entry records, with that entry's
     /// event and status.
     pub(super) fn last_hold(&self, task: &str) -> ProviderFailureHold {
-        let history = task::get_task_history(&self.runtime, task).unwrap();
+        let history = task::get_task_history(self.runtime.stored(), task).unwrap();
         let entry = history.last().expect("history");
         assert_eq!(entry.event, PROVIDER_FAILURE_HOLD_EVENT, "{entry:?}");
         assert_eq!(entry.to_status, Some(TaskStatus::Backlog), "{entry:?}");
@@ -327,6 +297,51 @@ impl Fixture {
             .find(|entry| entry["id"] == task)
             .cloned()
             .unwrap_or_else(|| panic!("{task} is excluded under {allowed_crews:?}"))
+    }
+}
+
+pub(super) fn fixture(config: &str) -> Fixture {
+    fixture_on(config, None)
+}
+
+/// [`fixture`] on a host registered as `machine`, when one is given.
+fn fixture_on(config: &str, machine: Option<&str>) -> Fixture {
+    fixture_in(None, config, machine)
+}
+
+/// [`fixture`] with `global` as the host's global `config.toml`, where a
+/// crew's `env` is set [ORB-17288].
+pub(super) fn fixture_with_global(global: &str, config: &str) -> Fixture {
+    fixture_in(Some(global), config, None)
+}
+
+pub(super) fn fixture_in(
+    global_config: Option<&str>,
+    config: &str,
+    machine: Option<&str>,
+) -> Fixture {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    if let Some(global_config) = global_config {
+        std::fs::write(global.join("config.toml"), global_config).unwrap();
+    }
+    std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
+    let runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+        machine.map(ToOwned::to_owned),
+    );
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+    );
+    Fixture {
+        _root: root,
+        runtime,
+        repo,
+        jobs,
     }
 }
 
@@ -379,7 +394,7 @@ fn capacity_and_unavailability_hold_the_task_with_the_run_crew_excluded() {
             "a not-before backoff: {hold:?}"
         );
         assert!(
-            task::get_task_history(&fx.runtime, &task)
+            task::get_task_history(fx.runtime.stored(), &task)
                 .unwrap()
                 .iter()
                 .all(|entry| entry.event != WORKFLOW_RUN_FAILED_EVENT),
@@ -428,7 +443,7 @@ fn capacity_and_unavailability_hold_the_task_with_the_run_crew_excluded() {
         "step `implement_one`: cli subprocess exited with code 1",
     );
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     assert_eq!(history.last().unwrap().event, WORKFLOW_RUN_FAILED_EVENT);
     assert!(
         history
@@ -714,6 +729,95 @@ fn an_unavailable_login_keeps_this_host_off_the_crew_for_every_task() {
     );
 }
 
+/// [F2026-12-346] A Muse call chain that exhausted its wall-clock ceiling on
+/// server failures holds local admission until the same Muse account succeeds
+/// on this host. A conditional final-recovery requeue waits on the same outage.
+#[cfg(unix)]
+#[test]
+fn a_muse_server_outage_holds_every_muse_task_on_this_host() {
+    if !isolated("provider_failure_hold::a_muse_server_outage_holds_every_muse_task_on_this_host") {
+        return;
+    }
+    let fx = fixture_on(MUSE_ONLY, Some("hm_this_host"));
+    let held = fx.task("sol");
+    let queued = fx.task("sol");
+    let waiting = fx.task("luna");
+    let run = fx.admit(&held, "sol");
+    let prior_start = Utc::now() - Duration::seconds(1);
+    fx.fail(
+        &run,
+        &format!(
+            "step `implement_one`: {}",
+            provider_failure_text(
+                ProviderFailureClass::Unavailable,
+                "muse",
+                "cli subprocess exited with code 1 Muse terminal failed: model call chain exceeded the 12m wall-clock ceiling after 34 requests; dominant failure [server]",
+            )
+        ),
+    );
+
+    let hold = fx.last_hold(&held);
+    assert_eq!(hold.provider.as_deref(), Some("muse"), "{hold:?}");
+    assert_eq!(hold.excluded_crews, ["sol"], "{hold:?}");
+    assert!(
+        !fx.admitted(&queued, &[]),
+        "the outage holds every Muse task"
+    );
+    assert_eq!(fx.exclusion(&queued, &[])["reason"], "provider_backoff");
+
+    let request = task::FinalRecoveryRequest {
+        task_id: waiting.clone(),
+        run_id: "jrun-muse-outage-requeue".into(),
+        observed: task::final_recovery_revision(
+            fx.runtime.stored(),
+            &task::get_task(fx.runtime.stored(), &waiting).unwrap(),
+        )
+        .unwrap(),
+        repo_root: fx.repo.clone(),
+        base_ref: "main".into(),
+        completion: task::FinalRecoveryCompletion::Review,
+        requeue_bound: Default::default(),
+    };
+    let outcome = task::apply_final_recovery(
+        &fx.runtime,
+        &request,
+        Some(&json!({
+            "decision": "requeue",
+            "reason": "Wait for the Muse server to recover.",
+            "after": "provider: muse"
+        })),
+    )
+    .unwrap();
+    assert!(
+        matches!(outcome, task::FinalRecoveryOutcome::Requeued),
+        "{outcome:?}"
+    );
+    assert!(
+        fx.exclusion(&waiting, &[])["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Final recovery waits")
+    );
+
+    use super::recovery_provider_auth::record_provider_success;
+    for (provider, account, machine, started_at) in [
+        ("muse", None, "hm_this_host", prior_start),
+        ("muse", None, "hm_other_host", Utc::now()),
+        ("muse", Some("other-account"), "hm_this_host", Utc::now()),
+        ("codex", None, "hm_this_host", Utc::now()),
+    ] {
+        record_provider_success(&fx, provider, account, Some(machine), started_at);
+        assert!(
+            !fx.admitted(&waiting, &[]),
+            "{provider} {account:?} {machine} {started_at}"
+        );
+    }
+    record_provider_success(&fx, "muse", None, Some("hm_this_host"), Utc::now());
+    for id in [&held, &queued, &waiting] {
+        assert!(fx.admitted(id, &[]), "{id}: {:?}", fx.exclusion(id, &[]));
+    }
+}
+
 /// The incident end to end: a fake Codex emits its content-filter frames, the
 /// engine types the failure and skips final recovery, Core holds the task
 /// with every Codex crew excluded, and the next admission draws the Claude
@@ -876,14 +980,14 @@ impl_test_host! {
             &self,
             observation: &ProviderLimitObservation,
         ) -> Result<(), OrbitError> {
-            self.fixture
-                .runtime
-                .record_provider_limit(observation)
+            orbit_core::runtime::record_provider_limit(self.fixture
+                .runtime.stored(), observation)
                 .map(|_| ())
         }
     }
 }
 
+#[cfg(unix)]
 impl_test_host! { impl RuntimeHostRunSettings for Pipeline<'_> {} }
 
 #[cfg(unix)]
@@ -919,11 +1023,6 @@ impl_test_host! {
 
 #[cfg(unix)]
 impl_test_host! { impl ReviewGate for Pipeline<'_> {} }
-
-#[cfg(unix)]
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for Pipeline<'_> {}
-}
 
 #[cfg(unix)]
 fn deterministic_activity(name: &str) -> ActivityV2 {

@@ -12,8 +12,8 @@ use crate::app::agent::fact::{Attempt, ExecutionMode, Problem, Review, TaskFacts
 use crate::app::agent::score::{
     Denominator, Occurrence, REVIEW_MIN_SUPPORT, RowInput, Stat, Tally, Term, number, sample_units,
 };
-use crate::app::agent::{AgentFacts, AgentRole, ExecutionScope, WindowBounds};
-use crate::application::statistics;
+use crate::app::agent::{AgentFacts, AgentRole, ExecutionScope, ReviewScope, WindowBounds};
+use crate::unit::statistics;
 
 pub(super) const TERMS: &[Term] = &[
     Term {
@@ -110,7 +110,7 @@ impl<'a> DefectLocation<'a> {
         } else if let Some(path) = value.strip_prefix("dir:") {
             (path.trim_end_matches('/'), DefectScope::Directory)
         } else {
-            let path = selector_path(value)?;
+            let path = orbit_common::fs::selector::selector_path(value).map(|(path, _)| path)?;
             if let Some((path, lines)) = path.rsplit_once(':') {
                 let (start, end) = lines.split_once('-').unwrap_or((lines, lines));
                 let (start, end) = (start.parse::<u32>().ok()?, end.parse::<u32>().ok()?);
@@ -281,6 +281,7 @@ pub(super) fn implementer_rows(
     window: WindowBounds,
     _min_support: usize,
     execution: ExecutionScope,
+    _reviews: ReviewScope,
 ) -> Vec<RowInput<'_>> {
     evaluate_implementers(facts, window, execution).rows
 }
@@ -686,10 +687,10 @@ fn row_input<'a>(
             match attempt.runner.run_id.as_deref() {
                 Some(id) => {
                     run_ids.insert(id);
-                    if facts.run_costs.get(id).copied().flatten().is_some() {
-                        cost_measured_attempts += 1;
-                    } else {
-                        cost_unpriced_attempts += 1;
+                    match facts.run_costs.get(id) {
+                        Some(Some(_)) => cost_measured_attempts += 1,
+                        Some(None) => cost_unpriced_attempts += 1,
+                        None => cost_missing_run_attempts += 1,
                     }
                 }
                 None => {
@@ -760,7 +761,7 @@ fn row_input<'a>(
                 "cost_coverage",
                 "Cost coverage (counted attempts)",
                 json!(format!(
-                    "{cost_measured_attempts} measured · {cost_unpriced_attempts} unpriced · {cost_missing_run_attempts} missing run of {cost_attempts} counted attempts"
+                    "{cost_measured_attempts} measured · {cost_unpriced_attempts} unpriced · {cost_missing_run_attempts} missing telemetry of {cost_attempts} counted attempts"
                 )),
             ),
             stat(
@@ -780,7 +781,7 @@ fn row_input<'a>(
             ),
             stat(
                 "cost_missing_run_attempts",
-                "Cost missing-run attempts",
+                "Cost missing-telemetry attempts",
                 json!(cost_missing_run_attempts),
             ),
             stat(
@@ -915,29 +916,13 @@ pub(super) fn configured_type(
     classify_task_type(types, admitted_tags(task, window), &task.context_files).to_string()
 }
 
-/// The path a context-file selector names, without its prefix. `module:`
-/// and `command:` selectors name no path.
-pub(super) fn selector_path(selector: &str) -> Option<&str> {
-    if let Some(path) = selector.strip_prefix("file:") {
-        Some(path)
-    } else if let Some(path) = selector.strip_prefix("dir:") {
-        Some(path)
-    } else if let Some(remainder) = selector.strip_prefix("symbol:") {
-        let (path, _) = remainder.split_once('#')?;
-        if path.is_empty() { None } else { Some(path) }
-    } else if selector.starts_with("module:") || selector.starts_with("command:") {
-        None
-    } else {
-        Some(selector)
-    }
-}
-
 /// The top-level path prefixes of a task's context-file selectors: the
 /// first path component of each named path, deduplicated and sorted.
 pub(super) fn path_prefixes(task: &TaskFacts) -> Vec<String> {
     let mut prefixes = BTreeSet::new();
     for selector in &task.context_files {
-        if let Some(path) = selector_path(selector)
+        if let Some(path) =
+            orbit_common::fs::selector::selector_path(selector).map(|(path, _)| path)
             && let Some(first) = path.split('/').find(|part| !part.is_empty())
         {
             prefixes.insert(first.to_string());

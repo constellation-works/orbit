@@ -29,6 +29,7 @@ fn step_failure_recovery_cannot_write_persistent_git_configuration() {
 
     let global = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     orbit_core::bootstrap::init::init_workspace_at_root(
+        &orbit_common::Env::capture(),
         global.path(),
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,

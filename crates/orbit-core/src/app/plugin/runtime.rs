@@ -5,11 +5,12 @@ use orbit_common::OrbitError;
 use orbit_tools::plugin::stale_plugin_callback_session_count as stale_callback_count;
 
 use super::{PluginAddOptions, PluginAddResult};
-use crate::OrbitRuntime;
 use crate::app::plugin;
+use crate::runtime::Base;
+use crate::runtime::Host;
 
 pub fn add_plugin(
-    rt: &OrbitRuntime,
+    rt: &Host,
     source: &str,
     options: &PluginAddOptions,
 ) -> Result<PluginAddResult, OrbitError> {
@@ -29,8 +30,9 @@ pub fn add_plugin(
 /// unchanged (a config-layer stamp) have established the toggles are
 /// too, since they live in that file; for them the row comparison is
 /// the complete invalidation check for host plugin rows.
-pub(crate) fn plugin_installed_changed(rt: &OrbitRuntime) -> Result<bool, OrbitError> {
+pub(crate) fn plugin_installed_changed(rt: &Host) -> Result<bool, OrbitError> {
     Ok(rt
+        .stored()
         .stores()
         .host_store()
         .read()
@@ -40,7 +42,7 @@ pub(crate) fn plugin_installed_changed(rt: &OrbitRuntime) -> Result<bool, OrbitE
 
 /// Refuse, naming why, when this process runs inside an agent sandbox
 /// that masks plugin state and the plugin secret store.
-pub(crate) fn ensure_plugin_state_visible(rt: &OrbitRuntime) -> Result<(), OrbitError> {
+pub(crate) fn ensure_plugin_state_visible(rt: &Base) -> Result<(), OrbitError> {
     if crate::runtime::plugin::sandbox_mask::plugin_trees_masked(&rt.global_root()) {
         return Err(crate::runtime::plugin::sandbox_mask::not_visible(
             "plugin state and secrets",
@@ -50,6 +52,6 @@ pub(crate) fn ensure_plugin_state_visible(rt: &OrbitRuntime) -> Result<(), Orbit
 }
 
 /// Count callback records that no longer name a live plugin backend.
-pub(crate) fn stale_plugin_callback_session_count(rt: &OrbitRuntime) -> Result<usize, OrbitError> {
+pub(crate) fn stale_plugin_callback_session_count(rt: &Base) -> Result<usize, OrbitError> {
     stale_callback_count(&rt.global_root())
 }

@@ -29,6 +29,12 @@ pub const TOOL_INPUT_TRANSPORT_WRAPPER_KEYS: &[&str] = &[
 /// not an identity key; operations that used to accept it refuse it.
 pub const TOOL_INPUT_IDENTITY_KEYS: &[&str] = &["model"];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BlankEntries {
+    Refuse,
+    Keep,
+}
+
 /// Refuse unknown top-level tool-argument keys with corrective guidance.
 ///
 /// Transport wrappers in [`TOOL_INPUT_TRANSPORT_WRAPPER_KEYS`] are ignored.
@@ -36,6 +42,20 @@ pub const TOOL_INPUT_IDENTITY_KEYS: &[&str] = &["model"];
 /// included in the message and on [`OrbitError::did_you_mean`]. Without a
 /// close match, the message lists the allowed names when available.
 pub fn reject_unknown_tool_fields(input: &Value, allowed: &[&str]) -> Result<(), OrbitError> {
+    reject_unknown_tool_fields_with_schema(input, allowed, allowed)
+}
+
+/// Refuse unknown top-level fields while limiting fallback guidance to the
+/// advertised schema fields.
+///
+/// `allowed` also includes accepted wire-only keys that are not advertised
+/// parameters. Close-match suggestions may use all allowed keys, while a
+/// no-match refusal lists only `schema_fields`.
+pub fn reject_unknown_tool_fields_with_schema(
+    input: &Value,
+    allowed: &[&str],
+    schema_fields: &[&str],
+) -> Result<(), OrbitError> {
     let Some(object) = input.as_object() else {
         return Ok(());
     };
@@ -52,7 +72,7 @@ pub fn reject_unknown_tool_fields(input: &Value, allowed: &[&str]) -> Result<(),
         return Ok(());
     }
 
-    Err(unknown_tool_fields_error(&unknown, allowed, allowed))
+    Err(unknown_tool_fields_error(&unknown, allowed, schema_fields))
 }
 
 pub(crate) fn unknown_tool_fields_error(
@@ -93,13 +113,20 @@ fn unknown_tool_field_message(
     }
 }
 
-fn suggest_tool_field<'a>(unknown: &str, allowed: &[&'a str]) -> Option<&'a str> {
+pub(crate) fn suggest_tool_field<'a>(unknown: &str, allowed: &[&'a str]) -> Option<&'a str> {
     let normalized = normalize_tool_field_name(unknown);
     if let Some(name) = allowed.iter().find(|name| **name == normalized) {
         return Some(*name);
     }
-    if let Some(canonical) = synonym_tool_field(unknown).or_else(|| synonym_tool_field(&normalized))
-        && allowed.contains(&canonical)
+    let synonyms = synonym_tool_fields(unknown);
+    let synonyms = if synonyms.is_empty() {
+        synonym_tool_fields(&normalized)
+    } else {
+        synonyms
+    };
+    if let Some(canonical) = synonyms
+        .iter()
+        .find_map(|candidate| allowed.iter().find(|name| *name == candidate).copied())
     {
         return Some(canonical);
     }
@@ -118,21 +145,28 @@ fn suggest_tool_field<'a>(unknown: &str, allowed: &[&'a str]) -> Option<&'a str>
     })
 }
 
-fn synonym_tool_field(unknown: &str) -> Option<&'static str> {
+fn synonym_tool_fields(unknown: &str) -> &'static [&'static str] {
     match unknown {
-        "task_id" => Some("id"),
-        "q" => Some("query"),
-        "run_id" => Some("run"),
-        "task_type" => Some("type"),
-        "note" | "notes" | "message" | "msg" => Some("comment"),
-        "deps" | "depends_on" | "depends-on" => Some("dependencies"),
-        "acceptancecriteria" => Some("acceptance_criteria"),
-        "contextfiles" => Some("context_files"),
-        "requiredtools" => Some("required_tools"),
-        "content" | "file" | "file_path" | "src" => Some("source_path"),
-        "name" => Some("path"),
-        _ => None,
+        "task" => &["task_id", "task_ids", "id"],
+        "task_id" => &["id", "task", "linked_task"],
+        "q" => &["query"],
+        "run_id" => &["run", "run_ids", "id"],
+        "timeout_secs" => &["timeout_seconds"],
+        "task_type" => &["type"],
+        "note" | "notes" | "message" | "msg" => &["comment"],
+        "deps" | "depends_on" | "depends-on" => &["dependencies"],
+        "acceptancecriteria" => &["acceptance_criteria"],
+        "contextfiles" => &["context_files"],
+        "requiredtools" => &["required_tools"],
+        "content" | "file" | "file_path" | "src" => &["source_path"],
+        "name" => &["path"],
+        "ref" => &["branch"],
+        _ => &[],
     }
+}
+
+fn primary_synonym_tool_field(unknown: &str) -> Option<&'static str> {
+    synonym_tool_fields(unknown).first().copied()
 }
 
 fn normalize_tool_field_name(raw: &str) -> String {
@@ -163,18 +197,28 @@ pub fn required_string(
     keys: &[&str],
     canonical: &str,
 ) -> Result<String, OrbitError> {
+    required_untrimmed_string(input, keys, canonical).map(|value| value.trim().to_string())
+}
+
+/// Read the first present key as a nonempty string, validated after trimming but returned exactly
+/// as sent. Use it when the value is echoed back and must match what the caller passed. Missing
+/// keys are diagnosed using the canonical field name.
+pub fn required_untrimmed_string(
+    input: &Value,
+    keys: &[&str],
+    canonical: &str,
+) -> Result<String, OrbitError> {
     for key in keys {
         if let Some(value) = input.get(*key) {
             let raw = value
                 .as_str()
                 .ok_or_else(|| OrbitError::InvalidInput(format!("`{key}` must be a string")))?;
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
+            if raw.trim().is_empty() {
                 return Err(OrbitError::InvalidInput(format!(
                     "`{key}` must not be empty"
                 )));
             }
-            return Ok(trimmed.to_string());
+            return Ok(raw.to_string());
         }
     }
     Err(missing_tool_field(input, canonical))
@@ -189,7 +233,8 @@ pub fn missing_tool_field(input: &Value, canonical: &str) -> OrbitError {
     // unknown arguments. Preserve the field hint on that early error path.
     if let Some(object) = input.as_object()
         && let Some(unknown) = object.keys().find(|key| {
-            synonym_tool_field(key).or_else(|| synonym_tool_field(&normalize_tool_field_name(key)))
+            primary_synonym_tool_field(key)
+                .or_else(|| primary_synonym_tool_field(&normalize_tool_field_name(key)))
                 == Some(canonical)
         })
     {
@@ -289,12 +334,32 @@ pub fn optional_string_list_alias(
     input: &Value,
     keys: &[&str],
 ) -> Result<Option<Vec<String>>, OrbitError> {
+    string_list_alias(input, keys, BlankEntries::Refuse)
+}
+
+/// Like [`optional_string_list_alias`], but a blank scalar or entry is kept as an empty string
+/// rather than refused, so the caller's own validation can name the accepted forms.
+pub fn optional_string_list_alias_keeping_blank(
+    input: &Value,
+    keys: &[&str],
+) -> Result<Option<Vec<String>>, OrbitError> {
+    string_list_alias(input, keys, BlankEntries::Keep)
+}
+
+fn string_list_alias(
+    input: &Value,
+    keys: &[&str],
+    blank: BlankEntries,
+) -> Result<Option<Vec<String>>, OrbitError> {
     for key in keys {
         if let Some(value) = input.get(*key) {
             return match value {
                 Value::String(raw) => {
                     let trimmed = raw.trim();
                     if trimmed.is_empty() {
+                        if blank == BlankEntries::Keep {
+                            return Ok(Some(vec![String::new()]));
+                        }
                         Err(OrbitError::InvalidInput(format!(
                             "`{key}` must not be empty"
                         )))
@@ -316,7 +381,7 @@ pub fn optional_string_list_alias(
                             OrbitError::InvalidInput(format!("`{key}` entries must be strings"))
                         })?;
                         let trimmed = raw.trim();
-                        if trimmed.is_empty() {
+                        if trimmed.is_empty() && blank == BlankEntries::Refuse {
                             return Err(OrbitError::InvalidInput(format!(
                                 "`{key}` entries must not be empty"
                             )));

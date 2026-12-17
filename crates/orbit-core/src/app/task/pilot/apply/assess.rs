@@ -3,23 +3,23 @@
 use orbit_types::task::{Task, TaskComplexity};
 use serde_json::{Value, json};
 
-use super::super::attachment_budget::{
-    CONTEXT_ATTACHMENT_WARNINGS, over_attachment_findings, resolve_applied_complexity,
-};
-use super::super::no_diff::VerifiedNoDiff;
-use super::super::persist::stale_task;
-use super::super::validation_tools::{self, ImplementationLane};
-use super::super::{
-    CONTEXT_CREATION_RETAINED, CONTEXT_EVIDENCE_RETAINED, CONTEXT_REAUTHORIZATION_REQUIRED,
-    PILOT_NORMALIZATIONS, VALIDATION_TOOL_WARNINGS, consequential, contract_conflicts, named_step,
-    normalize_evidence_gaps, post_deploy, require_explicit_owner_machine, required_machine,
-    required_os, user_facing_ui, validate_recommendations,
-};
 use super::admission::PreparedTaskSnapshot;
 use super::task::{Assessed, Scope, Settled, refused};
 use super::{ApplyContext, footprint, invalid_finding};
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
+use crate::app::task::pilot::attachment_budget::{
+    CONTEXT_ATTACHMENT_WARNINGS, over_attachment_findings, resolve_applied_complexity,
+};
+use crate::app::task::pilot::no_diff::VerifiedNoDiff;
+use crate::app::task::pilot::persist::stale_task;
+use crate::app::task::pilot::validation_tool::{self, ImplementationLane};
+use crate::app::task::pilot::{
+    CONTEXT_CREATION_RETAINED, CONTEXT_EVIDENCE_RETAINED, CONTEXT_REAUTHORIZATION_REQUIRED,
+    PILOT_NORMALIZATIONS, VALIDATION_TOOL_WARNINGS, consequential, contract_conflicts, named_step,
+    normalize_evidence_gaps, post_deploy, require_explicit_owner_machine, required_machine,
+    required_os, user_facing_ui, validate_recommendations,
+};
 
 pub(super) fn assess_with(
     context: &ApplyContext<'_>,
@@ -46,18 +46,17 @@ pub(super) fn assess_with(
     crate::app::task::pilot::note::settle_notes(&mut assessment, context.pilot_notes);
     // A clean model assessment still holds when the text relies on a rejected
     // or archived task. The activity prompt asks for the same entry. The
-    // lookup stays in this function: a new function taking `&OrbitRuntime`
-    // would raise the architecture ratchet.
+    // lookup stays in this function, beside the hold it decides.
     if let Some(current) = pre_current {
         named_step::attach_rejected_named_steps(&mut assessment, current, &|id| {
-            let task = match task::get_task(context.runtime, id) {
+            let task = match task::get_task(context.runtime.stored(), id) {
                 Ok(task) => task,
                 Err(error) => {
                     tracing::debug!(%error, %id, "named step task was not readable");
                     return None;
                 }
             };
-            let note = match task::get_task_history(context.runtime, id) {
+            let note = match task::get_task_history(context.runtime.stored(), id) {
                 Ok(history) => named_step::closure_note(&history, task.status),
                 Err(error) => {
                     tracing::debug!(%error, %id, "named step history was not readable");
@@ -101,7 +100,7 @@ pub(super) fn assess_with(
         task_id,
         &assessment,
         criteria,
-        context.runtime.automation_execution_location(),
+        context.runtime.stored().automation_execution_location(),
     )
     .map_err(refused(task_id, "invalid"))?;
     let post_deploy = post_deploy(
@@ -120,7 +119,7 @@ pub(super) fn assess_with(
         criteria: &current.acceptance_criteria,
         machine: native_machine.as_ref(),
         post_deploy: &post_deploy,
-        owner: context.runtime.automation_execution_location(),
+        owner: context.runtime.stored().automation_execution_location(),
     })
     .map_err(refused(task_id, "invalid"))?;
     let user_facing_ui =
@@ -142,7 +141,10 @@ pub(super) fn assess_with(
         );
     footprint::hold_unresolved_footprint(&mut assessment, recommended, complexity);
     if let Some(batch) = snapshot.comment_hygiene_batch.as_ref() {
-        super::super::comment_hygiene::attach_comment_hygiene_hold(&mut assessment, batch);
+        crate::app::task::pilot::comment_hygiene::attach_comment_hygiene_hold(
+            &mut assessment,
+            batch,
+        );
     }
     // The description-stated subset of an undecided consequential decision.
     // The activity prompt covers the same choice when only pinned source shows it.
@@ -158,7 +160,7 @@ pub(super) fn assess_with(
     // only that claim once the host knows the implement lane can attach;
     // promotion and the stored audit then agree.
     let lane = ImplementationLane::resolve(context.runtime);
-    validation_tools::drop_false_artifact_warnings(&mut assessment, &lane, &current.required_tools);
+    validation_tool::drop_false_artifact_warnings(&mut assessment, &lane, &current.required_tools);
     crate::app::task::pilot::ui_qa::drop_false_manual_ui_qa_warnings(&mut assessment, &current);
     crate::app::task::pilot::ui_qa::drop_post_deploy_multi_host_qa_warnings(
         &mut assessment,
@@ -175,7 +177,7 @@ pub(super) fn assess_with(
     );
     // An operator-only tool the pilot classified as the change's subject is
     // no validation the lane must run, so its reserved-operation finding goes.
-    validation_tools::drop_subject_operator_warnings(&mut assessment, &lane, &current);
+    validation_tool::drop_subject_operator_warnings(&mut assessment, &lane, &current);
     Ok(Assessed {
         assessment,
         after: scope.after,

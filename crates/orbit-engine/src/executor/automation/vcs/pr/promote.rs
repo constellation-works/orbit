@@ -2,21 +2,19 @@ use orbit_common::OrbitError;
 use orbit_types::task::{ExternalRef, NO_DIFF_EXPECTED_TAG, TaskStatus};
 use serde_json::{Value, json};
 
-use super::super::super::input::{input_string_field, required_input_string};
-use super::super::base::obsolescence::ensure_base_can_still_land;
-use super::super::commit::{verified_clean_tree_checkpoint, verify_clean_tree_handoff};
-use super::super::handoff::{
-    FailedHandoffPhase, HandoffContext, load_handoff_context, record_failed_handoff,
-};
 use super::attribution::pr_review_attribution;
-use crate::context::{
-    HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
+use crate::executor::automation::input::{input_string_field, required_input_string};
+use crate::executor::automation::vcs::base::obsolescence::ensure_base_can_still_land;
+use crate::executor::automation::vcs::commit::{
+    verified_clean_tree_checkpoint, verify_clean_tree_handoff,
 };
 use crate::executor::automation::vcs::git::commit_sha;
+use crate::executor::automation::vcs::handoff::{
+    FailedHandoffPhase, HandoffContext, load_handoff_context, record_failed_handoff,
+};
 
-pub(in crate::executor::automation) fn pr_promote<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation) fn pr_promote<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -56,7 +54,8 @@ pub(in crate::executor::automation) fn pr_promote<
     // delivered, so it re-asks the question rather than trusting the earlier
     // step's success.
     if !no_diff_expected
-        && let Err(error) = ensure_promotable_base(&host.process_env(), input, &context)
+        && let Err(error) =
+            ensure_promotable_base(&host.run_settings().execution.delivery, input, &context)
     {
         record_failed_handoff(
             host,
@@ -124,7 +123,7 @@ pub(in crate::executor::automation) fn pr_promote<
 /// the caller supplied. A caller that names no base (the no-diff promotion, and
 /// the direct-promotion tests) has no delivery target to check.
 fn ensure_promotable_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     context: &HandoffContext,
 ) -> Result<(), OrbitError> {

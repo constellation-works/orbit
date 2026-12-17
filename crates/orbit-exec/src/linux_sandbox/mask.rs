@@ -7,7 +7,7 @@
 //! target again. A mount works on one path, so a target the child could also
 //! reach through a second path would stay readable there. The plan is refused
 //! instead of started with an incomplete mask: both the plan's own alias binds
-//! and every host mount the read-only bind of `/` carries are checked.
+//! and every mount the read-only host view carries are checked.
 
 use orbit_common::OrbitError;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use super::rules::canonical_existing;
 use super::types::LinuxBwrapMask;
 
 /// Mountinfo of the process compiling the plan: the host view that the
-/// recursive `--ro-bind / /` hands to the child.
+/// recursive read-only binds hand to the child.
 const MOUNTINFO: &str = "/proc/self/mountinfo";
 
 /// One `/proc/self/mountinfo` line, reduced to what an alias check needs.

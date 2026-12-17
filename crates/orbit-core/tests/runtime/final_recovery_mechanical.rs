@@ -36,7 +36,7 @@ fn rerun_ci_reruns_the_failed_checks_once_per_head_and_requeues() {
     fx.final_recovery(&task, rerun_ci_decision(HEAD));
     assert_eq!(forge.reruns(), vec![(17, HEAD.to_string())]);
     assert_eq!(fx.status(&task), "backlog");
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     let rerun = history
         .iter()
         .find(|entry| entry.event == "final_recovery_ci_rerun")
@@ -49,7 +49,7 @@ fn rerun_ci_reruns_the_failed_checks_once_per_head_and_requeues() {
             .contains(&format!("head={HEAD}")),
         "{rerun:?}"
     );
-    let comments = task::get_task_comments(&fx.runtime, &task).unwrap();
+    let comments = task::get_task_comments(fx.runtime.stored(), &task).unwrap();
     assert!(
         comments
             .iter()
@@ -62,7 +62,7 @@ fn rerun_ci_reruns_the_failed_checks_once_per_head_and_requeues() {
     fx.final_recovery(&task, rerun_ci_decision(HEAD));
     assert_eq!(forge.reruns().len(), 1, "a head is re-run once");
     assert_eq!(fx.status(&task), "blocked");
-    let comments = task::get_task_comments(&fx.runtime, &task).unwrap();
+    let comments = task::get_task_comments(fx.runtime.stored(), &task).unwrap();
     assert!(
         comments
             .iter()
@@ -110,7 +110,7 @@ fn rerun_ci_reruns_failed_checks_while_mergeability_is_unknown() {
     );
     assert_eq!(fx.status(&task), "backlog");
     assert!(
-        task::get_task_comments(&fx.runtime, &task)
+        task::get_task_comments(fx.runtime.stored(), &task)
             .unwrap()
             .iter()
             .any(|comment| comment.message.contains("Test (shard 1)")),
@@ -182,8 +182,8 @@ fn resume_run_resumes_the_failed_run_once_within_the_shared_bound() {
 
     let task = fx.task(&[]);
     let jobs = orbit_core::runtime::JobRuns::shared(
-        fx.runtime.sqlite_store().unwrap(),
-        fx.runtime.workspace_id().unwrap(),
+        fx.runtime.stored().sqlite_store().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(
@@ -221,11 +221,11 @@ fn resume_run_resumes_the_failed_run_once_within_the_shared_bound() {
     let resumed = jobs.job_run_retries(&run.run_id, 1).unwrap();
     assert_eq!(resumed.len(), 1, "the failed run was resumed once");
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::InProgress,
         "the resume readmitted the task"
     );
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     let entry = history
         .iter()
         .find(|entry| entry.event == "final_recovery_resumed")
@@ -247,7 +247,7 @@ fn resume_run_resumes_the_failed_run_once_within_the_shared_bound() {
     );
     assert_eq!(fx.status(&task), "blocked");
     assert!(
-        task::get_task_comments(&fx.runtime, &task)
+        task::get_task_comments(fx.runtime.stored(), &task)
             .unwrap()
             .iter()
             .any(|comment| comment.message.contains("resume_run refused")),

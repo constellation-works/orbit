@@ -20,7 +20,7 @@ use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions};
 use orbit_core::app::run::ReliabilityWindow;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_store::contract::{
     AdmissionRequest, AdmissionRunContext, AdmissionShipContract, AuditEventFilter,
     DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA, JobRunStepParams, LocalPullAdmission, LocalPullPhase,
@@ -40,12 +40,12 @@ use std::process::Command;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-struct SingleWorkspace(OrbitRuntime);
+struct SingleWorkspace(Run);
 
 impl RoutineWorkspaceProvider for SingleWorkspace {
     fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
         let workspace = Workspace {
-            id: self.0.workspace_id()?,
+            id: self.0.base().workspace_id()?,
             name: "test-workspace".into(),
             retired_names: Vec::new(),
             owner_machine_id: None,
@@ -67,7 +67,7 @@ struct TestContext {
     _root: TempDir,
     global: PathBuf,
     workspace: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
 }
 
@@ -148,10 +148,10 @@ spec:
     std::fs::write(jobs_dir.join("test_pipeline.yaml"), job_yaml).unwrap();
 
     let workspace = repo.join(".orbit");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
 
     TestContext {
@@ -279,6 +279,7 @@ fn clock_sweep_resumes_upgrade_interrupted_run_once_after_generation_settles() {
         build_output_reclaim_complete: false,
     };
     ctx.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .connection()
@@ -290,7 +291,7 @@ fn clock_sweep_resumes_upgrade_interrupted_run_once_after_generation_settles() {
                 request_id, claim_id, leaf_run_id, record_json
              ) VALUES (?1, 'owner-m', 'owner-ws', 'exec-m', 'req-1', NULL, ?2, ?3)",
             rusqlite::params![
-                ctx.runtime.workspace_id().unwrap(),
+                ctx.runtime.base().workspace_id().unwrap(),
                 run_claimed.run_id,
                 serde_json::to_string(&admission).unwrap()
             ],
@@ -516,8 +517,8 @@ fn upgrade_interrupted_run_admitted(
     run.run_id
 }
 
-fn review_admission(runtime: &OrbitRuntime) -> ReviewAdmission {
-    let policy = runtime.operation_policy();
+fn review_admission(runtime: &Run) -> ReviewAdmission {
+    let policy = runtime.base().operation_policy();
     ReviewAdmission {
         contract_version: REVIEW_CONTRACT_VERSION,
         policy_version: policy.version,
@@ -532,9 +533,12 @@ fn review_admission(runtime: &OrbitRuntime) -> ReviewAdmission {
         crew_source: policy.review_crew.source.label().into(),
         budget: policy.review_budget(),
         required_validation_commands: Some(
-            runtime.workflow_required_validation_commands().to_vec(),
+            runtime
+                .base()
+                .workflow_required_validation_commands()
+                .to_vec(),
         ),
-        baseline_commands: runtime.review_baseline_commands().to_vec(),
+        baseline_commands: orbit_core::runtime::review_baseline_commands(runtime.base()).to_vec(),
         selective_before_landing: None,
         captured_at: Utc::now(),
         host_evidence: Vec::new(),
@@ -544,7 +548,7 @@ fn review_admission(runtime: &OrbitRuntime) -> ReviewAdmission {
 /// Every successful auto-resume decision recorded for `run_id`.
 fn decisions(ctx: &TestContext, run_id: &str) -> Vec<serde_json::Value> {
     orbit_core::app::audit::list_audit_events_filtered(
-        &ctx.runtime,
+        ctx.runtime.stored(),
         &AuditEventFilter {
             tool_name: Some(UPGRADE_RESUME_AUDIT.to_string()),
             status: Some(AuditEventStatus::Success),
@@ -598,8 +602,8 @@ fn clock_sweep_resumes_only_the_current_upgrades_interruptions_and_audits_each_d
         "[review]\nbefore_pr = true\n",
     )
     .unwrap();
-    ctx.runtime = OrbitRuntime::from_roots(&ctx.global, &ctx.workspace).unwrap();
-    assert!(ctx.runtime.operation_policy().review_before_pr.value);
+    ctx.runtime = orbit_core::composition::from_roots(&ctx.global, &ctx.workspace).unwrap();
+    assert!(ctx.runtime.base().operation_policy().review_before_pr.value);
 
     // An earlier upgrade's interruption, and the current upgrade's.
     let historical = upgrade_interrupted_run(&ctx, "test_pipeline", weeks_ago, |_| {});
@@ -765,7 +769,7 @@ fn clock_sweep_resumes_a_drain_captured_under_the_deprecated_review_switches() {
         "[review]\nbefore_landing = false\n",
     )
     .unwrap();
-    ctx.runtime = OrbitRuntime::from_roots(&ctx.global, &ctx.workspace).unwrap();
+    ctx.runtime = orbit_core::composition::from_roots(&ctx.global, &ctx.workspace).unwrap();
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     for (kind, name) in [
         ("jobs", "workspace_pull_pipeline"),
@@ -784,7 +788,7 @@ fn clock_sweep_resumes_a_drain_captured_under_the_deprecated_review_switches() {
 
     let now = Utc::now();
     let deadline = (now + Duration::hours(1)).to_rfc3339_opts(SecondsFormat::Secs, true);
-    let policy = ctx.runtime.operation_policy();
+    let policy = ctx.runtime.base().operation_policy();
     let interrupted_drain = |timing_source: &str| {
         // The admission as that release recorded it.
         let input = json!({"review": {
@@ -794,8 +798,9 @@ fn clock_sweep_resumes_a_drain_captured_under_the_deprecated_review_switches() {
             "timing_source": timing_source,
             "crew_source": "built-in",
             "budget": policy.review_budget(),
-            "required_validation_commands": ctx.runtime.workflow_required_validation_commands(),
-            "baseline_commands": ctx.runtime.review_baseline_commands(),
+            "required_validation_commands":
+                ctx.runtime.base().workflow_required_validation_commands(),
+            "baseline_commands": orbit_core::runtime::review_baseline_commands(ctx.runtime.base()),
             "captured_at": "2026-10-01T00:00:00Z",
         }});
         let run = ctx
@@ -930,7 +935,8 @@ fn upgrade_quiesced_runs_stay_resumable_outside_the_failure_count() {
 
     let window =
         ReliabilityWindow::ending_at("1h", Utc::now() + Duration::minutes(1), Duration::hours(1));
-    let reliability = orbit_core::app::run::pipeline_reliability(&ctx.runtime, &window).unwrap();
+    let reliability =
+        orbit_core::app::run::pipeline_reliability(ctx.runtime.host(), &window).unwrap();
     let overall = serde_json::to_value(&reliability.job_runs.overall).unwrap();
     assert_eq!(overall["failed"], 1, "only the lost worker: {overall}");
     assert_eq!(overall["upgrade_paused"], 2, "{overall}");
@@ -1052,12 +1058,16 @@ fn clock_sweep_defers_an_upgrade_interrupted_run_while_its_claim_is_unreadable()
     // not a claim: the claim expression indexes (ORB-24411) refuse non-JSON.
     let coordination_row = |sql: &str| {
         ctx.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .connection()
             .lock()
             .unwrap()
-            .execute(sql, rusqlite::params![ctx.runtime.workspace_id().unwrap()])
+            .execute(
+                sql,
+                rusqlite::params![ctx.runtime.base().workspace_id().unwrap()],
+            )
             .unwrap()
     };
     coordination_row(
@@ -1103,9 +1113,10 @@ fn clock_sweep_defers_one_unreadable_upgrade_run_and_resumes_the_later_page() {
     // be parsed, which used to abort the tick before the older run.
     let older = upgrade_interrupted_run(&ctx, "test_pipeline", now - Duration::minutes(1), |_| {});
     let newer = upgrade_interrupted_run(&ctx, "test_pipeline", now, |_| {});
-    let workspace = ctx.runtime.workspace_id().unwrap();
+    let workspace = ctx.runtime.base().workspace_id().unwrap();
     let changed = ctx
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .connection()

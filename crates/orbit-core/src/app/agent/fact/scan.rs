@@ -1,6 +1,6 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
-use orbit_store::contract::InvocationQuery;
+use orbit_store::contract::{InvocationQuery, InvocationRecord};
 use orbit_types::task::TaskRelationType;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,7 +11,6 @@ use super::launches::AgentLaunchFacts;
 use super::model::{AgentFacts, RegressionLink, Runner, SCAN_DAYS};
 use super::review::judge_rejects;
 use super::stored::StoredFacts;
-use crate::OrbitRuntime;
 use crate::app::agent::attribution;
 use crate::app::agent::candidate::Candidates;
 use crate::app::agent::role::pilots::grade_all;
@@ -20,6 +19,14 @@ use crate::app::codebase::{
     landed_task_lines_changed, pilot_evidence,
 };
 use crate::app::task;
+use crate::runtime::Run;
+use crate::runtime::Stored;
+
+/// Per-run cost of the implementation invocations alone.
+type ImplementationCosts = BTreeMap<String, Option<f64>>;
+
+/// Per-run cost of every invocation, whatever its activity.
+type PilotRunCosts = BTreeMap<String, Option<f64>>;
 
 /// Scan the workspace once. A task whose history or comments cannot be read
 /// keeps its envelope facts rather than failing the whole view.
@@ -27,7 +34,8 @@ use crate::app::task;
 /// so a scan can run them beside the task list itself.
 struct HorizonTelemetry {
     runs: std::collections::BTreeMap<String, Vec<super::model::RunRecord>>,
-    run_costs: std::collections::BTreeMap<String, Option<f64>>,
+    run_costs: ImplementationCosts,
+    pilot_run_costs: PilotRunCosts,
     leaves: Vec<crate::unit::distributed::LeafSettlement>,
     late_claims: Vec<crate::unit::distributed::LateClaimAttribution>,
 }
@@ -36,12 +44,12 @@ struct HorizonTelemetry {
 /// claim settlements. Each degrades to empty on a failed read, as it did
 /// inline.
 fn horizon_telemetry(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     horizon: DateTime<Utc>,
     computed_at: DateTime<Utc>,
 ) -> HorizonTelemetry {
     let runs = implementation_runs(runtime, horizon);
-    let run_costs = run_costs(runtime, horizon, computed_at);
+    let (run_costs, pilot_run_costs) = run_costs(runtime, horizon, computed_at);
     let (leaves, late_claims) =
         crate::unit::distributed::scorecard_claims(runtime).unwrap_or_else(|error| {
             tracing::warn!(%error, "agent scorecards: claim settlements unreadable");
@@ -50,12 +58,13 @@ fn horizon_telemetry(
     HorizonTelemetry {
         runs,
         run_costs,
+        pilot_run_costs,
         leaves,
         late_claims,
     }
 }
 
-pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, OrbitError> {
+pub(in crate::app::agent) fn scan(runtime: &Run) -> Result<AgentFacts, OrbitError> {
     let computed_at = Utc::now();
     let horizon = computed_at - Duration::days(SCAN_DAYS);
     // The task list is the scan's longest single read; the horizon
@@ -63,21 +72,22 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
     // read on their own threads through the store's pooled readers while
     // it lists.
     let (tasks, telemetry, loaded_pilot_runs) = std::thread::scope(|scope| {
-        let telemetry = scope.spawn(|| horizon_telemetry(runtime, horizon, computed_at));
-        let pilot_load = scope.spawn(|| PilotRuns::load(runtime));
-        let tasks = task::list_task_metadata(runtime);
+        let telemetry = scope.spawn(|| horizon_telemetry(runtime.stored(), horizon, computed_at));
+        let pilot_load = scope.spawn(|| PilotRuns::load(runtime.host()));
+        let tasks = task::list_task_metadata(runtime.stored());
         let telemetry = telemetry
             .join()
-            .unwrap_or_else(|_| horizon_telemetry(runtime, horizon, computed_at));
+            .unwrap_or_else(|_| horizon_telemetry(runtime.stored(), horizon, computed_at));
         let pilot_runs = pilot_load
             .join()
-            .unwrap_or_else(|_| PilotRuns::load(runtime));
+            .unwrap_or_else(|_| PilotRuns::load(runtime.host()));
         (tasks, telemetry, pilot_runs)
     });
     let tasks = tasks?;
     let HorizonTelemetry {
         mut runs,
         run_costs,
+        pilot_run_costs,
         leaves,
         late_claims,
     } = telemetry;
@@ -129,9 +139,9 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
     for run in runs.values().flatten() {
         pulled.crew_models.note_recorded_pair(&run.runner);
     }
-    let candidates = Candidates::open(runtime);
+    let candidates = Candidates::open(runtime.base());
     let task_ids: Vec<String> = tasks.iter().map(|task| task.id.clone()).collect();
-    let mut stored = StoredFacts::load(runtime, &pulled, &task_ids);
+    let mut stored = StoredFacts::load(runtime.stored(), &pulled, &task_ids);
     let mut facts = Vec::new();
     for task in &tasks {
         if task.created_at < horizon && task.updated_at < horizon {
@@ -139,14 +149,14 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
         }
         // A human crew's task is operator work: its outcome scores no agent
         // crew, ranking or usage row.
-        if runtime.is_human_crew(task.crew.as_deref()) {
+        if runtime.host().is_human_crew(task.crew.as_deref()) {
             continue;
         }
         let id = task.id.to_string();
         let task_settlements = settlements.get(&id).map(Vec::as_slice).unwrap_or_default();
         let task_runs = runs.remove(&id).unwrap_or_default();
         let entry = stored.entry(
-            runtime,
+            runtime.stored(),
             task,
             task_settlements,
             &task_runs,
@@ -162,7 +172,7 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
     // logs; hand both over instead of paying for them twice.
     let history_stamps = stored.take_stamps();
     stored.save(
-        runtime,
+        runtime.stored(),
         facts
             .iter()
             .filter(|task| {
@@ -177,10 +187,10 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
     let mut pilots = grade_all(evidence);
     for task in &mut facts {
         for assessment in &mut task.warnings.assessments {
-            let runs = pilot_runs.get_or_insert_with(|| PilotRuns::load(runtime));
-            runs.prefetch_attribution_inputs(runtime);
+            let runs = pilot_runs.get_or_insert_with(|| PilotRuns::load(runtime.host()));
+            runs.prefetch_attribution_inputs(runtime.stored());
             assessment.run = runs.attribute(
-                runtime,
+                runtime.stored(),
                 &task.id,
                 assessment.run_id.as_deref(),
                 assessment.at,
@@ -192,12 +202,13 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
     let scanned: BTreeSet<&str> = facts.iter().map(|task| task.id.as_str()).collect();
     pilots.retain(|graded| scanned.contains(graded.task_id.as_str()));
     let ids = facts.iter().map(|task| task.id.clone()).collect();
-    let landed_lines = landed_task_lines_changed(runtime, &ids, horizon).unwrap_or_else(|error| {
-        tracing::warn!(%error, "agent scorecards: landed diff sizes unavailable");
-        BTreeMap::new()
-    });
-    let workspace_id = runtime.stores().jobs().workspace_id().to_string();
-    let snapshot = runtime.stores().host_store().read()?;
+    let landed_lines =
+        landed_task_lines_changed(runtime.stored(), &ids, horizon).unwrap_or_else(|error| {
+            tracing::warn!(%error, "agent scorecards: landed diff sizes unavailable");
+            BTreeMap::new()
+        });
+    let workspace_id = runtime.stored().stores().jobs().workspace_id().to_string();
+    let snapshot = runtime.stored().stores().host_store().read()?;
     let invocation_repo = snapshot.invocation();
     let invocations = invocation_repo.list_accounting_facts(
         &orbit_store::contract::InvocationAccountingQuery {
@@ -224,7 +235,7 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
     let launches = AgentLaunchFacts::from(launches);
     // Before attribution, so an attempt that launched no implementer is
     // charged no implementer problem.
-    mark_implementer_less_attempts(runtime, &mut facts, &invocations, &launches);
+    mark_implementer_less_attempts(runtime.stored(), &mut facts, &invocations, &launches);
     let (charges, credits) = attribution::attribute(&facts, &regressions, &pilots);
     Ok(AgentFacts {
         invocations,
@@ -234,10 +245,11 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
         tasks: facts,
         charges,
         run_costs,
+        pilot_run_costs,
         credits,
         regressions,
         landed_lines,
-        performance_types: runtime.task_types().to_vec(),
+        performance_types: runtime.base().task_types().to_vec(),
         pilots,
     })
 }
@@ -249,13 +261,13 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
 /// their history `stamps` for its own scan, so the codebase scan reuses
 /// both instead of listing and stamping again.
 pub(super) fn pilot_scan(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     runs: &mut Option<PilotRuns>,
     tasks: Vec<orbit_types::task::Task>,
     stamps: std::collections::BTreeMap<String, String>,
 ) -> PilotEvidence {
     match codebase_scan_with_tasks(runtime, tasks, stamps) {
-        Ok(codebase) => pilot_evidence(runtime, &codebase, runs),
+        Ok(codebase) => pilot_evidence(runtime.host(), &codebase, runs),
         Err(error) => {
             tracing::warn!(%error, "agent scorecards: codebase scan failed; pilots unscored");
             PilotEvidence::default()
@@ -266,10 +278,10 @@ pub(super) fn pilot_scan(
 /// The same provider/derived telemetry as Cost, grouped by workspace-local
 /// delivery run. Missing prices or a truncated read never become zero spend.
 pub(super) fn run_costs(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     horizon: DateTime<Utc>,
     until: DateTime<Utc>,
-) -> BTreeMap<String, Option<f64>> {
+) -> (ImplementationCosts, PilotRunCosts) {
     const LIMIT: usize = 100_000;
     let records = match runtime.workspace_invocation_records(InvocationQuery {
         since: Some(horizon),
@@ -282,21 +294,35 @@ pub(super) fn run_costs(
         Ok(records) if records.len() < LIMIT => records,
         Ok(_) => {
             tracing::warn!("agent scorecards: cost scan truncated; costs unavailable");
-            return BTreeMap::new();
+            return (BTreeMap::new(), BTreeMap::new());
         }
         Err(error) => {
             tracing::warn!(%error, "agent scorecards: costs unreadable");
-            return BTreeMap::new();
+            return (BTreeMap::new(), BTreeMap::new());
         }
     };
+    aggregate_costs(records)
+}
+
+fn aggregate_costs(records: Vec<InvocationRecord>) -> (ImplementationCosts, PilotRunCosts) {
     let mut costs = BTreeMap::new();
+    let mut pilot_costs = BTreeMap::new();
     for record in records {
         let cost = record
             .provider_cost_usd
             .or(record.derived_cost_usd)
             .filter(|cost| cost.is_finite() && *cost >= 0.0);
-        let total = costs.entry(record.job_run_id).or_insert(Some(0.0));
+        let total = pilot_costs
+            .entry(record.job_run_id.clone())
+            .or_insert(Some(0.0));
         *total = total.zip(cost).map(|(sum, cost)| sum + cost);
+        if matches!(
+            record.activity_id.as_str(),
+            "implement_one" | "agent_implement"
+        ) {
+            let total = costs.entry(record.job_run_id).or_insert(Some(0.0));
+            *total = total.zip(cost).map(|(sum, cost)| sum + cost);
+        }
     }
-    costs
+    (costs, pilot_costs)
 }

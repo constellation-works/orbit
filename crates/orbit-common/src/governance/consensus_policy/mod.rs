@@ -11,7 +11,7 @@ mod selector;
 mod table;
 
 pub use catalog::{ConsensusOperation, consensus_operation, consensus_operations};
-pub use floor::{floor_reason, resident_config_floor_reason};
+pub use floor::{act_floor_reason, floor_reason, resident_config_floor_reason};
 pub use orbit_types::workflow::ConsensusList;
 pub use selector::{Selector, SelectorValue, Specificity};
 pub use table::{

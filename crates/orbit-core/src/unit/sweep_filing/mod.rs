@@ -2,15 +2,12 @@
 //!
 //! `ci_failure` files CI failures as proposed repair tasks and admits piloted
 //! repairs to the backlog; `dependabot` files Dependabot, code scanning and
-//! secret scanning alerts. `duplicate_tasks` decides whether an existing task
+//! secret scanning alerts. `duplicate_task` decides whether an existing task
 //! already owns a finding. This module holds the helpers both sweeps share.
 
 mod ci_failure;
-
 mod dependabot;
-
-mod duplicate_tasks;
-
+mod duplicate_task;
 mod task_port;
 
 use orbit_common::OrbitError;
@@ -26,8 +23,8 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 
 pub(crate) use ci_failure::filing::file_ci_failure_tasks;
 pub(crate) use dependabot::consolidate::consolidate_code_scanning_tasks;
@@ -144,7 +141,7 @@ pub(crate) fn full_revision(value: &str) -> bool {
 /// follower's run is not in that store, so a missing run falls back to the
 /// owner's `landing_completed` note. A present run, merged or not, stays on
 /// the run-store result.
-pub(crate) fn landed_task_commit(runtime: &OrbitRuntime, task_id: &str) -> Option<String> {
+pub(crate) fn landed_task_commit(runtime: &Run, task_id: &str) -> Option<String> {
     match crate::app::run::find_task_delivery(runtime, task_id) {
         Ok(Some(observation)) => {
             return (observation.landing.status == LandingObservationStatus::Merged)
@@ -155,7 +152,7 @@ pub(crate) fn landed_task_commit(runtime: &OrbitRuntime, task_id: &str) -> Optio
         Ok(None) => {}
         Err(_) => return None,
     }
-    let history = task::get_task_history(runtime, task_id).ok()?;
+    let history = task::get_task_history(runtime.stored(), task_id).ok()?;
     owner_landing_commit(&history).filter(|commit| full_revision(commit))
 }
 

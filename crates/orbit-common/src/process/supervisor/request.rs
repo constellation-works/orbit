@@ -4,8 +4,8 @@ use std::process::ExitStatus;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use super::super::stopped_descendants::StoppedDescendant;
 use super::{OutputSink, ProcessStopCause};
+use crate::process::stopped_descendants::StoppedDescendant;
 
 /// What the supervisor writes to the child's stdin.
 #[derive(Debug, Clone, PartialEq, Eq)]

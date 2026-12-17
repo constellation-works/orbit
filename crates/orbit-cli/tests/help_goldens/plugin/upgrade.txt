@@ -18,7 +18,7 @@ Options:
       --grant <GRANTS>
           Permission grants authorizing the new manifest (comma-separated)
           
-          Complete permission grant set authorizing and enabling the new manifest (repeatable, comma-separated): fs, network, env_pass, orbit_tools, unsandboxed, agent_tools. Without it, widened requests disable the plugin and clear its grants. Scope fs to particular roots with `fs=<root>[,<root>]`, as `orbit plugin enable --grant` documents.
+          Complete permission grant set authorizing and enabling the new manifest (repeatable, comma-separated): fs, network, env_pass, orbit_tools, unsandboxed, agent_tools. Without it, widened requests disable the plugin and clear its grants. Scope fs to particular roots with `fs=<root>[,<root>]`, as documented in the installed Orbit skill reference `cli-flag-details.md`.
 
       --allow-build
           Consent to build this source on this host

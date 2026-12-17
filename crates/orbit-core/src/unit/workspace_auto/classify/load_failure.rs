@@ -6,14 +6,15 @@ use orbit_types::task::Task;
 use orbit_types::workflow::{ChildDispatchPhase, JobRunState, JobTargetType};
 use std::collections::BTreeMap;
 
-use super::super::drains::LEAF_JOB_NAME;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::unit::admission::PassError;
+use crate::unit::workspace_auto::drains::LEAF_JOB_NAME;
 
 /// Audit envelope of an activity that has started. The run projection turns
 /// this event into an activity step; failure finalization does not copy that
 /// step onto the job record.
 const STARTED_STEP_EVENT_TYPE: &str = "step.started";
+
 const STARTED_STEP_BODY_KIND: &str = "step_started";
 
 /// One task held for the rest of this drain after its leaf failed at load.
@@ -63,7 +64,7 @@ pub(in crate::unit::workspace_auto) fn retain_leaf_load_failure_holds(
 /// A started activity is an audit `step_started` event. When that event is
 /// present the leaf is not held, so ordinary handling re-admits its task.
 pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     drain_run_id: Option<&str>,
 ) -> Result<BTreeMap<String, LeafLoadFailureHold>, PassError> {
@@ -140,7 +141,7 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
 /// projection reconstructs as an activity step. The oldest matching envelope
 /// is enough; the pass does not read the rest of a long trail.
 fn failed_at_load(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     run: &orbit_types::workflow::JobRun,
 ) -> Result<bool, PassError> {
@@ -161,12 +162,13 @@ fn job_record_shows_only_load_diagnostic(run: &orbit_types::workflow::JobRun) ->
 
 /// Whether the run's audit trail records an activity that started.
 fn audit_records_started_step(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     run_id: &str,
 ) -> Result<bool, PassError> {
-    let rows = runtime
-        .list_v2_audit_events(V2AuditEventFilter {
+    let rows = crate::runtime::list_v2_audit_events(
+        runtime,
+        V2AuditEventFilter {
             run_id: Some(run_id.to_string()),
             source: Some("v2_envelope".to_string()),
             event_type: Some(STARTED_STEP_EVENT_TYPE.to_string()),
@@ -174,8 +176,9 @@ fn audit_records_started_step(
             limit: Some(1),
             oldest_first: true,
             ..Default::default()
-        })
-        .map_err(|error| PassError::store(action, "read leaf audit for load hold", error))?;
+        },
+    )
+    .map_err(|error| PassError::store(action, "read leaf audit for load hold", error))?;
     Ok(rows
         .iter()
         .any(|row| payload_names_started_step(&row.payload_json)))

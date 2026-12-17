@@ -2,8 +2,8 @@ use orbit_common::OrbitError;
 use orbit_store::contract::{ClaimInvocation, ClaimMutation, ClaimMutationResult, ClaimRun};
 use orbit_types::tool::ToolSessionContext;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::unit::distributed::ensure_distributed_mutation_available;
 
 /// Bind the follower's one local leaf run to its claim, `claimed → running`.
@@ -12,16 +12,16 @@ use crate::unit::distributed::ensure_distributed_mutation_available;
 /// run and refuses a different one, so a lost answer is safe to retry and a
 /// second leaf can never take over the attempt.
 pub fn serve_claim_bind(
-    rt: &OrbitRuntime,
+    rt: &Host,
     session: &ToolSessionContext,
     claim_id: &str,
     run_id: &str,
     ship: orbit_store::contract::AdmissionShipContract,
 ) -> Result<ClaimMutationResult, OrbitError> {
     ensure_distributed_mutation_available("orbit.drain.claim.bind")?;
-    crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt)?;
-    let machine = super::identity::session_caller_machine(rt, session)?;
-    let claim = super::identity::current_claim(rt, claim_id)?;
+    crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt.stored())?;
+    let machine = super::identity::session_caller_machine(rt.base(), session)?;
+    let claim = super::identity::current_claim(rt.stored(), claim_id)?;
     let run_id = run_id.trim();
     if run_id.is_empty() {
         return Err(OrbitError::InvalidInput("`run_id` is required".into()));

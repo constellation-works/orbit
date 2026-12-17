@@ -257,6 +257,7 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
             | DecisionVerb::Digest
             | DecisionVerb::ChannelRegister
             | DecisionVerb::ChannelList
+            | DecisionVerb::CouncilReport
             | DecisionVerb::ChannelRevoke
             | DecisionVerb::ChannelRotateKey
             | DecisionVerb::ApplyToolAllow

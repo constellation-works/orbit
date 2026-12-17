@@ -9,6 +9,7 @@ mod inherited_pipes {
     use std::time::Instant;
 
     const SERVER: &str = "server_readiness::inherited_pipes::server_child";
+
     const HOLDER: &str = "server_readiness::inherited_pipes::pipe_holder_child";
 
     // Rescue a broken implementation without leaving a blocked reader or helper
@@ -143,7 +144,7 @@ mod inherited_pipes {
     fn fixture(kind: Announcement) -> (tempfile::TempDir, BoundServer, UnixStream) {
         test_env::assert_child_test_exists(SERVER);
         test_env::assert_child_test_exists(HOLDER);
-        let temp = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir_in(test_env::short_socket_temp_dir("holder.sock")).unwrap();
         let socket = temp.path().join("holder.sock");
         let listener = UnixListener::bind(&socket).unwrap();
         listener.set_nonblocking(true).unwrap();

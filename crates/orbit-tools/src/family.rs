@@ -9,7 +9,7 @@
 //! action's fields rather than a handler's first failure.
 
 use orbit_common::OrbitError;
-use orbit_common::governance::tool_schema::tool_input_schema_for;
+use orbit_common::governance::tool_schema::tool_input_schema;
 use orbit_types::tool::{
     McpIdRouteDeclaration, TOOL_ACTION_FIELD, TOOL_MODE_FIELD, ToolFamily, ToolFamilyAction,
     ToolParam, ToolSchema, tool_family, tool_family_action,
@@ -58,10 +58,7 @@ impl Tool for FamilyTool {
 
     fn input_schema(&self) -> Option<Value> {
         let schema = self.schema();
-        Some(Value::Object(tool_input_schema_for(
-            &schema.name,
-            &schema.parameters,
-        )))
+        Some(Value::Object(tool_input_schema(&schema)))
     }
 
     /// The route its id-addressed actions declare. Every action that
@@ -112,7 +109,7 @@ type MergedParam<'a> = (String, Vec<(&'a str, String)>, usize, Option<Vec<String
 fn family_description(family: &ToolFamily) -> &'static str {
     match family.name {
         "orbit.task.recover" => {
-            "Recovery for stuck claims, blocked deliveries, handoffs and reviews."
+            "Recovery for stuck claims, blocked deliveries, handoffs and reviews. Action fields: installed Orbit skill `references/tool-surface-registry-drain.md`."
         }
         "orbit.run" => "List, show, observe or resume workflow runs.",
         "orbit.workflow" => {
@@ -125,7 +122,7 @@ fn family_description(family: &ToolFamily) -> &'static str {
         }
         "orbit.friction" => "Record a friction, or update one.",
         "orbit.task.artifact" => {
-            "Read/attach artifacts; list via `orbit.task.show` (`fields: [\"artifacts\"]`)."
+            "Artifacts: `get` returns bytes inline; save via `orbit task artifact get --out`. List via `orbit.task.show` (`fields: [\"artifacts\"]`)."
         }
         _ => "",
     }
@@ -240,6 +237,11 @@ fn family_schema(family: &ToolFamily, members: &[FamilyMember]) -> ToolSchema {
         description: family_description(family).to_string(),
         parameters,
         builtin: true,
+        additional_properties: Some(
+            members
+                .iter()
+                .any(|member| member.schema.additional_properties.unwrap_or(true)),
+        ),
     }
 }
 
@@ -376,14 +378,16 @@ pub(crate) fn validate_family_action_value(
     })
 }
 
-/// Validate the `action` field before task-id routing for task families.
-/// Other families are checked after workspace routing when their operation is
-/// resolved, preserving their advertised selector refusal.
+/// Validate family actions before routing when the family needs its action to
+/// select a workspace, or when workspace selection is optional for the family.
 pub fn validate_family_action(name: &str, input: &Value) -> Result<(), OrbitError> {
     let Some(family) = tool_family(name) else {
         return Ok(());
     };
-    if !matches!(family.name, "orbit.task.recover" | "orbit.task.artifact") {
+    if !matches!(
+        family.name,
+        "orbit.task.recover" | "orbit.task.artifact" | "orbit.decision"
+    ) {
         return Ok(());
     }
     validate_family_action_value(family, input).map(|_| ())

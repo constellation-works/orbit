@@ -3,8 +3,12 @@
 //
 // Renders `GET /api/doctor`: the `orbit doctor` checks for the selected
 // workspace on the selected host, with the same fields as `orbit doctor
-// --json`. The panel is read-only. A repair is a CLI command the remediation
-// names, which the panel offers to copy; the endpoint takes no fix flag.
+// --json`. A repair is a CLI command the remediation names, which the panel
+// offers to copy; the endpoint takes no fix flag. A remediation that is one
+// Orbit call carries it as `call` (operator acts §9, stage 8): its command
+// gets a Run button in place of the copy button. A press reads the call's act
+// card as the check reads now, shows it, and on Run makes the call once as the
+// operator; the result or the refusal shows on the row, and doctor runs again.
 //
 // Doctor is slow enough (seconds on a large host) that the dashboard never
 // runs it on its poll. Opening the view asks for a recent report, which the
@@ -23,16 +27,20 @@ import {
   copyWithFeedback,
   detailsPanel,
   el,
+  fetchJson,
   formatAge,
   formatDateTime,
+  hostWriteRefusal,
   isAggregateView,
   onWorkspaceChange,
+  postJson,
   pinnedInfoHint,
   renderPanelPlaceholder,
   syncNodes,
   setBadgeDescription,
   setRailCountText,
 } from './common.js';
+import { confirmActPress } from './act-press.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -49,7 +57,7 @@ const QUIET_STATUSES = new Set(["ok", "info", "skipped"]);
 // Matches the `.doctor-triage` breakpoint in health.css.
 const NARROW_LAYOUT = window.matchMedia("(max-width: 900px)");
 
-const PANEL_HINT = "Read-only: repairs run with the CLI. Refresh runs doctor again; otherwise this is the cached result.";
+const PANEL_HINT = "Repairs run with the CLI, except a fix that is one Orbit call, which Run makes as the operator. Refresh runs doctor again; otherwise this is the cached result.";
 
 // The report shown, for the host and workspace visit it was read in, with the
 // request that read it (see `supersedes`).
@@ -64,12 +72,19 @@ let issued = 0;
 let selectedKey = null;
 // The rows of the rendered report by selection key.
 let rowsByKey = new Map();
+// Check name → { state: "applied" | "refused", text }: the last press's
+// outcome on that check's row, kept across the rebuilds a refresh makes.
+const pressOutcomes = new Map();
+// Checks whose remediation press is in flight: one press per check at a time.
+const presses = new Set();
 
 onWorkspaceChange(() => {
   current = null;
   failure = null;
   running = null;
   selectedKey = null;
+  pressOutcomes.clear();
+  presses.clear();
   setHealthRailCount(null);
 });
 
@@ -295,8 +310,10 @@ function renderMeta() {
 }
 
 /// A remediation with each backtick-quoted command shown as code and given
-/// its own copy button. An unmatched backtick stays literal text.
-function remediationChildren(text) {
+/// its own copy button, except the command the row's `call` makes, which gets
+/// a Run button instead. An unmatched backtick stays literal text.
+function remediationChildren(text, row) {
+  const call = callOf(row);
   const parts = String(text).split("`");
   if (parts.length % 2 === 0) {
     const tail = parts.splice(parts.length - 2, 2).join("`");
@@ -309,6 +326,10 @@ function remediationChildren(text) {
       children.push(part);
       return;
     }
+    if (call && part === call.command) {
+      children.push(el("span", { class: "doctor-command" }, [el("code", { text: part }), runButton(row, call)]));
+      return;
+    }
     const copy = el("button", { class: "doctor-copy", text: "copy", "aria-description": `Copy: ${part}`, type: "button" });
     copy.setAttribute("aria-live", "polite");
     copy.setAttribute("aria-label", `Copy command ${part}`);
@@ -316,6 +337,106 @@ function remediationChildren(text) {
     children.push(el("span", { class: "doctor-command" }, [el("code", { text: part }), copy]));
   });
   return children;
+}
+
+/// The row's one-call remediation, when its remediation text quotes it.
+function callOf(row) {
+  const call = row && row.call;
+  if (!call || typeof call.command !== "string" || typeof call.tool !== "string" || !call.tool) return null;
+  return String(row.remediation || "").includes(`\`${call.command}\``) ? call : null;
+}
+
+function runButton(row, call) {
+  const refusal = hostWriteRefusal();
+  const run = el("button", {
+    class: "doctor-run",
+    type: "button",
+    text: presses.has(row.check) ? "running…" : "run",
+    "aria-description": refusal ? `Run — ${refusal}` : `Show the ${call.tool} call this fix makes, then make it as the operator`,
+  });
+  run.setAttribute("aria-label", `Run ${call.command}`);
+  run.disabled = Boolean(refusal) || presses.has(row.check);
+  run.addEventListener("click", () => { void pressRemediation(row); });
+  return run;
+}
+
+function outcomeNode(check, outcome) {
+  const dismiss = el("button", { class: "doctor-copy", type: "button", text: "dismiss", "aria-description": "Hide this outcome" });
+  dismiss.addEventListener("click", () => {
+    pressOutcomes.delete(check);
+    redrawDetail();
+  });
+  const node = el("div", { class: `doctor-outcome ${outcome.state}` }, [
+    el("span", { class: "doctor-outcome-text", text: outcome.text }),
+    dismiss,
+  ]);
+  node.setAttribute("role", outcome.state === "refused" ? "alert" : "status");
+  return node;
+}
+
+/// Build the shown check's pane again, for an outcome or a press that the
+/// report itself did not change.
+function redrawDetail() {
+  const triage = triageNode();
+  const detail = triage && triage.querySelector(".doctor-detail");
+  if (!detail) return;
+  detail.dataset.shown = "";
+  applySelection(triage);
+}
+
+function refusalText(error) {
+  const message = error && error.message ? error.message : String(error);
+  return error && error.code ? `Refused (${error.code}): ${message}` : `Refused: ${message}`;
+}
+
+/// Read the check's remediation card as the check reads now, show it, and on
+/// Run make the call the card showed. The server runs the check again and
+/// refuses a call that moved, so a stale card runs nothing; the tool's own
+/// refusal comes back as its message and shows on the row unchanged. A call
+/// that applied runs doctor again, so the row shows what it fixed.
+async function pressRemediation(row) {
+  const check = row.check;
+  if (presses.has(check) || hostWriteRefusal()) return;
+  const visit = captureWorkspaceVisit();
+  const path = `/api/doctor/remediations/${encodeURIComponent(check)}`;
+  presses.add(check);
+  pressOutcomes.delete(check);
+  redrawDetail();
+  const settle = (outcome) => {
+    presses.delete(check);
+    if (outcome) pressOutcomes.set(check, outcome);
+    selectedKey = keyOfCheck(check) || selectedKey;
+    redrawDetail();
+  };
+  let shown;
+  try {
+    shown = await fetchJson(visit.path(path));
+  } catch (error) {
+    if (visit.isCurrent()) settle({ state: "refused", text: refusalText(error) });
+    return;
+  }
+  if (!visit.isCurrent()) return;
+  const confirmed = await confirmActPress({ title: `Run the ${check} fix?`, shown });
+  if (!visit.isCurrent()) return;
+  if (!confirmed) {
+    settle(null);
+    return;
+  }
+  try {
+    await postJson(visit.path(`${path}/run`), { tool: shown.tool, input: shown.input });
+  } catch (error) {
+    if (visit.isCurrent()) settle({ state: "refused", text: refusalText(error) });
+    return;
+  }
+  if (!visit.isCurrent()) return;
+  settle({ state: "applied", text: `Applied: ${shown.command || shown.tool}` });
+  void load("refresh");
+}
+
+/// The selection key of the first row of `check` in the rendered report.
+function keyOfCheck(check) {
+  for (const [key, row] of rowsByKey) if (row.check === check) return key;
+  return null;
 }
 
 function statusClass(row) {
@@ -372,9 +493,10 @@ function detailChildren(row) {
     row.remediation
       ? el("div", { class: "doctor-remediation" }, [
         el("span", { class: "doctor-remediation-label", text: "Fix" }),
-        el("span", { class: "doctor-remediation-text" }, remediationChildren(row.remediation)),
+        el("span", { class: "doctor-remediation-text" }, remediationChildren(row.remediation, row)),
       ])
       : null,
+    pressOutcomes.has(row.check) ? outcomeNode(row.check, pressOutcomes.get(row.check)) : null,
     el("p", { class: "doctor-message", text: row.message || "" }),
   ];
 }
@@ -394,6 +516,12 @@ function applySelection(triage = triageNode()) {
   const fold = triage.querySelector(".doctor-passing");
   const rows = [...triage.querySelectorAll(".doctor-row")];
   const showing = (row) => !(fold && fold.contains(row)) || fold.open;
+  // A check a press just fixed moves into the passing fold; its outcome
+  // stays in view.
+  const pressed = rows.find((row) => row.dataset.check === selectedKey);
+  if (pressed && fold && !fold.open && fold.contains(pressed) && pressOutcomes.has(rowsByKey.get(selectedKey)?.check)) {
+    fold.open = true;
+  }
   let chosen = rows.find((row) => row.dataset.check === selectedKey && showing(row));
   if (!chosen) {
     selectedKey = null;

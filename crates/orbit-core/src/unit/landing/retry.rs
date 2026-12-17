@@ -39,9 +39,10 @@ use orbit_types::workflow::handoff::{LandingAttemptState, LandingRetryRequest};
 use super::attempt;
 use super::dispatch;
 use super::{LANDING_JOB, LandingDispatch};
-use crate::OrbitRuntime;
+use crate::app::review::operator_input;
 use crate::app::task;
-use crate::application::operator_input;
+use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// Retry a stopped, terminal-job dispatched, or uncertain landing under
 /// trusted operator authority. The store proves exact terminal owner-job
@@ -49,7 +50,7 @@ use crate::application::operator_input;
 /// `owner_workspace_id` is explicit and must identify this owner partition.
 /// Replaying a receipt returns its original run even after it settles.
 pub(crate) fn retry_handoff_as_operator(
-    rt: &OrbitRuntime,
+    rt: &Run,
     owner_workspace_id: &str,
     request: &LandingRetryRequest,
     actor: &str,
@@ -62,18 +63,18 @@ pub(crate) fn retry_handoff_as_operator(
 /// by `retry_handoff_as_operator`; the owner's automatic waiting-gate retry
 /// calls this directly with its own internal keys.
 pub(super) fn reserve_landing_retry(
-    rt: &OrbitRuntime,
+    rt: &Run,
     owner_workspace_id: &str,
     request: &LandingRetryRequest,
     actor: &str,
 ) -> Result<LandingDispatch, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
-    if actor.trim().is_empty() || rt.workspace_id()? != owner_workspace_id {
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    if actor.trim().is_empty() || rt.base().workspace_id()? != owner_workspace_id {
         return Err(OrbitError::CapabilityDenied(
             "explicit current owner workspace and operator required".into(),
         ));
     }
-    let tasks = rt.stores().tasks();
+    let tasks = rt.stored().stores().tasks();
     let receipt = tasks.landing_retry_receipt(&request.handoff_id, &request.request_key)?;
     if let Some(receipt) = &receipt {
         if receipt.request != *request || receipt.actor != actor {
@@ -82,7 +83,7 @@ pub(super) fn reserve_landing_retry(
             ));
         }
         let key = format!("landing:{}:{}", request.handoff_id, receipt.attempt);
-        if let Some(run_id) = rt.stores().jobs().automation_job_for_key(&key)? {
+        if let Some(run_id) = rt.stored().stores().jobs().automation_job_for_key(&key)? {
             // Advisory replay is never new launch authority. A lost attach
             // is recovered by the normal pending outbox dispatch as well.
             let attempt = tasks
@@ -90,7 +91,7 @@ pub(super) fn reserve_landing_retry(
                 .ok_or_else(|| super::attempt::missing_attempt(&request.handoff_id))?;
             if attempt.job_run_id.is_none()
                 && attempt.state == LandingAttemptState::Dispatched
-                && let Err(error) = attach_retry_job(rt, request, &run_id)
+                && let Err(error) = attach_retry_job(rt.host(), request, &run_id)
             {
                 tracing::warn!(
                     %error, %run_id,
@@ -106,14 +107,14 @@ pub(super) fn reserve_landing_retry(
             });
         }
     }
-    let (claim, accepted) = task::landing_claim(rt, &request.handoff_id)?;
+    let (claim, accepted) = task::landing_claim(rt.stored(), &request.handoff_id)?;
     if claim.claim.phase != ExecutionClaimPhase::HandedOff || claim.landing_invalidated {
         return Err(OrbitError::claim_refused(ClaimRefusalKind::StaleClaim));
     }
-    let prior = attempt::landing_attempt(rt, &request.handoff_id)?
+    let prior = attempt::landing_attempt(rt.stored(), &request.handoff_id)?
         .ok_or_else(|| super::attempt::missing_attempt(&request.handoff_id))?;
     // Reconcile the prior owner-local job, never the immutable foreign leaf.
-    if receipt.is_none() && dispatch::landing_job_is_live(rt, &prior)? {
+    if receipt.is_none() && dispatch::landing_job_is_live(rt.stored(), &prior)? {
         // A same-key caller may have reserved and attached between our
         // receipt peek and this job read. Resolve that receipt; an
         // independent request still receives the live-job refusal.
@@ -135,7 +136,7 @@ pub(super) fn reserve_landing_retry(
     )
     .with_handoff_observation(observation);
     if let Err(error) = task::mutate_execution_claim(
-        rt,
+        rt.host(),
         Some(&context),
         &format!("landing-retry:{}", request.request_key),
         &ClaimMutation::RetryLanding(request.clone()),
@@ -146,6 +147,7 @@ pub(super) fn reserve_landing_retry(
         if let Some(recorded) =
             tasks.landing_retry_receipt(&request.handoff_id, &request.request_key)?
             && rt
+                .stored()
                 .stores()
                 .jobs()
                 .automation_job_for_key(&format!(
@@ -172,7 +174,7 @@ pub(super) fn reserve_landing_retry(
         &format!("landing:{}:{}", request.handoff_id, receipt.attempt),
         orbit_types::workflow::JobRunTrigger::cli(),
     )?;
-    attach_retry_job(rt, request, &result.run_id)?;
+    attach_retry_job(rt.host(), request, &result.run_id)?;
     Ok(LandingDispatch {
         handoff_id: request.handoff_id.clone(),
         task_id: claim.claim.task_id,
@@ -183,24 +185,24 @@ pub(super) fn reserve_landing_retry(
 }
 
 fn attach_retry_job(
-    rt: &OrbitRuntime,
+    rt: &Host,
     request: &LandingRetryRequest,
     run_id: &str,
 ) -> Result<(), OrbitError> {
-    let (claim, _) = task::landing_claim(rt, &request.handoff_id)?;
+    let (claim, _) = task::landing_claim(rt.stored(), &request.handoff_id)?;
     // A worker may finish before the submitter receives its reply. The
     // run key is already durable; a settled attempt needs no launch attach.
     if claim.claim.phase == ExecutionClaimPhase::Landed {
         return Ok(());
     }
-    if let Some(attempt) = attempt::landing_attempt(rt, &request.handoff_id)?
+    if let Some(attempt) = attempt::landing_attempt(rt.stored(), &request.handoff_id)?
         && attempt.state == LandingAttemptState::Stopped
     {
         return Ok(());
     }
     task::mutate_execution_claim(
         rt,
-        Some(&attempt::landing_invocation(rt, &claim)),
+        Some(&attempt::landing_invocation(rt.base(), &claim)),
         &format!("landing-retry-attach:{}:{run_id}", request.request_key),
         &ClaimMutation::AttachLandingRetry {
             handoff_id: request.handoff_id.clone(),

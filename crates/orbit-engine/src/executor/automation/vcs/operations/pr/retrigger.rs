@@ -13,9 +13,16 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::input::{required_string, valid_expected_remote_sha};
-use super::super::process::{execute, execute_with_transient_retry};
-use super::super::{DEFAULT_TIMEOUT_MS, GITHUB_TRANSIENT_ATTEMPTS, GITHUB_TRANSIENT_RETRY_DELAY};
+use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::operations::input::{
+    required_string, valid_expected_remote_sha,
+};
+use crate::executor::automation::vcs::operations::process::{
+    execute, execute_with_transient_retry,
+};
+use crate::executor::automation::vcs::operations::{
+    DEFAULT_TIMEOUT_MS, GITHUB_TRANSIENT_ATTEMPTS, GITHUB_TRANSIENT_RETRY_DELAY,
+};
 
 /// What the pull request reported before or after the re-trigger.
 struct Observed {
@@ -25,7 +32,7 @@ struct Observed {
 }
 
 fn observe(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     number: &str,
 ) -> Result<Observed, OrbitError> {
@@ -64,7 +71,7 @@ fn observe(
 
 /// Workflow runs the forge reports for exactly `head_sha`, in any state.
 fn head_workflow_runs(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     head_sha: &str,
 ) -> Result<u64, OrbitError> {
@@ -95,7 +102,7 @@ fn head_workflow_runs(
 /// when the pull request is not open and ready at that head. After the
 /// mutation it confirms the pull request is open again on the same head.
 pub(in crate::executor::automation::vcs::operations) fn pr_retrigger_checks(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let number = required_string(input, "pr")?;
@@ -155,7 +162,9 @@ pub(in crate::executor::automation::vcs::operations) fn pr_retrigger_checks(
             Err(error) => {
                 reopened = Some(error);
                 if attempt < GITHUB_TRANSIENT_ATTEMPTS {
-                    super::super::super::remote_probe::fixed_wait(GITHUB_TRANSIENT_RETRY_DELAY);
+                    crate::executor::automation::vcs::remote_probe::fixed_wait(
+                        GITHUB_TRANSIENT_RETRY_DELAY,
+                    );
                 }
             }
         }

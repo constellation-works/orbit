@@ -11,7 +11,7 @@ use orbit_core::test_support::fixture_store::contract::InvocationInsertParams;
 use orbit_types::task::{
     TaskComplexity, TaskEventRowV2, TaskRelation, TaskRelationType, TaskStatus, TaskType,
 };
-use orbit_types::telemetry::{InvocationTrace, ToolCallTrace};
+use orbit_types::telemetry::{InvocationTrace, TokenUsage, ToolCallTrace};
 use orbit_types::workflow::PipelineState;
 use orbit_types::workflow::{JobRunState, JobRunStep, JobTargetType};
 use serde_json::{Value, json};
@@ -32,7 +32,7 @@ fn diff_stats_keeps_named_crews_distinct_from_attribution_buckets() {
             };
 
             let fixture = Fixture::new();
-            let store = fixture.runtime.sqlite_store().unwrap();
+            let store = fixture.runtime.stored().sqlite_store().unwrap();
             let now = Utc::now();
             let deliveries = [
                 (Some("other"), 2),
@@ -162,6 +162,7 @@ fn record_run(
     outcome(fixture, run, at, JobRunState::Success, "performed");
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.into(),
@@ -179,6 +180,7 @@ fn record_run(
         .unwrap();
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -200,8 +202,8 @@ fn outcome(fixture: &Fixture, name: &str, at: DateTime<Utc>, state: JobRunState,
     pipeline.pipeline["commit"] = json!({
         "phase": "commit", "decision": decision, "committed": decision == "performed",
     });
-    let store = fixture.runtime.sqlite_store().unwrap();
-    let workspace = fixture.runtime.workspace_id().unwrap();
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
+    let workspace = fixture.runtime.base().workspace_id().unwrap();
     store
         .write(|tx| tx.job_run().put(&workspace, &run, Some(&pipeline)))
         .unwrap();
@@ -296,6 +298,7 @@ fn implement_one_outcome_filters_every_aggregation_and_retry_attempt() {
             foreign_pipeline.pipeline["commit"] = json!({"decision":"performed", "committed":true});
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
@@ -303,13 +306,13 @@ fn implement_one_outcome_filters_every_aggregation_and_retry_attempt() {
                         .put("foreign", &foreign, Some(&foreign_pipeline))
                 })
                 .unwrap();
-            fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
+            fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
             tx.connection().execute("DELETE FROM job_run_states WHERE workspace_id = 'ws_http_fixture' AND run_id = 'unknown'", [])
                 .map_err(|e| orbit_common::OrbitError::Store(e.to_string()))?;
             Ok(())
         }).unwrap();
 
-            fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
+            fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
                 tx.connection().execute("UPDATE job_runs SET commit_decision = NULL, commit_committed = NULL WHERE workspace_id = 'ws_http_fixture' AND run_id = 'unknown'", [])
                     .map_err(|e| orbit_common::OrbitError::Store(e.to_string()))?;
                 Ok(())
@@ -384,7 +387,7 @@ pub(super) fn rewrite_task_events(
 pub(super) fn task_events_path(fixture: &Fixture, task: &str) -> std::path::PathBuf {
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
+            &fixture.runtime.base().global_root(),
         ),
     )
     .unwrap();
@@ -875,8 +878,8 @@ fn succeeded_durations_survive_run_gc_and_upgrade_backfill() {
                 record_run(&fixture, name, None, 20, at, None);
                 outcome(&fixture, name, at, JobRunState::Success, decision);
                 if name == "not-committed" {
-                    let store = fixture.runtime.sqlite_store().unwrap();
-                    let workspace = fixture.runtime.workspace_id().unwrap();
+                    let store = fixture.runtime.stored().sqlite_store().unwrap();
+                    let workspace = fixture.runtime.base().workspace_id().unwrap();
                     let jobs = orbit_core::runtime::JobRuns::new(store, workspace);
                     let mut state = jobs.read_run_state(name).unwrap().unwrap();
                     state.pipeline["commit"]["committed"] = json!(false);
@@ -885,6 +888,7 @@ fn succeeded_durations_survive_run_gc_and_upgrade_backfill() {
             }
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .with_transaction(|tx| {
@@ -902,6 +906,7 @@ fn succeeded_durations_survive_run_gc_and_upgrade_backfill() {
             record_run(&fixture, "new-committed", None, 30, at, None);
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .with_transaction(|tx| {
@@ -921,7 +926,7 @@ fn succeeded_durations_survive_run_gc_and_upgrade_backfill() {
             let before = read();
             assert_eq!(before["current"]["all"]["n"], 2);
             assert_eq!(before["slowest"].as_array().unwrap().len(), 2);
-            let gc = gc::gc_runs(&fixture.runtime, true, Some(60)).unwrap();
+            let gc = gc::gc_runs(fixture.runtime.stored(), true, Some(60)).unwrap();
             assert_eq!(gc.runs_archived, 4);
             // Reopening must not erase outcomes for already-archived runs.
             super::support::upgrade_retention_analytics(&fixture);
@@ -1089,8 +1094,15 @@ fn delivery_friction_lists_done_crews_for_non_history_families() {
 /// One invocation linked to `task`, recorded now, with `cost` as its provider
 /// cost (`None` for an invocation that reported none).
 fn record_spend(fixture: &Fixture, run: &str, task: &str, cost: Option<f64>) {
+    record_spend_at(fixture, run, task, cost, Utc::now());
+}
+
+/// [`record_spend`] stamped at `at`, so an invocation can predate every counted
+/// row of an all-time window.
+fn record_spend_at(fixture: &Fixture, run: &str, task: &str, cost: Option<f64>, at: DateTime<Utc>) {
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.into(),
@@ -1104,6 +1116,22 @@ fn record_spend(fixture: &Fixture, run: &str, task: &str, cost: Option<f64>) {
                 provider_cost_usd: cost,
                 ..Default::default()
             },
+        })
+        .unwrap();
+    fixture
+        .runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .with_transaction(|tx| {
+            tx.connection()
+                .execute(
+                    "UPDATE invocations SET ts = ?1
+                     WHERE id = (SELECT MAX(id) FROM invocations WHERE job_run_id = ?2)",
+                    (at.to_rfc3339(), run),
+                )
+                .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
+            Ok(())
         })
         .unwrap();
 }
@@ -1187,6 +1215,269 @@ fn delivery_friction_withholds_rates_over_partial_cost_and_token_coverage() {
     );
 }
 
+/// One invocation linked to `task` that names a priced model and measured
+/// token usage but recorded no provider cost, so the price table derives it.
+fn record_priced_spend(fixture: &Fixture, run: &str, task: &str, model: &str) {
+    fixture
+        .runtime
+        .stored()
+        .insert_invocation_trace_record(&InvocationInsertParams {
+            agent_execution_id: None,
+            job_run_id: run.into(),
+            account: None,
+            activity_id: "implement_one".into(),
+            agent: "codex".into(),
+            provider: None,
+            model: Some(model.into()),
+            task_ids: vec![task.to_string()],
+            trace: InvocationTrace {
+                usage: TokenUsage {
+                    input: 100_000,
+                    output: 10_000,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        })
+        .unwrap();
+}
+
+/// A cost cell counts an invocation with no provider cost at its table-derived
+/// cost, so a cohort whose invocations are all priced keeps its rate; only an
+/// invocation with neither cost stays out and withholds the rate [ORB-37796].
+#[test]
+fn delivery_friction_prices_cost_from_the_table_when_no_provider_cost() {
+    isolated(
+        "metrics_trends::delivery_friction_prices_cost_from_the_table_when_no_provider_cost",
+        || {
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            let mut luna = Vec::new();
+            for hours in 1..=2 {
+                let task = add_crewed_task(&fixture, "luna");
+                close_at(
+                    &fixture,
+                    &task,
+                    TaskStatus::Done,
+                    now - Duration::hours(hours),
+                );
+                luna.push(task);
+            }
+            let unpriced = add_crewed_task(&fixture, "sol");
+            close_at(
+                &fixture,
+                &unpriced,
+                TaskStatus::Done,
+                now - Duration::hours(3),
+            );
+            record_priced_spend(&fixture, "luna-a", &luna[0], "gpt-6-luna");
+            record_priced_spend(&fixture, "luna-b", &luna[1], "gpt-6-luna");
+            record_spend(&fixture, "sol-a", &unpriced, None);
+
+            let server = fixture.server(false);
+            let cost = |crew: &str| {
+                let response = json_ok(server.get(&format!(
+                    "/api/diagnostics/delivery_friction?since=24h&families=cost{crew}&{WS}"
+                )));
+                response["families"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|family| family["family"] == "cost")
+                    .unwrap_or_else(|| panic!("cost in {response}"))["total"]
+                    .clone()
+            };
+
+            // Every invocation in the luna cohort is priced: the cell is complete
+            // and its per-task rate is populated.
+            let luna = cost("&crew=luna");
+            assert_eq!(luna["denominator"], 2, "{luna}");
+            assert_eq!(luna["covered_invocations"], 2, "{luna}");
+            assert_eq!(luna["excluded_invocations"], 0, "{luna}");
+            assert_eq!(luna["rate_withheld"], false, "{luna}");
+            assert!(luna["count"].as_f64().unwrap() > 0.0, "{luna}");
+            assert!(luna["rate"].as_f64().unwrap() > 0.0, "{luna}");
+
+            // The unpriced invocation is left out, so the all-crew cell is partial
+            // and its rate stays withheld.
+            let all = cost("");
+            assert_eq!(all["denominator"], 3, "{all}");
+            assert_eq!(all["covered_invocations"], 2, "{all}");
+            assert_eq!(all["excluded_invocations"], 1, "{all}");
+            assert_eq!(all["rate_withheld"], true, "{all}");
+            assert!(all["rate"].is_null(), "{all}");
+
+            let sol = cost("&crew=sol");
+            assert_eq!(sol["covered_invocations"], 0, "{sol}");
+            assert_eq!(sol["excluded_invocations"], 1, "{sol}");
+            assert!(sol["rate"].is_null(), "{sol}");
+        },
+    );
+}
+
+/// The `families` entry for `key` in a delivery-friction response.
+fn friction_family<'a>(response: &'a Value, key: &str) -> &'a Value {
+    response["families"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|family| family["family"] == key)
+        .unwrap_or_else(|| panic!("{key} in {response}"))
+}
+
+/// An all-time window opens at the oldest sample it reads, excluded invocations
+/// included. An unpriced invocation older than every counted row stays in the
+/// first bucket and the coverage counts, and withholds the rate, while the
+/// measured sum is kept. An explicit window and the crew or complexity filters
+/// still leave out the rows they do not cover [ORB-37825].
+#[test]
+fn delivery_friction_all_time_counts_an_exclusion_older_than_every_counted_row() {
+    isolated(
+        "metrics_trends::delivery_friction_all_time_counts_an_exclusion_older_than_every_counted_row",
+        || {
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            let sol = add_crewed_task(&fixture, "sol");
+            close_at(&fixture, &sol, TaskStatus::Done, now - Duration::hours(2));
+            let haiku = add_crewed_task(&fixture, "haiku");
+            close_at(&fixture, &haiku, TaskStatus::Done, now - Duration::hours(1));
+            record_spend_at(&fixture, "sol-old", &sol, None, now - Duration::days(10));
+            record_spend_at(
+                &fixture,
+                "haiku-a",
+                &haiku,
+                Some(2.0),
+                now - Duration::hours(1),
+            );
+            record_spend_at(
+                &fixture,
+                "haiku-b",
+                &haiku,
+                Some(3.0),
+                now - Duration::hours(2),
+            );
+
+            let server = fixture.server(false);
+            let cost_total = |query: &str| {
+                let response = json_ok(server.get(&format!(
+                    "/api/diagnostics/delivery_friction?families=cost&{query}&{WS}"
+                )));
+                friction_family(&response, "cost")["total"].clone()
+            };
+
+            // The measured sum is kept. The old exclusion is counted, so it
+            // withholds the rate instead of reading as full coverage.
+            let all = cost_total("since=all");
+            assert_f64(&all["count"], 5.0);
+            assert_eq!(all["denominator"], 2, "{all}");
+            assert_eq!(all["covered_invocations"], 2, "{all}");
+            assert_eq!(all["excluded_invocations"], 1, "{all}");
+            assert_eq!(all["rate_withheld"], true, "{all}");
+            assert!(all["rate"].is_null(), "{all}");
+
+            // The exclusion opens the first bucket; the priced rows are counted
+            // in later buckets.
+            let response = json_ok(server.get(&format!(
+                "/api/diagnostics/delivery_friction?since=all&families=cost,tokens&{WS}"
+            )));
+            let cost = friction_family(&response, "cost");
+            let points = cost["points"].as_array().unwrap();
+            assert_eq!(points[0]["excluded_invocations"], 1, "{cost}");
+            assert_eq!(points[0]["covered_invocations"], 0, "{cost}");
+            let covered: u64 = points
+                .iter()
+                .map(|cell| cell["covered_invocations"].as_u64().unwrap())
+                .sum();
+            assert_eq!(covered, 2, "{cost}");
+
+            // Tokens lose the same exclusion, so their rate is withheld too.
+            let tokens = friction_family(&response, "tokens");
+            assert_eq!(tokens["points"][0]["excluded_invocations"], 1, "{tokens}");
+            assert_eq!(tokens["total"]["rate_withheld"], true, "{tokens}");
+            assert!(tokens["total"]["rate"].is_null(), "{tokens}");
+
+            // An explicit window leaves the older invocation out.
+            let windowed = cost_total("since=24h");
+            assert_eq!(windowed["excluded_invocations"], 0, "{windowed}");
+            assert_eq!(windowed["rate_withheld"], false, "{windowed}");
+            assert_f64(&windowed["rate"], 2.5);
+
+            // The crew and complexity filters keep only the rows they admit.
+            let haiku_only = cost_total("since=all&crew=haiku");
+            assert_eq!(haiku_only["denominator"], 1, "{haiku_only}");
+            assert_eq!(haiku_only["excluded_invocations"], 0, "{haiku_only}");
+            assert_eq!(haiku_only["rate_withheld"], false, "{haiku_only}");
+            assert_f64(&haiku_only["rate"], 5.0);
+            let sol_only = cost_total("since=all&crew=sol");
+            assert_eq!(sol_only["covered_invocations"], 0, "{sol_only}");
+            assert_eq!(sol_only["excluded_invocations"], 1, "{sol_only}");
+            assert!(sol_only["rate"].is_null(), "{sol_only}");
+            let no_match = cost_total("since=all&complexity=hard");
+            assert_eq!(no_match["excluded_invocations"], 0, "{no_match}");
+            assert_eq!(no_match["covered_invocations"], 0, "{no_match}");
+        },
+    );
+}
+
+/// An all-time history with no counted row keeps every exclusion: the window
+/// opens at the oldest excluded invocation, and each one lands in its own bucket
+/// instead of vanishing when no done task or priced invocation anchors the
+/// window [ORB-37825].
+#[test]
+fn delivery_friction_all_time_keeps_an_excluded_only_history() {
+    isolated(
+        "metrics_trends::delivery_friction_all_time_keeps_an_excluded_only_history",
+        || {
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            // Open work has no terminal transition, so it counts no row.
+            let open = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
+                    title: "excluded-only friction fixture".into(),
+                    description: "delivery friction fixture".into(),
+                    complexity: TaskComplexity::Low,
+                    status: Some(TaskStatus::Backlog),
+                    crew: Some("sol".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id
+            .to_string();
+            for (run, days) in [("old", 10), ("mid", 4), ("new", 1)] {
+                record_spend_at(&fixture, run, &open, None, now - Duration::days(days));
+            }
+
+            let server = fixture.server(false);
+            let response = json_ok(server.get(&format!(
+                "/api/diagnostics/delivery_friction?since=all&families=cost,tokens&{WS}"
+            )));
+            for key in ["cost", "tokens"] {
+                let family = friction_family(&response, key);
+                assert_eq!(family["total"]["count"], 0.0, "{family}");
+                assert_eq!(family["total"]["covered_invocations"], 0, "{family}");
+                assert_eq!(family["total"]["excluded_invocations"], 3, "{family}");
+                assert_eq!(family["total"]["rate_withheld"], true, "{family}");
+                assert!(family["total"]["rate"].is_null(), "{family}");
+
+                // Six-hour buckets over ten days: each exclusion sits in its own
+                // bucket, and the oldest one opens the window.
+                let occupied: Vec<usize> = family["points"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, cell)| cell["excluded_invocations"] != 0)
+                    .map(|(index, _)| index)
+                    .collect();
+                assert_eq!(occupied.len(), 3, "{family}");
+                assert_eq!(occupied[0], 0, "{family}");
+            }
+        },
+    );
+}
+
 fn tool_call(seq: u32, name: &str, bytes: u64) -> ToolCallTrace {
     ToolCallTrace {
         seq,
@@ -1209,6 +1500,7 @@ fn record_implement(
 ) {
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.into(),
@@ -1226,6 +1518,7 @@ fn record_implement(
         .unwrap();
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -1572,7 +1865,11 @@ fn turns_to_edit_scores_the_first_implement_invocation_and_excludes_shells() {
                 .iter()
                 .filter(|point| point["n"].as_u64() != Some(0))
                 .collect();
-            assert_eq!(scored.len(), 1, "closed tasks share the current hour");
+            assert_eq!(
+                scored.len(),
+                1,
+                "closed tasks share the pinned hourly bucket"
+            );
             assert_scored(scored[0], 4, (2.0, 2.5), (187.5, 225.0), false);
 
             let low = series(&body, "low", "all");
@@ -1907,7 +2204,7 @@ fn diff_stats_keeps_lead_only_crews_for_per_day() {
             };
 
             let fixture = Fixture::new();
-            let store = fixture.runtime.sqlite_store().unwrap();
+            let store = fixture.runtime.stored().sqlite_store().unwrap();
             let path = format!("/api/diagnostics/diff_stats?{WS}&since=24h");
             let empty = json_ok(fixture.server(false).get(&path));
             let lead_n = |series: &Value| {

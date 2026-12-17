@@ -1,18 +1,20 @@
 //! Monotonic bounded observation; no observation certifies examination.
 
 use orbit_types::workflow::automation::{
-    AutomationState, CoverageClass, ExcludedDelivery, SourcePage,
+    AutomationState, CoverageClass, ExcludedDelivery, SecurityRiskPolicy, SourcePage,
 };
 
+use super::risk::SecurityRiskClassifier;
 use crate::{AutomationError, DeferredReason};
 
 pub(super) fn apply(
     state: &AutomationState,
     page: SourcePage,
     coverage: CoverageClass,
+    security_policy: Option<&SecurityRiskPolicy>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<AutomationState, AutomationError> {
-    apply_with_commit_limit(state, page, coverage, now, 200)
+    apply_with_commit_limit(state, page, coverage, security_policy, now, 200)
 }
 
 /// Replay applies its full admitted range; ordinary observation keeps its
@@ -21,10 +23,17 @@ pub(super) fn apply_with_commit_limit(
     state: &AutomationState,
     page: SourcePage,
     coverage: CoverageClass,
+    security_policy: Option<&SecurityRiskPolicy>,
     now: chrono::DateTime<chrono::Utc>,
     commit_limit: usize,
 ) -> Result<AutomationState, AutomationError> {
     let invalid = || AutomationError::Deferred(DeferredReason::SourcePageInvalid);
+    let classifier =
+        if coverage == CoverageClass::ScopedSecurityReviewV1 || security_policy.is_some() {
+            Some(SecurityRiskClassifier::compile(security_policy)?)
+        } else {
+            None
+        };
 
     // A page must resume exactly where the cursor stands, stay within its bounds,
     // and end on the revision it claims to reach.
@@ -134,9 +143,9 @@ pub(super) fn apply_with_commit_limit(
             next.unresolved.remove(sha);
         }
 
-        // Proven before-PR coverage is an exclusion only for review. The
-        // retired `integrated_qa_v1` contract still ignores it, so a decoded
-        // historical consumer evaluates the way it did when the batch froze.
+        // Proven before-PR coverage is an exclusion only for ordinary code review.
+        // The retired `integrated_qa_v1` contract and `scoped_security_review_v1`
+        // ignore it so a skipped/ordinary review never bypasses security coverage.
         if coverage == CoverageClass::LandedCodeReviewV1
             && let Some(exclusion) = page.exclusions.get(&delivery.key)
         {
@@ -146,6 +155,13 @@ pub(super) fn apply_with_commit_limit(
                 decided_at: now,
             });
             continue;
+        }
+
+        if let Some(classifier) = &classifier {
+            let paths = page.delivery_paths.get(&delivery.key).map(Vec::as_slice);
+            let classified = classifier.classify_delivery(&delivery, paths);
+            next.risk_classifications
+                .insert(delivery.key.clone(), classified);
         }
 
         next.pending.push(delivery);

@@ -18,7 +18,7 @@ fn value(text: &str) -> PluginSecretValue {
 fn install(fixture: &PluginFixture, spec: PluginSpecFixture<'_>) {
     let source = fixture.write_plugin(spec);
     install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().expect("utf8 path"),
         &PluginAddOptions::default(),
     )
@@ -73,10 +73,20 @@ fn a_call_carries_its_own_declared_secrets_and_the_audit_row_names_them() {
         PluginSpecFixture::new("other", "other").declaring_secrets("    - name: api_key\n"),
     );
     for plugin in ["demo", "other"] {
-        enable_plugin(&fixture.runtime, plugin, &PluginEnableOptions::default()).expect("enable");
+        enable_plugin(
+            fixture.runtime.host(),
+            plugin,
+            &PluginEnableOptions::default(),
+        )
+        .expect("enable");
     }
-    let status = set_plugin_secret(&fixture.runtime, "demo", "api_key", &value("demo-key-3e1"))
-        .expect("set a declared secret");
+    let status = set_plugin_secret(
+        fixture.runtime.stored(),
+        "demo",
+        "api_key",
+        &value("demo-key-3e1"),
+    )
+    .expect("set a declared secret");
     assert!(status.set);
     // A stored value under a name the manifest does not declare — what an
     // older manifest could have left — is never delivered.
@@ -112,7 +122,7 @@ fn a_call_carries_its_own_declared_secrets_and_the_audit_row_names_them() {
 
     let rows = |tool: &str| {
         orbit_core::app::audit::list_audit_events(
-            &runtime,
+            runtime.stored(),
             None,
             Some(tool.to_string()),
             None,
@@ -178,17 +188,21 @@ fn a_masked_sandbox_refuses_secret_verbs_and_removal_without_changing_anything()
         &fixture,
         PluginSpecFixture::new("demo", "demo").declaring_secrets(TWO_SECRETS),
     );
-    set_plugin_secret(&fixture.runtime, "demo", "api_key", &value("x")).expect("set");
+    set_plugin_secret(fixture.runtime.stored(), "demo", "api_key", &value("x")).expect("set");
     let sentinel = mask_secret_store(&fixture);
 
-    assert_not_visible(list_plugin_secrets(&fixture.runtime, "demo"));
+    assert_not_visible(list_plugin_secrets(fixture.runtime.stored(), "demo"));
     assert_not_visible(set_plugin_secret(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         "demo",
         "refresh_token",
         &value("y"),
     ));
-    assert_not_visible(remove_plugin_secret(&fixture.runtime, "demo", "api_key"));
+    assert_not_visible(remove_plugin_secret(
+        fixture.runtime.base(),
+        "demo",
+        "api_key",
+    ));
     for options in [
         PluginRemoveOptions::default(),
         PluginRemoveOptions {
@@ -196,13 +210,13 @@ fn a_masked_sandbox_refuses_secret_verbs_and_removal_without_changing_anything()
             ..PluginRemoveOptions::default()
         },
     ] {
-        assert_not_visible(remove_plugin(&fixture.runtime, "demo", &options));
+        assert_not_visible(remove_plugin(fixture.runtime.host(), "demo", &options));
     }
 
     std::fs::remove_file(&sentinel).expect("lift the mask");
     assert_eq!(stored_names(&fixture), ["api_key"]);
     assert!(
-        orbit_core::app::plugin::show_plugin(&fixture.reopen(), "demo").is_ok(),
+        orbit_core::app::plugin::show_plugin(fixture.reopen().host(), "demo").is_ok(),
         "the plugin is still installed"
     );
 }

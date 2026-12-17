@@ -99,10 +99,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for ContinuationHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ContinuationHost {}
-}
-
 struct Fixture {
     temp: TempDir,
     _fake: FakeCli,
@@ -327,6 +323,223 @@ fn exhausted_continuation_rounds_keep_the_original_failure_and_candidate() {
 }
 
 #[test]
+fn a_failed_continuation_without_another_request_has_no_refusal_reason() {
+    let continuation_failure = json!({
+        "schemaVersion": 1,
+        "status": "failed",
+        "result": {},
+        "error": {
+            "code": "validation_failed",
+            "message": "The continuation did not request another attempt."
+        }
+    })
+    .to_string();
+    let fixture = Fixture::new(INCOMPLETE, &format!("echo '{continuation_failure}'"));
+    let outcome = fixture.dispatch(admitted(2), false);
+
+    assert!(!outcome.success);
+    assert_eq!(fixture.invocations(), 2, "one continuation, then stop");
+    let message = outcome.message.as_deref().unwrap();
+    assert!(
+        message.contains("after 1 implementation continuation(s)"),
+        "{message}"
+    );
+    assert!(
+        message.contains("original error before continuation:"),
+        "{message}"
+    );
+    assert!(
+        message.contains("error.code=validation_failed"),
+        "{message}"
+    );
+    assert!(
+        message.contains("error.code=implementation_incomplete"),
+        "{message}"
+    );
+    assert!(!message.contains("continuation refused"), "{message}");
+    assert_eq!(
+        outcome.output["incomplete_continuation"],
+        json!({
+            "rounds": 1,
+            "max_rounds": 2,
+            "max_progress_rounds": 6,
+            "refusal": null
+        })
+    );
+}
+
+/// An incomplete declaration naming `items` unfinished entries.
+fn incomplete_with(items: usize) -> String {
+    let work = (1..=items)
+        .map(|index| format!("\"item {index}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        r#"{{"schemaVersion":1,"status":"failed","result":{{"remaining_work":[{work}]}},"error":{{"code":"implementation_incomplete","message":"{items} items are left."}}}}"#
+    )
+}
+
+/// The shell fragment for invocations 2 and later: each prints the reply
+/// scripted for its number (`replies[0]` is invocation 2), and any later
+/// invocation finishes from the partial edit.
+fn scripted_replies(replies: &[String]) -> String {
+    let mut script = String::from("case \"$n\" in\n");
+    for (index, reply) in replies.iter().enumerate() {
+        script.push_str(&format!("{}) echo '{reply}';;\n", index + 2));
+    }
+    script.push_str(&format!("*) {};;\nesac", finish_from_partial()));
+    script
+}
+
+#[test]
+fn a_shrinking_chain_continues_past_max_rounds_and_records_the_rounds_used() {
+    let fixture = Fixture::new(
+        &incomplete_with(3),
+        &scripted_replies(&[incomplete_with(2), incomplete_with(1)]),
+    );
+    let outcome = fixture.dispatch(admitted(2), false);
+
+    assert!(outcome.success, "{:?}", outcome.message);
+    assert_eq!(fixture.invocations(), 4, "three continuations");
+    assert_eq!(fixture.feature(), "base\npartial\nfinished\n");
+    assert_eq!(
+        outcome.output["incomplete_continuation"],
+        json!({
+            "rounds": 3,
+            "max_rounds": 2,
+            "max_progress_rounds": 6,
+            "refusal": Value::Null
+        })
+    );
+    let third = fixture.envelope(4);
+    let continuation = &third["input"]["implementation_continuation"];
+    assert_eq!(continuation["round"], 3);
+    assert_eq!(continuation["remaining_work"], json!(["item 1"]));
+    assert_eq!(
+        fixture.git_state(),
+        ("1".to_string(), "M feature.txt".to_string()),
+        "nothing was committed between rounds"
+    );
+}
+
+#[test]
+fn a_chain_that_does_not_shrink_stops_at_max_rounds() {
+    let fixture = Fixture::new(
+        &incomplete_with(3),
+        &scripted_replies(&[incomplete_with(2), incomplete_with(2), incomplete_with(1)]),
+    );
+    let outcome = fixture.dispatch(admitted(2), false);
+
+    assert!(!outcome.success, "unfinished work earns no success");
+    assert_eq!(fixture.invocations(), 3, "two continuations, then stop");
+    let message = outcome.message.as_deref().unwrap();
+    assert!(
+        message.contains(
+            "after 2 implementation continuation(s) (continuation refused: rounds_exhausted)"
+        ),
+        "{message}"
+    );
+    assert_eq!(
+        outcome.output["incomplete_continuation"]["refusal"],
+        "rounds_exhausted"
+    );
+    assert_eq!(fixture.feature(), "base\npartial\n");
+    assert_eq!(fixture.git_state().0, "1", "nothing was committed");
+}
+
+#[test]
+fn a_chain_that_grows_again_stops_at_max_rounds() {
+    let fixture = Fixture::new(
+        &incomplete_with(3),
+        &scripted_replies(&[incomplete_with(2), incomplete_with(1), incomplete_with(2)]),
+    );
+    let outcome = fixture.dispatch(admitted(2), false);
+
+    assert!(!outcome.success);
+    assert_eq!(fixture.invocations(), 4, "progress admitted round three");
+    assert_eq!(
+        outcome.output["incomplete_continuation"]["refusal"],
+        "rounds_exhausted"
+    );
+    assert_eq!(outcome.output["incomplete_continuation"]["rounds"], 3);
+}
+
+#[test]
+fn the_round_ceiling_stops_a_shrinking_chain_under_its_own_name() {
+    // Seven items shrinking by one each round never completes inside the
+    // ceiling: six continuations run, and the seventh request is refused.
+    let replies = (1..=6).rev().map(incomplete_with).collect::<Vec<_>>();
+    let fixture = Fixture::new(&incomplete_with(7), &scripted_replies(&replies));
+    let outcome = fixture.dispatch(admitted(2), false);
+
+    assert!(!outcome.success, "unfinished work earns no success");
+    assert_eq!(fixture.invocations(), 7, "six continuations, then stop");
+    let message = outcome.message.as_deref().unwrap();
+    assert!(
+        message.contains(
+            "after 6 implementation continuation(s) (continuation refused: round_ceiling)"
+        ),
+        "{message}"
+    );
+    assert_eq!(
+        outcome.output["incomplete_continuation"],
+        json!({
+            "rounds": 6,
+            "max_rounds": 2,
+            "max_progress_rounds": 6,
+            "refusal": "round_ceiling"
+        })
+    );
+    assert_eq!(fixture.feature(), "base\npartial\n");
+    assert_eq!(fixture.git_state().0, "1", "nothing was committed");
+}
+
+#[test]
+fn policies_at_or_above_the_ceiling_refuse_a_shrinking_chain_as_rounds_exhausted() {
+    // The progress ceiling is max(max_rounds, 6): a policy of 6 or 7 reports
+    // even a still-shrinking chain at its own bound as `rounds_exhausted`.
+    // Only a smaller policy can reach `round_ceiling` (see the test above).
+    for (max_rounds, start_items, expected_rounds) in [(6u32, 7usize, 6u32), (7u32, 8usize, 7u32)] {
+        let replies = (1..start_items)
+            .rev()
+            .map(incomplete_with)
+            .collect::<Vec<_>>();
+        let fixture = Fixture::new(&incomplete_with(start_items), &scripted_replies(&replies));
+        let outcome = fixture.dispatch(admitted(max_rounds), false);
+
+        assert!(
+            !outcome.success,
+            "max_rounds={max_rounds}: unfinished work earns no success"
+        );
+        assert_eq!(
+            fixture.invocations(),
+            expected_rounds as usize + 1,
+            "max_rounds={max_rounds}: one initial run plus refused bound"
+        );
+        let message = outcome.message.as_deref().unwrap();
+        assert!(
+            message.contains(&format!(
+                "after {expected_rounds} implementation continuation(s) \
+                 (continuation refused: rounds_exhausted)"
+            )),
+            "max_rounds={max_rounds}: {message}"
+        );
+        assert_eq!(
+            outcome.output["incomplete_continuation"],
+            json!({
+                "rounds": expected_rounds,
+                "max_rounds": max_rounds,
+                "max_progress_rounds": max_rounds.max(6),
+                "refusal": "rounds_exhausted"
+            }),
+            "max_rounds={max_rounds}"
+        );
+        assert_eq!(fixture.feature(), "base\npartial\n");
+        assert_eq!(fixture.git_state().0, "1", "nothing was committed");
+    }
+}
+
+#[test]
 fn a_spent_wall_clock_budget_refuses_continuation() {
     let fixture = Fixture::new(INCOMPLETE, &finish_from_partial());
     // The whole 30s budget must remain: any time the first session spent
@@ -341,7 +554,12 @@ fn a_spent_wall_clock_budget_refuses_continuation() {
     assert_eq!(fixture.invocations(), 1);
     assert_eq!(
         outcome.output["incomplete_continuation"],
-        json!({ "rounds": 0, "max_rounds": 2, "refusal": "wall_clock_exhausted" })
+        json!({
+            "rounds": 0,
+            "max_rounds": 2,
+            "max_progress_rounds": 6,
+            "refusal": "wall_clock_exhausted"
+        })
     );
     let message = outcome.message.as_deref().unwrap();
     assert!(message.contains("implementation_incomplete"), "{message}");

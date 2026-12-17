@@ -10,22 +10,9 @@ use crate::output::common::table::{Column, Table};
 pub(super) const RANK_LONG_ABOUT: &str =
     "Rank implementer models by quality and reliability, in tie bands.
 
-One row per model, its crews and effort levels pooled. Each measure (escaped \
-regressions, review outcome, implementer CI failures, implementer-fault final \
-recoveries, crew-caused rework, tool-call errors) is compared with what the \
-fleet achieves on the same task tiers, divided by the season's noise scale, \
-weighted, and shrunk toward the other eligible models. Measures Orbit does not \
-record yet are shown as unmeasured and leave the weights.
-
-The ranked window (--window, 30 days) ends --settle-lag (14 days) before \
---until, so late escaped regressions have arrived; --live ends it at --until \
-instead and is provisional. A model needs at least 30 implemented tasks \
-and at least one assessed tier with at least 5 tasks to be \
-ranked, and the board needs three such models. A ranked model spanning \
-exactly one assessed tier is flagged 'single tier: <tier>'. Models \
-whose scores are not distinguishable share a band. Within each band, models \
-are ordered by descending score; exact score ties are ordered by lowest \
-tier-adjusted cost, then model name.
+Rankings compare measures across task tiers and pool crews by model. The settled window \
+                  excludes recent work; --live is provisional. Details: installed orbit skill \
+                  reference `cli-command-help-details.md`.
 
 Use 'orbit agents rank calibrate' to freeze a new season's noise scales in the \
 workspace's state; until then the scales are estimated from the ranked window.";
@@ -125,10 +112,7 @@ pub(super) fn rank_blocks(value: &Value) -> Vec<Block> {
             } else {
                 row["rank_label"].as_str().unwrap_or("-").to_string()
             },
-            match row["single_tier"].as_str() {
-                Some(tier) => format!("{} (single tier: {tier})", text(&row["model"])),
-                None => text(&row["model"]),
-            },
+            model_label(row),
             number(&row["units"]),
             number(&row["score"]),
             if interval.is_object() {
@@ -171,6 +155,9 @@ pub(super) fn rank_blocks(value: &Value) -> Vec<Block> {
             )
         }
     ));
+    if let Some(notice) = top_band_notice(value) {
+        table = table.trailing_notice(notice);
+    }
     if value["unattributed"]["tasks"].as_u64().unwrap_or(0) > 0 {
         table = table.trailing_notice(format!(
             "Unattributed: {} tasks whose runs recorded no model count in the fleet expectation only.",
@@ -178,6 +165,46 @@ pub(super) fn rank_blocks(value: &Value) -> Vec<Block> {
         ));
     }
     vec![Block::table(table)]
+}
+
+/// A row's reason for ranking below Band 1, when the board scored it on
+/// fewer measures than the best-covered set.
+fn top_band_reason(row: &Value) -> Option<&str> {
+    row.get("top_band_ineligible_reason")
+        .and_then(Value::as_str)
+        .filter(|reason| !reason.is_empty())
+}
+
+/// The model cell, marked with `†` when the row ranks below Band 1 on a
+/// smaller measured weight.
+pub(super) fn model_label(row: &Value) -> String {
+    let mut model = match row["single_tier"].as_str() {
+        Some(tier) => format!("{} (single tier: {tier})", text(&row["model"])),
+        None => text(&row["model"]),
+    };
+    if top_band_reason(row).is_some() {
+        model.push_str(" †");
+    }
+    model
+}
+
+/// One trailing notice naming every row the board keeps below Band 1 and
+/// why, or `None` when no row carries a reason.
+fn top_band_notice(value: &Value) -> Option<String> {
+    let below: Vec<String> = value["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            top_band_reason(row).map(|reason| format!("{}: {reason}", text(&row["model"])))
+        })
+        .collect();
+    (!below.is_empty()).then(|| {
+        format!(
+            "† below Band 1: the top band takes only models scored on the best-covered set; {}",
+            below.join("; ")
+        )
+    })
 }
 
 /// The calibrated season: its window, reference size and scales.

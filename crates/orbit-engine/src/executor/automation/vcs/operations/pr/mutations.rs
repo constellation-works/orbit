@@ -2,15 +2,18 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::input::{required_string, valid_expected_remote_sha};
-use super::super::process::execute;
-use super::super::{DEFAULT_TIMEOUT_MS, SLOW_TIMEOUT_MS};
+use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::operations::input::{
+    required_string, valid_expected_remote_sha,
+};
+use crate::executor::automation::vcs::operations::process::execute;
+use crate::executor::automation::vcs::operations::{DEFAULT_TIMEOUT_MS, SLOW_TIMEOUT_MS};
 
 /// [ORB-15308] Close one pull request of this repository, by number, with a
 /// comment saying why. Single-shot: a retry after an ambiguous failure could
 /// post the comment twice.
 pub(in crate::executor::automation::vcs::operations) fn pr_close(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let number = required_string(input, "pr")?;
@@ -48,7 +51,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_close(
 /// the provider refuse a head that moved after the caller read it.
 /// Single-shot: a retry after an ambiguous failure could merge twice.
 pub(in crate::executor::automation::vcs::operations) fn pr_update_branch(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let number = required_string(input, "pr")?;

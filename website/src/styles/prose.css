@@ -180,6 +180,14 @@ starlight-toc h2 {
   color: var(--orbit-text-2);
 }
 
+.sl-container > h1 {
+  font-weight: 600;
+}
+
+.sl-markdown-content :is(h2, h3, h4, h5, h6) {
+  font-weight: 550;
+}
+
 /* A hairline and a fixed step of space open each section, so a long page
    reads as a list of sections rather than one column of text. */
 .sl-markdown-content .sl-heading-wrapper.level-h2 {
@@ -221,6 +229,31 @@ starlight-toc h2 {
 .sl-markdown-content img {
   border: 1px solid var(--orbit-line);
   border-radius: var(--orbit-radius);
+}
+
+/* On a wide screen no screenshot is taller than 80% of the viewport, which
+   leaves room under the sticky header. A tall capture (the drain card, 720x1750
+   at 2x) gives up width instead, so its text stays near body size. Narrow
+   screens keep the full content width. */
+@media (min-width: 50rem) {
+  .sl-markdown-content img {
+    height: auto;
+    max-height: 80vh;
+    max-width: 100%;
+    width: auto;
+  }
+}
+
+/* ------------------------------------------------------------------------
+   Code blocks
+   ------------------------------------------------------------------------ */
+/* The frame title (and the block's other UI text) uses the UI text size,
+   DESIGN.md §3.2. Expressive Code defaults to 0.9rem (14.4px), off the scale.
+   Set here rather than in astro.config.mjs styleOverrides: with a var() value
+   there, the title rendered at 16px and the code blocks overflowed the phone
+   width. Code keeps its own --ec-codeFontSize. */
+.expressive-code {
+  --ec-uiFontSize: var(--orbit-text-ui);
 }
 
 /* ------------------------------------------------------------------------

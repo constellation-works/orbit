@@ -39,7 +39,7 @@ fn provider_fields_keep_prerequisite_refusals_across_read_operations() {
                         "ci.emission_evidence",
                         "ci.current_gates",
                     ] {
-                        let error = super::super::with_completion_clock(|| {
+                        let error = crate::pr_landing::with_completion_clock(|| {
                             orbit_engine::run_private_vcs_operation(
                                 &orbit_common::Env::capture(),
                                 operation,

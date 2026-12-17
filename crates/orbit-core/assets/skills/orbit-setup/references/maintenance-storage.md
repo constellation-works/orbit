@@ -34,15 +34,14 @@ you pass `--confirm`:
 ```bash
 orbit gc audit                        # rows and bytes past retention.audit_days, and unreferenced blobs
 orbit gc audit --confirm              # delete them
-orbit gc runs                         # terminal runs past retention.runs_days that still keep pipeline state
-orbit gc runs --confirm               # drop that state; the run, its steps and summary stay
+orbit gc runs                         # terminal runs past retention.runs_days that still keep pipeline state, plus stored backlog forecasts older than 90 days
+orbit gc runs --confirm               # drop that state and prune those forecasts; the run, its steps and summary stay
 orbit gc journal                      # applied commit journal rows older than 14 days
 orbit gc journal --confirm            # delete them; unsettled rows and each task's newest stay
 orbit gc audit --older-than-days 30   # one-off window instead of the configured one
 ```
 
-`retention.audit_days` and `retention.runs_days` default to 60 days. On a large
-store, consider `retention.runs_days = 30` before enabling the sweep. New config
+`retention.audit_days` defaults to 60 days and `retention.runs_days` to 30 days. New config
 writes and command overrides below 30 are refused, because Reliability Pipeline
 echo dedupe and forecast-accuracy limiter shares need 30 days of run state.
 
@@ -70,6 +69,17 @@ than 30 days, regardless of the run window, except rows kept at any age: each
 workspace, work class and complexity's newest 200 deliveries, the newest 10,000
 forecasts, and host minutes from the oldest kept forecast onward.
 
+The same pass also prunes stored backlog forecasts (`backlog_forecasts`)
+older than 90 days, regardless of the run window, except each workspace's
+newest 60 rows, which are kept at any age. Scoring and the residual
+correction read the newest stored rows and the 90-day observation window
+behind them, and a workspace idle past the cutoff still keeps its newest
+rows, so calibration keeps working on the retained window.
+
+Each workspace also keeps its newest 60 rows per model version (9 and later) at
+least 90 days old: the mature samples calibration scores, which the newest 60
+rows alone stop covering once younger rows fill them.
+
 Auto-concurrency profiles and forecast accuracy keep working on those rows;
 older raw samples are lost. Durable lock-denial facts and commit outcomes
 preserve Lock contention and succeeded implement_one durations after pruning;
@@ -89,8 +99,8 @@ as does each task's newest applied row.
 
 The window is shorter because the journal grows fastest: at about 600 rows of
 about 80 KB a day, 60 days would pass 2.5 GiB. Rows are selected by one read
-with no write lock, then deleted by key in batches. The `store-gc` routine does
-not run it; apply it yourself.
+with no write lock, then deleted by key in batches. The `store-gc` routine runs
+it daily with the audit and run sweeps.
 
 Deletes run in batches of 1,000 rows, each its own short write transaction, so
 running workers are not starved. Freed pages stay in the database file; each
@@ -101,11 +111,15 @@ yourself while nothing is using Orbit:
 sqlite3 ~/.orbit/orbit.db 'VACUUM;'
 ```
 
-`orbit doctor` reports what audit and run retention could reclaim now
-(`store-retention`), not journal rows. It warns when the store file exceeds 1
-GiB with no store-gc routine enabled, and names the enable command. To run the
-audit and run sweeps daily, enable the seeded `store-gc` routine
-([automation-scheduler.md](automation-scheduler.md)).
+`orbit doctor` reports audit, run and journal candidates alongside the shared
+host store size, free pages and largest tables and indexes. Workspace payload
+is a lower bound and excludes indexes and other tables; host candidates use the
+current workspace's windows and exclude index space.
+
+A store over 1 GiB warns
+regardless of routine status. Review all three plans before enabling the
+seeded `store-gc` routine ([automation-scheduler.md](automation-scheduler.md)).
+VACUUM returns free pages, not retained live data.
 
 On a replica checkout the same cron routine runs against that host's own store
 without calling the owner; enable it there when this machine is the only place
@@ -164,16 +178,25 @@ edit the store; use only the inspection and `--compact`.
 
 ## Logs
 
-The global JSONL trace at `~/.orbit/state/logs/orbit.jsonl` rotates from
-long-lived processes (`orbit mcp serve`, `orbit sweep`, `orbit web serve`) and
-when the active file exceeds its budget (one `metadata()` check on first write).
-Short-lived commands, including `orbit --help`, neither open the file nor walk
-the log directory.
+The global JSONL trace at `~/.orbit/state/logs/orbit.jsonl` opens lazily, on
+the first emitted record. That write checks the active file's size and starts
+roll-and-prune only when it exceeds its budget; the rolling step may check the
+size again before renaming.
+
+Long-lived processes separately run rotation and archive pruning at startup,
+even when the active file is within budget:
+`orbit mcp serve`, `orbit mcp listen`, `orbit web serve`, and `orbit clock tick`
+(compatibility spelling `orbit sweep`).
+
+Outside invocations that run startup maintenance, a command that emits no file-routed records—such as `orbit --help`
+when it emits no file-routed diagnostics—neither opens the file nor walks the
+log directory. Plugin discovery can emit a warning while help builds the
+command surface; that record can open the log.
 
 Budgets are fixed in code, not tunable: seven days of archives, 500 MiB total, a
 100 MiB active-file threshold. The former `runtime.log_retention_days`,
-`runtime.log_max_total_mb` and `runtime.log_max_file_mb` keys are ignored
-(recognised until 2026-12-08); delete them from `config.toml`.
+`runtime.log_max_total_mb` and `runtime.log_max_file_mb` keys are ordinary
+unknown settings; delete them from `config.toml`.
 
 ```bash
 orbit log tail -n 120

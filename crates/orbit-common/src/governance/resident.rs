@@ -42,6 +42,8 @@ pub(crate) const RIGHTS: &[EnumValue] = &[
     EnumValue::plain("jobs"),
     EnumValue::plain("config"),
     EnumValue::plain("auto_task"),
+    EnumValue::plain("accept_shortfall"),
+    EnumValue::plain("archive_superseded"),
 ];
 
 const ATTRIBUTION: &[ParamSpec] = &[mcp_only(
@@ -83,7 +85,7 @@ const GRANT_PARAMS: &[ParamSpec] = &[
         ParamType::EnumList(RIGHTS),
         "Rights to add.",
         CliArgKind::flag("add"),
-        "Right to add (dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held, answer_triage, jobs, config, auto_task), repeatable",
+        "Right to add, repeatable\n\nOne of dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held, answer_triage, jobs, config, auto_task, accept_shortfall, archive_superseded",
     ),
     both(
         "workspaces",
@@ -134,6 +136,7 @@ const GRANT: OperationSpec<ResidentVerb> = OperationSpec {
     at_least_one_of: &["add", "workspaces", "remove", "drop_workspaces", "deadline"],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -154,7 +157,8 @@ const SHOW: OperationSpec<ResidentVerb> = OperationSpec {
     params: &[&[SHOW_TARGET], ATTRIBUTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -183,7 +187,8 @@ const LIST: OperationSpec<ResidentVerb> = OperationSpec {
     params: &[LIST_PARAMS, ATTRIBUTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -227,14 +232,20 @@ const METRICS: OperationSpec<ResidentVerb> = OperationSpec {
     verb: ResidentVerb::Metrics,
     cli_path: &["metrics"],
     tool_name: "orbit.resident.metrics",
-    tool_description: "Report resident widening measures over a window (interventions, escalation load, reversals, crash-recovery cost). Read-only. Measure definitions: the orbit skill's tool-surface-registry.md reference, section `Resident tools`.",
-    cli_about: "Report resident interventions, escalation load, reversals and recovery cost",
+    tool_description: concat!(
+        "Report resident widening measures over a window (interventions, escalation load, ",
+        "reversals, crash-recovery cost, and cycle token usage and priced cost). Read-only. ",
+        "Measure definitions: the orbit skill's tool-surface-registry.md reference, ",
+        "section `Resident tools`."
+    ),
+    cli_about: "Report resident interventions, escalation load, reversals, recovery and usage",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
     params: &[METRICS_PARAMS, ATTRIBUTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -255,6 +266,7 @@ const CHECKPOINT: OperationSpec<ResidentVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -281,7 +293,8 @@ const DIGEST: OperationSpec<ResidentVerb> = OperationSpec {
     ],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -336,6 +349,7 @@ const RELAY: OperationSpec<ResidentVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -354,7 +368,7 @@ const CONTROL_PARAMS: &[ParamSpec] = &[
     required(both(
         "action",
         ParamType::Enum(CONTROL_ACTIONS),
-        "pause (active mandate to paused, or pause a configured seat so no next shift opens), resume (paused mandate to active, or resume a paused or stopped seat), stop (ends the mandate: no new cycle, then the assignment moves to review; that seat stays empty until resume names the seat), wake (active: due on the next tick despite the heartbeat, never the cadence floor), takeover (active or paused to taken_over: no cycle fires) or release (taken_over to active). Stop, wake, takeover and release take a mandate task, not a seat name.",
+        "Mandate or seat control action (state rules: Orbit skill `references/manager-oversight.md`).",
         CliArgKind::Positional,
         "pause, resume, stop, wake, takeover or release",
     )),
@@ -388,7 +402,8 @@ const CONTROL: OperationSpec<ResidentVerb> = OperationSpec {
     tool_description: concat!(
         "Control a mandate: pause, resume, stop, wake, takeover or release. Pause and ",
         "resume also accept configured seat names. Empty-seat pause or resume saves ",
-        "its reason on the seat and returns seat with task_id null.",
+        "its reason on the seat and returns seat with task_id null. State rules: ",
+        "installed Orbit skill `references/manager-oversight.md`.",
     ),
     cli_about: "Pause or resume a mandate or seat; stop, wake, take over or release a mandate",
     cli_help: CliHelp::NONE,
@@ -397,6 +412,7 @@ const CONTROL: OperationSpec<ResidentVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };

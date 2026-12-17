@@ -146,6 +146,10 @@ function observeRegressionList(list, observer) {
           regressionObservers.delete(node);
         }
       }
+      if (regressionObservers.size === 0) {
+        regressionRemovalObserver.disconnect();
+        regressionRemovalObserver = null;
+      }
     });
     regressionRemovalObserver.observe(document.body, { childList: true, subtree: true });
   }
@@ -166,6 +170,7 @@ function buildRegressionRelations(targets, context) {
     expanded = !expanded;
     updateVisibility();
   });
+  toggle.hidden = true;
   value.appendChild(toggle);
   function updateVisibility() {
     items.forEach((item, index) => { item.hidden = !expanded && index >= items.length - hiddenCount; });

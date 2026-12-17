@@ -12,9 +12,9 @@ use serde_json::json;
 
 use super::task::{enter_isolated_child, test_runtime};
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::resolve::FAIL_HISTORY_READ;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
-use crate::application::contracts::EngineHostPort;
 use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 
 /// The repaired read failure: a description-only, a criterion-only and a
@@ -30,14 +30,15 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
     }
     let (_root, runtime) = test_runtime();
     let frictions = FrictionStore::open(
-        runtime.sqlite_store().expect("store"),
-        runtime.workspace_id().expect("workspace id"),
-        runtime.data_root().join("frictions"),
+        runtime.stored().sqlite_store().expect("store"),
+        runtime.base().workspace_id().expect("workspace id"),
+        crate::runtime::data_root(runtime.base()).join("frictions"),
     )
     .expect("friction store");
     let add = |status| {
         frictions
             .add(FrictionAddParams {
+                actor: None,
                 model: "codex".to_string(),
                 title: None,
                 body: "Original report".to_string(),
@@ -103,7 +104,7 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
         )
         .expect("the committed landing survives the failed read");
     assert_eq!(
-        task::get_task(&runtime, &task.id).unwrap().status,
+        task::get_task(runtime.stored(), &task.id).unwrap().status,
         TaskStatus::Done
     );
     for target in targets {
@@ -142,12 +143,12 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
 
     // Settled: a reopened target stays open, and its body gains nothing twice.
     let resolved_body = show(&described).body;
-    runtime
-        .run_tool(
-            "orbit.friction.update",
-            json!({"id": described.id, "status": "open"}),
-        )
-        .expect("human reopens target");
+    crate::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.friction.update",
+        json!({"id": described.id, "status": "open"}),
+    )
+    .expect("human reopens target");
     write("A write after settlement resolves nothing.");
     let reopened = show(&described);
     assert_eq!(reopened.status, FrictionStatus::Open);

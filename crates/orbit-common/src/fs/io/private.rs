@@ -8,6 +8,12 @@ const PRIVATE_FILE_MODE: u32 = 0o600;
 #[cfg(unix)]
 const PRIVATE_DIR_MODE: u32 = 0o700;
 
+#[cfg(unix)]
+thread_local! {
+    static REFUSED_DIR_MODE: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Structured reason that a private file path failed its final-component check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrivateFilePathRefusal {
@@ -127,6 +133,39 @@ impl std::fmt::Display for PrivateFilePathRefusalError {
 
 impl std::error::Error for PrivateFilePathRefusalError {}
 
+/// Rolls back a directory that one `create_private_dir` call created, unless the
+/// call completes. The rollback is the default outcome (STD-03 §R4).
+#[cfg(unix)]
+struct CreatedDir<'a> {
+    path: &'a Path,
+    armed: bool,
+}
+
+#[cfg(unix)]
+impl CreatedDir<'_> {
+    fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+#[cfg(unix)]
+impl Drop for CreatedDir<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        // Non-recursive on purpose: only an empty directory is removed, so
+        // anything another process placed inside is kept and reported.
+        if let Err(error) = fs::remove_dir(self.path) {
+            tracing::warn!(
+                path = %self.path.display(),
+                %error,
+                "could not roll back a private directory after its permission step failed"
+            );
+        }
+    }
+}
+
 /// Returns the structured final-component refusal carried by a private-file
 /// open error, when path validation rejected a symlink or non-regular entry.
 pub fn private_file_path_refusal(error: &io::Error) -> Option<PrivateFilePathRefusal> {
@@ -136,7 +175,10 @@ pub fn private_file_path_refusal(error: &io::Error) -> Option<PrivateFilePathRef
         .map(|refusal| refusal.refusal)
 }
 
-fn private_file_path_refusal_error(path: &Path, refusal: PrivateFilePathRefusal) -> io::Error {
+pub(super) fn private_file_path_refusal_error(
+    path: &Path,
+    refusal: PrivateFilePathRefusal,
+) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
         PrivateFilePathRefusalError {
@@ -171,6 +213,11 @@ pub fn create_private_dir_all(path: &Path) -> io::Result<()> {
 ///
 /// Unlike [`create_private_dir_all`], this preserves [`fs::create_dir`]'s
 /// exclusive-create behavior and returns `AlreadyExists` for an existing path.
+///
+/// On Unix, a refused permission step after the exclusive create still succeeds
+/// when mkdir already produced `0o700`. Otherwise the directory this call
+/// created is removed again and the refusal is returned, so a failed call leaves
+/// no directory behind for a retry or a later start to trip over.
 #[allow(
     clippy::disallowed_methods,
     reason = "non-Unix fallback for the private-directory helper; Unix uses an explicit owner-only mode"
@@ -178,17 +225,66 @@ pub fn create_private_dir_all(path: &Path) -> io::Result<()> {
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        use std::os::unix::fs::DirBuilderExt;
 
         let mut builder = fs::DirBuilder::new();
         builder.mode(PRIVATE_DIR_MODE);
         builder.create(path)?;
-        fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE_DIR_MODE))
+        let created = CreatedDir { path, armed: true };
+        match restrict_created_dir(path) {
+            Ok(()) => created.disarm(),
+            Err(_) if private_dir_mode_reached(path) => created.disarm(),
+            Err(error) => return Err(error),
+        }
+        Ok(())
     }
     #[cfg(not(unix))]
     {
         fs::create_dir(path)
     }
+}
+
+/// Makes the next permission step on `path` fail with `EPERM` on this thread.
+///
+/// The refusal happens after the exclusive create and without performing the
+/// chmod, which is the state a refused chmod leaves behind. The seam exists
+/// because no public input makes that step fail deterministically.
+#[cfg(unix)]
+#[doc(hidden)]
+pub fn fail_next_private_dir_mode(path: PathBuf) {
+    REFUSED_DIR_MODE.with(|slot| *slot.borrow_mut() = Some(path));
+}
+
+#[cfg(unix)]
+fn private_dir_mode_reached(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::symlink_metadata(path).is_ok_and(|metadata| {
+        metadata.is_dir() && metadata.permissions().mode() & 0o7777 == PRIVATE_DIR_MODE
+    })
+}
+
+#[cfg(unix)]
+fn restrict_created_dir(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    if take_refused_dir_mode(path) {
+        return Err(io::Error::from_raw_os_error(libc::EPERM));
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE_DIR_MODE))
+}
+
+#[cfg(unix)]
+fn take_refused_dir_mode(path: &Path) -> bool {
+    REFUSED_DIR_MODE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.as_deref() == Some(path) {
+            *slot = None;
+            true
+        } else {
+            false
+        }
+    })
 }
 
 /// Create `root/relative` one component at a time, refusing unsafe components.
@@ -312,7 +408,7 @@ pub(crate) fn open_read_only_no_follow_with_path(path: &Path) -> io::Result<(Fil
     let path = validated_private_file_path(path)?;
     let mut options = OpenOptions::new();
     options.read(true);
-    apply_read_only_no_follow(&mut options);
+    apply_no_follow_flags(&mut options);
     let file = options.open(&path)?;
     Ok((file, path))
 }
@@ -378,28 +474,34 @@ fn apply_no_follow_final_component(options: &mut OpenOptions) {
     options.custom_flags(libc::O_NOFOLLOW);
 }
 
-#[cfg(unix)]
-fn apply_read_only_no_follow(options: &mut OpenOptions) {
-    use std::os::unix::fs::OpenOptionsExt;
-
-    options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
+/// Configure an open to avoid following the final path component.
+///
+/// On Unix, also sets close-on-exec and nonblocking flags. On Windows, opens
+/// reparse points themselves; callers must inspect the opened file's type.
+/// On other platforms this function leaves the options unchanged.
+pub fn apply_no_follow_flags(options: &mut OpenOptions) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = options;
+    }
 }
-
-#[cfg(windows)]
-fn apply_read_only_no_follow(options: &mut OpenOptions) {
-    use std::os::windows::fs::OpenOptionsExt;
-
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-}
-
-#[cfg(not(any(unix, windows)))]
-fn apply_read_only_no_follow(_options: &mut OpenOptions) {}
 
 #[cfg(not(unix))]
 fn apply_no_follow_final_component(_options: &mut OpenOptions) {}
 
-/// Restrict an already-open file to owner-only access.
+/// On Unix, restrict an already-open file to owner-only access. Other platforms
+/// set no permissions.
 ///
 /// A descriptor whose file is already at the private mode is left alone: the
 /// `fchmod` would be a no-op for permissions, but it still counts as a metadata

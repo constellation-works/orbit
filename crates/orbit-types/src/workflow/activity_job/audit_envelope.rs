@@ -48,6 +48,7 @@ pub const V2_AUDIT_BODY_KIND_EVENT_TYPES: &[(&str, &str)] = &[
     ("step_denied", V2_EVENT_TYPE_STEP_DENIED),
     ("step_join", "step.join"),
     ("fanout_dispatched", "fanout.dispatched"),
+    ("footprint_admission", "admission.footprint"),
     ("worker_state", "worker.state"),
     ("fanin_joined", "fanin.joined"),
     ("loop_iteration_start", "loop.iteration.start"),
@@ -248,6 +249,12 @@ pub enum V2AuditEventKind {
         step_id: String,
         worker_count: u32,
     },
+    /// Footprint decision for a candidate admitted by a drain pass.
+    FootprintAdmission {
+        task_id: String,
+        check: String,
+        selectors: Vec<String>,
+    },
     WorkerState {
         step_id: String,
         worker_index: u32,
@@ -317,10 +324,10 @@ pub enum V2AuditEventKind {
         /// Task-scoped exact names requested at admission.
         #[serde(default)]
         requested_tools: Vec<String>,
-        /// Deduplicated activity baseline plus task requirements.
-        #[serde(default)]
+        /// Historical duplicate of `tools`, kept for reading existing events.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         effective_tools: Vec<String>,
-        /// Compatibility projection of `effective_tools`.
+        /// Deduplicated activity baseline plus task requirements.
         tools: Vec<String>,
         /// Policy mode the activity declared (`allow` or `deny`). Absent on
         /// records written before deny mode existed, which were all
@@ -485,9 +492,9 @@ pub enum V2AuditEventKind {
     /// Pairs with `cli.invocation.finished` within the same step: an unpaired
     /// process event means the child had not exited when the trail was last
     /// written, and `pid` (guarded against PID reuse by `pid_start_time`) can be
-    /// probed for liveness. This is the only channel that sees ship-pipeline
-    /// `agent_implement` agents — the Worker-daemon run store behind
-    /// `agent_run_list` does not observe them.
+    /// probed for liveness. Ship-pipeline `agent_implement` agents run as
+    /// children of the pipeline worker; the paired process/finish events are
+    /// the supported liveness source for them.
     CliInvocationProcess {
         provider: String,
         pid: u32,
@@ -609,6 +616,7 @@ impl V2AuditEventKind {
             V2AuditEventKind::StepDenied { .. } => V2_EVENT_TYPE_STEP_DENIED,
             V2AuditEventKind::StepJoin { .. } => "step.join",
             V2AuditEventKind::FanoutDispatched { .. } => "fanout.dispatched",
+            V2AuditEventKind::FootprintAdmission { .. } => "admission.footprint",
             V2AuditEventKind::WorkerState { .. } => "worker.state",
             V2AuditEventKind::FaninJoined { .. } => "fanin.joined",
             V2AuditEventKind::LoopIterationStart { .. } => "loop.iteration.start",

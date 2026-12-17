@@ -5,7 +5,6 @@ use orbit_core::app::codebase::{CodebaseQuery, scan_analytics};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::app::task::TaskWriteScreen;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{
     DefectSeverity, RegressionClassification, RegressionEscape, RegressionNature, SeveritySource,
@@ -30,7 +29,7 @@ fn directory_sites_cover_site_only_descendants() {
         let workspace = root.path().join("repo/.orbit");
         std::fs::create_dir_all(&global).unwrap();
         std::fs::create_dir_all(&workspace).unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let mut culprits = Vec::new();
         for (title, sites) in [
             ("directory culprit", vec!["dir:src/area"]),

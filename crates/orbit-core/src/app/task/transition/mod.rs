@@ -1,5 +1,6 @@
 mod admission;
 mod approve;
+mod close;
 mod lifecycle;
 mod reject;
 mod requeue;
@@ -13,7 +14,6 @@ use orbit_types::task::{
 };
 
 use super::update::admit_task_artifact;
-use crate::OrbitRuntime;
 use crate::app::task::{
     SYSTEM_ACTOR_LABEL, TaskAttributionInput, TaskRecordUpdateParams as StoreTaskUpdateParams,
     TaskRecords, TaskUpdateParams, assemble_task_attribution, build_task_comments,
@@ -33,6 +33,9 @@ pub(crate) use approve::{
     ensure_resolves_are_workspace_local, guard_open_approval_decision,
     run_deferred_approval_effects, transition_task_to_backlog_with_identity,
 };
+pub use close::DashboardClose;
+pub(super) use close::close_from_dashboard;
+pub(crate) use close::{ensure_task_not_closing, task_close_in_progress};
 pub use lifecycle::EXTERNAL_MERGE_SETTLED_EVENT;
 pub(super) use lifecycle::{
     FORCED_STATUS_EVENT, HUMAN_CREW_BYPASS_NOTE, ensure_status_change_not_run_owned,
@@ -42,7 +45,8 @@ pub(crate) use lifecycle::{
     claim_recovery_targets, ensure_claim_recovery_target, ensure_completion_gates,
     ensure_completion_run_stopped, ensure_post_deploy_criteria_met, ensure_status_change_allowed,
     ensure_task_has_execution_plan, in_progress_transition_requires_plan, is_operator_rescue_close,
-    live_local_run_owning, task_status_transition_allowed, task_status_transition_required_field,
+    live_local_run_owning, live_local_run_owning_except, task_status_transition_allowed,
+    task_status_transition_required_field,
 };
 pub use reject::{archive_task_as_operator, delete_task_guarded, reject_task};
 pub(crate) use reject::{reject_blocked_task_for_triage_decision, reject_task_with_identity};

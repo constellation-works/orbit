@@ -50,13 +50,13 @@ use std::collections::BTreeMap;
 
 use super::context::GateContext;
 use super::judgement::{Judgement, write_artifact};
-use crate::OrbitRuntime;
 use crate::app::review::CargoOwners;
 use crate::app::review::evidence::{
     canonical_requirements, covers_deferral, satisfied_external_evidence,
 };
 use crate::app::review::fulfilment_artifact_paths;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 
 impl Judgement {
     /// Run each `host_sandbox_test` requirement this settlement's host can
@@ -64,7 +64,7 @@ impl Judgement {
     /// to count on `candidate`.
     pub(super) fn fulfil_host_evidence(
         &mut self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         context: &GateContext,
         attempt_id: &str,
         candidate: &SourceRevision,
@@ -105,8 +105,8 @@ impl Judgement {
         {
             return Ok(satisfied);
         }
-        let arrived = satisfied_external_evidence(runtime, task_id, candidate)?;
-        let host_os = EvidenceHostOs::of_host(runtime.host_os());
+        let arrived = satisfied_external_evidence(runtime.stored(), task_id, candidate)?;
+        let host_os = EvidenceHostOs::of_host(crate::runtime::host_os(runtime.base()));
         let owner_required = self
             .required_validation_commands
             .clone()
@@ -144,8 +144,7 @@ impl Judgement {
                     detail: format!(
                         "the requirement needs {}; this host is {}",
                         os.as_str(),
-                        runtime
-                            .host_os()
+                        crate::runtime::host_os(runtime.base())
                             .map_or("an unknown OS", orbit_types::task::HostOs::as_str)
                     ),
                 })

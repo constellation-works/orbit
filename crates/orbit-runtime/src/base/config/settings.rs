@@ -2,7 +2,7 @@ use orbit_config::PersistenceConfig;
 use orbit_engine::PrConfig;
 use orbit_types::identity::Crew;
 
-use super::super::actor::ActorIdentity;
+use crate::base::actor::ActorIdentity;
 
 /// Minutes before a scheduled shutdown when new unattended admissions hold:
 /// long enough for work admitted now to finish, short enough that a reboot
@@ -40,10 +40,12 @@ pub(crate) struct CrewRuntimeSettings {
 /// Workflow, validation, steering, review and task-classification settings.
 pub(crate) struct WorkflowRuntimeSettings {
     pub(crate) workflow_base_branch: String,
+    pub(crate) ci_sweep_resolution_runs: u32,
     pub(crate) workflow_required_validation_commands: Vec<String>,
     pub(crate) review_baseline_commands: Vec<String>,
     pub(crate) validation_env: orbit_exec::ValidationEnvPolicy,
     pub(crate) workflow_distributed_completion: String,
+    pub(crate) final_recovery_wait_hours: u32,
     pub(crate) task_pilot_freshness:
         orbit_types::workflow::automation::members::PreparationFreshness,
     pub(crate) operation: orbit_config::OperationPolicy,
@@ -68,6 +70,7 @@ pub(crate) struct DeliveryRuntimeSettings {
     pub(crate) decision_channel_enabled: bool,
     /// `None` is `off`: a standing-notice routine observes nothing.
     pub(crate) decision_channel_notice_after: Option<u64>,
+    pub(crate) resident_shortfall_deferral_warn_cycles: u32,
     pub(crate) experiments: orbit_config::ExperimentSettings,
 }
 
@@ -76,6 +79,7 @@ pub(crate) struct PathPolicySettings {
     pub(crate) unlocked_context_paths: crate::base::config::unlocked::UnlockedContextPaths,
     pub(crate) footprint_lock_modes: orbit_common::fs::lock_mode::FootprintLockModes,
     pub(crate) unlocked_path_validation_commands: Vec<String>,
+    pub(crate) post_sync_check_commands: Vec<String>,
     pub(crate) generated_paths: std::collections::BTreeMap<String, String>,
     pub(crate) diff_test_paths: orbit_common::fs::path_filter::PathFilter,
     pub(crate) diff_non_code_paths: orbit_common::fs::path_filter::PathFilter,
@@ -93,6 +97,7 @@ pub struct OrbitRuntimeSettings {
     pr_settings: orbit_config::PrSettings,
     /// Config-only `[workflow] base_branch` fallback (default `"main"`).
     workflow_base_branch: String,
+    ci_sweep_resolution_runs: u32,
     resource_throttle: orbit_config::ResourceThrottleSettings,
     /// Initial global `[machine.auto_concurrency]` policy, used as the
     /// admission cache's last-known-good fallback before its first refresh.
@@ -110,6 +115,7 @@ pub struct OrbitRuntimeSettings {
     /// How far this owner takes an accepted distributed handoff: `review` or
     /// `done` (`[workflow] distributed_completion`, default `review`).
     workflow_distributed_completion: String,
+    final_recovery_wait_hours: u32,
     /// `[workflow.task_pilot_freshness]`: the global layer a task-pilot
     /// routine's `trigger.state.freshness` overrides [ORB-13638].
     task_pilot_freshness: orbit_types::workflow::automation::members::PreparationFreshness,
@@ -178,6 +184,9 @@ pub struct OrbitRuntimeSettings {
     /// `workflow.unlocked_path_validation_commands`: what a candidate that
     /// changed only unlocked paths since its run's last full validation runs.
     unlocked_path_validation_commands: Vec<String>,
+    /// `workflow.post_sync_check_commands`: build checks run before required
+    /// validation once base synchronization changed the candidate.
+    post_sync_check_commands: Vec<String>,
     /// `workflow.generated_paths`: path glob to regenerate command.
     generated_paths: std::collections::BTreeMap<String, String>,
     /// `workflow.activity_timeouts`: exact activity name to wall-clock seconds.
@@ -205,6 +214,8 @@ pub struct OrbitRuntimeSettings {
     decision_channel_enabled: bool,
     /// `[decision_channel] notice_after` in seconds. `None` is `off`.
     decision_channel_notice_after: Option<u64>,
+    /// Consecutive cycle deferrals of an eligible partial shortfall before posting one warn.
+    resident_shortfall_deferral_warn_cycles: u32,
     /// The fixed lease policy (path leases disabled) [ORB-22808]: whether
     /// path leases are accepted and the per-class guards a request is held to.
     lease_policy: crate::base::config::lease_policy::LeasePolicy,
@@ -229,12 +240,14 @@ impl OrbitRuntimeSettings {
             pr_config: delivery.pr_config,
             pr_settings: delivery.pr_settings,
             workflow_base_branch: workflow.workflow_base_branch,
+            ci_sweep_resolution_runs: workflow.ci_sweep_resolution_runs,
             resource_throttle: host.resource_throttle,
             auto_concurrency: host.auto_concurrency,
             workflow_required_validation_commands: workflow.workflow_required_validation_commands,
             review_baseline_commands: workflow.review_baseline_commands,
             validation_env: workflow.validation_env,
             workflow_distributed_completion: workflow.workflow_distributed_completion,
+            final_recovery_wait_hours: workflow.final_recovery_wait_hours,
             task_pilot_freshness: workflow.task_pilot_freshness,
             crews: crews.crews,
             human_crews: crews.human_crews,
@@ -266,6 +279,7 @@ impl OrbitRuntimeSettings {
             unlocked_context_paths: path_policy.unlocked_context_paths,
             footprint_lock_modes: path_policy.footprint_lock_modes,
             unlocked_path_validation_commands: path_policy.unlocked_path_validation_commands,
+            post_sync_check_commands: path_policy.post_sync_check_commands,
             generated_paths: path_policy.generated_paths,
             activity_timeouts: workflow.activity_timeouts,
             light_delivery_paths: delivery.light_delivery_paths,
@@ -277,15 +291,30 @@ impl OrbitRuntimeSettings {
             regression_layers: workflow.regression_layers,
             decision_channel_enabled: delivery.decision_channel_enabled,
             decision_channel_notice_after: delivery.decision_channel_notice_after,
+            resident_shortfall_deferral_warn_cycles: delivery
+                .resident_shortfall_deferral_warn_cycles,
             lease_policy: path_policy.lease_policy,
             experiments: delivery.experiments,
             machine_labels: host.machine_labels,
         }
     }
 
+    /// Consecutive base workflow runs that must pass each CI-sweep repair job.
+    pub fn ci_sweep_resolution_runs(&self) -> u32 {
+        self.ci_sweep_resolution_runs
+    }
+
     /// All configured per-activity CLI wall-clock budget overrides, in seconds.
     pub fn activity_wall_clock_timeouts(&self) -> &std::collections::BTreeMap<String, u64> {
         &self.activity_timeouts
+    }
+
+    pub fn post_sync_check_commands(&self) -> &[String] {
+        &self.post_sync_check_commands
+    }
+
+    pub(crate) fn final_recovery_wait_hours(&self) -> u32 {
+        self.final_recovery_wait_hours
     }
 
     pub(crate) fn tag_label_requirements(&self) -> &orbit_types::task::TagLabelRequirements {
@@ -311,13 +340,13 @@ impl OrbitRuntimeSettings {
         self.decision_channel_notice_after
     }
 
-    pub(crate) fn consensus(&self) -> &orbit_config::ConsensusSettings {
-        &self.consensus
+    /// Consecutive cycle deferrals of an eligible partial shortfall before posting one warn.
+    pub fn resident_shortfall_deferral_warn_cycles(&self) -> u32 {
+        self.resident_shortfall_deferral_warn_cycles
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_machine_labels(&mut self, labels: Vec<String>) {
-        self.machine_labels = labels;
+    pub(crate) fn consensus(&self) -> &orbit_config::ConsensusSettings {
+        &self.consensus
     }
 
     pub(crate) fn decision_channel_enabled(&self) -> bool {
@@ -393,11 +422,6 @@ impl OrbitRuntimeSettings {
         &self.diff_non_reviewable_paths
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_host_shutdown_hold_minutes(&mut self, minutes: u32) {
-        self.host_shutdown_hold_minutes = minutes;
-    }
-
     pub(crate) fn host_shutdown_hold_minutes(&self) -> u32 {
         self.host_shutdown_hold_minutes
     }
@@ -414,19 +438,9 @@ impl OrbitRuntimeSettings {
         self.worktree_parked_reclaim_after_hours
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_worktree_parked_reclaim_after_hours(&mut self, hours: u64) {
-        self.worktree_parked_reclaim_after_hours = hours;
-    }
-
     /// The starvation guard's `(max wait minutes, stuck passes)`.
     pub fn auto_concurrency_head_guard(&self) -> (u32, u32) {
         self.auto_concurrency_head_guard
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_auto_concurrency_head_guard(&mut self, guard: (u32, u32)) {
-        self.auto_concurrency_head_guard = guard;
     }
 
     pub(crate) fn operation(&self) -> &orbit_config::OperationPolicy {
@@ -521,5 +535,25 @@ impl OrbitRuntimeSettings {
 
     pub fn default_crew(&self) -> Option<&str> {
         self.default_crew.as_deref()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_machine_labels(&mut self, labels: Vec<String>) {
+        self.machine_labels = labels;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_host_shutdown_hold_minutes(&mut self, minutes: u32) {
+        self.host_shutdown_hold_minutes = minutes;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_worktree_parked_reclaim_after_hours(&mut self, hours: u64) {
+        self.worktree_parked_reclaim_after_hours = hours;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_auto_concurrency_head_guard(&mut self, guard: (u32, u32)) {
+        self.auto_concurrency_head_guard = guard;
     }
 }

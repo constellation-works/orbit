@@ -6,12 +6,39 @@ use orbit_store::contract::{
 };
 use orbit_store::{Store, workspace_id_for_orbit_dir};
 
-use crate::RuntimeKernel;
+use crate::base::Base;
 use crate::base::binding::selected_explicit_root_workspace_id;
+use crate::stored::Stored;
 
-impl RuntimeKernel {
+impl Base {
+    pub fn ensure_persistence_ready(&self) -> Result<(), OrbitError> {
+        orbit_store::Store::ensure_sqlite_store_ready(&self.persistence().audit_db)
+    }
+
+    /// Identity used by this runtime's workspace-partitioned stores. A
+    /// selected explicit root uses its logical workspace binding; a checkout
+    /// uses its persisted partition ID, which may differ from the logical ID.
+    pub fn workspace_id(&self) -> Result<String, OrbitError> {
+        if let Some(id) = selected_explicit_root_workspace_id(
+            self.global_root_path(),
+            &self.paths().orbit_dir,
+            self.workspace_runtime_binding(),
+        ) {
+            return Ok(id.to_owned());
+        }
+        workspace_id_for_orbit_dir(&self.paths().orbit_dir)
+    }
+
+    /// Check write readiness at the configured path without recreating or
+    /// migrating the database, independently of cached runtime connections.
+    pub fn check_sqlite_store_writable(&self) -> Result<(), OrbitError> {
+        Store::check_path_writable(&self.persistence().audit_db)
+    }
+}
+
+impl Stored {
     pub fn sqlite_store(&self) -> Result<Store, OrbitError> {
-        Ok(self.stored().stores().host.clone())
+        Ok(self.stores().host.clone())
     }
 
     /// Persist native CLI and tool-dispatch telemetry without widening a
@@ -28,35 +55,10 @@ impl RuntimeKernel {
                 invocation,
             )
         } else {
-            self.stored()
-                .stores()
+            self.stores()
                 .host
                 .write(|tx| tx.audit_event().insert_with_invocation(params, invocation))
         }
-    }
-
-    /// Check write readiness at the configured path without recreating or
-    /// migrating the database, independently of cached runtime connections.
-    pub fn check_sqlite_store_writable(&self) -> Result<(), OrbitError> {
-        Store::check_path_writable(&self.base().persistence().audit_db)
-    }
-
-    pub fn ensure_persistence_ready(&self) -> Result<(), OrbitError> {
-        orbit_store::Store::ensure_sqlite_store_ready(&self.base().persistence().audit_db)
-    }
-
-    /// Identity used by this runtime's workspace-partitioned stores. A
-    /// selected explicit root uses its logical workspace binding; a checkout
-    /// uses its persisted partition ID, which may differ from the logical ID.
-    pub fn workspace_id(&self) -> Result<String, OrbitError> {
-        if let Some(id) = selected_explicit_root_workspace_id(
-            self.base().global_root(),
-            &self.base().paths().orbit_dir,
-            self.workspace_runtime_binding(),
-        ) {
-            return Ok(id.to_owned());
-        }
-        workspace_id_for_orbit_dir(&self.base().paths().orbit_dir)
     }
 
     pub fn list_v2_audit_events(
@@ -64,18 +66,15 @@ impl RuntimeKernel {
         mut filter: V2AuditEventFilter,
     ) -> Result<Vec<V2AuditEventRow>, OrbitError> {
         if filter.workspace_id.trim().is_empty() {
-            filter.workspace_id = self.workspace_id()?;
+            filter.workspace_id = self.base().workspace_id()?;
         }
-        self.stored().stores().host.read()?.v2_audit().list(&filter)
+        self.stores().host.read()?.v2_audit().list(&filter)
     }
 
     pub fn insert_v2_audit_event(
         &self,
         params: &orbit_store::contract::V2AuditEventInsertParams,
     ) -> Result<(), OrbitError> {
-        self.stored()
-            .stores()
-            .host
-            .write(|tx| tx.v2_audit().insert(params))
+        self.stores().host.write(|tx| tx.v2_audit().insert(params))
     }
 }

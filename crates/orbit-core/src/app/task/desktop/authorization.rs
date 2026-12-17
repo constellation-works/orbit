@@ -8,10 +8,12 @@ use orbit_types::tool::ToolSessionContext;
 
 use super::execution::desktop_foreign_execution;
 use super::validation::{criteria, invalid};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ensure_status_change_allowed;
 use crate::app::task::{TaskRunReadPort, TaskUpdateParams};
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 fn desktop_tool_allowed(session: &ToolSessionContext, name: &str) -> Result<(), OrbitError> {
     let operation = governed_tool(name).ok_or_else(|| invalid("unknown governed operation"))?;
@@ -23,7 +25,7 @@ fn desktop_tool_allowed(session: &ToolSessionContext, name: &str) -> Result<(), 
 }
 
 pub(super) fn desktop_run_allowed(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     session: &ToolSessionContext,
 ) -> Result<(), OrbitError> {
@@ -43,7 +45,7 @@ pub(super) fn desktop_run_allowed(
 }
 
 pub(super) fn desktop_ship_allowed(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
     session: &ToolSessionContext,
 ) -> Result<(), OrbitError> {
@@ -52,7 +54,7 @@ pub(super) fn desktop_ship_allowed(
         return Err(invalid("shipment requires backlog"));
     }
     rt.resolve_crew_for_task(None, task.crew.as_deref())?;
-    let statuses = task::dependency_status_index(rt, [task])?;
+    let statuses = task::dependency_status_index(rt.stored(), [task])?;
     if !orbit_types::task::unmet_task_dependencies(task, &statuses).is_empty() {
         return Err(invalid("task dependencies are not complete"));
     }
@@ -60,7 +62,7 @@ pub(super) fn desktop_ship_allowed(
 }
 
 pub(super) fn desktop_status_allowed(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     target: TaskStatus,
     session: &ToolSessionContext,
@@ -80,11 +82,11 @@ pub(super) fn desktop_status_allowed(
 }
 
 pub(super) fn desktop_completion_allowed(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     session: &ToolSessionContext,
 ) -> Result<(), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     authorize(
         &DESKTOP_TASK_COMPLETE,
         &CallerCapabilities::resolve(&CallerEnvelope::mcp_session(session)),
@@ -94,18 +96,18 @@ pub(super) fn desktop_completion_allowed(
         return Err(invalid("desktop completion requires review state"));
     }
     criteria(&task.acceptance_criteria)?;
-    match desktop_foreign_execution(rt, task)? {
+    match desktop_foreign_execution(rt.stored(), task)? {
         Some(foreign) => foreign.ensure_stopped()?,
         None => desktop_local_runs_stopped(rt, task)?,
     }
-    task::ensure_resolves_are_workspace_local(rt, task)?;
-    task::ensure_mutation_proposals_applied(rt, task)?;
+    task::ensure_resolves_are_workspace_local(rt.stored(), task)?;
+    task::ensure_mutation_proposals_applied(rt.stored(), task)?;
     ensure_status_change_allowed(rt, task, &TaskUpdateParams::default(), TaskStatus::Done)
 }
 
 /// This machine's own linked run, and every child it dispatched, must
 /// have stopped.
-fn desktop_local_runs_stopped(rt: &OrbitRuntime, task: &Task) -> Result<(), OrbitError> {
+fn desktop_local_runs_stopped(rt: &Run, task: &Task) -> Result<(), OrbitError> {
     let mut pending = task.job_run_id.clone().into_iter().collect::<Vec<_>>();
     let mut visited = std::collections::HashSet::new();
     while let Some(run_id) = pending.pop() {

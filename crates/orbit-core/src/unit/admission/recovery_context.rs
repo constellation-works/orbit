@@ -6,7 +6,7 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_common::fs::git::{GIT_REMOTE_TIMEOUT, run_git_within};
+use orbit_common::fs::git::GIT_REMOTE_TIMEOUT;
 use orbit_common::fs::selector::overlaps;
 use orbit_engine::ReviewGate;
 use orbit_store::contract::JobRunQuery;
@@ -20,21 +20,19 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
-use crate::application::contracts::EngineHostPort;
+use crate::runtime::Run;
 
 const RECONCILED: &str = "recovery_context_reconciled";
+
 const RUN_WINDOW: usize = 128;
 
 /// Reconcile before taking an admitting snapshot. Observational readiness does
 /// not call this: it remains a read of the last durable declaration.
-pub(super) fn reconcile_recovery_context(
-    runtime: &OrbitRuntime,
-    tasks: &mut BTreeMap<String, Task>,
-) {
+pub(super) fn reconcile_recovery_context(runtime: &Run, tasks: &mut BTreeMap<String, Task>) {
     for task in tasks.values_mut().filter(|task| {
         !task.status.is_terminal() && task.job_run_id.is_some() && !task.context_files.is_empty()
     }) {
@@ -48,8 +46,8 @@ pub(super) fn reconcile_recovery_context(
     }
 }
 
-fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task>, OrbitError> {
-    let history = task::get_task_history(runtime, &metadata.id)?;
+fn reconcile_task(runtime: &Run, metadata: &Task) -> Result<Option<Task>, OrbitError> {
+    let history = task::get_task_history(runtime.stored(), &metadata.id)?;
     let mut repair = BTreeMap::new();
     for entry in &history {
         if entry.by == SYSTEM_ACTOR_LABEL && entry.event == CONTEXT_FILES_WIDENED_EVENT {
@@ -82,11 +80,11 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
     if repair.is_empty() {
         return Ok(None);
     }
-    let task = task::get_task(runtime, &metadata.id)?;
+    let task = task::get_task(runtime.stored(), &metadata.id)?;
     if task.updated_at != metadata.updated_at
         || task.status.is_terminal()
-        || !runtime.task_run_is_local(&task)
-        || task::live_task_delivery(runtime, &task).is_some()
+        || !runtime.stored().task_run_is_local(&task)
+        || task::live_task_delivery(runtime.stored(), &task).is_some()
     {
         return Ok(None);
     }
@@ -94,6 +92,7 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
     // retries whose binding still points to the original run, and fail closed
     // when the bounded scan cannot establish the complete lineage.
     let runs = runtime
+        .stored()
         .stores()
         .jobs()
         .list_job_runs_filtered(&JobRunQuery {
@@ -129,7 +128,7 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
     {
         return Ok(None);
     }
-    let Some(state) = crate::app::run::read_run_state(runtime, &current.run_id)? else {
+    let Some(state) = crate::app::run::read_run_state(runtime.stored(), &current.run_id)? else {
         return Ok(None);
     };
     if state.run_id != current.run_id || state.job_id != current.job_id {
@@ -161,7 +160,8 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
     }
     let mut protected = BTreeSet::new();
     let mut observations = Vec::new();
-    let repo = git2::Repository::open(&runtime.paths().repo_root).map_err(observation_error)?;
+    let repo =
+        git2::Repository::open(&runtime.base().paths().repo_root).map_err(observation_error)?;
     let mut numbers = task
         .external_refs
         .iter()
@@ -171,7 +171,7 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
     let mut publication_recorded = !numbers.is_empty();
     let mut pushed_branches = BTreeSet::new();
     for run in &runs {
-        if let Some(state) = crate::app::run::read_run_state(runtime, &run.run_id)? {
+        if let Some(state) = crate::app::run::read_run_state(runtime.stored(), &run.run_id)? {
             if state.run_id != run.run_id || state.job_id != run.job_id {
                 return Ok(None);
             }
@@ -206,11 +206,17 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
     // A lost push/PR reply may have left no checkpoint or task reference.
     // The complete forge listing is therefore required even before publication.
     for pr in runtime
+        .host()
         .task_pr_forge()
-        .open_pull_requests(&runtime.paths().repo_root)?
+        .open_pull_requests(&runtime.base().paths().repo_root)?
     {
         if names_task_delivery_pull_request(
-            &runtime.settings().pr_settings().conventions.branch_name,
+            &runtime
+                .base()
+                .settings()
+                .pr_settings()
+                .conventions
+                .branch_name,
             &pr.head_branch,
             &pr.body,
             &task.id,
@@ -264,18 +270,7 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
         else {
             return Ok(None);
         };
-        let remote = run_git_within(
-            runtime.execution_env_policy().process_env(),
-            &runtime.paths().repo_root,
-            &[
-                "ls-remote",
-                "--exit-code",
-                "origin",
-                &format!("refs/heads/{branch}"),
-            ],
-            GIT_REMOTE_TIMEOUT,
-        )?;
-        if !remote.success || remote.stdout.split_whitespace().next() != Some(head) {
+        if probe_published_head(runtime, branch)?.as_deref() != Some(head) {
             return Ok(None);
         }
         protected.extend(candidate_paths(&repo, base, head).map_err(observation_error)?);
@@ -289,8 +284,11 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
     // Uncommitted work still protects paths unless explicitly discarded.
     let mut found_local = false;
     if !all_discarded {
-        let mut candidates =
-            orbit_engine::run_worktree_paths(runtime.env(), &runtime.paths().repo_root, current)?;
+        let mut candidates = orbit_engine::run_worktree_paths(
+            runtime.base().env(),
+            &runtime.base().paths().repo_root,
+            current,
+        )?;
         // Source-repair adoption can continue in a checkout that predates
         // this run; prefer neither spelling over the host's actual checkpoint.
         if let Some(path) = state.pipeline["worktree"]["workspace_path"].as_str() {
@@ -350,24 +348,27 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
             .to_string();
     let mut updated = None;
     runtime
+        .stored()
         .stores()
         .tasks()
         .with_task_write_lock(&task.id, &mut || {
-            let fresh = task::get_task(runtime, &task.id)?;
+            let fresh = task::get_task(runtime.stored(), &task.id)?;
             if fresh.updated_at != task.updated_at
                 || fresh.status.is_terminal()
-                || task::live_task_delivery(runtime, &fresh).is_some()
+                || task::live_task_delivery(runtime.stored(), &fresh).is_some()
             {
                 return Ok(());
             }
-            runtime.ensure_coordination_task_write_permitted()?;
+            runtime
+                .stored()
+                .ensure_coordination_task_write_permitted()?;
             let context_files = fresh
                 .context_files
                 .into_iter()
                 .filter(|selector| !released.contains(selector))
                 .collect();
-            updated = Some(runtime.with_mutation(|| {
-                let updated = runtime.stores().task_records().update(
+            updated = Some(runtime.base().with_mutation(|| {
+                let updated = runtime.stored().stores().task_records().update(
                     &task.id,
                     TaskRecordUpdateParams {
                         actor: SYSTEM_ACTOR_LABEL.into(),
@@ -389,6 +390,35 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
             Ok(())
         })?;
     Ok(updated)
+}
+
+/// The published tip of `branch` on `origin`, or `None` when no head is
+/// confirmed. `None` covers a branch missing from origin, a completed Git
+/// command that exits unsuccessfully (an unreachable origin, for example) and
+/// output without a SHA; `reconcile_task` then returns no update and the
+/// recovery selectors stay. Spawn failures and deadline expiries return `Err`
+/// (`OrbitError::ProcessTimeout` on expiry), which `reconcile_recovery_context`
+/// logs and also keeps the selectors for: a timeout is never read as Git's
+/// answer. Runs under the repository Git environment from the startup
+/// snapshot so transport variables (`GIT_SSH_COMMAND`, proxies, ...) reach
+/// the child; the stripped delivery projection drops them, and a host that
+/// reaches origin through one of them would silently report every
+/// replacement publication as missing.
+fn probe_published_head(runtime: &Run, branch: &str) -> Result<Option<String>, OrbitError> {
+    let remote = runtime.base().run_repository_git_within(
+        &runtime.base().paths().repo_root,
+        &[
+            "ls-remote",
+            "--exit-code",
+            "origin",
+            &format!("refs/heads/{branch}"),
+        ],
+        GIT_REMOTE_TIMEOUT,
+    )?;
+    if !remote.success {
+        return Ok(None);
+    }
+    Ok(remote.stdout.split_whitespace().next().map(str::to_string))
 }
 
 fn candidate_paths(

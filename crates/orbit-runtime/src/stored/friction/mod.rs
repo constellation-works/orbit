@@ -8,12 +8,17 @@ mod workspace;
 use chrono::Utc;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::RegisteredTaskResolution;
+use orbit_store::contract::TaskChangeStamp;
 use orbit_store::contract::{FrictionRehomeOutcome, FrictionRehomeParams, FrictionUpdateParams};
 use orbit_store::migrate::friction::prepare_workspace_frictions;
 use orbit_types::record::FrictionStatus;
+use orbit_types::task::Task;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use crate::RuntimeKernel;
+use crate::base::Base;
+use crate::stored::Stored;
 use crate::workspace::catalog::WorkspaceScope;
 use workspace::validate_workspace_id;
 
@@ -23,7 +28,40 @@ pub use reference::{
 };
 pub use workspace::WorkspaceFrictions;
 
-impl RuntimeKernel {
+/// The completed tasks the friction rates were last computed from, with the
+/// change stamps that say whether they still hold.
+pub struct TaskSnapshot {
+    /// Every task's change stamp as the index last returned them.
+    pub raw_stamps: Arc<Vec<TaskChangeStamp>>,
+    /// The stamps of the completed tasks, ordered by id.
+    pub stamps: Vec<TaskChangeStamp>,
+    /// The completed tasks' metadata.
+    pub tasks: Arc<Vec<Task>>,
+    /// Completed tasks counted by family.
+    pub tasks_done_by_family: Arc<BTreeMap<String, u64>>,
+}
+
+/// Where a long-lived server keeps its [`TaskSnapshot`] between reads. Clones
+/// of one runtime share it.
+pub type TaskSnapshotCache = Arc<Mutex<Option<TaskSnapshot>>>;
+
+/// One-shot reads fetch metadata directly. Repeated reads check change stamps.
+#[derive(Clone)]
+pub(super) enum TaskReads {
+    Fresh,
+    Cached(TaskSnapshotCache),
+}
+
+impl Stored {
+    /// Keep the friction rates' completed-task snapshot between reads, as a
+    /// long-lived server does.
+    pub fn with_friction_task_cache(mut self) -> Self {
+        self.keep_friction_task_cache();
+        self
+    }
+}
+
+impl Stored {
     /// Permit resolution of a replica's existing host-local friction corpus.
     ///
     /// Friction reads use this host's workspace partition, which can retain
@@ -32,18 +70,13 @@ impl RuntimeKernel {
     /// existing record, never add, reopen, or move one through this exception.
     /// Claimed workers still have to use their owner route.
     pub fn ensure_local_friction_resolution_permitted(&self, id: &str) -> Result<(), OrbitError> {
-        if !self.role().is_replica() {
+        if !self.base().role().is_replica() {
             return self.ensure_coordination_task_write_permitted();
         }
         store_for(self)?
             .show(id)?
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::Friction, id))?;
         Ok(())
-    }
-
-    /// Workspace tag names and descriptions used to advertise friction inputs.
-    pub fn friction_tag_taxonomy(&self) -> Result<Vec<(String, String)>, OrbitError> {
-        store_for(self)?.tag_taxonomy()
     }
 
     /// Refuse a `during_task` that names no task, so a typo cannot record
@@ -109,6 +142,11 @@ impl RuntimeKernel {
         store.rehome(id, params)
     }
 
+    /// Workspace tag names and descriptions used to advertise friction inputs.
+    pub fn friction_tag_taxonomy(&self) -> Result<Vec<(String, String)>, OrbitError> {
+        store_for(self)?.tag_taxonomy()
+    }
+
     /// Resolve the workspace a friction moves into, refusing a target this
     /// runtime cannot write to.
     fn friction_rehome_target(
@@ -132,13 +170,13 @@ impl RuntimeKernel {
             })?;
         let owner = catalog.open(&target)?;
         owner.ensure_coordination_task_write_permitted()?;
-        let source_label = match self.workspace_runtime_binding() {
+        let source_label = match self.base().workspace_runtime_binding() {
             Some(binding) => binding.logical_workspace_id.clone(),
-            None => self.workspace_id()?,
+            None => self.base().workspace_id()?,
         };
         Ok(FrictionRehomeParams {
-            target_workspace_id: owner.workspace_id()?,
-            target_files_root: files_root(&owner),
+            target_workspace_id: owner.base().workspace_id()?,
+            target_files_root: files_root(owner.base()),
             target_label: target.workspace_id,
             source_label,
             rehomed_at: Utc::now(),
@@ -147,15 +185,15 @@ impl RuntimeKernel {
 }
 
 /// Friction operations scoped to this runtime's workspace identity.
-pub fn store_for(runtime: &RuntimeKernel) -> Result<WorkspaceFrictions, OrbitError> {
+pub fn store_for(runtime: &Stored) -> Result<WorkspaceFrictions, OrbitError> {
     let _span = tracing::trace_span!(
         target: "orbit.core.friction_store_open",
         "friction_store_open"
     )
     .entered();
     let store = runtime.sqlite_store()?;
-    let workspace_id = runtime.workspace_id()?;
-    let files_root = files_root(runtime);
+    let workspace_id = runtime.base().workspace_id()?;
+    let files_root = files_root(runtime.base());
     prepare_workspace_frictions(&store, &workspace_id, &files_root)?;
     WorkspaceFrictions::open(store, workspace_id, files_root)
 }
@@ -166,7 +204,7 @@ pub fn store_for(runtime: &RuntimeKernel) -> Result<WorkspaceFrictions, OrbitErr
 /// `false` when legacy reports remain unimported, such as on a read-only
 /// store.
 pub fn prepare_partition(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     workspace_id: &str,
     files_root: &Path,
 ) -> Result<bool, OrbitError> {
@@ -174,6 +212,6 @@ pub fn prepare_partition(
 }
 
 /// Where this runtime's workspace keeps its legacy reports and tag taxonomy.
-pub fn files_root(runtime: &RuntimeKernel) -> PathBuf {
+pub fn files_root(runtime: &Base) -> PathBuf {
     runtime.data_root().join("frictions")
 }

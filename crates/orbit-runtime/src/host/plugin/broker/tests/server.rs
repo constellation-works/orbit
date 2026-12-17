@@ -11,11 +11,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-use super::super::PluginBroker;
-use super::super::peer::PeerAnchor;
-use super::super::protocol::{MAX_REQUEST_BYTES, read_frame, write_frame};
-use super::super::server::with_request_timeout;
 use super::broker::EchoDispatch;
+use crate::host::plugin::broker::PluginBroker;
+use crate::host::plugin::broker::peer::PeerAnchor;
+use crate::host::plugin::broker::protocol::{MAX_REQUEST_BYTES, read_frame, write_frame};
+use crate::host::plugin::broker::server::with_request_timeout;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(250);
 

@@ -84,6 +84,11 @@ pub(crate) trait TaskReviewPort {
     /// The authenticated, accepted and complete review's final candidate, if any.
     fn accepted_review_candidate(&self, task: &Task) -> Result<Option<String>, OrbitError>;
 
+    /// The required hosted jobs the task's passed review owed the pull
+    /// request's own checks instead of running them [ORB-34907]; empty when
+    /// no passed certificate names any.
+    fn landing_owed_hosted_checks(&self, task: &Task) -> Result<Vec<String>, OrbitError>;
+
     /// The current effective review admission, before any per-run request.
     fn forecast_review_admission(&self) -> Result<ReviewAdmission, OrbitError>;
 

@@ -6,23 +6,23 @@
 use orbit_common::OrbitError;
 use orbit_config::ProviderLimitExplicitCrews;
 use orbit_types::identity::{Crew, same_crew_family};
-use orbit_types::task::{CrewSource, HostOs, Task, is_valid_orb_task_id};
+use orbit_types::task::{ACT_COUNCIL_JOB, CrewSource, HostOs, Task, is_valid_orb_task_id};
 use orbit_types::workflow::CrewExclusionSource;
 use serde_json::Value;
 use std::path::Path;
 
 use super::CrewPoolExperimentPort;
 use super::auto_effort::reresolve_auto_candidates;
+use super::candidate::task_crew_source;
 use super::candidate::{
     auto_crew_pools_for_input, auto_task_crew_candidates_before_model_access,
     claimed_leaf_redrawn_crew, complexity_pool_candidates, unheld_task_crew_candidates,
 };
-use super::candidate_assignment::task_crew_source;
 use super::draw::weighted_draw;
 use super::pool::PoolHost;
 use super::purpose::purpose_pool_candidates_on;
 use super::task_type::type_pool_candidates;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::runtime::engine::crew::{
     BundleCrews, ClaimedTaskSnapshot, TASK_PILOT_JOB, claimed_task_from_input, loaded_job_name,
     mixed_bundle_crew_error, normalized_task_crew, run_input_crew_override,
@@ -39,13 +39,13 @@ use crate::runtime::engine::crew::{
 /// usage limit) is drawn again from the members of its pool the executor
 /// can.
 pub(crate) fn fresh_claim_crew_task(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     request: &orbit_store::contract::AdmissionRequest,
 ) -> Result<Task, OrbitError> {
     // Preserve unrelated routing, including human work and standing
     // purpose/type assignments.
-    if rt.is_human_crew(task.crew.as_deref()) {
+    if rt.host().is_human_crew(task.crew.as_deref()) {
         return Ok(task.clone());
     }
     let capture = crate::app::port::JobExperiment(rt).job_existing_experiment_capture(&task.id)?;
@@ -66,7 +66,7 @@ pub(crate) fn fresh_claim_crew_task(
         )?
         .unwrap_or_else(|| task.clone()));
     }
-    let pools = auto_crew_pools_for_input(rt, &Value::Null)?;
+    let pools = auto_crew_pools_for_input(rt.host(), &Value::Null)?;
     // The claim's executor owns its provider context.
     let (candidates, source, _) =
         auto_task_crew_candidates_before_model_access(rt, task, &pools, None, None)?;
@@ -122,7 +122,7 @@ pub(crate) fn fresh_claim_crew_task(
 /// census row's crews and OS to tell whether that executor would take the
 /// task.
 pub(crate) fn redraw_unrunnable_pool_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     crews: &orbit_store::contract::AdmissionCrewCapability,
     os: Option<HostOs>,
@@ -139,8 +139,8 @@ pub(crate) fn redraw_unrunnable_pool_crew(
     if crews.unrunnable_reason(Some(drawn)).is_none() {
         return Ok(None);
     }
-    let pools = auto_crew_pools_for_input(rt, &Value::Null)?;
-    let automatic = task_crew_source(rt, task)?.filter(CrewSource::is_automatic);
+    let pools = auto_crew_pools_for_input(rt.host(), &Value::Null)?;
+    let automatic = task_crew_source(rt.stored(), task)?.filter(CrewSource::is_automatic);
     // Members are filtered by the executor's OS, not this host's: an
     // owner on another OS still offers a member only the executor runs.
     let host = PoolHost::Executor(os);
@@ -153,16 +153,18 @@ pub(crate) fn redraw_unrunnable_pool_crew(
             // left unchanged, never replaced by another pool.
             let recorded = match source {
                 CrewSource::Pool(tier) => {
-                    complexity_pool_candidates(rt, Some(*tier), &pools, host)?
+                    complexity_pool_candidates(rt.host(), Some(*tier), &pools, host)?
                 }
                 CrewSource::Purpose(purpose) => {
                     match orbit_types::workflow::CrewPurpose::parse(purpose) {
-                        Some(purpose) => purpose_pool_candidates_on(rt, purpose, false, host)?,
+                        Some(purpose) => {
+                            purpose_pool_candidates_on(rt.host(), purpose, false, host)?
+                        }
                         None => None,
                     }
                 }
                 CrewSource::Type { task_type, tier } => type_pool_candidates(
-                    rt,
+                    rt.host(),
                     &super::task_type::TypePoolRoute {
                         task_type: task_type.clone(),
                         tier: *tier,
@@ -174,7 +176,7 @@ pub(crate) fn redraw_unrunnable_pool_crew(
             match recorded {
                 Some((candidates, draw_source)) => (
                     reresolve_auto_candidates(
-                        rt,
+                        rt.host(),
                         candidates,
                         &super::auto_effort::task_auto_effort_subject(task),
                     )?,
@@ -197,7 +199,8 @@ pub(crate) fn redraw_unrunnable_pool_crew(
                 }
             }
         }
-        None if rt.provider_limit_policy().explicit_crews == ProviderLimitExplicitCrews::Pool
+        None if rt.host().provider_limit_policy().explicit_crews
+            == ProviderLimitExplicitCrews::Pool
             && crews.excluded.iter().any(|exclusion| {
                 same_crew_family(&exclusion.crew, drawn)
                     && exclusion.source == CrewExclusionSource::ProviderLimit
@@ -207,7 +210,7 @@ pub(crate) fn redraw_unrunnable_pool_crew(
                     && exclusion.source != CrewExclusionSource::ProviderLimit
             }) =>
         {
-            match complexity_pool_candidates(rt, task.complexity, &pools, host)? {
+            match complexity_pool_candidates(rt.host(), task.complexity, &pools, host)? {
                 Some(pool) => pool,
                 None => return Ok(None),
             }
@@ -239,14 +242,15 @@ pub(crate) fn redraw_unrunnable_pool_crew(
 /// The crew a run's input resolves to: its explicit `crew`, else the
 /// crew its tasks agree on.
 pub fn resolve_crew_for_run_input(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     bundle: BundleCrews,
 ) -> Result<Crew, OrbitError> {
     let cli_override = run_input_crew_override(input);
     let claimed = claimed_task_from_input(input)?;
     let task_crew = task_crew_from_run_input(rt, input, claimed.as_ref(), bundle)?;
-    rt.resolve_crew_for_task(cli_override, task_crew.as_deref())
+    rt.host()
+        .resolve_crew_for_task(cli_override, task_crew.as_deref())
         .map_err(|error| {
             // A crew the owner chose but this host cannot run fails the
             // leaf by name. Falling back to `default_crew` would ship the
@@ -271,7 +275,7 @@ pub fn resolve_crew_for_run_input(
 /// Resolve a run's crew at start, persisting it only when the job at
 /// `yaml_path` can dispatch an agent [ORB-13016].
 ///
-/// Every job still resolves, so a crew misconfiguration (an unknown name,
+/// For jobs with a run crew, a crew misconfiguration (an unknown name,
 /// no crew selected) fails the run at start as it always has. A job made
 /// only of deterministic activities records no crew: no model does its
 /// work, and a crew drawn for it would read as an LLM that never ran. For
@@ -284,23 +288,40 @@ pub fn resolve_crew_for_run_input(
 /// A task-pilot job does not take a human task crew as its agent crew.
 /// Prepare excludes those tasks, and the run keeps an agent crew instead
 /// of failing at start. An explicit human crew on the run input is still
-/// refused, and every other job still refuses a human task crew.
+/// refused. The act council has no shared run crew. The holder identifies
+/// the decision and each ballot runs as the crew chosen at seating.
 pub fn record_run_crew_for_job(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     input: &Value,
     yaml_path: &Path,
     bundle: BundleCrews,
 ) -> Result<(), OrbitError> {
-    let dispatches_agent = rt.job_definition_dispatches_agent(yaml_path);
-    if dispatches_agent && loaded_job_name(yaml_path).as_deref() == Some(TASK_PILOT_JOB) {
+    let dispatches_agent = rt.host().job_definition_dispatches_agent(yaml_path);
+    let job = loaded_job_name(yaml_path);
+    if job.as_deref() == Some(ACT_COUNCIL_JOB)
+        && claimed_task_from_input(input)?.is_none()
+        && rt
+            .stored()
+            .stores()
+            .jobs()
+            .get_job_run(run_id)?
+            .is_some_and(|run| run.job_id == ACT_COUNCIL_JOB)
+    {
+        if let Some(explicit) = run_input_crew_override(input) {
+            rt.host().resolve_crew_for_task(Some(explicit), None)?;
+        }
+        return Ok(());
+    }
+    if dispatches_agent && job.as_deref() == Some(TASK_PILOT_JOB) {
         record_task_pilot_run_crew(rt, run_id, input, bundle)?;
     } else if dispatches_agent {
         record_run_crew_from_input(rt, run_id, input, bundle)?;
     } else {
         let claimed = claimed_task_from_input(input)?;
         let task_crew = task_crew_from_run_input(rt, input, claimed.as_ref(), bundle)?;
-        rt.lookup_crew_for_task(run_input_crew_override(input), task_crew.as_deref())?;
+        rt.host()
+            .lookup_crew_for_task(run_input_crew_override(input), task_crew.as_deref())?;
     }
     Ok(())
 }
@@ -310,16 +331,17 @@ pub fn record_run_crew_for_job(
 /// excludes those tasks. Any other agreed crew resolves as it does for
 /// every job, including the claimed-leaf error.
 fn record_task_pilot_run_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     input: &Value,
     bundle: BundleCrews,
 ) -> Result<Crew, OrbitError> {
     let claimed = claimed_task_from_input(input)?;
     let assigned = task_crew_from_run_input(rt, input, claimed.as_ref(), bundle)?;
-    let crew = if rt.is_human_crew(assigned.as_deref()) {
+    let crew = if rt.host().is_human_crew(assigned.as_deref()) {
         let task_crew = agent_task_crew_from_run_input(rt, input, claimed.as_ref(), bundle)?;
-        rt.resolve_crew_for_task(run_input_crew_override(input), task_crew.as_deref())?
+        rt.host()
+            .resolve_crew_for_task(run_input_crew_override(input), task_crew.as_deref())?
     } else {
         resolve_crew_for_run_input(rt, input, bundle)?
     };
@@ -329,12 +351,15 @@ fn record_task_pilot_run_crew(
         crew_model = %crew.assignment.model,
         "crew resolved for run",
     );
-    rt.stores().jobs().record_job_run_crew(run_id, &crew)?;
+    rt.stored()
+        .stores()
+        .jobs()
+        .record_job_run_crew(run_id, &crew)?;
     Ok(crew)
 }
 
 fn record_run_crew_from_input(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     input: &Value,
     bundle: BundleCrews,
@@ -346,7 +371,10 @@ fn record_run_crew_from_input(
         crew_model = %crew.assignment.model,
         "crew resolved for run",
     );
-    rt.stores().jobs().record_job_run_crew(run_id, &crew)?;
+    rt.stored()
+        .stores()
+        .jobs()
+        .record_job_run_crew(run_id, &crew)?;
     Ok(crew)
 }
 
@@ -360,7 +388,7 @@ fn record_run_crew_from_input(
 /// preparation, drain-pilot, and auto-dispatch runs are exceptions: each
 /// keeps the first task's crew, then partitions tasks before agent work.
 fn task_crew_from_run_input(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     claimed: Option<&ClaimedTaskSnapshot>,
     bundle: BundleCrews,
@@ -377,7 +405,7 @@ fn task_crew_from_run_input(
 /// crew. A mixed bundle that already failed closed stays failed: this
 /// walk does not replace that result.
 fn agent_task_crew_from_run_input(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     claimed: Option<&ClaimedTaskSnapshot>,
     bundle: BundleCrews,
@@ -386,7 +414,7 @@ fn agent_task_crew_from_run_input(
 }
 
 fn agreed_task_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     claimed: Option<&ClaimedTaskSnapshot>,
     bundle: BundleCrews,
@@ -412,14 +440,14 @@ fn agreed_task_crew(
                 snapshot.complexity,
             )?
             .or_else(|| snapshot.crew().map(ToOwned::to_owned)),
-            None => match rt.stores().tasks().get_task(&task_id)? {
+            None => match rt.stored().stores().tasks().get_task(&task_id)? {
                 Some(task) => normalized_task_crew(task.crew.as_deref()),
                 None => continue,
             },
         };
         // A human crew is operator work. When this walk is choosing a
         // task pilot's agent crew, that assignment is not a vote.
-        if skip_human_task_crews && rt.is_human_crew(crew.as_deref()) {
+        if skip_human_task_crews && rt.host().is_human_crew(crew.as_deref()) {
             continue;
         }
         match &agreed {

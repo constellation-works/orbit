@@ -473,6 +473,7 @@ fn definition(name: &str) -> McpToolDefinition {
                 enum_values: Vec::new(),
             }],
             builtin: false,
+            additional_properties: None,
         },
         McpToolScope::WorkspaceRequired,
     )

@@ -22,7 +22,7 @@ const BOT: &str = "orbit-bot";
 
 const HEAD: &str = "0dbd8e2000000000000000000000000000000000";
 
-const MERGE_COMMIT: &str = "03f7af7d6a1b2c3d4e5f60718293a4b5c6d7e8f9";
+pub(super) const MERGE_COMMIT: &str = "03f7af7d6a1b2c3d4e5f60718293a4b5c6d7e8f9";
 
 const PR: u64 = 205;
 
@@ -45,7 +45,7 @@ struct ForgeState {
 }
 
 #[derive(Default)]
-struct LandingForge(Mutex<ForgeState>);
+pub(super) struct LandingForge(Mutex<ForgeState>);
 
 impl LandingForge {
     fn delivery(number: u64, task: &str) -> ForgePullRequest {
@@ -57,7 +57,7 @@ impl LandingForge {
         }
     }
 
-    fn open(&self, number: u64, task: &str) {
+    pub(super) fn open(&self, number: u64, task: &str) {
         let pull = Self::delivery(number, task);
         self.0.lock().unwrap().open.insert(number, pull);
     }
@@ -95,11 +95,9 @@ impl TaskPrForge for LandingForge {
             pull: pull.clone(),
             head_sha: HEAD.to_string(),
             conflicting: false,
-            failed_required_checks: Vec::new(),
             pending_required_checks: state.pending_checks.clone(),
             passed_required_checks: vec!["Test".to_string()],
-            unreported_required_checks: Vec::new(),
-            requires_status_checks: None,
+            ..PullRequestBlockers::default()
         }))
     }
 
@@ -170,8 +168,12 @@ impl TaskPrForge for LandingForge {
 
 /// A cycle fixture on `forge`, with a live cycle holding `rights`. Returns the
 /// assignment and the cycle's run.
-fn live_cycle(fx: &mut Fixture, forge: &Arc<LandingForge>, rights: &[&str]) -> (String, String) {
-    fx.runtime = fx.runtime.clone().with_task_pr_forge(forge.clone());
+pub(super) fn live_cycle(
+    fx: &mut Fixture,
+    forge: &Arc<LandingForge>,
+    rights: &[&str],
+) -> (String, String) {
+    fx.runtime = orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge.clone());
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     if !rights.is_empty() {
@@ -183,7 +185,7 @@ fn live_cycle(fx: &mut Fixture, forge: &Arc<LandingForge>, rights: &[&str]) -> (
 }
 
 /// A delivered task in review, with `prs` recorded the way delivery records them.
-fn review_task(fx: &Fixture, prs: &[u64]) -> String {
+pub(super) fn review_task(fx: &Fixture, prs: &[u64]) -> String {
     task::add_task(
         &fx.runtime,
         TaskAddParams {
@@ -212,27 +214,27 @@ fn land(fx: &Fixture, task: &str) -> Result<Value, String> {
 
 fn landing_reply(fx: &Fixture, task: &str) -> Result<Value, OrbitError> {
     let env = orbit_common::Env::capture();
-    fx.runtime
-        .execute_tool_command_dispatch_with_session_context_and_env(
-            &env,
-            orbit_core::adapter::command::ToolCommandCall {
-                name: "orbit.workflow",
-                input: json!({
-                    "action": "land",
-                    "task_id": task,
-                    "workspace": fx.runtime.workspace_id().unwrap(),
-                    "model": "codex",
-                }),
-                agent_override: None,
-                model_override: None,
-                entry_point: ToolEntryPoint::Mcp,
-                session_context: session(McpCapability::Agent),
-            },
-        )
-        .map(|outcome| outcome.value)
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        &fx.runtime,
+        &env,
+        orbit_core::adapter::command::ToolCommandCall {
+            name: "orbit.workflow",
+            input: json!({
+                "action": "land",
+                "task_id": task,
+                "workspace": fx.runtime.base().workspace_id().unwrap(),
+                "model": "codex",
+            }),
+            agent_override: None,
+            model_override: None,
+            entry_point: ToolEntryPoint::Mcp,
+            session_context: session(McpCapability::Agent),
+        },
+    )
+    .map(|outcome| outcome.value)
 }
 
-fn mark_done(fx: &Fixture, task: &str) -> Result<Value, String> {
+pub(super) fn mark_done(fx: &Fixture, task: &str) -> Result<Value, String> {
     call(
         &fx.runtime,
         "orbit.task.update",
@@ -241,14 +243,14 @@ fn mark_done(fx: &Fixture, task: &str) -> Result<Value, String> {
     )
 }
 
-fn status(fx: &Fixture, task: &str) -> TaskStatus {
-    task::get_task(&fx.runtime, task).unwrap().status
+pub(super) fn status(fx: &Fixture, task: &str) -> TaskStatus {
+    task::get_task(fx.runtime.stored(), task).unwrap().status
 }
 
 /// The ledger rows the cycle recorded for `tool`, latest state per key.
-fn action_rows(fx: &Fixture, mandate: &str, tool: &str) -> Vec<ResidentActionRow> {
+pub(super) fn action_rows(fx: &Fixture, mandate: &str, tool: &str) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
-    for row in task::get_task_history(&fx.runtime, mandate)
+    for row in task::get_task_history(fx.runtime.stored(), mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -264,7 +266,7 @@ fn action_rows(fx: &Fixture, mandate: &str, tool: &str) -> Vec<ResidentActionRow
 #[cfg(unix)]
 #[test]
 fn a_cycle_with_the_merge_right_lands_a_delivery_through_one_audited_call() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::landing::a_cycle_with_the_merge_right_lands_a_delivery_through_one_audited_call",
     ) {
         return;
@@ -299,7 +301,7 @@ fn a_cycle_with_the_merge_right_lands_a_delivery_through_one_audited_call() {
 #[cfg(unix)]
 #[test]
 fn a_remote_landing_failure_returns_its_stored_action_key() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::landing::a_remote_landing_failure_returns_its_stored_action_key",
     ) {
         return;
@@ -376,7 +378,7 @@ fn a_remote_landing_failure_returns_its_stored_action_key() {
 #[cfg(unix)]
 #[test]
 fn a_branch_protection_refusal_is_recorded_and_leaves_the_task_in_review() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::landing::a_branch_protection_refusal_is_recorded_and_leaves_the_task_in_review",
     ) {
         return;
@@ -422,7 +424,7 @@ fn a_branch_protection_refusal_is_recorded_and_leaves_the_task_in_review() {
 #[cfg(unix)]
 #[test]
 fn landing_needs_the_merge_right_and_a_cycle() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::landing::landing_needs_the_merge_right_and_a_cycle",
     ) {
         return;
@@ -450,7 +452,7 @@ fn landing_needs_the_merge_right_and_a_cycle() {
 #[cfg(unix)]
 #[test]
 fn a_repeated_landing_settles_a_merge_whose_reply_was_lost_without_merging_again() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::landing::a_repeated_landing_settles_a_merge_whose_reply_was_lost_without_merging_again",
     ) {
         return;
@@ -477,7 +479,7 @@ fn a_repeated_landing_settles_a_merge_whose_reply_was_lost_without_merging_again
 
 #[test]
 fn a_cycle_cannot_call_a_task_done_while_its_pull_request_is_open() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::landing::a_cycle_cannot_call_a_task_done_while_its_pull_request_is_open",
     ) {
         return;
@@ -530,7 +532,7 @@ fn a_cycle_cannot_call_a_task_done_while_its_pull_request_is_open() {
 #[cfg(unix)]
 #[test]
 fn the_github_forge_tells_a_refused_merge_from_an_unknown_outcome() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::landing::the_github_forge_tells_a_refused_merge_from_an_unknown_outcome",
     ) {
         return;

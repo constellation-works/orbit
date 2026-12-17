@@ -32,12 +32,15 @@ use std::fmt::Write as _;
 use std::ops::ControlFlow;
 
 use super::consumer_states;
-use crate::OrbitRuntime;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 
 /// Tag every automation stall record carries.
 const AUTOMATION_TAG: &str = "automation";
+
 /// Tag identifying a rewritten branch history.
 const DIVERGENCE_TAG: &str = "history-diverged";
+
 /// Last-resort tag when a workspace's vocabulary knows none of the others.
 const FALLBACK_TAG: &str = "other";
 
@@ -59,7 +62,7 @@ impl StalledConsumer {
 /// already filed for the same divergence. Answers with the record's id so the
 /// eventual recovery or reset can link it.
 pub(super) fn report(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     report: &StallReport<'_>,
 ) -> Result<Option<String>, OrbitError> {
     let key = dedupe_key(report)?;
@@ -89,7 +92,7 @@ pub(super) fn report(
 /// Nothing is stalled and no operator is asked for anything: the record
 /// exists so an edit that changed the consumer's identity is not invisible.
 pub(super) fn report_adoption(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     report: &AdoptionReport<'_>,
 ) -> Result<Option<String>, OrbitError> {
     let key = FrictionDedupeKey::new(format!(
@@ -139,7 +142,7 @@ pub(super) fn report_adoption(
 
 /// Find the friction matching `key`, or insert one with that key.
 fn file(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     key: &FrictionDedupeKey,
     title: String,
     body: String,
@@ -147,7 +150,7 @@ fn file(
     at: DateTime<Utc>,
     status: FrictionStatus,
 ) -> Result<Option<String>, OrbitError> {
-    let frictions = crate::runtime::stored::friction::store_for(runtime)?;
+    let frictions = crate::runtime::stored::friction::store_for(runtime.stored())?;
 
     if let Some(found) = frictions.find_by_dedupe_key(key)? {
         return Ok(Some(found.record.id));
@@ -161,6 +164,7 @@ fn file(
     let stored = frictions.add_or_reuse_with_key(
         key,
         FrictionAddParams {
+            actor: Some(Box::new(runtime.automated_record_actor(None))),
             model: "system".to_string(),
             title: Some(title),
             body,
@@ -178,11 +182,11 @@ fn file(
 /// Every consumer in this workspace on this host whose evaluation is suspended
 /// by a stall. Read bounded pages to exhaustion; an incomplete scan is an error,
 /// never a healthy or partial result.
-pub fn stalled_consumers(runtime: &OrbitRuntime) -> Result<Vec<StalledConsumer>, OrbitError> {
+pub fn stalled_consumers(runtime: &Stored) -> Result<Vec<StalledConsumer>, OrbitError> {
     let Some(machine) = runtime.automation_machine_identity() else {
         return Ok(vec![]);
     };
-    let prefix = format!("{machine}/{}/", runtime.workspace_id()?);
+    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
 
     let store = runtime.sqlite_store()?;
     let mut stalled = Vec::new();

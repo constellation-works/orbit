@@ -6,23 +6,15 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::change_watch::TaskChangeStamp;
-
-pub(crate) struct TaskSnapshot {
-    raw_stamps: Arc<Vec<TaskChangeStamp>>,
-    stamps: Vec<TaskChangeStamp>,
-    tasks: Arc<Vec<Task>>,
-    tasks_done_by_family: Arc<BTreeMap<String, u64>>,
-}
+use crate::runtime::Stored;
 
 struct ScopeTaskCounts {
     tasks_done: Option<BTreeMap<String, u64>>,
     period_pending: Vec<String>,
 }
 
-pub(super) fn stats(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
+pub(super) fn stats(runtime: &Stored) -> Result<Value, OrbitError> {
     // One span per workspace-wide computation, so a fixture can count them.
     let _span =
         tracing::trace_span!(target: "orbit.core.friction_stats", "friction_stats").entered();
@@ -34,22 +26,22 @@ pub(super) fn stats(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
     // wait expires with the same row still stale, scans and rebuilds the
     // workspace index. Dashboard list and stats polls hit that window on
     // every in-flight commit. A worker still reads through its owner.
-    if runtime.stored().task().held_by_owner() {
+    if runtime.task().held_by_owner() {
         let tasks = task::list_task_metadata(runtime)?;
         return crate::runtime::stored::friction::store_for(runtime)?.stats(&tasks);
     }
-    if !runtime.cache_friction_tasks {
+    let Some(cache) = runtime.friction_task_cache() else {
         let tasks = task::observe_task_metadata(runtime)?;
         return crate::runtime::stored::friction::store_for(runtime)?.stats(&tasks);
-    }
+    };
 
     let tasks_done = {
-        let mut cache = runtime.friction_tasks.lock().map_err(|error| {
+        let mut cache = cache.lock().map_err(|error| {
             OrbitError::Execution(format!("friction task cache mutex poisoned: {error}"))
         })?;
         // Sample before reading metadata: a concurrent index commit forces the
         // following request to refresh, even if it overlaps this read.
-        let raw_stamps = runtime.task_change_stamps()?;
+        let raw_stamps = crate::unit::change_watch::task_change_stamps(runtime)?;
         if let Some(snapshot) = cache
             .as_ref()
             .filter(|snapshot| Arc::ptr_eq(&snapshot.raw_stamps, &raw_stamps))
@@ -129,7 +121,7 @@ pub(super) fn stats(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
                 );
                 let tasks = Arc::new(tasks);
                 if complete {
-                    *cache = Some(TaskSnapshot {
+                    *cache = Some(crate::runtime::stored::friction::TaskSnapshot {
                         raw_stamps,
                         stamps,
                         tasks,
@@ -152,7 +144,7 @@ pub(super) fn requested(
     use crate::runtime::stored::friction::{current_month, render_stats};
     use orbit_store::contract::{FrictionListFilter, FrictionReadFilter};
 
-    let runtime = core.runtime();
+    let runtime = core.stored()?;
     let options = crate::unit::friction::ReadOptions::parse(input)?;
     let (from, to) = super::list::date_bounds(input)?;
     if !options.uses_hub_query() && from.is_none() && to.is_none() {
@@ -204,21 +196,22 @@ pub(super) fn requested(
 }
 
 fn completed_tasks_by_family_in_scope(
-    runtime: &crate::runtime::RuntimeKernel,
+    runtime: &crate::runtime::Stored,
     origins: BTreeMap<String, Option<crate::runtime::workspace::catalog::FederatedWorkspaceTarget>>,
     from: Option<chrono::DateTime<chrono::Utc>>,
     to: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<ScopeTaskCounts, OrbitError> {
-    let own = runtime.workspace_id()?;
+    let own = runtime.base().workspace_id()?;
     let mut counts = BTreeMap::new();
     let mut period_pending = Vec::new();
     for (id, target) in origins {
-        let label = target
-            .as_ref()
-            .map_or_else(|| runtime.workspace_label(), |target| target.name.clone());
+        let label = target.as_ref().map_or_else(
+            || runtime.base().workspace_label(),
+            |target| target.name.clone(),
+        );
         let owner = origin_runtime(runtime, &own, &id, target.as_ref())?;
         let owner = owner.as_ref().unwrap_or(runtime);
-        let tasks_access = owner.stored().task();
+        let tasks_access = owner.task();
         let tasks = if tasks_access.held_by_owner() {
             tasks_access.metadata()?
         } else if !tasks_access.reads_visible() {
@@ -258,11 +251,11 @@ fn completed_tasks_by_family_in_scope(
 }
 
 fn origin_runtime(
-    runtime: &crate::runtime::RuntimeKernel,
+    runtime: &crate::runtime::Stored,
     own: &str,
     id: &str,
     target: Option<&crate::runtime::workspace::catalog::FederatedWorkspaceTarget>,
-) -> Result<Option<crate::runtime::RuntimeKernel>, OrbitError> {
+) -> Result<Option<Stored>, OrbitError> {
     if id == own {
         return Ok(None);
     }
@@ -276,7 +269,7 @@ fn origin_runtime(
 }
 
 fn completed_tasks_in_period(
-    owner: &crate::runtime::RuntimeKernel,
+    owner: &crate::runtime::Stored,
     tasks: Vec<Task>,
     from: Option<chrono::DateTime<chrono::Utc>>,
     to: Option<chrono::DateTime<chrono::Utc>>,
@@ -289,7 +282,7 @@ fn completed_tasks_in_period(
         })
         .collect();
     let ids: Vec<String> = candidates.iter().map(|task| task.id.clone()).collect();
-    match owner.stored().task().observe_histories(&ids)? {
+    match owner.task().observe_histories(&ids)? {
         orbit_store::contract::ObservedTaskHistories::Pending => Ok(None),
         orbit_store::contract::ObservedTaskHistories::Settled(histories) => Ok(Some(
             candidates

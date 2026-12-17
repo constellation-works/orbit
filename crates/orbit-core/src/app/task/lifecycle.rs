@@ -7,16 +7,17 @@ use super::json::serialize_task_lint_report;
 use super::listing::statuses;
 use super::write::{TaskWriteOutput, write_response_fields};
 use super::{TaskRunReadPort, ToolCaller};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskWriteMetadata, TaskWriteResponsePolicy, task_write_response_json};
 use crate::app::tool_fields::serialize_error;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// `orbit.task.block_triage`: the pilot-warning candidate list, or one
 /// triage decision on a held proposed task. Blocked tasks are decided by
 /// final recovery, so the retired `block` subject is refused.
 pub(super) fn block_triage(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     caller: ToolCaller<'_>,
     input: &OperationInput,
 ) -> Result<(Value, Option<String>), OrbitError> {
@@ -48,7 +49,7 @@ pub(super) fn block_triage(
         }
     }
     if action == "candidates" {
-        return Ok((task::pilot_warning_candidates_json(runtime)?, None));
+        return Ok((task::pilot_warning_candidates_json(runtime.stored())?, None));
     }
     let id = input.required_string("id")?;
     let reason = || {
@@ -74,6 +75,7 @@ pub(super) fn block_triage(
         other => return Err(unknown_action(other)),
     };
     let requested_by = runtime
+        .base()
         .actor()
         .resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
     // The decision is validated in full before the inspection proof, so a
@@ -88,7 +90,7 @@ pub(super) fn block_triage(
         },
     )?;
     let response = task::record_pilot_warning_triage(
-        runtime,
+        runtime.stored(),
         &PilotWarningTriageRequest {
             task_id: id.clone(),
             decision,
@@ -143,7 +145,7 @@ fn proposal(
 
 /// `orbit.task.reject`.
 pub(super) fn reject(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &OperationInput,
     agent: Option<String>,
     model: Option<String>,
@@ -152,7 +154,7 @@ pub(super) fn reject(
     let note = input.required_string("note")?;
     let response_fields = write_response_fields(input.as_value())?;
     let task = task::reject_task_with_identity(
-        runtime,
+        runtime.host(),
         &id,
         note,
         input.optional_string("comment")?,
@@ -172,7 +174,7 @@ pub(super) fn reject(
 
 /// `orbit.task.delete`: permanent, and outside proposed or rejected status
 /// only with `force`.
-pub(super) fn delete(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+pub(super) fn delete(runtime: &Stored, input: &OperationInput) -> Result<Value, OrbitError> {
     let id = input.required_string("id")?;
     let force = input.optional_bool("force")?.unwrap_or(false);
     task::delete_task_guarded(runtime, &id, force)?;
@@ -184,7 +186,7 @@ pub(super) fn delete(runtime: &OrbitRuntime, input: &OperationInput) -> Result<V
 /// response of its own rather than a task field, so it cannot be mixed with
 /// record projections.
 pub(super) fn delivery(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     id: &str,
     fields: &[String],
     input: &OperationInput,
@@ -203,7 +205,7 @@ pub(super) fn delivery(
 /// `orbit.task.lint`: one task's findings, or without `id` the context repair
 /// sweep. `restore_pruned` writes the recorded restorations; nothing else
 /// here writes.
-pub(super) fn lint(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+pub(super) fn lint(runtime: &Stored, input: &OperationInput) -> Result<Value, OrbitError> {
     let restore = input.optional_bool("restore_pruned")? == Some(true);
     let statuses = statuses(input)?;
     let Some(id) = input.optional_string("id")? else {
@@ -227,11 +229,7 @@ pub(super) fn lint(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
     Ok(value)
 }
 
-fn sweep(
-    runtime: &OrbitRuntime,
-    statuses: &[TaskStatus],
-    restore: bool,
-) -> Result<Value, OrbitError> {
+fn sweep(runtime: &Stored, statuses: &[TaskStatus], restore: bool) -> Result<Value, OrbitError> {
     let candidates = task::sweep_context_repairs(runtime, statuses, restore)?;
     let tasks: Vec<Value> = candidates
         .iter()

@@ -2,6 +2,9 @@
 //! the spawn delegations to the supervisor.
 
 use super::*;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// [ORB-11998] A routine-dispatched run declares the `.orbit` directory of
 /// the workspace that owns it (see [`ROUTINE_DISPATCH_ORBIT_DIR_FIELD`]).
@@ -22,10 +25,7 @@ use super::*;
 /// contract change than this diagnostics fix and is deliberately left
 /// alone; see [`record_routine_dispatch_workspace_mismatch`] for the
 /// diagnostic itself.
-pub(super) fn verify_routine_dispatch_workspace(
-    rt: &OrbitRuntime,
-    run: &JobRun,
-) -> Result<(), OrbitError> {
+pub(super) fn verify_routine_dispatch_workspace(rt: &Base, run: &JobRun) -> Result<(), OrbitError> {
     let Some(declared) = run
         .input
         .as_ref()
@@ -61,7 +61,7 @@ pub(super) fn verify_routine_dispatch_workspace(
 /// Best-effort: a failure to persist the diagnostic must not stop the
 /// run from being cancelled or the original error from propagating.
 pub(super) fn record_routine_dispatch_workspace_mismatch(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     error: &OrbitError,
 ) {
@@ -90,7 +90,7 @@ pub(super) fn record_routine_dispatch_workspace_mismatch(
 /// open read-only, which a run that must write cannot use (ORB-12434).
 /// Invocation persistence still reopens independently, but it can no
 /// longer be the first compatibility check after useful work completes.
-pub(crate) fn preflight_pipeline_worker_store(rt: &OrbitRuntime) -> Result<(), OrbitError> {
+pub(crate) fn preflight_pipeline_worker_store(rt: &Base) -> Result<(), OrbitError> {
     rt.ensure_persistence_ready()?;
     Ok(())
 }
@@ -98,7 +98,7 @@ pub(crate) fn preflight_pipeline_worker_store(rt: &OrbitRuntime) -> Result<(), O
 /// Continue a run this process already owns, after its previous image
 /// handed it over at an upgrade. The run keeps its start, owner and
 /// checkpoints; only steps that had not completed run again.
-pub(super) fn adopt_pipeline_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError> {
+pub(super) fn adopt_pipeline_run(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
     let run = crate::app::run::show_job_run(rt, run_id)?;
     if run.state != JobRunState::Running || run.pid != Some(std::process::id()) {
         return Err(OrbitError::Execution(format!(
@@ -107,7 +107,7 @@ pub(super) fn adopt_pipeline_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), 
             run.state
         )));
     }
-    let (yaml_path, _) = crate::app::run::resolve_run_definition(rt, &run)?;
+    let (yaml_path, _) = crate::app::run::resolve_run_definition(rt.host(), &run)?;
     tracing::info!(
         target: "orbit.core.job_run",
         run_id,
@@ -122,15 +122,14 @@ pub(super) fn adopt_pipeline_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), 
 /// Built per call: supervision is a short-lived unit of work, and a fresh
 /// one always reflects the runtime's current handles.
 pub(super) fn pipeline_worker_supervisor(
-    rt: &OrbitRuntime,
+    rt: &Run,
     strict_override: bool,
 ) -> PipelineWorkerSupervisor {
     // Tests substitute the worker program and must not reach the host's
     // service manager; the live containment test opts in on its own
     // supervisor.
-    let settings = rt.settings().worker_containment();
-    let env = rt.execution_env_policy().process_env();
-    let inherited = env.orbit_worker_containment_strict();
+    let settings = rt.base().settings().worker_containment();
+    let inherited = rt.base().environment().strict_worker_containment.as_deref();
     let strict = effective_strict_containment(settings.is_strict(), strict_override, inherited);
     let limits = if (cfg!(test) || worker_substituted_process_wide()) && !strict {
         None
@@ -138,14 +137,18 @@ pub(super) fn pipeline_worker_supervisor(
         scope::WorkerLimits::from_settings(settings)
     };
     PipelineWorkerSupervisor::new(
-        rt.stores().job_run.clone(),
-        rt.stores().host_store().clone(),
-        rt.paths().clone(),
-        rt.event_log().clone(),
-        WorkerCommandConfig::for_paths(rt.paths(), rt.execution_env_policy().process_env())
-            .environment(rt.execution_env_policy().clone())
-            .contained(limits)
-            .strict_containment(strict),
+        rt.stored().stores().job_run.clone(),
+        rt.stored().stores().host_store().clone(),
+        rt.base().paths().clone(),
+        rt.base().event_log().clone(),
+        WorkerCommandConfig::for_paths(
+            rt.base().paths(),
+            rt.base().environment().worker_launch_environment(),
+        )
+        .with_scope_environment(rt.base().environment().worker_scope_environment())
+        .environment(rt.base().execution_env_policy().clone())
+        .contained(limits)
+        .strict_containment(strict),
         Arc::new(rt.clone()),
     )
 }
@@ -156,11 +159,8 @@ pub(super) fn pipeline_worker_supervisor(
 /// supervisor records it against the child's PID and sets
 /// `ORBIT_WORKER_CONTEXT_REQUIRED`, so the child refuses to run if it
 /// cannot resolve that binding back out of host authority.
-pub(crate) fn spawn_claimed_leaf_worker(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<(), WorkerLaunchError> {
-    if !rt.role().is_worker() {
+pub(crate) fn spawn_claimed_leaf_worker(rt: &Run, run_id: &str) -> Result<(), WorkerLaunchError> {
+    if !rt.base().role().is_worker() {
         return Err(OrbitError::PolicyDenied(
             "a claimed leaf worker must be launched from a bound runtime".into(),
         )
@@ -170,7 +170,7 @@ pub(crate) fn spawn_claimed_leaf_worker(
 }
 
 pub(in crate::app::run::pipeline) fn spawn_pipeline_worker(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     actor: Option<&str>,
     strict_override: bool,
@@ -181,7 +181,7 @@ pub(in crate::app::run::pipeline) fn spawn_pipeline_worker(
 }
 
 pub(crate) fn finalize_pipeline_worker_startup_failure(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     message: &str,
     error_code: Option<&str>,

@@ -44,20 +44,148 @@ impl NativeProbe {
     }
 }
 
+#[cfg(target_os = "linux")]
+impl NativeProbe {
+    fn cpu_memory(
+        &self,
+        history: &mut HostCpuTickHistory,
+    ) -> (Option<f64>, Option<f64>, Option<f64>) {
+        fn read(path: &Path) -> Option<String> {
+            use std::io::Read;
+            let mut data = String::new();
+            std::fs::File::open(path)
+                .ok()?
+                .take(65536)
+                .read_to_string(&mut data)
+                .ok()?;
+            Some(data)
+        }
+        let cpu = read(&self.proc_root.join("loadavg")).and_then(|data| {
+            let load: f64 = data.split_whitespace().next()?.parse().ok()?;
+            // SAFETY: sysconf with this constant has no pointer arguments. Use
+            // all online host CPUs, not the caller's affinity/cgroup budget.
+            let cores = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
+            (cores > 0 && load.is_finite() && load >= 0.0).then(|| 100.0 * load / cores as f64)
+        });
+        let memory = read(&self.proc_root.join("meminfo")).and_then(|data| {
+            let mut total = None;
+            let mut available = None;
+            for line in data.lines() {
+                let mut parts = line.split_whitespace();
+                let key = parts.next()?;
+                if key == "MemTotal:" || key == "MemAvailable:" {
+                    let value = parts.next()?.parse::<u64>().ok()?;
+                    if parts.next() != Some("kB") {
+                        return None;
+                    }
+                    if key == "MemTotal:" {
+                        total = Some(value);
+                    } else {
+                        available = Some(value);
+                    }
+                }
+            }
+            let (total, available) = (total?, available?);
+            (total > 0 && available <= total)
+                .then(|| 100.0 * (total - available) as f64 / total as f64)
+        });
+        let mut local = self
+            .cpu_ticks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if history.proc.as_ref().is_some_and(|shared| {
+            local
+                .proc
+                .as_ref()
+                .is_none_or(|old| shared.sampled_at > old.sampled_at)
+        }) {
+            local.proc = history.proc.clone();
+        }
+        let current = super::read_host_usage(&self.proc_root).map(|reading| ProcCpuTickSample {
+            sampled_at: chrono::Utc::now(),
+            reading,
+        });
+        let utilization = current.as_ref().and_then(|current| {
+            let old = local.proc.as_ref()?;
+            let age = current
+                .sampled_at
+                .signed_duration_since(old.sampled_at)
+                .to_std()
+                .ok()?;
+            if age.is_zero() || age > super::RESOURCE_MAX_AGE {
+                return None;
+            }
+            let (busy, total) = current.reading.cpu_delta(old.reading)?;
+            Some(100.0 * busy as f64 / total as f64)
+        });
+        local.proc = current;
+        history.proc = local.proc.clone();
+        (cpu, utilization, memory)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl NativeProbe {
+    fn cpu_memory(
+        &self,
+        history: &mut HostCpuTickHistory,
+    ) -> (Option<f64>, Option<f64>, Option<f64>) {
+        with_mach_host(|host| {
+            let cpu = self.cpu_percent(host, history);
+            let memory =
+                host_memory_bytes(host).map(|(used, total)| 100.0 * used as f64 / total as f64);
+            (cpu, cpu, memory)
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl NativeProbe {
+    fn cpu_percent(
+        &self,
+        host: libc::mach_port_t,
+        history: &mut HostCpuTickHistory,
+    ) -> Option<f64> {
+        let mut local = self
+            .cpu_ticks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if history.latest.as_ref().is_some_and(|shared| {
+            local
+                .latest
+                .as_ref()
+                .is_none_or(|latest| shared.sampled_at > latest.sampled_at)
+        }) {
+            *local = history.clone();
+        }
+        let percent = local.measure(
+            || {
+                host_cpu_ticks(host).map(|ticks| CpuTickSample {
+                    sampled_at: chrono::Utc::now(),
+                    ticks,
+                })
+            },
+            std::thread::sleep,
+        );
+        *history = local.clone();
+        percent
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+impl NativeProbe {
+    fn cpu_memory(
+        &self,
+        _history: &mut HostCpuTickHistory,
+    ) -> (Option<f64>, Option<f64>, Option<f64>) {
+        (None, None, None)
+    }
+}
+
 impl Default for NativeProbe {
     fn default() -> Self {
         Self::with_clock(Arc::new(Instant::now))
     }
-}
-
-struct NativeCache {
-    at: Instant,
-    sampled_at: chrono::DateTime<chrono::Utc>,
-    cpu_percent: Option<f64>,
-    cpu_utilization_percent: Option<f64>,
-    memory_percent: Option<f64>,
-    io_full_percent: Option<f64>,
-    disks: BTreeMap<PathBuf, Option<f64>>,
 }
 
 impl HostResourceProbe for NativeProbe {
@@ -177,99 +305,14 @@ impl HostResourceProbe for NativeProbe {
     }
 }
 
-#[cfg(target_os = "linux")]
-impl NativeProbe {
-    fn cpu_memory(
-        &self,
-        history: &mut HostCpuTickHistory,
-    ) -> (Option<f64>, Option<f64>, Option<f64>) {
-        fn read(path: &Path) -> Option<String> {
-            use std::io::Read;
-            let mut data = String::new();
-            std::fs::File::open(path)
-                .ok()?
-                .take(65536)
-                .read_to_string(&mut data)
-                .ok()?;
-            Some(data)
-        }
-        let cpu = read(&self.proc_root.join("loadavg")).and_then(|data| {
-            let load: f64 = data.split_whitespace().next()?.parse().ok()?;
-            // SAFETY: sysconf with this constant has no pointer arguments. Use
-            // all online host CPUs, not the caller's affinity/cgroup budget.
-            let cores = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
-            (cores > 0 && load.is_finite() && load >= 0.0).then(|| 100.0 * load / cores as f64)
-        });
-        let memory = read(&self.proc_root.join("meminfo")).and_then(|data| {
-            let mut total = None;
-            let mut available = None;
-            for line in data.lines() {
-                let mut parts = line.split_whitespace();
-                let key = parts.next()?;
-                if key == "MemTotal:" || key == "MemAvailable:" {
-                    let value = parts.next()?.parse::<u64>().ok()?;
-                    if parts.next() != Some("kB") {
-                        return None;
-                    }
-                    if key == "MemTotal:" {
-                        total = Some(value);
-                    } else {
-                        available = Some(value);
-                    }
-                }
-            }
-            let (total, available) = (total?, available?);
-            (total > 0 && available <= total)
-                .then(|| 100.0 * (total - available) as f64 / total as f64)
-        });
-        let mut local = self
-            .cpu_ticks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if history.proc.as_ref().is_some_and(|shared| {
-            local
-                .proc
-                .as_ref()
-                .is_none_or(|old| shared.sampled_at > old.sampled_at)
-        }) {
-            local.proc = history.proc.clone();
-        }
-        let current = super::read_host_usage(&self.proc_root).map(|reading| ProcCpuTickSample {
-            sampled_at: chrono::Utc::now(),
-            reading,
-        });
-        let utilization = current.as_ref().and_then(|current| {
-            let old = local.proc.as_ref()?;
-            let age = current
-                .sampled_at
-                .signed_duration_since(old.sampled_at)
-                .to_std()
-                .ok()?;
-            if age.is_zero() || age > super::RESOURCE_MAX_AGE {
-                return None;
-            }
-            let (busy, total) = current.reading.cpu_delta(old.reading)?;
-            Some(100.0 * busy as f64 / total as f64)
-        });
-        local.proc = current;
-        history.proc = local.proc.clone();
-        (cpu, utilization, memory)
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl NativeProbe {
-    fn cpu_memory(
-        &self,
-        history: &mut HostCpuTickHistory,
-    ) -> (Option<f64>, Option<f64>, Option<f64>) {
-        with_mach_host(|host| {
-            let cpu = self.cpu_percent(host, history);
-            let memory =
-                host_memory_bytes(host).map(|(used, total)| 100.0 * used as f64 / total as f64);
-            (cpu, cpu, memory)
-        })
-    }
+struct NativeCache {
+    at: Instant,
+    sampled_at: chrono::DateTime<chrono::Utc>,
+    cpu_percent: Option<f64>,
+    cpu_utilization_percent: Option<f64>,
+    memory_percent: Option<f64>,
+    io_full_percent: Option<f64>,
+    disks: BTreeMap<PathBuf, Option<f64>>,
 }
 
 /// One timestamped observation of the host's aggregate tick counters.
@@ -347,49 +390,6 @@ impl HostCpuTickHistory {
         }
         // Mach's CPU_STATE_IDLE is the third counter in host_cpu_load_info.
         (total > 0).then(|| 100.0 * (total - delta[2]) as f64 / total as f64)
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl NativeProbe {
-    fn cpu_percent(
-        &self,
-        host: libc::mach_port_t,
-        history: &mut HostCpuTickHistory,
-    ) -> Option<f64> {
-        let mut local = self
-            .cpu_ticks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if history.latest.as_ref().is_some_and(|shared| {
-            local
-                .latest
-                .as_ref()
-                .is_none_or(|latest| shared.sampled_at > latest.sampled_at)
-        }) {
-            *local = history.clone();
-        }
-        let percent = local.measure(
-            || {
-                host_cpu_ticks(host).map(|ticks| CpuTickSample {
-                    sampled_at: chrono::Utc::now(),
-                    ticks,
-                })
-            },
-            std::thread::sleep,
-        );
-        *history = local.clone();
-        percent
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-impl NativeProbe {
-    fn cpu_memory(
-        &self,
-        _history: &mut HostCpuTickHistory,
-    ) -> (Option<f64>, Option<f64>, Option<f64>) {
-        (None, None, None)
     }
 }
 

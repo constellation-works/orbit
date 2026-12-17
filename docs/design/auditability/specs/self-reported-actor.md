@@ -3,7 +3,7 @@ type: design
 summary: "Spec: Self-Reported Actor Identity for Unauthenticated MCP Calls"
 tags: ["auditability"]
 last_validated: 2026-10-24
-last_updated: 2026-11-03
+created_date: 2026-08-16
 ---
 
 # Spec: Self-Reported Actor Identity for Unauthenticated MCP Calls

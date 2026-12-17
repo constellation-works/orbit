@@ -8,7 +8,7 @@ use serde_json::Value;
 use super::*;
 
 /// Records `kind` in `run`'s audit trail.
-fn audit(runtime: &OrbitRuntime, run: &str, event_id: &str, kind: V2AuditEventKind) {
+fn audit(runtime: &Run, run: &str, event_id: &str, kind: V2AuditEventKind) {
     let event = V2AuditEvent {
         envelope: V2AuditEnvelope {
             schema_version: 1,
@@ -23,8 +23,9 @@ fn audit(runtime: &OrbitRuntime, run: &str, event_id: &str, kind: V2AuditEventKi
         kind,
     };
     runtime
+        .stored()
         .insert_v2_audit_event(&V2AuditEventInsertParams {
-            workspace_id: runtime.workspace_id().unwrap(),
+            workspace_id: runtime.base().workspace_id().unwrap(),
             event_id: event_id.into(),
             source: "v2_envelope".into(),
             schema_version: 1,
@@ -58,7 +59,7 @@ fn expired_instruction_experiment(
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
@@ -72,7 +73,7 @@ fn expired_instruction_experiment(
     ];
     arms.extend(extra_arms);
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "treatment-delivery",
         ExperimentDefinitionInput {
             arms: Some(Value::Array(arms)),
@@ -84,8 +85,8 @@ fn expired_instruction_experiment(
         actor.clone(),
     )
     .unwrap();
-    let workspace_id = runtime.workspace_id().unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let mut record = store
         .read()
         .unwrap()
@@ -177,7 +178,7 @@ fn expired_instruction_experiment(
             },
         );
     }
-    experiment::experiment_readout(&runtime, &experiment.id, None).unwrap()
+    experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap()
 }
 
 /// The exp-2b6d910d shape: the treatment arm's overlaid implement step

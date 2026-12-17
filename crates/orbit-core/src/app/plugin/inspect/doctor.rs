@@ -14,8 +14,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::summary::{PluginSummary, list_plugins_with_pins, pinned_names};
-use crate::OrbitRuntime;
 use crate::app::plugin::lifecycle::build_pin_drift;
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 use crate::runtime::plugin::backend::plugin_backend;
 use crate::runtime::plugin::build_witness::verify_build_record;
 use crate::runtime::plugin::paths::{plugin_install_root, plugin_namespace_dir, read_pin_file};
@@ -36,8 +38,8 @@ pub struct PluginDoctorResult {
 
 /// One row per plugin, naming the step that would make it active, or the
 /// finding an active plugin carries (an unsandboxed backend).
-pub fn plugin_doctor(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorResult>, OrbitError> {
-    let (pins, invalid_pin_file) = match pinned_names(&runtime.shared_root()) {
+pub fn plugin_doctor(runtime: &Host) -> Result<Vec<PluginDoctorResult>, OrbitError> {
+    let (pins, invalid_pin_file) = match pinned_names(&runtime.base().shared_root()) {
         Ok(pins) => (pins, None),
         Err(error) => (
             Vec::new(),
@@ -50,16 +52,16 @@ pub fn plugin_doctor(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorResult>, 
         ),
     };
     let summaries = list_plugins_with_pins(runtime, pins)?;
-    let stale_seeded = stale_seeded_definition_rows(runtime, &summaries)?;
-    let archive_drift = archive_digest_drift_rows(runtime, &summaries)?;
-    let builds = build_rows(runtime, &summaries)?;
+    let stale_seeded = stale_seeded_definition_rows(runtime.base(), &summaries)?;
+    let archive_drift = archive_digest_drift_rows(runtime.stored(), &summaries)?;
+    let builds = build_rows(runtime.stored(), &summaries)?;
     let scoped_out = scoped_out_fs_root_rows(runtime)?;
     let ungranted_programs = ungranted_program_rows(&summaries);
     let drifted_programs = drifted_program_rows(&summaries);
     let host_api_deprecated = host_api_deprecation_rows(runtime);
     // Inside an agent sandbox the secret store is masked: one row says so,
     // rather than one unreadable-store row per plugin or a false "not set".
-    let unset_secrets = if plugin_trees_masked(&runtime.global_root()) {
+    let unset_secrets = if plugin_trees_masked(&runtime.base().global_root()) {
         vec![PluginDoctorResult {
             plugin: "plugin state".to_string(),
             status: PluginStatus::Inactive,
@@ -69,7 +71,7 @@ pub fn plugin_doctor(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorResult>, 
             intentional: true,
         }]
     } else {
-        crate::app::plugin::secret::unset_secret_rows(runtime, &summaries)?
+        crate::app::plugin::secret::unset_secret_rows(runtime.stored(), &summaries)?
     };
     // A skill link whose target is gone is invisible to the skill catalog's
     // own doctor — it only walks seeded trees — and to the plugin record,
@@ -81,8 +83,8 @@ pub fn plugin_doctor(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorResult>, 
             continue;
         }
         for (link, target) in crate::app::plugin::skill::dangling_plugin_skill_links(
-            &runtime.global_root(),
-            &plugin_namespace_dir(&runtime.global_root(), &summary.name),
+            &runtime.base().global_root(),
+            &plugin_namespace_dir(&runtime.base().global_root(), &summary.name),
         ) {
             dangling.push(PluginDoctorResult {
                 plugin: summary.name.clone(),
@@ -237,7 +239,7 @@ fn drifted_program_rows(summaries: &[PluginSummary]) -> Vec<PluginDoctorResult> 
 
 /// Findings for a plugin running on the `host_api` previous-major grace
 /// window (§4.8): still active, but due to refuse once this host drops it.
-fn host_api_deprecation_rows(runtime: &OrbitRuntime) -> Vec<PluginDoctorResult> {
+fn host_api_deprecation_rows(runtime: &Host) -> Vec<PluginDoctorResult> {
     runtime
         .plugin_load()
         .registered
@@ -263,19 +265,24 @@ fn host_api_deprecation_rows(runtime: &OrbitRuntime) -> Vec<PluginDoctorResult> 
 /// `doctor` names is the part the operator cannot see from either side alone:
 /// a requested root that overlaps *nothing* granted will never open, so the
 /// plugin will fail somewhere inside itself rather than at load [ORB-12840].
-fn scoped_out_fs_root_rows(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorResult>, OrbitError> {
+fn scoped_out_fs_root_rows(runtime: &Host) -> Result<Vec<PluginDoctorResult>, OrbitError> {
     let mut rows = Vec::new();
     // The workspace a call from here would resolve to, so the overlap this
     // reports is the one that call would compute. A root rendered against
     // some other workspace could report a drop that never happens.
-    let workspace_root = runtime.paths().repo_root.clone();
+    let workspace_root = runtime.base().paths().repo_root.clone();
     // The effective `[plugins.<ns>]` section, because an fs root may be
     // written `{{config.<key>}}` and would otherwise fail to render here and
     // report nothing.
-    let config = orbit_config::ResolvedConfig::load(
-        runtime.execution_env_policy().process_env(),
-        &orbit_config::ConfigRoots::new(runtime.global_root(), runtime.shared_root()),
-    )?;
+    let config =
+        runtime
+            .base()
+            .environment()
+            .config()
+            .resolve_layers(&orbit_config::ConfigRoots::new(
+                runtime.base().global_root(),
+                runtime.base().shared_root(),
+            ))?;
     for entry in &runtime.plugin_load().registered {
         // A row whose grants did not verify granted nothing at all, and is
         // already its own finding; reading its scope would repeat an
@@ -287,6 +294,7 @@ fn scoped_out_fs_root_rows(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorRes
             continue;
         };
         let Some(installed) = runtime
+            .stored()
             .stores()
             .host_store()
             .read()
@@ -294,7 +302,12 @@ fn scoped_out_fs_root_rows(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorRes
         else {
             continue;
         };
-        let backend = plugin_backend(&runtime.global_root(), &installed, plugin, &config.plugins);
+        let backend = plugin_backend(
+            &runtime.base().global_root(),
+            &installed,
+            plugin,
+            &config.plugins,
+        );
         for root in backend.spec().dropped_fs_roots(Some(&workspace_root)) {
             rows.push(PluginDoctorResult {
                 plugin: entry.name.clone(),
@@ -323,12 +336,12 @@ fn scoped_out_fs_root_rows(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorRes
 /// a digest nobody has installed — without turning a diagnostic command into
 /// a download.
 fn archive_digest_drift_rows(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     summaries: &[PluginSummary],
 ) -> Result<Vec<PluginDoctorResult>, OrbitError> {
     // A pin file that does not parse is already its own doctor row; this
     // check has nothing to add about it.
-    let Ok(Some(pins)) = read_pin_file(&runtime.shared_root()) else {
+    let Ok(Some(pins)) = read_pin_file(&runtime.base().shared_root()) else {
         return Ok(Vec::new());
     };
     let status_of = summaries
@@ -386,14 +399,14 @@ fn archive_digest_drift_rows(
 
 /// The source-built plugin rows alone, for the plugin section of
 /// `orbit doctor`.
-pub fn plugin_build_doctor(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorResult>, OrbitError> {
+pub fn plugin_build_doctor(runtime: &Host) -> Result<Vec<PluginDoctorResult>, OrbitError> {
     // The general plugin doctor reports pin-file errors; retain host build
     // findings here even when workspace pins cannot be read.
     build_rows(
-        runtime,
+        runtime.stored(),
         &list_plugins_with_pins(
             runtime,
-            pinned_names(&runtime.shared_root()).unwrap_or_default(),
+            pinned_names(&runtime.base().shared_root()).unwrap_or_default(),
         )?,
     )
 }
@@ -405,11 +418,11 @@ pub fn plugin_build_doctor(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorRes
 /// Witness findings are included here so the source-build section of
 /// `orbit doctor` sees them as well as `orbit plugin doctor`.
 fn build_rows(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     summaries: &[PluginSummary],
 ) -> Result<Vec<PluginDoctorResult>, OrbitError> {
     // A pin file that does not parse is already its own doctor row.
-    let pins = read_pin_file(&runtime.shared_root())
+    let pins = read_pin_file(&runtime.base().shared_root())
         .ok()
         .flatten()
         .map(|file| file.plugins)
@@ -471,7 +484,7 @@ fn build_rows(
             .read()
             .and_then(|snapshot| snapshot.plugin().get(name))?
         {
-            if let Err(message) = verify_build_record(&runtime.global_root(), &installed) {
+            if let Err(message) = verify_build_record(&runtime.base().global_root(), &installed) {
                 rows.push(row(false, message));
             }
             if let Some(pin) = pins.iter().find(|pin| pin.name == *name)
@@ -481,7 +494,7 @@ fn build_rows(
             }
         }
     }
-    rows.extend(leftover_build_dir_rows(&runtime.global_root()));
+    rows.extend(leftover_build_dir_rows(&runtime.base().global_root()));
     Ok(rows)
 }
 
@@ -556,7 +569,7 @@ fn leftover_build_dir_rows(global_root: &Path) -> Vec<PluginDoctorResult> {
 /// A customised file is deliberately preserved by sync, so doctor names both
 /// the ordinary refresh and the reviewed `--force` recovery.
 fn stale_seeded_definition_rows(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     summaries: &[PluginSummary],
 ) -> Result<Vec<PluginDoctorResult>, OrbitError> {
     let installed = summaries

@@ -11,4 +11,4 @@ Given a failing case, an agent makes that case pass. The same defect then return
 
 **Lesson**: name the class in the task, not only the case. When a change adds a matcher, a guard or an exemption, test the case that prompted it, a near variant of it, and an input the change is not about.
 
-Where it shows in Orbit: one implementation of a rule in the path every entry point crosses ([STD-02](../../../../standards/STD-02-rust-architecture-and-errors/STD-02.md) §R24), regression tests that drive the real entry point ([STD-04](../../../../standards/STD-04-testing-and-verification/STD-04.md) §R1), and the [task pilot](../../../task-pilot/1_overview.md), which checks a brief against the code before it is queued.
+Where it shows in Orbit: one implementation of a rule in the path every entry point crosses ([STD-02](../../../../standards/STD-02-architecture-and-errors/STD-02.md) §R24), regression tests that drive the real entry point ([STD-04](../../../../standards/STD-04-testing-and-verification/STD-04.md) §R1), and the [task pilot](../../../task-pilot/1_overview.md), which checks a brief against the code before it is queued.

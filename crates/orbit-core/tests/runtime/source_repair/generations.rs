@@ -19,12 +19,12 @@ fn checkpoint(f: &Fixture, id: &str, step: &str, output: Value) {
         "resume_candidate" => 6,
         _ => panic!("unknown fixture checkpoint {step}"),
     };
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
         .unwrap()
         .unwrap();
     state.record_step(index, JobRunState::Success, Some(output.clone()), None);
     state.record_pipeline_output(step, output);
-    orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .complete_job_run_step(
             id,
@@ -104,7 +104,12 @@ fn publish_generation(
     let synced = f.action("git_rebase", rebase_input);
     checkpoint(f, id, "sync_base", synced);
     let validated = f.action("candidate_validate", input.clone());
-    let expected = if f.runtime.workflow_required_validation_commands().is_empty() {
+    let expected = if f
+        .runtime
+        .base()
+        .workflow_required_validation_commands()
+        .is_empty()
+    {
         "skipped_no_required_commands"
     } else {
         "passed"
@@ -135,11 +140,11 @@ fn publish_generation(
         );
         answer["number"] = json!(17);
         std::fs::write(&f.answer, answer.to_string()).unwrap();
-        let mut state = orbit_core::app::run::read_run_state(&f.runtime, id)
+        let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
             .unwrap()
             .unwrap();
         state.record_step(5, JobRunState::Failed, None, Some(json!(error.to_string())));
-        orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
     } else {
         let opened = f.action("pr_open", input.clone());
         assert_eq!(opened["pr_number"], "17");
@@ -160,7 +165,7 @@ fn publish_generation(
         let admitted = f.action("review_gate_admit", gate);
         assert_eq!(admitted["applies"], true);
     }
-    let mut run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+    let mut run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
     run.state = if failed_open {
         JobRunState::Failed
     } else {
@@ -169,18 +174,19 @@ fn publish_generation(
     run.finished_at = Some(Utc::now());
     run.pid = None;
     f.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&f.runtime.workspace_id().unwrap(), &run, None)
+                .put(&f.runtime.base().workspace_id().unwrap(), &run, None)
         })
         .unwrap();
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
         .unwrap()
         .unwrap();
     state.compact_for_terminal(run.state);
-    orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
     head
 }
 
@@ -195,17 +201,19 @@ fn assert_refused(f: &Fixture, id: &str, binding: &Value, case: &str) {
     submit["id"] = json!(id);
     submit["source_repair"]["request_key"] = json!("changed-evidence");
     for input in [inspect_source(f, id), submit] {
-        let error = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", input)
-            .unwrap_err();
+        let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            input,
+        )
+        .unwrap_err();
         assert!(
             error.to_string().contains("source repair refused"),
             "{case}: {error}"
         );
     }
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task)
+        task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == "source_repair_reserved")
@@ -216,7 +224,7 @@ fn assert_refused(f: &Fixture, id: &str, binding: &Value, case: &str) {
 }
 
 fn changed_adoption_and_admission_refuse(f: &Fixture, id: &str, binding: &Value) {
-    let state = orbit_core::app::run::read_run_state(&f.runtime, id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
         .unwrap()
         .unwrap();
     for (field, value) in [
@@ -235,7 +243,7 @@ fn changed_adoption_and_admission_refuse(f: &Fixture, id: &str, binding: &Value)
         changed
             .step_outputs
             .insert(6, changed.pipeline["resume_candidate"].clone());
-        orbit_core::app::run::write_run_state(&f.runtime, id, &changed).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), id, &changed).unwrap();
         assert_refused(f, id, binding, field);
     }
     for case in ["missing", "failed", "copy"] {
@@ -256,11 +264,11 @@ fn changed_adoption_and_admission_refuse(f: &Fixture, id: &str, binding: &Value)
             }
             _ => unreachable!(),
         }
-        orbit_core::app::run::write_run_state(&f.runtime, id, &changed).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), id, &changed).unwrap();
         assert_refused(f, id, binding, case);
     }
-    orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
-    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
     for case in [
         "admission",
         "task",
@@ -281,29 +289,34 @@ fn changed_adoption_and_admission_refuse(f: &Fixture, id: &str, binding: &Value)
             _ => unreachable!(),
         }
         f.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&f.runtime.workspace_id().unwrap(), &changed, None)
+                    .put(&f.runtime.base().workspace_id().unwrap(), &changed, None)
             })
             .unwrap();
         assert_refused(f, id, binding, case);
     }
     f.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&f.runtime.workspace_id().unwrap(), &run, None)
+                .put(&f.runtime.base().workspace_id().unwrap(), &run, None)
         })
         .unwrap();
     // Task ownership is still exact after a successful adoption, and the
     // superseded original source cannot authorize a fresh request either.
     assert!(
-        f.runtime
-            .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-            .is_err()
+        orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            f.request("inspect")
+        )
+        .is_err()
     );
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
@@ -329,23 +342,29 @@ fn changed_adoption_and_admission_refuse(f: &Fixture, id: &str, binding: &Value)
 pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
     let f = Fixture::with_policy("before-landing");
     let original = f.submit(f.inspect());
-    let first = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", original.clone())
-        .unwrap();
+    let first = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        original.clone(),
+    )
+    .unwrap();
     let id = first["run_id"].as_str().unwrap();
     let head = publish_and_cancel(&f, id, 1);
     assert_ne!(head, f.head);
-    let replay = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", original)
-        .unwrap();
+    let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        original,
+    )
+    .unwrap();
     assert_eq!(replay["run_id"], id);
     assert_eq!(replay["state"], "cancelled");
-    let inspected = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", inspect_source(&f, id))
-        .unwrap();
+    let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        inspect_source(&f, id),
+    )
+    .unwrap();
     assert_eq!(inspected["binding"]["head_sha"], head);
     assert_eq!(inspected["binding"]["branch"], f.branch);
     assert_eq!(inspected["binding"]["pull_request"], "17");
@@ -355,6 +374,7 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(&f.task, TaskAutomationUpdate {
         append_history: vec![orbit_types::task::TaskHistoryEntry {
+            actor: None,
             at: Utc::now(), by: "system".into(), event: "pr_auto_fix_admitted".into(),
             note: Some(json!({"pr_number":"17","head_sha":f.base,"blocker":"failed_checks","attempt":1,"budget":3,"run_id":"earlier-automatic-fix","crew":"fixture","crew_source":"fixture"}).to_string()),
             from_status: None, to_status: None, operation_id: None, decision: None,
@@ -365,36 +385,44 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
     let mut submit = f.submit(inspected["binding"].clone());
     submit["id"] = json!(id);
     submit["source_repair"]["request_key"] = json!("repair-2");
-    let second = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", submit.clone())
-        .unwrap();
+    let second = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        submit.clone(),
+    )
+    .unwrap();
     assert_ne!(second["run_id"], id);
     assert_eq!(second["retry_source_run_id"], id);
     let second_id = second["run_id"].as_str().unwrap();
     let second_head = publish_and_cancel(&f, second_id, 2);
     assert_ne!(head, second_head);
-    let replay = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", submit)
-        .unwrap();
+    let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        submit,
+    )
+    .unwrap();
     assert_eq!(replay["run_id"], second_id);
     assert_eq!(replay["state"], "cancelled");
-    let inspected = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", inspect_source(&f, second_id))
-        .unwrap();
+    let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        inspect_source(&f, second_id),
+    )
+    .unwrap();
     assert_eq!(inspected["binding"]["head_sha"], second_head);
     let mut third = f.submit(inspected["binding"].clone());
     third["id"] = json!(second_id);
     third["source_repair"]["request_key"] = json!("repair-3");
-    let error = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", third)
-        .unwrap_err();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        third,
+    )
+    .unwrap_err();
     assert!(error.to_string().contains("budget exhausted"), "{error}");
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task)
+        task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == "source_repair_reserved")
@@ -408,6 +436,7 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
             &f.task,
             TaskAutomationUpdate {
                 append_history: vec![orbit_types::task::TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: "source_repair_linked".into(),
@@ -423,10 +452,12 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
             },
         )
         .unwrap();
-    let error = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", inspect_source(&f, second_id))
-        .unwrap_err();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        inspect_source(&f, second_id),
+    )
+    .unwrap_err();
     assert!(
         error
             .to_string()

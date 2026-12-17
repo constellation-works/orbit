@@ -2,9 +2,9 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_automation::condition::{CheckedCondition, ConditionEvaluator, TaskFacts, Truth};
 use orbit_types::workflow::automation::ConditionState;
 
-use super::super::condition::ConditionSubjectView;
 use super::MAX_LISTED;
 use super::report::{ExplainMatch, ExplainMiss, ExplainSubject};
+use crate::app::automation::condition::ConditionSubjectView;
 
 pub(super) struct SubjectState<'a> {
     pub(super) state: Option<&'a ConditionState>,

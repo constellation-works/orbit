@@ -96,8 +96,10 @@ pub(super) fn session_process_is_live(record: &SessionRecord) -> bool {
     process_start_key(record.pid).is_some_and(|key| key.starttime == record.starttime)
 }
 
-/// The current schema or the previous one, application-bound records
-/// included, so an upgrade keeps running backends' callbacks working.
+/// The current schema or the previous one, so an upgrade keeps running
+/// backends' callbacks working. A previous-schema record is read for its
+/// current fields only; nothing it carried for the retired application
+/// consent is honoured.
 fn record_schema_is_readable(record: &SessionRecord) -> bool {
     matches!(
         record.schema_version,
@@ -151,6 +153,7 @@ pub(super) fn rewrite_session_in_place(
     path: &Path,
     record: &SessionRecord,
 ) -> Result<(), OrbitError> {
+    ensure_session_within_bound(record)?;
     let bytes = session_bytes(record).map_err(|error| {
         OrbitError::Io(format!(
             "serialize plugin callback session `{}`: {error}",
@@ -173,6 +176,31 @@ pub(super) fn rewrite_session_in_place(
 
 pub(super) fn session_bytes(record: &SessionRecord) -> std::io::Result<Vec<u8>> {
     serde_json::to_vec(record).map_err(|error| std::io::Error::other(error.to_string()))
+}
+
+/// Refuse a record that could outgrow [`MAX_SESSION_BYTES`], the most either
+/// reader (the descriptor and the ancestry scan) accepts.
+///
+/// Measured with `pid` and `starttime` at their widest, because a record is
+/// written with zeroes before the child exists and rewritten in place with
+/// its real identity after: a record admitted here stays readable whatever
+/// process it is bound to, and one that could not is never published as a
+/// credential.
+pub(super) fn ensure_session_within_bound(record: &SessionRecord) -> Result<(), OrbitError> {
+    let mut widest = record.clone();
+    widest.pid = u32::MAX;
+    widest.starttime = u64::MAX;
+    let len = session_bytes(&widest)
+        .map_err(|error| OrbitError::Io(format!("serialize plugin callback session: {error}")))?
+        .len();
+    if len > MAX_SESSION_BYTES {
+        return Err(OrbitError::InvalidInput(format!(
+            "the plugin callback session record would take {len} bytes once its process is bound, \
+             over the {MAX_SESSION_BYTES}-byte limit; narrow the plugin's `orbit_tools` or the \
+             caller's allowlist"
+        )));
+    }
+    Ok(())
 }
 
 pub(super) fn random_token() -> Result<String, OrbitError> {

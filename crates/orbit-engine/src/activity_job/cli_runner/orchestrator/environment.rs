@@ -9,8 +9,8 @@ use orbit_types::workflow::ExecutorSandboxKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::super::super::dispatcher::DispatchError;
-use super::super::spawn::{CODEX_CA_CERTIFICATE_ENV, SSL_CERT_FILE_ENV};
+use crate::activity_job::cli_runner::spawn::{CODEX_CA_CERTIFICATE_ENV, SSL_CERT_FILE_ENV};
+use crate::activity_job::dispatcher::DispatchError;
 use crate::context::HostEnvironment;
 
 /// How to supply a worker credential, the remediation a refused Claude activity
@@ -127,7 +127,7 @@ pub(super) fn require_crew_env(
 pub(crate) fn provider_child_environment(
     host: &(impl HostEnvironment + ?Sized),
     provider: &str,
-    sandbox: Option<&super::super::super::dispatcher::ResolvedSandbox>,
+    sandbox: Option<&crate::activity_job::dispatcher::ResolvedSandbox>,
     crew_env: &[CrewEnvVar],
     required_env_vars: &[&str],
 ) -> Vec<(String, String)> {

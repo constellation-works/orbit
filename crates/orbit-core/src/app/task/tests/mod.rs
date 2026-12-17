@@ -10,8 +10,7 @@ mod records;
 mod resolves;
 mod retained_candidate;
 mod selector_match;
+pub(crate) mod task;
 mod transient_infra;
 mod transitions;
 mod write_response;
-
-pub(crate) mod task;

@@ -103,12 +103,12 @@ fn routine_command_results_survive_failure_and_resume_without_becoming_completed
 
     // Historical successful commands stored the captured streams but no tail.
     // Start with this real command's checkpoint, rather than inventing output.
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )
     .unwrap();
-    let mut state = orbit_core::app::run::read_run_state(&runtime, resumed_id)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), resumed_id)
         .unwrap()
         .unwrap();
     for output in state
@@ -121,7 +121,7 @@ fn routine_command_results_survive_failure_and_resume_without_becoming_completed
             fields.remove("log_tail_truncated");
         }
     }
-    orbit_core::app::run::write_run_state(&runtime, resumed_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), resumed_id, &state).unwrap();
     let historical = client.call_tool_ok(
         "orbit_run",
         json!({"action": "show", "workspace":selector,"id":resumed_id,"view":"bounded"}),

@@ -16,6 +16,7 @@ fn before_pr_is_captured_at_submission_and_an_in_flight_run_keeps_it() {
         !gated
             .fixture
             .runtime
+            .base()
             .operation_policy()
             .review_before_pr
             .value

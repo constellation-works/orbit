@@ -69,6 +69,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
     executor.spec.allow_fallback = true;
     workspace
         .runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
@@ -90,7 +91,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
             )
             .unwrap();
         orbit_core::app::run::write_run_state(
-            &workspace.runtime,
+            workspace.runtime.stored(),
             &run.run_id,
             &PipelineState::new(run.run_id.clone(), run.job_id, input),
         )
@@ -122,7 +123,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
         .args(["--ignored", "--exact", worker, "--nocapture"])
         .env(
             "ORBIT_TEST_GIT_HOLD_GLOBAL",
-            workspace.runtime.global_root(),
+            workspace.runtime.base().global_root(),
         )
         .env(
             "ORBIT_TEST_GIT_HOLD_WORKSPACE",
@@ -168,7 +169,9 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
     assert_eq!(fs::read(git_dir.join("HEAD")).unwrap(), head);
     assert_eq!(fs::read(git_dir.join("index")).unwrap(), index);
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap().status,
+        task::get_task(workspace.runtime.stored(), &task.id)
+            .unwrap()
+            .status,
         TaskStatus::Proposed
     );
 
@@ -210,14 +213,15 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
         false,
         now,
     ));
-    orbit_core::app::run::write_run_state(&workspace.runtime, &drain.run_id, &drain_state).unwrap();
+    orbit_core::app::run::write_run_state(workspace.runtime.stored(), &drain.run_id, &drain_state)
+        .unwrap();
     let recorded = workspace.action("record_proposed_approvals", json!({"run_id": drain.run_id}));
     assert!(recorded["held"].as_array().unwrap().iter().any(|entry| {
         entry["task_id"] == drain_task.id && entry["reason"] == GIT_OBJECT_LINK_ESCAPE_ERROR_CODE
     }));
     assert_eq!(recorded["pilots"][0]["status"], "held");
     assert!(
-        task::get_task_history(&workspace.runtime, &task.id)
+        task::get_task_history(workspace.runtime.stored(), &task.id)
             .unwrap()
             .iter()
             .all(|entry| { entry.event != "task_pilot_unresolved" })
@@ -308,21 +312,22 @@ fn held_pilot_fixture_worker() {
 }
 
 fn pilot_events(workspace: &Workspace, run: &JobRun) -> Vec<V2AuditEventKind> {
-    workspace
-        .runtime
-        .list_v2_audit_events(orbit_store::V2AuditEventFilter {
-            workspace_id: workspace.runtime.workspace_id().unwrap(),
+    orbit_core::runtime::list_v2_audit_events(
+        workspace.runtime.stored(),
+        orbit_store::V2AuditEventFilter {
+            workspace_id: workspace.runtime.base().workspace_id().unwrap(),
             run_id: Some(run.run_id.clone()),
             ..Default::default()
-        })
-        .unwrap()
-        .into_iter()
-        .map(|row| {
-            serde_json::from_str::<V2AuditEvent>(&row.payload_json)
-                .unwrap()
-                .kind
-        })
-        .collect()
+        },
+    )
+    .unwrap()
+    .into_iter()
+    .map(|row| {
+        serde_json::from_str::<V2AuditEvent>(&row.payload_json)
+            .unwrap()
+            .kind
+    })
+    .collect()
 }
 
 fn assert_no_provider(events: &[V2AuditEventKind]) {

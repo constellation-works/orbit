@@ -1,43 +1,185 @@
 //! The human answer entry and its per-gate apply transaction.
 
-use orbit_common::security::redaction::redact_sensitive_env_text;
-use orbit_common::security::release::sha256_hex;
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{
-    DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DecisionAction, DecisionApplied,
-    DecisionApplyOutcome, DecisionApplyProvenance, DecisionApplyRecord, DecisionApplyState,
-    DecisionGate, DecisionRequest, DecisionResolution, PilotAdmissionOperatorRecord,
-    PilotAdmissionVerdict, TaskHistoryEntry, TaskStatus,
+    ACT_ALLOW_ACTOR, ACT_COUNCIL_ACTOR, ActAllowCitation, ActCouncilState, DECISION_ANSWERED_EVENT,
+    DecisionAct, DecisionActApply, DecisionActState, DecisionAction, DecisionApplyRecord,
+    DecisionApplyState, DecisionGate, DecisionRequest, DecisionResolution, MachineApproval,
+    PilotAdmissionOperatorRecord, PilotAdmissionVerdict, TaskHistoryEntry, TaskStatus,
 };
-use serde_json::{Value, json};
 
+use super::act::{
+    ActCalled, admit_act_answer, complete_when_every_act_applied, preflight_backlog_returns,
+    run_act_apply,
+};
 #[cfg(feature = "test-support")]
 use super::answer_checkpoint;
 use super::fresh::{admit_derived_answer, evaluate_derived_answer};
+use super::plugin_apply::{admit_plugin_apply, run_plugin_decision_apply};
 use super::resident::resident_triage_refusal;
 use super::{
-    CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, PluginApplyCall, decision_comment,
-    ensure_request_answerable,
+    CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, decision_comment, ensure_request_answerable,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
-use crate::app::task::ApplyToolAllowlist;
-use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::ActFailure;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::TriageTarget;
+use crate::app::task::decision::act::operator_session;
+use crate::app::task::decision::allow_settle::ActAllows;
+use crate::app::task::decision::council::{ActCouncils, council_call_session};
 use crate::app::task::decision::handoff_landing::admit_handoff_landing;
 use crate::app::task::decision::listing::find_decision_request;
 use crate::app::task::decision::query::local_task_decision_requests;
 use crate::app::task::pilot::PilotAdmissionHold;
-use crate::app::task::{
-    TaskDispatchPort, TaskPluginApplyPort, TaskRecords, TaskResidentPort, TaskReviewPort,
-};
+use crate::app::task::{TaskDispatchPort, TaskRecords, TaskResidentPort, TaskReviewPort};
 use crate::app::task::{get_decision_request, get_task_decision_requests};
+use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Run;
 
-/// Longest one-line apply outcome summary a `decision_applied` entry keeps.
-const APPLY_SUMMARY_MAX_CHARS: usize = 300;
+/// Who an answer is recorded as: the writer label, the surface or source
+/// it arrived through, and the pre-approved line it settles, if any.
+struct AnswerAuthor {
+    label: String,
+    provenance: Option<String>,
+    allowed: Option<ActAllowCitation>,
+}
+
+/// What an answer's apply step takes besides the request: the history its
+/// own status update records, and the backlog returns the delivery refused
+/// when read before the lock.
+struct AnswerAdmission {
+    resolution_history: Vec<TaskHistoryEntry>,
+    backlog_refusals: Vec<String>,
+}
+
+impl ActCouncils<'_> {
+    /// Answer the act request `request_id` with `answer_id` as the council of
+    /// run `run_id`, whose ballots reached its threshold. The writer is
+    /// `act:council`, an automation actor, and the provenance names the run.
+    ///
+    /// Under the holder's write lock the approval is judged again as the host's
+    /// `[acts]` table reads now: refused, with nothing applied, unless the
+    /// table is `on` and unchanged since the council sat, and every act of the
+    /// option is still one a council may approve. A refusal leaves the request
+    /// open for the operator.
+    pub(in crate::app::task::decision) fn answer(
+        &self,
+        request_id: &str,
+        answer_id: &str,
+        run_id: &str,
+    ) -> Result<DecisionRequest, OrbitError> {
+        let rt = self.0;
+        rt.stored().ensure_coordination_task_write_permitted()?;
+        let mut write = task::current_task_write_provenance().unwrap_or_default();
+        write.actor = Some(Box::new(crate::runtime::record_actor::actor_for_label(
+            ACT_COUNCIL_ACTOR,
+        )));
+        task::with_task_write_provenance(write, || {
+            answer_decision_request_admitted(
+                rt,
+                request_id,
+                answer_id,
+                None,
+                AnswerAuthor {
+                    label: ACT_COUNCIL_ACTOR.to_string(),
+                    provenance: Some(format!("council {run_id}")),
+                    allowed: None,
+                },
+                (
+                    |request| self.approval_admitted(request, answer_id, run_id),
+                    || {},
+                ),
+            )
+        })
+    }
+
+    /// Whether the council of run `run_id` may approve `request` with
+    /// `answer_id` now.
+    fn approval_admitted(
+        &self,
+        request: &DecisionRequest,
+        answer_id: &str,
+        run_id: &str,
+    ) -> Result<(), OrbitError> {
+        let refused = |why: String| {
+            OrbitError::decision_refused(
+                DecisionRefusalCode::CallerNotAllowed,
+                format!(
+                    "decision request `{}` was not approved by its council: {why}. Nothing was applied; it is the operator's",
+                    request.id
+                ),
+            )
+        };
+        let council = request
+            .act_council
+            .as_deref()
+            .filter(|council| council.run_id == run_id)
+            .ok_or_else(|| refused(format!("run `{run_id}` is not its council run")))?;
+        if council.shadow {
+            return Err(refused(
+                "the council sat in shadow, where its ballots are only recorded".to_string(),
+            ));
+        }
+        if council.state != ActCouncilState::Approved || council.answer_id != answer_id {
+            return Err(refused(
+                "its ballots have not reached the threshold for this option".to_string(),
+            ));
+        }
+        let plan = self.plan(request).map_err(&refused)?;
+        if plan.acts.machine_approval != MachineApproval::On {
+            return Err(refused(format!(
+                "acts.machine_approval is {}",
+                plan.acts.machine_approval
+            )));
+        }
+        if plan.table_revision() != council.table_revision || plan.answer_id != answer_id {
+            return Err(refused(
+                "the [acts] table changed since the council sat".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl ActAllows<'_> {
+    /// Answer the act request `request_id` with `answer_id` as a pre-approved
+    /// line: the writer is `act:allow`, an automation actor, the provenance
+    /// names the entry, and the resolution records `allowed`, the entry and the
+    /// words its run executes. `admit` judges the request again on the fresh
+    /// read under the holder's write lock; a refusal applies nothing and leaves
+    /// the request open for its approval.
+    pub(in crate::app::task::decision) fn answer(
+        &self,
+        request_id: &str,
+        answer_id: &str,
+        allowed: ActAllowCitation,
+        admit: impl Fn(&DecisionRequest) -> Result<(), OrbitError>,
+    ) -> Result<DecisionRequest, OrbitError> {
+        let rt = self.0;
+        rt.stored().ensure_coordination_task_write_permitted()?;
+        let mut write = task::current_task_write_provenance().unwrap_or_default();
+        write.actor = Some(Box::new(crate::runtime::record_actor::actor_for_label(
+            ACT_ALLOW_ACTOR,
+        )));
+        let provenance = Some(allowed.entry.clone());
+        task::with_task_write_provenance(write, || {
+            answer_decision_request_admitted(
+                rt,
+                request_id,
+                answer_id,
+                None,
+                AnswerAuthor {
+                    label: ACT_ALLOW_ACTOR.to_string(),
+                    provenance,
+                    allowed: Some(allowed),
+                },
+                (admit, || {}),
+            )
+        })
+    }
+}
 
 /// Apply `answer_id` to the open request `request_id` as the human
 /// `actor_label`, returning the request as it then reads (`answered`).
@@ -56,7 +198,7 @@ const APPLY_SUMMARY_MAX_CHARS: usize = 300;
 /// apply tool runs once and its outcome is appended as
 /// `decision_applied`. Nothing retries a failed or unknown apply.
 pub fn answer_decision_request_as_human(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request_id: &str,
     answer_id: &str,
     note: Option<String>,
@@ -77,7 +219,7 @@ pub fn answer_decision_request_as_human(
 /// Hold a caller's synchronization until the answer is durable, then
 /// release it before post-commit effects (including plugin calls).
 pub(crate) fn answer_decision_request_as_human_with_commit_hook(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request_id: &str,
     answer_id: &str,
     note: Option<String>,
@@ -85,11 +227,11 @@ pub(crate) fn answer_decision_request_as_human_with_commit_hook(
     provenance: Option<String>,
     after_commit: impl FnOnce(),
 ) -> Result<DecisionRequest, OrbitError> {
-    if let Err(error) = rt.ensure_coordination_task_write_permitted() {
+    if let Err(error) = rt.stored().ensure_coordination_task_write_permitted() {
         // Replicas cannot inspect authoritative requests, so direct every answer
         // to the owner. A claimed worker can still identify plugin requests
         // through its owner route. No replica task read is attempted.
-        let plugin_request = rt.role().is_replica()
+        let plugin_request = rt.base().role().is_replica()
             || get_decision_request(rt, request_id)
                 .ok()
                 .flatten()
@@ -120,36 +262,54 @@ pub(crate) fn answer_decision_request_as_human_with_commit_hook(
             ),
         ));
     }
-    answer_decision_request_admitted(
-        rt,
-        request_id,
-        answer_id,
-        note,
-        actor_label,
-        provenance,
-        (|_| Ok(()), after_commit),
-    )
+    let mut write = task::current_task_write_provenance().unwrap_or_default();
+    if write.actor.is_none()
+        && matches!(actor_label.as_str(), "human" | "operator")
+        && let Some(label) = rt.base().actor().named_human(rt.base().env())
+    {
+        write.actor = Some(Box::new(orbit_types::identity::RecordActor::new(
+            orbit_types::identity::RecordActorKind::Human,
+            label,
+        )));
+    }
+    task::with_task_write_provenance(write, || {
+        answer_decision_request_admitted(
+            rt,
+            request_id,
+            answer_id,
+            note,
+            AnswerAuthor {
+                label: actor_label,
+                provenance,
+                allowed: None,
+            },
+            (|_| Ok(()), after_commit),
+        )
+    })
 }
 
 /// Answer `request_id` with `answer_id` as the resident cycle whose run
 /// identity is `actor_label` and whose ledger key is `action_key`. The
 /// cycle guard has already checked the live grant holds `answer_triage`.
 pub(crate) fn answer_final_recovery_triage_as_resident(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request_id: &str,
     answer_id: &str,
     note: Option<String>,
     actor_label: &str,
     action_key: &str,
 ) -> Result<DecisionRequest, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     answer_decision_request_admitted(
         rt,
         request_id,
         answer_id,
         note,
-        actor_label.to_string(),
-        Some(format!("resident {action_key}")),
+        AnswerAuthor {
+            label: actor_label.to_string(),
+            provenance: Some(format!("resident {action_key}")),
+            allowed: None,
+        },
         (
             |request| {
                 if let Some(reason) = resident_triage_refusal(request) {
@@ -183,18 +343,22 @@ pub(crate) fn answer_final_recovery_triage_as_resident(
 /// the request is known answerable with `answer_id` and before anything
 /// applies; the caller has already refused any writer label its entry
 /// does not accept.
-pub(super) fn answer_decision_request_admitted(
-    rt: &OrbitRuntime,
+fn answer_decision_request_admitted(
+    rt: &Run,
     request_id: &str,
     answer_id: &str,
     note: Option<String>,
-    actor_label: String,
-    provenance: Option<String>,
+    author: AnswerAuthor,
     hooks: (
         impl Fn(&DecisionRequest) -> Result<(), OrbitError>,
         impl FnOnce(),
     ),
 ) -> Result<DecisionRequest, OrbitError> {
+    let AnswerAuthor {
+        label: actor_label,
+        provenance,
+        allowed,
+    } = author;
     let (admit, after_commit) = hooks;
     let not_found = || {
         OrbitError::decision_refused(
@@ -211,7 +375,8 @@ pub(super) fn answer_decision_request_admitted(
     // review, which may fetch, is judged before the admission lock and again
     // before the pre-merge fence. Each lock only re-checks local inputs, and
     // the completion write takes the lock again after the merge.
-    let (task_id, _) = find_decision_request(rt, request_id, None, false)?.ok_or_else(not_found)?;
+    let (task_id, located) =
+        find_decision_request(rt, request_id, None, false)?.ok_or_else(not_found)?;
     // An answer derived from candidate, review or forge evidence is judged
     // eligible from fresh evidence now, with no lock held, whatever the
     // caller last saw; the lock below admits it only on unchanged inputs.
@@ -228,7 +393,7 @@ pub(super) fn answer_decision_request_admitted(
                 .is_some_and(|option| option.action == Some(DecisionAction::Land)) =>
         {
             Some({
-                let task = task::get_task(rt, &task_id)?;
+                let task = task::get_task(rt.stored(), &task_id)?;
                 let head = task::handoff_receipt(rt, &task)?.map(|receipt| receipt.head_sha);
                 crate::app::port::TaskReview(rt)
                     .prepare_handoff_landing_review(&task, head.as_deref())?
@@ -236,6 +401,9 @@ pub(super) fn answer_decision_request_admitted(
         }
         _ => None,
     };
+    // An act's backlog return is judged against the forge and the remote
+    // now, with no lock held; the lock below only reads what this found.
+    let backlog_refusals = preflight_backlog_returns(rt, &located, answer_id, &actor_label)?;
     #[cfg(feature = "test-support")]
     answer_checkpoint::notify();
     let note = note
@@ -244,12 +412,17 @@ pub(super) fn answer_decision_request_admitted(
     let mut answered = None;
     let mut deferred = None;
     let mut plugin_apply = None;
+    let mut act_apply = None;
     let mut landing = None;
     // The resolution an answer records. A landing answer composes it in its
     // completion write, after the merge, so its time is the completion's.
-    let compose = |request_id: &str, apply: Option<DecisionApplyRecord>| {
+    let compose = |request_id: &str,
+                   apply: Option<DecisionApplyRecord>,
+                   act_apply: Option<DecisionActApply>| {
         let now = chrono::Utc::now();
         let resolution = DecisionResolution {
+            act_apply,
+            actor: None,
             request_id: request_id.to_string(),
             answer_id: answer_id.to_string(),
             answered_by: actor_label.clone(),
@@ -261,13 +434,14 @@ pub(super) fn answer_decision_request_admitted(
             model: None,
             confirmation: None,
             apply,
+            allowed: allowed.clone(),
         };
         let entry = TaskHistoryEntry::new(now, actor_label.clone(), DECISION_ANSWERED_EVENT)
             .with_note(serde_json::to_string(&resolution).ok())
             .with_operation_id(Some(request_id.to_string()));
         (resolution, entry)
     };
-    rt.stores()
+    rt.stored().stores()
         .tasks()
         .with_task_write_lock(&task_id, &mut || {
             // Local records only. A landing review's fetch already ran; this
@@ -304,7 +478,7 @@ pub(super) fn answer_decision_request_admitted(
             let rejects_blocked = request.gate == DecisionGate::BlockTriage
                 && chosen_option
                     .is_some_and(|option| option.action == Some(DecisionAction::Reject));
-            let early = rejects_blocked.then(|| vec![compose(&request.id, None).1]);
+            let early = rejects_blocked.then(|| vec![compose(&request.id, None, None).1]);
             let effects = apply_decision_answer(
                 rt,
                 &request,
@@ -312,14 +486,19 @@ pub(super) fn answer_decision_request_admitted(
                 note.as_deref(),
                 &actor_label,
                 provenance.as_deref(),
-                early.clone().unwrap_or_default(),
+                AnswerAdmission {
+                    resolution_history: early.clone().unwrap_or_default(),
+                    backlog_refusals: backlog_refusals.clone(),
+                },
             )?;
             deferred = effects.deferred_approval;
             plugin_apply = effects.plugin_apply;
+            act_apply = effects.act_apply;
             if early.is_none() {
                 let apply = plugin_apply.as_ref().map(|call| call.record.clone());
-                let entry = compose(&request.id, apply).1;
-                rt.stores().task_records().update(
+                let acts = act_apply.as_ref().map(|call| call.record.clone());
+                let entry = compose(&request.id, apply, acts).1;
+                rt.stored().stores().task_records().update(
                     &task_id,
                     TaskRecordUpdateParams {
                         actor: actor_label.clone(),
@@ -346,7 +525,7 @@ pub(super) fn answer_decision_request_admitted(
     // A landing answer is durable only once its completion write lands, so
     // the caller's synchronization is held until then.
     if let Some(landing) = landing {
-        landing.land_handoff_decision(|| compose(request_id, None))?;
+        landing.land_handoff_decision(|| compose(request_id, None, None))?;
         answered = get_task_decision_requests(rt, &task_id)?
             .into_iter()
             .find(|candidate| candidate.id == request_id);
@@ -375,6 +554,73 @@ pub(super) fn answer_decision_request_admitted(
             apply.state = DecisionApplyState::Unknown;
         }
     }
+    if let Some(call) = act_apply {
+        let task_id = call.task_id.clone();
+        let approver = call.approver.clone();
+        let via = provenance.as_deref().unwrap_or("cli").to_string();
+        let recorded = run_act_apply(rt.stored(), call, &mut |act| match act {
+            DecisionAct::Orbit(act) => {
+                // Recheck persisted acts raised before the current tool surface rules.
+                crate::app::task::decision::act::checked_write_call(
+                    rt.host(),
+                    &act.tool,
+                    &act.input,
+                )
+                .map_err(|message| ActFailure {
+                    code: "invalid_input".into(),
+                    message,
+                })?;
+                // The approved bytes, unchanged: the digest binds exactly this call.
+                // A council's call holds the operator capability by
+                // delegation and writes as `act:council`, under the write
+                // provenance its approval set.
+                let session = if approver == ACT_COUNCIL_ACTOR {
+                    council_call_session(rt.stored(), request_id, act).map_err(|error| ActFailure {
+                        code: error.wire_code().to_string(),
+                        message: format!(
+                            "the council's use of the operator capability could not be audited, \
+                             so the call was not made: {error}"
+                        ),
+                    })?
+                } else {
+                    operator_session(rt.base())
+                };
+                rt.run_tool_command_with_session(&act.tool, act.input.clone(), None, None, session)
+                    .map(|_| ActCalled::Applied)
+                    .map_err(|error| ActFailure {
+                        code: error.wire_code().to_string(),
+                        message: error.to_string(),
+                    })
+            }
+            DecisionAct::Script(act) => crate::app::port::TaskJob(rt)
+                .start_script_act(request_id, act, &approver, &via)
+                .map(|run_id| ActCalled::Started { run_id }),
+            DecisionAct::FreeForm(act) => crate::app::port::TaskJob(rt)
+                .start_free_form_act(request_id, act, &approver, &via)
+                .map(|run_id| ActCalled::Started { run_id }),
+        });
+        if recorded {
+            complete_when_every_act_applied(rt, &task_id, request_id);
+        }
+        answered = get_task_decision_requests(rt, &task_id)?
+            .into_iter()
+            .find(|candidate| candidate.id == request_id);
+        // Acts whose rows could not be written cannot say whether they ran.
+        if !recorded
+            && let Some(rows) = answered
+                .as_mut()
+                .and_then(|request| request.resolution.as_mut())
+                .and_then(|resolution| resolution.act_apply.as_mut())
+        {
+            for row in rows
+                .rows
+                .iter_mut()
+                .filter(|row| row.state == DecisionActState::Pending)
+            {
+                row.state = DecisionActState::Unknown;
+            }
+        }
+    }
     answered.ok_or_else(|| {
         OrbitError::Execution(format!(
             "decision request `{request_id}` vanished after its answer was applied"
@@ -387,18 +633,22 @@ pub(super) fn answer_decision_request_admitted(
 /// stale or disallowed answer. The returned effects include any
 /// approval work deferred until that lock is released, and whether
 /// a rewrite may need a pilot once the resolution is recorded.
-/// `resolution_history` is
+/// `admission.resolution_history` is
 /// non-empty only for a blocked task's reject option, which writes it in
 /// its own status update; every other answer's caller records it after.
 fn apply_decision_answer(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request: &DecisionRequest,
     answer_id: &str,
     note: Option<&str>,
     actor_label: &str,
     provenance: Option<&str>,
-    resolution_history: Vec<TaskHistoryEntry>,
+    admission: AnswerAdmission,
 ) -> Result<DecisionAnswerEffects, OrbitError> {
+    let AnswerAdmission {
+        resolution_history,
+        backlog_refusals,
+    } = admission;
     let task_id = request.task_id.as_str();
     let via = provenance.unwrap_or("operator surface");
     let chosen = request
@@ -444,7 +694,7 @@ fn apply_decision_answer(
                 )?;
                 return Ok(DecisionAnswerEffects::default());
             }
-            let edit = super::option::triage_option_edit(rt, task_id, answer_id)?;
+            let edit = super::option::triage_option_edit(rt.stored(), task_id, answer_id)?;
             let consequence = format!(
                 "The task's {} is replaced and it returns to backlog.\nReplacement text:\n{}",
                 edit.target.as_str(),
@@ -460,7 +710,7 @@ fn apply_decision_answer(
                 }
                 TriageTarget::Description => params.description = Some(edit.replacement),
             }
-            let task = task::get_task(rt, task_id)?;
+            let task = task::get_task(rt.stored(), task_id)?;
             params.discard_candidate = task::rewrite_strands_candidate(
                 rt,
                 &task,
@@ -509,7 +759,7 @@ fn apply_decision_answer(
             // Refuse before the comment: a successful apply is what
             // appends `decision_answered`, and these verdicts record no
             // resolution for the hold.
-            if let Some(hold) = crate::app::task::pilot::pilot_admission_hold(rt, task_id)?
+            if let Some(hold) = crate::app::task::pilot::pilot_admission_hold(rt.host(), task_id)?
                 && !hold.accepts_decision_answer(verdict)
             {
                 let message = if matches!(hold, PilotAdmissionHold::StaleAssessment(_)) {
@@ -552,9 +802,9 @@ fn apply_decision_answer(
             )?;
             Ok(DecisionAnswerEffects::default())
         }
-        DecisionGate::AgentRequest => {
-            let task = task::get_task(rt, task_id)?;
-            if !rt.is_human_crew(task.crew.as_deref()) {
+        DecisionGate::AgentRequest | DecisionGate::ActRequest => {
+            let task = task::get_task(rt.stored(), task_id)?;
+            if !rt.host().is_human_crew(task.crew.as_deref()) {
                 return Err(OrbitError::decision_refused(
                     DecisionRefusalCode::AnswerNotApplicable,
                     format!(
@@ -562,29 +812,48 @@ fn apply_decision_answer(
                     ),
                 ));
             }
-            let consequence = request
-                .answer(answer_id)
-                .map(|answer| format!("Consequence: {}", answer.consequence))
-                .unwrap_or_default();
-            let comment = decision_comment(request, answer_id, chosen, via, note, &consequence);
-            task::update_task_as_human(
-                rt,
-                task_id,
-                TaskUpdateParams {
-                    comment: Some(comment),
+            let (update, effects) = if request.gate == DecisionGate::ActRequest {
+                admit_act_answer(
+                    rt,
+                    request,
+                    answer_id,
+                    note,
+                    actor_label,
+                    via,
+                    backlog_refusals,
+                )?
+            } else {
+                let consequence = request
+                    .answer(answer_id)
+                    .map(|answer| format!("Consequence: {}", answer.consequence))
+                    .unwrap_or_default();
+                let update = TaskUpdateParams {
+                    comment: Some(decision_comment(
+                        request,
+                        answer_id,
+                        chosen,
+                        via,
+                        note,
+                        &consequence,
+                    )),
                     status: Some(TaskStatus::Done),
                     ..Default::default()
-                },
-                actor_label.to_string(),
-            )?;
-            Ok(DecisionAnswerEffects::default())
+                };
+                (update, DecisionAnswerEffects::default())
+            };
+            match actor_label {
+                ACT_COUNCIL_ACTOR => ActCouncils(rt).write_holder(task_id, update)?,
+                ACT_ALLOW_ACTOR => ActAllows(rt).write_holder(task_id, update)?,
+                _ => task::update_task_as_human(rt, task_id, update, actor_label.to_string())?,
+            };
+            Ok(effects)
         }
         DecisionGate::ProposedApproval | DecisionGate::ReviewApproval => {
             let comment = decision_comment(request, answer_id, chosen, via, note, "");
             match answer_id {
                 "approve" => {
                     if request.gate == DecisionGate::ProposedApproval {
-                        super::option::ensure_proposal_admissible(rt, task_id)?;
+                        super::option::ensure_proposal_admissible(rt.host(), task_id)?;
                     }
                     let (_, effects) = task::approve_task_guarded_deferring_effects(
                         rt,
@@ -601,7 +870,7 @@ fn apply_decision_answer(
                     let reason = note
                         .map(str::to_string)
                         .unwrap_or_else(|| format!("rejected via decision request {}", request.id));
-                    task::reject_task(rt, task_id, reason, Some(comment))?;
+                    task::reject_task(rt.host(), task_id, reason, Some(comment))?;
                     Ok(DecisionAnswerEffects::default())
                 }
                 other => Err(OrbitError::decision_refused(
@@ -672,190 +941,5 @@ fn apply_decision_answer(
             )?;
             Ok(DecisionAnswerEffects::default())
         }
-    }
-}
-
-/// Phase 1 of a plugin request's apply step, under the task lock: the
-/// plugin must still be installed, enabled here and in this workspace,
-/// and its apply tool still allowed at the manifest digest the request
-/// recorded (§12.5). Any of those failing refuses `plugin_unavailable`
-/// and writes nothing, so the request stays open.
-fn admit_plugin_apply(
-    rt: &OrbitRuntime,
-    request: &DecisionRequest,
-    answer_id: &str,
-    note: Option<&str>,
-    actor_label: &str,
-    via: &str,
-) -> Result<PluginApplyCall, OrbitError> {
-    let unavailable = |why: &str| {
-        OrbitError::decision_refused(
-            DecisionRefusalCode::PluginUnavailable,
-            format!(
-                "decision request `{}` cannot be applied: {why}; nothing was applied and the request stays open",
-                request.id
-            ),
-        )
-    };
-    let Some(apply) = request.plugin_apply.as_deref() else {
-        return Err(OrbitError::decision_refused(
-            DecisionRefusalCode::AnswerNotApplicable,
-            format!(
-                "decision request `{}` names no apply tool; nothing was applied",
-                request.id
-            ),
-        ));
-    };
-    let installed = rt
-        .stores()
-        .host_store()
-        .read()?
-        .plugin()
-        .get(&apply.plugin)?
-        .filter(|row| row.enabled)
-        .ok_or_else(|| unavailable("its plugin is not installed and enabled on this host"))?;
-    if installed.manifest_digest != apply.manifest_digest {
-        return Err(unavailable(
-            "its plugin's installed manifest changed since the request was raised",
-        ));
-    }
-    if !rt.plugin_load().is_active(&apply.plugin)
-        || !crate::app::port::TaskPluginApply(rt).plugin_enabled_in_workspace(&apply.plugin)?
-        || !rt.tool_registry().is_active(&apply.tool)
-    {
-        return Err(unavailable("its plugin is not enabled in this workspace"));
-    }
-    let allowlist = ApplyToolAllowlist::new(&rt.global_root(), rt.stores().host_store());
-    allowlist
-        .verify_installed(&installed, &apply.tool)
-        .and_then(|()| allowlist.require_allowed(&apply.tool, &apply.manifest_digest))
-        .map_err(|_| {
-            unavailable(
-                "its apply tool is not allowed on this host at the manifest digest the request recorded",
-            )
-        })?;
-    let mut input = apply.input.clone();
-    let Some(fields) = input.as_object_mut() else {
-        return Err(unavailable("its pinned apply input is not a JSON object"));
-    };
-    fields.insert(
-        "decision".to_string(),
-        json!({
-            "request_id": request.id,
-            "answer": answer_id,
-            "revision": apply.revision,
-            "answered_by": actor_label,
-            "via": via,
-            "note": note,
-        }),
-    );
-    let pinned = serde_json::to_vec(&apply.input)
-        .map_err(|error| OrbitError::Execution(format!("serialize apply input: {error}")))?;
-    Ok(PluginApplyCall {
-        task_id: request.task_id.clone(),
-        request_id: request.id.clone(),
-        tool: apply.tool.clone(),
-        input,
-        record: DecisionApplyRecord {
-            tool: apply.tool.clone(),
-            input_sha256: sha256_hex(&pinned),
-            revision: apply.revision.clone(),
-            state: DecisionApplyState::Pending,
-            // No backend runs a call past this ceiling, so a pending
-            // apply older than it plus the grace never finished.
-            timeout_ms: Some(orbit_tools::plugin::PLUGIN_TIMEOUT_CEILING_MS),
-            writer_pid: Some(std::process::id()),
-            code: None,
-            summary: None,
-            finished_at: None,
-        },
-        decision: DecisionApplyProvenance {
-            request_id: request.id.clone(),
-            answered_by: actor_label.to_string(),
-            via: via.to_string(),
-        },
-    })
-}
-
-/// Phase 2, with the task lock released: run the apply tool once and
-/// append its `decision_applied` outcome; a timed-out call records
-/// `unknown`. Returns whether an outcome was recorded. The answer stands
-/// either way, and nothing retries it.
-fn run_plugin_decision_apply(rt: &OrbitRuntime, call: PluginApplyCall) -> bool {
-    let PluginApplyCall {
-        task_id,
-        request_id,
-        tool,
-        input,
-        decision,
-        ..
-    } = call;
-    let result =
-        crate::app::port::TaskPluginApply(rt).run_decision_apply_tool(&tool, input, decision);
-    let (outcome, code, summary) = match result {
-        Ok(output) => (
-            DecisionApplyOutcome::Applied,
-            None,
-            output.get("summary").and_then(Value::as_str).map(one_line),
-        ),
-        // A timed-out call cannot say whether its effect happened. The
-        // outcome is recorded so every later read, in any process, sees
-        // `unknown` at once; nothing retries it.
-        Err(error) if error.is_timeout() => {
-            tracing::warn!(
-                request = %request_id,
-                tool = %tool,
-                "decision apply tool timed out; its outcome is unknown and is not retried"
-            );
-            (
-                DecisionApplyOutcome::Unknown,
-                Some(error.wire_code().to_string()),
-                Some("the apply call timed out; its effect is unknown".to_string()),
-            )
-        }
-        Err(error) => (
-            DecisionApplyOutcome::Failed,
-            Some(error.wire_code().to_string()),
-            Some(one_line(&redact_sensitive_env_text(&error.to_string()))),
-        ),
-    };
-    let finished_at = chrono::Utc::now();
-    let applied = DecisionApplied {
-        request_id: request_id.clone(),
-        outcome,
-        code,
-        summary,
-        finished_at,
-    };
-    let entry = TaskHistoryEntry::new(finished_at, SYSTEM_ACTOR_LABEL, DECISION_APPLIED_EVENT)
-        .with_note(serde_json::to_string(&applied).ok())
-        .with_operation_id(Some(request_id.clone()));
-    let written = rt.stores().tasks().with_task_write_lock(&task_id, &mut || {
-        rt.stores().task_records().update(
-            &task_id,
-            TaskRecordUpdateParams {
-                actor: SYSTEM_ACTOR_LABEL.to_string(),
-                append_history: vec![entry.clone()],
-                ..Default::default()
-            },
-        )?;
-        Ok(())
-    });
-    if let Err(error) = written {
-        tracing::warn!(
-            request = %request_id,
-            "could not record the decision apply outcome: {error}"
-        );
-        return false;
-    }
-    true
-}
-
-/// `text` on one line, at most [`APPLY_SUMMARY_MAX_CHARS`] characters.
-fn one_line(text: &str) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match line.char_indices().nth(APPLY_SUMMARY_MAX_CHARS) {
-        Some((end, _)) => format!("{}…", &line[..end]),
-        None => line,
     }
 }

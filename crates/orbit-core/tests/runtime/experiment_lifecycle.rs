@@ -1,4 +1,11 @@
-//! Experiment reweight events distinguish weight edits from arm retirement.
+//! Experiment lifecycle: enrollment, start gating, reweight events, and dashboard
+//! authorization.
+//!
+//! Admissions enroll once under stale or disabled config and keep sticky rows
+//! when disabled; a population miss stays final across retries. Start refuses
+//! on disabled config or a legacy step-local primary and accepts once enabled.
+//! Reweight events distinguish weight edits from arm retirement, and dashboard
+//! writes refuse a non-operator session with a denied row.
 
 mod admission;
 
@@ -8,7 +15,7 @@ use orbit_core::app::experiment::{
 };
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use serde_json::json;
 
@@ -35,7 +42,7 @@ fn disabled_and_stale_admissions_enroll_once_experiments_run() {
 
     // This runtime keeps the disabled settings snapshot after the config is
     // enabled below, just like a long-lived drain process.
-    let stale_runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let stale_runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let disabled_task = task::add_task(
         &stale_runtime,
         TaskAddParams {
@@ -61,13 +68,13 @@ fn disabled_and_stale_admissions_enroll_once_experiments_run() {
         "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let enabled_runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let enabled_runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "experiment-lifecycle-test".into(),
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &enabled_runtime,
+        enabled_runtime.stored(),
         "admission-recovery",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -102,7 +109,7 @@ fn disabled_and_stale_admissions_enroll_once_experiments_run() {
     let captured_arm = recovered_disabled["assignments"][0]["arm"].as_str();
     assert!(matches!(captured_arm, Some("control" | "treatment")));
     assert_eq!(
-        experiment::task_experiments(&stale_runtime, &disabled_task.id).unwrap()[0]
+        experiment::task_experiments(stale_runtime.stored(), &disabled_task.id).unwrap()[0]
             .arm
             .as_deref(),
         captured_arm
@@ -131,14 +138,14 @@ fn enabled_population_miss_stays_final_across_retries() {
     )
     .unwrap();
     let job_path = capture_job(root.path());
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "experiment-lifecycle-test".into(),
         reason: None,
     };
     let start = |name: &str, tag: &str, overlay: serde_json::Value| {
         let experiment = experiment::create_experiment(
-            &runtime,
+            runtime.stored(),
             name,
             ExperimentDefinitionInput {
                 arms: Some(json!([
@@ -206,14 +213,14 @@ fn enabled_population_miss_stays_final_across_retries() {
         "a retry after the edit enrolled the task: {retried}"
     );
     assert!(
-        experiment::task_experiments(&runtime, &missed)
+        experiment::task_experiments(runtime.stored(), &missed)
             .unwrap()
             .is_empty()
     );
 
     let contested = add("Task in two crew experiments", &["contested"]);
     submit_experiment_capture(&runtime, &job_path, &contested);
-    let rows = experiment::task_experiments(&runtime, &contested).unwrap();
+    let rows = experiment::task_experiments(runtime.stored(), &contested).unwrap();
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(rows[0].experiment, first_crew);
     assert!(rows[0].arm.is_some(), "{rows:?}");
@@ -223,7 +230,7 @@ fn enabled_population_miss_stays_final_across_retries() {
         Some("surface_conflict")
     );
     submit_experiment_capture(&runtime, &job_path, &contested);
-    let retried_rows = experiment::task_experiments(&runtime, &contested).unwrap();
+    let retried_rows = experiment::task_experiments(runtime.stored(), &contested).unwrap();
     assert_eq!(
         (
             retried_rows[0].arm.as_deref(),
@@ -254,13 +261,13 @@ fn disabled_setting_stops_new_enrollment_but_keeps_sticky_rows() {
     .unwrap();
     let job_path = capture_job(root.path());
 
-    let enabled_runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let enabled_runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "experiment-lifecycle-test".into(),
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &enabled_runtime,
+        enabled_runtime.stored(),
         "disabled-after-start",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -305,7 +312,8 @@ fn disabled_setting_stops_new_enrollment_but_keeps_sticky_rows() {
 
     let sticky_capture = submit_experiment_capture(&enabled_runtime, &job_path, &sticky_task.id);
     assert_eq!(sticky_capture["assignments"].as_array().unwrap().len(), 1);
-    let sticky_rows = experiment::task_experiments(&enabled_runtime, &sticky_task.id).unwrap();
+    let sticky_rows =
+        experiment::task_experiments(enabled_runtime.stored(), &sticky_task.id).unwrap();
 
     // Turn experiments off without pausing the running experiment, then open a
     // fresh runtime that reads the disabled setting.
@@ -314,12 +322,12 @@ fn disabled_setting_stops_new_enrollment_but_keeps_sticky_rows() {
         "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n[experiments]\nenabled = false\n",
     )
     .unwrap();
-    let disabled_runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let disabled_runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
 
     let fresh_capture = submit_experiment_capture(&disabled_runtime, &job_path, &fresh_task.id);
     assert!(fresh_capture["assignments"].as_array().unwrap().is_empty());
     assert!(
-        experiment::task_experiments(&disabled_runtime, &fresh_task.id)
+        experiment::task_experiments(disabled_runtime.stored(), &fresh_task.id)
             .unwrap()
             .is_empty()
     );
@@ -328,7 +336,7 @@ fn disabled_setting_stops_new_enrollment_but_keeps_sticky_rows() {
     let kept_capture = submit_experiment_capture(&disabled_runtime, &job_path, &sticky_task.id);
     assert_eq!(kept_capture["assignments"], sticky_capture["assignments"]);
     assert_eq!(
-        experiment::task_experiments(&disabled_runtime, &sticky_task.id).unwrap(),
+        experiment::task_experiments(disabled_runtime.stored(), &sticky_task.id).unwrap(),
         sticky_rows
     );
 }
@@ -355,7 +363,7 @@ fn start_refuses_after_experiments_are_disabled_on_an_open_runtime() {
 
     // This runtime keeps the enabled settings snapshot after the operator
     // disables experiments, just like a long-lived drain process.
-    let stale_runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let stale_runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let experiment_id = draft_experiment(&stale_runtime, "disabled-before-start", actor.clone());
 
     std::fs::write(&config_path, "[experiments]\nenabled = false\n").unwrap();
@@ -372,7 +380,7 @@ fn start_refuses_after_experiments_are_disabled_on_an_open_runtime() {
         "start must refuse on the current config, got {error:?}"
     );
     assert_eq!(
-        experiment::experiment_view(&stale_runtime, &experiment_id)
+        experiment::experiment_view(stale_runtime.stored(), &experiment_id)
             .unwrap()
             .status,
         "draft"
@@ -401,7 +409,7 @@ fn start_accepts_after_experiments_are_enabled_on_an_open_runtime() {
 
     // This runtime keeps the disabled settings snapshot after the operator
     // enables experiments, so start must read the current config as admission does.
-    let stale_runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let stale_runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let experiment_id = draft_experiment(&stale_runtime, "enabled-before-start", actor.clone());
 
     std::fs::write(&config_path, "[experiments]\nenabled = true\n").unwrap();
@@ -438,7 +446,7 @@ fn start_refuses_legacy_step_local_primary() {
     )
     .unwrap();
     let job_path = capture_job(root.path());
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "experiment-lifecycle-test".into(),
         reason: None,
@@ -447,6 +455,7 @@ fn start_refuses_legacy_step_local_primary() {
     // A draft stored before step-local primaries were refused on write.
     let legacy_id = draft_experiment(&runtime, "legacy-step-local", actor.clone());
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .connection()
@@ -465,7 +474,7 @@ fn start_refuses_legacy_step_local_primary() {
         matches!(&error, OrbitError::InvalidInput(message) if message.contains("implement_tokens") && message.contains("step-local") && message.contains("choose a whole-task metric") && message.contains("total_tokens")),
         "start must refuse a step-local stored primary with the whole-task alternatives, got {error:?}"
     );
-    let legacy = experiment::experiment_view(&runtime, &legacy_id).unwrap();
+    let legacy = experiment::experiment_view(runtime.stored(), &legacy_id).unwrap();
     assert_eq!(legacy.status, "draft");
     assert!(
         legacy.events.iter().all(|event| event.kind != "started"),
@@ -491,7 +500,7 @@ fn start_refuses_legacy_step_local_primary() {
         "a refused start enrolled the task: {capture}"
     );
     assert!(
-        experiment::task_experiments(&runtime, &task.id)
+        experiment::task_experiments(runtime.stored(), &task.id)
             .unwrap()
             .is_empty()
     );
@@ -525,7 +534,7 @@ fn capture_job(root: &std::path::Path) -> std::path::PathBuf {
 }
 
 fn submit_experiment_capture(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     job_path: &std::path::Path,
     task_id: &str,
 ) -> serde_json::Value {
@@ -536,7 +545,8 @@ fn submit_experiment_capture(
         Some("experiment-lifecycle-test"),
     )
     .unwrap();
-    let run = orbit_core::app::run::show_job_run_observed(runtime, &submitted.run_id).unwrap();
+    let run =
+        orbit_core::app::run::show_job_run_observed(runtime.stored(), &submitted.run_id).unwrap();
     run.input.unwrap()["experiment_capture"].clone()
 }
 
@@ -559,7 +569,7 @@ fn reweight_events_classify_weight_edits_separately_from_retirements() {
     )
     .unwrap();
 
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "experiment-lifecycle-test".into(),
         reason: None,
@@ -576,7 +586,7 @@ fn reweight_events_classify_weight_edits_separately_from_retirements() {
         actor.clone(),
     )
     .unwrap();
-    let retire_only = experiment::experiment_view(&runtime, &retire_only_id)
+    let retire_only = experiment::experiment_view(runtime.stored(), &retire_only_id)
         .unwrap()
         .events
         .pop()
@@ -596,7 +606,7 @@ fn reweight_events_classify_weight_edits_separately_from_retirements() {
         actor.clone(),
     )
     .unwrap();
-    let weight_only = experiment::experiment_view(&runtime, &weight_only_id)
+    let weight_only = experiment::experiment_view(runtime.stored(), &weight_only_id)
         .unwrap()
         .events
         .pop()
@@ -616,7 +626,7 @@ fn reweight_events_classify_weight_edits_separately_from_retirements() {
         actor,
     )
     .unwrap();
-    let combined = experiment::experiment_view(&runtime, &combined_id)
+    let combined = experiment::experiment_view(runtime.stored(), &combined_id)
         .unwrap()
         .events
         .pop()
@@ -627,15 +637,15 @@ fn reweight_events_classify_weight_edits_separately_from_retirements() {
     assert_eq!(combined.detail["weights_after"]["treatment-b"], 4);
 }
 
-fn started_experiment(runtime: &OrbitRuntime, name: &str, actor: ExperimentActor) -> String {
+fn started_experiment(runtime: &Run, name: &str, actor: ExperimentActor) -> String {
     let experiment_id = draft_experiment(runtime, name, actor.clone());
     experiment::change_experiment(runtime, &experiment_id, ExperimentChange::Start, actor).unwrap();
     experiment_id
 }
 
-fn draft_experiment(runtime: &OrbitRuntime, name: &str, actor: ExperimentActor) -> String {
+fn draft_experiment(runtime: &Run, name: &str, actor: ExperimentActor) -> String {
     experiment::create_experiment(
-        runtime,
+        runtime.stored(),
         name,
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -650,4 +660,115 @@ fn draft_experiment(runtime: &OrbitRuntime, name: &str, actor: ExperimentActor) 
     )
     .unwrap()
     .id
+}
+
+/// A session without operator authority is refused by the experiment app
+/// itself, for each dashboard write, before any flow runs, and the refusal is
+/// recorded as a denied `dashboard.operations` row.
+#[test]
+fn experiment_dashboard_writes_refuse_a_non_operator_session() {
+    use orbit_core::app::experiment::{Command, DashboardChange};
+    use orbit_core::app::{DashboardOrigin, Session};
+    use orbit_types::telemetry::AuditEventStatus;
+
+    let runtime = orbit_core::composition::in_memory().unwrap();
+    let actor = || ExperimentActor {
+        actor: "dashboard".into(),
+        reason: None,
+    };
+    let origin = DashboardOrigin::default;
+    let session = |operator| {
+        orbit_core::composition::core_for_session(runtime.clone(), Session::new(operator))
+    };
+    let reader = session(false);
+
+    let created = experiment::exec(
+        &reader,
+        Command::create_experiment(
+            "gated",
+            ExperimentDefinitionInput::default(),
+            actor(),
+            origin(),
+        ),
+    );
+    let updated = experiment::exec(
+        &reader,
+        Command::update_experiment(
+            "gated",
+            ExperimentDefinitionInput::default(),
+            actor(),
+            origin(),
+        ),
+    );
+    let changes = [
+        (DashboardChange::Start, "experiment.start"),
+        (DashboardChange::Pause, "experiment.pause"),
+        (DashboardChange::Resume, "experiment.resume"),
+        (
+            DashboardChange::Conclude { arm: None },
+            "experiment.conclude",
+        ),
+    ];
+    let mut refused = vec![
+        (created.err(), "experiment.create"),
+        (updated.err(), "experiment.update"),
+    ];
+    for (change, operation) in changes {
+        let result = experiment::exec(
+            &reader,
+            Command::change_experiment("gated", change, actor(), origin()),
+        );
+        refused.push((result.err(), operation));
+    }
+    for (error, operation) in refused {
+        assert!(
+            matches!(error, Some(OrbitError::AuthorizationDenied(_))),
+            "{operation}: {error:?}"
+        );
+        let rows = orbit_core::app::audit::list_audit_events_with_kind(
+            runtime.stored(),
+            None,
+            None,
+            Some(operation.into()),
+            Some(AuditEventStatus::Denied),
+            None,
+            50,
+        )
+        .unwrap();
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.command == "dashboard.operations")
+                .count(),
+            1,
+            "{operation}"
+        );
+    }
+    assert!(
+        experiment::exec(&reader, Command::experiment_progress())
+            .unwrap()
+            .into_value()
+            .is_empty(),
+        "no refused write created an experiment"
+    );
+
+    // The malformed-body admission refuses the same session and records its row.
+    let error = experiment::admit_malformed_dashboard(
+        &reader,
+        experiment::DashboardOperation::Create,
+        String::new(),
+        origin(),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, OrbitError::AuthorizationDenied(_)),
+        "{error:?}"
+    );
+    // An operator's malformed body passes admission and records nothing.
+    experiment::admit_malformed_dashboard(
+        &session(true),
+        experiment::DashboardOperation::Create,
+        String::new(),
+        origin(),
+    )
+    .unwrap();
 }

@@ -3,10 +3,11 @@ wrapper: /usr/bin/bwrap
 --new-session
 --unshare-all
 --share-net
---ro-bind / /
+<read-only host entries>
 --dev /dev
 --proc /proc
 --tmpfs /tmp
+--remount-ro /
 --bind <HOME>/.cargo/registry <HOME>/.cargo/registry
 --bind <HOME>/.cargo/git <HOME>/.cargo/git
 --bind <ROOT>/repo/src <ROOT>/repo/src

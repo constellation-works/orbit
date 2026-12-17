@@ -10,13 +10,14 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 use super::{TaskOsReadout, TaskRow};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::{TaskExperimentPort, TaskReviewPort};
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 fn with_task_show_extras(
-    rt: &OrbitRuntime,
+    rt: &Run,
     row: &TaskRow,
     object: Map<String, Value>,
 ) -> Result<Map<String, Value>, OrbitError> {
@@ -24,7 +25,7 @@ fn with_task_show_extras(
 }
 
 fn with_task_show_extras_with_pilot(
-    rt: &OrbitRuntime,
+    rt: &Run,
     row: &TaskRow,
     mut object: Map<String, Value>,
     observational: bool,
@@ -87,12 +88,15 @@ fn with_task_show_extras_with_pilot(
             object.insert("open_decisions".to_string(), open);
         }
     }
-    if let Some(notes) =
-        crate::app::task::pilot::pilot_notes_readout(rt, &row.task.id, &row.comments, observational)
-    {
+    if let Some(notes) = crate::app::task::pilot::pilot_notes_readout(
+        rt.stored(),
+        &row.task.id,
+        &row.comments,
+        observational,
+    ) {
         object.insert("pilot_notes".into(), notes);
     }
-    if let Some(url) = rt.task_permalink_url(&row.task.id) {
+    if let Some(url) = crate::runtime::task_permalink_url(rt.base(), &row.task.id) {
         object.insert("url".to_string(), Value::String(url));
     }
     Ok(object)
@@ -100,7 +104,7 @@ fn with_task_show_extras_with_pilot(
 
 /// `task` with its comment, history and artifact sidecars read from this
 /// runtime's stores.
-pub fn task_row_with_sidecars(rt: &OrbitRuntime, task: Task) -> Result<TaskRow, OrbitError> {
+pub fn task_row_with_sidecars(rt: &Stored, task: Task) -> Result<TaskRow, OrbitError> {
     let comments = task::get_task_comments(rt, &task.id)?;
     let history = task::get_task_history(rt, &task.id)?;
     let artifacts = task::get_task_artifact_manifest(rt, &task.id)?;
@@ -115,7 +119,7 @@ pub fn task_row_with_sidecars(rt: &OrbitRuntime, task: Task) -> Result<TaskRow, 
 /// The dashboard's show projection observes pilot evidence from settled
 /// bundles so a warning or admission-hold hint cannot wait on task commits.
 pub(crate) fn observe_task_show_json(
-    rt: &OrbitRuntime,
+    rt: &Run,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
 ) -> Result<Map<String, Value>, OrbitError> {
@@ -126,7 +130,7 @@ pub(crate) fn observe_task_show_json(
 /// The full task record with its pilot evidence read either coordinated
 /// (`observational` false) or from settled bundles (`observational` true).
 fn task_record_json_with_pilot(
-    rt: &OrbitRuntime,
+    rt: &Run,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
     observational: bool,
@@ -137,6 +141,12 @@ fn task_record_json_with_pilot(
         status_by_id,
         crate::app::port::TaskAutomation(rt).task_pilot_state(),
     );
+    if let Some(actor) = creation_actor(&row.history) {
+        object.insert(
+            "actor".into(),
+            serde_json::to_value(actor).map_err(serialize_error("actor"))?,
+        );
+    }
     if let Some(at) = orbit_types::task::task_started_at(&row.history) {
         object.insert("started_at".into(), serde_json::json!(at));
     }
@@ -150,7 +160,7 @@ fn task_record_json_with_pilot(
             ),
         );
     }
-    TaskOsReadout::new(rt)?.insert_into(task, &mut object);
+    TaskOsReadout::new(rt.host())?.insert_into(task, &mut object);
     // Read projections must tolerate corrupt pilot receipts: the CLI contract
     // keeps malformed task-pilot comments as ordinary text (see orbit-cli
     // `pilot_comment_rendering`). A strict decode failure therefore means "no
@@ -159,15 +169,19 @@ fn task_record_json_with_pilot(
         false
     } else {
         match crate::app::task::pilot::pilot_admission_hold_with_audit(
-            rt,
+            rt.host(),
             task,
             &row.comments,
             &|| Ok(row.history.clone()),
             &|receipt| {
                 if observational {
-                    crate::app::task::pilot::observe_task_pilot_audit(rt, &task.id, receipt)
+                    crate::app::task::pilot::observe_task_pilot_audit(
+                        rt.stored(),
+                        &task.id,
+                        receipt,
+                    )
                 } else {
-                    crate::app::task::pilot::task_pilot_audit(rt, &task.id, receipt)
+                    crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt)
                 }
             },
         ) {
@@ -202,11 +216,18 @@ fn task_record_json_with_pilot(
         serde_json::json!(resolvable_pilot_admission_hold),
     );
     let warnings = if observational {
-        crate::app::task::pilot::observe_task_pilot_warning_findings(rt, task, &row.comments)
+        crate::app::task::pilot::observe_task_pilot_warning_findings(
+            rt.stored(),
+            task,
+            &row.comments,
+        )
     } else {
-        crate::app::task::pilot::task_pilot_warning_findings(rt, task, &row.comments, &|id| {
-            task_is_done(rt, Some(status_by_id), id)
-        })
+        crate::app::task::pilot::task_pilot_warning_findings(
+            rt.stored(),
+            task,
+            &row.comments,
+            &|id| task_is_done(rt.stored(), Some(status_by_id), id),
+        )
     };
     object.insert("pilot_warnings".into(), serde_json::json!(warnings));
     object.insert("comments".to_string(), comments_json(&row.comments)?);
@@ -223,19 +244,19 @@ fn task_record_json_with_pilot(
     {
         object.insert("review".to_string(), review);
     }
-    rt.task_crew_read(task).insert_into(&mut object);
+    rt.host().task_crew_read(task).insert_into(&mut object);
     Ok(object)
 }
 
 /// The full task record: the shared base ([`task_base_json`]), the
 /// `comments`, `history` and `artifacts` sidecars, the settled before-PR
 /// `review` gate when one exists [ORB-11333], and the host-local crew
-/// enrichment ([`crate::runtime::RuntimeKernel::task_crew_read`]).
+/// enrichment ([`crate::runtime::Host::task_crew_read`]).
 ///
 /// A single-task show serves [`task_show_json`], which is this record plus
 /// `block`, `next_step` and `final_recovery`. Writes and list rows stay on this record.
 pub fn task_record_json(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
 ) -> Result<Map<String, Value>, OrbitError> {
@@ -256,7 +277,7 @@ pub fn task_record_json(
 /// and state. Each key is present only when it applies. `orbit task show`, `orbit.task.show`, `GET /api/tasks/:id` and a
 /// routed remote show all serve this record and add only their own extras.
 pub fn task_show_json(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
 ) -> Result<Map<String, Value>, OrbitError> {
@@ -289,13 +310,24 @@ fn final_recovery_json(record: &task::FinalRecoveryRecord) -> Value {
 /// which a caller may leave out when it selects neither. A record field
 /// answers the value [`task_base_json`] carries for it.
 pub(crate) fn task_show_field_json_with_row(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     row: Option<&TaskRow>,
     field: &str,
     status_by_id: Option<&BTreeMap<String, TaskStatus>>,
 ) -> Result<Value, OrbitError> {
     match field {
+        "actor" => {
+            let history;
+            let events = match row {
+                Some(row) => &row.history,
+                None => {
+                    history = task::get_task_history(runtime.stored(), &task.id)?;
+                    &history
+                }
+            };
+            serde_json::to_value(creation_actor(events)).map_err(serialize_error("actor"))
+        }
         "readiness" => Ok(orbit_types::task::task_readiness_json(
             task,
             crate::app::port::TaskAutomation(runtime).task_pilot_state(),
@@ -309,7 +341,7 @@ pub(crate) fn task_show_field_json_with_row(
                 let history: &[orbit_types::task::TaskHistoryEntry] = match row {
                     Some(row) => &row.history,
                     None => {
-                        history_owned = task::get_task_history(runtime, &task.id)?;
+                        history_owned = task::get_task_history(runtime.stored(), &task.id)?;
                         &history_owned
                     }
                 };
@@ -324,7 +356,7 @@ pub(crate) fn task_show_field_json_with_row(
             let history: &[orbit_types::task::TaskHistoryEntry] = match row {
                 Some(row) => &row.history,
                 None => {
-                    history_owned = task::get_task_history(runtime, &task.id)?;
+                    history_owned = task::get_task_history(runtime.stored(), &task.id)?;
                     &history_owned
                 }
             };
@@ -342,16 +374,16 @@ pub(crate) fn task_show_field_json_with_row(
             let comments: &[orbit_types::task::TaskComment] = match row {
                 Some(row) => &row.comments,
                 None => {
-                    comments_owned = task::get_task_comments(runtime, &task.id)?;
+                    comments_owned = task::get_task_comments(runtime.stored(), &task.id)?;
                     &comments_owned
                 }
             };
             Ok(serde_json::json!(
                 crate::app::task::pilot::task_pilot_warning_findings(
-                    runtime,
+                    runtime.stored(),
                     task,
                     comments,
-                    &|id: &str| task_is_done(runtime, status_by_id, id),
+                    &|id: &str| task_is_done(runtime.stored(), status_by_id, id),
                 )
             ))
         }
@@ -360,17 +392,20 @@ pub(crate) fn task_show_field_json_with_row(
             let comments: &[orbit_types::task::TaskComment] = match row {
                 Some(row) => &row.comments,
                 None => {
-                    comments_owned = task::get_task_comments(runtime, &task.id)?;
+                    comments_owned = task::get_task_comments(runtime.stored(), &task.id)?;
                     &comments_owned
                 }
             };
-            Ok(
-                crate::app::task::pilot::pilot_notes_readout(runtime, &task.id, comments, false)
-                    .unwrap_or(Value::Null),
+            Ok(crate::app::task::pilot::pilot_notes_readout(
+                runtime.stored(),
+                &task.id,
+                comments,
+                false,
             )
+            .unwrap_or(Value::Null))
         }
-        "os_requirement" => Ok(TaskOsReadout::new(runtime)?.requirement(task)),
-        "placement_wait" => Ok(TaskOsReadout::new(runtime)?
+        "os_requirement" => Ok(TaskOsReadout::new(runtime.host())?.requirement(task)),
+        "placement_wait" => Ok(TaskOsReadout::new(runtime.host())?
             .placement_wait(task)
             .map_or(Value::Null, Value::String)),
         // Not hydrated: the store read is what surfaces a bundle whose
@@ -383,7 +418,7 @@ pub(crate) fn task_show_field_json_with_row(
             let history: &[orbit_types::task::TaskHistoryEntry] = match row {
                 Some(row) => &row.history,
                 None => {
-                    history_owned = task::get_task_history(runtime, &task.id)?;
+                    history_owned = task::get_task_history(runtime.stored(), &task.id)?;
                     &history_owned
                 }
             };
@@ -395,7 +430,7 @@ pub(crate) fn task_show_field_json_with_row(
             let history: &[orbit_types::task::TaskHistoryEntry] = match row {
                 Some(row) => &row.history,
                 None => {
-                    history_owned = task::get_task_history(runtime, &task.id)?;
+                    history_owned = task::get_task_history(runtime.stored(), &task.id)?;
                     &history_owned
                 }
             };
@@ -407,20 +442,20 @@ pub(crate) fn task_show_field_json_with_row(
         "workspace" => {
             // An open that loaded the registry carries its answer, a miss
             // included; reloading here would race the binding.
-            let identity = match runtime.opened_registered_workspace() {
+            let identity = match runtime.base().opened_registered_workspace() {
                 Some(opened) => {
                     opened.map(|(id, name)| serde_json::json!({"id": id, "name": name}))
                 }
                 None => {
                     let path = orbit_registry::workspace_registry::registry_path_for(
-                        &runtime.global_root(),
+                        &runtime.base().global_root(),
                     );
                     orbit_registry::workspace_registry::load_registry_from_read_only(&path)
                         .ok()
                         .and_then(|load| {
                             orbit_registry::workspace_registry::find_workspace_by_path(
                                 &load.registry,
-                                &runtime.paths().repo_root,
+                                &runtime.base().paths().repo_root,
                             )
                             .map(|workspace| {
                                 serde_json::json!({"id": workspace.id, "name": workspace.name})
@@ -432,17 +467,18 @@ pub(crate) fn task_show_field_json_with_row(
         }
         "comments" => match row {
             Some(row) => comments_json(&row.comments),
-            None => comments_json(&task::get_task_comments(runtime, &task.id)?),
+            None => comments_json(&task::get_task_comments(runtime.stored(), &task.id)?),
         },
         "history" => match row {
             Some(row) => serde_json::to_value(&row.history).map_err(serialize_error("history")),
-            None => serde_json::to_value(task::get_task_history(runtime, &task.id)?)
+            None => serde_json::to_value(task::get_task_history(runtime.stored(), &task.id)?)
                 .map_err(serialize_error("history")),
         },
         "artifacts" => match row {
             Some(row) => Ok(serialize_task_artifacts(&row.artifacts)),
             None => Ok(serialize_task_artifacts(&task::get_task_artifact_manifest(
-                runtime, &task.id,
+                runtime.stored(),
+                &task.id,
             )?)),
         },
         "resolved_dependencies" | "relations" => {
@@ -452,7 +488,7 @@ pub(crate) fn task_show_field_json_with_row(
             Ok(task_show_reference_field_json(task, field, status_by_id).unwrap_or(Value::Null))
         }
         other => task_show_record_field_json(task, other)
-            .or_else(|| runtime.task_crew_field_json(task, other))
+            .or_else(|| runtime.host().task_crew_field_json(task, other))
             .ok_or_else(|| OrbitError::InvalidInput(unknown_task_show_field_message(other))),
     }
 }
@@ -510,7 +546,7 @@ fn comments_json(comments: &[TaskComment]) -> Result<Value, OrbitError> {
 /// the shared index when it contains the prerequisite and fall back to a
 /// runtime status lookup when it does not.
 pub(crate) fn task_listing_field_json(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &TaskRow,
     field: &str,
     status_by_id: &BTreeMap<String, TaskStatus>,
@@ -528,7 +564,7 @@ pub(crate) fn task_listing_field_json(
 }
 
 fn task_is_done(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     status_by_id: Option<&BTreeMap<String, TaskStatus>>,
     id: &str,
 ) -> bool {
@@ -536,4 +572,14 @@ fn task_is_done(
         .and_then(|index| index.get(id).copied())
         .map(|status| status == TaskStatus::Done)
         .unwrap_or_else(|| task::warning_prerequisite_is_done(runtime, id))
+}
+
+fn creation_actor(
+    history: &[orbit_types::task::TaskHistoryEntry],
+) -> Option<&orbit_types::identity::RecordActor> {
+    history
+        .iter()
+        .find(|event| event.event == "created")?
+        .actor
+        .as_deref()
 }

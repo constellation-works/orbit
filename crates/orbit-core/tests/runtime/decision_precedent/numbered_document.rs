@@ -26,14 +26,14 @@ fn numbered_and_plain_decision_paths_accept_the_same_rule_references() {
         fx.write_decision_file_committed(stem, &markdown);
         let operator = fx.operator();
         task::set_decision_rule_auto(
-            &operator,
+            operator.base(),
             &format!("{topic}/sign-off"),
             true,
             "human:operator",
         )
         .unwrap();
-        task::set_decision_rule_auto(&operator, "sign-off", false, "human:operator").unwrap();
-        task::set_decision_rule_auto(&operator, "sign-off", true, "human:operator").unwrap();
+        task::set_decision_rule_auto(operator.base(), "sign-off", false, "human:operator").unwrap();
+        task::set_decision_rule_auto(operator.base(), "sign-off", true, "human:operator").unwrap();
         fx.commit_all("approve the fixture rule");
         for topic in [format!("{topic}/sign-off"), "sign-off".into()] {
             let task = fx.task(&format!("Sign off on {topic}"));

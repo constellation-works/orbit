@@ -19,7 +19,7 @@ const RUNTIME_KINDS: [&str; 4] = ["run_failed", "run_stuck", "claim_stale", "hos
 /// Two registered workspaces: the cycle's own and one its mandate never names.
 struct TwoWorkspaces {
     targets: Vec<FederatedWorkspaceTarget>,
-    runtimes: Vec<OrbitRuntime>,
+    runtimes: Vec<Run>,
 }
 
 impl WorkspaceCatalog for TwoWorkspaces {
@@ -42,16 +42,13 @@ impl WorkspaceCatalog for TwoWorkspaces {
         })
     }
 
-    fn open(
-        &self,
-        target: &FederatedWorkspaceTarget,
-    ) -> Result<orbit_runtime::RuntimeKernel, OrbitError> {
+    fn open(&self, target: &FederatedWorkspaceTarget) -> Result<orbit_runtime::Stored, OrbitError> {
         let index = self
             .targets
             .iter()
             .position(|known| known.workspace_id == target.workspace_id)
             .expect("the catalog opens only workspaces it resolved");
-        Ok(self.runtimes[index].clone().into_kernel())
+        Ok(self.runtimes[index].stored().clone())
     }
 }
 
@@ -64,29 +61,29 @@ fn register_other_workspace(fx: &mut Fixture) -> (String, TempDir) {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();
     std::fs::write(repo.join(".orbit/config.toml"), CONFIG).unwrap();
-    let other = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let other = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let home = fx.runtime.clone();
     let targets = vec![
         FederatedWorkspaceTarget {
-            workspace_id: home.workspace_id().unwrap(),
-            name: home.workspace_label(),
+            workspace_id: home.base().workspace_id().unwrap(),
+            name: home.base().workspace_label(),
             repo_root: fx.repo.clone(),
         },
         FederatedWorkspaceTarget {
-            workspace_id: other.workspace_id().unwrap(),
+            workspace_id: other.base().workspace_id().unwrap(),
             name: "other".into(),
             repo_root: repo,
         },
     ];
     let other_id = targets[1].workspace_id.clone();
     assert_ne!(targets[0].workspace_id, other_id);
-    fx.runtime = fx
-        .runtime
-        .clone()
-        .with_workspace_catalog(Arc::new(TwoWorkspaces {
+    fx.runtime = orbit_core::runtime::with_workspace_catalog(
+        fx.runtime.clone(),
+        Arc::new(TwoWorkspaces {
             targets,
             runtimes: vec![home, other],
-        }));
+        }),
+    );
     (other_id, root)
 }
 
@@ -138,7 +135,7 @@ fn denied_kinds(response: &Value, workspace: &str) -> Vec<String> {
 #[test]
 fn a_live_cycle_reads_runtime_attention_for_its_covered_workspace() {
     let fx = {
-        if !super::super::dispatch_admission::isolated(
+        if !crate::dispatch_admission::isolated(
             "resident_cycle::attention_read::a_live_cycle_reads_runtime_attention_for_its_covered_workspace",
         ) {
             return;
@@ -183,7 +180,7 @@ fn a_live_cycle_reads_runtime_attention_for_its_covered_workspace() {
 #[test]
 fn a_live_cycle_attention_read_preserves_a_pending_task_commit() {
     let fx = {
-        if !super::super::dispatch_admission::isolated(
+        if !crate::dispatch_admission::isolated(
             "resident_cycle::attention_read::a_live_cycle_attention_read_preserves_a_pending_task_commit",
         ) {
             return;
@@ -196,9 +193,9 @@ fn a_live_cycle_attention_read_preserves_a_pending_task_commit() {
     let run = fx.cycle_run(&mandate, "resident-cycle-attention-pending");
     resident::begin_resident_cycle(&fx.runtime, &run, Utc::now()).unwrap();
     failed_run(&fx, &watched);
-    let workspace = fx.runtime.workspace_id().unwrap();
-    let tasks_before = task::observe_task_metadata(&fx.runtime).unwrap();
-    let claims_before = task::inspect_execution_claims(&fx.runtime).unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
+    let tasks_before = task::observe_task_metadata(fx.runtime.stored()).unwrap();
+    let claims_before = task::inspect_execution_claims(fx.runtime.stored()).unwrap();
     let connection = rusqlite::Connection::open(fx.global.join("orbit.db")).unwrap();
     // A dead committer's prepared row must await an ordinary operational
     // read. Insert it only after the live cycle and its grant are recorded.
@@ -256,11 +253,11 @@ fn a_live_cycle_attention_read_preserves_a_pending_task_commit() {
             "resident attention must not settle the pending commit: {response}"
         );
         assert_eq!(
-            task::observe_task_metadata(&fx.runtime).unwrap(),
+            task::observe_task_metadata(fx.runtime.stored()).unwrap(),
             tasks_before
         );
         assert_eq!(coordination_rows(), coordination_before);
-        assert!(task::inspect_execution_claims(&fx.runtime).is_err());
+        assert!(task::inspect_execution_claims(fx.runtime.stored()).is_err());
         assert!(
             response["items"].as_array().unwrap().is_empty(),
             "{response}"
@@ -287,10 +284,10 @@ fn a_live_cycle_attention_read_preserves_a_pending_task_commit() {
 
     // Ordinary reads still recover; the live cycle can then read the same
     // runtime sources without capability degradation.
-    task::get_task_history(&fx.runtime, &mandate).unwrap();
+    task::get_task_history(fx.runtime.stored(), &mandate).unwrap();
     assert_eq!(journal_state(), "aborted");
     assert_eq!(
-        task::inspect_execution_claims(&fx.runtime).unwrap(),
+        task::inspect_execution_claims(fx.runtime.stored()).unwrap(),
         claims_before
     );
     let response = fx.as_cycle_agent(&run, || attention(&fx, json!({"kind": RUNTIME_KINDS})));
@@ -306,7 +303,7 @@ fn a_live_cycle_attention_read_preserves_a_pending_task_commit() {
 #[test]
 fn runtime_attention_stays_withheld_outside_the_mandate() {
     let mut fx = {
-        if !super::super::dispatch_admission::isolated(
+        if !crate::dispatch_admission::isolated(
             "resident_cycle::attention_read::runtime_attention_stays_withheld_outside_the_mandate",
         ) {
             return;
@@ -319,7 +316,7 @@ fn runtime_attention_stays_withheld_outside_the_mandate() {
     fx.grant(&mandate, &["dispatch"]);
     let run = fx.cycle_run(&mandate, "resident-cycle-attention-scope");
     resident::begin_resident_cycle(&fx.runtime, &run, Utc::now()).unwrap();
-    let home = fx.runtime.workspace_id().unwrap();
+    let home = fx.runtime.base().workspace_id().unwrap();
     let input = json!({"kind": ["run_failed", "run_stuck", "claim_stale"], "all": true});
 
     let response = fx.as_cycle_agent(&run, || attention(&fx, input.clone()));
@@ -348,7 +345,7 @@ fn runtime_attention_stays_withheld_outside_the_mandate() {
 #[test]
 fn the_attention_read_grants_a_cycle_no_write_capability() {
     let fx = {
-        if !super::super::dispatch_admission::isolated(
+        if !crate::dispatch_admission::isolated(
             "resident_cycle::attention_read::the_attention_read_grants_a_cycle_no_write_capability",
         ) {
             return;
@@ -360,7 +357,7 @@ fn the_attention_read_grants_a_cycle_no_write_capability() {
     fx.grant(&mandate, &["dispatch", "promote", "merge"]);
     let run = fx.cycle_run(&mandate, "resident-cycle-attention-writes");
     resident::begin_resident_cycle(&fx.runtime, &run, Utc::now()).unwrap();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
 
     fx.as_cycle_agent(&run, || {
         let read = attention(&fx, json!({"kind": "run_failed"}));

@@ -86,6 +86,27 @@ fn read_response_without_finishing_request_body(origin: &str, method: &str, path
     serde_json::from_str(body).unwrap()
 }
 
+fn host_edit_audit_rows(fixture: &Fixture) -> Vec<orbit_types::telemetry::AuditEvent> {
+    let audit_path = orbit_config::resolved_audit_db_path(
+        &orbit_common::Env::capture(),
+        &orbit_config::ConfigRoots::global_only(&fixture.global),
+    )
+    .unwrap();
+    let audit =
+        orbit_core::test_support::fixture_store::Store::open_read_only(&audit_path).unwrap();
+    let mut rows = audit
+        .read()
+        .unwrap()
+        .audit_event()
+        .list(&orbit_core::test_support::fixture_store::AuditEventFilter {
+            target_type: Some("host.edit".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    rows.reverse();
+    rows
+}
+
 #[test]
 fn host_edits_are_denied_before_an_incomplete_body_is_read() {
     isolated(
@@ -98,6 +119,196 @@ fn host_edits_are_denied_before_an_incomplete_body_is_read() {
                 let response =
                     read_response_without_finishing_request_body(&server.origin, method, path);
                 assert_eq!(response["code"], "authorization_denied", "{method} {path}");
+            }
+
+            let delete_response = server
+                .request("DELETE", "/api/hosts/alpha")
+                .header("origin", &server.origin)
+                .send()
+                .unwrap();
+            assert_eq!(delete_response.status().as_u16(), 403);
+            let delete_body: Value = delete_response.json().unwrap();
+            assert_eq!(delete_body["code"], "authorization_denied");
+
+            let rows = host_edit_audit_rows(&fixture);
+            assert_eq!(rows.len(), 3, "{rows:?}");
+            for (row, (expected_op, expected_target)) in
+                rows.iter()
+                    .zip([("add", "unread"), ("rename", "alpha"), ("remove", "alpha")])
+            {
+                assert_eq!(row.command, "dashboard.operations", "{row:?}");
+                assert_eq!(
+                    row.status,
+                    orbit_types::telemetry::AuditEventStatus::Denied,
+                    "{row:?}"
+                );
+                assert_eq!(row.target_id.as_deref(), Some(expected_target), "{row:?}");
+                assert!(
+                    row.error_message
+                        .as_deref()
+                        .is_some_and(|message| !message.is_empty()),
+                    "{row:?}"
+                );
+                let arguments: Value =
+                    serde_json::from_str(row.arguments_json.as_deref().unwrap()).unwrap();
+                assert_eq!(arguments["operation"], expected_op, "{row:?}");
+            }
+        },
+    );
+}
+
+#[test]
+fn denied_host_removals_audit_the_parsed_force_flag() {
+    isolated(
+        "host::denied_host_removals_audit_the_parsed_force_flag",
+        || {
+            for (path, force) in [
+                ("/api/hosts/alpha", false),
+                ("/api/hosts/alpha?force=true", true),
+            ] {
+                let fixture = Fixture::new();
+                write_host_entry(&fixture, "alpha", "hm_alpha", "AA", 0);
+                let before = std::fs::read(fixture.global.join("hosts.toml")).unwrap();
+                let server = fixture.server(false);
+                let response = server
+                    .request("DELETE", path)
+                    .header("origin", &server.origin)
+                    .send()
+                    .unwrap();
+                assert_eq!(response.status().as_u16(), 403);
+                let body: Value = response.json().unwrap();
+                assert_eq!(body["code"], "authorization_denied");
+                assert_eq!(
+                    std::fs::read(fixture.global.join("hosts.toml")).unwrap(),
+                    before
+                );
+                let rows = host_edit_audit_rows(&fixture);
+                assert_eq!(rows.len(), 1, "{rows:?}");
+                let row = &rows[0];
+                assert_eq!(row.command, "dashboard.operations");
+                assert_eq!(row.status, orbit_types::telemetry::AuditEventStatus::Denied);
+                assert_eq!(row.target_id.as_deref(), Some("alpha"));
+                let arguments: Value =
+                    serde_json::from_str(row.arguments_json.as_deref().unwrap()).unwrap();
+                assert_eq!(arguments, json!({"operation": "remove", "force": force}));
+            }
+        },
+    );
+}
+
+#[test]
+fn host_edit_denials_precede_a_rejected_root() {
+    isolated("host::host_edit_denials_precede_a_rejected_root", || {
+        let fixture = Fixture::new();
+        write_host_entry(&fixture, "alpha", "hm_alpha", "AA", 0);
+        let hosts_before = std::fs::read(fixture.global.join("hosts.toml")).unwrap();
+
+        let detour = std::ffi::OsStr::new("1");
+        let server = fixture.server_with_envs(false, &[("ORBIT_HTTP_GLOBAL_DETOUR", detour)]);
+        for (method, path, body) in [
+            ("POST", "/api/hosts", Some(json!({ "ssh": "beta.example" }))),
+            ("PATCH", "/api/hosts/alpha", Some(json!({ "name": "beta" }))),
+            ("DELETE", "/api/hosts/alpha?force=true", None),
+        ] {
+            let mut request = server
+                .request(method, path)
+                .header("origin", &server.origin);
+            if let Some(body) = &body {
+                request = request.json(body);
+            }
+            let response = request.send().unwrap();
+            assert_eq!(response.status().as_u16(), 403, "{method} {path}");
+            let body: Value = response.json().unwrap();
+            assert_eq!(body["code"], "authorization_denied", "{method} {path}");
+        }
+        drop(server);
+        assert_eq!(
+            std::fs::read(fixture.global.join("hosts.toml")).unwrap(),
+            hosts_before
+        );
+        let rows = host_edit_audit_rows(&fixture);
+        assert!(rows.is_empty(), "{rows:?}");
+
+        // An admitted session still cannot write through the rejected root.
+        let operator = fixture.server_with_envs(true, &[("ORBIT_HTTP_GLOBAL_DETOUR", detour)]);
+        for (method, path, body) in [
+            ("POST", "/api/hosts", Some(json!({ "ssh": "beta.example" }))),
+            ("PATCH", "/api/hosts/alpha", Some(json!({ "name": "beta" }))),
+            ("DELETE", "/api/hosts/alpha?force=true", None),
+        ] {
+            let mut request = operator
+                .request(method, path)
+                .header("origin", &operator.origin);
+            if let Some(body) = &body {
+                request = request.json(body);
+            }
+            let response = request.send().unwrap();
+            assert_eq!(response.status().as_u16(), 400, "{method} {path}");
+            let body: Value = response.json().unwrap();
+            assert_eq!(body["code"], "invalid_input", "{method} {path}");
+        }
+        drop(operator);
+        assert_eq!(
+            std::fs::read(fixture.global.join("hosts.toml")).unwrap(),
+            hosts_before
+        );
+        assert!(host_edit_audit_rows(&fixture).is_empty());
+    });
+}
+
+#[test]
+fn host_rename_denial_audits_decoded_percent_encoded_host_before_body_is_read() {
+    isolated(
+        "host::host_rename_denial_audits_decoded_percent_encoded_host_before_body_is_read",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.server(false);
+
+            let rename_response = read_response_without_finishing_request_body(
+                &server.origin,
+                "PATCH",
+                "/api/hosts/%61lpha",
+            );
+            assert_eq!(rename_response["code"], "authorization_denied");
+
+            let delete_response = server
+                .request("DELETE", "/api/hosts/%61lpha")
+                .header("origin", &server.origin)
+                .send()
+                .unwrap();
+            assert_eq!(delete_response.status().as_u16(), 403);
+            let delete_body: Value = delete_response.json().unwrap();
+            assert_eq!(delete_body["code"], "authorization_denied");
+            drop(server);
+
+            write_host_entry(&fixture, "alpha", "hm_alpha", "AA", 0);
+            let operator = fixture.server(true);
+            let admitted_rename = operator
+                .request("PATCH", "/api/hosts/%61lpha")
+                .header("origin", &operator.origin)
+                .json(&json!({ "name": "beta" }))
+                .send()
+                .unwrap();
+            assert_eq!(admitted_rename.status().as_u16(), 200);
+            let admitted_body: Value = admitted_rename.json().unwrap();
+            assert_eq!(admitted_body["action"], "renamed");
+            assert_eq!(admitted_body["previous_name"], "alpha");
+            assert_eq!(admitted_body["entry"]["name"], "beta");
+            drop(operator);
+
+            let rows = host_edit_audit_rows(&fixture);
+            assert_eq!(rows.len(), 3, "{rows:?}");
+            for (row, (expected_op, expected_status)) in rows.iter().zip([
+                ("rename", orbit_types::telemetry::AuditEventStatus::Denied),
+                ("remove", orbit_types::telemetry::AuditEventStatus::Denied),
+                ("rename", orbit_types::telemetry::AuditEventStatus::Success),
+            ]) {
+                assert_eq!(row.command, "dashboard.operations", "{row:?}");
+                assert_eq!(row.status, expected_status, "{row:?}");
+                assert_eq!(row.target_id.as_deref(), Some("alpha"), "{row:?}");
+                let arguments: Value =
+                    serde_json::from_str(row.arguments_json.as_deref().unwrap()).unwrap();
+                assert_eq!(arguments["operation"], expected_op, "{row:?}");
             }
         },
     );

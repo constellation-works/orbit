@@ -199,6 +199,59 @@ fn a_transient_status_read_failure_keeps_the_watch_polling() {
     );
 }
 
+/// A cheap check-runs answer that carries a failed check run absent from the
+/// pending snapshot ends the cheap poll: the same iteration reads full status
+/// and records the failure instead of waiting on the old snapshot.
+#[test]
+fn an_unlisted_failed_check_run_ends_the_cheap_poll_for_a_full_status_read() {
+    isolated(
+        "review_watch::an_unlisted_failed_check_run_ends_the_cheap_poll_for_a_full_status_read",
+        |sandbox| {
+            let (fx, host) = fx_host(sandbox);
+            // Status read 1: `test` pending alone. The check-runs answer then
+            // adds `coverage`, failed. Status read 2: both failed.
+            fx.script_checks(&["pending", "mixed_pending", "mixed_failure"]);
+            open_review_delivery(&fx, &host);
+            plant_run(
+                &fx,
+                &fx.candidate,
+                10,
+                "failure",
+                "error: assertion failed\n",
+            );
+            plant_run(&fx, &fx.base_sha, 20, "success", "");
+            let before = fx.forge_calls().len();
+            let watched =
+                with_completion_clock(|| action(&host, "pr_checks_watch", &watch_input(&fx, 600)))
+                    .expect("the watch reads the failure");
+            assert_eq!(watched["recorded"], true, "{watched}");
+            let reads: Vec<String> = fx
+                .forge_calls()
+                .into_iter()
+                .skip(before)
+                .filter(|call| call.starts_with("pr view") || call.contains("/check-runs"))
+                .collect();
+            assert_eq!(
+                reads.len(),
+                3,
+                "one status read, one cheap check-runs read, then the full status read: {reads:?}"
+            );
+            assert!(reads[0].starts_with("pr view"), "{reads:?}");
+            assert!(reads[1].contains("check-runs"), "{reads:?}");
+            assert!(reads[2].starts_with("pr view"), "{reads:?}");
+            let observed = observations(&host);
+            assert_eq!(observed.len(), 1, "{observed:?}");
+            let note = observed[0].observation().expect("a decodable note");
+            assert_eq!(
+                note.state(),
+                LandingChecksObservationState::Failed,
+                "{note:?}"
+            );
+            assert_no_mutation(&fx);
+        },
+    );
+}
+
 /// An outage that outlasts the watch records a held `pending` observation
 /// naming nothing it did not see, and the run does not fail.
 #[test]

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::gate::{gate_lifetime, reading_covers};
 use super::ledger::provider_limit_observations;
 use super::view::short_time;
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 const WEEK_MINUTES: u32 = 10080;
 
@@ -24,28 +24,6 @@ pub struct UsagePressure {
     pub pressure: f64,
     /// The weekly window that set the minimum, or `None` for neutral unknown usage.
     pub pressure_window: Option<PressureWindow>,
-}
-
-/// Evidence for the weekly window that sets a pressure.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PressureWindow {
-    /// Provider label, when reported. Duration, not this label, selects weekly windows.
-    pub window: Option<String>,
-    /// Model family covered, or `None` for the whole account.
-    pub scope: Option<String>,
-    /// Used share reported by the provider, in percent.
-    pub used_percent: f64,
-    /// Provider reset time.
-    pub resets_at: DateTime<Utc>,
-}
-
-impl Default for UsagePressure {
-    fn default() -> Self {
-        Self {
-            pressure: 1.0,
-            pressure_window: None,
-        }
-    }
 }
 
 impl UsagePressure {
@@ -136,6 +114,28 @@ impl UsagePressure {
     }
 }
 
+impl Default for UsagePressure {
+    fn default() -> Self {
+        Self {
+            pressure: 1.0,
+            pressure_window: None,
+        }
+    }
+}
+
+/// Evidence for the weekly window that sets a pressure.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PressureWindow {
+    /// Provider label, when reported. Duration, not this label, selects weekly windows.
+    pub window: Option<String>,
+    /// Model family covered, or `None` for the whole account.
+    pub scope: Option<String>,
+    /// Used share reported by the provider, in percent.
+    pub used_percent: f64,
+    /// Provider reset time.
+    pub resets_at: DateTime<Utc>,
+}
+
 /// Display pressure for every enabled crew, including crews without usage readings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CrewUsagePressure {
@@ -190,7 +190,7 @@ impl UsagePressureRead {
 
 /// This host's observations at `now`. An unreadable store is logged and
 /// reads as neutral pressure for every crew, as admission treats limits.
-pub(crate) fn usage_pressure_read(rt: &OrbitRuntime, now: DateTime<Utc>) -> UsagePressureRead {
+pub(crate) fn usage_pressure_read(rt: &Host, now: DateTime<Utc>) -> UsagePressureRead {
     let observations = provider_limit_observations(rt, now).unwrap_or_else(|error| {
         tracing::warn!("could not read this host's provider usage for crew pressure: {error}");
         Vec::new()

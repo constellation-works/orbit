@@ -1,5 +1,5 @@
 // Observe › Fleet presentation. Registry mutation and probe state stay in hosts.js.
-import { el, formatDateTime, pinnedInfoHint, relativeTime } from './common.js';
+import { copyWithFeedback, el, formatDateTime, pinnedInfoHint, relativeTime } from './common.js';
 import { describeResource, hostVerdict } from './host-resources.js';
 
 export function fleetButton(label, help, click, cls = '') {
@@ -186,13 +186,14 @@ export function fleetDrainSection(hosts, health, selectScope) {
   const list = el('div', { class: 'card card-flush fleet-work-list' });
   const { items, pending } = fleetLiveDrains(hosts, health);
   for (const { host, row, drain } of items) {
+    const holds = (row.holds || []).filter(hold => hold !== 'admissions stopped');
     const button = fleetButton('', `Open ${row.name} on ${host.name} for work, drain controls and admission details`, () => selectScope(host.local ? null : host.name, row.id), 'fleet-work-row');
     button.append(
       el('span', { class: 'fleet-primary' }, [el('span', { text: row.name }), el('span', { class: 'muted', text: `${drain.mode}${drain.run ? ` · ${drain.run}` : ''}` })]),
       el('span', { text: host.name }),
-      el('span', { class: `fleet-state ${drain.stopped || row.holds?.length ? 'held' : drain.phase}`, text: drain.phase.replaceAll('_', ' ') }),
+      el('span', { class: `fleet-state ${drain.stopped || holds.length ? 'held' : drain.phase}`, text: drain.phase.replaceAll('_', ' ') }),
     );
-    const detail = [drain.error, drain.stopped ? 'admissions stopped' : null, ...(row.holds || []).filter(hold => hold !== 'admissions stopped'), Number.isFinite(drain.work) ? `${drain.work} working` : null, row.topWait ? `Waiting: ${row.topWait.replaceAll('_', ' ')}` : null].filter(Boolean);
+    const detail = [drain.stopped && drain.phase !== 'Admissions stopped' ? 'admissions stopped' : null, ...holds, Number.isFinite(drain.work) ? `${drain.work} working` : null, row.topWait ? `Waiting: ${row.topWait.replaceAll('_', ' ')}` : null].filter(Boolean);
     if (detail.length) button.append(el('span', { class: 'fleet-work-detail', text: detail.join(' · ') }));
     list.append(button);
   }
@@ -225,10 +226,84 @@ function serveFact(tailscale, port) {
   return el('div', {}, here.map(handler => el('div', { text: `${handler.url} → :${port}${handler.funnel ? ' · Funnel on' : ''}` })));
 }
 
+const SVG = 'http://www.w3.org/2000/svg';
+
+/// The code a phone scans for `qr`, `{size, path}` from the server: dark
+/// modules on a light field in every theme, since scanners expect that.
+function ticketCode(qr) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${qr.size} ${qr.size}`);
+  svg.setAttribute('class', 'fleet-enrol-code');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'Code to scan for the ticket URL');
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  const field = document.createElementNS(SVG, 'rect');
+  field.setAttribute('width', String(qr.size));
+  field.setAttribute('height', String(qr.size));
+  field.setAttribute('fill', '#fff');
+  const modules = document.createElementNS(SVG, 'path');
+  modules.setAttribute('d', qr.path);
+  modules.setAttribute('fill', '#000');
+  svg.append(field, modules);
+  return svg;
+}
+
+/// "Add a browser": a ticket another browser, such as a phone, opens or scans
+/// to enrol on `hostName`. `enrol` is `{enrolled, ticket, add, dismiss}`:
+/// whether this browser holds a press token, and the last ticket request as
+/// `{pending}`, `{error}` or `{payload, at}` for this host, or null.
+function addBrowserSection(hostName, enrol) {
+  const help = `A ticket enrols one more browser to press on ${hostName}. Open the URL in it, or scan the code with a phone, within five minutes. It works once.`;
+  const card = el('div', { class: 'card fleet-remote-card' });
+  if (!enrol.enrolled) {
+    card.append(el('p', { class: 'muted', text: 'This browser is not enrolled, or its enrolment has expired (it lasts eight hours), so it cannot write here or add another. Run orbit web open on the host that serves this dashboard.' }));
+    return fleetSection('Add a browser', card, { help });
+  }
+  const ticket = enrol.ticket;
+  const payload = ticket?.payload;
+  if (!payload) {
+    if (ticket?.error) card.append(el('p', { class: 'fleet-remote-warning', text: ticket.error }));
+    const add = fleetButton(ticket?.pending ? 'Minting…' : 'Add a browser', null, enrol.add);
+    add.disabled = Boolean(ticket?.pending);
+    card.append(el('div', { class: 'fleet-enrol-actions' }, [add]));
+    return fleetSection('Add a browser', card, { help });
+  }
+  const expires = new Date(ticket.at + payload.expires_in_seconds * 1000);
+  const expired = Date.now() >= expires.getTime();
+  const url = el('code', { class: 'mono fleet-enrol-url', text: payload.url });
+  const copy = fleetButton('Copy URL', null, () => copyWithFeedback(copy, payload.url));
+  const notes = [
+    el('p', { class: expired ? 'fleet-remote-warning' : 'muted', text: expired ? 'Expired. Mint a new ticket.' : `Works once, until ${formatDateTime(expires.toISOString())}.` }),
+  ];
+  if (!payload.trusted_host) {
+    notes.push(el('p', { class: 'fleet-remote-warning', text: `${hostName} has no trusted host name, so this URL opens only on ${hostName} itself. For a phone, set machine.web.trusted_hosts there.` }));
+  }
+  card.append(el('div', { class: 'fleet-enrol' }, [
+    expired ? null : ticketCode(payload.qr),
+    el('div', { class: 'fleet-enrol-detail' }, [
+      url,
+      ...notes,
+      el('div', { class: 'fleet-enrol-actions' }, [
+        expired ? null : copy,
+        fleetButton('New ticket', null, enrol.add),
+        fleetButton('Done', null, enrol.dismiss),
+      ]),
+    ]),
+  ]));
+  return fleetSection('Add a browser', card, { help });
+}
+
 /// Observe › Fleet › Remote access for the selected host: the trusted-host
-/// policy, the Tailscale Serve check and what came through since start.
+/// policy, the Tailscale Serve check and what came through since start, then
+/// "Add a browser" when `enrol` is given (an operator dashboard).
 /// `reading` is `{payload}` or `{error}`; null while the first read is out.
-export function fleetRemoteAccessSections(reading, hostName) {
+export function fleetRemoteAccessSections(reading, hostName, enrol = null) {
+  const sections = remoteAccessSections(reading, hostName);
+  if (enrol) sections.splice(1, 0, addBrowserSection(hostName, enrol));
+  return sections;
+}
+
+function remoteAccessSections(reading, hostName) {
   const help = `Requests to ${hostName} through Tailscale Serve. Trusted hosts and logins are read when orbit web serve starts; connections and refusals are kept in memory and reset on restart. Loopback requests are not counted.`;
   const card = el('div', { class: 'card fleet-remote-card' });
   if (!reading) {

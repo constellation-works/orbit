@@ -3,6 +3,7 @@ type: context
 summary: "Architecture map for orbit-agent: what it owns, main modules, dependencies and entry points."
 last_validated: 2026-12-04
 tags: [architecture, orbit-agent]
+created_date: 2026-11-08
 ---
 
 # orbit-agent
@@ -20,7 +21,7 @@ One `AgentRuntime` per provider CLI (claude, codex, copilot, gemini, antigravity
 - Depends on (internal, production): `orbit-common`, `orbit-types`.
 - Depended on by: `orbit-engine`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

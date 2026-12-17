@@ -173,6 +173,12 @@ pub struct AuditEvent {
     /// callback it made, ran under. `None` for every other row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<crate::task::DecisionApplyProvenance>,
+    /// The id and revision of the run binding a plugin call served under
+    /// (design `docs/design/plugins/2_design.md` §4.2, "Run bindings"), on a
+    /// bound run's call to the binding's plugin, served or refused. `None` for
+    /// every other row and for rows written before run bindings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_binding: Option<crate::workflow::PluginCallBinding>,
 }
 
 impl AuditEvent {

@@ -5,21 +5,31 @@
 //! decides whether it merges: there is no bypass. Every condition that would
 //! leave a merged PR unable to settle is checked before the merge, and a PR that
 //! already merged settles without another request, so a retry after a lost reply
-//! never merges twice.
+//! never merges twice. The required-check evidence the merge was judged on is
+//! recorded on the task with the merged pull request, head and merge commit,
+//! so a retry whose first settlement read failed still settles that merge with
+//! its checks proven.
 
-use orbit_common::{Env, OrbitError};
-use orbit_types::task::{Task, TaskStatus};
+use orbit_common::OrbitError;
+use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
+use orbit_types::workflow::{ObservedEvidence, PostHandoffEvidence, UnmetCriteriaReport};
 use serde::Serialize;
 use std::time::{Duration, Instant};
 
 use super::candidate::Candidate;
 use super::candidate::{
-    delivers_candidate, recorded_pull_requests, settlement_authors, settlement_candidate,
+    SettlementStage, delivers_candidate, landing_checks_required, recorded_pull_requests,
+    settlement_authors, settlement_candidate,
 };
 use super::entry::settle_externally_merged_task_as;
-use crate::OrbitRuntime;
+use super::model::{HeadObservedEvidence, LandedPullRequest};
 use crate::app::task;
-use crate::app::task::{TaskReviewPort, TaskWorkspaceAutoPort};
+use crate::app::task::{
+    TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskWorkspaceAutoPort,
+};
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge};
 
 /// How long a landing waits while GitHub reports mergeability `UNKNOWN`.
@@ -38,7 +48,7 @@ const MERGEABILITY_UNKNOWN_BUDGET: Duration = Duration::from_secs(90);
 const MERGEABILITY_UNKNOWN_BACKOFF_SECS: [u64; 4] = [5, 10, 20, 40];
 
 /// The audit step a merge requested through `orbit.workflow.land` names.
-const LAND_TOOL_MERGE_STEP: &str = "workflow.land";
+pub(super) const LAND_TOOL_MERGE_STEP: &str = "workflow.land";
 
 /// The stable code a refused landing's error starts with.
 pub const TASK_LANDING_REFUSED: &str = "task_landing_refused";
@@ -74,8 +84,12 @@ pub(super) enum OpenDelivery {
 /// Outcome of checking a delivery pull request a second time and asking the
 /// forge to merge it.
 pub(super) enum DeliveryMergeOutcome {
-    /// The forge merged the pull request.
-    Merged { merge_commit: String },
+    /// The forge merged the pull request, with the evidence observed on its head.
+    Merged {
+        head_sha: String,
+        merge_commit: String,
+        pre_merge: Vec<HeadObservedEvidence>,
+    },
     /// Mergeability could not be read (`None` or `PullRequestMergeabilityUnknown`).
     BlockersUnavailable { reason: String },
     /// The pull request head moved from the judged `expected_head`.
@@ -93,14 +107,29 @@ pub(super) enum DeliveryMergeOutcome {
     /// Required pre-landing review does not cover the pull request head
     /// (neither exact match nor conflict-free base refresh merges).
     ReviewNotSettled,
+    /// No verified hosted pass covers an outstanding Bubblewrap criterion.
+    CriteriaNotReady { reason: String },
     /// The forge itself refused the merge request.
     ForgeRefused { reason: String },
+    /// A pre-send read or audit failed, so no merge request reached the forge.
+    /// This is not a refusal: nothing was judged, and a later attempt may
+    /// merge the same head.
+    NotSent { reason: String },
 }
 
 impl DeliveryMergeOutcome {
-    fn into_merge_commit(self, id: &str, number: u64) -> Result<String, OrbitError> {
+    pub(super) fn into_merge(self, id: &str, number: u64) -> Result<LandedPullRequest, OrbitError> {
         match self {
-            Self::Merged { merge_commit } => Ok(merge_commit),
+            Self::Merged {
+                head_sha,
+                merge_commit,
+                pre_merge,
+            } => Ok(LandedPullRequest {
+                pr_number: number,
+                head_sha,
+                merge_commit,
+                pre_merge,
+            }),
             Self::BlockersUnavailable { reason } | Self::TargetBranchChanged { reason } => {
                 Err(landing_refused(id, reason))
             }
@@ -124,29 +153,38 @@ impl DeliveryMergeOutcome {
                     "the required pre-landing review does not cover pull request #{number} head"
                 ),
             )),
+            Self::CriteriaNotReady { reason } => Err(landing_refused(id, reason)),
             Self::ForgeRefused { reason } => Err(landing_refused(
                 id,
                 format_args!("the forge refused to merge pull request #{number}: {reason}"),
             )),
+            // Not a landing refusal: the merge was never requested, so the
+            // caller sees the underlying failure.
+            Self::NotSent { reason } => Err(merge_not_sent(number, reason)),
         }
     }
 }
 
 enum KnownMergeBlockers {
-    Ready(PullRequestBlockers),
+    Ready(Box<PullRequestBlockers>),
     Unavailable(String),
 }
 
+pub(super) struct DeliveryMergePin<'a> {
+    pub(super) head: Option<&'a str>,
+    pub(super) head_branch: Option<&'a str>,
+    pub(super) url: Option<&'a str>,
+    pub(super) base: &'a str,
+    pub(super) complete_checks: bool,
+}
+
 /// The PRs Orbit recorded for `task` that are still open.
-pub(crate) fn open_recorded_pull_requests(
-    rt: &OrbitRuntime,
-    task: &Task,
-) -> Result<Vec<u64>, OrbitError> {
-    let recorded = recorded_pull_requests(rt, task);
+pub(crate) fn open_recorded_pull_requests(rt: &Host, task: &Task) -> Result<Vec<u64>, OrbitError> {
+    let recorded = recorded_pull_requests(rt.stored(), task);
     if recorded.is_empty() {
         return Ok(Vec::new());
     }
-    let repo_root = rt.paths().repo_root.clone();
+    let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.task_pr_forge();
     let mut open = Vec::new();
     for number in recorded {
@@ -161,28 +199,45 @@ pub(crate) fn open_recorded_pull_requests(
 /// refusal, by Orbit or the forge, is a [`OrbitError::PolicyDenied`] starting
 /// with `TASK_LANDING_REFUSED`; any other error leaves the outcome unknown.
 pub fn land_task_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     actor: Option<&str>,
 ) -> Result<TaskPullRequestLanding, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
-    let task = task::get_task(rt, id)?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let task = task::get_task(rt.stored(), id)?;
     if task.status != TaskStatus::Review {
         return Err(landing_refused(
             id,
             format_args!("it is '{}'; only a task in review lands", task.status),
         ));
     }
-    let carried = crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?;
+    let landing =
+        super::waiting::land_waiting_delivery(rt, &task).map_err(|error| match error {
+            OrbitError::InvalidInput(reason) => landing_refused(id, reason),
+            error => error,
+        })?;
+    if let Some(landing) = landing {
+        return Ok(landing);
+    }
+    let task = if super::interrupted::reconcile_completion_owner(rt, &task)? {
+        task::get_task(rt.stored(), id)?
+    } else {
+        task
+    };
+    let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
+    // A partial owed to the required checks or the merge does not refuse:
+    // this call checks both before it settles.
+    let anticipated = anticipated_landing_evidence(&task::get_task_history(rt.stored(), id)?);
     let candidate =
-        settlement_candidate(rt, task, &carried).map_err(|reason| landing_refused(id, reason))?;
+        settlement_candidate(rt, task, &carried, &anticipated, SettlementStage::PreMerge)
+            .map_err(|reason| landing_refused(id, reason))?;
     if let Some(handoff) = &candidate.revoked {
         return Err(landing_refused(id, handoff.handoff_landing_refusal()));
     }
-    task::ensure_mutation_proposals_applied(rt, &candidate.task)
+    task::ensure_mutation_proposals_applied(rt.stored(), &candidate.task)
         .map_err(|error| landing_refused(id, error))?;
 
-    let (number, expected_base) = match open_delivery_pull_request(rt, &candidate)? {
+    let (number, expected_base) = match open_delivery_pull_request(rt.host(), &candidate)? {
         OpenDelivery::One {
             number,
             target_branch,
@@ -196,11 +251,12 @@ pub fn land_task_pull_request(
         OpenDelivery::None => {
             // Nothing is open: a merge this call lost the reply of, or one made
             // outside Orbit, settles here; otherwise this names why not.
-            let settled =
-                settle_externally_merged_task_as(rt, id, actor).map_err(|error| match error {
+            let settled = settle_externally_merged_task_as(rt, id, actor, None).map_err(
+                |error| match error {
                     OrbitError::InvalidInput(reason) => landing_refused(id, reason),
                     error => error,
-                })?;
+                },
+            )?;
             return Ok(TaskPullRequestLanding {
                 task_id: settled.task_id,
                 pull_request: settled.pr_number,
@@ -210,29 +266,60 @@ pub fn land_task_pull_request(
             });
         }
     };
-    let merge_commit = merge_delivery_pull_request(
+    if super::waiting::manual_merge_pending(rt, &candidate.task)? {
+        return Err(landing_refused(
+            id,
+            "an earlier operator merge may still be in flight; check its outcome before retrying",
+        ));
+    }
+    let publication = if candidate.interrupted_completion {
+        let proof = crate::app::port::TaskJob(rt)
+            .stopped_publication_identity(&candidate.task)?
+            .ok_or_else(|| {
+                landing_refused(
+                    id,
+                    "the stopped run's publication could not be authenticated",
+                )
+            })?;
+        if proof.number.parse::<u64>() != Ok(number) || proof.base_branch != expected_base {
+            return Err(landing_refused(
+                id,
+                "the open pull request does not match the stopped run's publication and target",
+            ));
+        }
+        Some(proof)
+    } else {
+        None
+    };
+    let landed = merge_delivery_pull_request(
         rt,
         id,
         number,
-        None,
-        &expected_base,
+        DeliveryMergePin {
+            head: publication.as_ref().map(|proof| proof.head.as_str()),
+            head_branch: publication.as_ref().map(|proof| proof.branch.as_str()),
+            url: publication.as_ref().and_then(|proof| proof.url.as_deref()),
+            base: &expected_base,
+            complete_checks: publication.is_some(),
+        },
         false,
         &super::PullRequestMergeAttribution {
             run_id: None,
             step: LAND_TOOL_MERGE_STEP,
             task_id: Some(id),
         },
+        || Ok(()),
     )?
-    .into_merge_commit(id, number)?;
+    .into_merge(id, number)?;
     // The work has landed, so a settlement that fails now is not a failed
     // landing: the owner's settlement pass reads the same merge.
-    let settlement_pending = settle_externally_merged_task_as(rt, id, actor)
+    let settlement_pending = settle_externally_merged_task_as(rt, id, actor, Some(&landed))
         .err()
         .map(|error| error.to_string());
     Ok(TaskPullRequestLanding {
         task_id: id.to_string(),
-        pull_request: number,
-        merge_commit,
+        pull_request: landed.pr_number,
+        merge_commit: landed.merge_commit,
         status: if settlement_pending.is_none() {
             TaskStatus::Done
         } else {
@@ -242,16 +329,36 @@ pub fn land_task_pull_request(
     })
 }
 
+/// Candidate selection can defer judgement until the merge path has the
+/// current PR head. These observations are never persisted or used to settle.
+pub(super) fn anticipated_landing_evidence(history: &[TaskHistoryEntry]) -> Vec<ObservedEvidence> {
+    let mut anticipated = vec![landing_checks_required()];
+    if let Ok(Some(report)) = UnmetCriteriaReport::current_unmet(history) {
+        let mut deferred = ObservedEvidence::new(PostHandoffEvidence::BubblewrapTests, "");
+        deferred.bubblewrap_tests = report
+            .criteria
+            .into_iter()
+            .flat_map(|entry| entry.bubblewrap_tests)
+            .collect();
+        if !deferred.bubblewrap_tests.is_empty() {
+            anticipated.push(deferred);
+        }
+    }
+    anticipated
+}
+
 /// Refuse anything that would prevent a blocked handoff from settling after merge.
 pub(crate) fn preflight_handoff_landing(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pull: &crate::runtime::task_pr_forge::HandoffLandingPullRequest,
 ) -> Result<(), OrbitError> {
     let candidate = settlement_candidate(
         rt,
         task.clone(),
-        &crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?,
+        &crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
+        &[],
+        SettlementStage::PreMerge,
     )
     .map_err(|reason| landing_refused(&task.id, reason))?;
     if candidate.revoked.is_some() {
@@ -261,16 +368,16 @@ pub(crate) fn preflight_handoff_landing(
         ));
     }
     let pr = &pull.blockers.pull;
-    let authors = settlement_authors(rt, &rt.paths().repo_root);
+    let authors = settlement_authors(rt.host(), &rt.base().paths().repo_root);
     if !candidate.pr_numbers().contains(&pr.number)
         || !orbit_types::task::names_task_delivery_pull_request(
-            &rt.settings().pr_settings().conventions.branch_name,
+            &rt.base().settings().pr_settings().conventions.branch_name,
             &pr.head_branch,
             &pr.body,
             &task.id,
         )
         || !delivers_candidate(
-            rt,
+            rt.stored(),
             &candidate,
             pr.number,
             &pr.author,
@@ -283,8 +390,8 @@ pub(crate) fn preflight_handoff_landing(
             "the handoff pull request is not its delivery into its target branch",
         ));
     }
-    task::ensure_mutation_proposals_applied(rt, task)?;
-    task::ensure_resolves_are_workspace_local(rt, task)?;
+    task::ensure_mutation_proposals_applied(rt.stored(), task)?;
+    task::ensure_resolves_are_workspace_local(rt.stored(), task)?;
     Ok(())
 }
 
@@ -292,13 +399,13 @@ pub(crate) fn preflight_handoff_landing(
 /// deliver the task is refused; several that can are reported as
 /// [`OpenDelivery::Several`], because the choice is not this call's to make.
 pub(super) fn open_delivery_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Host,
     candidate: &Candidate,
 ) -> Result<OpenDelivery, OrbitError> {
     let id = candidate.task.id.as_str();
-    let repo_root = rt.paths().repo_root.clone();
+    let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.task_pr_forge();
-    let branches = &rt.settings().pr_settings().conventions.branch_name;
+    let branches = &rt.base().settings().pr_settings().conventions.branch_name;
     let mut open = Vec::new();
     for number in candidate.pr_numbers() {
         if let Some(pull) = forge.open_pull_request(&repo_root, number)? {
@@ -320,7 +427,14 @@ pub(super) fn open_delivery_pull_request(
                 &pull.head_branch,
                 &pull.body,
                 id,
-            ) && delivers_candidate(rt, candidate, pull.number, &pull.author, base, &authors)
+            ) && delivers_candidate(
+                rt.stored(),
+                candidate,
+                pull.number,
+                &pull.author,
+                base,
+                &authors,
+            )
         });
         let Some(target_branch) = target_branch else {
             return Err(landing_refused(
@@ -350,36 +464,38 @@ pub(super) fn open_delivery_pull_request(
     })
 }
 
-/// Merge `number` at the head whose required checks were just read,
-/// verifying it still targets `expected_base`.
-/// `expected_head` pins the head a caller already judged (the owner's
-/// automatic landing); a pull request that moved since returns
-/// [`DeliveryMergeOutcome::HeadChanged`] without issuing a merge.
+/// Merge at the checked head on the expected target. An owner may also
+/// require a previously judged head or a complete required-check read.
 pub(super) fn merge_delivery_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     number: u64,
-    expected_head: Option<&str>,
-    expected_base: &str,
+    pin: DeliveryMergePin<'_>,
     require_passed_check: bool,
     attribution: &super::PullRequestMergeAttribution<'_>,
+    before_merge: impl FnOnce() -> Result<(), OrbitError>,
 ) -> Result<DeliveryMergeOutcome, OrbitError> {
-    let repo_root = rt.paths().repo_root.clone();
-    let forge = rt.task_pr_forge();
-    let env = rt.execution_env_policy().process_env();
-    let blockers = match await_known_merge_blockers(number, forge, &repo_root, env)? {
-        KnownMergeBlockers::Ready(blockers) => blockers,
+    let repo_root = rt.base().paths().repo_root.clone();
+    let forge = rt.host().task_pr_forge();
+    let virtual_wait = cfg!(all(debug_assertions, any(test, feature = "test-support")))
+        && rt.base().environment().virtual_mergeability_wait;
+    let blockers = match await_known_merge_blockers(number, forge, &repo_root, virtual_wait)? {
+        KnownMergeBlockers::Ready(blockers) => *blockers,
         KnownMergeBlockers::Unavailable(reason) => {
             return Ok(DeliveryMergeOutcome::BlockersUnavailable { reason });
         }
     };
-    if expected_head.is_some_and(|head| head != blockers.head_sha) {
+    if pin.head.is_some_and(|head| head != blockers.head_sha)
+        || pin
+            .head_branch
+            .is_some_and(|branch| branch != blockers.pull.head_branch)
+    {
         return Ok(DeliveryMergeOutcome::HeadChanged);
     }
     if blockers.conflicting {
         return Ok(DeliveryMergeOutcome::Conflicting);
     }
-    let task = task::get_task(rt, id)?;
+    let task = task::get_task(rt.stored(), id)?;
     if !crate::app::port::TaskReview(rt).handoff_landing_review_ready(
         &task,
         Some(&blockers.head_sha),
@@ -387,8 +503,23 @@ pub(super) fn merge_delivery_pull_request(
     )? {
         return Ok(DeliveryMergeOutcome::ReviewNotSettled);
     }
-    let refreshed_head = head_is_refreshed_past_reviewed_commit(rt, &task, &blockers.head_sha)?;
+    let refreshed_head =
+        head_is_refreshed_past_reviewed_commit(rt.stored(), &task, &blockers.head_sha)?;
     let require_passed_check = require_passed_check || refreshed_head;
+    if pin.complete_checks
+        && (blockers.requires_status_checks.is_none()
+            || (blockers.requires_status_checks == Some(true)
+                && blockers.passed_required_checks.is_empty())
+            || !blockers.unreported_required_checks.is_empty()
+            || !blockers.inconclusive_required_checks.is_empty())
+    {
+        return Ok(DeliveryMergeOutcome::CriteriaNotReady {
+            reason: format!(
+                "complete required-check proof is unavailable for pull request #{number} head {}",
+                blockers.head_sha
+            ),
+        });
+    }
     if !blockers.failed_required_checks.is_empty()
         || !blockers.pending_required_checks.is_empty()
         || (require_passed_check && blockers.passed_required_checks.is_empty())
@@ -398,23 +529,52 @@ pub(super) fn merge_delivery_pull_request(
             pending: blockers.pending_required_checks,
         });
     }
+    // [ORB-34907] Branch protection counts a skipped or neutral required
+    // check as satisfied. A hosted job the review owed the pull request
+    // must have run: until it reports an explicit success, landing waits.
+    let owed = crate::app::port::TaskReview(rt).landing_owed_hosted_checks(&task)?;
+    let unproven = unproven_owed_checks(&owed, &blockers);
+    if !unproven.is_empty() {
+        return Ok(DeliveryMergeOutcome::ChecksNotReady {
+            failed: Vec::new(),
+            pending: unproven,
+        });
+    }
     let base = forge
         .lease_pull_request(&repo_root, &format!("#{number}"))?
+        .filter(|bound| bound.number == number && !bound.merged)
         .map(|bound| bound.base_branch);
-    if let Err(reason) = ensure_delivery_target_branch(number, base.as_deref(), expected_base) {
+    if let Err(reason) = ensure_delivery_target_branch(number, base.as_deref(), pin.base) {
         return Ok(DeliveryMergeOutcome::TargetBranchChanged { reason });
     }
+    if let Some(url) = pin.url
+        && forge.open_pull_request_url(&repo_root, number)?.as_deref() != Some(url)
+    {
+        return Ok(DeliveryMergeOutcome::BlockersUnavailable {
+            reason: format!(
+                "open pull request #{number} does not match the repository of its publication"
+            ),
+        });
+    }
+    let bubblewrap = match bubblewrap_landing_evidence(rt.host(), id, number, &blockers) {
+        Ok(evidence) => evidence,
+        Err(OrbitError::PolicyDenied(reason)) => {
+            return Ok(DeliveryMergeOutcome::CriteriaNotReady { reason });
+        }
+        Err(error) => return Err(error),
+    };
     let message = orbit_engine::compose_squash_merge_message(
-        rt.env(),
+        rt.base().env(),
         &repo_root,
         std::slice::from_ref(&task),
-        rt.pr_config(),
+        crate::runtime::pr_config(rt.base()),
         base.as_deref(),
         &blockers.head_sha,
         number,
     );
+    before_merge()?;
     match super::audited_forge_merge(
-        rt,
+        rt.stored(),
         forge,
         &repo_root,
         number,
@@ -423,11 +583,168 @@ pub(super) fn merge_delivery_pull_request(
         attribution,
     )? {
         PullRequestMergeOutcome::Merged { merge_commit } => {
-            Ok(DeliveryMergeOutcome::Merged { merge_commit })
+            let mut pre_merge: Vec<_> = required_checks_evidence(number, &blockers, &merge_commit)
+                .into_iter()
+                .collect();
+            if let Some(evidence) = bubblewrap {
+                pre_merge.push(HeadObservedEvidence::new(
+                    number,
+                    &blockers.head_sha,
+                    Some(merge_commit.clone()),
+                    evidence,
+                ));
+            }
+            for evidence in &pre_merge {
+                record_pre_merge_evidence(rt.stored(), id, evidence);
+            }
+            Ok(DeliveryMergeOutcome::Merged {
+                head_sha: blockers.head_sha,
+                merge_commit,
+                pre_merge,
+            })
         }
         PullRequestMergeOutcome::Refused { reason } => {
             Ok(DeliveryMergeOutcome::ForgeRefused { reason })
         }
+        PullRequestMergeOutcome::NotSent { reason } => Ok(DeliveryMergeOutcome::NotSent { reason }),
+    }
+}
+
+pub(super) fn bubblewrap_landing_evidence(
+    rt: &Host,
+    id: &str,
+    number: u64,
+    blockers: &PullRequestBlockers,
+) -> Result<Option<ObservedEvidence>, OrbitError> {
+    let history = task::get_task_history(rt.stored(), id)?;
+    let report = match UnmetCriteriaReport::current_unmet(&history) {
+        Ok(Some(report))
+            if report
+                .owed_kinds()
+                .contains(&PostHandoffEvidence::BubblewrapTests) =>
+        {
+            report
+        }
+        Ok(_) => return Ok(None),
+        Err(reason) => return Err(OrbitError::PolicyDenied(reason)),
+    };
+    let head = &blockers.head_sha;
+    let pending = || {
+        format!(
+            "required checks and the deferred Bubblewrap tests must pass on pull request #{number} head {head}"
+        )
+    };
+    if blockers.requires_status_checks != Some(true)
+        || blockers.passed_required_checks.is_empty()
+        || !blockers.unreported_required_checks.is_empty()
+        || !blockers.inconclusive_required_checks.is_empty()
+    {
+        return Err(OrbitError::PolicyDenied(pending()));
+    }
+    let observed = match rt.task_pr_forge().hosted_bubblewrap_tests(
+        &rt.base().paths().repo_root,
+        number,
+        head,
+        false,
+    ) {
+        Ok(Some(observed)) => observed,
+        Ok(None) => return Err(OrbitError::PolicyDenied(pending())),
+        Err(error) => return Err(OrbitError::PolicyDenied(format!("{}: {error}", pending()))),
+    };
+    let mut observed = [
+        observed,
+        landing_checks_required(),
+        ObservedEvidence::new(PostHandoffEvidence::Merged, ""),
+    ];
+    let settlement = report.settle_with(&observed);
+    if let Some(hold) = settlement.hold {
+        return Err(OrbitError::PolicyDenied(format!("{}: {hold}", pending())));
+    }
+    // Retain only evidence this task needed, rather than the complete CI inventory.
+    observed[0].bubblewrap_tests.retain(|test| {
+        report
+            .criteria
+            .iter()
+            .any(|criterion| criterion.bubblewrap_tests.contains(test))
+    });
+    let [bubblewrap, ..] = observed;
+    Ok(Some(bubblewrap))
+}
+
+/// The checks in `owed` that have no explicit success among the required
+/// checks on the head: not reported as passed, or only skipped or neutral.
+/// Names compare ignoring case and surrounding space.
+pub(super) fn unproven_owed_checks(owed: &[String], blockers: &PullRequestBlockers) -> Vec<String> {
+    let same = |left: &str, right: &str| left.trim().eq_ignore_ascii_case(right.trim());
+    owed.iter()
+        .filter(|name| {
+            !blockers
+                .passed_required_checks
+                .iter()
+                .any(|passed| same(passed, name))
+                || blockers
+                    .inconclusive_required_checks
+                    .iter()
+                    .any(|inconclusive| same(inconclusive, name))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Every required check passed on the head about to merge: at least one
+/// passed, and none failed, is pending, went unreported or is inconclusive. A
+/// skipped or neutral check is inconclusive, so it withholds this evidence
+/// even when the merge itself succeeds. `None` otherwise, so a criterion owed
+/// to the required checks keeps holding. Other completion routes apply their
+/// own documented rules.
+pub(super) fn required_checks_evidence(
+    number: u64,
+    blockers: &PullRequestBlockers,
+    merge_commit: &str,
+) -> Option<HeadObservedEvidence> {
+    (blockers.failed_required_checks.is_empty()
+        && blockers.pending_required_checks.is_empty()
+        && blockers.unreported_required_checks.is_empty()
+        && blockers.inconclusive_required_checks.is_empty()
+        && !blockers.passed_required_checks.is_empty())
+    .then(|| {
+        HeadObservedEvidence::new(
+            number,
+            blockers.head_sha.clone(),
+            Some(merge_commit.to_string()),
+            ObservedEvidence::new(
+                PostHandoffEvidence::RequiredChecks,
+                format!(
+                    "pull request #{number} required checks passed on head {}: {}",
+                    blockers.head_sha,
+                    blockers.passed_required_checks.join(", ")
+                ),
+            ),
+        )
+    })
+}
+
+/// Record on task `id` the required-check evidence of the merge Orbit just
+/// made, so a settlement that cannot verify that merge in this call (a failed
+/// post-merge read, a lost process) still proves its checks when it retries.
+/// The merge has already happened, so a failed write is logged, not returned:
+/// this call's settlement still carries the evidence, and a later one holds.
+fn record_pre_merge_evidence(rt: &Stored, id: &str, evidence: &HeadObservedEvidence) {
+    let entry = evidence.history_entry(chrono::Utc::now(), task::SYSTEM_ACTOR_LABEL);
+    if let Err(error) = rt.stores().task_records().update(
+        id,
+        TaskRecordUpdateParams {
+            actor: task::SYSTEM_ACTOR_LABEL.to_string(),
+            append_history: vec![entry],
+            ..TaskRecordUpdateParams::default()
+        },
+    ) {
+        tracing::warn!(
+            target: "orbit.core.external_merge",
+            task_id = id,
+            error = %error,
+            "merged a delivery pull request but could not record its required-check evidence"
+        );
     }
 }
 
@@ -435,7 +752,7 @@ pub(super) fn merge_delivery_pull_request(
 /// differs from `head_sha` (meaning `head_sha` is a refreshed head on
 /// which required checks must explicitly pass before landing).
 fn head_is_refreshed_past_reviewed_commit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     head_sha: &str,
 ) -> Result<bool, OrbitError> {
@@ -447,6 +764,14 @@ fn head_is_refreshed_past_reviewed_commit(
         return Ok(false);
     };
     Ok(certificate.final_candidate.commit != head_sha)
+}
+
+/// The failure of a merge that was never requested. It is not a landing
+/// refusal, so callers treat it as an ordinary retryable error.
+pub(super) fn merge_not_sent(number: u64, reason: impl std::fmt::Display) -> OrbitError {
+    OrbitError::Execution(format!(
+        "pull request #{number} was not merged; no merge request was sent: {reason}"
+    ))
 }
 
 pub(super) fn landing_refused(id: &str, reason: impl std::fmt::Display) -> OrbitError {
@@ -478,14 +803,14 @@ fn await_known_merge_blockers(
     number: u64,
     forge: &dyn TaskPrForge,
     repo_root: &std::path::Path,
-    env: &orbit_common::Env,
+    virtual_wait: bool,
 ) -> Result<KnownMergeBlockers, OrbitError> {
     let started = Instant::now();
-    let mut virtual_elapsed = mergeability_wait_is_virtual(env).then_some(Duration::ZERO);
+    let mut virtual_elapsed = virtual_wait.then_some(Duration::ZERO);
     let mut attempt = 0_u32;
     loop {
         match forge.pull_request_blockers(repo_root, number) {
-            Ok(Some(blockers)) => return Ok(KnownMergeBlockers::Ready(blockers)),
+            Ok(Some(blockers)) => return Ok(KnownMergeBlockers::Ready(Box::new(blockers))),
             Ok(None) => {
                 return Ok(KnownMergeBlockers::Unavailable(format!(
                     "the forge cannot say what holds pull request #{number} back"
@@ -531,14 +856,4 @@ fn mergeability_backoff(attempt: u32, remaining: Duration) -> Duration {
         .copied()
         .unwrap_or(40);
     Duration::from_secs(step).min(remaining)
-}
-
-#[cfg(all(debug_assertions, any(test, feature = "test-support")))]
-fn mergeability_wait_is_virtual(env: &Env) -> bool {
-    env.orbit_test_mergeability_wait() == Some(std::ffi::OsStr::new("virtual"))
-}
-
-#[cfg(not(all(debug_assertions, any(test, feature = "test-support"))))]
-fn mergeability_wait_is_virtual(_env: &Env) -> bool {
-    false
 }

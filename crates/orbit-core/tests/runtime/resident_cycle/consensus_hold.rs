@@ -35,13 +35,13 @@ fn blind_seats_project_reads_and_refuse_identity_in_consensus_text() {
         return;
     }
     let mut fx = fixture();
-    let seat = fx.runtime.workspace_label();
+    let seat = fx.runtime.base().workspace_label();
     let config = format!(
         "{CONFIG}\n[consensus.tools]\nleader_approval = [\"orbit.task.update\"]\n\
          [resident.seats]\n{seat:?} = \"sol\"\nreview-desk = \"other\"\n"
     );
     std::fs::write(fx.repo.join(".orbit/config.toml"), config).unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (watched, requester) = fx.watched_mandate("Review the delivery");
     let mut mandate =
         resident::show_resident_mandate(&fx.runtime, &requester).unwrap()["mandate"].clone();
@@ -103,7 +103,7 @@ fn blind_seats_project_reads_and_refuse_identity_in_consensus_text() {
     fx.jobs.write_run_state(&requester_run, &run_state).unwrap();
     fx.stop_run(&requester_run, JobRunState::Success);
 
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let reader = fx.mandate(&requester);
     fx.grant(&reader, &["answer_triage"]);
     let reader_run = fx.cycle_run(&reader, "blind-reader");
@@ -244,7 +244,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
     let config =
         format!("{CONFIG}\n[consensus.tools]\nleader_approval = [\"orbit.task.update\"]\n");
     std::fs::write(fx.repo.join(".orbit/config.toml"), config).unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
 
     let watched = fx.add_task(TaskAddParams {
         title: "Held consensus subject".into(),
@@ -324,7 +324,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
     let req1_id = extract_request_id(&held_err);
 
     // Other unheld work still succeeds in the same cycle.
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let other_work = fx
         .as_cycle_agent(&run, || {
             fx.agent_call(
@@ -426,7 +426,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
 
     // 6. Repeating the identical approved call runs ONCE, then a second
     //    identical call returns the recorded result and runs nothing.
-    let comments_before = task::get_task_comments(&fx.runtime, &watched)
+    let comments_before = task::get_task_comments(fx.runtime.stored(), &watched)
         .unwrap()
         .len();
     let first_run = fx
@@ -442,7 +442,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
         .expect("ledger action key")
         .to_string();
     assert_eq!(
-        task::get_task_comments(&fx.runtime, &watched)
+        task::get_task_comments(fx.runtime.stored(), &watched)
             .unwrap()
             .len(),
         comments_before + 1
@@ -479,7 +479,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
     assert_eq!(second_run["key"], first_key);
     assert_eq!(second_run["request_id"], req1_id);
     assert_eq!(
-        task::get_task_comments(&fx.runtime, &watched)
+        task::get_task_comments(fx.runtime.stored(), &watched)
             .unwrap()
             .len(),
         comments_before + 1,
@@ -503,6 +503,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
     let req_timeout_id = extract_request_id(&timeout_err);
     let old_answered_at = Utc::now() - Duration::hours(7);
     let old_resolution = DecisionResolution {
+        actor: None,
         request_id: req_timeout_id.clone(),
         answer_id: CONSENSUS_CALL_APPROVE.into(),
         answered_by: "human:daniel".into(),
@@ -514,8 +515,11 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
         model: None,
         confirmation: None,
         apply: None,
+        act_apply: None,
+        allowed: None,
     };
     fx.runtime
+        .stored()
         .stores()
         .task_history()
         .update_task_history(

@@ -406,7 +406,7 @@ provenance = {
     "rustc_vv": rustc,
     "cargo_version": cargo,
     "codegen_env": {name: os.environ.get(name) for name in codegen_env},
-    "rustc_wrapper": "the exported tree's .cargo/config.toml build.rustc-wrapper (scripts/rustc-compiler-cache.sh; plain rustc without sccache)",
+    "rustc_wrapper": "the exported tree's .cargo/config.toml build.rustc-wrapper (scripts/build/rustc-compiler-cache.sh; plain rustc without sccache)",
     **common.host_identity(),
 }
 common.write_json(out / "provenance.json", provenance)

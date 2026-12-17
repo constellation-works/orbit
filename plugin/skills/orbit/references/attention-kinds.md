@@ -2,6 +2,8 @@
 
 Contents:
 
+- [Final-recovery wait](#final-recovery-wait)
+- [Open act requests](#open-act-requests)
 - [Review waits](#review-waits)
 - [Red CI](#red-ci)
 - [Untriaged friction](#untriaged-friction)
@@ -12,20 +14,37 @@ Contents:
 - [Tripped routines](attention-kinds-hosts.md#tripped-routines)
 - [Standing-drain keeper](attention-kinds-hosts.md#standing-drain-keeper)
 - [Held ready tasks](attention-kinds-hosts.md#held-ready-tasks)
+- [Parked locks](attention-kinds-hosts.md#parked-locks)
 - [Provider-limit waits](attention-kinds-hosts.md#provider-limit-waits)
 - [Stale owner base](attention-kinds-hosts.md#stale-owner-base)
 
 ## Review waits
 
-`review_waiting` also lists a task still in `review` whose newest delivery run ended `held` on a `delivery_*` refusal, or whose completion is held by a current `completion.hold` rule. A live delivery run (`pending`, `running` or `retrying`) produces neither of these, and a review task with no such hold and no settled review certificate still produces no `review_waiting` item.
+`review_waiting` also lists a `review` task, checked in this order: a newest delivery run that ended `held`
+on a `delivery_*` refusal, else a current `completion.hold` rule, else a current unmet-criteria hold. Each yields
+an item even without a settled review certificate.
 
-`detail.waiting_on` is `delivery_hold` or `completion_hold`.
+A live newest delivery run (`pending`, `running` or `retrying`) suppresses the `delivery_hold` and
+`completion_hold` checks (`current_review_hold` returns no hold), but it does not suppress a current
+unmet-criteria hold, which is checked separately and can still yield an item. A `review` task with none
+of these holds and no settled certificate awaiting approval or a budget reset still produces no `review_waiting` item.
+
+`detail.waiting_on` is `delivery_hold`, `completion_hold` or `unmet_criteria_held`.
 
 A delivery hold names the refusal code (`detail.code`), the pull request (`detail.pr_number` and `refs.pr_number`) and the run (`detail.run_id` and `refs.run_id`); for `delivery_forge_observation_unavailable` its `next` is `orbit.run` action `resume` with command `orbit --workspace '<ws>' job resume <run>`, and for any other `delivery_*` code it is `orbit.run` action `show` with command `orbit --workspace '<ws>' run show <run>`, each carrying `input` `{id: <run>, workspace: <ws>}`.
 
-A completion hold names the rule (`detail.rule`), the field, the configured value and what matched (`detail.field`, `detail.pattern`, `detail.matched`); `next` is to merge the pull request and approve the task. A delivery hold is reported ahead of a completion hold on the same task.
+A completion hold names the rule (`detail.rule`), the field, the configured value and what matched (`detail.field`, `detail.pattern`, `detail.matched`); `next` is to merge the pull request and approve the task. A delivery hold is reported ahead of a completion hold, and either is reported ahead of an unmet-criteria hold, on the same task.
 
-A completion hold is low severity; a delivery hold is medium. Reading attention does not resume a run, merge a pull request or approve a task. The settled-certificate cases are unchanged: `waiting_on` `approval` (approve the review) or `review_budget` (reset the budget).
+An unmet-criteria hold with a readable report names the reporting run (`detail.run_id`) with the `partial_only`,
+`landed` and `excluded` flags and the held criteria (`detail.criteria`); `next` is to inspect the hold and approve
+the task, or accept the partial shortfall only when `partial_only` holds, the task has landed, and it is not
+excluded (`partial_only && landed && !excluded`; an excluded task keeps the inspect-and-approve prompt).
+
+When the unmet-criteria report is unreadable, the item still reports `detail.waiting_on` `unmet_criteria_held`
+with `partial_only`, `landed` and `excluded` all false, omits `detail.run_id` and `detail.criteria`, and `next`
+is to inspect the task (`orbit.task.show`).
+
+A completion hold and an unmet-criteria hold are low severity; a delivery hold is medium. Reading attention does not resume a run, merge a pull request or approve a task. The settled-certificate cases are unchanged: `waiting_on` `approval` (approve the review) or `review_budget` (reset the budget).
 
 `review_delivery_stalled` lists a task in `review` with an open delivery PR and
 no active delivery or repair. An owner landing stop or a recorded base-suspect
@@ -38,6 +57,21 @@ names the PR, head and blocker. Check the suggested action to re-dispatch
 stopped landing when the base is green or repair the PR otherwise. The same
 state supplies the task board pill and detail banner. It clears when repair
 starts, the PR closes or merges, or the task leaves review.
+
+`merge_settlement_refused` lists a `review` task whose delivery PR has already
+merged, but the external-merge sweep refused to settle it (recorded once per
+distinct reason and merged head as a `merge_settlement_refused` history entry).
+`refs` carries `task_id` and `pr_number`; `detail` carries `code`
+(`unmet_criteria_held`, `unverified_merged_head` or `settlement_refused`),
+`pr_number`, `head_sha` and optional `merge_commit`.
+
+Severity starts at medium and follows the regular age thresholds. For
+`unmet_criteria_held`, `next` suggests approving or accepting an eligible
+partial shortfall (`orbit task update <id> --approve`, with `orbit task
+settle-merged <id>` in `also`); for `unverified_merged_head`, `next` suggests
+reviewing the merged PR head (`gh pr view <pr_number>`, with approval and
+settlement in `also`); for other refusals, `next` suggests `orbit task
+settle-merged <id>`. It clears when the task leaves `review`.
 
 ## Red CI
 
@@ -79,7 +113,28 @@ or its `created_at` when the provider supplies no usable update time.
 `detail.since_is_proxy: true` labels it an onset-time proxy, not an exact
 completion timestamp.
 
-When a CI-sweep repair task already exists for the failing run, `refs.task_id` names it and `next` shows that task; otherwise `next` is `github.run.view`. While a task commit is pending, the repair-task lookup is skipped rather than settling the pending commit: the red item still reports the failing run with `github.run.view`, and a `source_unavailable` degraded entry for `ci_red` names the pending commit as the reason the association is unavailable.
+When a CI-sweep repair task already exists for the failing run, `refs.task_id` names it and `next` shows that task.
+
+A task recorded against an earlier run of the same workflow on the base branch counts too: later pushes fail under run ids it never recorded.
+Otherwise `next` is `github.run.view`.
+
+While a task commit is pending, the repair-task lookup is skipped rather than settling the pending commit: the red item still reports the failing run with `github.run.view`, and a `source_unavailable` degraded entry for `ci_red` names the pending commit as the reason the association is unavailable.
+
+When that repair task is still in `backlog` more than an hour after it was
+filed, carries an `os:<platform>` tag, and no live host of that OS is serving
+the workspace (this host, or a follower whose executor census row is live), no
+drain can claim it. The item then says so.
+
+- `reason` ends with `repair <id> waits for a macos host (os:macos) and none is
+  serving`.
+- `detail.os_stranded_repair` carries `task_id`, `required_os`, `age_seconds`
+  and `waits_for`.
+- `next` is `orbit.workflow` `action: auto` to start a drain (run it on a host
+  of that OS), with the task's `orbit.task.show` under `also`.
+- A live matching host, a task already `in-progress`, `review`, `done` or
+  `archived`, or one inside the hour adds nothing.
+- The fingerprint changes when a stranded repair appears or changes, not as its
+  age grows.
 
 Missing provider authentication or a timeout yields `degraded` code `source_unavailable` without failing the call; on the workspace owner, a workspace with no recognisable remote contributes nothing and no degradation; a direct read on a replica checkout degrades with `source_unavailable` before the remote is checked, whether or not it has one; a candidate read (Orbit's own fan-out) on a replica contributes nothing and no degradation. `--exclude-kind ci_red` makes no provider call.
 
@@ -152,3 +207,34 @@ no live run. Attention never executes recovery, resume or cancellation. Generic
 resume advice preserves the action's ordinary admission guards.
 
 Host, fleet and provider kinds are in [attention-kinds-hosts.md](attention-kinds-hosts.md).
+
+
+## Final-recovery wait
+
+`final_recovery_wait` reports a backlog task held after final recovery. Its
+detail names the condition, why the task waits and when the wait expires.
+Admission resumes once the dependency is done, the base's required checks
+pass, or for a `provider: <name>` wait, both any provider hold or outage has
+ended and no live gating usage limit holds that provider (a limit clears when
+its reset passes or a below-limit reading replaces it). A standing wait
+contributes no decision request.
+
+## Open act requests
+
+`act_open` reports one item per open `act_request` decision on every registered
+host (derived on each workspace owner like the other task-level kinds, and never
+duplicated as `decision_open`). Each item carries `refs.decision_id` (the
+request id) alongside its holder `refs.task_id`, `detail.gate` (`act_request`),
+`detail.act_count` and optional `detail.filer`.
+
+Severity is high (`authority` tier). `next` links to `orbit.decision` action
+`show` (`orbit --workspace '<ws>' decision show <id>`) so the operator inspects
+Orbit's card before answering, with allowed answers in `also`. The item clears
+as soon as the request is answered, superseded or expired.
+
+`act_failed` reports an act request a pre-approved `[[acts.allow]]` line
+settled with no press (answered by `act:allow`) whose run failed, timed out or
+ended with no outcome. It carries `refs.decision_id`, `detail.entry`,
+`detail.words`, `detail.state` (`failed` or `unknown`) and, when the run
+started, `detail.run_id` and `detail.code`. Severity is high. `next` is
+`orbit decision show <id>`. The item stays while its holder task is open.

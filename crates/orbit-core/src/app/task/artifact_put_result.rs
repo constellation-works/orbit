@@ -1,13 +1,15 @@
 //! The compact default artifact attachment result, shared by CLI transports.
 //!
-//! MCP serves the complete write response. CLI transports apply this policy
-//! only after handling their explicit full/field profiles, so those profiles
-//! keep their existing contracts.
+//! MCP serves the complete write response, which already names the stored
+//! artifacts under `stored_artifacts`. CLI transports apply this policy only
+//! after handling their explicit full/field profiles, so those profiles keep
+//! their existing contracts; the full profile carries `stored_artifacts` too.
 
 use orbit_common::governance::task::{MINIMAL_TASK_FIELDS, select_fields};
 use serde_json::Value;
 
 const ARTIFACT_PUT_WRITE_SIDECARS: &[&str] = &[
+    "stored_artifacts",
     "warnings",
     "warning",
     "cycle_routine_disabled",

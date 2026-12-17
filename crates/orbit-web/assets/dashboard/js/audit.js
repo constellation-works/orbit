@@ -385,6 +385,14 @@ function freshAuditPaging() {
   return { path: null, nextBefore: null, loading: false, error: null, epoch: 0 };
 }
 
+// Whether `next` resumes strictly below `previous`. Audit cursors are event
+// IDs walked newest to oldest; anything else counts as not advancing.
+function auditCursorAdvances(previous, next) {
+  const from = Number(previous);
+  const to = Number(next);
+  return Number.isFinite(from) && Number.isFinite(to) && to < from;
+}
+
 // Re-fetch the pages behind a same-scope head from the server, so a retained
 // tail is revalidated against the window as the server now sees it. A relative
 // `since` is reparsed on every request, so rows that aged out of the window
@@ -419,7 +427,14 @@ async function revalidateAuditTail(path, head, visit) {
     }
     nextBefore = page.header(AUDIT_NEXT_BEFORE_HEADER) || null;
     if (page.body.some(ev => ev.id < priorOldest)) { nextBefore = String(priorOldest); break; }
-    if (!nextBefore || page.body.length === 0) break;
+    // No cursor means the server reached the end of the window. An empty page
+    // with a cursor is a capped scan that matched nothing: keep walking, since
+    // older matches can sit behind it.
+    if (!nextBefore) break;
+    // Cursors descend. One that fails to advance would repeat the same page
+    // forever; fall back to the complete prior tail instead.
+    if (!auditCursorAdvances(cursor, nextBefore)) return head;
+    if (Number(nextBefore) <= priorOldest) break;
     if (tail.length > 0 && tail[tail.length - 1].id <= priorOldest) break;
     cursor = nextBefore;
   }

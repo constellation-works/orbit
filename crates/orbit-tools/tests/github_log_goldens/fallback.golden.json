@@ -396,9 +396,11 @@
     },
     "calls": [
       "run view 34060485218 --job 424242 --log-failed",
-      "run view 34060485218 --json databaseId,number,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url,jobs"
+      "run view 34060485218 --json databaseId,number,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url,jobs",
+      "api --method GET repos/{owner}/{repo}/actions/jobs/424242"
     ],
     "cwds": [
+      "selected_workspace",
       "selected_workspace",
       "selected_workspace"
     ]
@@ -426,9 +428,223 @@
     },
     "calls": [
       "run view 34060485218 --job 101560010340 --log-failed",
-      "run view 34060485218 --json databaseId,number,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url,jobs"
+      "run view 34060485218 --json databaseId,number,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url,jobs",
+      "api --method GET repos/{owner}/{repo}/actions/jobs/101560010340"
     ],
     "cwds": [
+      "selected_workspace",
+      "selected_workspace",
+      "selected_workspace"
+    ]
+  },
+  "a_job_from_a_previous_rerun_attempt_is_recovered_from_its_own_metadata": {
+    "output": {
+      "source": "job_api_log",
+      "source_jobs": [
+        {
+          "job_id": 101560010340,
+          "name": "docs",
+          "status": "completed",
+          "conclusion": "failure",
+          "url": "https://github.com/acme/orbit/actions/runs/34060485218/job/101560010340"
+        }
+      ],
+      "fallback_error": null,
+      "parsed": {
+        "log": "2026-09-06T21:28:07.0460831Z error: public documentation for `connect` links to private item `reject_root_override`\n2026-09-06T21:28:07.4229928Z ##[error]Process completed with exit code 101.\n",
+        "truncated": false,
+        "total_bytes": 192,
+        "returned_bytes": 192,
+        "source_complete": true,
+        "diagnostic_unit": null,
+        "failure_regions": null,
+        "checkout_commits": [],
+        "checkout_evidence": [],
+        "checkout_evidence_complete": true,
+        "checkout_evidence_scanned_bytes": 192,
+        "checkout_evidence_source_truncated": false,
+        "checkout_evidence_display_truncated": false
+      }
+    },
+    "calls": [
+      "run view 34060485218 --job 101560010340 --log-failed",
+      "run view 34060485218 --json databaseId,number,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url,jobs",
+      "api --method GET repos/{owner}/{repo}/actions/jobs/101560010340",
+      "api --method GET repos/{owner}/{repo}/actions/jobs/101560010340/logs"
+    ],
+    "cwds": [
+      "selected_workspace",
+      "selected_workspace",
+      "selected_workspace",
+      "selected_workspace"
+    ]
+  },
+  "a_job_from_a_previous_rerun_attempt_is_recovered_under_whole_run_scope": {
+    "output": {
+      "source": "job_api_log",
+      "source_jobs": [
+        {
+          "job_id": 101560010340,
+          "name": "docs",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/acme/orbit/actions/runs/34060485218/job/101560010340"
+        }
+      ],
+      "fallback_error": null,
+      "parsed": {
+        "log": "2026-09-06T21:15:34.9602377Z 3d9fc7c65934cdc98cec3954a37e10ba6d387e55\n2026-09-06T21:28:07.4229928Z ##[error]Process completed with exit code 101.\n",
+        "truncated": false,
+        "total_bytes": 146,
+        "returned_bytes": 146,
+        "source_complete": true,
+        "diagnostic_unit": null,
+        "failure_regions": null,
+        "checkout_commits": [],
+        "checkout_evidence": [],
+        "checkout_evidence_complete": true,
+        "checkout_evidence_scanned_bytes": 146,
+        "checkout_evidence_source_truncated": false,
+        "checkout_evidence_display_truncated": false
+      }
+    },
+    "calls": [
+      "run view 34060485218 --job 101560010340 --log",
+      "run view 34060485218 --json databaseId,number,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url,jobs",
+      "api --method GET repos/{owner}/{repo}/actions/jobs/101560010340",
+      "api --method GET repos/{owner}/{repo}/actions/jobs/101560010340/logs"
+    ],
+    "cwds": [
+      "selected_workspace",
+      "selected_workspace",
+      "selected_workspace",
+      "selected_workspace"
+    ]
+  },
+  "an_earlier_attempt_job_of_another_run_is_refused": {
+    "output": {
+      "source": "run_log",
+      "source_jobs": [],
+      "fallback_error": "execution failed: gh run view --log failed: failed to get run log: run 34060485218 is still in progress; logs will be available when it is complete; job log recovery failed: job 101560010340 is not a job of run 34060485218 that this run reported unsuccessful",
+      "parsed": {
+        "log": "",
+        "truncated": false,
+        "total_bytes": 0,
+        "returned_bytes": 0,
+        "source_complete": true,
+        "diagnostic_unit": null,
+        "failure_regions": null,
+        "checkout_commits": [],
+        "checkout_evidence": [],
+        "checkout_evidence_complete": true,
+        "checkout_evidence_scanned_bytes": 0,
+        "checkout_evidence_source_truncated": false,
+        "checkout_evidence_display_truncated": false
+      }
+    },
+    "calls": [
+      "run view 34060485218 --job 101560010340 --log-failed",
+      "run view 34060485218 --json databaseId,number,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url,jobs",
+      "api --method GET repos/{owner}/{repo}/actions/jobs/101560010340"
+    ],
+    "cwds": [
+      "selected_workspace",
+      "selected_workspace",
+      "selected_workspace"
+    ]
+  },
+  "an_earlier_attempt_job_still_running_is_refused": {
+    "output": {
+      "source": "run_log",
+      "source_jobs": [],
+      "fallback_error": "execution failed: gh run view --log failed: failed to get run log: run 34060485218 is still in progress; logs will be available when it is complete; job log recovery failed: job 101560010340 is not a job of run 34060485218 that this run reported unsuccessful",
+      "parsed": {
+        "log": "",
+        "truncated": false,
+        "total_bytes": 0,
+        "returned_bytes": 0,
+        "source_complete": true,
+        "diagnostic_unit": null,
+        "failure_regions": null,
+        "checkout_commits": [],
+        "checkout_evidence": [],
+        "checkout_evidence_complete": true,
+        "checkout_evidence_scanned_bytes": 0,
+        "checkout_evidence_source_truncated": false,
+        "checkout_evidence_display_truncated": false
+      }
+    },
+    "calls": [
+      "run view 34060485218 --job 101560010340 --log-failed",
+      "run view 34060485218 --json databaseId,number,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url,jobs",
+      "api --method GET repos/{owner}/{repo}/actions/jobs/101560010340"
+    ],
+    "cwds": [
+      "selected_workspace",
+      "selected_workspace",
+      "selected_workspace"
+    ]
+  },
+  "an_earlier_attempt_passing_job_is_refused_under_failed_scope": {
+    "output": {
+      "source": "run_log",
+      "source_jobs": [],
+      "fallback_error": "execution failed: gh run view --log failed: failed to get run log: run 34060485218 is still in progress; logs will be available when it is complete; job log recovery failed: job 101560010340 is not a job of run 34060485218 that this run reported unsuccessful",
+      "parsed": {
+        "log": "",
+        "truncated": false,
+        "total_bytes": 0,
+        "returned_bytes": 0,
+        "source_complete": true,
+        "diagnostic_unit": null,
+        "failure_regions": null,
+        "checkout_commits": [],
+        "checkout_evidence": [],
+        "checkout_evidence_complete": true,
+        "checkout_evidence_scanned_bytes": 0,
+        "checkout_evidence_source_truncated": false,
+        "checkout_evidence_display_truncated": false
+      }
+    },
+    "calls": [
+      "run view 34060485218 --job 101560010340 --log-failed",
+      "run view 34060485218 --json databaseId,number,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url,jobs",
+      "api --method GET repos/{owner}/{repo}/actions/jobs/101560010340"
+    ],
+    "cwds": [
+      "selected_workspace",
+      "selected_workspace",
+      "selected_workspace"
+    ]
+  },
+  "an_earlier_attempt_job_url_from_another_run_is_refused": {
+    "output": {
+      "source": "run_log",
+      "source_jobs": [],
+      "fallback_error": "execution failed: gh run view --log failed: failed to get run log: run 34060485218 is still in progress; logs will be available when it is complete; job log recovery failed: job 101560010340 is not a job of run 34060485218 that this run reported unsuccessful",
+      "parsed": {
+        "log": "",
+        "truncated": false,
+        "total_bytes": 0,
+        "returned_bytes": 0,
+        "source_complete": true,
+        "diagnostic_unit": null,
+        "failure_regions": null,
+        "checkout_commits": [],
+        "checkout_evidence": [],
+        "checkout_evidence_complete": true,
+        "checkout_evidence_scanned_bytes": 0,
+        "checkout_evidence_source_truncated": false,
+        "checkout_evidence_display_truncated": false
+      }
+    },
+    "calls": [
+      "run view 34060485218 --job 101560010340 --log-failed",
+      "run view 34060485218 --json databaseId,number,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url,jobs",
+      "api --method GET repos/{owner}/{repo}/actions/jobs/101560010340"
+    ],
+    "cwds": [
+      "selected_workspace",
       "selected_workspace",
       "selected_workspace"
     ]
@@ -1244,9 +1460,11 @@
     "calls": [
       "api --method GET repos/{owner}/{repo}/actions/jobs/424242",
       "run view 34060485218 --job 424242 --log",
-      "run view 34060485218 --json databaseId,number,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url,jobs"
+      "run view 34060485218 --json databaseId,number,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url,jobs",
+      "api --method GET repos/{owner}/{repo}/actions/jobs/424242"
     ],
     "cwds": [
+      "selected_workspace",
       "selected_workspace",
       "selected_workspace",
       "selected_workspace"

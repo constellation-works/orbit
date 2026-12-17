@@ -43,10 +43,12 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{JobRunState, JobRunTrigger, WORKSPACE_AUTO_PIPELINE_JOB};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::run::AutoDrainRequest;
+use crate::app::run::CompletionPolicy;
 use crate::app::task;
-use crate::application::workflow::CompletionPolicy;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// The keeper's identity: the routine name its drains' trigger records and
 /// the actor its submissions and audit events carry.
@@ -152,23 +154,30 @@ impl StandingDrainKeeperView {
 /// One clock tick of the keeper for this workspace. `None` when the keeper
 /// is off: nothing was read, decided or recorded.
 pub(crate) fn run_standing_drain_keeper_tick(
-    rt: &OrbitRuntime,
+    rt: &Run,
     now: DateTime<Utc>,
 ) -> Result<Option<KeeperDecision>, OrbitError> {
-    let settings = rt.current_standing_drain();
+    let settings = rt.host().current_standing_drain();
     if !settings.enabled {
         return Ok(None);
     }
     // A follower's store is not the workspace's; it neither submits nor
     // records a keeper decision.
-    if rt.is_write_free() || rt.role().is_replica() {
+    if rt.stored().is_write_free() || rt.base().role().is_replica() {
         return Ok(Some(KeeperDecision::Skipped {
             reason: "not_owner",
         }));
     }
-    let intent = crate::app::run::workspace_drain_intent(rt)?;
-    if let Some(reason) = standing_drain_keeper_skip(rt, &settings, intent.as_ref(), now)? {
-        record_keeper_skip(rt, reason, &settings, AuditEventStatus::Success, None);
+    let intent = crate::app::run::workspace_drain_intent(rt.stored())?;
+    if let Some(reason) = standing_drain_keeper_skip(rt.stored(), &settings, intent.as_ref(), now)?
+    {
+        record_keeper_skip(
+            rt.stored(),
+            reason,
+            &settings,
+            AuditEventStatus::Success,
+            None,
+        );
         return Ok(Some(KeeperDecision::Skipped { reason }));
     }
     let completion = if settings.complete {
@@ -194,7 +203,7 @@ pub(crate) fn run_standing_drain_keeper_tick(
             let mut arguments = keeper_flags_json(&settings);
             arguments["run_id"] = json!(invoke.run_id);
             record_keeper_audit(
-                rt,
+                rt.stored(),
                 KEEPER_SUBMIT_AUDIT,
                 Some(&invoke.run_id),
                 AuditEventStatus::Success,
@@ -207,7 +216,7 @@ pub(crate) fn run_standing_drain_keeper_tick(
         }
         Err(error) => {
             record_keeper_skip(
-                rt,
+                rt.stored(),
                 "submit_refused",
                 &settings,
                 AuditEventStatus::Failure,
@@ -220,7 +229,7 @@ pub(crate) fn run_standing_drain_keeper_tick(
 
 /// Why the keeper would not submit now, or `None` when it would.
 fn standing_drain_keeper_skip(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     settings: &StandingDrainSettings,
     intent: Option<&DrainIntentRecord>,
     now: DateTime<Utc>,
@@ -271,7 +280,7 @@ fn standing_drain_keeper_skip(
 }
 
 /// Whether a `backlog` or `proposed` task is waiting.
-pub(crate) fn standing_drain_work_waiting(rt: &OrbitRuntime) -> Result<bool, OrbitError> {
+pub(crate) fn standing_drain_work_waiting(rt: &Stored) -> Result<bool, OrbitError> {
     Ok(task::list_task_metadata(rt)?
         .iter()
         .any(|task| matches!(task.status, TaskStatus::Backlog | TaskStatus::Proposed)))
@@ -284,25 +293,25 @@ pub(crate) fn standing_drain_work_waiting(rt: &OrbitRuntime) -> Result<bool, Orb
 /// after the latest hand start count. Upgrade interruptions are deploys
 /// and do not count. While closed, `failed` is the number of failures in
 /// the last hour. While the intent is not `on` (paused or never started)
-/// the last hand start is not visible, so only the last hour is read and
-/// failures from before a pause cannot reopen a breaker a start closed.
+/// the last hand start is retained across pauses. Legacy paused records without
+/// a known start use the last hour of history.
 pub(crate) fn standing_drain_keeper_breaker(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     settings: &StandingDrainSettings,
     intent: Option<&DrainIntentRecord>,
     now: DateTime<Utc>,
 ) -> Result<KeeperBreaker, OrbitError> {
-    let hand_start = intent
-        .filter(|intent| intent.intent == DrainIntentState::On)
-        .map(|intent| intent.updated_at);
+    let hand_start = intent.and_then(|intent| {
+        intent
+            .last_started_at
+            .or_else(|| (intent.intent == DrainIntentState::On).then_some(intent.updated_at))
+    });
     let failed = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
         job_id: Some(WORKSPACE_AUTO_PIPELINE_JOB.to_string()),
         trigger_routine: Some(STANDING_DRAIN_KEEPER.to_string()),
         states: vec![JobRunState::Failed, JobRunState::Interrupted],
         created_since: hand_start,
-        // Without an `on` intent the last hand start is not recorded (a
-        // pause overwrites it), so history cannot be attributed to the
-        // breaker a start closed: read only the last hour.
+        // Old paused records may have no known hand start.
         recency_since: hand_start.is_none().then_some(now - BREAKER_WINDOW),
         order_by: JobRunOrder::Recency,
         limit: Some(BREAKER_SCAN_LIMIT),
@@ -353,9 +362,7 @@ pub(crate) fn standing_drain_keeper_breaker(
 /// The keeper's configuration, breaker and last decision, for readiness,
 /// doctor and attention. With the keeper off only its settings are read,
 /// so the frequently polled readiness read costs nothing more.
-pub fn standing_drain_keeper_view(
-    rt: &OrbitRuntime,
-) -> Result<StandingDrainKeeperView, OrbitError> {
+pub fn standing_drain_keeper_view(rt: &Host) -> Result<StandingDrainKeeperView, OrbitError> {
     let settings = rt.current_standing_drain();
     if !settings.enabled {
         return Ok(StandingDrainKeeperView {
@@ -364,24 +371,24 @@ pub fn standing_drain_keeper_view(
             last_decision: None,
         });
     }
-    let intent = crate::app::run::workspace_drain_intent(rt)?;
+    let intent = crate::app::run::workspace_drain_intent(rt.stored())?;
     Ok(StandingDrainKeeperView {
         settings,
         breaker: Some(standing_drain_keeper_breaker(
-            rt,
+            rt.stored(),
             &settings,
             intent.as_ref(),
             Utc::now(),
         )?),
-        last_decision: standing_drain_keeper_last_decision(rt)?,
+        last_decision: standing_drain_keeper_last_decision(rt.stored())?,
     })
 }
 
 /// The newer of the keeper's last submission and last skip.
 fn standing_drain_keeper_last_decision(
-    rt: &OrbitRuntime,
+    rt: &Stored,
 ) -> Result<Option<KeeperLastDecision>, OrbitError> {
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     let snapshot = rt.stores().host_store().read()?;
     let audit = snapshot.audit_event();
     let latest = |tool: &str| {
@@ -418,7 +425,7 @@ fn standing_drain_keeper_last_decision(
 /// same reason (a refused submission included), so an unchanged reason
 /// writes one row rather than one per tick.
 fn record_keeper_skip(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     reason: &'static str,
     settings: &StandingDrainSettings,
     status: AuditEventStatus,
@@ -439,7 +446,7 @@ fn record_keeper_skip(
 }
 
 fn record_keeper_audit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     tool: &str,
     run_id: Option<&str>,
     status: AuditEventStatus,

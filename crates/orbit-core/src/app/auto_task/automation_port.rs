@@ -4,11 +4,11 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{AutoTaskAcceptedHistory, AutoTaskDefinition};
 use std::path::PathBuf;
 
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::task::TaskAddParams;
+use crate::runtime::Host;
 
-pub(crate) struct AutomationPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct AutomationPort<'a>(pub(crate) &'a Host);
 
 /// The catalog reads automation makes, forwarded to this module's policy and
 /// discovery [ORB-23334]: `auto_task` sits above `automation`.
@@ -24,22 +24,22 @@ impl AutomationAutoTaskPort for AutomationPort<'_> {
         &self,
         name: &str,
     ) -> Result<Option<AutoTaskDefinition>, OrbitError> {
-        super::crud::auto_task_show(self.0, name)
+        super::crud::auto_task_show(self.0.base(), name)
     }
 
     fn auto_task_discovery_path(&self, name: &str) -> Result<Option<PathBuf>, OrbitError> {
-        Ok(super::read::auto_task_read_source(self.0, name)?.map(|(_, path)| path))
+        Ok(super::read::auto_task_read_source(self.0.base(), name)?.map(|(_, path)| path))
     }
 
     fn auto_task_completion_history(&self, name: &str) -> AutoTaskAcceptedHistory {
-        super::scheduler::auto_task_accepted_history(self.0, name)
+        super::scheduler::auto_task_accepted_history(self.0.base(), name)
     }
 
     fn open_auto_task_instance_id(
         &self,
         definition: &AutoTaskDefinition,
     ) -> Result<Option<String>, OrbitError> {
-        super::scheduler::open_auto_task_instance(self.0, definition)
+        super::scheduler::open_auto_task_instance(self.0.stored(), definition)
     }
 
     fn auto_task_template_task_params(
@@ -60,6 +60,6 @@ impl AutomationAutoTaskPort for AutomationPort<'_> {
         &self,
         definition: &AutoTaskDefinition,
     ) -> Result<(), OrbitError> {
-        super::setting::refuse_stale_auto_task_contract(self.0, definition)
+        super::setting::refuse_stale_auto_task_contract(self.0.base(), definition)
     }
 }

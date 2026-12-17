@@ -5,7 +5,7 @@ use orbit_common::security::redaction::redact_all;
 use orbit_types::workflow::handoff::LandingRefusalReason;
 use serde_json::{Value, json};
 
-use super::answers::{PullRequestStatus, ReviewDecision, StatusCheck};
+use super::answer::{PullRequestStatus, ReviewDecision, StatusCheck};
 
 const MAX_ITEMS: usize = 32;
 

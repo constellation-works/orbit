@@ -47,6 +47,13 @@
 .fleet-remote-row.fleet-remote-refusal { grid-template-columns: minmax(0, 1fr) auto minmax(88px, auto); }
 .fleet-remote-row + .fleet-remote-row { border-top: 1px solid var(--hair); }
 .fleet-remote-row > * { min-width: 0; overflow-wrap: anywhere; }
+/* Add a browser: the code to scan beside its URL. The code keeps a light field in every theme. */
+.fleet-enrol { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: var(--space-16); min-width: 0; }
+.fleet-enrol-code { display: block; width: 192px; height: 192px; border-radius: var(--radius-sm); }
+.fleet-enrol-detail { display: grid; gap: var(--space-8); min-width: 0; }
+.fleet-enrol-detail > p { margin: 0; font: 400 var(--text-sm)/1.5 var(--font-sans); }
+.fleet-enrol-url { font-size: var(--text-sm); overflow-wrap: anywhere; user-select: all; }
+.fleet-enrol-actions { display: flex; flex-wrap: wrap; gap: var(--space-8); }
 /* Host, cell and suggestion details open in a side drawer that never pushes the page. */
 .fleet-dialog.dialog-surface { padding: 0; width: min(480px, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0 0 0 auto; inset: 0 0 0 auto; border-radius: 0; border-width: 0 0 0 1px; display: none; flex-direction: column; }
 .fleet-dialog.dialog-surface[open] { display: flex; }
@@ -81,6 +88,7 @@
   .fleet-remote-row.fleet-remote-refusal > :nth-child(2) { grid-column: 2; grid-row: 1; color: var(--fg); }
   .fleet-remote-row.fleet-remote-refusal > :nth-child(3) { grid-column: 2; grid-row: 2; text-align: right; }
   .fleet-remote-row.fleet-remote-refusal { grid-template-columns: minmax(0, 1fr) auto; }
+  .fleet-enrol { grid-template-columns: minmax(0, 1fr); justify-items: start; }
 }
 
 /* The serving registry remains reachable when the selected remote is down. */

@@ -42,7 +42,10 @@ orbit run task-pilot <id> --json                # machine-readable dispatch outp
 
 The first pilot runs automatically once per eligible task. Creators may add
 `no-pilot` when footprint, complexity, testable criteria and deduplication are
-settled; readiness still applies and an explicit pilot stays available.
+settled; readiness still applies. An explicit pilot of a task tagged
+`no-diff-expected`, `no-diff-needed` or `no-pilot` is refused unless forced with
+`orbit task repilot <id> --force`, or `orbit.task.recover` action `repilot` with
+`force: true`.
 
 The routine queues a later pilot only when a certified description or
 acceptance-criteria edit stales the applied assessment of a proposed or backlog
@@ -70,8 +73,10 @@ an operator acts.
 Operator requests submit one pending pilot and refuse a second while a pilot is
 pending or running, while delivery holds the task, or on a replica, with one stable
 `code` across CLI, MCP and dashboard (`task_pilot_unsupported_status`,
-`_human_crew`, `_already_running`, `_delivery_running` or `_replica_checkout`). A
-decision option with action `re_pilot` also requests one pilot, without a rewrite.
+`task_pilot_human_crew`, `task_pilot_already_running`,
+`task_pilot_delivery_running`, `task_pilot_replica_checkout` or
+`task_pilot_no_diff_task`). A decision option with action `re_pilot` also requests
+one pilot, without a rewrite.
 
 An answered decision rewriting an assessed task's description or acceptance
 criteria queues a pilot when the task returns to backlog with a stale assessment;
@@ -117,16 +122,24 @@ assessment, recorded as full with `mode_reason: recheck_escalated`.
 
 | When to run a full assessment |
 |---|
-| The pilot runs a full assessment, recording why as `mode_reason`, when: no held prior assessment exists; the operator passed `orbit task repilot <id> --full` (`full: true`; job input `full_pilot: true`); the prior is older than job input `recheck_max_age_hours` (default 72; 0 disables re-checks); the prior was a re-check; the prior receipt predates the recorded re-check basis; the objects at the task's selector paths changed between prior and current source revisions; or the title or description was rewritten beyond the bounded edit threshold (word-set similarity below 0.6) or first added. |
+| The pilot runs a full assessment, recording why as `mode_reason`, when: no held prior assessment exists; the operator passed `orbit task repilot <id> --full` (`full: true`; job input `full_pilot: true`); the prior is older than job input `recheck_max_age_hours` (default 72; 0 disables re-checks); the prior was a re-check; the prior receipt predates the recorded re-check basis; the objects at the task's selector paths changed between prior and current source revisions; the shipped feasibility-rule digest changed (`feasibility_rules_changed`); or the title or description was rewritten beyond the bounded edit threshold (word-set similarity below 0.6) or first added. |
 
 Analytics › Agents › Pilots reports `pilot_modes`: per-mode assessments, runs,
 median and total run seconds and tokens, re-checks later followed by a full pilot,
 and the combined re-check-to-full rate.
 
-Dispatch fails closed as `pilot_assessment_stale` until a new assessment of the
-edited requirements completes, unless an operator adds `no-pilot`. A held warning
-keeps one pending decision across routine windows; routine ticks add no pilot,
-triage or decision for it.
+Dispatch fails closed as `pilot_assessment_stale` when the description or
+acceptance criteria changed, or the latest receipt predates the shipped pilot
+feasibility rules. A new assessment clears the stale hold; an authorized
+operator can also bypass it with `no-pilot`.
+
+Routine preparation, scheduled discovery and an `--approve-proposed` drain
+queue a fresh assessment when the feasibility-rule digest is outdated and no
+live claim holds the task. If an explicit re-check finds that outdated digest,
+it runs a full assessment with `mode_reason: feasibility_rules_changed`.
+
+A held warning keeps one pending decision across routine windows; routine ticks
+add no pilot, triage or decision for it.
 
 Explicit ids on different crews get one homogeneous `orbit run task-pilot` run per
 crew, each auditing only its own group. The shipped pilot steps take their crew from
@@ -134,11 +147,16 @@ crew, each auditing only its own group. The shipped pilot steps take their crew 
 `--crew` nor `--input crew=<name>` changes them. Inspect the effective job and pool
 before promising a provider; see [crew selection](loop-crew.md#select-an-allowed-crew).
 
-Zero-input mode discovers only `proposed`/`backlog` tasks in the invoking workspace
-needing a first assessment, skipping tasks tagged as needing no diff or with an
-applied assessment (ready or held), even after edits. It excludes tasks named by an
-active pilot run's durable prepare checkpoint and reports that run ID, so the
-expensive assessment never repeats.
+Zero-input mode discovers eligible `proposed`/`backlog` tasks in the invoking
+workspace needing a first assessment, and tasks whose applied assessment became
+stale after certified requirements, feasibility rules, or a qualifying selector
+edit changed. For eligible stale tasks, existing selectors and the prior applied
+assessment do not exclude rediscovery.
+
+A live execution claim or an unchanged
+failed repilot holds it; exempt tags, active preparations and forge feasibility
+requirements still apply. An unavailable assessment excludes that task. Active
+prepare checkpoints are reported with the owning run ID.
 
 Explicit `task_ids` audits exactly the named `proposed` and `backlog` tasks, even
 ones with selectors. Two layers treat a non-assessable named task differently:

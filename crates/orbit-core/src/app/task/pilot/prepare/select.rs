@@ -27,7 +27,7 @@ impl Prep<'_> {
             if orbit_types::task::validate_orb_task_id(task_id).is_err() {
                 continue;
             }
-            match task::get_task_history(runtime, task_id) {
+            match task::get_task_history(runtime.stored(), task_id) {
                 Ok(history) => {
                     history_lens.insert(task_id.clone(), history.len());
                 }
@@ -41,7 +41,7 @@ impl Prep<'_> {
             .filter(|task_id| orbit_types::task::validate_orb_task_id(task_id).is_ok())
             .cloned()
             .collect::<BTreeSet<_>>();
-        let task_metadata = task::list_task_metadata_for_ids(runtime, &requested_ids)
+        let task_metadata = task::list_task_metadata_for_ids(runtime.stored(), &requested_ids)
             .map_err(|error| self.fail(format!("list workspace tasks: {error}")))?;
         let by_id = task_metadata
             .iter()
@@ -86,7 +86,7 @@ impl Prep<'_> {
                 );
                 continue;
             }
-            let reason = if runtime.is_human_crew(task.crew.as_deref()) {
+            let reason = if runtime.host().is_human_crew(task.crew.as_deref()) {
                 // Operator work: no pilot assessment, warning or hold.
                 Some(HUMAN_CREW_EXCLUSION)
             } else if !self.force_no_diff
@@ -133,8 +133,9 @@ impl Prep<'_> {
         // Envelopes exclude terminal and already scoped work before any task
         // hydration. Remaining candidates may need their last applied pilot
         // marker checked against current material.
-        let candidates = task::task_candidates(runtime, &TaskListFilter::default(), usize::MAX)
-            .map_err(|error| self.fail(format!("list workspace task envelopes: {error}")))?;
+        let candidates =
+            task::task_candidates(runtime.stored(), &TaskListFilter::default(), usize::MAX)
+                .map_err(|error| self.fail(format!("list workspace task envelopes: {error}")))?;
         let mut envelopes = candidates.items;
         envelopes.sort_by(|left, right| {
             left.created_at
@@ -143,13 +144,14 @@ impl Prep<'_> {
         });
 
         let claimed_tasks =
-            crate::app::task::pilot::drain_promotion::live_execution_claim_tasks(runtime)
+            crate::app::task::pilot::drain_promotion::live_execution_claim_tasks(runtime.stored())
                 .map_err(|error| self.fail(error))?;
         let mut selected = Vec::new();
         let mut stale_repilot_ids = BTreeSet::new();
         let mut excluded = ExcludedEvidence::default();
         for envelope in &envelopes {
             let reason = runtime
+                .host()
                 .is_human_crew(envelope.crew.as_deref())
                 .then_some(HUMAN_CREW_EXCLUSION)
                 .or_else(|| {
@@ -180,7 +182,7 @@ impl Prep<'_> {
             // task alone; the rest of the pass still runs.
             let stale_repilot = if matches!(reason, None | Some("context_files_not_empty")) {
                 match repilot::stale_repilot_candidate(
-                    runtime,
+                    runtime.host(),
                     action,
                     &envelope.id,
                     &claimed_tasks,
@@ -213,7 +215,7 @@ impl Prep<'_> {
                 reason
             };
             let reason = if reason.is_none() && !stale_repilot {
-                match repilot::already_piloted(runtime, action, &envelope.id)? {
+                match repilot::already_piloted(runtime.stored(), action, &envelope.id)? {
                     Some(true) => Some("assessment_already_applied"),
                     Some(false) => None,
                     None => Some(repilot::PILOT_ASSESSMENT_UNAVAILABLE),

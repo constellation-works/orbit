@@ -42,7 +42,7 @@ try {
   for (const width of [1440, 375]) {
     for (const colorScheme of ['dark', 'light']) {
       const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme });
-      // Orbit defaults to dark regardless of the OS; its saved choice selects light.
+      // Exercise both explicit choices independently of the OS setting.
       await page.addInitScript((theme) => localStorage.setItem('orbit-theme-choice', theme), colorScheme);
       await page.goto(pageURL);
       await page.evaluate(async () => {

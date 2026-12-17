@@ -9,15 +9,15 @@ use super::{
     ResidentMandateState, hand_off_stopped_resident_at, resident_cycle_id, resident_due,
     resident_view,
 };
-use crate::OrbitRuntime;
 use crate::app::automation::{
     AutomationResidentPort, DueMandate, MandateDue, MandateEvaluationMode,
 };
 use crate::app::task;
+use crate::runtime::Run;
 
 /// Binds the `resident_due` consumer's mandate reads to the current
 /// workspace runtime.
-pub(crate) struct AutomationPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct AutomationPort<'a>(pub(crate) &'a Run);
 
 impl AutomationResidentPort for AutomationPort<'_> {
     fn mandate_due(
@@ -26,7 +26,7 @@ impl AutomationResidentPort for AutomationPort<'_> {
         now: DateTime<Utc>,
         mode: MandateEvaluationMode,
     ) -> Result<MandateDue, OrbitError> {
-        let history = task::get_task_history(self.0, &task.id)?;
+        let history = task::get_task_history(self.0.stored(), &task.id)?;
         let view = resident_view(self.0, task.clone(), &history)?;
         let (state, reason) = view.state();
         if state != ResidentMandateState::Active {
@@ -49,10 +49,13 @@ impl AutomationResidentPort for AutomationPort<'_> {
         let Ok(mandate) = view.mandate else {
             return Ok(MandateDue::NotMember("mandate_invalid".into()));
         };
-        let due = resident_due(self.0, &task, mandate, &history, now)?;
+        let due = resident_due(self.0, &task, mandate, &effective, &history, now)?;
         if mode == MandateEvaluationMode::Live {
-            super::would_wake::ResidentWouldWake(self.0)
-                .record_if_changed(&task.id, &effective, now);
+            super::would_wake::ResidentWouldWake(self.0).record_if_changed_from_read(
+                &task.id,
+                due.qualifying_attention.as_ref(),
+                now,
+            );
         }
         let fingerprint = due.fingerprint();
         let crew = bundle_crew(Some(&due.mandate.crew));

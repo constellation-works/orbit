@@ -7,9 +7,12 @@
 
 ## Reconcile stalled pull requests
 
-A live drain never adopts older open PRs. Reconcile each open head from durable
-evidence first: the forge decides open versus merged, the task and run stores
-ownership and holds.
+A drain can adopt eligible orphaned delivery leaves and, with auto-fix authority,
+hand back eligible earlier Orbit PRs to their owner leaves. Published-head or
+audited-refresh identity, opt-outs, capacity, repair budgets and completion
+authority still apply; see [auto-fix](orchestration-auto-fix.md). Reconcile each
+open head from durable evidence: the forge decides open versus merged, and the
+task and run stores record ownership and holds.
 
 1. List open heads on the owning repository:
 

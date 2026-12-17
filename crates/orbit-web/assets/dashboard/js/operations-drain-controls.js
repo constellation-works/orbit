@@ -41,7 +41,7 @@ const AUTO_DRAIN_DURATION_MIN_HOURS = 1;
 const AUTO_DRAIN_DURATION_MAX_HOURS = 24;
 const AUTO_DRAIN_DURATION_PROBLEM = "Window length must be a whole number of hours, 1 to 24 (for example, 3h).";
 const AUTO_DRAIN_APPROVE_WARNING = "The window will approve qualifying proposed tasks, including ones filed while it runs.";
-const AUTO_DRAIN_COMPLETE_WARNING = "Also marks every task this window ships as done (review -> done), not only the ones eligible right now.";
+const AUTO_DRAIN_COMPLETE_WARNING = "Grants completion authority: a shipped change may land and its task moves to done. A landed task with an active completion hold stays in review.";
 // Window length, parallel tasks and the four toggles belong to the selected
 // host. The first visit uses the defaults; a later visit keeps that host's
 // choices. Another host never sees them. A same-host workspace change keeps
@@ -68,6 +68,10 @@ function autoDrainHostForm(key = autoDrainControlScope()?.host ?? getHost() ?? "
   }
   return form;
 }
+// The server takes concurrency as a whole number from 1 (a `u32`). Anything
+// else typed into the field would be refused by the readiness read the next
+// poll makes (a 400 that blanks the card) and by Start (a 422), so it is held
+// back here with the reason shown beside the field.
 const AUTO_DRAIN_CONCURRENCY_MAX = 4_294_967_295;
 const AUTO_DRAIN_CONCURRENCY_PROBLEM = "Parallel tasks must be a whole number, 1 or more. Leave it blank for the runtime default.";
 
@@ -83,6 +87,9 @@ export function autoDrainConcurrencyValue(host) {
   return autoDrainConcurrencyValid(concurrency) ? concurrency : null;
 }
 
+// A Start-card field's label with its help as an info hint beside it; `warn`
+// tints the hint amber. The hint sits outside the <label>, so pressing it never
+// focuses or toggles the control.
 function drainFieldHead(label, help, { warn = false, id = null } = {}) {
   const head = el("span", { class: "drain-field-head" }, [label]);
   if (help) {
@@ -173,7 +180,7 @@ function autoDrainDurationControl(payload, form) {
       const label = valid ? `${hours}h` : autoDrainHostForm().duration;
       form.start.textContent = `${payload.capacity?.drain_phase === "draining" ? "Start another" : "Start"} ${label} window`;
     }
-    if (form.start) form.start.disabled = autoDrainStartBlocked(payload);
+    if (form.start) form.start.disabled = autoDrainStartBlocked(payload, form);
   };
   // Store the raw text so a readiness repaint between keystrokes restores
   // what was typed ("1" on the way to "15"), not a normalized "<n>h" form.
@@ -223,7 +230,7 @@ function capacityDefault(payload) {
   return payload.capacity?.default_max_active_leaf_runs ?? 5;
 }
 
-function autoDrainConcurrencyControl(payload, form) {
+function autoDrainConcurrencyControl(payload, form, retainedInput = null) {
   const capacity = payload.capacity || {};
   const limit = autoDrainNumber(capacity.max_active_leaf_runs);
   const fallback = Number.isFinite(limit) && limit >= 1 ? String(Math.trunc(limit)) : "5";
@@ -233,12 +240,12 @@ function autoDrainConcurrencyControl(payload, form) {
   }
   const label = el("label", { class: "drain-field-label", text: "Parallel tasks" });
   label.htmlFor = "auto-drain-concurrency";
-  const input = el("input", { class: "drain-stepper-value mono", title: "Leaf-run concurrency (blank = runtime default)" });
+  const input = retainedInput || el("input", { class: "drain-stepper-value mono", title: "Leaf-run concurrency (blank = runtime default)" });
   input.id = "auto-drain-concurrency";
   input.type = "number";
   input.min = "1";
   input.placeholder = `auto (${capacity.default_max_active_leaf_runs ?? 5})`;
-  input.value = autoDrainHostForm().concurrency;
+  if (!retainedInput) input.value = autoDrainHostForm().concurrency;
   input.dataset.drainFocus = "concurrency";
   // The message sits under the whole settings row, not in this narrow column.
   const problem = el("div", { class: "operation-control-note drain-stop-note disabled-reason" });
@@ -246,20 +253,26 @@ function autoDrainConcurrencyControl(payload, form) {
   problem.setAttribute("role", "alert");
   problem.hidden = true;
   form.problem = problem;
+  form.concurrencyInput = input;
   input.setAttribute("aria-describedby", problem.id);
   // Typing does not rebuild the card (that would drop the caret), so the field,
   // its message and the Start button are brought in line by hand.
   form.syncConcurrency = () => {
-    const valid = autoDrainConcurrencyValid();
+    const valid = !input.validity?.badInput && autoDrainConcurrencyValid();
     input.setAttribute("aria-invalid", valid ? "false" : "true");
     problem.textContent = valid ? "" : AUTO_DRAIN_CONCURRENCY_PROBLEM;
     problem.hidden = valid;
-    if (form.start) form.start.disabled = autoDrainStartBlocked(payload);
+    if (form.start) form.start.disabled = autoDrainStartBlocked(payload, form);
   };
-  input.addEventListener("input", () => {
-    autoDrainHostForm().concurrency = input.value.trim();
+  input.oninput = () => {
+    // Invalid text in <input type="number"> (such as "--" or "e") reports
+    // value === "" with validity.badInput === true; keep the stored value
+    // intact so it does not validate as blank/default.
+    if (!input.validity?.badInput) {
+      autoDrainHostForm().concurrency = input.value.trim();
+    }
     form.syncConcurrency();
-  });
+  };
   const step = (delta, name) => {
     const button = el("button", { class: "drain-step", text: delta < 0 ? "−" : "+" });
     button.type = "button";
@@ -399,13 +412,14 @@ function autoDrainStartRefusal(payload) {
 
 // Why Start is off, in one place so typing in the concurrency field can
 // re-evaluate it without a rebuild.
-function autoDrainStartBlocked(payload) {
+function autoDrainStartBlocked(payload, form = null) {
   const reasons = autoDrainControlReasons(payload);
   return autoDrainControlScope(payload)?.isCurrent() === false
     || Boolean(reasons.submit || autoDrainStartRefusal(payload))
     || pendingOperations.has(autoDrainOperationKey(payload, "start"))
     || !autoDrainDurationValid()
     || !autoDrainConcurrencyValid()
+    || Boolean(form?.concurrencyInput?.validity?.badInput)
     || (autoDrainHostForm().complete && Boolean(reasons.complete))
     || (autoDrainHostForm().approveProposed && Boolean(reasons.approve))
     || (autoDrainHostForm().autoFix && Boolean(reasons.autoFix))
@@ -425,13 +439,13 @@ function autoDrainStartButton(payload, form) {
   });
   button.type = "button";
   button.dataset.drainFocus = "start";
-  button.disabled = autoDrainStartBlocked(payload);
+  button.disabled = autoDrainStartBlocked(payload, form);
   form.start = button;
   form.syncDuration?.();
   form.syncConcurrency?.();
   button.addEventListener("click", async () => {
     const visit = autoDrainControlVisit(payload);
-    if (!visit.isCurrent() || autoDrainStartBlocked(payload)) return;
+    if (!visit.isCurrent() || autoDrainStartBlocked(payload, form)) return;
     const workspace = autoDrainControlWorkspace(payload);
     const checkout = drainCheckout(payload, workspace?.id);
     const counts = autoDrainCounts(payload);
@@ -669,6 +683,12 @@ export function renderAutoDrainStart(payload, reasons) {
   const card = $("auto-drain-quick-start");
   const body = $("auto-drain-quick-start-body");
   if (!card || !body) return;
+  // A number input hides an unfinished exponent from its value property.
+  // Keep that editor itself across a repaint of the same visit so its text
+  // and badInput state survive until the operator corrects or clears it.
+  const oldInput = body.querySelector("#auto-drain-concurrency");
+  const visitKey = autoDrainOperationKey(payload, "editor");
+  const retainedInput = oldInput?.validity.badInput && oldInput.dataset.drainVisit === visitKey ? oldInput : null;
   body.textContent = "";
   const scope = autoDrainControlScope(payload);
   card.hidden = Boolean(reasons.submit) && !scope;
@@ -690,7 +710,7 @@ export function renderAutoDrainStart(payload, reasons) {
   body.append(
     autoDrainDurationControl(payload, form),
     form.durationProblem,
-    autoDrainConcurrencyControl(payload, form),
+    autoDrainConcurrencyControl(payload, form, retainedInput),
     form.problem,
     autoDrainCompletionControl(payload, reasons),
     autoDrainApproveControl(payload, reasons),
@@ -698,6 +718,7 @@ export function renderAutoDrainStart(payload, reasons) {
     autoDrainReviewControl(payload, reasons),
     autoDrainStartFoot(payload, form),
   );
+  form.concurrencyInput.dataset.drainVisit = visitKey;
   revealDockStart();
 }
 
@@ -712,7 +733,3 @@ function autoDrainStartFoot(payload, form) {
     : null;
   return el("div", { class: "drain-start-foot" }, [held, drainFieldRefusal(autoDrainStartRefusal(payload)), autoDrainStartButton(payload, form)]);
 }
-
-// A panel poll paints the snapshot it already has. Opening the fleet card
-// refetches only once that snapshot is older than the fleet cadence. The
-// indicator timer, not this poll, is what asks the hosts again.

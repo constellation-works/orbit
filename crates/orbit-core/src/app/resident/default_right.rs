@@ -16,8 +16,6 @@
 //! mandate observe-only when the key is empty).
 
 use chrono::{DateTime, Utc};
-use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow};
-use orbit_common::security::redaction::redact_home_dir;
 use orbit_common::{DecisionRefusalCode, Env, OrbitError};
 use orbit_config::{
     ConfigRoots, ConfigScope, ConfigStore, ConfigValueSourceKind, WorkspaceInitMode,
@@ -35,7 +33,6 @@ use orbit_types::workflow::{
     canonical_rights,
 };
 use serde::{Deserialize, Serialize};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::grant::{
@@ -43,9 +40,12 @@ use super::grant::{
     ensure_grantable_workspaces, grant_mandate_ended, names, read_authority,
 };
 use super::resident_mandate_from_artifact;
+use super::state_file::{SchemaCheck, read_versioned_json, write_pretty_json};
 use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
-use crate::{ActorIdentity, Core, OrbitRuntime};
+use crate::runtime::Run;
+use crate::runtime::Stored;
+use crate::{ActorIdentity, Core};
 
 /// Configuration key this module governs.
 pub(crate) const RESIDENT_DEFAULT_RIGHTS_KEY: &str = "resident.default_rights";
@@ -130,7 +130,7 @@ pub(super) struct AuthorizedDefaultRights {
 }
 
 /// Reads and applies `resident.default_rights` on one runtime.
-pub(super) struct DefaultRightsGrant<'a>(pub(super) &'a OrbitRuntime);
+pub(super) struct DefaultRightsGrant<'a>(pub(super) &'a Run);
 
 impl DefaultRightsGrant<'_> {
     /// Read and verify the effective `resident.default_rights` policy. Returns
@@ -138,8 +138,8 @@ impl DefaultRightsGrant<'_> {
     /// non-empty without a verified human-authored witness record.
     pub(super) fn read_authorized(&self) -> Result<Option<AuthorizedDefaultRights>, OrbitError> {
         let rt = self.0;
-        let roots = ConfigRoots::new(rt.global_root(), rt.shared_root());
-        let effective = load_effective_config(rt.env(), &roots)?;
+        let roots = ConfigRoots::new(rt.base().global_root(), rt.base().shared_root());
+        let effective = load_effective_config(rt.base().env(), &roots)?;
         let configured_rights = effective
             .value_for(RESIDENT_DEFAULT_RIGHTS_KEY)
             .map(serde_json::from_value::<Vec<ResidentRight>>)
@@ -203,19 +203,19 @@ impl DefaultRightsGrant<'_> {
 
     pub(super) fn grant(&self, task_id: &str) -> Result<ResidentGrantOutcome, OrbitError> {
         let rt = self.0;
-        rt.ensure_coordination_task_write_permitted()?;
+        rt.stored().ensure_coordination_task_write_permitted()?;
         let task_id = task_id.trim().to_string();
         let mut outcome = None;
-        rt.stores()
+        rt.stored().stores()
             .tasks()
             .with_task_write_lock(&task_id, &mut || {
-                let task = task::get_task(rt, &task_id)?;
+                let task = task::get_task(rt.stored(), &task_id)?;
                 if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
                     return Err(OrbitError::InvalidInput(format!(
                         "task {task_id} is not a resident mandate: tag it `{RESIDENT_TAG}` and attach resident/mandate.json"
                     )));
                 }
-                let history = task::get_task_history(rt, &task_id)?;
+                let history = task::get_task_history(rt.stored(), &task_id)?;
                 let authority = read_authority(&history)?;
                 if grant_mandate_ended(task.status, &history)? {
                     return Err(OrbitError::PolicyDenied(format!(
@@ -236,7 +236,7 @@ impl DefaultRightsGrant<'_> {
                     return Ok(());
                 };
 
-                ensure_grantable_workspaces(rt, &mandate, &mandate.workspaces)?;
+                ensure_grantable_workspaces(rt.stored(), &mandate, &mandate.workspaces)?;
                 let add: Vec<ResidentRight> = authorized
                     .rights
                     .iter()
@@ -268,8 +268,13 @@ impl DefaultRightsGrant<'_> {
                     config_revision: Some(authorized.config_revision),
                     ..Default::default()
                 };
-                let authority =
-                    append_resident_authority_change(rt, &task_id, &authority, entry, None)?;
+                let authority = append_resident_authority_change(
+                    rt.stored(),
+                    &task_id,
+                    &authority,
+                    entry,
+                    None,
+                )?;
                 outcome = Some(ResidentGrantOutcome {
                     outcome: "granted",
                     authority,
@@ -380,7 +385,13 @@ pub(crate) fn save_default_rights_record(commit: &DefaultRightsCommit) -> Result
 /// and `resident-default-rights.json` have been committed and the config lock
 /// released, superseding stale open requests.
 pub(crate) fn sync_default_rights_holder_after_commit(core: &Core, commit: &DefaultRightsCommit) {
-    let rt = core.runtime();
+    let rt = match core.stored() {
+        Ok(stored) => stored,
+        Err(error) => {
+            tracing::warn!(%error,"failed to open default rights holder store");
+            return;
+        }
+    };
     if rt.ensure_coordination_task_write_permitted().is_err() {
         return;
     }
@@ -435,7 +446,7 @@ pub(crate) fn raise_default_rights_grant_request(
     caller: &ResidentGrantCaller,
     plan: DefaultRightsWritePlan,
 ) -> Result<(DecisionRequest, bool), OrbitError> {
-    let rt = core.runtime();
+    let rt = core.run()?;
     let DefaultRightsWritePlan::RaiseRequest {
         scope,
         init_mode,
@@ -449,13 +460,17 @@ pub(crate) fn raise_default_rights_grant_request(
             "raise_default_rights_grant_request called with non-request plan".into(),
         ));
     };
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let init_str = match init_mode {
         WorkspaceInitMode::RequireExisting => None,
         WorkspaceInitMode::SeedFromGlobal => Some("seed-from-global"),
         WorkspaceInitMode::Fresh => Some("fresh"),
     };
-    let lock = rt.paths().orbit_dir.join("resident-default-rights-raise");
+    let lock = rt
+        .base()
+        .paths()
+        .orbit_dir
+        .join("resident-default-rights-raise");
     let mut raised = None;
     orbit_common::fs::io::with_exclusive_file_lock(
         &lock,
@@ -466,7 +481,8 @@ pub(crate) fn raise_default_rights_grant_request(
                     "no holder task for resident.default_rights grant requests".into(),
                 )
             })?;
-            rt.stores()
+            rt.stored()
+                .stores()
                 .tasks()
                 .with_task_write_lock(&holder.id, &mut || {
                     let existing = task::get_task_decision_requests(rt, &holder.id)?
@@ -487,7 +503,7 @@ pub(crate) fn raise_default_rights_grant_request(
                         raised = Some((existing, true));
                         return Ok(());
                     }
-                    let holder_history = task::get_task_history(rt, &holder.id)?;
+                    let holder_history = task::get_task_history(rt.stored(), &holder.id)?;
                     let holder_authority = read_authority(&holder_history)?;
                     let summary = if target_rights.len() == added.len()
                         || target_rights.iter().all(|r| added.contains(r))
@@ -525,7 +541,7 @@ pub(crate) fn raise_default_rights_grant_request(
                     )
                     .with_summary(summary, None)
                     .with_topic_and_filer(None, writer.clone())
-                    .with_category(&rt.workspace_id()?)
+                    .with_category(&rt.base().workspace_id()?)
                     .with_resident_grant(ResidentGrantRequest {
                         rights: added.clone(),
                         workspaces: Vec::new(),
@@ -538,7 +554,7 @@ pub(crate) fn raise_default_rights_grant_request(
                             init: init_str.map(str::to_string),
                         }),
                     });
-                    rt.stores().task_records().update(
+                    rt.stored().stores().task_records().update(
                         &holder.id,
                         TaskRecordUpdateParams {
                             actor: writer.clone(),
@@ -565,7 +581,7 @@ pub(crate) fn raise_default_rights_grant_request(
 /// Apply a human's answer to a `resident_authority` request targeting
 /// `resident.default_rights`. Caller holds the holder task's write lock.
 pub(super) fn apply_default_rights_grant_answer(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     request: &DecisionRequest,
     grant: &ResidentGrantRequest,
     default_rights: &ResidentDefaultRightsRequest,
@@ -642,11 +658,11 @@ pub(super) fn apply_default_rights_grant_answer(
     };
 
     let config_path = match scope {
-        ConfigScope::Global => rt.global_root().join("config.toml"),
-        ConfigScope::Workspace => rt.shared_root().join("config.toml"),
+        ConfigScope::Global => rt.base().global_root().join("config.toml"),
+        ConfigScope::Workspace => rt.base().shared_root().join("config.toml"),
     };
-    let global_config_path = rt.global_root().join("config.toml");
-    let roots = ConfigRoots::new(rt.global_root(), rt.shared_root());
+    let global_config_path = rt.base().global_root().join("config.toml");
+    let roots = ConfigRoots::new(rt.base().global_root(), rt.base().shared_root());
     let record_path = record_path_for_scope(&roots, scope);
     let target_rights = canonical_rights(&default_rights.target_rights);
     let literal = toml::Value::Array(
@@ -669,7 +685,7 @@ pub(super) fn apply_default_rights_grant_answer(
                 ),
             ));
         }
-        let env = rt.env();
+        let env = rt.base().env();
         let mut store = match scope {
             ConfigScope::Global => {
                 ConfigStore::open(env, ConfigScope::Global, config_path.clone())?
@@ -685,10 +701,16 @@ pub(super) fn apply_default_rights_grant_answer(
         match scope {
             ConfigScope::Global => {
                 store.validate()?;
-                store.validate_global_for_set(RESIDENT_DEFAULT_RIGHTS_KEY, &rt.shared_root())?;
+                store.validate_global_for_set(
+                    RESIDENT_DEFAULT_RIGHTS_KEY,
+                    &rt.base().shared_root(),
+                )?;
             }
             ConfigScope::Workspace => {
-                store.validate_workspace_for_set(RESIDENT_DEFAULT_RIGHTS_KEY, &rt.global_root())?;
+                store.validate_workspace_for_set(
+                    RESIDENT_DEFAULT_RIGHTS_KEY,
+                    &rt.base().global_root(),
+                )?;
             }
         }
         store.save()?;
@@ -747,7 +769,7 @@ pub fn grant_resident_authority_from_default_rights(
     core: &Core,
     task_id: &str,
 ) -> Result<ResidentGrantOutcome, OrbitError> {
-    DefaultRightsGrant(core.runtime()).grant(task_id)
+    DefaultRightsGrant(core.run()?).grant(task_id)
 }
 
 fn record_path_for_scope(roots: &ConfigRoots, scope: ConfigScope) -> PathBuf {
@@ -758,48 +780,23 @@ fn record_path_for_scope(roots: &ConfigRoots, scope: ConfigScope) -> PathBuf {
 }
 
 fn read_record(path: &Path) -> Result<ResidentDefaultRightsRecord, OrbitError> {
-    let mut raw = String::new();
-    match open_read_only_no_follow(path).and_then(|mut file| file.read_to_string(&mut raw)) {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ResidentDefaultRightsRecord {
-                schema: DEFAULT_RIGHTS_RECORD_SCHEMA.to_string(),
-                ..Default::default()
-            });
-        }
-        Err(error) => {
-            return Err(OrbitError::Io(format!(
-                "failed to read '{}': {error}",
-                redact_home_dir(&path.display().to_string())
-            )));
-        }
-    }
-    let record: ResidentDefaultRightsRecord = serde_json::from_str(&raw).map_err(|error| {
-        OrbitError::Execution(format!(
-            "invalid resident.default_rights record '{}': {error}",
-            redact_home_dir(&path.display().to_string())
-        ))
-    })?;
-    if record.schema != DEFAULT_RIGHTS_RECORD_SCHEMA {
-        return Err(OrbitError::Execution(format!(
-            "unsupported resident.default_rights record schema '{}' in '{}'",
-            record.schema,
-            redact_home_dir(&path.display().to_string())
-        )));
-    }
-    Ok(record)
+    let record = read_versioned_json(
+        path,
+        "resident.default_rights record",
+        SchemaCheck {
+            expected: DEFAULT_RIGHTS_RECORD_SCHEMA,
+            allow_empty: false,
+        },
+        |record: &ResidentDefaultRightsRecord| record.schema.as_str(),
+    )?;
+    Ok(record.unwrap_or_else(|| ResidentDefaultRightsRecord {
+        schema: DEFAULT_RIGHTS_RECORD_SCHEMA.to_string(),
+        ..Default::default()
+    }))
 }
 
 fn write_record(path: &Path, record: &ResidentDefaultRightsRecord) -> Result<(), OrbitError> {
-    let content = serde_json::to_string_pretty(record).map_err(|error| {
-        OrbitError::Execution(format!("serialize resident.default_rights record: {error}"))
-    })?;
-    atomic_write_text(path, &format!("{content}\n")).map_err(|error| {
-        OrbitError::Io(format!(
-            "failed to write '{}': {error}",
-            redact_home_dir(&path.display().to_string())
-        ))
-    })
+    write_pretty_json(path, "resident.default_rights record", record)
 }
 
 fn resolve_writer(
@@ -816,15 +813,17 @@ fn resolve_writer(
 }
 
 fn default_rights_holder(core: &Core, create: bool) -> Result<Option<Task>, OrbitError> {
-    let rt = core.runtime();
-    let found = task::list_task_metadata(rt)?.into_iter().find(|task| {
-        !task.status.is_terminal()
-            && task.title == DEFAULT_RIGHTS_HOLDER_TITLE
-            && task
-                .tags
-                .iter()
-                .any(|tag| tag == RESIDENT_DEFAULT_RIGHTS_TASK_TAG)
-    });
+    let rt = core.run()?;
+    let found = task::list_task_metadata(rt.stored())?
+        .into_iter()
+        .find(|task| {
+            !task.status.is_terminal()
+                && task.title == DEFAULT_RIGHTS_HOLDER_TITLE
+                && task
+                    .tags
+                    .iter()
+                    .any(|tag| tag == RESIDENT_DEFAULT_RIGHTS_TASK_TAG)
+        });
     if found.is_some() || !create {
         return Ok(found);
     }

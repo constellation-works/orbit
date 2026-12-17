@@ -7,19 +7,18 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow};
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, ResidentMandate};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::ResidentSeats;
 use crate::app::resident::control::{
     RecordedMandateControl, ResidentControlAction, ResidentControlState,
 };
+use crate::app::resident::state_file::{SchemaCheck, read_versioned_json, write_pretty_json};
 use crate::app::task;
 
 /// Schema identifier of `state/resident-seat-control.json`.
@@ -112,6 +111,20 @@ impl ResidentSeats<'_> {
         if !self.recovery_applies() {
             return Ok(None);
         }
+        // A writer commits the decision while holding the lock and finishes it
+        // before releasing it. If it appears after this check, that writer
+        // finishes it, or a later read recovers it if the writer fails.
+        // Check only existence here: parsing and replay stay under the lock.
+        match fs::symlink_metadata(self.decision_path()) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(OrbitError::Io(format!(
+                    "inspect '{}': {error}",
+                    redact_home_dir(&self.decision_path().display().to_string())
+                )));
+            }
+        }
         self.lock_seat_state(|| self.finish_pending_while_locked())
     }
 
@@ -138,11 +151,7 @@ impl ResidentSeats<'_> {
 
     /// Commit `decision` before either live effect. The caller holds the seat lock.
     pub(super) fn commit_decision(&self, decision: &SeatControlDecision) -> Result<(), OrbitError> {
-        let path = self.decision_path();
-        let content = serde_json::to_string_pretty(decision).map_err(|error| {
-            OrbitError::Execution(format!("serialize seat control decision: {error}"))
-        })?;
-        write_decision(&path, &content)
+        write_pretty_json(&self.decision_path(), "seat control decision", decision)
     }
 
     /// Replay the mandate once and publish the seat record. The caller holds
@@ -161,30 +170,31 @@ impl ResidentSeats<'_> {
         #[cfg(feature = "test-support")]
         self.run_seat_control_gap_hook();
         let mut doc = self.load_state_doc()?;
-        let record = doc.seats.entry(decision.seat.clone()).or_default();
+        let seat_entry = doc.seats.entry(decision.seat.clone()).or_default();
         // A newer direct pause or resume decides the seat's flag; the older
         // decision only settles. The seat then agrees with the mandate and a
         // cycle is blocked exactly while the newer control pauses it.
         if let Some(state @ (ResidentControlState::Active | ResidentControlState::Paused)) =
             overtaken
         {
-            record.paused = state == ResidentControlState::Paused;
+            seat_entry.paused = state == ResidentControlState::Paused;
         } else {
             match decision.action {
                 ResidentControlAction::Pause => {
-                    record.paused = true;
-                    record.paused_at = Some(decision.at);
-                    record.paused_by = Some(decision.by.clone());
-                    record.paused_by_session = decision.by_session.clone();
-                    record.paused_reason = Some(decision.reason.clone());
-                    record.last_fill_error = None;
+                    seat_entry.apply_pause(
+                        decision.at,
+                        &decision.by,
+                        decision.by_session.as_deref(),
+                        &decision.reason,
+                    );
                 }
                 ResidentControlAction::Resume => {
-                    record.paused = false;
-                    record.resumed_at = Some(decision.at);
-                    record.resumed_by = Some(decision.by.clone());
-                    record.resumed_by_session = decision.by_session.clone();
-                    record.resumed_reason = Some(decision.reason.clone());
+                    seat_entry.apply_resume(
+                        decision.at,
+                        &decision.by,
+                        decision.by_session.as_deref(),
+                        &decision.reason,
+                    );
                 }
                 other => {
                     return Err(OrbitError::Execution(format!(
@@ -195,7 +205,7 @@ impl ResidentSeats<'_> {
                 }
             }
         }
-        record.control_decision_id = Some(decision.id.clone());
+        seat_entry.control_decision_id = Some(decision.id.clone());
         self.save_state_doc(&doc)?;
         self.remove_decision()?;
         Ok(())
@@ -221,20 +231,25 @@ impl ResidentSeats<'_> {
     }
 
     fn decision_path(&self) -> PathBuf {
-        self.0.shared_root().join("state").join(DECISION_FILE)
+        self.0
+            .base()
+            .shared_root()
+            .join("state")
+            .join(DECISION_FILE)
     }
 
     /// Whether this runtime may finish a committed decision. A replica or a
     /// write-free handle only reads the files that are already published.
     fn recovery_applies(&self) -> bool {
-        if self.0.role().is_replica() || self.0.is_write_free() {
+        if self.0.base().role().is_replica() || self.0.stored().is_write_free() {
             return false;
         }
-        !self.0.current_resident_seats().seats.is_empty() || self.decision_path().is_file()
+        !self.0.host().current_resident_seats().seats.is_empty() || self.decision_path().is_file()
     }
 
     fn configured_seat_of_task(&self, task_id: &str) -> Result<Option<String>, OrbitError> {
-        let Some(artifact) = task::get_task_artifact(self.0, task_id, RESIDENT_MANDATE_ARTIFACT)?
+        let Some(artifact) =
+            task::get_task_artifact(self.0.stored(), task_id, RESIDENT_MANDATE_ARTIFACT)?
         else {
             return Ok(None);
         };
@@ -249,7 +264,7 @@ impl ResidentSeats<'_> {
         else {
             return Ok(None);
         };
-        let settings = self.0.current_resident_seats();
+        let settings = self.0.host().current_resident_seats();
         let Some(configured) = self.seat_for_workspace(&settings)? else {
             return Ok(None);
         };
@@ -276,39 +291,14 @@ impl ResidentSeats<'_> {
     }
 }
 
-fn write_decision(path: &Path, content: &str) -> Result<(), OrbitError> {
-    atomic_write_text(path, &format!("{content}\n")).map_err(|error| {
-        OrbitError::Io(format!(
-            "write '{}': {error}",
-            redact_home_dir(&path.display().to_string())
-        ))
-    })
-}
-
 fn read_decision(path: &Path) -> Result<Option<SeatControlDecision>, OrbitError> {
-    let mut raw = String::new();
-    match open_read_only_no_follow(path).and_then(|mut file| file.read_to_string(&mut raw)) {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(OrbitError::Io(format!(
-                "read '{}': {error}",
-                redact_home_dir(&path.display().to_string())
-            )));
-        }
-    }
-    let decision: SeatControlDecision = serde_json::from_str(&raw).map_err(|error| {
-        OrbitError::Execution(format!(
-            "invalid resident seat control '{}': {error}",
-            redact_home_dir(&path.display().to_string())
-        ))
-    })?;
-    if decision.schema != DECISION_SCHEMA {
-        return Err(OrbitError::Execution(format!(
-            "unsupported resident seat control schema '{}' in '{}'",
-            decision.schema,
-            redact_home_dir(&path.display().to_string())
-        )));
-    }
-    Ok(Some(decision))
+    read_versioned_json(
+        path,
+        "resident seat control",
+        SchemaCheck {
+            expected: DECISION_SCHEMA,
+            allow_empty: false,
+        },
+        |decision: &SeatControlDecision| decision.schema.as_str(),
+    )
 }

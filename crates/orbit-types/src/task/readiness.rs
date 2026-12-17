@@ -15,7 +15,10 @@
 //!
 //! The operator's [`READINESS_WAIVED_TAG`] or the absence of an enabled
 //! preparation routine waives two backlog gaps: missing context files
-//! (the unknown-footprint rule) and unassessed complexity. A waived gap is still
+//! (the unknown-footprint rule) and unassessed complexity. Absence is a
+//! catalog that was read and parsed and declares no enabled preparation
+//! routine. A definition that cannot be read or parsed is not absence, so
+//! the waiver is not granted. A waived gap is still
 //! reported, as advisory and `waived`, and automatic selection admits the task
 //! like ordinary ready work: it holds no file lock and does not reserve the
 //! tree, so a drain may run it beside other work. Waits outside readiness

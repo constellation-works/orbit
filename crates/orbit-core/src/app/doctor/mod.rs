@@ -36,53 +36,39 @@
 //! fields ([`doctor_row_json`]). Repairs are separate commands and are
 //! never part of the report.
 //!
+//! A remediation that is one Orbit call carries it on its row, and the
+//! dashboard's Doctor page runs it as the operator
+//! (`Command::RemediationCard`, `Command::RunRemediation`).
+//!
 //! Tier: composing. Names: skill, task, run, automation, review, gc, search, plugin,
 //! auto_task, routine.
 
 mod activity_catalog;
-
 mod artifact;
-
-mod artifact_diagnostic;
-
 mod automation;
-
 mod browser_kit;
-
 mod command;
-
 mod git_protection;
-
+mod github_auth;
 mod host;
-
 mod permission;
-
-mod report;
-
-mod retired_config;
-
-mod run;
-
-mod scan_worker;
-
-mod script_grant;
-
-mod seeding;
-
-mod standing_drain;
-
-mod system;
-
 mod provider_telemetry;
+mod remediation;
+mod report;
+mod retired_config;
+mod run;
+mod scan_worker;
+mod script_grant;
+mod seeding;
+mod standing_drain;
+mod system;
 mod task;
-
 mod worker_containment;
-
 mod worker_token;
-
 mod workspace;
 
 use fs2::FileExt;
+use orbit_common::governance::authorization::DASHBOARD_DOCTOR_REMEDIATION_RUN;
 use orbit_common::{Env, OrbitError};
 use orbit_exec::BwrapProbeOutcome;
 use orbit_store::contract::AdmissionReceiptStorage;
@@ -98,7 +84,7 @@ use std::sync::Arc;
 
 use super::exec::{self, App, Operation};
 use crate::Core;
-use crate::OrbitRuntime;
+use crate::app::DashboardOrigin;
 use automation::*;
 use command::*;
 use task::*;
@@ -110,11 +96,12 @@ pub use artifact::{
     inspect_definition_artifacts, remove_stale_definition_artifacts,
 };
 pub use command::{
-    DoctorProbe, OrphanTaskStoreRemoval, WorkspaceDoctorResult, WorkspaceDoctorStatus,
-    kernel_workspace_doctor, remove_retired_graph_state, remove_stale_lock_files,
+    DoctorProbe, OrphanTaskStoreRemoval, RemediationCall, WorkspaceDoctorResult,
+    WorkspaceDoctorStatus, attention_workspace_doctor, remove_retired_graph_state,
+    remove_stale_lock_files,
 };
 pub use host::{
-    BrowserKit, Host, KitProblem, TaskStorePartition, TaskStorePartitions,
+    BrowserKit, CrewSourceWarnings, Host, KitProblem, TaskStorePartition, TaskStorePartitions,
     UnreachableTaskStorePartition,
 };
 pub use permission::repair_state_directory_permissions;
@@ -180,6 +167,32 @@ pub enum Command<'a> {
     /// Whether the store database accepts writes: a health probe that
     /// mutates nothing.
     StoreWritable,
+    /// The card a press of a check's remediation call shows, as the check
+    /// reads now (operator acts §3.1).
+    RemediationCard {
+        /// The check whose remediation is pressed.
+        check: String,
+        /// The caller's environment, which the check judges.
+        env: Env,
+        /// The host reads above this crate.
+        host: Arc<dyn Host>,
+    },
+    /// Run a check's remediation call once, as the operator, when the check
+    /// still names the call its card showed.
+    RunRemediation {
+        /// The check whose remediation is pressed.
+        check: String,
+        /// The tool the card showed.
+        tool: String,
+        /// The input the card showed.
+        input: serde_json::Value,
+        /// The caller's environment, which the check judges.
+        env: Env,
+        /// The host reads above this crate.
+        host: Arc<dyn Host>,
+        /// The dashboard session that pressed it, for the audit row.
+        origin: DashboardOrigin,
+    },
 }
 
 /// The repairs `orbit doctor` can run before its checks, in the order they run.
@@ -256,6 +269,9 @@ pub enum Outcome {
     Probed(Vec<WorkspaceDoctorResult>),
     /// What the store database answered the write probe.
     StoreWritable(String),
+    /// A remediation card, or the call a remediation press made and the
+    /// tool's answer.
+    Remediation(serde_json::Value),
 }
 
 /// Each executor definition, the launcher dispatch finds for it, and the
@@ -274,7 +290,9 @@ struct DoctorApp<'a>(std::marker::PhantomData<&'a ()>);
 
 impl<'a> App for DoctorApp<'a> {
     type Command = Command<'a>;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     /// The row the command line recorded before: the `doctor` noun as an
@@ -295,6 +313,24 @@ impl<'a> App for DoctorApp<'a> {
             Command::Probe { .. } => return Operation::dashboard_read("doctor", "probe"),
             Command::StoreWritable => {
                 return Operation::dashboard_read("doctor", "store-writable");
+            }
+            Command::RemediationCard { .. } => {
+                return Operation::dashboard_read("doctor", "remediation-card");
+            }
+            Command::RunRemediation {
+                check,
+                tool,
+                origin,
+                ..
+            } => {
+                return Operation::dashboard_read("doctor", "remediation-run")
+                    .requires(&DASHBOARD_DOCTOR_REMEDIATION_RUN)
+                    .dashboard_row(
+                        &DASHBOARD_DOCTOR_REMEDIATION_RUN,
+                        check.clone(),
+                        serde_json::json!({ "tool": tool }),
+                        origin.clone(),
+                    );
             }
         };
         operation.audit_role("admin").without_command_row()
@@ -324,11 +360,42 @@ impl<'a> App for DoctorApp<'a> {
             Command::Providers => Outcome::Providers(run::providers(core)?),
             Command::FsAccess { profile, path } => run::fs_access(core, &profile, &path)?,
             Command::Probe { probe, env, host } => {
-                Outcome::Probed(probe.run(core.runtime(), &env, false, host.as_ref()))
+                Outcome::Probed(probe.run(core.run()?, &env, false, host.as_ref()))
             }
             Command::StoreWritable => {
-                core.runtime().check_sqlite_store_writable()?;
+                core.base().check_sqlite_store_writable()?;
                 Outcome::StoreWritable("store database accepts writes".to_string())
+            }
+            Command::RemediationCard { check, env, host } => {
+                let rows =
+                    remediation::check_probe(&check)?.run(core.run()?, &env, false, host.as_ref());
+                Outcome::Remediation(remediation::remediation_card(
+                    core.host()?,
+                    core.run()?,
+                    &check,
+                    rows,
+                )?)
+            }
+            Command::RunRemediation {
+                check,
+                tool,
+                input,
+                env,
+                host,
+                origin: _,
+            } => {
+                let rows =
+                    remediation::check_probe(&check)?.run(core.run()?, &env, false, host.as_ref());
+                Outcome::Remediation(remediation::run_remediation(
+                    core.host()?,
+                    core.run()?,
+                    remediation::RemediationPress {
+                        check: &check,
+                        tool: &tool,
+                        input: &input,
+                    },
+                    rows,
+                )?)
             }
         })
     }

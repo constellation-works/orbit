@@ -103,10 +103,8 @@ fn render_fixture_text(case: &str, text: &str) -> String {
 
 #[test]
 fn render_fixture_child() {
-    use crate::output::{
-        payload::Payload,
-        sink::{FormatArg, OutputSink, SinkEnv},
-    };
+    use crate::output::payload::Payload;
+    use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
     use std::io::Write as _;
     let Ok(case) = std::env::var("ORBIT_CONFIG_SHOW_RENDER_CASE") else {
         return;

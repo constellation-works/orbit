@@ -4,8 +4,8 @@ use orbit_engine::DispatchError;
 use orbit_types::workflow::ShipMode;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::stored::locks::parse_task_ids;
 
 /// Translate the gate's `{task_ids, mode}` into the resolved delivery route.
@@ -14,7 +14,7 @@ use crate::runtime::stored::locks::parse_task_ids;
 /// a PR route with no forge remote — fails the step before the gate reserves
 /// anything or creates a worktree.
 pub(crate) fn resolve_delivery_job(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -31,7 +31,7 @@ pub(crate) fn resolve_delivery_job(
     let tasks = task_ids
         .iter()
         .map(|task_id| {
-            task::get_task(runtime, task_id).map_err(|error| {
+            task::get_task(runtime.stored(), task_id).map_err(|error| {
                 DispatchError::action_failed(action, format!("load task {task_id}: {error}"))
             })
         })

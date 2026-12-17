@@ -1,7 +1,7 @@
 use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
-    CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamType,
+    CliArgKind, CliHelp, Description, Effect, EnumValue, NounSpec, OperationSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, both, mcp_only, operation_registry,
 };
 
@@ -32,6 +32,7 @@ const KINDS: &[EnumValue] = &[
     EnumValue::plain("decision_open"),
     EnumValue::plain("review_waiting"),
     EnumValue::plain("review_delivery_stalled"),
+    EnumValue::plain("merge_settlement_refused"),
     EnumValue::plain("run_failed"),
     EnumValue::plain("run_stuck"),
     EnumValue::plain("claim_stale"),
@@ -46,6 +47,10 @@ const KINDS: &[EnumValue] = &[
     EnumValue::plain("drain_breaker_open"),
     EnumValue::plain("held_ready"),
     EnumValue::plain("provider_limit_wait"),
+    EnumValue::plain("final_recovery_wait"),
+    EnumValue::plain("parked_lock"),
+    EnumValue::plain("act_open"),
+    EnumValue::plain("act_failed"),
 ];
 
 const SEVERITIES: &[EnumValue] = &[
@@ -60,7 +65,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
     cli_path: &["query"],
     tool_name: "orbit.attention",
     tool_description: concat!(
-        "List operator waits and next actions, including `review_delivery_stalled`. ",
+        "List waits and next actions. ",
         "Check degraded before trusting an empty result. ",
         "See the Orbit skill's `references/attention-reading.md`.",
     ),
@@ -171,15 +176,16 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             ParamType::Boolean,
             "Mint `orbit attention wait` token.",
         ),
-        mcp_only(
-            "candidate_read",
-            ParamType::Boolean,
-            "Internal aggregator flag; omit.",
-        ),
+        {
+            let mut param = mcp_only("candidate_read", ParamType::Boolean, "");
+            param.mcp_description = Some(Description::Unadvertised);
+            param
+        },
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };

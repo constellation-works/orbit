@@ -9,13 +9,10 @@ use super::task_support::test_runtime;
 // Rewrite only receipt rows to model bytes persisted by an older process or
 // notes edited independently of their typed authority. Read them back through
 // the public runtime and store APIs below.
-fn rewrite_receipt(
-    runtime: &orbit_core::runtime::OrbitRuntime,
-    id: &str,
-    change: impl Fn(&mut Value),
-) {
+fn rewrite_receipt(runtime: &orbit_core::runtime::Run, id: &str, change: impl Fn(&mut Value)) {
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-    let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
+    let registry =
+        TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root())).unwrap();
     let path = registry
         .find_task_binding(id)
         .unwrap()
@@ -56,7 +53,7 @@ fn desktop_redacts_before_receipt_and_preserves_retries() {
     assert!(twice.replayed);
     assert_eq!(once.snapshot.revision, twice.snapshot.revision);
     assert!(
-        !task::get_task_comments(&runtime, &snapshot.task.id).unwrap()[0]
+        !task::get_task_comments(runtime.stored(), &snapshot.task.id).unwrap()[0]
             .message
             .contains(secret)
     );
@@ -160,7 +157,7 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
         append_history: Vec::new(),
     };
     task::desktop_task_write(&runtime, request.clone(), None, None, &agent).unwrap();
-    let history = task::get_task_history(&runtime, &snapshot.task.id).unwrap();
+    let history = task::get_task_history(runtime.stored(), &snapshot.task.id).unwrap();
     let entry = history
         .iter()
         .find(|h| h.event == "desktop_mutation")
@@ -278,7 +275,9 @@ fn desktop_refuses_resident_records_that_need_redaction() {
     .unwrap()
     .snapshot;
     let id = snapshot.task.id.clone();
-    let comments_before = task::get_task_comments(&runtime, &id).unwrap().len();
+    let comments_before = task::get_task_comments(runtime.stored(), &id)
+        .unwrap()
+        .len();
     let secret = "abc123def456ghi789SECRETTOKEN";
     // The bearer shape is one redact_all recognizes, as in the plain-comment case above.
     let quote = format!("Authorization: Bearer {secret}");
@@ -305,7 +304,9 @@ fn desktop_refuses_resident_records_that_need_redaction() {
         "refused by the redaction check, not by a later rewrite: {error}"
     );
     assert_eq!(
-        task::get_task_comments(&runtime, &id).unwrap().len(),
+        task::get_task_comments(runtime.stored(), &id)
+            .unwrap()
+            .len(),
         comments_before
     );
     assert_eq!(
@@ -367,8 +368,8 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
             },
         )
         .unwrap();
-    let comments = task::get_task_comments(&runtime, &id).unwrap();
-    let history = task::get_task_history(&runtime, &id).unwrap();
+    let comments = task::get_task_comments(runtime.stored(), &id).unwrap();
+    let history = task::get_task_history(runtime.stored(), &id).unwrap();
     let committed = task::desktop_task_snapshot(&runtime, &id, &agent).unwrap();
     let replay = task::desktop_task_write(&runtime, request.clone(), None, None, &agent).unwrap();
     assert!(replay.replayed);
@@ -396,11 +397,13 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
             .contains("sensitive text")
     );
     assert_eq!(
-        task::get_task_comments(&runtime, &id).unwrap().len(),
+        task::get_task_comments(runtime.stored(), &id)
+            .unwrap()
+            .len(),
         comments.len()
     );
     assert_eq!(
-        task::get_task_history(&runtime, &id).unwrap().len(),
+        task::get_task_history(runtime.stored(), &id).unwrap().len(),
         history.len()
     );
     assert_eq!(
@@ -422,7 +425,7 @@ fn desktop_tool_write_audit_records_target_task() {
     use orbit_types::tool::{McpCapability, ToolSessionContext};
 
     let (_root, runtime) = test_runtime();
-    let workspace = runtime.paths().repo_root.display().to_string();
+    let workspace = runtime.base().paths().repo_root.display().to_string();
     let call = |name: &str, input: Value| {
         orbit_core::test_support::EngineHost::new(&runtime).run_tool_with_context(
             name,
@@ -477,7 +480,7 @@ fn desktop_tool_write_audit_records_target_task() {
     let missing_id = "ZZZZ-99999";
     let task_mutation_rows = || {
         orbit_core::app::audit::list_audit_events(
-            &runtime,
+            runtime.stored(),
             None,
             Some("task.mutation".to_string()),
             None,

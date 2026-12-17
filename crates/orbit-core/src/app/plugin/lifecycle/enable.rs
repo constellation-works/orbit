@@ -12,13 +12,13 @@ use orbit_types::plugin::{parse_stored_grants, resolve_grant_selection};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::super::inspect::PluginSummary;
-use super::super::seed::{PluginSeedOutcome, seed_plugin_definitions};
 use super::record::{installed_plugin, set_enabled, verified_install_path};
-use crate::OrbitRuntime;
+use crate::app::plugin::inspect::PluginSummary;
 use crate::app::plugin::install;
 use crate::app::plugin::secret::unset_secret_warnings;
+use crate::app::plugin::seed::{PluginSeedOutcome, seed_plugin_definitions};
 use crate::app::plugin::skill::{PluginSkillLink, link_plugin_skills};
+use crate::runtime::Host;
 use crate::runtime::plugin::backend::plugin_backend;
 use crate::runtime::plugin::definitions::load_plugin_definitions;
 use crate::runtime::plugin::grants::{
@@ -68,7 +68,7 @@ pub struct PluginEnableResult {
 /// `enabled: false` and a provenance header, and never silently overwrites a
 /// file the operator edited.
 pub fn enable_plugin(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     name: &str,
     options: &PluginEnableOptions,
 ) -> Result<PluginEnableResult, OrbitError> {
@@ -79,23 +79,23 @@ pub fn enable_plugin(
 /// runs before seeding or writing a row, and the path comparison uses the
 /// same resolution later recorded by this invocation.
 pub fn enable_plugin_from_dashboard(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     name: &str,
 ) -> Result<PluginEnableResult, OrbitError> {
     enable_plugin_checked(runtime, name, &PluginEnableOptions::default(), true)
 }
 
 fn enable_plugin_checked(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     name: &str,
     options: &PluginEnableOptions,
     preserve_consent: bool,
 ) -> Result<PluginEnableResult, OrbitError> {
-    let _namespace_lock = install::lock_plugin_namespace(&runtime.global_root(), name)?;
+    let _namespace_lock = install::lock_plugin_namespace(&runtime.base().global_root(), name)?;
     // Seeding reads definitions and skills out of the recorded tree, so the
     // row buys nothing until the path it names is this host's install.
-    let installed = installed_plugin(runtime, name)?;
-    let install_path = verified_install_path(runtime, &installed)?;
+    let installed = installed_plugin(runtime.stored(), name)?;
+    let install_path = verified_install_path(runtime.base(), &installed)?;
     // `requested` needs the manifest, so it is resolved before the writes
     // below rather than deferred to `set_enabled`; an invalid `--grant` then
     // fails closed with nothing yet touched, as it always has.
@@ -110,14 +110,14 @@ fn enable_plugin_checked(
         let resolved = resolve_grant_selection(&options.grants, &plugin.manifest)?;
         Some(resolved.to_recorded())
     };
-    let env = runtime.execution_env_policy().process_env();
+    let search_path = runtime.base().environment().search_path.as_deref();
     let witnessed = preserve_consent
-        .then(|| witnessed_program_grants(&runtime.global_root(), &installed))
+        .then(|| witnessed_program_grants(&runtime.base().global_root(), &installed))
         .flatten();
     let (mut programs, program_warnings) = resolve_consented_programs(
-        &runtime.global_root(),
+        &runtime.base().global_root(),
         &plugin,
-        env,
+        search_path,
         &options.follow,
         witnessed.as_ref(),
     )?;
@@ -150,18 +150,25 @@ fn enable_plugin_checked(
         }
     }
     if !options.follow.is_empty() {
-        let config = orbit_config::ResolvedConfig::load(
-            env,
-            &orbit_config::ConfigRoots::new(runtime.global_root(), runtime.shared_root()),
+        let config = runtime.base().environment().config().resolve_layers(
+            &orbit_config::ConfigRoots::new(
+                runtime.base().global_root(),
+                runtime.base().shared_root(),
+            ),
         )?;
         let mut proposed = installed.clone();
         if let Some(grants) = &record_grants {
             proposed.grants.clone_from(grants);
         }
-        let backend = plugin_backend(&runtime.global_root(), &proposed, &plugin, &config.plugins);
+        let backend = plugin_backend(
+            &runtime.base().global_root(),
+            &proposed,
+            &plugin,
+            &config.plugins,
+        );
         programs.programs = backend.spec().validate_followed_programs(
-            env,
-            Some(&runtime.paths().repo_root),
+            runtime.base().environment().script_sandbox_environment(),
+            Some(&runtime.base().paths().repo_root),
             &programs,
         )?;
     }
@@ -176,7 +183,10 @@ fn enable_plugin_checked(
     // resolves the declared programs afresh; re-running it is how an
     // operator records a program that moved or was installed since.
     warnings.extend(program_warnings);
-    warnings.extend(unset_secret_warnings(&runtime.global_root(), &plugin));
+    warnings.extend(unset_secret_warnings(
+        &runtime.base().global_root(),
+        &plugin,
+    ));
     let summary = set_enabled(
         runtime,
         name,
@@ -201,7 +211,7 @@ fn enable_plugin_checked(
 pub(in crate::app::plugin) fn resolve_consented_programs(
     global_root: &Path,
     plugin: &LoadedPlugin,
-    env: &orbit_common::Env,
+    search_path: Option<&std::ffi::OsStr>,
     follow: &[String],
     preserve: Option<&PluginProgramGrants>,
 ) -> Result<(PluginProgramGrants, Vec<String>), OrbitError> {
@@ -238,7 +248,7 @@ pub(in crate::app::plugin) fn resolve_consented_programs(
             continue;
         }
         let follow = follow.contains(program);
-        let (path, link) = match resolve_program_with_link(program, env.path()) {
+        let (path, link) = match resolve_program_with_link(program, search_path) {
             Ok(result) => result,
             Err(reason) if follow => return Err(follow_error(program, &reason)),
             Err(reason) => {
@@ -286,12 +296,12 @@ pub(in crate::app::plugin) fn resolve_consented_programs(
 /// add --enable` runs the same path, so the two ways of enabling leave the
 /// workspace in the same state.
 pub(in crate::app::plugin) fn apply_enabled_contributions(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     install_path: &Path,
     force: bool,
 ) -> Result<PluginContributions, OrbitError> {
     let plugin = load_plugin_dir(install_path)?;
-    let definitions = load_plugin_definitions(&plugin, &super::super::shipped_job_names())
+    let definitions = load_plugin_definitions(&plugin, &crate::app::plugin::shipped_job_names())
         .map_err(|message| {
             OrbitError::InvalidInput(format!(
                 "plugin '{}' is refused: {message}",
@@ -301,11 +311,11 @@ pub(in crate::app::plugin) fn apply_enabled_contributions(
     let seeded = seed_plugin_definitions(
         &plugin,
         &definitions,
-        &runtime.shared_root().join(ROUTINES_DIR),
-        &runtime.paths().local_dir.join(AUTO_TASKS_DIR),
+        &runtime.base().shared_root().join(ROUTINES_DIR),
+        &runtime.base().paths().local_dir.join(AUTO_TASKS_DIR),
         force,
     )?;
-    let (skills, mut warnings) = link_plugin_skills(&runtime.global_root(), &plugin);
+    let (skills, mut warnings) = link_plugin_skills(&runtime.base().global_root(), &plugin);
     warnings.extend(seeded.iter().filter_map(|outcome| outcome.warning.clone()));
     warnings.extend(unregistered_activity_tool_warnings(runtime, &plugin));
     Ok(PluginContributions {
@@ -338,10 +348,7 @@ pub(in crate::app::plugin) fn unrequested_grant_warnings(
 /// plugin's own tools, which register at the next runtime build. Such an
 /// activity is withdrawn from the catalog: jobs that reference it are
 /// refused, and every other job keeps running.
-fn unregistered_activity_tool_warnings(
-    runtime: &OrbitRuntime,
-    plugin: &LoadedPlugin,
-) -> Vec<String> {
+fn unregistered_activity_tool_warnings(runtime: &Host, plugin: &LoadedPlugin) -> Vec<String> {
     let first_party = plugin.manifest.claims_first_party_namespace();
     let mut registered = runtime.allowlist_known_tool_names();
     registered.extend(

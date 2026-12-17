@@ -12,10 +12,9 @@ mod connection;
 mod errors;
 mod hardening;
 mod header;
-mod wal_lease;
-
 pub mod ledger;
 pub mod pragma;
+mod wal_lease;
 
 pub use connection::{
     ObservationCurrency, OpenedConnection, PragmaOutcome, apply_default_pragmas,
@@ -24,7 +23,7 @@ pub use connection::{
 };
 pub use errors::{is_readonly_or_access_sqlite_error, sqlite_error, sqlite_store_error};
 pub use hardening::create_private_dir_all;
-pub use wal_lease::{WalFileSetLease, lease_wal_file_set};
+pub use wal_lease::{WalFileSetLease, lease_wal_file_set, pin_wal_file_set};
 
 /// Default `busy_timeout` applied to every Orbit SQLite connection, in
 /// milliseconds. Writers under WAL still serialize; this bounds how long a

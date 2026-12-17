@@ -90,10 +90,6 @@ impl_test_host! { impl Recovery for ScriptedHost {} }
 
 impl_test_host! { impl ReviewGate for ScriptedHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ScriptedHost {}
-}
-
 pub(super) fn test_writer(run_id: &str) -> V2AuditWriter {
     let inner: std::sync::Arc<dyn AuditSink> = std::sync::Arc::new(NullSink);
     V2AuditWriter::new(run_id, "test-agent", inner)
@@ -138,6 +134,7 @@ pub(super) fn job_with_steps(steps: Vec<JobV2Step>) -> JobV2 {
         schema_version: 2,
         state: JobScheduleState::Enabled,
         owns_task_worktree: false,
+        checkout: None,
         task_delivery: None,
         default_input: None,
         recovery_activity: None,

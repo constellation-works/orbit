@@ -1,10 +1,8 @@
 //! Recovery keeps every obligation and never substitutes authorization for
 //! evidence [ORB-12295].
 
-use orbit_automation::{
-    AutomationError, DeferredReason,
-    delivery::{self, recovery, reset},
-};
+use orbit_automation::delivery::{self, recovery, reset};
+use orbit_automation::{AutomationError, DeferredReason};
 use orbit_store::Store;
 use orbit_types::workflow::automation::recovery::{
     HistoryMapping, HistoryReplayRecord, RecoveryPreview, RecoveryRecord, RecoveryRequest,
@@ -713,6 +711,7 @@ fn replay_input(
             associations: Default::default(),
             lookup_retries: Default::default(),
             exclusions: Default::default(),
+            delivery_paths: Default::default(),
             complete: true,
         },
         record: HistoryReplayRecord {
@@ -809,6 +808,7 @@ fn replayed_exclusions_still_retire_their_canonical_covered_prefix() {
         associations: Default::default(),
         lookup_retries: Default::default(),
         exclusions: [(landing(1).key, certificate(1))].into(),
+        delivery_paths: Default::default(),
         complete: true,
     };
     let state = evaluate(&store, &host, &trigger, true).state.unwrap();
@@ -916,6 +916,7 @@ fn replayed_waivers_and_exclusions_retire_with_a_later_accepted_batch() {
         associations: Default::default(),
         lookup_retries: Default::default(),
         exclusions: Default::default(),
+        delivery_paths: Default::default(),
         complete: true,
     };
     let attempt = evaluate(&store, &host, &trigger, true)
@@ -936,6 +937,7 @@ fn replayed_waivers_and_exclusions_retire_with_a_later_accepted_batch() {
         associations: Default::default(),
         lookup_retries: Default::default(),
         exclusions: Default::default(),
+        delivery_paths: Default::default(),
         complete: true,
     };
     let state = evaluate(&store, &host, &trigger, true).state.unwrap();

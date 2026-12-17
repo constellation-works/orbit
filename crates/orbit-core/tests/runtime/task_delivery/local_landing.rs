@@ -68,7 +68,7 @@ fn local_run(fixture: &Fixture, merge: Value) -> String {
     state.record_pipeline_output("commit", commit);
     state.record_step(2, JobRunState::Success, Some(merge.clone()), None);
     state.record_pipeline_output("merge", merge);
-    orbit_core::app::run::write_run_state(&fixture.runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run.run_id, &state).unwrap();
     run.run_id
 }
 

@@ -33,8 +33,8 @@ model = "fixture"
 fn audit(fx: &Fixture, run: &str) -> std::sync::Arc<V2AuditWriter> {
     V2AuditWriter::with_disk_sinks(
         &fx.repo.join(".orbit/audit"),
-        fx.runtime.sqlite_store().unwrap(),
-        fx.runtime.workspace_id().unwrap(),
+        fx.runtime.stored().sqlite_store().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
         run,
         "fixture",
         None,
@@ -53,7 +53,7 @@ fn purpose_draw(fx: &Fixture, only_credits: bool) -> String {
         .insert_job_run("fixture_draw", 1, Utc::now(), Some(json!({})), None)
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -71,7 +71,7 @@ fn purpose_draw(fx: &Fixture, only_credits: bool) -> String {
 
 /// Persist a controlled later/earlier invocation interval through the same
 /// public audit API the runner uses; no sleeps or machine load are involved.
-fn success(
+pub(super) fn record_provider_success(
     fx: &Fixture,
     provider: &str,
     account: Option<&str>,
@@ -89,11 +89,12 @@ fn success(
         machine_name: None,
     });
     fx.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&fx.runtime.workspace_id().unwrap(), &stored, None)
+                .put(&fx.runtime.base().workspace_id().unwrap(), &stored, None)
         })
         .unwrap();
     audit(fx, &stored.run_id)
@@ -149,6 +150,7 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
     executor.spec.command = Some(bin.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let spec = AgentLoopSpec {
@@ -201,11 +203,12 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
         let mut parent = primary.clone();
         parent.state = state;
         fx.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&fx.runtime.workspace_id().unwrap(), &parent, None)
+                    .put(&fx.runtime.base().workspace_id().unwrap(), &parent, None)
             })
             .unwrap();
         assert_eq!(auth_card(&fx), card, "{state:?}");
@@ -217,7 +220,7 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
         ("claude", Some("credits"), Some("other-host"), Utc::now()),
         ("claude", Some("credits"), None, before_recovery),
     ] {
-        success(&fx, provider, account, host, started);
+        record_provider_success(&fx, provider, account, host, started);
         assert_eq!(
             auth_card(&fx),
             card,

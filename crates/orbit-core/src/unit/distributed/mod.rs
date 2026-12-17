@@ -43,7 +43,6 @@ pub(crate) mod admission_checkpoint;
 mod admission_port;
 mod auth_failures;
 mod auth_recovery;
-
 mod auto_task_port;
 mod claimed_review;
 mod contract;
@@ -53,11 +52,9 @@ mod final_recovery;
 mod follower;
 mod host_provider_hold;
 mod job_port;
-mod leaf_hydration;
-mod leaf_settlements;
+mod leaf;
 mod owner_repair;
 mod probe;
-
 mod provider_observation;
 mod pull_waiting;
 mod review_port;
@@ -103,20 +100,18 @@ pub(crate) use job_port::JobPort;
     not(feature = "test-support"),
     allow(unused_imports, reason = "exposed to test-support callers")
 )]
-pub use leaf_hydration::{
-    DEFAULT_LEAF_HYDRATION_LIMIT, LeafHydrationRow, MAX_LEAF_HYDRATION_LIMIT,
-};
-pub use leaf_hydration::{
+pub use leaf::{DEFAULT_LEAF_HYDRATION_LIMIT, LeafHydrationRow, MAX_LEAF_HYDRATION_LIMIT};
+pub use leaf::{
     FollowerRunObserver, LeafHydrationOutcome, LeafHydrationReport, LeafHydrationRequest,
     hydrate_leaf_run_evidence,
 };
-pub(crate) use leaf_settlements::{LateClaimAttribution, scorecard_claims};
+pub(crate) use leaf::{LateClaimAttribution, scorecard_claims};
 #[cfg_attr(
     not(feature = "test-support"),
     allow(unused_imports, reason = "exposed to test-support callers")
 )]
-pub use leaf_settlements::{LeafRunEvidenceView, SettlementAccounting, SettlementOutcome};
-pub use leaf_settlements::{LeafSettlement, leaf_settlements};
+pub use leaf::{LeafRunEvidenceView, SettlementAccounting, SettlementOutcome};
+pub use leaf::{LeafSettlement, leaf_settlements};
 pub(crate) use owner_repair::{OwnerRepairDrain, owner_repair_fallback};
 pub(crate) use probe::lookup_admission_receipt;
 #[cfg_attr(
@@ -126,7 +121,9 @@ pub(crate) use probe::lookup_admission_receipt;
 pub use probe::{
     AdmissionReceiptLookup, AdmissionReceiptLookupOutcome, DrainProbeReport, DrainProbeSession,
 };
-pub use probe::{drain_probe, inspect_admission_receipt_storage, inspect_distributed_claims};
+pub use probe::{
+    ClaimSelection, drain_probe, inspect_admission_receipt_storage, inspect_distributed_claims,
+};
 pub(crate) use pull_waiting::OwnerAnswer;
 pub(crate) use review_port::ReviewPort;
 #[cfg_attr(

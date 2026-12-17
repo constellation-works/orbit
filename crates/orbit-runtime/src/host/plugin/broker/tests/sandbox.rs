@@ -28,9 +28,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-use super::super::PluginBroker;
-use super::super::protocol::{MAX_REQUEST_BYTES, read_frame, write_frame};
 use super::broker::EchoDispatch;
+use crate::host::plugin::broker::PluginBroker;
+use crate::host::plugin::broker::protocol::{MAX_REQUEST_BYTES, read_frame, write_frame};
 
 const CLIENT_TEST: &str = "host::plugin::broker::tests::sandbox::broker_client";
 
@@ -247,10 +247,6 @@ impl_test_host! {
 }
 
 impl_test_host! { impl ReviewGate for BrokerHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for BrokerHost {}
-}
 
 /// The in-sandbox half, invoked by `client_provider` with an exact test filter.
 #[test]

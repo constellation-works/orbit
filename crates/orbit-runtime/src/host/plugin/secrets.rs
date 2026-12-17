@@ -1,8 +1,8 @@
 //! Host-owned plugin secrets: the values behind a manifest's `spec.secrets`
 //! (design `docs/design/plugins/2_design.md` §3, "Plugin secrets").
 //!
-//! One file per plugin, `<global_root>/state/plugin-secrets/<ns>.json`, mode
-//! `0600` in a `0700` directory. The tree is on the plugin sandbox's
+//! On Unix, one file per plugin, `<global_root>/state/plugin-secrets/<ns>.json`,
+//! has mode `0600` in a `0700` directory. The tree is on the plugin sandbox's
 //! unreadable list ([`orbit_tools::plugin::PLUGIN_SECRET_STORE_DIR`]) with
 //! nothing granted back, so no plugin child reads it — the host reads a value
 //! and hands it over. There is no OS keychain backend: one file store keeps the
@@ -17,8 +17,9 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
-    FileLockGuard, FileLockOptions, acquire_exclusive_file_lock, create_private_dir_all,
-    open_read_only_no_follow, sync_parent_dir, write_new_private_text,
+    FileLockGuard, FileLockOptions, acquire_exclusive_file_lock,
+    atomic_write_private_text_no_follow, create_private_dir_all, open_read_only_no_follow,
+    sync_parent_dir,
 };
 use orbit_common::security::token;
 use orbit_types::plugin::{is_valid_namespace, is_valid_secret_name};
@@ -132,12 +133,15 @@ impl StoredSecret {
 #[derive(Debug, Clone)]
 pub struct PluginSecretStore {
     dir: PathBuf,
+    global_root: PathBuf,
 }
 
 impl PluginSecretStore {
+    /// The global root must already exist before a mutating operation.
     pub fn new(global_root: &Path) -> Self {
         Self {
             dir: plugin_secret_store_dir(global_root),
+            global_root: global_root.to_path_buf(),
         }
     }
 
@@ -282,30 +286,41 @@ impl PluginSecretStore {
     fn lock(&self, plugin: &str) -> Result<SecretLock, OrbitError> {
         let path = self.file_path(plugin)?.with_extension("lock");
         self.refuse_unusable_dir()?;
-        // Taking the lock creates any missing directories, so the part of the
-        // chain that is new has to be read first.
+        // The root is provisioned independently: creating it here would require
+        // opening its parent, which may be traverse-only.
+        if !self.global_root.is_dir() {
+            return Err(OrbitError::Io(format!(
+                "plugin secret global root is not a directory: {}",
+                self.global_root.display()
+            )));
+        }
         let sync_dirs = self.dirs_to_sync();
         let guard =
             acquire_exclusive_file_lock(&path, "plugin secrets", FileLockOptions::default())
                 .map_err(|error| OrbitError::Io(format!("lock {}: {error}", path.display())))?;
+        #[cfg(test)]
+        LOCK_OBSERVER.with(|slot| {
+            if let Some(observer) = slot.borrow_mut().as_mut() {
+                observer();
+            }
+        });
         Ok(SecretLock {
             _guard: guard,
             sync_dirs,
         })
     }
 
-    /// The store directory, then each directory above it that does not exist
-    /// yet, ending at the deepest ancestor that does. That ancestor gains an
-    /// entry for the first new directory; nothing above it changes, and it may
-    /// be traverse-only or refuse `fsync`, so it is never opened.
+    /// Every writer publishes the whole chain up to the provisioned root.
+    /// Existence alone cannot prove another initializer synced an entry.
     fn dirs_to_sync(&self) -> Vec<PathBuf> {
-        let dir = std::path::absolute(&self.dir).unwrap_or_else(|_| self.dir.clone());
-        let mut chain = Vec::new();
-        for ancestor in dir.ancestors() {
-            chain.push(ancestor.to_path_buf());
-            if ancestor.exists() {
+        let mut chain = vec![self.dir.clone()];
+        let mut current = self.dir.as_path();
+        while current != self.global_root {
+            let Some(parent) = current.parent() else {
                 break;
-            }
+            };
+            chain.push(parent.to_path_buf());
+            current = parent;
         }
         chain
     }
@@ -383,22 +398,22 @@ impl PluginSecretStore {
         create_private_dir_all(&self.dir)
             .map_err(|error| OrbitError::Io(format!("create {}: {error}", self.dir.display())))?;
         restrict_dir(&self.dir)?;
-        let staged = self
-            .dir
-            .join(format!(".{plugin}.json.{}.tmp", fresh_version()?));
-        // An exclusive create at `0600`, then a rename over the old file: a
-        // reader sees the previous file or this one, and the value is never
-        // on disk under a broader mode.
-        let result =
-            write_new_private_text(&staged, &body).and_then(|()| std::fs::rename(&staged, &path));
-        if let Err(error) = result {
-            let _ = std::fs::remove_file(&staged);
-            return Err(OrbitError::Io(format!("write {}: {error}", path.display())));
-        }
-        // Sync bottom-up through the directories this store created, so a
-        // concurrently created or previously unsynced one cannot leave the file
-        // unreachable.
-        for dir in &lock.sync_dirs {
+        // Stages a file with Unix mode `0600` beside the old one (refusing a
+        // symlinked destination leaf) and renames it over: a reader sees the
+        // previous file or this one, and the value is never on disk under a
+        // broader mode.
+        #[cfg(test)]
+        WRITE_OBSERVER.with(|slot| {
+            if let Some(observer) = slot.borrow_mut().as_mut() {
+                observer(&path);
+            }
+        });
+        atomic_write_private_text_no_follow(&path, &body)
+            .map_err(|error| OrbitError::Io(format!("write {}: {error}", path.display())))?;
+        // The durable atomic write already synced the store directory after
+        // rename. Sync only its ancestors here, so a concurrently created or
+        // previously unsynced one cannot leave the file unreachable.
+        for dir in lock.sync_dirs.iter().skip(1) {
             sync_store_dir(dir)?;
         }
         Ok(())
@@ -439,30 +454,41 @@ struct SecretLock {
 }
 
 impl SecretLock {
-    // A no-op can still have created the store while acquiring its lock.
-    // Publish that chain before a later operation mistakes it for durable.
+    // A no-op can create the store while acquiring its lock.
     fn sync_created_dirs(&self) -> Result<(), OrbitError> {
-        if self.sync_dirs.len() > 1 {
-            for dir in &self.sync_dirs {
-                sync_store_dir(dir)?;
-            }
+        for dir in &self.sync_dirs {
+            sync_store_dir(dir)?;
         }
         Ok(())
     }
 }
 
 #[cfg(test)]
-type SyncObserver = Box<dyn FnMut(&Path)>;
+type PathObserver = Box<dyn FnMut(&Path)>;
 
 #[cfg(test)]
 thread_local! {
-    static SYNC_OBSERVER: std::cell::RefCell<Option<SyncObserver>> =
+    static LOCK_OBSERVER: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        std::cell::RefCell::new(None);
+    static SYNC_OBSERVER: std::cell::RefCell<Option<PathObserver>> =
+        std::cell::RefCell::new(None);
+    static WRITE_OBSERVER: std::cell::RefCell<Option<PathObserver>> =
         std::cell::RefCell::new(None);
 }
 
 #[cfg(test)]
-pub(super) fn observe_secret_syncs(observer: Option<SyncObserver>) {
+pub(super) fn observe_secret_lock(observer: Option<Box<dyn FnMut()>>) {
+    LOCK_OBSERVER.with(|slot| *slot.borrow_mut() = observer);
+}
+
+#[cfg(test)]
+pub(super) fn observe_secret_syncs(observer: Option<PathObserver>) {
     SYNC_OBSERVER.with(|slot| *slot.borrow_mut() = observer);
+}
+
+#[cfg(test)]
+pub(super) fn observe_secret_write(observer: Option<PathObserver>) {
+    WRITE_OBSERVER.with(|slot| *slot.borrow_mut() = observer);
 }
 
 fn sync_store_dir(path: &Path) -> Result<(), OrbitError> {
@@ -479,8 +505,8 @@ fn sync_store_dir(path: &Path) -> Result<(), OrbitError> {
 
 /// On Unix, refuse an existing store directory that another user owns or
 /// that other users can reach. Only an existing directory is checked: an
-/// absent one reads as empty and is created `0700` on write. The diagnostic
-/// names the directory, never a secret value.
+/// absent one reads as empty and is created with mode `0700` on write. The
+/// diagnostic names the directory, never a secret value.
 #[cfg(unix)]
 fn validate_secret_store_dir(dir: &Path, metadata: &std::fs::Metadata) -> Result<(), OrbitError> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -499,7 +525,7 @@ fn validate_secret_store_dir(dir: &Path, metadata: &std::fs::Metadata) -> Result
     if mode & 0o077 != 0 {
         return Err(OrbitError::PolicyDenied(format!(
             "refusing the plugin secret store at {}: it has mode {mode:03o}, which other users \
-             can access; it must be 0700",
+             can access; on Unix it must be 0700",
             dir.display()
         )));
     }
@@ -537,15 +563,15 @@ fn validate_opened_secret_file(path: &Path, handle: &std::fs::File) -> Result<()
     if mode & 0o077 != 0 {
         return Err(OrbitError::PolicyDenied(format!(
             "refusing the plugin secret store file at {}: it has mode {mode:03o}, which other \
-             users can access; it must be 0600",
+             users can access; on Unix it must be 0600",
             path.display()
         )));
     }
     Ok(())
 }
 
-/// Keep the store directory `0700` even when something created it with a
-/// broader mode.
+/// On Unix, keep the store directory at mode `0700` even when something
+/// created it with a broader mode.
 fn restrict_dir(dir: &Path) -> Result<(), OrbitError> {
     #[cfg(unix)]
     {

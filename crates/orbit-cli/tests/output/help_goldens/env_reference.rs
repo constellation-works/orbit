@@ -40,7 +40,7 @@ fn config_environment_reference_matches_registry() {
 
     assert!(
         table.contains(
-            "| `CARGO_DENY_DB_PATH` | Primary advisory database location for `scripts/cargo-deny.sh`; a non-empty value takes precedence over `ORBIT_CARGO_DENY_DB_PATH`. Orbit sets it for a sandboxed worker that may write. | If unset or empty, the wrapper uses `ORBIT_CARGO_DENY_DB_PATH`; if both are unset or empty, cargo-deny uses its own default location. | — |"
+            "| `CARGO_DENY_DB_PATH` | Primary advisory database location for `scripts/release/cargo-deny.sh`; a non-empty value takes precedence over `ORBIT_CARGO_DENY_DB_PATH`. Orbit sets it for a sandboxed worker that may write. | If unset or empty, the wrapper uses `ORBIT_CARGO_DENY_DB_PATH`; if both are unset or empty, cargo-deny uses its own default location. | — |"
         ),
         "the generated environment reference must document cargo-deny's database path precedence and default"
     );

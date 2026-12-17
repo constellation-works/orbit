@@ -1,10 +1,7 @@
 //! Monte Carlo scenario aggregation, including synthetic follow-up work.
 
-use orbit_common::Env;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-#[cfg(feature = "test-support")]
-use std::ffi::OsStr;
 use std::time::{Duration, Instant};
 
 use super::correction::{self, Correction};
@@ -14,8 +11,8 @@ use super::model::{self, Draw, FORECAST_SEED, ITERATIONS, Item, Resolved, Script
 use super::outcomes::{Episode, MAX_ATTEMPTS};
 use super::rework::{self, ForecastArrivalStream, GenerationLimit, RegressionRework};
 use super::schedule::{self, DrainStop, HORIZON_HOURS, Scenario, ScheduleState};
-use crate::application::statistics::SplitMix64;
 use crate::unit::admission::{ForecastAdmission, ForecastWait};
+use crate::unit::statistics::SplitMix64;
 
 /// Milliseconds an isolated test fixture's server substitutes for
 /// [`ARRIVALS_COMPUTE_BUDGET`]. Only dev-dependency builds with `test-support`
@@ -31,6 +28,7 @@ pub(super) const ARRIVALS_COMPUTE_BUDGET: Duration = Duration::from_secs(20);
 /// Nodes the arrival stream first draws, growing by [`ARRIVAL_BATCH_GROWTH`]
 /// each time a drain outruns them.
 const FIRST_ARRIVAL_BATCH: usize = 64;
+
 const ARRIVAL_BATCH_GROWTH: usize = 4;
 
 /// Resolved generation and compute bounds for one forecast simulation.
@@ -86,6 +84,10 @@ struct Outcome {
     tokens: Vec<Option<f64>>,
     usd: Vec<Option<f64>>,
     critical_path: Vec<Option<f64>>,
+    /// The critical path with regression-origin filing lag removed.
+    critical_path_unfiled: Vec<Option<f64>>,
+    /// Summed task-hours follow-ups waited to be filed.
+    detection_waits: Vec<Option<f64>>,
     parallelism: Vec<Option<f64>>,
     /// Per [`ForecastWait::ALL`] reason: summed task wait hours.
     waits: [Vec<Option<f64>>; schedule::WAITS],
@@ -128,6 +130,8 @@ impl Outcome {
             tokens: Vec::new(),
             usd: Vec::new(),
             critical_path: Vec::new(),
+            critical_path_unfiled: Vec::new(),
+            detection_waits: Vec::new(),
             parallelism: Vec::new(),
             waits: Default::default(),
             return_waits: Vec::new(),
@@ -170,10 +174,11 @@ impl Outcome {
             }
         }
         self.followups.push(run.waits.map(|_| run.followups as f64));
-        self.outside_horizon += run.outside_horizon;
         self.tokens.push(totals.tokens);
         self.usd.push(totals.usd);
         self.critical_path.push(run.critical_path);
+        self.critical_path_unfiled.push(run.critical_path_unfiled);
+        self.detection_waits.push(run.detection_wait);
         self.parallelism.push(run.parallelism);
         for (slot, values) in self.waits.iter_mut().enumerate() {
             values.push(run.waits.map(|waits| waits[slot]));
@@ -199,6 +204,11 @@ impl Outcome {
             return;
         }
         self.available += 1;
+        // Only complete draws sample the horizon: a draw without waits —
+        // including one capped by the regression-generation bound — is
+        // excluded from the available denominator, so its partial
+        // outside-horizon count must not reach the numerator either.
+        self.outside_horizon += run.outside_horizon;
         for (total, count) in self.setbacks.iter_mut().zip(run.setbacks) {
             *total += count;
         }
@@ -289,6 +299,10 @@ impl Outcome {
         waits.insert(
             "return".into(),
             model::forecast_quantiles(&mut self.return_waits),
+        );
+        waits.insert(
+            "regression_detection".into(),
+            model::forecast_quantiles(&mut self.detection_waits),
         );
         let available = self.available;
         let mean = |count: u64| {
@@ -387,6 +401,8 @@ impl Outcome {
             })),
             "effective_parallelism": model::forecast_quantiles(&mut self.parallelism),
             "critical_path_hours": model::forecast_quantiles(&mut self.critical_path),
+            "critical_path_without_filing_hours":
+                model::forecast_quantiles(&mut self.critical_path_unfiled),
             "wait_hours": waits,
             "completion_probability": whole(self.complete),
             "drain_probability": whole(self.drained),
@@ -430,6 +446,9 @@ impl Outcome {
             },
         });
         if !rework_supported || !arrivals_supported || cut.is_some() {
+            // Filing lag is a regression figure, so it is withheld with the
+            // others: absent evidence is unknown, not a measured zero.
+            result["wait_hours"]["regression_detection"] = json!({"p50": null, "p90": null});
             if cut.is_none() {
                 let mut baseline = result.clone();
                 if let Some(object) = baseline.as_object_mut() {
@@ -494,16 +513,9 @@ pub(super) struct Forecast {
 
 /// The wall-time budget of a scenario with arrivals: [`ARRIVALS_COMPUTE_BUDGET`]
 /// unless a test fixture substituted another through [`COMPUTE_BUDGET_ENV`].
-pub(super) fn arrivals_compute_budget(env: &Env) -> Duration {
-    #[cfg(not(feature = "test-support"))]
-    let _ = env;
-    #[cfg(feature = "test-support")]
-    if let Some(millis) = env
-        .orbit_test_forecast_compute_budget_ms()
-        .and_then(OsStr::to_str)
-        .and_then(|value| value.parse().ok())
-    {
-        return Duration::from_millis(millis);
+pub(super) fn arrivals_compute_budget(override_value: Option<Duration>) -> Duration {
+    if cfg!(feature = "test-support") {
+        return override_value.unwrap_or(ARRIVALS_COMPUTE_BUDGET);
     }
     ARRIVALS_COMPUTE_BUDGET
 }
@@ -764,6 +776,15 @@ pub(super) fn simulate_backlog_forecast(
                 run.truncated = true;
                 run.waits = None;
                 run.drained = None;
+                run.outside_horizon = 0;
+                // The capped bundle set is partial, so every schedule sample
+                // it shaped is withheld, as the scheduler withholds its own
+                // truncated runs.
+                run.critical_path = None;
+                run.critical_path_unfiled = None;
+                run.detection_wait = None;
+                run.parallelism = None;
+                run.return_wait = None;
                 run.rework = Draw::MISSING;
                 run.arrivals = Draw::MISSING;
             }

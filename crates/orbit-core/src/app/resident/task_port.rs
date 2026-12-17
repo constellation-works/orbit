@@ -3,17 +3,22 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{DecisionRequest, Task, TaskStatus};
 
+use super::archive::resident_task_archive_audit;
 use super::assignment::finish_resident_mandate_attachment;
 use super::comment::{ensure_resident_comment_redaction_safe, validate_resident_comment_write};
 use super::consensus_hold::ConsensusHold;
 use super::grant::apply_resident_grant_answer;
 use super::guard::{ResidentActionTicket, resident_task_update_audit};
 use super::read::check_resident_mandate;
-use crate::OrbitRuntime;
-use crate::app::task::{ResidentMandateAttachment, TaskResidentPort, TaskResidentTicket};
+use super::shortfall::resident_task_done_audit;
+use crate::app::task::{
+    ResidentMandateAttachment, ShortfallAcceptanceRecord, TaskResidentPort, TaskResidentTicket,
+};
+use crate::runtime::Run;
+use crate::runtime::{Host, Stored};
 
 /// Binds task's resident policy to the current workspace runtime.
-pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct TaskPort<'a>(pub(crate) &'a Run);
 
 impl TaskResidentPort for TaskPort<'_> {
     fn apply_resident_authority_decision_answer(
@@ -32,6 +37,10 @@ impl TaskResidentPort for TaskPort<'_> {
         actor_label: &str,
     ) -> Result<(), OrbitError> {
         ConsensusHold(self.0).apply_answer(request, answer_id, actor_label)
+    }
+
+    fn refuse_identity_in_text(&self, fields: &[(&str, &str)]) -> Result<(), OrbitError> {
+        super::blind::BlindSeats(self.0.host()).check_text(fields.iter().copied())
     }
 
     fn raise_consensus_as_resident(
@@ -104,6 +113,10 @@ impl TaskResidentPort for TaskPort<'_> {
         super::seat::ResidentSeats(self.0).ensure_stored_seat_mandate_allowed(task_id)
     }
 
+    fn landed_task_commit(&self, task_id: &str) -> Option<String> {
+        crate::unit::sweep_filing::landed_task_commit(self.0, task_id)
+    }
+
     fn apply_task_mandate_attachment(
         &self,
         task_id: &str,
@@ -117,6 +130,10 @@ impl TaskResidentTicket for ResidentActionTicket {
         ResidentActionTicket::cycle_scope(self)
     }
 
+    fn home_mandate(&self) -> Option<&str> {
+        ResidentActionTicket::home_mandate(self)
+    }
+
     fn task_update_audit(
         &self,
         task: &Task,
@@ -125,5 +142,25 @@ impl TaskResidentTicket for ResidentActionTicket {
         assess_held: &dyn Fn(&Task) -> Result<String, OrbitError>,
     ) -> Result<Option<String>, OrbitError> {
         resident_task_update_audit(self, task, status, tags, assess_held)
+    }
+
+    fn task_done_audit(
+        &self,
+        rt: &Stored,
+        task: &Task,
+        accept_shortfall: Option<&serde_json::Value>,
+        landed_commit: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Option<ShortfallAcceptanceRecord>, OrbitError> {
+        resident_task_done_audit(self, rt, task, accept_shortfall, landed_commit)
+    }
+
+    fn task_archive_audit(
+        &self,
+        rt: &Host,
+        task: &Task,
+        evidence: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<String, OrbitError> {
+        resident_task_archive_audit(self, rt, task, evidence, reason)
     }
 }

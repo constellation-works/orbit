@@ -43,20 +43,87 @@ fn global_only_workspace_key_refusal_points_to_global_config_and_leaves_workspac
         .set_value("machine.worker_cpu_quota", "16")
         .expect_err("a global-only key must be refused in the workspace config")
         .to_string();
-    let global_path_text = global_path.to_string_lossy();
-    let workspace_path_text = workspace_path.to_string_lossy();
+    let global_path_text = redact_home_dir(&global_path.display().to_string());
+    let workspace_path_text = redact_home_dir(&workspace_path.display().to_string());
     assert!(
-        refusal.contains(global_path_text.as_ref()),
+        refusal.contains(&global_path_text),
         "the refusal must identify the config file selected by --global: {refusal}"
     );
     assert!(
-        !refusal.contains(workspace_path_text.as_ref()),
+        !refusal.contains(&workspace_path_text),
         "the refusal must not identify the workspace file as the machine config: {refusal}"
     );
     assert_eq!(
         std::fs::read(&workspace_path).expect("read workspace config after refusal"),
         before,
         "refusing a global-only key leaves workspace config bytes unchanged"
+    );
+
+    let acts_refusal = store
+        .set_value("acts.host_workspace", "\"ws_host\"")
+        .expect_err("acts.host_workspace must be refused in the workspace config")
+        .to_string();
+    assert!(
+        acts_refusal.contains("--global") && acts_refusal.contains(&global_path_text),
+        "acts.host_workspace workspace write refusal must point to --global: {acts_refusal}"
+    );
+    assert_eq!(
+        std::fs::read(&workspace_path).expect("read workspace config after acts refusal"),
+        before
+    );
+
+    // Global `[acts]` loads cleanly, while `[acts]` in a workspace config file is refused.
+    std::fs::write(&global_path, "[acts]\nhost_workspace = \"ws_host\"\n")
+        .expect("write global acts");
+    let config_roots = ConfigRoots::new(roots.global.path(), roots.workspace.path());
+    let loaded = ResolvedConfig::load(&orbit_common::Env::capture(), &config_roots)
+        .expect("global [acts] loads");
+    assert_eq!(
+        loaded.snapshot.acts_host_workspace.as_deref(),
+        Some("ws_host")
+    );
+
+    // `acts.env_pass` is the names a `free_form` act may ask for: sorted,
+    // global only, and never an `ORBIT_*` name.
+    assert!(loaded.snapshot.acts_env_pass.is_empty());
+    std::fs::write(
+        &global_path,
+        "[acts]\nenv_pass = [\"GH_TOKEN\", \"CARGO_HOME\", \"GH_TOKEN\"]\n",
+    )
+    .expect("write global acts.env_pass");
+    let loaded = ResolvedConfig::load(&orbit_common::Env::capture(), &config_roots)
+        .expect("global acts.env_pass loads");
+    assert_eq!(loaded.snapshot.acts_env_pass, ["CARGO_HOME", "GH_TOKEN"]);
+    for (value, why) in [
+        ("[\"ORBIT_OPERATOR\"]", "never passed an ORBIT_* variable"),
+        ("[\"NOT A NAME\"]", "invalid variable name"),
+    ] {
+        std::fs::write(&global_path, format!("[acts]\nenv_pass = {value}\n"))
+            .expect("write a refused acts.env_pass");
+        let refusal = ResolvedConfig::load(&orbit_common::Env::capture(), &config_roots)
+            .expect_err("acts.env_pass must refuse the name")
+            .to_string();
+        assert!(refusal.contains(why), "{value}: {refusal}");
+    }
+    std::fs::write(&global_path, "[acts]\nhost_workspace = \"ws_host\"\n")
+        .expect("restore global acts");
+    let env_pass_refusal = store
+        .set_value("acts.env_pass", "[\"GH_TOKEN\"]")
+        .expect_err("acts.env_pass must be refused in the workspace config")
+        .to_string();
+    assert!(
+        env_pass_refusal.contains("--global"),
+        "acts.env_pass workspace write refusal must point to --global: {env_pass_refusal}"
+    );
+
+    std::fs::write(&workspace_path, "[acts]\nhost_workspace = \"ws_other\"\n")
+        .expect("write workspace acts");
+    let load_refusal = ResolvedConfig::load(&orbit_common::Env::capture(), &config_roots)
+        .expect_err("workspace [acts] section must fail load")
+        .to_string();
+    assert!(
+        load_refusal.contains("[acts]") && load_refusal.contains("global"),
+        "workspace [acts] load refusal must name [acts] and global config: {load_refusal}"
     );
 }
 
@@ -272,25 +339,6 @@ fn review_timing_writes_remain_readable_by_previous_readers() {
             );
         }
     }
-}
-
-#[test]
-fn removed_assistance_table_loads_as_a_deprecated_key() {
-    // [ORB-22808] Decision assistance was removed; a global `[assistance]`
-    // table with sub-tables still loads, warns and is ignored.
-    let roots = Roots::new();
-    let raw = "[assistance.limits]\nconcurrency = 4\n\
-         [assistance.budget]\nepoch = \"allocation_1\"\ntoken_ceiling = 500\n";
-    std::fs::write(roots.global_config(), raw).expect("write assistance tables");
-
-    roots.load();
-    let document: toml::Value = toml::from_str(raw).expect("parse assistance tables");
-    let compatibility = orbit_config::compatibility_config_keys_present(&document);
-    assert_eq!(
-        compatibility.iter().map(|key| key.key).collect::<Vec<_>>(),
-        ["assistance"]
-    );
-    assert!(orbit_config::unknown_config_keys_present(&document).is_empty());
 }
 
 #[test]

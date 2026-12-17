@@ -2,7 +2,7 @@
 title: Workspace Rename — Overview
 owner: daniel
 created_date: 2026-12-07
-updated_date: 2026-12-07
+updated_date: 2026-12-08
 last_validated: 2026-12-07
 status: Accepted
 stage: shipped
@@ -36,4 +36,6 @@ Project names often settle after exploration has already created tasks, comments
 
 ## Task References
 
-- ORB-33412: designed and implemented `orbit workspace rename`, retired-name forwarding with warnings, replica/routine/dashboard updates, and workspace rename audit events.
+- [ORB-33412] — designed and implemented `orbit workspace rename`, retired-name forwarding with warnings, replica/routine/dashboard updates, and workspace rename audit events.
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

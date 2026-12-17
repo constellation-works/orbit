@@ -344,18 +344,26 @@ fn a_self_skipped_host_run_holds_the_review() {
 
 /// A command outside the closed grammar, or carrying shell syntax, is
 /// refused with its typed reason and never reaches a shell; the review holds.
+/// A host run executes inside a detached checkout under the managed worktree
+/// root, which is removed afterwards, so a relative marker could never be
+/// seen. Each command that would run writes an absolute marker instead.
 fn a_host_sandbox_test_outside_the_grammar_is_refused_and_never_run() {
+    let home = PathBuf::from(std::env::var("HOME").expect("the isolated child's HOME"));
+    let marker = home.join("ran-outside-grammar");
+    assert!(!marker.exists(), "a fresh marker");
+    let touch = format!("touch '{}'", marker.display());
     for (command, reason) in [
         (
-            "cargo test -p orbit-exec --test probe; touch ran-outside-grammar",
+            format!("cargo test -p orbit-exec --test probe; {touch}"),
             HostEvidenceReason::ShellMetacharacter,
         ),
         (
-            "sh tests/host/probe.sh",
+            "sh tests/host/probe.sh".to_string(),
             HostEvidenceReason::CommandNotAllowed,
         ),
     ] {
-        let (leaf, attempt_id) = leaf_with_probe("touch ran-outside-grammar\n");
+        let command = command.as_str();
+        let (leaf, attempt_id) = leaf_with_probe(&format!("{touch}\n"));
         reviewer_needs_host(&leaf, &attempt_id, command, host_os());
         let held = leaf
             .settle()
@@ -377,13 +385,7 @@ fn a_host_sandbox_test_outside_the_grammar_is_refused_and_never_run() {
             "{command}: {:?}",
             certificate.escalation
         );
-        let repo = &leaf.pair.follower_repo;
-        assert!(!repo.join("ran-outside-grammar").exists(), "{command}");
-        let worktrees = repo.join(".git/orbit-host-evidence");
-        assert!(
-            !worktrees.exists() || std::fs::read_dir(&worktrees).unwrap().next().is_none(),
-            "{command}: nothing was checked out to run"
-        );
+        assert!(!marker.exists(), "{command}: the refused command ran");
     }
 }
 

@@ -95,15 +95,6 @@ pub struct DashboardRoute {
     pub target: RouteTarget,
 }
 
-/// The dashboard page a tray row or notification opens.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RouteTarget {
-    /// `#runs?run_id=`, the root-cause leaf when a parent echoed it.
-    Run(String),
-    /// `#tasks?open=`, the same task link the dashboard builds.
-    Task(String),
-}
-
 impl DashboardRoute {
     /// Stable native menu action carrying this route. Rebuilding or reordering
     /// the menu cannot reinterpret a queued click as a different task or run.
@@ -165,6 +156,15 @@ impl DashboardRoute {
         url.set_fragment(Some(&fragment));
         url
     }
+}
+
+/// The dashboard page a tray row or notification opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RouteTarget {
+    /// `#runs?run_id=`, the root-cause leaf when a parent echoed it.
+    Run(String),
+    /// `#tasks?open=`, the same task link the dashboard builds.
+    Task(String),
 }
 
 /// One announcement. `route` is set when a click should open one task or run;

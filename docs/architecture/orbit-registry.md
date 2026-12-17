@@ -3,6 +3,7 @@ type: context
 summary: "Architecture map for orbit-registry: what it owns, main modules, dependencies and entry points."
 last_validated: 2026-12-05
 tags: [architecture, orbit-registry]
+created_date: 2026-11-08
 ---
 
 # orbit-registry
@@ -20,7 +21,7 @@ This machine's `[machine]` identity, workspace catalog, checkout bindings, task-
 - Depends on (internal, production): `orbit-common`, `orbit-config`, `orbit-types`.
 - Depended on by: `orbit-cli`, `orbit-cmd`, `orbit-core`, `orbit-mcp`, `orbit-web`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

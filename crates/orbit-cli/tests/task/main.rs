@@ -8,33 +8,22 @@
 // Integration fixtures unwrap setup invariants.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+// The entry's directory is a Unix absolute path.
+#[cfg(unix)]
+mod act_check_cli;
+mod agents_cli;
 #[path = "../support/agents_fixture.rs"]
 mod agents_fixture;
-#[path = "../support/bound_server.rs"]
-mod bound_server;
-#[path = "../support/child_guard.rs"]
-mod child_guard;
-#[path = "../support/fixture_crew.rs"]
-mod fixture_crew;
-#[path = "../support/git_repo.rs"]
-mod git_repo;
-#[path = "../support/isolated_cli_fixture.rs"]
-mod isolated_cli_fixture;
-#[path = "../support/isolated_test.rs"]
-mod isolated_test;
-#[path = "../support/task_workspace.rs"]
-mod task_workspace;
-#[cfg(unix)]
-#[path = "../support/workflow_gate.rs"]
-mod workflow_gate;
-
-mod agents_cli;
 mod audit_cli;
 mod auto_task_lifecycle_cli;
 mod auto_task_listing_cli;
 #[cfg(unix)]
 mod auto_task_reset_deadline;
 mod auto_task_settings_cli;
+#[path = "../support/bound_server.rs"]
+mod bound_server;
+#[path = "../support/child_guard.rs"]
+mod child_guard;
 mod claimed_delivery_recovery;
 mod claimed_operator_comment;
 mod codebase_cli;
@@ -43,13 +32,24 @@ mod config_show_task_reads;
 mod context_selector_external_root;
 mod context_selector_worktree;
 mod crew_effort_admission;
+mod decision_act_cli;
 mod decision_cli;
 mod delivery_remote_source;
+#[path = "../support/fixture_crew.rs"]
+mod fixture_crew;
+#[cfg(unix)]
+mod free_form_act_cli;
 mod friction_lifecycle_cli;
 mod friction_references_cli;
 mod friction_tracing;
+#[path = "../support/git_repo.rs"]
+mod git_repo;
 #[cfg(unix)]
 mod hydrate_follower_observation;
+#[path = "../support/isolated_cli_fixture.rs"]
+mod isolated_cli_fixture;
+#[path = "../support/isolated_test.rs"]
+mod isolated_test;
 mod live_run_status;
 mod local_read_projections_cli;
 mod pilot_comments;
@@ -75,4 +75,9 @@ mod task_recheck_blocked_cli;
 mod task_registry_recovery;
 mod task_tags;
 mod task_trimmed_surface;
+#[path = "../support/task_workspace.rs"]
+mod task_workspace;
+#[cfg(unix)]
+#[path = "../support/workflow_gate.rs"]
+mod workflow_gate;
 mod write_preflight;

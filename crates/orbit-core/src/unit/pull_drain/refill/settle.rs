@@ -6,7 +6,6 @@ use orbit_engine::DispatchError;
 use orbit_types::workflow::{DrainAdmissionPass, PullAdmissionFit, PullBreaker};
 use serde_json::{Value, json};
 
-use super::super::drain::{BreakerGate, ReconciliationHold, breaker_gate, settle_breaker};
 use super::crews::crew_window;
 use super::gate::{AdmissionGate, PassLedger, PassWindow};
 use super::pass::{Pass, deterministic_failure};
@@ -14,6 +13,9 @@ use super::record::{PullPass, record_admission_fit, record_breaker, refused_sett
 use super::refusal::{RefusalInputs, no_runnable_crew_refusal, pass_refusal};
 use super::request::RequestTrail;
 use crate::unit::distributed::{OwnerAnswer, PullCrewWindow, PullPassRecord};
+use crate::unit::pull_drain::drain::{
+    BreakerGate, ReconciliationHold, breaker_gate, settle_breaker,
+};
 use crate::unit::pull_drain::settle::reclaim_settled_leaf_build_output;
 
 /// What the settlement phase worked out, for the report.
@@ -34,6 +36,44 @@ pub(super) struct Settled {
     unsettled: Option<usize>,
     unsettled_holding: bool,
     done: bool,
+}
+
+impl Settled {
+    /// What the engine reads of a finished pass.
+    fn answer(
+        &self,
+        gate: &AdmissionGate,
+        ledger: &PassLedger,
+        health: &DrainAdmissionPass,
+        refusal: Option<String>,
+        sleep_seconds: u64,
+    ) -> Value {
+        json!({
+            "admitted": ledger.admitted,
+            "unsettled": self.unsettled,
+            "admitting": ledger.admitting && !health.degraded,
+            "refusal": refusal,
+            "settlement_refused": self.settlement_refused,
+            "settlement_refused_holding": self.settlement_refused_holding,
+            "crews": self.crews,
+            "admission_fit": self.admission_fit,
+            "consecutive_failures": self.consecutive_failures,
+            "breaker": self.breaker,
+            "breaker_state": self.breaker_gate.as_str(),
+            "reclaimed_build_bytes": self.reclaimed_build_bytes,
+            "error": ledger.error,
+            "last_pass_error": health.last_pass_error,
+            "consecutive_pass_failures": health.consecutive_pass_failures,
+            "degraded": health.degraded,
+            "host_shutdown": gate.host_shutdown.as_ref().map(|shutdown| shutdown.describe()),
+            "resource_throttle": gate.resource.throttle,
+            "resource_telemetry_unknown": gate.resource.unknown,
+            "cancelling": false,
+            "done": self.done,
+            "wait": !self.done && sleep_seconds > 0,
+            "sleep_seconds": sleep_seconds,
+        })
+    }
 }
 
 /// The failure breaker as this pass leaves it.
@@ -135,7 +175,7 @@ impl Pass<'_, '_> {
             None => previous.cloned(),
         };
         if breaker.as_ref() != previous
-            && let Err(failure) = record_breaker(self.runtime, run_id, breaker.as_ref())
+            && let Err(failure) = record_breaker(self.runtime.stored(), run_id, breaker.as_ref())
         {
             ledger.note(failure);
         }
@@ -143,7 +183,7 @@ impl Pass<'_, '_> {
         // A half-open breaker that took no probe this pass names what it waits
         // for: the claims this drain carries that have not settled.
         let probe_waits_on = if state == BreakerGate::HalfOpen && ledger.admitted == 0 {
-            match crate::unit::distributed::pull_drain_admissions(self.runtime, run_id) {
+            match crate::unit::distributed::pull_drain_admissions(self.runtime.stored(), run_id) {
                 Ok(carried) => carried.len(),
                 Err(failure) => {
                     ledger.note(failure);
@@ -185,7 +225,7 @@ impl Pass<'_, '_> {
             },
         };
         if let Some(window) = crews.as_ref() {
-            super::super::crew_health::record_pool_crew_health(
+            crate::unit::pull_drain::crew_health::record_pool_crew_health(
                 self.runtime,
                 run_id,
                 self.input,
@@ -207,7 +247,7 @@ impl Pass<'_, '_> {
             .map(|fit| fit.as_ref().map(|fit| fit.record.clone()));
         if let Some(fit) = &admission_fit
             && let Err(failure) =
-                record_admission_fit(self.runtime, &self.refill.run_id, fit.as_ref())
+                record_admission_fit(self.runtime.stored(), &self.refill.run_id, fit.as_ref())
         {
             ledger.note(failure);
         }
@@ -271,7 +311,7 @@ impl Pass<'_, '_> {
             return done;
         }
         match crate::app::run::close_pull_window(
-            self.runtime,
+            self.runtime.stored(),
             &self.refill.run_id,
             self.refill.forwarded_expired,
         ) {
@@ -361,7 +401,7 @@ impl Pass<'_, '_> {
         // and readiness name it: an open breaker otherwise looks like an idle
         // owner.
         let health = crate::unit::distributed::record_pull_pass(
-            self.runtime,
+            self.runtime.stored(),
             &self.refill.run_id,
             PullPassRecord {
                 resource_throttle: gate.resource.throttle.clone(),
@@ -411,44 +451,6 @@ impl Pass<'_, '_> {
                 "{summary}",
             );
         }
-    }
-}
-
-impl Settled {
-    /// What the engine reads of a finished pass.
-    fn answer(
-        &self,
-        gate: &AdmissionGate,
-        ledger: &PassLedger,
-        health: &DrainAdmissionPass,
-        refusal: Option<String>,
-        sleep_seconds: u64,
-    ) -> Value {
-        json!({
-            "admitted": ledger.admitted,
-            "unsettled": self.unsettled,
-            "admitting": ledger.admitting && !health.degraded,
-            "refusal": refusal,
-            "settlement_refused": self.settlement_refused,
-            "settlement_refused_holding": self.settlement_refused_holding,
-            "crews": self.crews,
-            "admission_fit": self.admission_fit,
-            "consecutive_failures": self.consecutive_failures,
-            "breaker": self.breaker,
-            "breaker_state": self.breaker_gate.as_str(),
-            "reclaimed_build_bytes": self.reclaimed_build_bytes,
-            "error": ledger.error,
-            "last_pass_error": health.last_pass_error,
-            "consecutive_pass_failures": health.consecutive_pass_failures,
-            "degraded": health.degraded,
-            "host_shutdown": gate.host_shutdown.as_ref().map(|shutdown| shutdown.describe()),
-            "resource_throttle": gate.resource.throttle,
-            "resource_telemetry_unknown": gate.resource.unknown,
-            "cancelling": false,
-            "done": self.done,
-            "wait": !self.done && sleep_seconds > 0,
-            "sleep_seconds": sleep_seconds,
-        })
     }
 }
 

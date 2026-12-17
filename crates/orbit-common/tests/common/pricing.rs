@@ -1,5 +1,10 @@
-//  Embedded model pricing through the public lookup boundary. This separate
-//  area binary exercises the shipped table without process or state fixtures.
+//  Embedded model pricing through the public lookup boundary. This module of the
+//  common area binary exercises the shipped table without process or state fixtures.
+
+use chrono::DateTime;
+use chrono::Utc;
+use orbit_common::derive_cost_usd;
+use orbit_types::telemetry::TokenUsage;
 
 #[test]
 fn sonnet_5_5_prices_exclusive_token_buckets_from_launch_onward() {
@@ -361,6 +366,121 @@ fn gpt_5_6_sol_prices_the_august_21_cut_without_an_unpriced_gap() {
     }
 }
 
+// Reviewer decision (2026-12-08) [ORB-33998]: the $4/$20 promotion is available
+// at least through 2026-11-21, so its open period ends at 2026-11-22T00:00:00Z.
+// From that instant the standard $5/$30 rates apply, and the 272,001-token
+// prompt tier moves to $10/$45 at the same boundary.
+#[test]
+fn gpt_5_6_sol_moves_to_standard_rates_at_the_november_22_cutoff() {
+    let cutoff: DateTime<Utc> = "2026-11-22T00:00:00Z".parse().unwrap();
+    let before_cutoff = cutoff - chrono::Duration::seconds(1);
+    let after_cutoff: DateTime<Utc> = "2026-12-07T12:00:00Z".parse().unwrap();
+    let mixed = TokenUsage {
+        input: 100_000,
+        cache_read: 20_000,
+        cache_create: 30_000,
+        cache_create_1h: 40_000,
+        output: 5_000,
+    };
+    // (usage, promotional rates before the cutoff, standard rates from it)
+    let cases = [
+        (
+            TokenUsage {
+                input: 1_000_000,
+                ..Default::default()
+            },
+            4.0,
+            5.0,
+        ),
+        (
+            TokenUsage {
+                input: 1_000_000,
+                cache_read: 1_000_000,
+                ..Default::default()
+            },
+            0.4,
+            0.5,
+        ),
+        (
+            TokenUsage {
+                input: 1_000_000,
+                cache_create: 1_000_000,
+                ..Default::default()
+            },
+            5.0,
+            6.25,
+        ),
+        (
+            TokenUsage {
+                output: 1_000_000,
+                ..Default::default()
+            },
+            20.0,
+            30.0,
+        ),
+        (mixed.clone(), 0.498, 0.6475),
+    ];
+    // Each case is a complete stream in which no request reached the 272,001
+    // tier, so the tier cannot apply to its million-token totals.
+    for (usage, promotional, standard) in &cases {
+        assert_cost(
+            derive_cost_usd("gpt-5.6-sol", before_cutoff, usage, Some(&[])),
+            *promotional,
+            &format!("gpt-5.6-sol one second before the cutoff for {usage:?}"),
+        );
+        for at in [cutoff, after_cutoff] {
+            assert_cost(
+                derive_cost_usd("gpt-5.6-sol", at, usage, Some(&[])),
+                *standard,
+                &format!("gpt-5.6-sol at {at} for {usage:?}"),
+            );
+        }
+    }
+    // The 272,001-token tier keeps its boundary: a one-request run of exactly
+    // 272,001 prompt tokens prices at the October tier before the cutoff and at
+    // the standard long-context tier from it, while 272,000 stays short context.
+    let long = TokenUsage {
+        input: 272_001,
+        output: 1_000,
+        ..Default::default()
+    };
+    let short = TokenUsage {
+        input: 272_000,
+        output: 1_000,
+        ..Default::default()
+    };
+    assert_cost(
+        derive_cost_usd(
+            "gpt-5.6-sol",
+            before_cutoff,
+            &long,
+            Some(std::slice::from_ref(&long)),
+        ),
+        2.206_008,
+        "a 272,001-token gpt-5.6-sol request before the cutoff prices at the October tier",
+    );
+    assert_cost(
+        derive_cost_usd(
+            "gpt-5.6-sol",
+            cutoff,
+            &long,
+            Some(std::slice::from_ref(&long)),
+        ),
+        2.765_01,
+        "a 272,001-token gpt-5.6-sol request at the cutoff prices at the $10/$45 tier",
+    );
+    assert_cost(
+        derive_cost_usd(
+            "gpt-5.6-sol",
+            cutoff,
+            &short,
+            Some(std::slice::from_ref(&short)),
+        ),
+        1.39,
+        "a 272,000-token gpt-5.6-sol request at the cutoff stays at standard short-context rates",
+    );
+}
+
 // [ORB-25508] GPT-6.2 Astra launched 2026-11-17 at the published Standard
 // rates ($8 input / $0.40 cached / $10 cache writes / $40 output per million;
 // long-context $16 / $0.80 / $20 / $60 over 272K). The previous gpt-6-astra
@@ -427,6 +547,84 @@ fn gpt_6_2_astra_prices_published_rates_from_launch_onward() {
         ),
         1.256,
         "gpt-6.2-astra request over 272K input tokens",
+    );
+    assert!(
+        derive_cost_usd("gpt-6-astra", launch, &mixed, None).is_some(),
+        "historical gpt-6-astra invocations keep their price row"
+    );
+}
+
+// [ORB-35975] GPT-6.3 Astra launched 2026-12-11 at the published Standard
+// rates ($8 input / $0.40 cached / $10 cache writes / $40 output per million;
+// long-context $16 / $0.80 / $20 / $60 over 272K). The previous gpt-6.2-astra
+// and gpt-6-astra rows stay open for historical invocations.
+#[test]
+fn gpt_6_3_astra_prices_published_rates_from_launch_onward() {
+    let launch: DateTime<Utc> = "2026-12-11T00:00:00Z".parse().unwrap();
+    let mixed = TokenUsage {
+        input: 100_000,
+        cache_read: 20_000,
+        cache_create: 30_000,
+        cache_create_1h: 40_000,
+        output: 5_000,
+    };
+    assert_eq!(
+        derive_cost_usd(
+            "gpt-6.3-astra",
+            launch - chrono::Duration::seconds(1),
+            &mixed,
+            None
+        ),
+        None,
+        "launch pricing must not backdate costs"
+    );
+    // Gross input: the cache buckets sit inside `input`, so 10K tokens bill
+    // at the full input rate and each cache bucket at its own rate.
+    // 10K×$8 + 20K×$0.40 + 30K×$10 + 40K×$10 + 5K×$40, per million.
+    assert_cost(
+        derive_cost_usd("gpt-6.3-astra", launch, &mixed, None),
+        0.988,
+        "gpt-6.3-astra short-context rates",
+    );
+    assert_cost(
+        derive_cost_usd(
+            "gpt-6.3-astra",
+            launch,
+            &TokenUsage {
+                output: 1_000_000,
+                ..Default::default()
+            },
+            Some(&[]),
+        ),
+        40.0,
+        "gpt-6.3-astra output rate",
+    );
+    // A 300K-input request in a 350K-input run bills at the long-context tier.
+    let long_request = TokenUsage {
+        input: 300_000,
+        cache_read: 250_000,
+        output: 2_000,
+        ..TokenUsage::default()
+    };
+    let totals = TokenUsage {
+        input: 350_000,
+        cache_read: 290_000,
+        output: 3_000,
+        ..TokenUsage::default()
+    };
+    assert_cost(
+        derive_cost_usd(
+            "gpt-6.3-astra",
+            "2026-12-12T00:00:00Z".parse().unwrap(),
+            &totals,
+            Some(std::slice::from_ref(&long_request)),
+        ),
+        1.256,
+        "gpt-6.3-astra request over 272K input tokens",
+    );
+    assert!(
+        derive_cost_usd("gpt-6.2-astra", launch, &mixed, None).is_some(),
+        "historical gpt-6.2-astra invocations keep their price row"
     );
     assert!(
         derive_cost_usd("gpt-6-astra", launch, &mixed, None).is_some(),
@@ -505,4 +703,265 @@ fn gpt_6_2_sol_prices_published_rates_from_launch_onward() {
         derive_cost_usd("gpt-6.1-sol", launch, &mixed, None).is_some(),
         "historical gpt-6.1-sol invocations keep their price row"
     );
+}
+
+#[test]
+fn antigravity_basis_is_exclusive_independent_of_model_price() {
+    use orbit_common::model::pricing::normalize_provider_token_usage;
+    let at: DateTime<Utc> = "2026-12-13T00:00:00Z".parse().unwrap();
+    let usage = TokenUsage {
+        input: 10,
+        cache_read: 100,
+        output: 5,
+        ..Default::default()
+    };
+    for model in [
+        "gemini-4-neon-high",
+        "gemini-4-hydrogen-high",
+        "gemini-3.8-flash-high",
+        "gemini-4-carbon-high",
+        "gemini-4-argon-high",
+        "claude-opus-5-5-high",
+    ] {
+        assert_eq!(
+            normalize_provider_token_usage(Some("antigravity"), model, at, &usage),
+            Some(usage.clone())
+        );
+    }
+    assert_eq!(
+        normalize_provider_token_usage(Some("antigravity"), "gemini-3.8-flash", at, &usage),
+        Some(usage.clone())
+    );
+    assert_eq!(
+        normalize_provider_token_usage(Some("google"), "gemini-3.8-flash", at, &usage),
+        None
+    );
+    let gross = TokenUsage {
+        input: 110,
+        ..usage.clone()
+    };
+    assert_eq!(
+        normalize_provider_token_usage(Some("google"), "gemini-3.8-flash", at, &gross),
+        Some(usage)
+    );
+}
+
+#[test]
+fn audit_price_rows_cover_boundaries_and_rates() {
+    let cases = [
+        (
+            "gemini-4-hydrogen-high",
+            "2026-11-20T01:59:23.481858017Z",
+            1.5,
+            0.075,
+            1.5,
+            1.5,
+            7.5,
+            true,
+        ),
+        (
+            "gemini-4-neon-high",
+            "2026-11-20T01:59:29.866342188Z",
+            3.0,
+            0.15,
+            3.0,
+            3.0,
+            15.0,
+            true,
+        ),
+        (
+            "gemini-4-carbon-high",
+            "2026-11-22T23:21:19.266132551Z",
+            4.0,
+            0.2,
+            4.0,
+            4.0,
+            20.0,
+            true,
+        ),
+        (
+            "gemini-4-argon-high",
+            "2026-10-25T01:27:37.267872559Z",
+            4.0,
+            0.2,
+            4.0,
+            4.0,
+            20.0,
+            true,
+        ),
+        (
+            "gemini-3.8-flash-high",
+            "2026-09-03T00:00:00Z",
+            0.75,
+            0.075,
+            0.75,
+            0.75,
+            3.75,
+            true,
+        ),
+        (
+            "gemini-3.8-flash-high",
+            "2027-01-01T00:00:00Z",
+            1.5,
+            0.15,
+            1.5,
+            1.5,
+            7.5,
+            true,
+        ),
+        (
+            "claude-opus-5-5-high",
+            "2026-09-22T00:00:00Z",
+            4.0,
+            0.2,
+            5.0,
+            8.0,
+            20.0,
+            false,
+        ),
+        (
+            "gpt-5.6-luna",
+            "2026-09-22T00:00:00Z",
+            0.2,
+            0.02,
+            0.25,
+            0.25,
+            1.2,
+            true,
+        ),
+    ];
+    for (model, start, input, read, write, write_1h, output, gross) in cases {
+        let at: DateTime<Utc> = start.parse().unwrap();
+        let usage = TokenUsage {
+            input: if gross { 100_000 } else { 10_000 },
+            cache_read: 20_000,
+            cache_create: 30_000,
+            cache_create_1h: 40_000,
+            output: 5_000,
+        };
+        let expected = (10_000.0 * input
+            + 20_000.0 * read
+            + 30_000.0 * write
+            + 40_000.0 * write_1h
+            + 5_000.0 * output)
+            / 1_000_000.0;
+        assert_cost(derive_cost_usd(model, at, &usage, None), expected, model);
+        if model.starts_with("gemini-") {
+            let exclusive = TokenUsage {
+                input: 10_000,
+                ..usage.clone()
+            };
+            assert_cost(
+                orbit_common::model::pricing::derive_provider_cost_usd(
+                    Some("antigravity"),
+                    model,
+                    at,
+                    &exclusive,
+                    None,
+                ),
+                expected,
+                model,
+            );
+            assert_cost(
+                orbit_common::model::pricing::derive_provider_cost_usd(
+                    Some("google"),
+                    model,
+                    at,
+                    &usage,
+                    None,
+                ),
+                expected,
+                model,
+            );
+        }
+
+        let before = at - chrono::Duration::nanoseconds(1);
+        if model == "gpt-5.6-luna" {
+            assert_cost(
+                derive_cost_usd(model, before, &usage, None),
+                expected,
+                model,
+            );
+        } else if model == "gemini-3.8-flash-high" && start.starts_with("2027") {
+            assert_cost(derive_cost_usd(model, before, &usage, None), 0.08025, model);
+        } else {
+            assert_eq!(
+                derive_cost_usd(model, before, &usage, None),
+                None,
+                "{model} before first row"
+            );
+        }
+    }
+    let usage = TokenUsage {
+        output: 1_000_000,
+        ..Default::default()
+    };
+    for (time, expected) in [
+        ("2026-09-21T23:59:59Z", Some(1.2)),
+        ("2026-09-22T00:00:00Z", Some(1.2)),
+        ("2026-09-22T20:39:00Z", None),
+    ] {
+        assert_eq!(
+            derive_cost_usd("gpt-5.6-luna", time.parse().unwrap(), &usage, None),
+            expected
+        );
+    }
+}
+
+// Curated versioned fleet keys; aliases and retired models are checked separately.
+#[test]
+fn every_fleet_model_string_is_priced() {
+    let usage = TokenUsage {
+        input: 1_000,
+        output: 1_000,
+        ..Default::default()
+    };
+    let at: DateTime<Utc> = "2026-12-16T00:00:00Z".parse().unwrap();
+    for model in [
+        "claude-opus-5-5",
+        "claude-opus-5",
+        "claude-opus-4-8",
+        "claude-opus-4-8[1m]",
+        "claude-opus-4-7",
+        "claude-sonnet-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "claude-haiku-4-5-20251001",
+        "claude-fable-5",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "gpt-5.6-terra",
+        "gpt-6-sol",
+        "gpt-6.1-sol",
+        "gpt-6.2-sol",
+        "gpt-6-luna",
+        "gpt-6-astra",
+        "gpt-6.2-astra",
+        "gpt-6.3-astra",
+        "gpt-6.1-terra",
+        "gemini-3.5-flash",
+        "gemini-3.8-flash",
+        "grok-build",
+        "grok-4.5",
+        "grok-4.6",
+        "grok-4.7",
+        "gemini-4-hydrogen-high",
+        "gemini-4-neon-high",
+        "gemini-4-carbon-high",
+        "gemini-4-argon-high",
+        "gemini-3.8-flash-high",
+        "claude-opus-5-5-high",
+    ] {
+        assert!(
+            derive_cost_usd(model, at, &usage, None).is_some(),
+            "fleet model {model} is unpriced"
+        );
+    }
+    let historical = "2026-09-21T23:59:59Z".parse().unwrap();
+    for model in ["gpt-5.6-sol", "gpt-5.6-luna"] {
+        assert!(
+            derive_cost_usd(model, historical, &usage, None).is_some(),
+            "historical model {model} is unpriced"
+        );
+    }
 }

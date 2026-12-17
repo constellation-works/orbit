@@ -22,30 +22,30 @@ use super::*;
 const NAME: &str = "frozen-review";
 
 fn definition(workspace: &Workspace) -> orbit_types::workflow::AutoTaskDefinition {
-    workspace
-        .runtime
-        .run_tool(
-            "orbit.auto_task.add",
-            json!({
-                "name": NAME,
-                "schedule": {"deliveries_landed": {
-                    "branch": "main", "owner_machine": "fixture-machine", "threshold": 1,
-                    "max_wait_minutes": 10, "coverage": "landed_code_review_v1", "retries": 1,
-                }},
-                "template": {"title": "Review landed deliveries"},
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.auto_task.add",
+        json!({
+            "name": NAME,
+            "schedule": {"deliveries_landed": {
+                "branch": "main", "owner_machine": "fixture-machine", "threshold": 1,
+                "max_wait_minutes": 10, "coverage": "landed_code_review_v1", "retries": 1,
+            }},
+            "template": {"title": "Review landed deliveries"},
+        }),
+    )
+    .unwrap();
     orbit_core::app::auto_task::auto_task_toggle(&workspace.runtime, NAME, true).unwrap();
-    orbit_core::app::auto_task::auto_task_show(&workspace.runtime, NAME)
+    orbit_core::app::auto_task::auto_task_show(workspace.runtime.base(), NAME)
         .unwrap()
         .unwrap()
 }
 
 fn state(workspace: &Workspace) -> AutomationState {
-    let consumer = consumer_key(&workspace.runtime, "auto-task", NAME).unwrap();
+    let consumer = consumer_key(workspace.runtime.stored(), "auto-task", NAME).unwrap();
     workspace
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .read()
@@ -67,11 +67,12 @@ fn put_coverage(
     use orbit_types::task::TaskArtifact;
 
     let registry =
-        TaskRegistryStore::open(&task_registry_path(&workspace.runtime.global_root())).unwrap();
+        TaskRegistryStore::open(&task_registry_path(&workspace.runtime.base().global_root()))
+            .unwrap();
     let stores = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
-        workspace.runtime.workspace_id().unwrap(),
-        workspace.runtime.sqlite_store().unwrap(),
+        workspace.runtime.base().workspace_id().unwrap(),
+        workspace.runtime.stored().sqlite_store().unwrap(),
     )
     .unwrap()
     .task;
@@ -189,6 +190,7 @@ fn admit_incomplete_review(
         created_at: now,
         max_attempts: 2,
         retry_until: now + Duration::hours(1),
+        security: None,
     };
     let review = workspace.task("review the frozen batch");
     let attempt = BatchAttempt {
@@ -208,7 +210,7 @@ fn admit_incomplete_review(
     admitted.pending_commits = vec![after.commit.clone()];
     admitted.pending = vec![delivery];
     admitted.active = Some(attempt.clone());
-    let store = workspace.runtime.sqlite_store().unwrap();
+    let store = workspace.runtime.stored().sqlite_store().unwrap();
     assert!(
         store
             .write(|tx| orbit_automation::checkpoint::commit_state(tx, &base, &admitted, None))
@@ -237,10 +239,10 @@ fn end_run(workspace: &Workspace, review: &IncompleteReview, state: JobRunState)
         TaskReservationReleaseReason::RunTerminal,
     )
     .unwrap();
-    let blocked = task::get_task(&workspace.runtime, &review.review).unwrap();
+    let blocked = task::get_task(workspace.runtime.stored(), &review.review).unwrap();
     assert_eq!(blocked.status, TaskStatus::Blocked, "{blocked:?}");
     assert!(
-        task::get_task_history(&workspace.runtime, &review.review)
+        task::get_task_history(workspace.runtime.stored(), &review.review)
             .unwrap()
             .iter()
             .any(|entry| entry.event == "workflow_run_failed"),
@@ -279,11 +281,11 @@ fn an_incomplete_frozen_review_is_retried_on_the_same_batch_and_can_settle() {
     let now = incomplete.now;
     let batch = incomplete.batch.clone();
     let after = batch.through_inclusive.clone();
-    let store = workspace.runtime.sqlite_store().unwrap();
+    let store = workspace.runtime.stored().sqlite_store().unwrap();
     // The executor's run fails: the task blocks through the real
     // run-terminalization path.
     end_run(&workspace, &incomplete, JobRunState::Failed);
-    let review = task::get_task(&workspace.runtime, &incomplete.review).unwrap();
+    let review = task::get_task(workspace.runtime.stored(), &incomplete.review).unwrap();
 
     // Settlement claims attempt 2 over the same frozen batch.
     let settled = evaluate_auto_task(
@@ -412,7 +414,7 @@ fn an_operator_block_after_a_failed_frozen_review_is_not_that_failures_stop() {
             )
             .unwrap();
     }
-    let history = task::get_task_history(&workspace.runtime, &review.review).unwrap();
+    let history = task::get_task_history(workspace.runtime.stored(), &review.review).unwrap();
     assert_eq!(
         history
             .iter()

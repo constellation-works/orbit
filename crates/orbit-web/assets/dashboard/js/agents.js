@@ -57,7 +57,8 @@ const NOT_SCORED_REASONS = {
   infrastructure: "rework caused by infrastructure",
   no_cause: "rework with no recorded cause",
   spec: "problems caused by the task's spec",
-  unattributed: "no orchestrator attribution",
+  no_diff_expected: "no diff expected",
+  no_implementer: "no implementer to charge",
   no_run: "no implementation run to charge",
   no_review: "no settled review to charge",
   merge_reintroduced: "regressions a merge reintroduced",
@@ -86,6 +87,11 @@ let implementerTier = "";
 // default), all or interactive. Other roles ignore it.
 const EXECUTIONS = ["managed", "all", "interactive"];
 let execution = "managed";
+// Which reviewer work the Reviewers scorecard counts: PR review gate
+// settlements (the default, so gate crews are ranked against gate crews),
+// sweep review jobs, or both together. Other roles ignore it.
+const REVIEWS = ["gate", "sweep", "all"];
+let reviews = "gate";
 // The ranking rejects a count window, so its window stays its own. 7d and 30d
 // are also scorecard windows; 90d and all are ranking-only.
 const RANK_WINDOWS = ["7d", "30d", "90d", "all"];
@@ -93,11 +99,34 @@ let rankWindow = "30d";
 let rankLive = false;
 // The selected row of each role, as `rowKey(row)`.
 const selected = new Map();
+const narrowDetail = window.matchMedia("(max-width: 1800px)");
+let detailDialog = null;
+let detailTrigger = null;
+
+function closeDetail() {
+  if (detailDialog?.open) detailDialog.close();
+}
+
+narrowDetail.addEventListener("change", closeDetail);
 let countsRequest = 0;
 // "How the score works" and the attribution strip stay as the reader left them
 // across polls and roles.
 let howOpen = false;
 let stripOpen = false;
+const expandedPanels = new Set();
+
+function panelDisclosure(key, className, title, hint, children) {
+  const node = el("details", { class: `${className} agents-disclosure` }, [
+    el("summary", {}, [title, ...(hint ? [hint] : [])]),
+    ...children,
+  ]);
+  node.open = expandedPanels.has(key);
+  node.addEventListener("toggle", () => {
+    if (node.open) expandedPanels.add(key);
+    else expandedPanels.delete(key);
+  });
+  return node;
+}
 // The info hint beside the implementer tier control, whose text follows its state.
 let tierHint = null;
 
@@ -117,8 +146,12 @@ function executionParam(forRole) {
   return forRole === "implementers" ? `&execution=${encodeURIComponent(execution)}` : "";
 }
 
+function reviewsParam(forRole) {
+  return forRole === "reviewers" ? `&reviews=${encodeURIComponent(reviews)}` : "";
+}
+
 function scorecardPath(forRole, selectedWindow) {
-  return `/api/agents/${forRole}/scorecard?window=${encodeURIComponent(selectedWindow)}&min_support=${MIN_SUPPORT}${executionParam(forRole)}`;
+  return `/api/agents/${forRole}/scorecard?window=${encodeURIComponent(selectedWindow)}&min_support=${MIN_SUPPORT}${executionParam(forRole)}${reviewsParam(forRole)}`;
 }
 
 function attributionPath(selectedWindow) {
@@ -155,6 +188,7 @@ function crewsText(row) {
 }
 
 function resetView() {
+  closeDetail();
   clearTimeout(scanTimer);
   scanTimer = null;
   scorecard = null;
@@ -269,6 +303,13 @@ export function wireAgentControls() {
     syncExecutionSelector();
     fetchAndRenderAgents();
   });
+  wireAgentTablist("agents-reviews-selector", "[data-reviews]", (button) => {
+    const next = button.dataset.reviews;
+    if (!REVIEWS.includes(next) || next === reviews) return;
+    reviews = next;
+    syncReviewsSelector();
+    fetchAndRenderAgents();
+  });
   const tier = $("agents-tier");
   if (tier) {
     tierHint = common.pinnedInfoHint("");
@@ -331,6 +372,18 @@ function syncRankChrome() {
   const body = $(BODY_ID);
   if (body && !ranking) body.classList.remove("agents-body-rank");
   syncExecutionSelector();
+  syncReviewsSelector();
+}
+
+function syncReviewsSelector() {
+  const control = $("agents-reviews-control");
+  if (control) control.hidden = role !== "reviewers";
+  for (const button of document.querySelectorAll("#agents-reviews-selector [data-reviews]")) {
+    const on = button.dataset.reviews === reviews;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-selected", on ? "true" : "false");
+    button.tabIndex = on ? 0 : -1;
+  }
 }
 
 function syncExecutionSelector() {
@@ -404,8 +457,9 @@ export function fetchAndRenderAgents() {
   }
   refreshRoleCounts(activeRole, selectedWindow, revision);
   const activeExecution = execution;
+  const activeReviews = reviews;
   const current = () => role === activeRole && getWorkspaceRevision() === revision && agentWindow() === selectedWindow
-    && execution === activeExecution;
+    && execution === activeExecution && reviews === activeReviews;
   const panel = ROLE_PANELS[activeRole];
   return requestPanel(BODY_ID, path, () => Promise.all([fetchJson(path), fetchJson(attributionPath(selectedWindow)),
     activeRole === "implementers" ? fetchJson(`/api/agents/implementers/by-type?window=${encodeURIComponent(selectedWindow)}&min_support=${MIN_SUPPORT}${executionParam(activeRole)}`).catch(() => null) : null,
@@ -413,7 +467,8 @@ export function fetchAndRenderAgents() {
   ]), ([payload, strip, matrix]) => {
     if (!current()) return;
     if (!payload || payload.role !== activeRole || payload.requested_window !== selectedWindow
-      || (activeRole === "implementers" && (payload.execution ?? "managed") !== activeExecution)) {
+      || (activeRole === "implementers" && (payload.execution ?? "managed") !== activeExecution)
+      || (activeRole === "reviewers" && (payload.reviews ?? "all") !== activeReviews)) {
       console.error(`agent scorecard for ${payload && payload.role} ${payload && payload.requested_window} rejected under ${activeRole} ${selectedWindow}`);
       return;
     }
@@ -511,9 +566,52 @@ function syncSelection() {
 
 function selectRow(row) {
   const key = rowKey(row);
-  if (selected.get(role) === key) return;
-  selected.set(role, key);
-  render();
+  const wrap = document.querySelector(".agents-ranking .agents-table-wrap");
+  const scrollLeft = wrap?.scrollLeft || 0;
+  if (selected.get(role) !== key) {
+    selected.set(role, key);
+    render();
+  }
+  const ranking = document.querySelector(".agents-ranking");
+  const trigger = Array.from(ranking?.querySelectorAll(".agents-row") || [])
+    .find((item) => item.dataset.row === key)?.querySelector(".agents-row-select");
+  const updatedWrap = ranking?.querySelector(".agents-table-wrap");
+  if (updatedWrap) updatedWrap.scrollLeft = scrollLeft;
+  if (narrowDetail.matches && trigger) openDetail(trigger);
+}
+
+function openDetail(trigger) {
+  detailTrigger = trigger;
+  if (!detailDialog) {
+    detailDialog = el("dialog", { class: "agents-detail-dialog", "aria-label": "Agent details" });
+    detailDialog.addEventListener("close", () => {
+      const key = detailTrigger?.closest(".agents-row")?.dataset.row;
+      const current = Array.from(document.querySelectorAll(".agents-ranking .agents-row"))
+        .find((item) => item.dataset.row === key)?.querySelector(".agents-row-select");
+      (current || detailTrigger)?.focus({ preventScroll: true });
+      detailTrigger = null;
+    });
+    document.body.append(detailDialog);
+  }
+  updateDetailDialog();
+  if (!detailDialog.open) detailDialog.showModal();
+  detailDialog.querySelector(".agents-detail-close")?.focus({ preventScroll: true });
+}
+
+function updateDetailDialog() {
+  const row = selectedRow();
+  if (!detailDialog || !row) { closeDetail(); return; }
+  const detail = detailNode(row, { radarTooltipId: "agents-detail-dialog-radar-tooltip" });
+  detail.removeAttribute("id");
+  if (detailDialog.querySelector(".agents-detail")?.dataset.hash === detail.dataset.hash) return;
+  const scrollTop = detailDialog.scrollTop;
+  const close = common.escCloseButton("Close agent details (Esc)", {
+    className: "agents-detail-close",
+    onClick: closeDetail,
+  });
+  detail.querySelector(".agents-detail-head h3")?.after(close);
+  detailDialog.replaceChildren(detail);
+  detailDialog.scrollTop = scrollTop;
 }
 
 function number(value) {
@@ -576,7 +674,7 @@ function costUnavailableNote(row) {
     return "Cost per landed task is unavailable: cost coverage is not reported for this row, so priced and unpriced work cannot be told apart. It is shown only when every counted attempt is priced.";
   }
   const reasons = [];
-  if (missing > 0) reasons.push(`${plural(missing, "counted attempt")} ${missing === 1 ? "has" : "have"} no run`);
+  if (missing > 0) reasons.push(`${plural(missing, "counted attempt")} ${missing === 1 ? "has" : "have"} no local implementation telemetry or run`);
   if (unpriced > 0) reasons.push(`${plural(unpriced, "counted attempt")} ${unpriced === 1 ? "has" : "have"} no priced cost`);
   const landed = row.counts && row.counts.weighted_landed;
   if (!reasons.length && !(typeof landed === "number" && landed > 0)) reasons.push("there is no landed task to divide by");
@@ -759,6 +857,7 @@ function render() {
       ];
       if (ranking.some((row) => row.unjudged)) notes.push("unjudged rows are listed last, without a score.");
       if (role === "implementers") notes.push(`Counting ${EXECUTION_LABELS[scorecard.execution] || "managed"} tasks.`);
+      if (role === "reviewers") notes.push(`Counting ${REVIEWS_LABELS[scorecard.reviews] || "review gate settlements and review jobs"}; the fleet average covers only these.`);
       meta.append(common.pinnedInfoHint(notes.join("\n")));
     }
     meta.append(" · ", scanNode(scorecard));
@@ -785,8 +884,10 @@ function render() {
   nodes.push(howNode(), stripNode());
   if (role === "implementers" && scorecard.status === "ok") nodes.push(executionSplitNode());
   syncNodes(body, nodes);
+  if (detailDialog?.open) updateDetailDialog();
 }
 
+const REVIEWS_LABELS = { gate: "review gate settlements", sweep: "review jobs that filed findings", all: "review gate settlements and review jobs" };
 const EXECUTION_LABELS = { managed: "managed", all: "managed and interactive", interactive: "interactive" };
 
 // Interactive work per model and recorded effort, whatever the execution scope, so the
@@ -818,10 +919,8 @@ function executionSplitNode() {
     ])
     : el("p", { class: "agents-execution-none", text: `No interactive work in ${windowLabel()}: every counted task was worked by a job.` });
   if (shown.length) content.tabIndex = 0;
-  const node = el("section", { class: "agents-execution", "aria-label": "Interactive work by model and recorded effort" }, [
-    el("h3", {}, ["Interactive work by model and recorded effort", common.pinnedInfoHint("Tasks worked in an interactive session have no job run, so no cost, tokens or run time. They are left out of the counts above unless the execution control includes them; cost and run time always count managed tasks only.")]),
-    content,
-  ]);
+  const node = panelDisclosure("execution", "agents-execution", "Interactive work by model and recorded effort",
+    common.pinnedInfoHint("Tasks worked in an interactive session have no job run, so no cost, tokens or run time. They are left out of the counts above unless the execution control includes them; cost and run time always count managed tasks only."), [content]);
   node.dataset.key = "execution";
   node.dataset.hash = JSON.stringify([split, scorecard.since]);
   return node;
@@ -990,12 +1089,12 @@ function rankingNode(ranking) {
       class: "agents-row-select",
       type: "button",
       "aria-pressed": isSelected ? "true" : "false",
-      "aria-description": `Show ${rowLabel(row)} in the detail column. Crews: ${crewsText(row)}. Completed invocations: ${effortSummary(row)}. ${INVOCATION_POPULATION}`,
+      "aria-description": `Show details for ${rowLabel(row)}. Crews: ${crewsText(row)}. Completed invocations: ${effortSummary(row)}. ${INVOCATION_POPULATION}`,
     }, [
       el("span", { class: "agents-crew", text: rowLabel(row) }),
       el("span", { class: "agents-model", text: crewsText(row) }),
     ]);
-    select.addEventListener("click", () => selectRow(row));
+    select.addEventListener("click", (event) => { event.stopPropagation(); selectRow(row); });
     const tags = [...(row.unjudged ? [unjudgedTag()] : []), ...(panel && panel.rowTags ? panel.rowTags(row) : [])];
     if (tags.length) select.append(el("span", { class: "agents-tags" }, tags));
     const nameCell = el("th", { class: "agents-name" }, [select]);
@@ -1107,7 +1206,7 @@ function noReviewedDeliveries(term, row) {
 // A nonzero excess that the rounded display rates would hide stays on its
 // signed side. Roles without row.expected and unscored context axes retain
 // the fleet-median rate percentile with the fleet median on the middle ring.
-function radarNode(row) {
+function radarNode(row, tooltipId = "agents-radar-tooltip") {
   const axes = terms().map((term) => ({ ...term }));
   // Only count-valued context with a clear better direction may extend a
   // short role. Never turn hours, currency, percentages or matrices into axes.
@@ -1157,7 +1256,7 @@ function radarNode(row) {
     if (each.unjudged) return role === "pilots" ? "no assessed tasks or supported term" : "not judged yet";
     if (below(each)) return "too little evidence to compare";
     if (noReviewedDeliveries(axis, each)) return "no reviewed deliveries";
-    if (provisionalTerm(axis, each) || (axis.key === "missed_regressions" && each.provisional > 0)) return "provisional";
+    if (provisionalTerm(axis, each)) return "provisional";
     if (axis.key === "missed_scope_blocks" && scorecard.sources?.missed_scope_blocks?.available === false) return "unmeasured";
     if (!(units(axis, each) > 0)) return "no units";
     if (axis.unit && !(role === "implementers" && REVIEW_RATE_TERMS.has(axis.key)) && units(axis, each) < (scorecard.warning_min_support ?? scorecard.min_support)) return "below term support";
@@ -1271,7 +1370,9 @@ function radarNode(row) {
       if (coords) plot.append(svg("circle", { cx: coords[0], cy: coords[1], r: 3, class: `agents-radar-${series}` }));
     });
   }
-  const tooltip = el("p", { id: "agents-radar-tooltip", class: "agents-radar-tooltip", role: "status", text: "Hover or focus a vertex for its evidence." });
+  const tooltip = el("p", { id: tooltipId, class: "agents-radar-tooltip", role: "status", text: "Hover or focus a vertex for its evidence." });
+  // Size the shared slot for every possible disclosure at the current width.
+  const evidenceSlot = el("div", { class: "agents-radar-evidence" }, [tooltip]);
   const tableBody = el("tbody");
   const heading = (text, scope) => {
     const node = el("th", { text });
@@ -1291,13 +1392,17 @@ function radarNode(row) {
       ? `${number(count(axis, row))} raw (${referenceRate == null ? "expected unavailable" : `${number(expectedAxisCount)} expected`}); ${number(units(axis, row))} ${termUnit(axis)}`
       : `${number(count(axis, row))} raw; ${number(units(axis, row))} ${termUnit(axis)}`;
     const contribLabel = usesExpected ? "contribution" : "contribution vs fleet median";
-    const info = `${label}: agent ${ownText}; ${refBasis} ${refRateText}; weight ${weightText}; ${contribLabel} ${contributionText}; ${evidence}${reason ? `; gap: ${reason}` : ""}.`;
+    const provisionalNote = axis.key === "missed_regressions" && row.provisional > 0
+      ? `; ${row.provisional} of ${plural(row.units, "review")} provisional`
+      : "";
+    const info = `${label}: agent ${ownText}; ${refBasis} ${refRateText}; weight ${weightText}; ${contribLabel} ${contributionText}; ${evidence}${provisionalNote}${reason ? `; gap: ${reason}` : ""}.`;
+    evidenceSlot.append(el("p", { class: "agents-radar-tooltip is-evidence agents-radar-measure", "aria-hidden": "true", text: info }));
     // A gap has no value, so it gets no marker on the scale: not the rim, where
     // a best score sits, nor the centre, where a worst one does. Its hover and
     // focus target is the numbered endpoint instead.
     const hasValue = own != null;
     const [anchorX, anchorY] = point(axisIndex, hasValue ? own : 1.16);
-    const vertex = svg("g", { tabindex: 0, role: "button", "aria-label": info, "aria-describedby": "agents-radar-tooltip", class: `agents-radar-vertex${hasValue ? "" : " is-gap"}` });
+    const vertex = svg("g", { tabindex: 0, role: "button", "aria-label": info, "aria-describedby": tooltipId, class: `agents-radar-vertex${hasValue ? "" : " is-gap"}` });
     vertex.dataset.term = axis.key;
     vertex.append(svg("circle", { cx: anchorX, cy: anchorY, r: 12, class: "agents-radar-hit" }));
     if (hasValue) vertex.append(svg("circle", { cx: anchorX, cy: anchorY, r: 4, class: "agents-radar-marker" }));
@@ -1308,7 +1413,7 @@ function radarNode(row) {
     // No SVG <title>: the vertex is a button, and a native tooltip is refused
     // (STD-07 §R41). The accessible name is aria-label; the status line below
     // the plot shows the same evidence on hover and focus.
-    const disclose = () => { tooltip.textContent = info; };
+    const disclose = () => { tooltip.textContent = info; tooltip.classList.add("is-evidence"); };
     for (const event of ["mouseenter", "focus", "click"]) vertex.addEventListener(event, disclose);
     plot.append(vertex);
     labels.append(el("li", { class: axis.unscored ? "is-unscored" : "", text: label }));
@@ -1353,11 +1458,11 @@ function radarNode(row) {
       el("span", { class: "agents-radar-fleet-key", text: fleetKeyText }),
       ...(values.some(({ own }) => own == null) ? [el("span", { class: "agents-radar-gap-key", text: "No data (no marker)" })] : []),
     ]),
-    labels, tooltip, profile,
+    labels, evidenceSlot, profile,
   ]);
 }
 
-function detailNode(rankedRow) {
+function detailNode(rankedRow, { radarTooltipId = "agents-radar-tooltip" } = {}) {
   const row = rankedRow.allTierRow || rankedRow;
   const tierView = Boolean(rankedRow.allTierRow);
   const panel = ROLE_PANELS[role];
@@ -1439,7 +1544,7 @@ function detailNode(rankedRow) {
     ])] : []),
     el("p", { class: "agents-detail-raw", text: `${tierView ? "All tiers: " : ""}${rawText(row)}` }),
     ...(scoreNote ? [el("p", { class: "agents-detail-note" }, [el("span", { text: scoreNote.text }), common.pinnedInfoHint(scoreNote.detail)])] : []),
-    radarNode(row),
+    radarNode(row, radarTooltipId),
     el("h4", { text: tierView ? "All tiers score breakdown" : "Score breakdown" }),
     breakdown,
     el("h4", { text: tierView ? "Shown, not scored · all tiers" : "Shown, not scored" }),
@@ -1472,9 +1577,9 @@ function howNode() {
     el("summary", { text: "How the score works" }),
     list,
     el("p", { text: role === "implementers"
-      ? `The raw score starts at 100, then adds weight × (actual − expected) per 100 ${unit}, except first-pass accepts, review rejects and reviewer repairs, which use reviewed deliveries. Review expectations use only the row's reviewed tier mix, and no reviewed deliveries contributes nothing. A row with fewer than ${scorecard.review_min_support ?? 30} reviewed deliveries has those three terms provisional: counted, rated and shown, but left out of the raw score. Expected counts use the fleet's rates on the corresponding tier mix. Tiers with fewer than 30 fleet tasks pool with the largest tier. Landings count one each at every complexity. Tasks tagged no-diff-expected when an attempt was admitted are not implementer work and count nowhere here.`
+      ? `The raw score starts at 100, then adds weight × (actual − expected) per 100 ${unit}, except first-pass accepts, review rejects and reviewer repairs, which use reviewed deliveries. Review expectations use only the row's reviewed tier mix, and no reviewed deliveries contributes nothing. A row with fewer than ${scorecard.review_min_support ?? 30} reviewed deliveries has those three terms provisional: counted, rated and shown, but left out of the raw score. Expected counts use the fleet's rates on the corresponding tier mix. Sparse tiers retain their own observations while conservatively exchanging evidence with the nearest supported assessed tier, or with the supported-tier pool when no neighbour is available; if no tier is supported, they use a borrowing-weighted fleet pool. Landings count one each at every complexity. Tasks tagged no-diff-expected when an attempt was admitted are not implementer work and count nowhere here.`
       : `Each term's count becomes a rate per 100 ${unit}. The raw score is the sum of weight × rate over the terms; positive weights are credit and negative weights are problems.` }),
-    ...(role === "implementers" ? [el("p", { text: "Escaped regressions are scored: regression links with escape no_test, mostly delivery-review findings, at their severity weights (critical 8, high 4, medium 2, low 1, nit 0.25), weighted −0.5. Change size dominates regression risk, so their expected count uses fleet rates within the same tier and expected-size bucket. Expected size is the fleet median landed lines changed for the task's tier and type, never its own diff. Buckets double in size (under 2 lines, 2–4, 4–8, and so on); missing medians share an unknown-size bucket in their tier, without pooling tiers. A defect a pre-landing review already rejected or repaired counts once, as that verdict." }),
+    ...(role === "implementers" ? [el("p", { text: "Escaped regressions are scored: regression links with escape no_test, mostly delivery-review findings, at their severity weights (critical 8, high 4, medium 2, low 1, nit 0.25), weighted −0.5. Change size dominates regression risk, so their expected count is size-adjusted: the rate among the other rows for the same tier and expected-size bucket, falling back to other rows in the tier, then other rows overall, or zero without peers; the row's own escapes and observations are never in its expectation. Expected size is the fleet median landed lines changed for the task's tier and type, never its own diff. Buckets double in size (under 2 lines, 2–4, 4–8, and so on); missing medians share an unknown-size bucket in their tier. A defect a pre-landing review already rejected or repaired counts once, as that verdict." }),
       el("p", { text: "Diff economy is the median landed-task ratio of lines changed to the fleet median for that tier and type. Above 1 means larger diffs for comparable work. Missing data or a zero reference median is unavailable. It is shown, not scored; normalizing regressions by a crew's own diff would reward bloat. All tiers keeps the tier-mix score. A selected tier ranks its crew scores from the cell matrix, pulled toward 100 with 30 tasks of reference evidence, and hides rows without work in that tier. Detail evidence remains for all tiers." })] : []),
     ...ownUnitText(),
     el("p", { class: "agents-formula", text: `score = min(raw, (${unit} × raw + ${SMOOTHING} × fleet average) ÷ (${unit} + ${SMOOTHING}))` }),
@@ -1502,13 +1607,18 @@ function ownUnitText() {
 }
 
 function rolePanelNode(panel) {
-  const node = el("section", { class: `card card-dense agents-role-panel agents-role-panel-${role}`, "aria-label": panel.title }, [
-    el("header", { class: "agents-role-panel-head" }, [
-      el("h3", { text: panel.title }),
-      ...(panel.hint ? [common.pinnedInfoHint(panel.hint({ scorecard }))] : []),
-    ]),
-    ...panel.render({ scorecard, rows: rows(), roleHref, rerender: render }),
-  ]);
+  const className = `agents-role-panel agents-role-panel-${role}`;
+  const hint = panel.hint ? common.pinnedInfoHint(panel.hint({ scorecard })) : null;
+  const content = panel.render({ scorecard, rows: rows(), roleHref, rerender: render });
+  const node = panel === implementersPanel || panel === reviewersPanel
+    ? panelDisclosure(role, className, panel.title, hint, content)
+    : el("section", { class: `card card-dense ${className}`, "aria-label": panel.title }, [
+      el("header", { class: "agents-role-panel-head" }, [
+        el("h3", { text: panel.title }),
+        ...(hint ? [hint] : []),
+      ]),
+      ...content,
+    ]);
   node.dataset.key = "panel";
   node.dataset.hash = JSON.stringify([role, scorecard.rows, panel.hash ? panel.hash() : null]);
   return node;

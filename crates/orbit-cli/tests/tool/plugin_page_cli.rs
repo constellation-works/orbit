@@ -210,10 +210,35 @@ fn a_replaced_page_action_needs_fresh_cli_consent() {
         .timeout(Duration::from_secs(30))
         .build()
         .expect("HTTP client");
+    // An operator dashboard takes writes only from an enrolled browser: enrol
+    // this client with a ticket from `orbit web open`.
+    let port = origin.rsplit_once(':').expect("a port").1.to_string();
+    let opened = fixture
+        .command(["web", "open", "--no-open", "--port", &port])
+        .success_output();
+    let ticket_url = String::from_utf8(opened.stdout).expect("UTF-8 ticket URL");
+    let ticket = ticket_url
+        .trim()
+        .split_once("#press-ticket=")
+        .expect("a ticket URL")
+        .1;
+    let traded = client
+        .post(format!("{origin}/api/session"))
+        .header("origin", &origin)
+        .json(&json!({ "ticket": ticket }))
+        .send()
+        .expect("trade the ticket")
+        .json::<Value>()
+        .expect("trade JSON");
+    let press_token = traded["token"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a press token: {traded}"))
+        .to_string();
     let post = |path: &str, body: Value| {
         let response = client
             .post(format!("{origin}/api/plugins/pages/{path}"))
             .header("origin", &origin)
+            .header("x-orbit-press-token", &press_token)
             .json(&body)
             .send()
             .expect("dashboard request");

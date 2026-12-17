@@ -100,6 +100,30 @@ impl_test_host! {
 
 impl_test_host! {
     impl HostEnvironment for DeliveryHost {
+        fn hosted_bubblewrap_tests(
+            &self,
+            _repo: &Path,
+            number: u64,
+            head: &str,
+            final_pass: bool,
+        ) -> Res<Option<orbit_types::workflow::ObservedEvidence>> {
+            locked(&self.bubblewrap_calls).push((number, head.to_string(), final_pass));
+            locked(&self.bubblewrap_answers)
+                .pop_front()
+                .unwrap_or(Ok(None))
+        }
+
+        fn outstanding_owed_criteria(
+            &self,
+            task_id: &str,
+            _run_id: Option<&str>,
+        ) -> Res<Vec<usize>> {
+            Ok(locked(&self.owed_criteria)
+                .get(task_id)
+                .cloned()
+                .unwrap_or_default())
+        }
+
         fn required_validation_commands(&self) -> Vec<String> {
             locked(&self.required_commands).clone()
         }
@@ -177,6 +201,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for DeliveryHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 completion_hold_rules: locked(&self.completion_hold_rules).clone(),
                 host_os: *locked(&self.os),
                 validation_build_output_env: HostEnvironment::validation_subprocess_environment(
@@ -327,6 +352,10 @@ impl_test_host! {
                 update.status_note,
                 update.status_decision,
             ));
+            for artifact in update.upsert_artifacts {
+                locked(&self.artifacts)
+                    .insert((task_id.to_string(), artifact.path), artifact.content);
+            }
             locked(&self.comments)
                 .entry(task_id.to_string())
                 .or_default()
@@ -670,6 +699,7 @@ impl_test_host! {
                 task_id,
                 TaskAutomationUpdate {
                     append_history: vec![TaskHistoryEntry {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         event: FLAKY_VALIDATION_EVENT.into(),
@@ -740,8 +770,4 @@ impl_test_host! {
                 .unwrap_or(orbit_engine::StepRecoveryDecisionRead::Absent))
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for DeliveryHost {}
 }

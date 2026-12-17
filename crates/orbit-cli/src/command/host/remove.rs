@@ -15,10 +15,17 @@ pub struct HostRemoveArgs {
     pub force: bool,
 }
 
-pub(super) fn execute(args: HostRemoveArgs, global_root: &Path) -> CommandOut {
-    run(Command::Remove {
-        global_root: global_root.to_path_buf(),
-        host: args.host,
-        force: args.force,
-    })
+pub(super) fn execute(
+    env: &orbit_common::Env,
+    args: HostRemoveArgs,
+    global_root: &Path,
+) -> CommandOut {
+    run(
+        env,
+        Command::Remove {
+            global_root: global_root.to_path_buf(),
+            host: args.host,
+            force: args.force,
+        },
+    )
 }

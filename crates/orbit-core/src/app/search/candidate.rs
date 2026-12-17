@@ -5,12 +5,12 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use super::convert::lexical_task_hit;
-use super::filter::{SearchStatusFilters, resolve_task_statuses, task_has_all_tags};
+use super::filter::{ExcludeTags, SearchStatusFilters, resolve_task_statuses, task_has_all_tags};
 use super::{GlobalSearchHit, GlobalSearchParams};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskListFilter;
 use crate::app::task::task_selectors_contain_path;
+use crate::runtime::Stored;
 
 /// Ranked any-term chunks read per requested result by the partial-match fill.
 const OR_SCAN_CHUNKS_PER_RESULT: usize = 20;
@@ -22,6 +22,7 @@ pub(super) struct BranchContext<'a> {
     pub(super) status_filters: &'a SearchStatusFilters,
     pub(super) query: Option<&'a str>,
     pub(super) tag_filter: &'a [String],
+    pub(super) exclusion: &'a ExcludeTags,
     pub(super) limit: usize,
 }
 
@@ -29,14 +30,14 @@ pub(super) struct BranchContext<'a> {
 /// acquisition of the task store's commit boundary: a search used to take
 /// it once per hydrated hit.
 pub(super) fn task_branch(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     ctx: BranchContext<'_>,
 ) -> Result<Vec<GlobalSearchHit>, OrbitError> {
     task::in_task_read_section(rt, || task_branch_in_section(rt, ctx))
 }
 
 fn task_branch_in_section(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     ctx: BranchContext<'_>,
 ) -> Result<Vec<GlobalSearchHit>, OrbitError> {
     let BranchContext {
@@ -44,6 +45,7 @@ fn task_branch_in_section(
         status_filters,
         query,
         tag_filter,
+        exclusion,
         limit,
     } = ctx;
     let statuses = resolve_task_statuses(params, status_filters);
@@ -51,6 +53,7 @@ fn task_branch_in_section(
     let accepts = |task: &orbit_types::task::Task| {
         statuses.contains(&task.status)
             && (tag_filter.is_empty() || task_has_all_tags(task, tag_filter))
+            && !exclusion.excludes(&task.tags)
             && path.is_none_or(|path| task_selectors_contain_path(&task.context_files, path))
     };
 
@@ -77,12 +80,12 @@ fn task_branch_in_section(
 /// store judges every candidate from its envelope and hydrates just the
 /// page, instead of reading every task's bundle to discard most of them.
 fn accepted_task_page(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     tags: &[String],
     limit: usize,
     accepts: &dyn Fn(&orbit_types::task::Task) -> bool,
 ) -> Result<Vec<orbit_types::task::Task>, OrbitError> {
-    if rt.stored().task().held_by_owner() {
+    if rt.task().held_by_owner() {
         // The owner answers whole listings only.
         let tasks = if tags.is_empty() {
             task::list_tasks(rt)?
@@ -95,7 +98,7 @@ fn accepted_task_page(
             .take(limit)
             .collect());
     }
-    if !rt.stored().task().reads_visible() {
+    if !rt.task().reads_visible() {
         return Ok(Vec::new());
     }
     let page = rt.stores().tasks().query_task_rows(
@@ -151,7 +154,7 @@ fn accepted_task_page(
 /// status selection, so on a mostly terminal workspace the tasks a
 /// default search leaves out cost no read.
 fn lexical_task_candidates(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     query: &str,
     limit: usize,
     statuses: &[TaskStatus],
@@ -160,7 +163,7 @@ fn lexical_task_candidates(
     let candidate_limit = limit.saturating_mul(2).max(limit);
     let mut seen = BTreeSet::new();
     let mut candidates = Vec::with_capacity(candidate_limit);
-    let lexical = match rt.stores().lexical_index().store() {
+    let lexical = match rt.stores().lexical_index()?.store() {
         Ok(index) if index.has_source_kind(SOURCE_KIND_TASK)? => Some(index),
         _ => None,
     };
@@ -335,10 +338,10 @@ fn lexical_task_candidates(
 /// when the index cannot answer, or for a worker, which reads through
 /// its owner: every hit is then hydrated and judged by `accepts`.
 fn task_ids_in_statuses(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     statuses: &[TaskStatus],
 ) -> Result<Option<Vec<String>>, OrbitError> {
-    if rt.stored().task().held_by_owner() {
+    if rt.task().held_by_owner() {
         return Ok(None);
     }
     Ok(task::task_candidate_keys(
@@ -357,8 +360,8 @@ fn task_ids_in_statuses(
 /// canonical read would hash for every hit [ORB-14595]; a bundle a
 /// concurrent writer holds, or one that cannot be read, drops the hit as
 /// an unreadable task always has. A worker reads through its owner.
-fn lexical_hit_task(rt: &OrbitRuntime, id: &str) -> Option<orbit_types::task::Task> {
-    if rt.stored().task().held_by_owner() {
+fn lexical_hit_task(rt: &Stored, id: &str) -> Option<orbit_types::task::Task> {
+    if rt.task().held_by_owner() {
         return task::get_task(rt, id).ok();
     }
     task::get_listed_task_row(rt, id)

@@ -24,21 +24,31 @@ pub struct RoutineEnableArgs {
     pub name: String,
 }
 
+impl RoutineEnableArgs {
+    pub fn execute_without_runtime(
+        self,
+        env: &orbit_common::Env,
+        global_root: &Path,
+        core: Option<&Core>,
+    ) -> CommandOut {
+        set_enabled(env, global_root, core, self.name, true)
+    }
+}
+
 #[derive(Args)]
 pub struct RoutineDisableArgs {
     /// Routine name, as shown by `orbit routine list`.
     pub name: String,
 }
 
-impl RoutineEnableArgs {
-    pub fn execute_without_runtime(self, global_root: &Path, core: Option<&Core>) -> CommandOut {
-        set_enabled(global_root, core, self.name, true)
-    }
-}
-
 impl RoutineDisableArgs {
-    pub fn execute_without_runtime(self, global_root: &Path, core: Option<&Core>) -> CommandOut {
-        set_enabled(global_root, core, self.name, false)
+    pub fn execute_without_runtime(
+        self,
+        env: &orbit_common::Env,
+        global_root: &Path,
+        core: Option<&Core>,
+    ) -> CommandOut {
+        set_enabled(env, global_root, core, self.name, false)
     }
 }
 
@@ -47,7 +57,13 @@ impl RoutineDisableArgs {
 /// disable` authorization, writes the command audit row and runs the
 /// selection and atomic edit the dashboard toggle uses. The app reads the
 /// host's routine status only once the caller is admitted.
-fn set_enabled(global_root: &Path, core: Option<&Core>, name: String, enabled: bool) -> CommandOut {
+fn set_enabled(
+    env: &orbit_common::Env,
+    global_root: &Path,
+    core: Option<&Core>,
+    name: String,
+    enabled: bool,
+) -> CommandOut {
     let core = core.ok_or_else(|| {
         OrbitError::Execution(
             "routine enable/disable requires a workspace runtime for authorization and audit"
@@ -56,7 +72,8 @@ fn set_enabled(global_root: &Path, core: Option<&Core>, name: String, enabled: b
     })?;
     let statuses = {
         let global_root = global_root.to_path_buf();
-        Box::new(move || routine_statuses(&global_root))
+        let env = env.clone();
+        Box::new(move || routine_statuses(&env, &global_root))
     };
     let outcome = routine::exec(
         core,

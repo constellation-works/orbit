@@ -29,8 +29,9 @@ fn verdict_note(schema_version: u32) -> String {
     .to_string()
 }
 
-fn append_verdict(runtime: &crate::OrbitRuntime, task_id: &str, note: String) {
+fn append_verdict(runtime: &crate::runtime::Run, task_id: &str, note: String) {
     runtime
+        .stored()
         .stores()
         .task_records()
         .update(
@@ -38,6 +39,7 @@ fn append_verdict(runtime: &crate::OrbitRuntime, task_id: &str, note: String) {
             TaskRecordUpdateParams {
                 actor: "test".into(),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: FINDING_VERIFICATION_ACTOR.into(),
                     event: "finding_verified".into(),
@@ -84,7 +86,7 @@ fn unparseable_or_unsupported_newest_verdict_revives_no_older_verdict() {
         verdict_note(FINDING_VERIFICATION_SCHEMA_VERSION),
     );
     assert!(
-        task::finding_verification(&runtime, &task.id)
+        task::finding_verification(runtime.stored(), &task.id)
             .expect("read verdict")
             .is_some(),
         "the valid verdict is the latest"
@@ -92,7 +94,7 @@ fn unparseable_or_unsupported_newest_verdict_revives_no_older_verdict() {
 
     append_verdict(&runtime, &task.id, "not a verdict record".into());
     assert!(
-        task::finding_verification(&runtime, &task.id)
+        task::finding_verification(runtime.stored(), &task.id)
             .expect("read verdict")
             .is_none(),
         "an unparseable newest verdict revives no older verdict"
@@ -100,7 +102,7 @@ fn unparseable_or_unsupported_newest_verdict_revives_no_older_verdict() {
 
     append_verdict(&runtime, &task.id, verdict_note(99));
     assert!(
-        task::finding_verification(&runtime, &task.id)
+        task::finding_verification(runtime.stored(), &task.id)
             .expect("read verdict")
             .is_none(),
         "an unsupported schema version revives no older verdict"

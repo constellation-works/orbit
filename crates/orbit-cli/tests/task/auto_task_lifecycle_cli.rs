@@ -4,7 +4,8 @@
 use isolated_cli_fixture::Fixture;
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Output;
 
 use crate::isolated_cli_fixture;
 
@@ -23,6 +24,253 @@ pub(crate) fn operator_json(fixture: &Fixture, args: &[&str]) -> serde_json::Val
         .stdout
         .clone();
     serde_json::from_slice(&output).unwrap_or_else(|error| panic!("JSON for {args:?}: {error}"))
+}
+
+fn tool_run_auto_task_mint(
+    fixture: &Fixture,
+    workspace: &str,
+    name: &str,
+    acknowledge_unconditional: bool,
+) -> Output {
+    let input = serde_json::json!({
+        "action": "mint",
+        "workspace": workspace,
+        "name": name,
+        "acknowledge_unconditional": acknowledge_unconditional,
+    })
+    .to_string();
+    fixture
+        .command(&[
+            "tool",
+            "run",
+            "orbit.auto_task",
+            "--input",
+            &input,
+            "--format",
+            "json",
+        ])
+        .env("ORBIT_OPERATOR", "1")
+        .output()
+        .unwrap()
+}
+
+fn tool_output_json(output: &Output) -> serde_json::Value {
+    for stream in [&output.stdout, &output.stderr] {
+        if let Ok(value) = serde_json::from_slice(stream) {
+            return value;
+        }
+    }
+    panic!(
+        "tool output must be JSON; stdout: {}; stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn task_bundle_count(root: &Path, workspace_id: &str) -> i64 {
+    let registry = rusqlite::Connection::open_with_flags(
+        root.join("tasks/index.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    registry
+        .query_row(
+            "SELECT COUNT(*) FROM task_bundle_bindings WHERE workspace_id = ?1",
+            [workspace_id],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn tool_run_auto_task_mint_preserves_replica_refusal_precedence() {
+    const TEST: &str =
+        "auto_task_lifecycle_cli::tool_run_auto_task_mint_preserves_replica_refusal_precedence";
+    if crate::isolated_test::run_in_child(TEST) {
+        return;
+    }
+
+    let owner = Fixture::new();
+    let name = "fixture-mint-refusal-precedence";
+    owner.json(&[
+        "auto-task",
+        "add",
+        "--name",
+        name,
+        "--every-minutes",
+        "60",
+        "--title",
+        "Mint refusal precedence",
+        "--json",
+    ]);
+    let owner_selector = owner.repo.to_string_lossy().into_owned();
+
+    let unacknowledged = tool_run_auto_task_mint(&owner, &owner_selector, name, false);
+    assert!(!unacknowledged.status.success());
+    let refusal = tool_output_json(&unacknowledged);
+    assert_eq!(refusal["code"], "invalid_input", "{refusal}");
+    assert!(
+        refusal["error"]
+            .as_str()
+            .is_some_and(|message| message.contains(
+                "mint requires acknowledgement that schedule, enabled and dedupe are ignored"
+            )),
+        "{refusal}"
+    );
+
+    let minted = tool_run_auto_task_mint(&owner, &owner_selector, name, true);
+    assert!(
+        minted.status.success(),
+        "stdout: {}; stderr: {}",
+        String::from_utf8_lossy(&minted.stdout),
+        String::from_utf8_lossy(&minted.stderr)
+    );
+    let receipt = tool_output_json(&minted);
+    assert_eq!(receipt["workspace"], owner_selector, "{receipt}");
+    assert_eq!(receipt["action"], "mint", "{receipt}");
+    assert_eq!(receipt["kind"], "auto_task", "{receipt}");
+    assert_eq!(receipt["name"], name, "{receipt}");
+    assert_eq!(receipt["schema_version"], 1, "{receipt}");
+    let task_id = receipt["task_id"].as_str().expect("guarded task_id");
+    owner.json(&["task", "show", task_id, "--json"]);
+
+    let replica = Fixture::new_with_workspace_args(
+        &["--role", "replica", "--owner", "hm_fixture_owner"],
+        false,
+    );
+    let workspace = replica.json(&["workspace", "show", "--json"]);
+    let replica_id = workspace["workspace"]["id"]
+        .as_str()
+        .expect("replica workspace id");
+    assert!(
+        task_bundle_count(&replica.root, replica_id) == 0,
+        "replica fixture starts without task records"
+    );
+    replica.json(&["auto-task", "show", "friction-curation", "--json"]);
+    let replica_selector = replica.repo.to_string_lossy().into_owned();
+
+    for acknowledged in [false, true] {
+        let output = tool_run_auto_task_mint(
+            &replica,
+            &replica_selector,
+            "friction-curation",
+            acknowledged,
+        );
+        assert!(!output.status.success());
+        let refusal = tool_output_json(&output);
+        assert_eq!(refusal["code"], "capability_refused", "{refusal}");
+        assert!(
+            refusal["error"].as_str().is_some_and(|message| {
+                message.contains("replica checkout")
+                    && message.contains("workspace is owned by machine 'hm_fixture_owner'")
+            }),
+            "{refusal}"
+        );
+        assert_eq!(
+            task_bundle_count(&replica.root, replica_id),
+            0,
+            "acknowledged={acknowledged} must not create a task on a replica"
+        );
+    }
+}
+
+/// A padded absolute checkout path is accepted by `orbit tool run`. The acknowledged receipt
+/// echoes the selector exactly as sent; blank and missing selectors are refused and create no task.
+#[test]
+fn tool_run_auto_task_mint_echoes_padded_workspace_selector() {
+    const TEST: &str =
+        "auto_task_lifecycle_cli::tool_run_auto_task_mint_echoes_padded_workspace_selector";
+    if crate::isolated_test::run_in_child(TEST) {
+        return;
+    }
+
+    let owner = Fixture::new();
+    let name = "fixture-mint-padded-selector";
+    owner.json(&[
+        "auto-task",
+        "add",
+        "--name",
+        name,
+        "--every-minutes",
+        "60",
+        "--title",
+        "Mint padded selector",
+        "--json",
+    ]);
+    let padded = format!("  {}  ", owner.repo.to_string_lossy());
+    let task_count = || {
+        owner
+            .json(&["task", "list", "--json"])
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let before = task_count();
+
+    let minted = tool_run_auto_task_mint(&owner, &padded, name, true);
+    assert!(
+        minted.status.success(),
+        "stdout: {}; stderr: {}",
+        String::from_utf8_lossy(&minted.stdout),
+        String::from_utf8_lossy(&minted.stderr)
+    );
+    let receipt = tool_output_json(&minted);
+    assert_eq!(receipt["workspace"], padded, "{receipt}");
+    assert_eq!(receipt["action"], "mint", "{receipt}");
+    assert_eq!(receipt["kind"], "auto_task", "{receipt}");
+    assert_eq!(receipt["name"], name, "{receipt}");
+    let task_id = receipt["task_id"].as_str().expect("guarded task_id");
+    owner.json(&["task", "show", task_id, "--json"]);
+    assert_eq!(
+        task_count(),
+        before + 1,
+        "the padded selector mints one task"
+    );
+
+    let blank = tool_run_auto_task_mint(&owner, "   ", name, true);
+    assert!(!blank.status.success());
+    let refusal = tool_output_json(&blank);
+    assert_eq!(refusal["code"], "invalid_input", "{refusal}");
+    assert!(
+        refusal["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("`workspace` must not be empty")),
+        "{refusal}"
+    );
+    assert_eq!(task_count(), before + 1, "a blank selector creates no task");
+
+    let missing_input = serde_json::json!({
+        "action": "mint",
+        "name": name,
+        "acknowledge_unconditional": true,
+    })
+    .to_string();
+    let missing = owner
+        .command(&[
+            "tool",
+            "run",
+            "orbit.auto_task",
+            "--input",
+            &missing_input,
+            "--format",
+            "json",
+        ])
+        .env("ORBIT_OPERATOR", "1")
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    let refusal = tool_output_json(&missing);
+    assert!(
+        refusal["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("`workspace`")),
+        "{refusal}"
+    );
+    assert_eq!(
+        task_count(),
+        before + 1,
+        "a missing selector creates no task"
+    );
 }
 
 /// Settings failures must not publish a definition that blocks a repaired retry.
@@ -297,8 +545,8 @@ fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes
     let fixture = Fixture::new();
     let mut trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
-    let consumer = consumer_key(&runtime, "auto-task", &definition.name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", &definition.name).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let original = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -461,8 +709,8 @@ fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
     );
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
-    let consumer = consumer_key(&runtime, "auto-task", &definition.name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", &definition.name).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let original = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -574,8 +822,8 @@ fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let name = definition.name.as_str();
-    let consumer = consumer_key(&runtime, "auto-task", name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", name).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     assert!(
         store
             .read()
@@ -597,7 +845,7 @@ fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor
     ));
     fs::write(&ref_lock, "").unwrap();
 
-    let cursor_path = cursor_state_path(&runtime.paths().state_dir);
+    let cursor_path = cursor_state_path(&runtime.base().paths().state_dir);
     let mut cursors = cursor_store(&cursor_path).read().auto_task().get().unwrap();
     cursors.definitions.insert(
         name.to_string(),
@@ -695,8 +943,8 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let name = definition.name.as_str();
-    let consumer = consumer_key(&runtime, "auto-task", name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", name).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
 
     // Name a tool the registry does not hold. The definition write is refused
     // by the edit path, so the file is changed directly, as an operator would
@@ -735,6 +983,7 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
                 created_at: Utc::now(),
                 max_attempts: 1,
                 retry_until: Utc::now(),
+                security: None,
             },
             input_digest: format!("{batch_id}-input"),
             attempt: 1,
@@ -747,6 +996,7 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
         });
         let raw = serde_json::to_string(&state).unwrap();
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
@@ -933,7 +1183,7 @@ pub(crate) fn baselined_delivery_consumer(
     fixture: &Fixture,
     trigger: &serde_json::Value,
 ) -> (
-    orbit_core::runtime::OrbitRuntime,
+    orbit_core::runtime::Run,
     orbit_types::workflow::AutoTaskDefinition,
 ) {
     use chrono::Utc;
@@ -963,16 +1213,22 @@ pub(crate) fn baselined_delivery_consumer(
         "on",
         "--json",
     ]);
-    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&fixture.repo, Some(&fixture.root))
-        .unwrap();
+    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(
+        &orbit_common::Env::capture(),
+        &fixture.repo,
+        Some(&fixture.root),
+    )
+    .unwrap();
     assert!(roots.global_root.starts_with(fixture._temp.path()));
     assert!(roots.shared_root.starts_with(fixture._temp.path()));
-    let runtime = orbit_cmd::test_support::open_resolved_roots(roots)
-        .map(orbit_core::composition::Opening::into_runtime)
-        .unwrap()
-        .with_actor(ActorIdentity::human("fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_cmd::test_support::open_resolved_roots(roots)
+            .and_then(orbit_core::composition::Opening::into_run)
+            .unwrap(),
+        ActorIdentity::human("fixture"),
+    );
     let definition =
-        orbit_core::app::auto_task::auto_task_show(&runtime, "fixture-delivery-consumer")
+        orbit_core::app::auto_task::auto_task_show(runtime.base(), "fixture-delivery-consumer")
             .unwrap()
             .unwrap();
     // A configured origin is observed by fetching it. Publish the branch first
@@ -1071,8 +1327,8 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
     let fixture = Fixture::new();
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
-    let consumer = consumer_key(&runtime, "auto-task", &definition.name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", &definition.name).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let baseline = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -1092,7 +1348,8 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
     // The original consumer sorts after these 200 healthy states.
     for index in 0..200 {
         let mut healthy = baseline.clone();
-        healthy.consumer = consumer_key(&runtime, "auto-task", &format!("aaa-{index:03}")).unwrap();
+        healthy.consumer =
+            consumer_key(runtime.stored(), "auto-task", &format!("aaa-{index:03}")).unwrap();
         assert!(
             store
                 .write(
@@ -1101,7 +1358,7 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
                 .unwrap()
         );
     }
-    assert!(stalled_consumers(&runtime).unwrap().is_empty());
+    assert!(stalled_consumers(runtime.stored()).unwrap().is_empty());
     assert_eq!(doctor_row()["status"], "ok");
 
     let mut stalled = baseline.clone();
@@ -1121,7 +1378,7 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
             ))
             .unwrap()
     );
-    let listed = stalled_consumers(&runtime).unwrap();
+    let listed = stalled_consumers(runtime.stored()).unwrap();
     assert_eq!(
         listed.len(),
         1,
@@ -1134,7 +1391,7 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
 
     // A malformed later page must fail the scan rather than return the
     // healthy prefix or a partial list of stalls.
-    let conn = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let conn = rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     assert_eq!(
         conn.execute(
             "UPDATE automation_consumers SET state_json='invalid JSON' WHERE consumer=?1",
@@ -1143,7 +1400,7 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
         .unwrap(),
         1
     );
-    let error = stalled_consumers(&runtime).unwrap_err().to_string();
+    let error = stalled_consumers(runtime.stored()).unwrap_err().to_string();
     let row = doctor_row();
     assert_eq!(row["status"], "warning");
     assert!(row["message"].as_str().unwrap().contains(&error));
@@ -1162,8 +1419,8 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
     let fixture = Fixture::new();
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":1});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
-    let consumer = consumer_key(&runtime, "auto-task", &definition.name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", &definition.name).unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let baselined = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -1206,6 +1463,7 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
         created_at: now,
         max_attempts: 2,
         retry_until: now + chrono::Duration::hours(24),
+        security: None,
     };
     let mut admitted = baselined.clone();
     admitted.generation += 1;

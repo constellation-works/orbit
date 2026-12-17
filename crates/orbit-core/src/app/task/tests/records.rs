@@ -28,13 +28,13 @@ fn cas_failure_leaves_no_companion_edits_behind() {
         },
     )
     .expect("add task");
-    let history_before = task::get_task_history(&runtime, &task.id)
+    let history_before = task::get_task_history(runtime.stored(), &task.id)
         .expect("history")
         .len();
 
     // Document, artifact and history changes in one write whose status CAS
     // cannot hold: the task is in the backlog, not done.
-    let refused = runtime.stores().task_records().update(
+    let refused = runtime.stored().stores().task_records().update(
         &task.id,
         TaskRecordUpdateParams {
             actor: "test".into(),
@@ -47,18 +47,18 @@ fn cas_failure_leaves_no_companion_edits_behind() {
     );
     assert!(refused.is_err(), "{refused:?}");
 
-    let after = task::get_task(&runtime, &task.id).expect("task");
+    let after = task::get_task(runtime.stored(), &task.id).expect("task");
     assert_eq!(after.title, "Original title");
     assert_eq!(after.status, task.status);
     assert_eq!(
-        task::get_task_history(&runtime, &task.id)
+        task::get_task_history(runtime.stored(), &task.id)
             .expect("history")
             .len(),
         history_before,
         "no history entry landed"
     );
     assert!(
-        task::get_task_artifact(&runtime, &task.id, "cas-evidence.txt")
+        task::get_task_artifact(runtime.stored(), &task.id, "cas-evidence.txt")
             .expect("artifact read")
             .is_none(),
         "no artifact landed"
@@ -66,7 +66,7 @@ fn cas_failure_leaves_no_companion_edits_behind() {
 
     // An artifact-only write never reaches a history commit, but the CAS
     // still guards it.
-    let refused = runtime.stores().task_records().update(
+    let refused = runtime.stored().stores().task_records().update(
         &task.id,
         TaskRecordUpdateParams {
             actor: "test".into(),
@@ -77,7 +77,7 @@ fn cas_failure_leaves_no_companion_edits_behind() {
     );
     assert!(refused.is_err(), "{refused:?}");
     assert!(
-        task::get_task_artifact(&runtime, &task.id, "cas-evidence.txt")
+        task::get_task_artifact(runtime.stored(), &task.id, "cas-evidence.txt")
             .expect("artifact read")
             .is_none(),
         "an artifact-only CAS failure lands nothing"
@@ -119,7 +119,7 @@ fn concurrent_status_change_cannot_split_a_cas_guarded_write() {
     let (done_tx, done_rx) = mpsc::channel();
     let raced_inside = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let raced = raced_inside.clone();
-    super::super::records::BEFORE_HISTORY_COMMIT.with(|slot| {
+    crate::app::task::records::BEFORE_HISTORY_COMMIT.with(|slot| {
         *slot.borrow_mut() = Some(Box::new(move || {
             go_tx.send(()).expect("start racer");
             if done_rx.recv_timeout(Duration::from_secs(2)).is_ok() {
@@ -168,8 +168,8 @@ fn concurrent_status_change_cannot_split_a_cas_guarded_write() {
         result
     });
 
-    let after = task::get_task(&runtime, &task.id).expect("task");
-    let comments = task::get_task_comments(&runtime, &task.id).expect("comments");
+    let after = task::get_task(runtime.stored(), &task.id).expect("task");
+    let comments = task::get_task_comments(runtime.stored(), &task.id).expect("comments");
     match &result {
         Ok(_) => {
             assert_eq!(after.status, TaskStatus::Review);

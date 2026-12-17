@@ -151,14 +151,6 @@ struct CausalEvents {
     by_id: HashMap<String, CausalEvent>,
 }
 
-/// One causal link: its parent, and the step id (`step.started`) or
-/// activity name (`activity.started`) it names.
-struct CausalEvent {
-    step: bool,
-    parent: Option<String>,
-    name: Option<String>,
-}
-
 impl CausalEvents {
     fn from_rows(rows: Vec<V2AuditRunEventRow>) -> Self {
         let by_id = rows
@@ -204,6 +196,14 @@ impl CausalEvents {
         }
         None
     }
+}
+
+/// One causal link: its parent, and the step id (`step.started`) or
+/// activity name (`activity.started`) it names.
+struct CausalEvent {
+    step: bool,
+    parent: Option<String>,
+    name: Option<String>,
 }
 
 /// A launch event with the model it launched, before matching.

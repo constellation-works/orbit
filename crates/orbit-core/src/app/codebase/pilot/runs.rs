@@ -12,7 +12,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::inputs::pilot_steps;
 use super::wire::PilotRunStateView;
-use crate::OrbitRuntime;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 
 /// The most invocation records one run's identity read accepts; at the
 /// limit the read may be truncated, which cannot establish an identity.
@@ -83,14 +84,14 @@ struct RunRecord {
 
 impl RunRecord {
     /// The run's invocation records, read once.
-    fn invocations(&self, runtime: &OrbitRuntime) -> std::cell::RefMut<'_, Vec<PilotInvocation>> {
+    fn invocations(&self, runtime: &Stored) -> std::cell::RefMut<'_, Vec<PilotInvocation>> {
         std::cell::RefMut::map(self.invocations.borrow_mut(), |invocations| {
             invocations.get_or_insert_with(|| self.load_invocations(runtime))
         })
     }
 
     /// Total tokens of the run's recorded invocations.
-    fn pilot_run_tokens(&self, runtime: &OrbitRuntime) -> Option<u64> {
+    fn pilot_run_tokens(&self, runtime: &Stored) -> Option<u64> {
         let invocations = self.invocations(runtime);
         (!invocations.is_empty()).then(|| {
             invocations
@@ -108,7 +109,7 @@ impl RunRecord {
     /// it per receipt copies the whole batch for each of its tasks.
     fn with_state<R>(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         read: impl FnOnce(Option<&PilotRunStateView>) -> R,
     ) -> R {
         let mut slot = self.state.borrow_mut();
@@ -123,7 +124,7 @@ impl RunRecord {
         read(slot.as_ref().and_then(|state| state.as_ref()))
     }
 
-    fn load_invocations(&self, runtime: &OrbitRuntime) -> Vec<PilotInvocation> {
+    fn load_invocations(&self, runtime: &Stored) -> Vec<PilotInvocation> {
         load_run_invocations(runtime, &self.run.run_id)
     }
 
@@ -132,7 +133,7 @@ impl RunRecord {
     /// cannot be identified.
     fn invocation_for_pilot_receipt(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         steps: &[(String, String)],
         producing: &[usize],
         task_id: &str,
@@ -192,8 +193,9 @@ pub(crate) struct PilotRuns {
 }
 
 impl PilotRuns {
-    pub(crate) fn load(runtime: &OrbitRuntime) -> Self {
+    pub(crate) fn load(runtime: &Host) -> Self {
         let runs = runtime
+            .stored()
             .stores()
             .jobs()
             .list_job_runs_filtered(&JobRunQuery {
@@ -211,7 +213,7 @@ impl PilotRuns {
     /// Detail reads with linked receipts need only their recorded runs. A
     /// legacy receipt without a run id still needs the overlapping-run scan.
     pub(crate) fn load_for_receipts<'a>(
-        runtime: &OrbitRuntime,
+        runtime: &Host,
         run_ids: impl Iterator<Item = Option<&'a str>>,
     ) -> Self {
         let Some(ids) = run_ids.collect::<Option<BTreeSet<_>>>() else {
@@ -220,7 +222,7 @@ impl PilotRuns {
         let runs = ids
             .into_iter()
             .filter_map(
-                |id| match crate::app::run::get_job_run_backend(runtime, id) {
+                |id| match crate::app::run::get_job_run_backend(runtime.stored(), id) {
                     Ok(Some(run)) if run.job_id == TASK_PILOT_PIPELINE_JOB => Some(run),
                     Ok(_) => None,
                     Err(error) => {
@@ -233,7 +235,7 @@ impl PilotRuns {
         Self::from_runs(runtime, runs)
     }
 
-    fn from_runs(runtime: &OrbitRuntime, runs: Vec<JobRun>) -> Self {
+    fn from_runs(runtime: &Host, runs: Vec<JobRun>) -> Self {
         // Worker ids, rather than activity catalog names, name invocations.
         let steps = pilot_steps(runtime);
         let runs: Vec<RunRecord> = runs
@@ -284,7 +286,7 @@ impl PilotRuns {
     /// failed read as absent as before. Runs a receipt never names still
     /// cost their inputs; detail reads that loaded only their receipts'
     /// runs therefore skip this.
-    pub(crate) fn prefetch_attribution_inputs(&self, runtime: &OrbitRuntime) {
+    pub(crate) fn prefetch_attribution_inputs(&self, runtime: &Stored) {
         if self.prefetched.get() {
             return;
         }
@@ -379,7 +381,7 @@ impl PilotRuns {
     /// disambiguate overlapping runs by exact operation id in an apply report.
     pub(crate) fn attribute(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         task_id: &str,
         run_id: Option<&str>,
         at: DateTime<Utc>,
@@ -459,7 +461,7 @@ impl PilotRuns {
 /// components identity reads, oldest first. `None` when the batch read
 /// fails, so attribution falls back to the per-run detailed read.
 fn batch_invocations_by_run(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     by_run_id: &HashMap<String, usize>,
 ) -> Option<HashMap<String, Vec<PilotInvocation>>> {
     let workspace_id = runtime.stores().jobs().workspace_id().to_string();
@@ -493,7 +495,7 @@ fn batch_invocations_by_run(
 
 /// One run's invocation records, newest first. A truncated or failed read
 /// cannot establish an identity and reads as none.
-fn load_run_invocations(runtime: &OrbitRuntime, run_id: &str) -> Vec<PilotInvocation> {
+fn load_run_invocations(runtime: &Stored, run_id: &str) -> Vec<PilotInvocation> {
     match runtime.workspace_invocation_records(InvocationQuery {
         job_run_id: Some(run_id.to_string()),
         limit: PILOT_INVOCATION_LIMIT,

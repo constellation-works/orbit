@@ -3,7 +3,7 @@ type: design
 summary: "The task commit protocol, execution claims, task store, journal rows and bulk maintenance form separate units in orbit-store."
 tags: ["architecture-restructure", "orbit-store"]
 last_validated: 2026-12-06
-last_updated: 2026-12-06
+created_date: 2026-12-05
 ---
 
 # Spec: Splitting the store's task boundary
@@ -42,8 +42,8 @@ Three things follow from that.
     (STD-02 R39).
   - Before the split, the protocol, claim rules and task store in `boundary/` each
     called the other two ([Edges](#edges-to-cut)).
-  - `scripts/check-dependency-direction.sh` forbids `boundary` only from importing
-    `migrate`, and `scripts/check-architecture-map.py` does not read the `imports`
+  - `scripts/architecture/check-dependency-direction.sh` forbids `boundary` only from importing
+    `migrate`, and `scripts/architecture/check-architecture-map.py` does not read the `imports`
     clause of an architecture row.
 - **The store used to decide.** Before slice 6, every claim rule was an inherent method
   of `TaskCommitBoundary`; `TaskCoordination` now owns those rules. §7 says a rule moves

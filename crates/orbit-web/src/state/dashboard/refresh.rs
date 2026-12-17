@@ -2,10 +2,10 @@ use orbit_core::app::workspace::WorkspaceRuntimeBinding;
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
 
-use super::super::{
+use super::DashboardState;
+use crate::state::{
     CheckoutFingerprint, RefreshFailure, RegistryFingerprint, RegistrySource, checkout_fingerprints,
 };
-use super::DashboardState;
 
 impl DashboardState {
     /// Reload the registered workspace set from the authoritative registry and

@@ -55,7 +55,7 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
         return;
     }
     let mut fx = fixture();
-    let home_seat = fx.runtime.workspace_label();
+    let home_seat = fx.runtime.base().workspace_label();
     std::fs::write(
         fx.global.join("config.toml"),
         format!(
@@ -63,11 +63,11 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
         ),
     )
     .unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, _root) =
         super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing", "resting"]);
     let home_rt = fx.runtime.clone();
-    let store = home_rt.sqlite_store().unwrap();
+    let store = home_rt.stored().sqlite_store().unwrap();
 
     let (_, home) = seated(&fx, &home_seat, "Leader's work");
     let started = Utc::now();
@@ -435,13 +435,17 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
         ("dr-kept-election-typed", "resting"),
     ] {
         let task_id = request(&peers[1], id).task_id;
-        let history_before = task::get_task_history(&peers[1], &task_id).unwrap().len();
+        let history_before = task::get_task_history(peers[1].stored(), &task_id)
+            .unwrap()
+            .len();
         let refused = task::reverse_decision_answer(&operator, id, "human:fixture")
             .unwrap_err()
             .to_string();
         assert!(refused.contains("nothing was changed"), "{refused}");
         assert!(refused.contains("incumbent"), "{refused}");
-        let history_after = task::get_task_history(&peers[1], &task_id).unwrap().len();
+        let history_after = task::get_task_history(peers[1].stored(), &task_id)
+            .unwrap()
+            .len();
         assert_eq!(history_after, history_before);
         let after = request(&peers[1], id);
         assert_eq!(after.state, DecisionRequestState::Answered);
@@ -618,7 +622,7 @@ fn action_word_seat_names_are_reachable_on_election_ballots() {
         return;
     }
     let mut fx = fixture();
-    let home_seat = fx.runtime.workspace_label();
+    let home_seat = fx.runtime.base().workspace_label();
     std::fs::write(
         fx.global.join("config.toml"),
         format!(
@@ -626,11 +630,11 @@ fn action_word_seat_names_are_reachable_on_election_ballots() {
         ),
     )
     .unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, _root) =
         super::drain_status_read::add_host_workspaces(&mut fx, &["elect", "dispute", "appeal"]);
     let home_rt = fx.runtime.clone();
-    let store = home_rt.sqlite_store().unwrap();
+    let store = home_rt.stored().sqlite_store().unwrap();
 
     let (_, home) = seated(&fx, &home_seat, "Leader's work");
     let started = Utc::now();
@@ -836,7 +840,7 @@ fn checked_evidence_keeps_held_call_commands() {
         return;
     }
     let mut fx = fixture();
-    let home_seat = fx.runtime.workspace_label();
+    let home_seat = fx.runtime.base().workspace_label();
     std::fs::write(
         fx.global.join("config.toml"),
         format!(
@@ -844,11 +848,11 @@ fn checked_evidence_keeps_held_call_commands() {
         ),
     )
     .unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, _root) =
         super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing", "resting"]);
     let home_rt = fx.runtime.clone();
-    let store = home_rt.sqlite_store().unwrap();
+    let store = home_rt.stored().sqlite_store().unwrap();
 
     let (_, home) = seated(&fx, &home_seat, "Leader's work");
     let started = Utc::now();
@@ -964,7 +968,7 @@ fn disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window() {
         return;
     }
     let mut fx = fixture();
-    let home_seat = fx.runtime.workspace_label();
+    let home_seat = fx.runtime.base().workspace_label();
     std::fs::write(
         fx.global.join("config.toml"),
         format!(
@@ -972,7 +976,7 @@ fn disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window() {
         ),
     )
     .unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, _root) =
         super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing"]);
     let home_rt = fx.runtime.clone();
@@ -1092,6 +1096,7 @@ fn disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window() {
         replay_raised_at,
     );
     peers[0]
+        .stored()
         .stores()
         .task_history()
         .update_task_history(
@@ -1131,8 +1136,8 @@ fn disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window() {
 
     // The operator only gets it once a full leader interval has run from the
     // dispute, not from the original raise.
-    let task = task::get_task(&peers[0], &requester).unwrap();
-    let history = task::get_task_history(&peers[0], &requester).unwrap();
+    let task = task::get_task(peers[0].stored(), &requester).unwrap();
+    let history = task::get_task_history(peers[0].stored(), &requester).unwrap();
     let disputed_at = disputed.consensus_disputes()[0].at;
     let window = Duration::hours(orbit_types::workflow::CONSENSUS_READER_TIMEOUT_HOURS);
     assert!(disputed_at < original_expiry && original_expiry < disputed_at + window);
@@ -1169,7 +1174,7 @@ fn operator_naming_fences_elections_opened_during_naming() {
         return;
     }
     let mut fx = fixture();
-    let home_seat = fx.runtime.workspace_label();
+    let home_seat = fx.runtime.base().workspace_label();
     std::fs::write(
         fx.global.join("config.toml"),
         format!(
@@ -1177,11 +1182,11 @@ fn operator_naming_fences_elections_opened_during_naming() {
         ),
     )
     .unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, _root) =
         super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing", "resting"]);
     let home_rt = fx.runtime.clone();
-    let store = home_rt.sqlite_store().unwrap();
+    let store = home_rt.stored().sqlite_store().unwrap();
 
     let (_, home) = seated(&fx, &home_seat, "Leader's work");
     let started = Utc::now();
@@ -1390,7 +1395,7 @@ fn operator_naming_fences_elections_opened_during_naming() {
                 let _ = done_tx.send(());
                 res
             });
-            with_election_open_arrival_signal(&home_rt.global_root(), arrived_tx, || {
+            with_election_open_arrival_signal(&home_rt.base().global_root(), arrived_tx, || {
                 let hook_done_rx = Arc::clone(&done_rx);
                 let Outcome::LeaderNamed(named) = with_operator_naming_withdrawal_checkpoint(
                     move || {
@@ -1455,7 +1460,7 @@ fn operator_naming_keeps_elections_when_the_shift_lapses_before_commit() {
         return;
     }
     let mut fx = fixture();
-    let home_seat = fx.runtime.workspace_label();
+    let home_seat = fx.runtime.base().workspace_label();
     std::fs::write(
         fx.global.join("config.toml"),
         format!(
@@ -1463,11 +1468,11 @@ fn operator_naming_keeps_elections_when_the_shift_lapses_before_commit() {
         ),
     )
     .unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, _root) =
         super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing", "resting"]);
     let home_rt = fx.runtime.clone();
-    let store = home_rt.sqlite_store().unwrap();
+    let store = home_rt.stored().sqlite_store().unwrap();
 
     let (_, home) = seated(&fx, &home_seat, "Leader's work");
     let started = Utc::now();
@@ -1553,7 +1558,7 @@ fn operator_naming_keeps_elections_when_the_shift_lapses_before_commit() {
         assert_eq!(store.consensus_lease().unwrap().unwrap(), before);
         assert_eq!(request(&peers[1], &open).state, DecisionRequestState::Open);
     };
-    let control = |rt: &OrbitRuntime, task_id: &str, action: &str| {
+    let control = |rt: &Run, task_id: &str, action: &str| {
         super::call(
             rt,
             "orbit.resident.control",

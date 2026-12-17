@@ -7,38 +7,40 @@ use super::*;
 
 fn mixed_host_lock_readiness() {
     let (_root, owner) = runtime_on(HostOs::Linux, POOL);
-    let owner = owner.with_registered_host_oses([("hm_mac".to_string(), HostOs::Macos)]);
+    let owner = orbit_core::runtime::with_registered_host_oses(
+        owner,
+        [("hm_mac".to_string(), HostOs::Macos)],
+    );
     let second = add(&owner, "mixed-second-holder", Some("sol"), &[]).unwrap();
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": second.id, "status": "in-progress", "model": "codex"}),
-        )
-        .unwrap();
-    let second = task::get_task(&owner, &second.id).unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &owner,
+        "orbit.task.update",
+        json!({"id": second.id, "status": "in-progress", "model": "codex"}),
+    )
+    .unwrap();
+    let second = task::get_task(owner.stored(), &second.id).unwrap();
     let holder = add(&owner, "mixed-holder", Some("sol"), &[]).unwrap();
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": holder.id, "status": "in-progress", "model": "codex",
-            }),
-        )
-        .unwrap();
-    let holder = task::get_task(&owner, &holder.id).unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &owner,
+        "orbit.task.update",
+        json!({
+            "id": holder.id, "status": "in-progress", "model": "codex",
+        }),
+    )
+    .unwrap();
+    let holder = task::get_task(owner.stored(), &holder.id).unwrap();
     let waiting = add(&owner, "mixed-waiter", Some("sol"), &["os:macos"]).unwrap();
-    owner
-        .run_tool(
+    orbit_core::adapter::tool_execution::run_tool(&owner,
             "orbit.task.update",
             json!({
                 "id": waiting.id, "context_files": [holder.context_files[0], second.context_files[0]], "model": "codex",
             }),
         )
         .unwrap();
-    let waiting = task::get_task(&owner, &waiting.id).unwrap();
+    let waiting = task::get_task(owner.stored(), &waiting.id).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(
@@ -52,7 +54,7 @@ fn mixed_host_lock_readiness() {
     jobs.mark_job_run_running(&run.run_id, chrono::Utc::now(), std::process::id())
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &owner,
+        owner.stored(),
         &run.run_id,
         &PipelineState::new(
             run.run_id.clone(),
@@ -61,7 +63,8 @@ fn mixed_host_lock_readiness() {
         ),
     )
     .unwrap();
-    let connection = rusqlite::Connection::open(owner.global_root().join("orbit.db")).unwrap();
+    let connection =
+        rusqlite::Connection::open(owner.base().global_root().join("orbit.db")).unwrap();
     let capability = ExecutorCapability {
         os: Some(HostOs::Macos),
         browser_kit: true,
@@ -69,7 +72,9 @@ fn mixed_host_lock_readiness() {
     };
     let seed = |capability: &ExecutorCapability, age: i64| {
         connection.execute("INSERT OR REPLACE INTO executor_census(workspace_id, machine_id, capability_json, run_id, seen_at) VALUES (?1, 'hm_mac', ?2, 'mac-drain', ?3)",
-            rusqlite::params![owner.workspace_id().unwrap(), serde_json::to_string(capability).unwrap(),
+            rusqlite::params![
+                owner.base().workspace_id().unwrap(),
+                 serde_json::to_string(capability).unwrap(),
                 (chrono::Utc::now() - chrono::Duration::seconds(age)).to_rfc3339()]).unwrap();
     };
     let read = || {
@@ -139,18 +144,18 @@ fn mixed_host_lock_readiness() {
     // that the follower can pass every other admission gate.
     jobs.finalize_job_run(&run.run_id, JobRunState::Success, chrono::Utc::now(), None)
         .unwrap();
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": holder.id, "status": "backlog", "model": "codex"}),
-        )
-        .unwrap();
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": second.id, "status": "backlog", "model": "codex"}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &owner,
+        "orbit.task.update",
+        json!({"id": holder.id, "status": "backlog", "model": "codex"}),
+    )
+    .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &owner,
+        "orbit.task.update",
+        json!({"id": second.id, "status": "backlog", "model": "codex"}),
+    )
+    .unwrap();
     let free = read();
     assert_eq!(free["reason"], "follower_admission_pending", "{free}");
     assert_eq!(free["eligible"], false);

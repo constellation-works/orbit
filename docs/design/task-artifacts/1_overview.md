@@ -114,7 +114,7 @@ The core cutover is shipped (legacy-backend removal `e9582ebafee9342ec38d663e4d5
 | V2 bundle primitives (file layout, atomic writes, JSONL append) | [crates/orbit-store/src/driver/file/task_bundle/](../../../crates/orbit-store/src/driver/file/task_bundle/) | Done: [ORB-10466], [ORB-11349] |
 | V2 task backend adapter (create/get/list/search/mutations) | [crates/orbit-store/src/task/](../../../crates/orbit-store/src/task/) | Done: [ORB-11205], [ORB-15856] |
 | Home registry: allocator, workspace bindings, generated indexes | [crates/orbit-store/src/repository/task_index/](../../../crates/orbit-store/src/repository/task_index/), schema in [crates/orbit-store/src/driver/sqlite/task_index/](../../../crates/orbit-store/src/driver/sqlite/task_index/) | Done: [ORB-10721], [ORB-11205], [ORB-28381] |
-| V2 runtime wiring (`build_v2_task_backends`) | [crates/orbit-runtime/src/builder.rs](../../../crates/orbit-runtime/src/builder.rs) | — |
+| V2 runtime wiring (`build_v2_task_backends`) | [crates/orbit-runtime/src/stored/open.rs](../../../crates/orbit-runtime/src/stored/open.rs) | — |
 | Local task store and canonical lookup | [2_design.md §6](./2_design.md#6-local-task-store-and-canonical-lookup) | — |
 | Task ID local-only doctrine after graph attribution removal | [docs/principles/01-positioning.md](../../principles/01-positioning.md) | [T20260506-11] |
 | V2 task bundle contract | [specs/task-bundle-v2.md](./specs/task-bundle-v2.md) | — |

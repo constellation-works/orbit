@@ -4,8 +4,9 @@
 
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
-    DASHBOARD_TASK_PILOT_ADMISSION, DASHBOARD_TASK_POST_DEPLOY, DASHBOARD_TASK_REQUEUE,
-    DASHBOARD_TASK_SETTLE_MERGED, GovernedOperation, agent_context_declared,
+    DASHBOARD_TASK_CLOSE, DASHBOARD_TASK_NEXT_STEP_RUN, DASHBOARD_TASK_PILOT_ADMISSION,
+    DASHBOARD_TASK_POST_DEPLOY, DASHBOARD_TASK_REQUEUE, DASHBOARD_TASK_SETTLE_MERGED,
+    DESKTOP_TASK_EDIT, GovernedOperation, agent_context_declared,
 };
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
@@ -20,6 +21,7 @@ use super::{
     Archive, Command, DashboardAction, DashboardOperation, DashboardWrite, Outcome, Publication,
     Read, Rechecked, SettleMerged, Shown, TaskRunReadPort, Written,
 };
+use crate::Core;
 use crate::app::exec::Caller;
 use crate::app::exec::Operation;
 use crate::app::task;
@@ -28,8 +30,8 @@ use crate::app::task::{
     TaskWriteMetadata, TaskWriteResponsePolicy, task_write_response_from_tool_answer,
     task_write_response_json, with_task_write_provenance,
 };
-use crate::application::contracts::ToolInvocationPort;
-use crate::{Core, OrbitRuntime};
+use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Run;
 
 /// The operation `command` performs: the names its governance rows and its
 /// audit row are keyed on. The audit names are the ones the command line
@@ -106,7 +108,7 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
         },
         Command::Record(write) => {
             let operation = unlisted(write.verb).target(None, write.target_id.clone());
-            apply_dashboard_governance(operation, write)
+            apply_dashboard_governance(operation, write.as_ref())
         }
         Command::Read(read) => unlisted(match read {
             Read::Pages { .. } => "list",
@@ -114,7 +116,9 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
             Read::Rows(_) => "list",
             Read::Locks => "locks-list",
             Read::CompletionByComplexity => "completion-by-complexity",
+            Read::NextStep { .. } => "next-step-show",
         }),
+        Command::ActCheck { .. } => Operation::command("act", "check"),
     }
 }
 
@@ -122,10 +126,13 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
 /// admission before request parsing or workspace work.
 pub(super) fn dashboard_operation(operation: DashboardOperation) -> Operation {
     let subcommand = match operation {
+        DashboardOperation::Close => "close",
         DashboardOperation::Requeue => "requeue",
         DashboardOperation::SettleMerged => "settle_merged",
         DashboardOperation::PilotAdmission => "pilot_admission",
         DashboardOperation::PostDeploy => "post_deploy",
+        DashboardOperation::NextStepRun => "next_step_run",
+        DashboardOperation::Propose => "propose",
     };
     Operation::dashboard_read("task", subcommand).requires(governed_dashboard_operation(operation))
 }
@@ -134,10 +141,13 @@ pub(super) fn governed_dashboard_operation(
     operation: DashboardOperation,
 ) -> &'static GovernedOperation {
     match operation {
+        DashboardOperation::Close => &DASHBOARD_TASK_CLOSE,
         DashboardOperation::Requeue => &DASHBOARD_TASK_REQUEUE,
         DashboardOperation::SettleMerged => &DASHBOARD_TASK_SETTLE_MERGED,
         DashboardOperation::PilotAdmission => &DASHBOARD_TASK_PILOT_ADMISSION,
         DashboardOperation::PostDeploy => &DASHBOARD_TASK_POST_DEPLOY,
+        DashboardOperation::NextStepRun => &DASHBOARD_TASK_NEXT_STEP_RUN,
+        DashboardOperation::Propose => &DESKTOP_TASK_EDIT,
     }
 }
 
@@ -153,6 +163,15 @@ fn apply_dashboard_governance(operation: Operation, write: &DashboardWrite) -> O
 
 fn dashboard_governance(write: &DashboardWrite) -> Option<(DashboardOperation, String, Value)> {
     match &write.action {
+        DashboardAction::Close { id, request } => Some((
+            DashboardOperation::Close,
+            id.clone(),
+            json!({
+                "status": request.status,
+                "force": request.force,
+                "confirmed_runs": request.confirmed_runs,
+            }),
+        )),
         DashboardAction::Requeue {
             id,
             discard_candidate,
@@ -175,14 +194,23 @@ fn dashboard_governance(write: &DashboardWrite) -> Option<(DashboardOperation, S
             id.clone(),
             json!({ "criterion": record.criterion() }),
         )),
+        DashboardAction::RunNextStep { id, step, tool, .. } => Some((
+            DashboardOperation::NextStepRun,
+            id.clone(),
+            json!({ "step": step, "tool": tool }),
+        )),
+        DashboardAction::Propose(input) => Some((
+            DashboardOperation::Propose,
+            input.request_id.clone(),
+            json!({ "request_id": input.request_id }),
+        )),
         DashboardAction::Add { .. }
         | DashboardAction::Update { .. }
         | DashboardAction::Comment { .. }
         | DashboardAction::Approve { .. }
         | DashboardAction::Reject { .. }
         | DashboardAction::AnswerDecision { .. }
-        | DashboardAction::Archive { .. }
-        | DashboardAction::Propose(_) => None,
+        | DashboardAction::Archive { .. } => None,
     }
 }
 
@@ -204,12 +232,15 @@ pub(super) fn operation_fields(
     verb: TaskVerb,
     mut fields: Value,
 ) -> Result<Outcome, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let command_line = core.caller() == Caller::CommandLine;
     if command_line && acts_on_this_checkout(verb) {
         // The command line names no workspace: these act on its checkout.
         if let Some(object) = fields.as_object_mut() {
-            object.insert("workspace".to_string(), json!(runtime.paths().repo_root));
+            object.insert(
+                "workspace".to_string(),
+                json!(runtime.base().paths().repo_root),
+            );
         }
     }
     let full_record = fields.get("fields").is_none();
@@ -287,15 +318,15 @@ fn acts_on_this_checkout(verb: TaskVerb) -> bool {
 /// A task's full record with what the command line shows beside it: the
 /// registered workspace it was read from, each relation target's status and
 /// the run that owns the task.
-fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
-    let workspace = match runtime.opened_registered_workspace() {
+fn shown(runtime: &Run, answer: Value) -> Result<Outcome, OrbitError> {
+    let workspace = match runtime.base().opened_registered_workspace() {
         Some(opened) => opened.map(|(id, name)| (id.to_owned(), name.to_owned())),
         None => workspace_registry::load_registry_from(&workspace_registry::registry_path_for(
-            &runtime.global_root(),
+            &runtime.base().global_root(),
         ))
         .ok()
         .and_then(|registry| {
-            workspace_registry::find_workspace_by_path(&registry, &runtime.paths().repo_root)
+            workspace_registry::find_workspace_by_path(&registry, &runtime.base().paths().repo_root)
                 .map(|workspace| (workspace.id.clone(), workspace.name.clone()))
         }),
     };
@@ -310,7 +341,7 @@ fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
     let relation_statuses = if targets.is_empty() {
         BTreeMap::new()
     } else {
-        task::task_status_index_for(runtime, &targets)?
+        task::task_status_index_for(runtime.stored(), &targets)?
     };
     // The observed read neither reconciles nor changes a stale run.
     let run = answer
@@ -341,9 +372,9 @@ fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
     })))
 }
 
-pub(super) fn archive(runtime: &OrbitRuntime, archive: Archive) -> Result<Outcome, OrbitError> {
+pub(super) fn archive(runtime: &Run, archive: Archive) -> Result<Outcome, OrbitError> {
     as_command_line_write(|| task::archive_task_as_operator(runtime, &archive.id, archive.force))?;
-    let task = task::get_task(runtime, &archive.id)?;
+    let task = task::get_task(runtime.stored(), &archive.id)?;
     task_write_response_json(
         runtime,
         &task,
@@ -353,16 +384,13 @@ pub(super) fn archive(runtime: &OrbitRuntime, archive: Archive) -> Result<Outcom
     .map(Outcome::Answer)
 }
 
-pub(super) fn recheck_blocked(
-    runtime: &OrbitRuntime,
-    confirm: bool,
-) -> Result<Outcome, OrbitError> {
-    let found = task::infra_blocked_tasks(runtime)?;
+pub(super) fn recheck_blocked(runtime: &Run, confirm: bool) -> Result<Outcome, OrbitError> {
+    let found = task::infra_blocked_tasks(runtime.stored())?;
     let transient = task::transient_infra_blocked_tasks(runtime)?;
     let (requeued, transient_requeued) = if confirm {
         as_command_line_write(|| {
             Ok((
-                task::requeue_cleared_infra_blocked_tasks(runtime)?,
+                task::requeue_cleared_infra_blocked_tasks(runtime.stored())?,
                 task::requeue_cleared_transient_infra_blocks(runtime)?,
             ))
         })?
@@ -377,10 +405,7 @@ pub(super) fn recheck_blocked(
     }))
 }
 
-pub(super) fn settle_merged(
-    runtime: &OrbitRuntime,
-    settle: SettleMerged,
-) -> Result<Outcome, OrbitError> {
+pub(super) fn settle_merged(runtime: &Run, settle: SettleMerged) -> Result<Outcome, OrbitError> {
     as_command_line_write(|| match &settle {
         SettleMerged::RecoveredClaim {
             id,
@@ -408,7 +433,7 @@ pub(super) fn decision_fields(
     verb: DecisionVerb,
     fields: Value,
 ) -> Result<Outcome, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let required = |name: &str| {
         fields
             .get(name)
@@ -417,7 +442,7 @@ pub(super) fn decision_fields(
             .ok_or_else(|| OrbitError::InvalidInput(format!("`{name}` is required")))
     };
     let operator = || {
-        let label = runtime.actor_label().trim();
+        let label = runtime.base().actor_label().trim();
         if label.is_empty() {
             "human".to_string()
         } else {
@@ -474,23 +499,37 @@ pub(super) fn decision_fields(
                     )));
                 }
             };
-            super::set_decision_rule_auto(runtime, &rule, auto, &operator())?;
+            super::set_decision_rule_auto(runtime.base(), &rule, auto, &operator())?;
             Ok(Outcome::Answer(json!({ "rule": rule, "auto": auto })))
         }
-        DecisionVerb::ChannelList => super::list_decision_channels(runtime).map(Outcome::Channels),
+        DecisionVerb::ChannelList => {
+            super::list_decision_channels(runtime.base()).map(Outcome::Channels)
+        }
+        DecisionVerb::CouncilReport => {
+            if agent_context_declared(runtime.base().env()) {
+                return Err(OrbitError::PolicyDenied(
+                    "the act council report is the operator's: it shows ballots a council \
+                     member must not read while a request is open"
+                        .into(),
+                ));
+            }
+            super::ActCouncils(runtime).report().map(Outcome::Answer)
+        }
         DecisionVerb::ChannelRegister
         | DecisionVerb::ChannelRevoke
         | DecisionVerb::ChannelRotateKey => {
-            if agent_context_declared(runtime.env()) {
+            if agent_context_declared(runtime.base().env()) {
                 return Err(OrbitError::PolicyDenied(
                     "registering, revoking or rotating a decision channel is the operator's: it is refused from an agent envelope, so no running code can mint itself a human".into(),
                 ));
             }
             let channel = required("channel")?;
             match verb {
-                DecisionVerb::ChannelRevoke => super::revoke_decision_channel(runtime, &channel),
+                DecisionVerb::ChannelRevoke => {
+                    super::revoke_decision_channel(runtime.base(), &channel)
+                }
                 DecisionVerb::ChannelRotateKey => {
-                    super::rotate_decision_channel_key(runtime, &channel)
+                    super::rotate_decision_channel_key(runtime.base(), &channel)
                 }
                 _ => {
                     let human = required("human")?;
@@ -510,7 +549,7 @@ pub(super) fn decision_fields(
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
                     super::register_decision_channel_with_dkim_requirement(
-                        runtime,
+                        runtime.base(),
                         &channel,
                         &human,
                         &plugin,
@@ -527,7 +566,7 @@ pub(super) fn decision_fields(
             // Consent to run a plugin's effect at operator ceiling is the
             // operator's alone (§12.5). A plugin callback never reaches a
             // plain command: the CLI's pre-dispatch gate refuses it.
-            if agent_context_declared(runtime.env()) {
+            if agent_context_declared(runtime.base().env()) {
                 return Err(OrbitError::PolicyDenied(
                     concat!(
                         "allowing, revoking or listing decision apply tools is the operator's: ",
@@ -536,8 +575,10 @@ pub(super) fn decision_fields(
                     .into(),
                 ));
             }
-            let allowlist =
-                ApplyToolAllowlist::new(&runtime.global_root(), runtime.stores().host_store());
+            let allowlist = ApplyToolAllowlist::new(
+                &runtime.base().global_root(),
+                runtime.stored().stores().host_store(),
+            );
             match verb {
                 DecisionVerb::ApplyToolList => allowlist.list().map(Outcome::ApplyTools),
                 DecisionVerb::ApplyToolRevoke => allowlist

@@ -1,7 +1,7 @@
 use orbit_common::OrbitError;
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 use crate::skill_catalog::{LoadedSkill, SkillCatalogDoctorStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,15 +18,15 @@ pub struct SkillDoctorResult {
     pub message: String,
 }
 
-pub(super) fn list_file_skills(rt: &OrbitRuntime) -> Result<Vec<LoadedSkill>, OrbitError> {
+pub(super) fn list_file_skills(rt: &Host) -> Result<Vec<LoadedSkill>, OrbitError> {
     rt.skill_catalog().read().skill().list()
 }
 
-pub(super) fn show_file_skill(rt: &OrbitRuntime, name: &str) -> Result<LoadedSkill, OrbitError> {
+pub(super) fn show_file_skill(rt: &Host, name: &str) -> Result<LoadedSkill, OrbitError> {
     rt.skill_catalog().read().skill().get(name)
 }
 
-pub(super) fn doctor_file_skills(rt: &OrbitRuntime) -> Result<Vec<SkillDoctorResult>, OrbitError> {
+pub(super) fn doctor_file_skills(rt: &Host) -> Result<Vec<SkillDoctorResult>, OrbitError> {
     let rows = rt.skill_catalog().read().skill().doctor()?;
     let mut results: Vec<SkillDoctorResult> = rows
         .into_iter()
@@ -40,7 +40,7 @@ pub(super) fn doctor_file_skills(rt: &OrbitRuntime) -> Result<Vec<SkillDoctorRes
             message: row.message,
         })
         .collect();
-    let global_root = rt.global_root();
+    let global_root = rt.base().global_root();
     if let Some(discovery_base) = global_root.parent() {
         results.extend(doctor_client_skill_links(&skill_link_roots(
             discovery_base,

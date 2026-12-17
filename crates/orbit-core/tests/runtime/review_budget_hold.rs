@@ -29,7 +29,7 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
         let admission = &fixture.input["admission"];
         assert_eq!(admission["decision"], "admitted");
         assert_eq!(admission["attempt_index"], 1);
-        let workspace = runtime.workspace_id().unwrap();
+        let workspace = runtime.base().workspace_id().unwrap();
         let lineage = admission["lineage_key"].as_str().unwrap();
         let attempt = admission["attempt_id"].as_str().unwrap();
         let run_id = fixture.input["job_run_id"].as_str().unwrap();
@@ -50,7 +50,7 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
             )
             .unwrap();
         }
-        let store = runtime.sqlite_store().unwrap();
+        let store = runtime.stored().sqlite_store().unwrap();
         if reviewed {
             store
                 .write(|tx| {
@@ -85,10 +85,13 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
                 .unwrap()
         };
         let before = ledger();
-        let manifest = task::get_task_artifact(runtime, &fixture.task_id, REVIEW_MANIFEST_ARTIFACT)
+        let manifest =
+            task::get_task_artifact(runtime.stored(), &fixture.task_id, REVIEW_MANIFEST_ARTIFACT)
+                .unwrap()
+                .unwrap();
+        let status = task::get_task(runtime.stored(), &fixture.task_id)
             .unwrap()
-            .unwrap();
-        let status = task::get_task(runtime, &fixture.task_id).unwrap().status;
+            .status;
         let mut input = fixture.input.clone();
         input["preflight"] = json!(preflight);
         let refusal = orbit_core::test_support::EngineHost::new(runtime)
@@ -113,7 +116,7 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
 
         // Run the very same admission through the persisted worker, so this
         // checks terminal run accounting rather than only the error variant.
-        let jobs = runtime.paths().global_dir.join("resources/jobs");
+        let jobs = runtime.base().paths().global_dir.join("resources/jobs");
         std::fs::create_dir_all(&jobs).unwrap();
         std::fs::write(
             jobs.join("task_pr_pipeline.yaml"),
@@ -149,7 +152,7 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
         );
         assert_eq!(ledger(), before, "no new review or budget reset");
         assert_eq!(
-            task::get_task_artifact(runtime, &fixture.task_id, REVIEW_MANIFEST_ARTIFACT)
+            task::get_task_artifact(runtime.stored(), &fixture.task_id, REVIEW_MANIFEST_ARTIFACT)
                 .unwrap()
                 .unwrap()
                 .content,
@@ -157,11 +160,13 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
             "no new review manifest"
         );
         assert_eq!(
-            task::get_task(runtime, &fixture.task_id).unwrap().status,
+            task::get_task(runtime.stored(), &fixture.task_id)
+                .unwrap()
+                .status,
             status
         );
         let metrics = orbit_core::app::run::pipeline_reliability(
-            runtime,
+            runtime.host(),
             &ReliabilityWindow::ending_at(
                 "fixture",
                 Utc::now() + Duration::seconds(1),

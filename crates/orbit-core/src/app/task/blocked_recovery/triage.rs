@@ -23,9 +23,9 @@ use serde::Serialize;
 use super::MAX_EPISODE_AGE_HOURS;
 use super::episode::{FinalRecoveryRecord, LaterTouch, later_touch};
 use super::readout::{blocking_run_id, current_block, is_escalation};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::runtime::Stored;
 
 /// History event the retired blocked-task triage appended to mark an episode
 /// triaged. Nothing writes it any more; old markers still count.
@@ -37,6 +37,7 @@ pub const BLOCKED_TASK_TRIAGE_RESUMED_EVENT: &str = "blocked_task_triage_resumed
 
 /// Lead of the comment the retired triage wrote beside its marker.
 const TRIAGE_COMMENT_LEAD: &str = "blocked_task_triage ";
+
 /// Decision kind on the typed final-recovery event a triage requeue recorded.
 /// That typed decision, not the marker note, names the run.
 const TRIAGE_REQUEUE_DECISION: &str = "blocked_task_triage_requeue";
@@ -145,6 +146,7 @@ impl TriageTarget {
 /// `Requeued` is the only outcome handled-by treats as a recovery. Any other
 /// spelled value is `Other`; a marker that names no outcome is `Missing`.
 /// A missing outcome does not discard a decision disposition on the same marker.
+// compat-until: 2026-12-13 (e9e6983a185b, ORB-24354)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LegacyBlockedTriageOutcome {
     /// The marker's note contains the token `outcome=requeued`.
@@ -193,7 +195,7 @@ pub(crate) struct LegacyBlockedTriageRecord {
 /// `task`'s current block episode candidacy at `now`, from its current
 /// history, comments and artifacts: `triage_candidacy`.
 pub fn block_triage_candidacy_of(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     now: DateTime<Utc>,
 ) -> Result<TriageCandidacy, OrbitError> {
@@ -206,7 +208,7 @@ pub fn block_triage_candidacy_of(
 /// Every blocked task with its current episode's candidacy, oldest block
 /// first.
 pub fn blocked_triage_view(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     now: DateTime<Utc>,
 ) -> Result<Vec<BlockedTriageView>, OrbitError> {
     let mut views = Vec::new();

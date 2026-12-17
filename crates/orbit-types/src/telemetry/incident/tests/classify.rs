@@ -1,9 +1,9 @@
 // Admitted unit test: combinatorial pure logic over the doctor surface and its
 // message shapes — which side of "completed with findings" versus "crashed"
 // a message-bearing row lands on — and which rows are deferrals, not failures.
-use super::super::types::FailureClass;
 use crate::telemetry::AuditEventStatus;
 use crate::telemetry::incident::classify_failure;
+use crate::telemetry::incident::types::FailureClass;
 use crate::telemetry::incident::types::{DOCTOR_FINDINGS_MESSAGE_PREFIX, RUN_DEFERRED_SURFACE};
 
 #[test]
@@ -44,6 +44,269 @@ fn auto_fix_stops_are_expected_but_genuine_pr_complete_failures_stay_unexpected(
         FailureClass::Unexpected,
         "a pr_complete failure without the hold marker must remain unexpected"
     );
+}
+
+#[test]
+fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_unexpected() {
+    // [ORB-33592] An admitted check repair that ran recovery without repairing
+    // the head holds the run (`delivery_repair_dispatched`); the audit row
+    // keeps the refusal text, not the typed code.
+    // The production hold text, as the engine renders it before appending the
+    // original diagnostic (`hold_unrepaired_check_repair`).
+    let check_repair_sentence = "admitted check repair ran step_failure_recovery and it did not \
+                                 repair the head; the run holds. The admission remains recorded \
+                                 and spends one repair attempt. Inspect the recovery attempt; \
+                                 because this held run is terminal, starting a new authorized \
+                                 delivery run on the same head admits another repair attempt \
+                                 while per-PR budget remains, or repair and publish a new head, \
+                                 then start a new delivery attempt. Exhausting the per-PR budget \
+                                 fails the run.";
+    let check_repair_hold = format!(
+        "execution failed: deterministic action `pr_complete` refused: {check_repair_sentence}"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&check_repair_hold),
+        ),
+        FailureClass::Expected,
+        "an unrepaired admitted check repair is a documented hold even when its audit row has failure status"
+    );
+    let check_repair_with_denial_diagnostic = format!(
+        "{check_repair_hold} Original CI evidence: Permission denied while fetching the dependency."
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&check_repair_with_denial_diagnostic),
+        ),
+        FailureClass::Expected,
+        "denial wording in the original CI evidence does not change an unrepaired check-repair hold"
+    );
+
+    // [ORB-33592] A resumed published delivery whose context locks stayed held
+    // past its wait holds the run (`footprint_unavailable`) for a later
+    // admission; the audit row keeps the message prefix, not the typed code.
+    let footprint_hold = "execution failed: footprint_unavailable: `task_pr_pipeline` may \
+                          edit the resumed published delivery only once its context locks \
+                          are free, and after 3600s they are still held: foo held by ORB-1";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(footprint_hold),
+        ),
+        FailureClass::Expected,
+        "a footprint wait that expired while locks were held is a documented hold even when its audit row has failure status"
+    );
+    let footprint_with_denial_path =
+        format!("{footprint_hold}; conflicting selector: fixtures/permission denied.txt");
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&footprint_with_denial_path),
+        ),
+        FailureClass::Expected,
+        "denial wording in a conflicting filename does not change a footprint hold"
+    );
+
+    // Forge-read gaps stay unexpected by ORB-30063, even as a `pr_complete`
+    // refusal on the same surface.
+    let forge_gap = "execution failed: deterministic action pr_complete refused: \
+                     delivery_forge_observation_unavailable: pull request #42 has no \
+                     workflow run and no run of any required check: TLS handshake timeout";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(forge_gap),
+        ),
+        FailureClass::Unexpected,
+        "a forge-observation gap is not a documented hold"
+    );
+
+    // [ORB-34034] The hold must lead the refusal: a forge-read gap whose
+    // transport cause quotes the check-repair hold is still a forge-read gap.
+    let forge_gap_quoting_hold = format!(
+        "execution failed: deterministic action `pr_complete` refused: \
+         delivery_forge_observation_unavailable: completion could not read the forge before \
+         sending a merge or auto-merge request (private automation VCS pr.status failed: TLS \
+         handshake timeout; {check_repair_sentence}); no merge or auto-merge request was sent; \
+         the task stays in review and resuming the held run reads the forge again"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&forge_gap_quoting_hold),
+        ),
+        FailureClass::Unexpected,
+        "a forge-observation gap that quotes a check-repair hold is not a documented hold"
+    );
+
+    let unrelated_pr_complete = "execution failed: deterministic action pr_complete failed: \
+                                 database unavailable";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(unrelated_pr_complete),
+        ),
+        FailureClass::Unexpected,
+        "a pr_complete failure without a hold shape must remain unexpected"
+    );
+
+    // A failure that merely quotes the footprint prefix inside another
+    // failure's text is not the hold.
+    let quoted = "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
+                  footprint_unavailable: refresh worker failed";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(quoted)
+        ),
+        FailureClass::Unexpected,
+        "a quoted footprint prefix inside another failure stays unexpected"
+    );
+
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Denied,
+            Some("footprint_unavailable: wait expired; permission denied"),
+        ),
+        FailureClass::Denied,
+        "explicit denied status remains higher priority than a hold-shaped message"
+    );
+
+    for message in [
+        "policy denied: operation is not permitted",
+        "capability denied: required capability is missing",
+        "permission denied: access is restricted",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(message)
+            ),
+            FailureClass::Denied,
+            "a genuine denial message remains denied: {message}"
+        );
+    }
+}
+
+#[test]
+fn completion_deadline_holds_are_expected_but_other_evidence_stays_unexpected() {
+    // [ORB-34075] The completion deadline ended a prerequisite read, so the run
+    // holds (`delivery_completion_budget_expired`). The audit row keeps the
+    // refusal text, not the typed code, and the refusal leads with the message
+    // the engine renders for `CompletionBudgetExpired`.
+    let deadline_hold = "execution failed: deterministic action `pr_complete` refused: \
+                         workflow prerequisite evidence is unavailable \
+                         (completion deadline expired)";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(deadline_hold),
+        ),
+        FailureClass::Expected,
+        "a completion-deadline hold is a documented hold even when its audit row has failure status"
+    );
+    let deadline_after_recovery = format!(
+        "{deadline_hold}; original error before recovery: recoverable VCS conflict during \
+         'git_rebase': conflicting paths: src/lib.rs"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&deadline_after_recovery),
+        ),
+        FailureClass::Expected,
+        "the original error recorded before a completion-deadline hold does not change it"
+    );
+
+    for deadline_hold in [
+        "deterministic action `pr_complete` refused: workflow prerequisite evidence is unavailable \
+         (completion deadline expired); CI retry diagnostic: {\"stage\":\"jobs\",\"kind\":\"evidence_unavailable\"}",
+        "execution failed: deterministic action `pr_complete` refused: workflow prerequisite \
+         evidence is unavailable (completion deadline expired); CI retry diagnostic: \
+         {\"stage\":\"jobs\",\"kind\":\"evidence_unavailable\"}",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(deadline_hold),
+            ),
+            FailureClass::Expected,
+            "a CI retry diagnostic after a completion-deadline hold is expected: {deadline_hold}"
+        );
+    }
+
+    let arbitrary_deadline_tail = "deterministic action `pr_complete` refused: workflow \
+                                  prerequisite evidence is unavailable \
+                                  (completion deadline expired); unrelated detail";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(arbitrary_deadline_tail),
+        ),
+        FailureClass::Unexpected,
+        "an arbitrary tail after the completion-deadline sentence is not an accepted hold"
+    );
+
+    let diagnostic_after_other_refusal = "deterministic action `pr_complete` refused: workflow \
+                                          prerequisite evidence is unavailable (invalid API JSON); \
+                                          CI retry diagnostic: {\"stage\":\"jobs\"}";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(diagnostic_after_other_refusal),
+        ),
+        FailureClass::Unexpected,
+        "a CI retry diagnostic does not make another prerequisite refusal a deadline hold"
+    );
+
+    // Other prerequisite-evidence failures are real evidence failures.
+    let invalid_json = "deterministic action `pr_complete` refused: workflow prerequisite \
+                        evidence is unavailable (invalid API JSON)";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(invalid_json),
+        ),
+        FailureClass::Unexpected,
+        "an unreadable prerequisite evidence response is not the completion-deadline hold"
+    );
+
+    // The deadline sentence quoted inside another failure's text is not the hold.
+    let quoted_sentence = "execution failed: plugin tool 'pilot.refresh' exited with 1: retry \
+                           after workflow prerequisite evidence is unavailable (completion \
+                           deadline expired): refresh worker failed";
+    let quoted_refusal = "execution failed: plugin tool 'pilot.refresh' exited with 1: \
+                          deterministic action `pr_complete` refused: workflow prerequisite \
+                          evidence is unavailable (completion deadline expired)";
+    for quoted in [quoted_sentence, quoted_refusal] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(quoted),
+            ),
+            FailureClass::Unexpected,
+            "a deadline sentence quoted inside another failure stays unexpected: {quoted}"
+        );
+    }
 }
 
 #[test]
@@ -190,6 +453,75 @@ fn task_pilot_refusals_are_expected_by_code_but_prose_mentions_stay_unexpected()
             classify_failure("pilot.refresh", AuditEventStatus::Failure, Some(quoted)),
             FailureClass::Unexpected,
             "a quoted refusal code inside another failure stays unexpected: {quoted}"
+        );
+    }
+}
+
+#[test]
+fn baseline_red_holds_are_expected_but_a_quoted_marker_stays_unexpected() {
+    // The hold a required command leaves when it is red on the candidate and on
+    // its pinned base alike (`BaselineRedHold::text`), as the dispatcher wraps it
+    // on the `job run-pipeline-worker` audit row.
+    let hold_json = concat!(
+        r#"{"base_ref":"refs/remotes/origin/agent-main","base_sha":"a1b2c3","#,
+        r#""command":"make ci-guards","run_id":"jrun-20261210-1134-c3"}"#,
+    );
+    let hold = format!(
+        "[baseline_red] {hold_json} required validation 'make ci-guards' on candidate d4e5f6 (exit 2)."
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&hold),
+        ),
+        FailureClass::Expected,
+        "a bare baseline-red hold is a documented hold"
+    );
+
+    let dispatched = format!(
+        "execution failed: v2 job dispatch: deterministic action `candidate_validate` failed: \
+         execution failed: {hold}"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&dispatched),
+        ),
+        FailureClass::Expected,
+        "a dispatched baseline-red hold is a documented hold even when its audit row has failure status"
+    );
+
+    // The hold's diagnostic tail quotes a denial fragment; the hold still wins.
+    let denial_tail = format!(
+        "{dispatched} Base verdict: failed identically; guard output: permission denied \
+         writing .orbit/tmp/guard.log"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&denial_tail),
+        ),
+        FailureClass::Expected,
+        "denial wording in the hold's diagnostic tail does not change a baseline-red hold"
+    );
+
+    // A marker quoted inside another failure's text is not the hold.
+    for quoted in [
+        "execution failed: plugin tool 'guard.run' exited with 1: [baseline_red] retry later",
+        "execution failed: deterministic action `pr_complete` failed: forge reported \
+         [baseline_red] for pull request #42",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(quoted),
+            ),
+            FailureClass::Unexpected,
+            "a baseline-red marker quoted inside another failure stays unexpected: {quoted}"
         );
     }
 }

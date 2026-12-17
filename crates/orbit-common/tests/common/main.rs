@@ -17,6 +17,7 @@ mod governance;
 mod migration;
 #[path = "mechanisms/observability.rs"]
 mod observability;
+mod pricing;
 #[cfg(unix)]
 #[path = "mechanisms/process.rs"]
 mod process;
@@ -92,12 +93,17 @@ mod orphaned_fixture_children {
     use std::time::Instant;
 
     const DIR_ENV: &str = "ORBIT_ORPHAN_FIXTURE_DIR";
+
     const CHATTY_SECS_ENV: &str = "ORBIT_CHATTY_CHILD_SECS";
+
     const CHATTY_MILLIS_ENV: &str = "ORBIT_CHATTY_CHILD_MILLIS";
+
     const CHATTY_FIRST_PRINT_DELAY_ENV: &str = "ORBIT_CHATTY_CHILD_FIRST_PRINT_DELAY_MS";
+
     /// Long enough that a survivor is unmistakable, short enough that a failed
     /// run does not leave processes for long.
     const SURVIVOR_SECS: &str = "120";
+
     const BOUND: Duration = Duration::from_secs(20);
 
     fn reexec(entry: &str, dir: &Path) -> Command {
@@ -449,6 +455,7 @@ mod durability_syncs {
     use orbit_common::test_env::{assert_child_test_passed, require_durable_syncs, run_child_test};
 
     const CHILD: &str = "durability_syncs::sync_probe_child";
+
     const EXPECT: &str = "ORBIT_DURABILITY_PROBE_EXPECT";
 
     #[test]
@@ -495,6 +502,8 @@ mod durability_syncs {
     #[test]
     #[ignore = "re-executed by the relaxed-durability regression"]
     fn sync_probe_child() {
+        let env = orbit_common::Env::capture();
+        orbit_common::fs::io::init_durability(&env);
         let relaxed = std::env::var(EXPECT).unwrap() == "relaxed";
         let (_reader, writer) = std::io::pipe().unwrap();
         let pipe = File::from(OwnedFd::from(writer));
@@ -521,13 +530,11 @@ mod durability_syncs {
     }
 }
 
-use chrono::DateTime;
 use chrono::Utc;
 use fs2::FileExt;
 use orbit_common::ClaimRefusalKind;
 use orbit_common::OrbitError;
 use orbit_common::StorageLayer;
-use orbit_common::derive_cost_usd;
 use orbit_common::fs::directory_lock::DirectoryLockOptions;
 use orbit_common::fs::directory_lock::with_directory_lock_options;
 use orbit_common::fs::generation::Access;
@@ -604,7 +611,6 @@ use orbit_types::task::ArtifactManifestV2;
 use orbit_types::task::TaskCommentRowV2;
 use orbit_types::task::TaskEnvelopeV2;
 use orbit_types::task::TaskEventRowV2;
-use orbit_types::telemetry::TokenUsage;
 use serde_json::Value;
 use serde_json::json;
 use std::cell::Cell;
@@ -679,8 +685,6 @@ include!("jsonl_agent_feed.rs");
 include!("lock_wait.rs");
 
 include!("new_private_file.rs");
-
-include!("pricing.rs");
 
 #[cfg(unix)]
 include!("process_group_liveness.rs");

@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::super::usage::{CpuTicks, HostUsageReading, read_host_usage};
+use crate::host::resource::usage::{CpuTicks, HostUsageReading, read_host_usage};
 
 const MEMINFO: &str = "MemTotal:       28311552 kB\nMemFree:          524288 kB\n\
                        MemAvailable:   12582912 kB\nCached:         9437184 kB\n";
@@ -91,8 +91,8 @@ fn host_usage_is_tick_utilization_in_cores_and_unavailable_memory() {
     // matrix, without a load generator or job fixture.
     #[cfg(target_os = "macos")]
     {
-        use super::super::forecast::HostLoadProbe;
-        use super::super::platform::{host_cpu_ticks, host_memory_bytes};
+        use crate::host::resource::forecast::HostLoadProbe;
+        use crate::host::resource::platform::{host_cpu_ticks, host_memory_bytes};
 
         assert!(host_cpu_ticks(libc::MACH_PORT_NULL as libc::mach_port_t).is_none());
         assert!(host_memory_bytes(libc::MACH_PORT_NULL as libc::mach_port_t).is_none());

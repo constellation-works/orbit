@@ -11,7 +11,8 @@ use serde_json::Value;
 use std::path::Path;
 
 use super::TaskRunReadPort;
-use crate::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// The kind of a regular entry in a commit's tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +26,7 @@ pub(crate) enum TreeEntryKind {
 /// `HEAD`. An unreadable record does not: substituting `HEAD` would pin
 /// tag-instruction and experiment reads to a different revision
 /// with no trace of the substitution.
-pub(crate) fn run_base_revision(rt: &OrbitRuntime, run_id: &str) -> Result<String, String> {
+pub(crate) fn run_base_revision(rt: &Run, run_id: &str) -> Result<String, String> {
     let state = match crate::app::port::TaskJob(rt).stored_run_state(run_id) {
         Ok(state) => state,
         Err(error) => {
@@ -46,8 +47,8 @@ pub(crate) fn run_base_revision(rt: &OrbitRuntime, run_id: &str) -> Result<Strin
             .map(str::to_string)
     });
     match recorded {
-        Some(sha) => commit_at(&rt.paths().repo_root, &sha),
-        None => commit_at(&rt.paths().repo_root, "HEAD"),
+        Some(sha) => commit_at(&rt.base().paths().repo_root, &sha),
+        None => commit_at(&rt.base().paths().repo_root, "HEAD"),
     }
 }
 
@@ -56,7 +57,7 @@ pub(crate) fn run_base_revision(rt: &OrbitRuntime, run_id: &str) -> Result<Strin
 /// local branch or `HEAD`. This is the commit a `base_sync: local` run
 /// starts from, so it is the tree filing-time selector checks read. Reads
 /// the repository only: it never fetches or moves the checkout.
-pub(crate) fn fetched_base_commit(rt: &OrbitRuntime) -> Option<String> {
+pub(crate) fn fetched_base_commit(rt: &Base) -> Option<String> {
     let branch = rt.workspace_base_branch();
     let branch = branch.strip_prefix("origin/").unwrap_or(branch);
     commit_at(
@@ -69,7 +70,7 @@ pub(crate) fn fetched_base_commit(rt: &OrbitRuntime) -> Option<String> {
 /// The workspace's current base revision: its base branch as last
 /// fetched from `origin`, else the local branch, else this checkout's
 /// `HEAD`. Precedent auto-answer reads at this integration revision.
-pub(crate) fn workspace_base_revision(rt: &OrbitRuntime) -> Result<String, String> {
+pub(crate) fn workspace_base_revision(rt: &Base) -> Result<String, String> {
     let root = &rt.paths().repo_root;
     let branch = rt.workspace_base_branch();
     let branch = branch.strip_prefix("origin/").unwrap_or(branch);

@@ -79,6 +79,9 @@ pub struct DeferredSandboxValidation {
     pub base: String,
     /// Every skip or deferral line the gate printed.
     pub notices: Vec<String>,
+    /// Exact nextest identities named unambiguously by Bubblewrap notices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bubblewrap_tests: Vec<String>,
     /// The deferring sandbox's probe ([`BUBBLEWRAP_NAMESPACE_PROBE`],
     /// [`SEATBELT_APPLY_PROBE`] or [`PS_EXEC_PROBE`]) as Orbit ran it in the
     /// implementer's lane. When the notices defer several sandboxes, the
@@ -89,6 +92,14 @@ pub struct DeferredSandboxValidation {
     /// defer one sandbox, so a single-sandbox record keeps its shape.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_probes: Vec<NamespaceProbe>,
+}
+
+impl DeferredSandboxValidation {
+    /// Whether the record's command is one of `gates`, compared trimmed.
+    #[must_use]
+    pub fn names_gate(&self, gates: &[String]) -> bool {
+        names_gate(&self.command, gates)
+    }
 }
 
 /// One run of a sandbox probe: [`BUBBLEWRAP_NAMESPACE_PROBE`],
@@ -110,14 +121,6 @@ pub struct DeferredSandboxArtifact {
     /// The run whose implementer handed it off.
     pub run_id: String,
     pub deferred: Option<DeferredSandboxValidation>,
-}
-
-impl DeferredSandboxValidation {
-    /// Whether the record's command is one of `gates`, compared trimmed.
-    #[must_use]
-    pub fn names_gate(&self, gates: &[String]) -> bool {
-        names_gate(&self.command, gates)
-    }
 }
 
 /// A probe Orbit runs for a deferral: its canonical spelling, recorded as
@@ -275,19 +278,6 @@ pub struct DeferralHandoff {
     handed: Map<String, Value>,
 }
 
-/// What a gate reports about its own run in its validation summary. The
-/// selection a base rerun reads is not needed here.
-#[derive(Deserialize)]
-struct GateSummary {
-    schema_version: u32,
-    command: Option<String>,
-    exit_code: Option<i32>,
-    tests_run: Option<u64>,
-    base: Option<String>,
-    #[serde(default)]
-    notices: Vec<String>,
-}
-
 impl DeferralHandoff {
     /// Check the gate's `summary` against the `gates` this host holds the
     /// candidate to, the step's `pinned_base` and the `lane` the implementer
@@ -385,10 +375,39 @@ impl DeferralHandoff {
             tests_run,
             base,
             notices,
+            bubblewrap_tests: if sandboxes == [DeferringSandbox::Bubblewrap] {
+                let executed = summary.executed_tests.unwrap_or_default();
+                summary
+                    .bubblewrap_tests
+                    .into_iter()
+                    .filter(|test| {
+                        crate::workflow::is_nextest_identity(test) && executed.contains(test)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
             sandboxes,
             handed: self.handed.clone(),
         })
     }
+}
+
+/// What a gate reports about its own run in its validation summary. The
+/// selection a base rerun reads is not needed here.
+#[derive(Deserialize)]
+struct GateSummary {
+    schema_version: u32,
+    command: Option<String>,
+    exit_code: Option<i32>,
+    tests_run: Option<u64>,
+    base: Option<String>,
+    #[serde(default)]
+    notices: Vec<String>,
+    #[serde(default)]
+    executed_tests: Option<Vec<String>>,
+    #[serde(default)]
+    bubblewrap_tests: Vec<String>,
 }
 
 /// A deferrable gate run, waiting for the probes that show each of its
@@ -400,6 +419,7 @@ pub struct PendingDeferral {
     tests_run: u64,
     base: String,
     notices: Vec<String>,
+    bubblewrap_tests: Vec<String>,
     /// The sandboxes the notices defer: at least one, sorted and distinct.
     sandboxes: Vec<DeferringSandbox>,
     handed: Map<String, Value>,
@@ -460,6 +480,7 @@ impl PendingDeferral {
             tests_run: self.tests_run,
             base: self.base,
             notices: self.notices,
+            bubblewrap_tests: self.bubblewrap_tests,
             probe,
             other_probes: refused.collect(),
         };

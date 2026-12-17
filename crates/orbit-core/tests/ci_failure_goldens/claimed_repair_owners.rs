@@ -14,8 +14,8 @@ const INDEPENDENT: &str = "error: independent landing regression";
 
 const REPAIRED_DETAIL: &str = "error: repair-covered regression at this checkout";
 
-fn receipts(runtime: &OrbitRuntime, owner: &str, prefix: &str) -> Vec<String> {
-    task::get_task_artifacts(runtime, owner)
+fn receipts(runtime: &Run, owner: &str, prefix: &str) -> Vec<String> {
+    task::get_task_artifacts(runtime.stored(), owner)
         .unwrap()
         .into_iter()
         .map(|artifact| artifact.path)
@@ -23,8 +23,8 @@ fn receipts(runtime: &OrbitRuntime, owner: &str, prefix: &str) -> Vec<String> {
         .collect()
 }
 
-fn observation_comments(runtime: &OrbitRuntime, owner: &str) -> Vec<String> {
-    task::get_task_comments(runtime, owner)
+fn observation_comments(runtime: &Run, owner: &str) -> Vec<String> {
+    task::get_task_comments(runtime.stored(), owner)
         .unwrap()
         .into_iter()
         .map(|comment| comment.message)
@@ -48,7 +48,7 @@ fn deferred_run_ids(output: &Value, owner: &str) -> Vec<Value> {
 
 /// A compiler owner claimed by a follower, as filed by an earlier sweep.
 fn claimed_compiler_owner(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     commit: &str,
 ) -> (String, orbit_store::contract::ExecutionClaim) {
     let log = compiler_log("E0433", LOG_MESSAGE, LOG_PATH, 277, 25);
@@ -123,7 +123,7 @@ fn compiler_observation_on_a_claimed_owner_waits_for_settlement() {
     assert_eq!(settled.len(), comments_before.len() + 2, "{settled:?}");
     assert!(settled.iter().any(|comment| comment.contains("run `11`")));
     assert!(settled.iter().any(|comment| comment.contains("run `12`")));
-    let authors = task::get_task_comments(&runtime, &owner).unwrap();
+    let authors = task::get_task_comments(runtime.stored(), &owner).unwrap();
     assert!(
         authors
             .iter()
@@ -163,15 +163,8 @@ fn partly_retained_compiler_observation_completes_on_settlement() {
         .to_string();
     let receipt_only = failure(&moved, 2, &commits[1]);
     let comment_only = failure(&moved, 3, &commits[1]);
-    let receipt = format!(
-        "{{\"run_id\":\"12\",\"run_url\":\"{}\",\"checkout\":\"{}\",\"failure_key\":\"{failure_key}\"}}",
-        receipt_only["url"].as_str().unwrap(),
-        commits[1]
-    );
-    let receipt_path = format!(
-        "ci-compiler-observations/{}.json",
-        orbit_common::security::release::sha256_hex(receipt.as_bytes())
-    );
+    let (receipt_path, receipt, _) =
+        compiler_observation("12", &receipt_only, &commits[1], &failure_key);
     let comment = format!(
         "CI compiler observation: run `13` {}; checkout `{}`; exact failure key `ci-failure:{failure_key}`.",
         comment_only["url"].as_str().unwrap(),
@@ -236,7 +229,7 @@ fn partly_retained_compiler_observation_completes_on_settlement() {
 
 /// Make `owner` a completed repair whose evidence covers `run` at `tested`.
 fn record_verified_repair(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     owner: &str,
     failure_key: &str,
     run: &Value,
@@ -257,11 +250,12 @@ fn record_verified_repair(
         .unwrap();
     job.state = JobRunState::Success;
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &job, None)
+                .put(&runtime.base().workspace_id().unwrap(), &job, None)
         })
         .unwrap();
     let mut state = PipelineState::new(
@@ -279,7 +273,7 @@ fn record_verified_repair(
         })),
         None,
     );
-    orbit_core::app::run::write_run_state(runtime, &job.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &job.run_id, &state).unwrap();
     let record = |revision: &str, exit_code: i32, outcome: &str, output: &str| {
         json!({
             "schema_version": 1, "task_id": owner, "revision": revision,
@@ -347,7 +341,7 @@ fn repair_receipt_on_a_claimed_owner_waits_for_settlement() {
     let mut branch = crate::git_test_support::command();
     let created = branch
         .args(["branch", "agent-main", landed])
-        .current_dir(&runtime.paths().repo_root)
+        .current_dir(&runtime.base().paths().repo_root)
         .output()
         .unwrap();
     assert!(created.status.success(), "{created:?}");
@@ -384,7 +378,8 @@ fn repair_receipt_on_a_claimed_owner_waits_for_settlement() {
 
     // A claim settles only on an in-progress task; a completed owner carries
     // one when a reopen races the sweep. Replay that reopen under the same claim.
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     connection
         .execute(
             "DELETE FROM task_coordination_rows WHERE row_id = ?1",

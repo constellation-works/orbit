@@ -7,7 +7,7 @@ use orbit_core::app::experiment::{
 };
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_store::contract::{
     DiffClassCounts, ExperimentAssignment, LandedDiffSource, LandedDiffStats, ReviewableLines,
 };
@@ -17,7 +17,7 @@ use orbit_types::telemetry::{InvocationTrace, TokenUsage};
 use serde_json::json;
 use std::path::Path;
 
-fn open_runtime() -> (tempfile::TempDir, OrbitRuntime) {
+fn open_runtime() -> (tempfile::TempDir, Run) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let workspace = root.path().join("repo/.orbit");
@@ -28,7 +28,7 @@ fn open_runtime() -> (tempfile::TempDir, OrbitRuntime) {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     (root, runtime)
 }
 
@@ -46,7 +46,7 @@ fn arms() -> serde_json::Value {
     ])
 }
 
-fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: bool) -> String {
+fn enroll(runtime: &Run, experiment_id: &str, arm_name: &str, done: bool) -> String {
     let task = task::add_task(
         runtime,
         TaskAddParams {
@@ -62,8 +62,8 @@ fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: boo
         },
     )
     .unwrap();
-    let workspace_id = runtime.workspace_id().unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     store
         .write(|tx| {
             orbit_core::app::experiment::assign_experiments(
@@ -95,6 +95,7 @@ fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: boo
     // every readout. A pipeline run that names the task keeps it managed.
     if done {
         runtime
+            .stored()
             .stores()
             .jobs()
             .insert_job_run(
@@ -109,8 +110,8 @@ fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: boo
     task.id.to_string()
 }
 
-fn done_at(runtime: &OrbitRuntime, task_id: &str) -> DateTime<Utc> {
-    task::get_task_history(runtime, task_id)
+fn done_at(runtime: &Run, task_id: &str) -> DateTime<Utc> {
+    task::get_task_history(runtime.stored(), task_id)
         .unwrap()
         .iter()
         .rev()
@@ -163,8 +164,9 @@ fn backdate_created_at(global: &Path, task_id: &str, done_at: DateTime<Utc>, hou
     std::fs::write(yaml, next).unwrap();
 }
 
-fn cost(runtime: &OrbitRuntime, task_id: &str, usd: f64) {
+fn cost(runtime: &Run, task_id: &str, usd: f64) {
     runtime
+        .stored()
         .insert_invocation_trace_record(&orbit_store::contract::InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: format!("fixture-{task_id}"),
@@ -184,18 +186,19 @@ fn cost(runtime: &OrbitRuntime, task_id: &str, usd: f64) {
 }
 
 fn lines(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     seq: u64,
     class_added: u64,
     reviewable: Option<ReviewableLines>,
 ) {
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.landed_diff().put(&LandedDiffStats {
-                workspace_id: runtime.workspace_id().unwrap(),
+                workspace_id: runtime.base().workspace_id().unwrap(),
                 task_id: task_id.to_string(),
                 base_commit: format!("{:040x}", seq * 2),
                 landed_commit: format!("{:040x}", seq * 2 + 1),
@@ -227,7 +230,7 @@ struct Measured {
 }
 
 fn measured(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     global: &Path,
     experiment: &str,
     arm: &str,
@@ -267,7 +270,7 @@ fn ratio_of_sums_excludes_zero_and_unavailable_lines() {
     let (root, runtime) = open_runtime();
     let global = root.path().join("home/.orbit");
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "per-line-ratio",
         ExperimentDefinitionInput {
             arms: Some(arms()),
@@ -347,7 +350,7 @@ fn ratio_of_sums_excludes_zero_and_unavailable_lines() {
     lines(&runtime, &historical, 6, 5, None);
     let _open = enroll(&runtime, &experiment.id, "control", false);
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     let metric = |name: &str| {
         readout
             .metrics
@@ -447,7 +450,7 @@ fn lead_time_per_line_primary_observations_carry_the_pair() {
     let (root, runtime) = open_runtime();
     let global = root.path().join("home/.orbit");
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "per-line-lead-primary",
         ExperimentDefinitionInput {
             arms: Some(arms()),
@@ -523,7 +526,7 @@ fn lead_time_per_line_primary_observations_carry_the_pair() {
         }),
     );
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     assert_eq!(readout.primary_observations.len(), 4);
     let ratio = |arm: &str| {
         let pairs: Vec<(f64, u64)> = readout
@@ -555,7 +558,7 @@ fn per_line_primary_without_guardrail_is_refused_and_a_breach_is_not_a_winner() 
     }
     let (_root, runtime) = open_runtime();
     let refused = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "per-line-unguarded",
         ExperimentDefinitionInput {
             arms: Some(arms()),
@@ -571,7 +574,7 @@ fn per_line_primary_without_guardrail_is_refused_and_a_breach_is_not_a_winner() 
     let (root, runtime) = open_runtime();
     let global = root.path().join("home/.orbit");
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "per-line-guarded",
         ExperimentDefinitionInput {
             arms: Some(arms()),
@@ -618,7 +621,7 @@ fn per_line_primary_without_guardrail_is_refused_and_a_breach_is_not_a_winner() 
         );
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     let metric = readout
         .metrics
         .iter()
@@ -645,4 +648,184 @@ fn per_line_primary_without_guardrail_is_refused_and_a_breach_is_not_a_winner() 
         "{:?}",
         readout.verdict
     );
+}
+
+fn enroll_with_complexity(
+    runtime: &Run,
+    experiment_id: &str,
+    arm_name: &str,
+    complexity: TaskComplexity,
+    done: bool,
+) -> String {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: format!("per-line {arm_name} {complexity:?}"),
+            complexity,
+            task_type: Some(TaskType::Chore),
+            status: Some(if done {
+                TaskStatus::Done
+            } else {
+                TaskStatus::Backlog
+            }),
+            ..TaskAddParams::default()
+        },
+    )
+    .unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
+    store
+        .write(|tx| {
+            orbit_core::app::experiment::assign_experiments(
+                tx,
+                &workspace_id,
+                &task.id,
+                orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
+                &|records, _, _| {
+                    let record = records
+                        .iter()
+                        .find(|record| record.experiment.id == experiment_id)
+                        .unwrap();
+                    let arm = record.arms.iter().find(|arm| arm.name == arm_name).unwrap();
+                    Ok(vec![ExperimentAssignment {
+                        experiment: experiment_id.into(),
+                        task_id: task.id.to_string(),
+                        arm: Some(arm_name.into()),
+                        segment: Some(1),
+                        digest: Some(arm.overlay_digest.clone()),
+                        assigned_at: Utc::now(),
+                        forced: false,
+                        exclusion_reason: None,
+                    }])
+                },
+            )
+        })
+        .unwrap();
+    if done {
+        runtime
+            .stored()
+            .stores()
+            .jobs()
+            .insert_job_run(
+                "task_local_pipeline",
+                1,
+                Utc::now(),
+                Some(json!({ "task_ids": [task.id.to_string()] })),
+                None,
+            )
+            .unwrap();
+    }
+    task.id.to_string()
+}
+
+fn measured_with_complexity(
+    runtime: &Run,
+    global: &Path,
+    experiment: &str,
+    arm: &str,
+    complexity: TaskComplexity,
+    sample: Measured,
+    seq: u64,
+) -> String {
+    let task_id = enroll_with_complexity(runtime, experiment, arm, complexity, true);
+    let landed = done_at(runtime, &task_id);
+    backdate_created_at(global, &task_id, landed, sample.lead_hours);
+    cost(runtime, &task_id, sample.cost);
+    lines(
+        runtime,
+        &task_id,
+        seq,
+        sample.lines,
+        Some(ReviewableLines {
+            added: sample.lines,
+            deleted: 0,
+        }),
+    );
+    task_id
+}
+
+/// A ratio overall interval needs two included pairs per arm, not a shared
+/// complexity cell: disjoint cells still compare the pooled per-arm ratios.
+#[test]
+fn ratio_overall_interval_does_not_need_a_shared_complexity_cell() {
+    if !crate::dispatch_admission::isolated(
+        "experiment_readout::per_line::ratio_overall_interval_does_not_need_a_shared_complexity_cell",
+    ) {
+        return;
+    }
+    let (root, runtime) = open_runtime();
+    let global = root.path().join("home/.orbit");
+    let experiment = experiment::create_experiment(
+        runtime.stored(),
+        "per-line-disjoint-cells",
+        ExperimentDefinitionInput {
+            arms: Some(arms()),
+            primary_metric: Some("cost_per_line".into()),
+            guardrails: Some(json!({"lines_changed": "+0"})),
+            min_sample: Some(2),
+            ..ExperimentDefinitionInput::default()
+        },
+        actor(),
+    )
+    .unwrap();
+    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor())
+        .unwrap();
+
+    for seq in [1_u64, 2] {
+        measured_with_complexity(
+            &runtime,
+            &global,
+            &experiment.id,
+            "control",
+            TaskComplexity::Low,
+            Measured {
+                cost: 10.0,
+                lines: 100,
+                lead_hours: 10,
+            },
+            seq,
+        );
+    }
+    for seq in [3_u64, 4] {
+        measured_with_complexity(
+            &runtime,
+            &global,
+            &experiment.id,
+            "treatment",
+            TaskComplexity::Medium,
+            Measured {
+                cost: 2.0,
+                lines: 100,
+                lead_hours: 4,
+            },
+            seq,
+        );
+    }
+
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    let metric = readout
+        .metrics
+        .iter()
+        .find(|metric| metric.metric == "cost_per_line")
+        .unwrap();
+    let difference = metric
+        .differences
+        .iter()
+        .find(|difference| difference.arm == "treatment")
+        .unwrap();
+    assert!(difference.overall.estimate.is_some());
+    assert!(
+        difference.overall.interval.is_some(),
+        "pooled ratio intervals do not need a shared cell: {difference:?}"
+    );
+    assert_eq!(difference.by_complexity.len(), 2);
+    for cell in &difference.by_complexity {
+        assert!(
+            cell.interval.is_none(),
+            "single-arm cell has no ratio interval: {cell:?}"
+        );
+    }
+    let mut dropped = difference.overall.cells_dropped.clone();
+    dropped.sort();
+    assert_eq!(dropped, vec!["low".to_string(), "medium".to_string()]);
 }

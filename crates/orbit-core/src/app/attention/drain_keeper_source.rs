@@ -15,7 +15,7 @@ use orbit_types::tool::{
 use serde_json::{Value, json};
 
 use super::source::attention_reason;
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 /// How long a pause must last, with work waiting, before it is reported.
 const PAUSED_ATTENTION_AFTER: TimeDelta = TimeDelta::hours(12);
@@ -30,7 +30,7 @@ struct KeeperItem {
 }
 
 pub(super) fn drain_keeper_items(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     workspace: &AttentionWorkspace,
     host: &AttentionHost,
     kinds: (bool, bool),
@@ -38,10 +38,10 @@ pub(super) fn drain_keeper_items(
 ) -> Result<Vec<AttentionItem>, OrbitError> {
     let (want_paused, want_breaker) = kinds;
     let settings = runtime.current_standing_drain();
-    if !settings.enabled || runtime.role().is_replica() {
+    if !settings.enabled || runtime.base().role().is_replica() {
         return Ok(Vec::new());
     }
-    let Some(intent) = crate::app::run::workspace_drain_intent(runtime)? else {
+    let Some(intent) = crate::app::run::workspace_drain_intent(runtime.stored())? else {
         return Ok(Vec::new());
     };
     let mut items = Vec::new();
@@ -49,7 +49,7 @@ pub(super) fn drain_keeper_items(
         DrainIntentState::Paused => {
             if want_paused
                 && now.signed_duration_since(intent.updated_at) > PAUSED_ATTENTION_AFTER
-                && crate::app::run::standing_drain_work_waiting(runtime)?
+                && crate::app::run::standing_drain_work_waiting(runtime.stored())?
             {
                 let reason = intent
                     .reason
@@ -81,7 +81,7 @@ pub(super) fn drain_keeper_items(
         DrainIntentState::On => {
             if want_breaker {
                 let breaker = crate::app::run::standing_drain_keeper_breaker(
-                    runtime,
+                    runtime.stored(),
                     &settings,
                     Some(&intent),
                     now,
@@ -122,8 +122,13 @@ fn keeper_item(
 ) -> AttentionItem {
     let next = AttentionNext {
         summary: keeper.summary.into(),
-        tool: None,
-        input: None,
+        tool: Some("orbit.workflow".into()),
+        input: Some(json!({
+            "action": "auto",
+            "mode": "start",
+            "for_seconds": 86_400,
+            "workspace": workspace.id,
+        })),
         command: "orbit run auto --for 24h".into(),
         needs: Vec::new(),
         also: vec![AttentionNext {

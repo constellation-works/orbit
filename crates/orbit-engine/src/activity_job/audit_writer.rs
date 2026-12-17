@@ -63,23 +63,6 @@ pub struct V2AuditWriter {
     telemetry_failures: AtomicU64,
 }
 
-/// Restores the calling thread's previous parent stack on drop.
-pub(crate) struct ParentStackGuard<'a> {
-    writer: &'a V2AuditWriter,
-    thread_id: ThreadId,
-    previous: Option<Vec<String>>,
-}
-
-#[derive(Debug, Error)]
-pub enum WriteError {
-    #[error("audit writer mutex poisoned")]
-    Poisoned,
-    #[error("audit event snapshot is unavailable for this sink")]
-    SnapshotUnavailable,
-    #[error("read persisted audit events: {0}")]
-    Snapshot(#[source] OrbitError),
-}
-
 impl V2AuditWriter {
     pub fn new(
         run_id: impl Into<String>,
@@ -395,6 +378,13 @@ impl V2AuditWriter {
     }
 }
 
+/// Restores the calling thread's previous parent stack on drop.
+pub(crate) struct ParentStackGuard<'a> {
+    writer: &'a V2AuditWriter,
+    thread_id: ThreadId,
+    previous: Option<Vec<String>>,
+}
+
 impl Drop for ParentStackGuard<'_> {
     fn drop(&mut self) {
         if let Ok(mut stacks) = self.writer.parent_stacks.lock() {
@@ -408,6 +398,16 @@ impl Drop for ParentStackGuard<'_> {
             }
         }
     }
+}
+
+#[derive(Debug, Error)]
+pub enum WriteError {
+    #[error("audit writer mutex poisoned")]
+    Poisoned,
+    #[error("audit event snapshot is unavailable for this sink")]
+    SnapshotUnavailable,
+    #[error("read persisted audit events: {0}")]
+    Snapshot(#[source] OrbitError),
 }
 
 fn event_type_of(kind: &V2AuditEventKind) -> &'static str {

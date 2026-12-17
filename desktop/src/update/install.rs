@@ -86,22 +86,6 @@ pub enum Install {
     Package,
 }
 
-/// What the caller does once an install step succeeds.
-#[derive(Debug)]
-pub enum Outcome {
-    /// The app was replaced: run this command once the app has exited.
-    Restart(Vec<OsString>),
-    /// The verified bundle was saved for the user to install.
-    Saved {
-        /// Where the verified bundle was written.
-        path: PathBuf,
-        /// Open the file (a disk image) rather than reveal it.
-        open: bool,
-        /// What to tell the user.
-        message: String,
-    },
-}
-
 impl Install {
     /// How the running app was installed. `None` for a native development build or
     /// a platform without a desktop release.
@@ -222,6 +206,22 @@ impl Install {
             }
         }
     }
+}
+
+/// What the caller does once an install step succeeds.
+#[derive(Debug)]
+pub enum Outcome {
+    /// The app was replaced: run this command once the app has exited.
+    Restart(Vec<OsString>),
+    /// The verified bundle was saved for the user to install.
+    Saved {
+        /// Where the verified bundle was written.
+        path: PathBuf,
+        /// Open the file (a disk image) rather than reveal it.
+        open: bool,
+        /// What to tell the user.
+        message: String,
+    },
 }
 
 /// A file this attempt created and still holds open.

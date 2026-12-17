@@ -144,7 +144,7 @@ template:
       Report the checks. Do not fix them.
     - A pending migration, a recorded authority gap, an available update and a
       lagging source commit are standing conditions, eligible on first sight,
-      like a doctor warning. They share the filing cap. File doctor errors
+      like an ordinary doctor warning. They share the filing cap. File doctor errors
       first, then pending migrations and authority gaps, then available
       updates and source lag, then doctor warnings, then eligible logs.
       A `retired-config-keys` row is recorded here and filed
@@ -174,11 +174,19 @@ template:
       An update or source-lag signature keeps its target version or commit
       literal, so a resolved older target is not the same finding. Every other SHA
       still becomes a placeholder.
-    - A doctor warning/error is a standing condition: eligible on first sight. A log signature
-      is eligible only with at least 3 distinct events across at least 2 non-overlapping
-      completed collection windows within 14 days, on the same host. Carry the 14-day per-window
-      counts in the cursor; never use cross-host counts or repeated resumes to meet
-      the threshold. Below-threshold groups are counted, not filed. Report the threshold.
+    - Every doctor error and every doctor warning other than a self-clearing
+      `provider-limits:*` gate is a standing condition, eligible on first sight.
+      A `provider-limits:*` warning whose message names a gate deadline (`until <deadline>`)
+      is recorded in `host-health-report.json` with its provider, window, use (when
+      present) and deadline (disposition `deferred`), and its pending deadline is carried
+      in `host-health-cursor.json`, without filing a task. It becomes eligible only when
+      a later pass after that recorded deadline still sees the warning, or when the row
+      carries no deadline; if the warning clears by the next pass, drop the pending
+      deadline from the cursor. A log signature is eligible only with at least 3 distinct
+      events across at least 2 non-overlapping completed collection windows within 14 days,
+      on the same host. Carry the 14-day per-window counts in the cursor; never use
+      cross-host counts or repeated resumes to meet the threshold. Below-threshold groups
+      are counted, not filed. Report the threshold.
 
     ## Dedupe and routing
 
@@ -318,7 +326,9 @@ template:
        "services":[],"gaps":[],"version":{},"counts":{"doctor":0,"log":0,"eligible":0,"filed":0}}]}
       Each group carries its signature, per-host/per-window counts, source positions,
       first/last seen, route, disposition, covering record ID, sanitized evidence and any
-      omitted-excerpt reason. There is no imported collector evidence.
+      omitted-excerpt reason. A `provider-limits:*` gate group also records `provider`,
+      `window`, `use` and `deadline`, staying `deferred` while before its deadline.
+      There is no imported collector evidence.
       `version` is the owner host. `hosts` lists the owner only; its `gaps` name
       follower collection as unavailable. `migrations` has one object per workspace
       from `orbit workspace list --all` on the owner.
@@ -331,12 +341,16 @@ template:
       host-health-cursor.json:
       {"schema_version":1,"role":"owner","machine_id":"...","window_start":"RFC3339",
        "window_end":"RFC3339","partial":false,"resume_after":null,"pending_groups":[],
-       "hosts":[],"consumed_collector_windows":[],"rejected_mappings":[]}
+       "hosts":[],"consumed_collector_windows":[],"rejected_mappings":[],
+       "pending_provider_limits":[]}
       Each host entry carries per-source journal/file positions and 14-day per-window signature
-      counts for the owner. Leave `consumed_collector_windows` empty: follower
-      collection is unavailable, so there is no window to import. Preserve the
-      owner's prior positions and rejected mappings. Keep artifacts under the 1 MiB limit: omit excerpts first, paginate
-      pending evidence into named companion artifacts if needed and reference/attach them all.
+      counts for the owner. `pending_provider_limits` carries each deferred `provider-limits:*`
+      gate (`signature`, `provider`, `window`, `use`, `deadline` in UTC, `first_seen`) so the
+      next pass knows whether it lifted or persisted past the deadline; drop an entry once
+      cleared. Leave `consumed_collector_windows` empty: follower collection is unavailable, so
+      there is no window to import. Preserve the owner's prior positions and rejected mappings.
+      Keep artifacts under the 1 MiB limit: omit excerpts first, paginate pending evidence into
+      named companion artifacts if needed and reference/attach them all.
     - Summary: per-host coverage/counts, grouped dispositions, filed/commented records,
       missing coverage, partial/resume point and both artifact paths. Empty passes still attach
       both artifacts. No host repairs, repository edits, commits or validation gates are needed.
@@ -346,7 +360,7 @@ template:
     - The migrations array has one entry per workspace with orbit migrate --dry-run, any authority refusal those commands printed, and doctor's retired-config-keys findings. Follower hosts are missing coverage; automatically pinned collectors are unavailable, so the pass does not file a drift finding and does not treat that gap as healthy or as zero findings.
     - Every new finding task has a Resolve section with host/shell-specific commands or an attached resolve.sh (or concrete numbered operator steps), a verification command, the correct human/setup or agent route, and a spawned_from relation; covering tasks and rejected matches are recorded without duplicate filings.
     - Update, source-lag, migration and authority findings are human-crew chores whose signatures include the target version or commit and whose Resolve steps name the install-type command or the printed migrate remediation and say to stop Orbit processes before a migration. A defect in update or migrate, with a verified mechanism, is a bug task. No drift chore is filed.
-    - The report records first-sight doctor, migration, authority and update eligibility, the 3-event/2-window log threshold, open/recent-closed task and friction dedupe, bounded redacted evidence, missing follower coverage, and at most 5 filings; capped passes preserve pending evidence in the cursor.
+    - The report records first-sight doctor, migration, authority and update eligibility (deferring `provider-limits:*` warnings with a gate deadline until a later pass after that deadline, while filing those without a deadline on first sight), the 3-event/2-window log threshold, open/recent-closed task and friction dedupe, bounded redacted evidence, missing follower coverage, and at most 5 filings; capped passes and deferred provider-limit gates preserve pending state in the cursor.
   task_type: chore
   tags:
     - host-health

@@ -1,29 +1,34 @@
 ---
 title: Install and grant plugins
 description: "Install an Orbit plugin on this machine, grant the permissions it needs, enable it, and upgrade or remove it."
+reader: "an operator installing, granting or managing an Orbit plugin"
+question: "how do I install a plugin, grant its permissions, and manage it?"
 ---
 
-A plugin adds tools to Orbit on this machine. It can also ship activities, jobs,
-routines, skills, dashboard pages and a settings section. A plugin page can
-include actions that ask for confirmation before changing data. Enabling a
-plugin does not run its routines or auto-tasks immediately. Newly seeded
-routines and auto-tasks start disabled, so enable each schedule you want to run.
-If you re-enable a plugin on the host or in a workspace, schedules you had
-already enabled become eligible on the next scheduler evaluation with their
-saved settings. A workspace-level disable keeps those schedules inactive until
-you enable the plugin again in that workspace.
+Install a plugin on your machine, inspect its
+[manifest](/reference/plugin-manifest/), grant only the permissions it needs,
+and enable it. A plugin adds tools to Orbit on this machine. It can also ship
+[activities, jobs](/concepts/activities-jobs/),
+[routines, auto-tasks](/concepts/scheduling/), skills, dashboard pages and a
+settings section. A plugin page can include actions that ask for confirmation
+before changing data.
+
+Orbit validates and installs from a private snapshot under the host plugin directory. Downloads, extracted archives and Git checkouts use the same protected location. Keep the source stable until the snapshot completes. Only install from a source you trust.
 
 To add Orbit itself to Claude Code or Codex, see
 [Install as an agent plugin](/getting-started/install/#install-as-an-agent-plugin).
 
 ## Install and enable
 
-The examples use a local source, `./my-plugin`. Its manifest names the namespace
+Run these examples from your workspace checkout. They use a local source outside
+the checkout, `../my-plugin`, which can be its own Git repository. Orbit refuses
+a plugin source inside the current workspace checkout, even a nested Git
+repository, so keep the plugin outside it. Its manifest names the namespace
 `notes` and requests the `fs` and `network` permissions.
 
 ```bash
-orbit plugin validate ./my-plugin               # check the manifest, install nothing
-orbit plugin add ./my-plugin                    # install for this machine, disabled
+orbit plugin validate ../my-plugin               # check the manifest, install nothing
+orbit plugin add ../my-plugin                    # install for this machine, disabled
 orbit plugin show notes                         # tools, requested and granted permissions
 orbit plugin enable notes --grant fs,network    # grant and enable
 ```
@@ -33,21 +38,33 @@ grant it, so read `show` before you enable.
 
 Enabling records the grants, seeds what the plugin ships and names any declared
 secret that is still unset. The tools register on the next Orbit command. A
-running `orbit mcp serve` session picks them up after a restart.
+running [`orbit mcp serve`](/how-to/mcp-integration/) session picks them up
+after a restart.
 
 To install and enable in one step:
 
 ```bash
-orbit plugin add ./my-plugin --enable --grant fs,network
+orbit plugin add ../my-plugin --enable --grant fs,network
 ```
 
-`orbit plugin validate ./my-plugin --render` also prints the sandbox profile and
+`orbit plugin validate ../my-plugin --render` also prints the sandbox profile and
 child environment the backend would receive, without running it.
+
+### Seeded routines and auto-tasks
+
+Enabling a plugin does not run its routines or auto-tasks immediately. Newly
+seeded routines and auto-tasks start disabled, so enable each schedule you want
+to run.
+
+When you re-enable a plugin on the host or in a workspace, schedules you had
+already enabled keep their saved settings. They become eligible on the next
+scheduler evaluation. A workspace-level disable keeps those schedules inactive
+until you enable the plugin again in that workspace.
 
 ### Follow a CLI through updates
 
-If the manifest declares a bare program name and your PATH supplies it through
-a symbolic link, you can let Orbit follow that link when the installer updates
+If the manifest declares a bare program name, your PATH may supply it through a
+symbolic link. You can let Orbit follow that link when the installer updates
 its target.
 
 ```bash
@@ -68,13 +85,14 @@ removes that executable, re-enable the plugin to record the new one. Run
 ## Plugin sources
 
 Plugins install once per machine, under `~/.orbit/plugins/<namespace>/<version>/`.
-A plugin tree is never copied into a repository. A source is one of:
+A plugin tree is never copied into a repository.
 
-- a directory holding `.orbit-plugin/plugin.yaml`
-- a `git+<url>#<ref>` reference
-- a local `.tar.gz`, `.tgz`, `.tar` or `.zip` archive
-- an `https://` archive URL, with `--digest sha256:<hex>`. Orbit does not install
-  a downloaded archive without the hash.
+| Source | Format and requirement |
+|---|---|
+| Local directory | A directory holding `.orbit-plugin/plugin.yaml`. |
+| Git repository | A `git+<url>#<ref>` reference. |
+| Local archive | A local `.tar.gz`, `.tgz`, `.tar` or `.zip` archive. |
+| HTTPS archive | An `https://` archive URL with `--digest sha256:<hex>`. Orbit never installs a downloaded archive without the hash. |
 
 A `git+<url>#<full commit id>` source whose manifest declares a build step is
 refused unless you pass `--allow-build`. The refusal prints the build plan to
@@ -195,7 +213,7 @@ this workspace only.
 ## Upgrade
 
 ```bash
-orbit plugin upgrade notes ./my-plugin-v0.2
+orbit plugin upgrade notes ../my-plugin-v0.2
 ```
 
 - Name the replacement source on the command. Orbit does not reuse the recorded
@@ -207,7 +225,7 @@ orbit plugin upgrade notes ./my-plugin-v0.2
   the complete set you reviewed:
 
   ```bash
-  orbit plugin upgrade notes ./my-plugin-v0.2 --grant fs,network
+  orbit plugin upgrade notes ../my-plugin-v0.2 --grant fs,network
   ```
 
 - An unchanged or narrower request keeps the grants and enable state.

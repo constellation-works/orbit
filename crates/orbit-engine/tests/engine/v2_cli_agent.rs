@@ -206,6 +206,7 @@ impl FakeCli {
 // Hosts --------------------------------------------------------------------
 
 struct ScriptHost {
+    scratch: bool,
     command: String,
     args: Vec<String>,
     /// Behave as a macOS host: Claude must bring its own credential.
@@ -222,6 +223,7 @@ impl ScriptHost {
 
     fn new_with_args(path: &Path, args: Vec<String>) -> Self {
         Self {
+            scratch: false,
             command: path.to_string_lossy().into_owned(),
             args,
             requires_claude_credential: false,
@@ -247,6 +249,10 @@ impl ScriptHost {
 
 impl_test_host! {
     impl Dispatch for ScriptHost {
+        fn checkout_none(&self, _: &str) -> Result<bool, DispatchError> {
+            Ok(self.scratch)
+        }
+
         fn run_deterministic(
             &self,
             _action: &str,
@@ -294,6 +300,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for ScriptHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 requires_claude_worker_credential: self.requires_claude_credential,
                 ..orbit_engine::RunSettings::default()
             })
@@ -318,10 +325,6 @@ impl_test_host! {
 }
 
 impl_test_host! { impl ReviewGate for ScriptHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ScriptHost {}
-}
 
 /// Provider failures are control-plane evidence; transcripts and Orbit work
 /// failures must never exclude a crew. Recorded Claude payload: ORB-13965.
@@ -1118,12 +1121,23 @@ fn scenario_j_cli_executor_static_args_are_audited() -> Result<(), Box<dyn std::
     // not about the step-completion protocol.
     let fake = fake_cli(
         "codex",
-        "#!/bin/sh\ncat > /dev/null\necho '{\"schemaVersion\":1,\"status\":\"success\",\"result\":{},\"error\":null}'\n",
+        r##"#!/bin/sh
+case "$3" in
+    *original-tail) ;;
+    *) exit 1 ;;
+esac
+cat >/dev/null
+echo '{"schemaVersion":1,"status":"success","result":{},"error":null}'
+"##,
     )?;
 
     let mut spec = cli_agent_loop_spec(Some(Provider::Codex));
     spec.model = None;
-    let host = ScriptHost::new_with_args(fake.cli_path(), vec!["exec".into(), "--json".into()]);
+    let long_arg = format!("{}original-tail", "界".repeat(1000));
+    let host = ScriptHost::new_with_args(
+        fake.cli_path(),
+        vec!["exec".into(), "--json".into(), long_arg.clone()],
+    );
 
     let outcome = dispatch_v2_activity(V2DispatchInput {
         activity_name: "cli_smoke_j",
@@ -1136,6 +1150,7 @@ fn scenario_j_cli_executor_static_args_are_audited() -> Result<(), Box<dyn std::
     })?;
 
     assert!(outcome.success, "fake codex should exit 0");
+    assert_eq!(outcome.output["argv_redacted"][3], long_arg);
 
     let events = events_snapshot(&store, "smoke-cli-j")?;
     let argv = events
@@ -1169,13 +1184,17 @@ fn scenario_j_cli_executor_static_args_are_audited() -> Result<(), Box<dyn std::
         ],
         "executor static args must remain present in the audited argv"
     );
+    let preview = &argv[3];
+    assert!(preview.len() <= 1024);
+    let prefix = preview.strip_suffix(" [truncated]").expect("argv preview");
+    assert!(long_arg.starts_with(prefix) && !prefix.is_empty());
     assert_eq!(
-        &argv[3..3 + injected_defaults.len()],
+        &argv[4..4 + injected_defaults.len()],
         injected_defaults,
         "the audited argv must retain every injected managed MCP default"
     );
     let forwarded: Vec<String> = serde_json::from_str(
-        argv[3 + 7]
+        argv[4 + 7]
             .strip_prefix("mcp_servers.orbit.env_vars=")
             .expect("env_vars override"),
     )?;
@@ -1869,7 +1888,8 @@ fn policy_refusal(error: &AssetLoadError) -> (&str, &'static str) {
 #[cfg(unix)]
 #[test]
 fn agent_relay_uses_an_independent_persistent_feed() {
-    use orbit_common::{observability::logging, test_env};
+    use orbit_common::observability::logging;
+    use orbit_common::test_env;
     const NAME: &str = "v2_cli_agent::agent_relay_uses_an_independent_persistent_feed";
     if std::env::var("ORBIT_RELAY_TEST_CHILD").as_deref() != Ok(NAME) {
         let home = tempfile::tempdir().unwrap();
@@ -2013,4 +2033,54 @@ pub(super) fn fake_cli(basename: &str, body: &str) -> Result<FakeCli, Box<dyn st
         _tempdir: tempdir,
         path,
     })
+}
+
+#[cfg(unix)]
+#[test]
+fn binding_checkout_none_starts_in_empty_scratch_without_forge_variables() {
+    let run = "bound-scratch";
+    let writer = Arc::new(V2AuditWriter::new(
+        run,
+        "smoke",
+        Arc::new(orbit_agent::loop_engine::audit::NullSink),
+    ));
+    let output = tempfile::tempdir().unwrap();
+    let proof = output.path().join("proof");
+    let fake = fake_cli(
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+cat >/dev/null
+test -z "$(ls -A)" || exit 1
+test -z "$GH_TOKEN$SSH_AUTH_SOCK$GIT_CONFIG_COUNT" || exit 2
+pwd > '{}'
+echo '{{"type":"turn.completed"}}'
+"#,
+            proof.display()
+        ),
+    )
+    .unwrap();
+    let mut host = ScriptHost::new(fake.cli_path());
+    host.scratch = true;
+    host.admitted_env = ["GH_TOKEN", "SSH_AUTH_SOCK", "GIT_CONFIG_COUNT"]
+        .into_iter()
+        .map(|name| (name.into(), "fixture".into()))
+        .collect();
+    let mut spec = cli_agent_loop_spec(Some(Provider::Codex));
+    spec.require_completion_envelope = false;
+    spec.model = None;
+    let result = dispatch_v2_activity(V2DispatchInput {
+        activity_name: "scratch",
+        spec: &ActivityV2Spec::AgentLoop(spec),
+        fs_profile: None,
+        input: serde_json::json!({"prompt":"test","cwd":output.path()}),
+        audit: writer,
+        run_id: run,
+        host: Some(&host),
+    })
+    .unwrap();
+    assert!(proof.exists(), "{result:?}");
+    let cwd = std::fs::read_to_string(proof).unwrap();
+    assert_ne!(Path::new(cwd.trim()), output.path());
+    assert!(!Path::new(cwd.trim()).exists());
 }

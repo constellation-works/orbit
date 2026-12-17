@@ -5,7 +5,6 @@
 //! for the global file, its reach into the bound workspace.
 
 use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_types::workspace::DEFAULT_WORKTREE_RECLAIM_PATTERNS;
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
@@ -144,14 +143,14 @@ fn settings_and_crew_writes_survive_a_fully_malformed_auto_task_listing() {
          [crews.sol]\nprovider = \"codex\"\nmodel = \"sol-model\"\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
 
     // Every definition fails to load, so the listing fails closed.
-    let definitions = runtime.paths().local_dir.join("auto_tasks");
+    let definitions = runtime.base().paths().local_dir.join("auto_tasks");
     std::fs::create_dir_all(&definitions).unwrap();
     std::fs::write(definitions.join("broken.yaml"), "name: [\n").unwrap();
     assert!(
-        orbit_core::app::auto_task::auto_task_listing(&runtime, false).is_err(),
+        orbit_core::app::auto_task::auto_task_listing(runtime.host(), false).is_err(),
         "the fixture must trip the fail-closed auto-task listing"
     );
 
@@ -172,7 +171,7 @@ fn settings_and_crew_writes_survive_a_fully_malformed_auto_task_listing() {
 
     let fields = fields(json!({"provider": "codex", "model": "sol-model-2"}));
     let outcome = config::set_crew(
-        &runtime,
+        runtime.host(),
         "sol",
         &fields,
         ConfigScope::Workspace,
@@ -181,7 +180,7 @@ fn settings_and_crew_writes_survive_a_fully_malformed_auto_task_listing() {
     .expect("a multi-field crew write commits and returns its outcome");
     assert_eq!(outcome.new_value["model"], json!("sol-model-2"));
 
-    config::delete_crew(&runtime, "sol", ConfigScope::Workspace)
+    config::delete_crew(runtime.host(), "sol", ConfigScope::Workspace)
         .expect("an unreferenced crew deletes");
     let view = config::effective_view(&runtime).expect("the Settings view still renders");
     assert!(
@@ -211,7 +210,7 @@ fn global_writes_that_break_the_workspace_layered_load_are_refused_unchanged() {
          [workflow.resource_throttle]\ncpu_high_percent = 80\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
     let roots = orbit_config::ConfigRoots::new(&global, &workspace);
     orbit_config::ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
         .expect("the layers load before any write");
@@ -243,13 +242,13 @@ fn global_writes_that_break_the_workspace_layered_load_are_refused_unchanged() {
     unchanged();
 
     // Removing or breaking a crew the workspace pool names.
-    let delete_error = config::delete_crew(&runtime, "terra", ConfigScope::Global)
+    let delete_error = config::delete_crew(runtime.host(), "terra", ConfigScope::Global)
         .expect_err("a global crew the workspace pool names cannot be deleted")
         .to_string();
     assert!(delete_error.contains("terra"), "{delete_error}");
     unchanged();
     let clear_error = config::set_crew(
-        &runtime,
+        runtime.host(),
         "terra",
         &fields(json!({"provider": null})),
         ConfigScope::Global,
@@ -297,7 +296,7 @@ fn settings_rows_report_built_in_fallback_equality_and_global_reach() {
          [crews.sol]\nprovider = \"codex\"\nmodel = \"sol-model\"\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
 
     let effective = config::effective_view(&runtime).expect("effective view");
     let built_in_minutes = orbit_config::OperationPolicy::built_in()
@@ -402,7 +401,7 @@ fn settings_rows_report_built_in_fallback_equality_and_global_reach() {
     assert_eq!(minutes["global_only"], json!(false));
     assert_eq!(minutes["read_only_reason"], Value::Null);
 
-    let global_view = config::file_view(&runtime, ConfigScope::Global).expect("global view");
+    let global_view = config::file_view(runtime.base(), ConfigScope::Global).expect("global view");
     assert_eq!(
         row(&global_view, "review.minutes")["reach"],
         json!({"state": "overridden", "workspace_value": 120, "equals_global": false})
@@ -430,7 +429,7 @@ fn settings_rows_report_built_in_fallback_equality_and_global_reach() {
     assert_eq!(global_view["crew_tables"], json!([]));
 
     let workspace_view =
-        config::file_view(&runtime, ConfigScope::Workspace).expect("workspace view");
+        config::file_view(runtime.base(), ConfigScope::Workspace).expect("workspace view");
     let minutes = row(&workspace_view, "review.minutes");
     assert_eq!(
         minutes["fallback"],
@@ -559,11 +558,12 @@ fn settings_fallback_and_equality_use_admitted_global_values() {
             format!("[{section}]\n{field} = {workspace_literal}\n\n{remaining_workspace}"),
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+        let runtime =
+            orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
         let effective = config::effective_view(&runtime).expect("effective view");
         let effective_row = row(&effective, key);
         let workspace_view =
-            config::file_view(&runtime, ConfigScope::Workspace).expect("workspace view");
+            config::file_view(runtime.base(), ConfigScope::Workspace).expect("workspace view");
         let workspace_row = row(&workspace_view, key);
         assert_eq!(
             effective_row["equals"]["global"],
@@ -585,7 +585,8 @@ fn settings_fallback_and_equality_use_admitted_global_values() {
         );
         assert_eq!(workspace_row["fallback"], effective_row["fallback"]);
         assert_eq!(effective_row["fallback"]["layer"], json!(fallback_layer));
-        let global_view = config::file_view(&runtime, ConfigScope::Global).expect("global view");
+        let global_view =
+            config::file_view(runtime.base(), ConfigScope::Global).expect("global view");
         let reach = &row(&global_view, key)["reach"];
         assert_eq!(reach["state"], json!("overridden"));
         assert_eq!(
@@ -597,8 +598,8 @@ fn settings_fallback_and_equality_use_admitted_global_values() {
 
         let predicted = effective_row["fallback"]["value"].clone();
         std::fs::write(workspace.join("config.toml"), remaining_workspace).unwrap();
-        let reloaded =
-            OrbitRuntime::from_roots(&global, &workspace).expect("reload after key removal");
+        let reloaded = orbit_core::composition::from_roots(&global, &workspace)
+            .expect("reload after key removal");
         let after_removal = config::effective_view(&reloaded).expect("view after key removal");
         assert_eq!(
             predicted,
@@ -629,13 +630,13 @@ fn settings_global_facts_keep_workspace_admission_context() {
         format!("[workflow.purpose_crews]\nreview = ['terra']\n\n{remaining}"),
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
     let effective = config::effective_view(&runtime).expect("effective view");
     let review = row(&effective, "workflow.purpose_crews.review");
     assert_eq!(review["equals"]["global"], json!(true));
     assert_eq!(review["fallback"]["value"], json!(["terra"]));
     let workspace_view =
-        config::file_view(&runtime, ConfigScope::Workspace).expect("workspace view");
+        config::file_view(runtime.base(), ConfigScope::Workspace).expect("workspace view");
     assert_eq!(
         row(&workspace_view, "workflow.purpose_crews.review")["equals"]["global"],
         json!(true)
@@ -646,7 +647,7 @@ fn settings_global_facts_keep_workspace_admission_context() {
     assert_eq!(branch["fallback"], Value::Null);
     assert_eq!(branch["equals"]["global"], Value::Null);
     std::fs::write(workspace.join("config.toml"), remaining).unwrap();
-    let reloaded = OrbitRuntime::from_roots(&global, &workspace)
+    let reloaded = orbit_core::composition::from_roots(&global, &workspace)
         .expect("reload with workspace context retained");
     let after_removal = config::effective_view(&reloaded).expect("view after key removal");
     assert_eq!(
@@ -671,7 +672,7 @@ fn a_plugin_only_workspace_file_leaves_global_security_keys_in_effect() {
         "[plugin_enablement]\nexample = false\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
 
     let pass = row(
         &config::effective_view(&runtime).expect("effective view"),
@@ -680,13 +681,13 @@ fn a_plugin_only_workspace_file_leaves_global_security_keys_in_effect() {
     .clone();
     assert_eq!(pass["source"]["layer"], json!("global"));
     assert_eq!(pass["fallback"]["layer"], json!("built-in"));
-    let global_view = config::file_view(&runtime, ConfigScope::Global).expect("global view");
+    let global_view = config::file_view(runtime.base(), ConfigScope::Global).expect("global view");
     assert_eq!(
         row(&global_view, "execution.env.pass")["reach"],
         json!({"state": "in-effect"})
     );
     let workspace_view =
-        config::file_view(&runtime, ConfigScope::Workspace).expect("workspace view");
+        config::file_view(runtime.base(), ConfigScope::Workspace).expect("workspace view");
     assert_eq!(
         workspace_view["layers"]["execution_not_inherited"],
         json!(false),
@@ -703,7 +704,7 @@ fn literal_and_json_key_writes_preserve_their_input_contracts() {
     let path = workspace.join("config.toml");
     let before = "# retained\n[workflow]\nbase_branch = 'before'\n";
     std::fs::write(&path, before).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let typed = config::set_key(
         &runtime,
         "workflow.base_branch",
@@ -762,7 +763,8 @@ fn shadow_note_names_the_overridden_global_value_even_when_empty() {
     .unwrap();
     let row_for = |global_toml: &str| {
         std::fs::write(global.join("config.toml"), global_toml).unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+        let runtime =
+            orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
         let effective = config::effective_view(&runtime).expect("effective view");
         row(&effective, key).clone()
     };
@@ -781,6 +783,113 @@ fn shadow_note_names_the_overridden_global_value_even_when_empty() {
         row_for("[workflow]\nunlocked_path_validation_commands = [\"make test\"]\n")["shadowed_by"]
             [0]["note"],
         json!("overrides global: make test"),
+    );
+}
+
+fn settings_fallback_and_guarded_removal_preserve_global_act_council_crews() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(
+        global.join("config.toml"),
+        "[workflow]\ndefault_crew = \"sol\"\nbase_branch = \"main\"\n\n\
+         [workflow.purpose_crews]\nreview = \"sol\"\n\n\
+         [crews.fast]\nprovider = \"grok\"\nmodel = \"grok-4.7\"\n\n\
+         [crews.sol]\nprovider = \"codex\"\nmodel = \"gpt-5.5\"\n\n\
+         [acts]\ncouncil = [\"fast@xhigh\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        workspace.join("config.toml"),
+        "[workflow]\nbase_branch = \"topic\"\n\n\
+         [workflow.purpose_crews]\nreview = [\"sol\"]\n\n\
+         [crews.fast]\nmodel = \"grok-4.5\"\n",
+    )
+    .unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
+
+    let effective = config::effective_view(&runtime).expect("effective view");
+    let branch = row(&effective, "workflow.base_branch");
+    assert_eq!(branch["source"]["layer"], json!("workspace"));
+    assert_eq!(
+        branch["fallback"],
+        json!({"layer": "global", "value": "main", "state": "set"})
+    );
+    assert_eq!(branch["equals"]["global"], json!(false));
+
+    let review = row(&effective, "workflow.purpose_crews.review");
+    assert_eq!(
+        review["fallback"],
+        json!({"layer": "global", "value": ["sol"], "state": "set"})
+    );
+    assert_eq!(review["equals"]["global"], json!(true));
+
+    let workspace_view =
+        config::file_view(runtime.base(), ConfigScope::Workspace).expect("workspace view");
+    assert_eq!(
+        row(&workspace_view, "workflow.base_branch")["fallback"],
+        json!({"layer": "global", "value": "main", "state": "set"})
+    );
+    assert_eq!(
+        row(&workspace_view, "workflow.base_branch")["equals"]["global"],
+        json!(false)
+    );
+    assert_eq!(
+        row(&workspace_view, "workflow.purpose_crews.review")["fallback"],
+        json!({"layer": "global", "value": ["sol"], "state": "set"})
+    );
+    assert_eq!(
+        row(&workspace_view, "workflow.purpose_crews.review")["equals"]["global"],
+        json!(true)
+    );
+
+    let global_view = config::file_view(runtime.base(), ConfigScope::Global).expect("global view");
+    assert_eq!(
+        row(&global_view, "workflow.base_branch")["reach"],
+        json!({"state": "overridden", "workspace_value": "topic", "equals_global": false})
+    );
+    assert_eq!(
+        row(&global_view, "workflow.purpose_crews.review")["reach"],
+        json!({"state": "overridden", "workspace_value": ["sol"], "equals_global": true})
+    );
+
+    let predicted_branch = branch["fallback"]["value"].clone();
+    let core = orbit_core::composition::core_for_command(runtime);
+    match config::unset_key_preserving_effective(
+        &core,
+        "workflow.purpose_crews.review",
+        ConfigScope::Workspace,
+    )
+    .expect("guarded removal runs")
+    {
+        config::GuardedConfigUnset::Unset(_) => {}
+        config::GuardedConfigUnset::Refused(refusal) => {
+            panic!(
+                "redundant override under a global-crew act council must permit guarded removal: {} ({})",
+                refusal.code, refusal.message
+            );
+        }
+    }
+
+    config::unset_key(
+        &orbit_core::composition::from_roots(&global, &workspace)
+            .expect("reload before removing workspace override"),
+        "workflow.base_branch",
+        ConfigScope::Workspace,
+    )
+    .expect("remove workspace override");
+    let reloaded = orbit_core::composition::from_roots(&global, &workspace)
+        .expect("reload after removing workspace override");
+    let after_removal = config::effective_view(&reloaded).expect("view after key removal");
+    assert_eq!(
+        predicted_branch,
+        row(&after_removal, "workflow.base_branch")["value"]
+    );
+    assert_eq!(
+        row(&after_removal, "workflow.purpose_crews.review")["value"],
+        json!(["sol"])
     );
 }
 
@@ -817,5 +926,6 @@ crate::scenario_table!(
     settings_global_facts_keep_workspace_admission_context,
     a_plugin_only_workspace_file_leaves_global_security_keys_in_effect,
     literal_and_json_key_writes_preserve_their_input_contracts,
-    shadow_note_names_the_overridden_global_value_even_when_empty
+    shadow_note_names_the_overridden_global_value_even_when_empty,
+    settings_fallback_and_guarded_removal_preserve_global_act_council_crews
 );

@@ -1,26 +1,96 @@
+---
+type: context
+summary: "Every environment variable Orbit reads, what each does and its default, plus the names that are not in the table and the environment a GitHub CLI process gets."
+created_date: 2026-11-27
+reader: "someone who wants to know whether an environment variable changes Orbit, and what it does"
+question: "which environment variables does Orbit read, and what does each one do?"
+---
+
 # Environment variables
 
-The fixed names Orbit reads are listed below. Managed launchers supply the
-activity, session and worker variables when a run needs them. Test overrides
-apply only in the builds or fixtures described in their rows.
+This page lists the environment variables Orbit reads, for someone who wants to know what a name does, what happens when it is unset, or whether a flag overrides it.
 
-A few lookups use names determined at runtime. The CLI executor derives
-`ORBIT_V2_CLI_<PROVIDER>` by uppercasing the provider name. A nonblank value
-selects the executable in place of the registered command or provider-name
-fallback. Crew and service credential names come from configuration, and
-environment forwarding and redaction may inspect a process environment as a
-whole.
+**On this page**
+
+- [Find a variable](#find-a-variable)
+- [Names that are not in the table](#names-that-are-not-in-the-table)
+- [What a GitHub CLI process receives](#what-a-github-cli-process-receives)
+- [The table](#the-table)
+
+## Find a variable
+
+The table is sorted by name. Search the page for the name you have.
+
+| Column | What it tells you |
+|---|---|
+| Variable | The exact name Orbit reads |
+| Meaning | What the variable changes |
+| Default when unset | What Orbit does without it |
+| Flag relationship | How a command-line flag or setting relates to it. `—` means none |
+
+You set most of these yourself. Some are set for you:
+
+- **Run variables.** When Orbit starts an agent run, its launcher supplies the activity, session and worker variables the run needs. An activity is one step of a run, such as implementing or reviewing a task. You do not set these.
+- **Test variables.** A row that describes a test override applies only in the builds or fixtures that row names.
+
+To pass a variable on to agents, or to give one crew its own credential, see [what an agent subprocess receives](10-execution.md#see-what-an-agent-subprocess-receives).
+
+Most commands also accept the global `--root` option, which overrides the Orbit root directory ahead of `ORBIT_ROOT` and every other source:
+
+```bash
+orbit --root /path/to/orbit-root task list
+```
+
+## Names that are not in the table
+
+A few lookups use a name that Orbit works out when it runs, so the table cannot list it.
+
+| Name | How Orbit works it out | What it does |
+|---|---|---|
+| `ORBIT_V2_CLI_<PROVIDER>` | The provider name in capitals, such as `ORBIT_V2_CLI_CODEX` | A nonblank value is the executable Orbit runs for that provider. It replaces the registered command, or the provider name Orbit otherwise falls back to |
+| Crew and service credentials | Written in your configuration | Orbit reads the names you configure. See [give one crew its own account](19-crew-accounts.md#give-one-crew-its-own-account) |
+| Whole-environment checks | Not a name at all | Environment forwarding and redaction may inspect a process environment as a whole |
+
+## What a GitHub CLI process receives
+
+In the default `gh` mode, every GitHub CLI (`gh`) process Orbit starts gets a cleared environment holding only the names below. That covers delivery, sweeps, forge reads and merges, task sources, and the `github.*` tools. A sweep is a repository-wide check Orbit runs, such as for CI failures or security alerts. See [operations](13-operations.md).
+
+| Group | Names |
+|---|---|
+| Baseline | `HOME`, `LANG`, `LC_ALL`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `TMPDIR`, `TZ`, `USER` |
+| Tokens | `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` |
+| Host and login | `GH_HOST`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` |
+
+Nothing else from Orbit's own environment reaches `gh`. Provider API keys do not. Neither do proxy or CA variables such as `HTTPS_PROXY` or `SSL_CERT_FILE`, so `gh` runs without them.
+
+In [App mode](32-github.md), Orbit keeps the baseline, supplies the installation token as `GH_TOKEN` and sets `GH_HOST` to `github.com`. It drops the other token, host and login settings. Doctor verifies the installation grants and repository access.
+
+In `gh` mode, `orbit doctor` reports the `github-auth` row, which shows what the credential's GitHub probes returned. It does not list the credential's grants. Only `orbit doctor` sends the row's requests; the dashboard's report shows it as `skipped`. Each probe is a read, and a read shows only what it reads:
+
+- **A successful read verifies read access only.** A required read permission reports `granted`. A required write permission (`contents`, `pull_requests`, `actions` or `issues`) reports `read granted only` and counts as unverified, because no read shows whether the credential may write. So the row cannot report `ok` from probes alone. Confirm write grants in the credential's permissions on GitHub.
+- **Some answers say nothing.** `not found` (the feature is off, or the credential cannot see the repository), `unknown` (a timeout or another error) and `not probed` (GitHub offers no read for `workflows`) leave a required permission unverified. Only `refused` and `credential refused` are refusals; the others are not evidence that the permission is missing. Optional permissions, including `workflows` and the security sweep's alerts, never change the row's status.
+- **The row is skipped or does not probe.** It is `skipped`, with no request, when the workspace has no `origin` remote, when `origin` names no network host, or when its host is not `github.com`. When `origin` is on `github.com` but names no `owner/repo`, the row warns and sends no request.
+
+Each status is explained in [health checks](../runbooks/RB-10-health-checks.md#provider-and-github-auth-checks).
+
+## The table
+
+The table below is generated from the variables Orbit declares in code, and a test compares the two. Do not edit it by hand. To regenerate it, follow [validation and CI](../development/validation-and-ci.md).
 
 <!-- BEGIN GENERATED ENVIRONMENT REFERENCE -->
 | Variable | Meaning | Default when unset | Flag relationship |
 |---|---|---|---|
-| `CARGO_DENY_DB_PATH` | Primary advisory database location for `scripts/cargo-deny.sh`; a non-empty value takes precedence over `ORBIT_CARGO_DENY_DB_PATH`. Orbit sets it for a sandboxed worker that may write. | If unset or empty, the wrapper uses `ORBIT_CARGO_DENY_DB_PATH`; if both are unset or empty, cargo-deny uses its own default location. | — |
+| `ANTIGRAVITY_CONVERSATION_ID` | Native Antigravity conversation identifier used for record attribution. | Unset. | — |
+| `CARGO_DENY_DB_PATH` | Primary advisory database location for `scripts/release/cargo-deny.sh`; a non-empty value takes precedence over `ORBIT_CARGO_DENY_DB_PATH`. Orbit sets it for a sandboxed worker that may write. | If unset or empty, the wrapper uses `ORBIT_CARGO_DENY_DB_PATH`; if both are unset or empty, cargo-deny uses its own default location. | — |
 | `CARGO_HOME` | Cargo home for toolchain discovery, build caches and credential paths. | The user's `~/.cargo` where Orbit derives a Cargo home. | — |
 | `CARGO_MANIFEST_DIR` | Workspace location for the engine round-trip example. | The manifest directory recorded at compile time. | — |
+| `CLAUDE_CODE_SESSION_ID` | Native Claude Code session identifier used for record attribution. | Unset. | — |
 | `CLAUDE_CONFIG_DIR` | Claude Code's configuration and state directory. | `~/.claude` where Orbit derives the directory. | — |
 | `CLICOLOR_FORCE` | Terminal color preference. It cannot enable color on non-terminals or bypass `NO_COLOR` or `TERM=dumb`. | Unset. | — |
 | `CODEX_CA_CERTIFICATE` | PEM CA bundle for Codex under the macOS Seatbelt sandbox. A nonempty value takes precedence over `SSL_CERT_FILE`; Orbit validates the selected path is a readable file and fails the launch otherwise. When both are unset or empty, Orbit supplies `/etc/ssl/cert.pem` through this variable. Bare macOS launches, other providers, and Linux are unaffected. | Unset. On a macOS Seatbelt Codex launch, Orbit supplies `/etc/ssl/cert.pem` when both this and `SSL_CERT_FILE` are unset or empty. | — |
 | `CODEX_HOME` | Codex configuration and state directory. | `~/.codex` where Orbit derives the directory. | — |
+| `CODEX_SESSION_ID` | Native Codex session identifier exempt from credential redaction as session metadata. | Unset. | — |
+| `CODEX_THREAD_ID` | Native Codex thread identifier used for record attribution. | Unset. | — |
 | `COLUMNS` | Preferred terminal width in columns. | Terminal width query, or no truncation when neither supplies a width. | — |
 | `CONSTELLATION_DEFAULT_PROVIDER` | Provider used to resolve the default workflow crew below explicit config. | The built-in default crew. | — |
 | `COPILOT_HOME` | Copilot configuration and state directory. | `~/.copilot` where Orbit derives the directory. | — |
@@ -60,6 +130,7 @@ whole.
 | `ORBIT_ACTIVITY_TOOL_POLICY` | Managed tool policy marker. `deny` selects the deny policy when its list is present. | The managed dispatcher allowlist. | — |
 | `ORBIT_ACTOR` | Identity label used for attribution when supplied by the process. | Derived from the caller identity. | — |
 | `ORBIT_ADOPT_PIPELINE_RUN` | Identifies the pipeline run a replacement worker adopts during handover. | Unset. | — |
+| `ORBIT_AGENT_CREW` | Resolved activity crew stamped by Orbit for managed record attribution. | Unset. | — |
 | `ORBIT_AGENT_MODEL` | Model label stamped for agent attribution. | Unset. | Explicit attribution flags such as `orbit tool run --model` take precedence. |
 | `ORBIT_AGENT_NAME` | Agent or provider label stamped for agent attribution. | Unset. | Explicit attribution via `orbit tool run --model` or the deprecated `--agent` takes precedence. |
 | `ORBIT_ATTENTION_WAIT_TOKEN` | Session grant for `orbit attention wait`. | Unset. The wait requires a token. | — |

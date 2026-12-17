@@ -87,7 +87,7 @@
 //!
 //! # Layout
 //!
-//! The reads are flows over `rt: &OrbitRuntime` in this module. The pure
+//! The reads are flows over a runtime layer `rt` in this module. The pure
 //! classification and aggregation live in `rule`, callable without a runtime.
 //!
 //! [`JobRunState`]: orbit_types::workflow::JobRunState
@@ -100,7 +100,8 @@ use orbit_store::contract::JobRunOutcomeFact;
 use serde::Serialize;
 
 use super::JobDefinitionReads;
-use crate::runtime::OrbitRuntime;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
 use rule::{FailureEchoes, RunOutcome, aggregate_job_runs, aggregate_recovery};
 
@@ -144,7 +145,7 @@ impl PhaseClock {
 /// workspace over `window`, entirely from persisted store rows.
 #[cfg(feature = "test-support")]
 pub fn pipeline_reliability(
-    rt: &OrbitRuntime,
+    rt: &Host,
     window: &ReliabilityWindow,
 ) -> Result<RuntimeReliability, OrbitError> {
     pipeline_reliability_sharing_reads(rt, window, &JobDefinitionReads::default())
@@ -162,7 +163,7 @@ pub fn pipeline_reliability(
 /// with diagnostics are not memoized, so their per-workspace parsing
 /// repeats on later requests.
 pub fn pipeline_reliability_sharing_reads(
-    rt: &OrbitRuntime,
+    rt: &Host,
     window: &ReliabilityWindow,
     definition_reads: &JobDefinitionReads,
 ) -> Result<RuntimeReliability, OrbitError> {
@@ -172,8 +173,8 @@ pub fn pipeline_reliability_sharing_reads(
         ));
     }
     // The partition `job_runs` and `invocations` are recorded under.
-    let workspace_id = rt.stores().jobs().workspace_id().to_string();
-    let store = rt.sqlite_store()?;
+    let workspace_id = rt.stored().stores().jobs().workspace_id().to_string();
+    let store = rt.stored().sqlite_store()?;
     let mut phase = PhaseClock::start();
 
     let facts = store.read()?.reliability().list_job_run_outcome_facts(
@@ -183,7 +184,7 @@ pub fn pipeline_reliability_sharing_reads(
         MAX_JOB_RUN_FACTS,
     )?;
     let facts_us = phase.lap();
-    let echoes = failure_echoes(rt, &facts.facts)?;
+    let echoes = failure_echoes(rt.stored(), &facts.facts)?;
     let echoes_us = phase.lap();
     let job_runs = aggregate_job_runs(&facts.facts, window, facts.truncated, &echoes);
 
@@ -230,10 +231,7 @@ pub fn pipeline_reliability_sharing_reads(
 /// One batch read of the failed ids only. Runs that failed on their own,
 /// and runs whose stored state is missing or unreadable, are absent: they
 /// stay their own leaf.
-fn failure_echoes(
-    rt: &OrbitRuntime,
-    facts: &[JobRunOutcomeFact],
-) -> Result<FailureEchoes, OrbitError> {
+fn failure_echoes(rt: &Stored, facts: &[JobRunOutcomeFact]) -> Result<FailureEchoes, OrbitError> {
     let failed_ids = facts
         .iter()
         .filter(|fact| RunOutcome::classify(&fact.state) == RunOutcome::Failed)

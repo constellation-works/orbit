@@ -4,21 +4,13 @@
 //! Tier: composing. Names: task, review, auto_task, resident.
 
 mod dashboard;
-
 mod path;
-
 mod provenance;
-
 mod purpose;
-
 mod read;
-
 mod resident;
-
 mod row;
-
 mod view;
-
 mod write;
 
 use serde_json::Value;
@@ -33,7 +25,7 @@ pub use orbit_runtime::refuse_indirect_uninitialized_caller_orbit;
 pub use read::{
     ConfigGetResult, ConfigReadScope, ConfigShowData, ConfigShowRoots, ConfigShowWorkspaceBinding,
 };
-pub use view::parse_config_scope;
+pub use view::{ConfigKeyCatalog, ConfigKeyCatalogEntry, ConfigKeysProfile, parse_config_scope};
 pub use write::{ConfigUnsetRefusal, ConfigWriteInit, ConfigWriteOutcome, GuardedConfigUnset};
 
 #[cfg(feature = "test-support")]
@@ -100,16 +92,10 @@ pub enum Outcome {
     Shown(Box<ConfigShowData>),
     /// Data for `orbit config get`.
     Got(ConfigGetResult),
-    /// Applied CLI `orbit config set` write plus the host global root for
-    /// service-environment warnings.
-    SetLiteral {
-        /// Applied write outcome.
-        outcome: ConfigWriteOutcome,
-        /// Host global root for post-write service-environment checks.
-        global_root: PathBuf,
-    },
+    /// Applied CLI `orbit config set` write.
+    SetLiteral(Box<ConfigWriteOutcome>),
     /// Static configuration key catalog.
-    Keys(&'static Value),
+    Keys(&'static ConfigKeyCatalog),
     /// Resolved `config.toml` path.
     Path(PathBuf),
     /// Projected dashboard configuration view.
@@ -124,7 +110,9 @@ struct ConfigApp;
 
 impl App for ConfigApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {
@@ -143,10 +131,9 @@ impl App for ConfigApp {
     }
 
     fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
             Command::Show { scope } => Outcome::Shown(Box::new(read::show(core, scope)?)),
-            Command::Get { key, scope } => Outcome::Got(read::get(core, &key, scope)?),
+            Command::Get { key, scope } => Outcome::Got(read::get(core.base(), &key, scope)?),
             Command::SetLiteral {
                 key,
                 value,
@@ -156,15 +143,12 @@ impl App for ConfigApp {
                 let caller = caller_for_core(core);
                 let outcome =
                     write::set_key_literal_for_caller(core, &caller, &key, &value, scope, init)?;
-                Outcome::SetLiteral {
-                    outcome,
-                    global_root: runtime.global_root(),
-                }
+                Outcome::SetLiteral(Box::new(outcome))
             }
             Command::Keys => Outcome::Keys(view::key_catalog()),
-            Command::Path { global } => Outcome::Path(read::config_path(core, global)?),
-            Command::EffectiveView => Outcome::View(view::effective_view(runtime)?),
-            Command::FileView { scope } => Outcome::View(view::file_view(runtime, scope)?),
+            Command::Path { global } => Outcome::Path(read::config_path(core.base(), global)?),
+            Command::EffectiveView => Outcome::View(view::effective_view(core.run()?)?),
+            Command::FileView { scope } => Outcome::View(view::file_view(core.base(), scope)?),
             Command::DashboardWrite(write) => {
                 Outcome::DashboardWritten(dashboard::write(core, write)?)
             }
@@ -199,3 +183,6 @@ fn caller_for_core(core: &Core) -> super::resident::ResidentGrantCaller {
     }
     caller
 }
+
+#[cfg(test)]
+mod tests;

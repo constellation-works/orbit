@@ -24,7 +24,7 @@ const STEERING: &str = "\n[workflow.mid_run_steering]\nenabled = true\n";
 
 /// An operator's comment on the owner's task, which the owner takes even
 /// while an execution claim protects the task [ORB-16723].
-fn operator_comment(owner: &OrbitRuntime, task: &str, message: &str) -> CommentLogMark {
+fn operator_comment(owner: &Run, task: &str, message: &str) -> CommentLogMark {
     task::update_task_as_human(
         owner,
         task,
@@ -35,7 +35,7 @@ fn operator_comment(owner: &OrbitRuntime, task: &str, message: &str) -> CommentL
         "human:operator".into(),
     )
     .expect("an operator comments on the owner's task");
-    let comments = task::get_task_comments(owner, task).unwrap();
+    let comments = task::get_task_comments(owner.stored(), task).unwrap();
     CommentLogMark {
         position: (comments.len() - 1) as u64,
         at: comments.last().unwrap().at,
@@ -50,8 +50,8 @@ fn outstanding(reading: SteeringGateReading) -> Vec<CommentLogMark> {
     }
 }
 
-fn owner_deliveries(owner: &OrbitRuntime, task: &str) -> Vec<Value> {
-    task::get_task_history(owner, task)
+fn owner_deliveries(owner: &Run, task: &str) -> Vec<Value> {
+    task::get_task_history(owner.stored(), task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "steering_delivered")
@@ -65,7 +65,7 @@ struct BoundLeaf {
     drain: String,
     run: String,
     claim_id: String,
-    bound: OrbitRuntime,
+    bound: Run,
     worker: ClaimInvocation,
 }
 
@@ -75,22 +75,20 @@ impl BoundLeaf {
         let run = pair.running_leaf(&drain, 1);
         let record = pair.admission(&run);
         let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
-        let bound = pair
-            .follower
-            .clone()
-            .with_worker_invocation(
-                WorkerInvocation {
-                    owner_machine_id: OWNER.into(),
-                    owner_workspace_id: record.destination.owner_workspace_id.clone(),
-                    owner_destination: record.destination.selector.clone(),
-                    task_id: claim.task_id.clone(),
-                    claim_id: claim.claim_id.clone(),
-                    execution: claim.executed_on.clone(),
-                    bound_run_id: run.clone(),
-                },
-                Arc::new(ToOwner(pair.wire.owner.clone())),
-            )
-            .unwrap();
+        let bound = orbit_core::runtime::with_worker_invocation(
+            pair.follower.clone(),
+            WorkerInvocation {
+                owner_machine_id: OWNER.into(),
+                owner_workspace_id: record.destination.owner_workspace_id.clone(),
+                owner_destination: record.destination.selector.clone(),
+                task_id: claim.task_id.clone(),
+                claim_id: claim.claim_id.clone(),
+                execution: claim.executed_on.clone(),
+                bound_run_id: run.clone(),
+            },
+            Arc::new(ToOwner(pair.wire.owner.clone())),
+        )
+        .unwrap();
         let job = pair.follower_jobs.get_job_run(&run).unwrap().unwrap();
         pair.follower_jobs
             .write_run_state(
@@ -206,7 +204,7 @@ fn a_claimed_leaf_records_steering_on_its_owner_and_settlement_keeps_it() {
     // whose host went away. The watermark survives, and the leaf, whose
     // claim the owner no longer runs, certifies nothing.
     task::mutate_execution_claim(
-        &owner,
+        owner.host(),
         Some(&second.worker),
         "release",
         &ClaimMutation::Release(ClaimEvidence {
@@ -229,8 +227,8 @@ fn a_claimed_leaf_records_steering_on_its_owner_and_settlement_keeps_it() {
     // one no leaf carried is outstanding.
     let gap = operator_comment(&owner, &task, "GAP: written after the leaf's last prompt.");
     let jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
     let later = jobs
         .insert_job_run(

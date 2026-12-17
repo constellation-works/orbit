@@ -45,12 +45,12 @@ fn decision_listing_warns_when_a_bundle_has_a_missing_artifact() {
                 Some("codex".into()),
             )
             .unwrap();
-            let file = task::get_task_artifact_manifest(runtime, &task.id)
+            let file = task::get_task_artifact_manifest(runtime.stored(), &task.id)
                 .unwrap()
                 .remove(0);
             let registry = TaskRegistryStore::open(&task_registry_path(&fixture.global)).unwrap();
             let bundle = registry
-                .canonical_task_bundle_path(&runtime.workspace_id().unwrap(), &task.id)
+                .canonical_task_bundle_path(&runtime.base().workspace_id().unwrap(), &task.id)
                 .unwrap();
             std::fs::remove_file(bundle.join("artifacts").join(file.blob)).unwrap();
             let server = fixture.server(true);
@@ -91,7 +91,7 @@ fn decision_answer_refusals_keep_structured_client_errors() {
                 },
             )
             .unwrap();
-            let history = task::get_task_history(runtime, &task.id).unwrap();
+            let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
             let blocked_at = history
                 .iter()
                 .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -106,6 +106,7 @@ fn decision_answer_refusals_keep_structured_client_errors() {
                     label: "Dismiss".into(),
                     consequence: "Leave blocked".into(),
                     option: None,
+                    acts: Vec::new(),
                 }],
                 DecisionBinding::BlockEpisode {
                     episode: blocked_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
@@ -142,7 +143,7 @@ fn decision_answer_refusals_keep_structured_client_errors() {
                 "answer_not_allowed",
             );
             assert_eq!(
-                task::get_task(runtime, &task.id).unwrap().status,
+                task::get_task(runtime.stored(), &task.id).unwrap().status,
                 TaskStatus::Blocked
             );
         },
@@ -151,10 +152,7 @@ fn decision_answer_refusals_keep_structured_client_errors() {
 
 /// A blocked task holding one open block-triage request, as block triage
 /// raises it, and that request.
-fn blocked_task_with_request(
-    runtime: &orbit_core::runtime::OrbitRuntime,
-    title: &str,
-) -> DecisionRequest {
+fn blocked_task_with_request(runtime: &orbit_core::runtime::Run, title: &str) -> DecisionRequest {
     let task = task::add_task(
         runtime,
         TaskAddParams {
@@ -167,11 +165,8 @@ fn blocked_task_with_request(
     raise_block_triage(runtime, &task.id)
 }
 
-fn raise_block_triage(
-    runtime: &orbit_core::runtime::OrbitRuntime,
-    task_id: &str,
-) -> DecisionRequest {
-    let blocked_at = task::get_task_history(runtime, task_id)
+fn raise_block_triage(runtime: &orbit_core::runtime::Run, task_id: &str) -> DecisionRequest {
+    let blocked_at = task::get_task_history(runtime.stored(), task_id)
         .unwrap()
         .iter()
         .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -186,6 +181,7 @@ fn raise_block_triage(
             label: "Dismiss".into(),
             consequence: "Leave blocked".into(),
             option: None,
+            acts: Vec::new(),
         }],
         DecisionBinding::BlockEpisode {
             episode: blocked_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
@@ -269,7 +265,7 @@ fn decision_listing_rereads_only_bundles_changed_since_a_clean_read() {
             )
             .unwrap();
             let registry = TaskRegistryStore::open(&task_registry_path(&fixture.global)).unwrap();
-            let workspace = runtime.workspace_id().unwrap();
+            let workspace = runtime.base().workspace_id().unwrap();
             let bundle = |id: &str| registry.canonical_task_bundle_path(&workspace, id).unwrap();
             let server = fixture.counted_task_server();
             let list = |query: &str| {
@@ -354,7 +350,7 @@ fn decision_listing_rereads_only_bundles_changed_since_a_clean_read() {
             assert_eq!(task_closed["items"][0], closed["items"][0]);
 
             // Damage to a bundle read clean before still warns.
-            let file = task::get_task_artifact_manifest(runtime, &evidence.id)
+            let file = task::get_task_artifact_manifest(runtime.stored(), &evidence.id)
                 .unwrap()
                 .remove(0);
             std::fs::remove_file(bundle(&evidence.id).join("artifacts").join(file.blob)).unwrap();
@@ -414,6 +410,7 @@ fn plugin_request_answers_need_the_operator_session() {
                     label: "Accept".into(),
                     consequence: "The plugin records the acceptance".into(),
                     option: None,
+                    acts: Vec::new(),
                 }],
                 DecisionBinding::PluginObject {
                     plugin: "demo".into(),
@@ -463,6 +460,113 @@ fn plugin_request_answers_need_the_operator_session() {
     );
 }
 
+/// An `act_request` answer makes the calls its option carries as the
+/// operator, so the dashboard's answer route takes the operator session. The
+/// read serves Orbit's card for each act; a press without the session is
+/// refused with nothing called, and one press with it approves the option and
+/// answers with the act's row.
+#[test]
+fn act_request_answers_need_the_operator_session() {
+    isolated(
+        "decisions::act_request_answers_need_the_operator_session",
+        || {
+            let fixture = Fixture::new().with_workspace_config("\n[crews.dk]\nkind = \"human\"\n");
+            let runtime = &fixture.runtime;
+            let add = |title: &str, crew: Option<&str>| {
+                task::add_task(
+                    runtime,
+                    TaskAddParams {
+                        title: title.into(),
+                        crew: crew.map(str::to_string),
+                        status: Some(TaskStatus::Backlog),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .id
+                .to_string()
+            };
+            let holder = add("Withdraw the design", Some("dk"));
+            let target = add("Design part one", None);
+            let raised = orbit_core::adapter::tool_execution::run_tool(
+                runtime,
+                "orbit.decision.raise",
+                json!({
+                    "model": "codex",
+                    "task_id": holder,
+                    "question": "Withdraw the design?",
+                    "options": [
+                        {"label": "Keep the design", "consequence": "Nothing is lost.",
+                         "recommended": true, "acts": [
+                            {"kind": "orbit", "tool": "orbit.task.update",
+                             "input": {"id": target, "status": "rejected"},
+                             "reason": "The expectations proposal replaced it."}]},
+                        {"label": "Leave it", "consequence": "The task stays queued."},
+                    ],
+                }),
+            )
+            .unwrap();
+            assert_eq!(raised["gate"], "act_request", "{raised}");
+            let request_id = raised["id"].as_str().unwrap();
+
+            let shown = fixture
+                .server(false)
+                .get(&format!("/api/decisions/{request_id}?task_id={holder}"));
+            assert!(shown.status().is_success());
+            let shown: Value = shown.json().unwrap();
+            let card = &shown["answers"][0]["acts"][0]["card"];
+            assert_eq!(card["preview"], format!("Rejects {target}"), "{shown}");
+            assert_eq!(card["admission"]["allowed"], true, "{shown}");
+            assert_eq!(card["registry"]["writes"], true, "{shown}");
+            assert_eq!(
+                card["targets"][0],
+                format!("{target} (backlog): Design part one"),
+                "{shown}"
+            );
+
+            let path = format!("/api/decisions/{request_id}/answer");
+            let denied = error_code(
+                fixture
+                    .server(false)
+                    .send("POST", &path, json!({"answer": "1"})),
+                403,
+                "authorization_denied",
+            );
+            assert_eq!(denied["operation"], "decision.act_approve", "{denied}");
+            let open = task::get_task_decision_requests(runtime, &holder).unwrap();
+            assert_eq!(open[0].state, DecisionRequestState::Open);
+            assert_eq!(
+                task::get_task(runtime.stored(), &target).unwrap().status,
+                TaskStatus::Backlog
+            );
+
+            // The operator's own launch: the act's call takes its writer from
+            // the serving process, as every dashboard write does, so this server
+            // names no agent.
+            let blank = std::ffi::OsStr::new("");
+            let pressed = fixture
+                .server_with_envs(
+                    true,
+                    &[("ORBIT_AGENT_NAME", blank), ("ORBIT_AGENT_MODEL", blank)],
+                )
+                .send("POST", &path, json!({"answer": "1"}));
+            assert!(pressed.status().is_success(), "{}", pressed.text().unwrap());
+            let pressed: Value = pressed.json().unwrap();
+            let rows = &pressed["request"]["resolution"]["act_apply"]["rows"];
+            assert_eq!(rows[0]["state"], "applied", "{pressed}");
+            assert_eq!(rows[0]["tool"], "orbit.task.update", "{pressed}");
+            assert_eq!(
+                task::get_task(runtime.stored(), &target).unwrap().status,
+                TaskStatus::Rejected
+            );
+            assert_eq!(
+                task::get_task(runtime.stored(), &holder).unwrap().status,
+                TaskStatus::Done
+            );
+        },
+    );
+}
+
 #[test]
 fn decision_read_route_and_list_parameters_serve_the_shared_contract() {
     isolated(
@@ -477,10 +581,12 @@ fn decision_read_route_and_list_parameters_serve_the_shared_contract() {
                 super::support::json_ok(server.get(&format!("/api/decisions/{}?{ws}", request.id)));
             assert_eq!(
                 shown,
-                fixture
-                    .runtime
-                    .run_tool("orbit.decision.show", json!({"id": request.id}))
-                    .unwrap(),
+                orbit_core::adapter::tool_execution::run_tool(
+                    &fixture.runtime,
+                    "orbit.decision.show",
+                    json!({"id": request.id})
+                )
+                .unwrap(),
                 "the read route serves the show form"
             );
             assert_eq!(shown["state"], "open");

@@ -7,14 +7,15 @@ use orbit_types::workflow::{AGENT_IMPLEMENT_ACTIVITY, PR_CONFLICT_RECOVERY_ACTIV
 use orbit_types::workflow::{V2AuditEventKind, render_pilot_notes, render_tag_instructions};
 use serde_json::Value;
 
-use super::super::super::super::argv::{
+use crate::activity_job::cli_runner::argv::{
     apply_provider_static_arg_fixups, neutralize_inner_sandbox,
 };
-use super::super::CliDispatchContext;
-use super::super::preparation::PreparedCliDispatch;
 use crate::activity_job::cli_runner::image_input::StagedImages;
+use crate::activity_job::cli_runner::orchestrator::dispatch::CliDispatchContext;
+use crate::activity_job::cli_runner::orchestrator::dispatch::preparation::PreparedCliDispatch;
 use crate::activity_job::dispatcher::DispatchError;
-use crate::context::{Dispatch, HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{Dispatch, HostEnvironment, RunLifecycle};
 
 /// The built-in provider CLI permission-denial guidance an activity with
 /// `provider_denial_guidance: true` receives on every dispatch.
@@ -101,8 +102,11 @@ pub(super) fn prepare_provider_envelope<'a>(
     let staged_images = image_input
         .as_ref()
         .map(|plan| {
-            let root = subprocess_cwd
-                .clone()
+            let root = prepared
+                .isolated_root
+                .as_ref()
+                .map(|dir| dir.path().to_path_buf())
+                .or_else(|| subprocess_cwd.clone())
                 .or_else(|| std::env::current_dir().ok())
                 .ok_or_else(|| {
                     DispatchError::CliInvocationPermanent(
@@ -232,7 +236,7 @@ pub(super) fn rebuilt_envelope_input(input: &serde_json::Value) -> serde_json::V
 
 /// Configure provider argv and native confinement before constructing its agent.
 pub(super) fn prepare_provider_agent(
-    context: CliDispatchContext<'_, impl Dispatch + RuntimeHostProcessEnvironment + ?Sized>,
+    context: CliDispatchContext<'_, impl Dispatch + RuntimeHostRunSettings + ?Sized>,
     provider: &str,
     sandbox: Option<&crate::activity_job::dispatcher::ResolvedSandbox>,
     resolved_sandbox: Option<&crate::activity_job::dispatcher::ResolvedSandbox>,
@@ -247,7 +251,7 @@ pub(super) fn prepare_provider_agent(
     // log lands somewhere `denyModify: .orbit/**` does not block. See
     // T20260505-22.
     apply_provider_static_arg_fixups(
-        &context.host.process_env(),
+        &context.host.run_settings().execution.provider,
         provider,
         &mut cli_executor.args,
     );

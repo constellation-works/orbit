@@ -3,7 +3,7 @@ use chrono::{DateTime, Utc};
 use orbit_common::test_fixtures::TEST_CODEX_MODEL;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::maintenance::task_registry::{
     TaskRegistryStore, task_registry_path,
@@ -16,10 +16,11 @@ use orbit_types::workflow::JobRunState;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout};
 use reqwest::blocking::Response;
 use serde_json::{Value, json};
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use super::support::{Fixture, Server, isolated, json_ok};
+use super::support::{Fixture, HOLD_PROJECTION, Server, isolated, json_ok};
 
 const SECRET_CONTENT: &str = "TOP-SECRET-OUTSIDE-ARTIFACT-ROOT";
 
@@ -31,7 +32,7 @@ fn contract(name: &str, body: impl FnOnce()) {
     isolated(&format!("task_contracts::{name}"), body);
 }
 
-fn seed_task_with_status(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
+fn seed_task_with_status(runtime: &Run, title: &str, status: TaskStatus) -> Task {
     task::add_task(
         runtime,
         TaskAddParams {
@@ -44,13 +45,13 @@ fn seed_task_with_status(runtime: &OrbitRuntime, title: &str, status: TaskStatus
     .expect("seed task")
 }
 
-fn seed_backlog_task(runtime: &OrbitRuntime, title: &str) -> Task {
+fn seed_backlog_task(runtime: &Run, title: &str) -> Task {
     seed_task_with_status(runtime, title, TaskStatus::Backlog)
 }
 
 /// A task with `selectors` as its context files; the files they name must exist.
 fn seed_context_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     title: &str,
     status: TaskStatus,
     selectors: &[&str],
@@ -84,7 +85,7 @@ fn artifact(path: &str, media_type: &str, content: Vec<u8>) -> TaskArtifact {
 }
 
 fn seed_task_with_artifact_payload(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     path: &str,
     media_type: &str,
     content: Vec<u8>,
@@ -247,7 +248,7 @@ fn insert_prepared_journal(fixture: &Fixture, journal_id: &str, task_id: &str) {
              VALUES (?1, ?2, ?3, 'prepared', '{}', ?4)",
             rusqlite::params![
                 journal_id,
-                fixture.runtime.workspace_id().unwrap(),
+                fixture.runtime.base().workspace_id().unwrap(),
                 task_id,
                 Utc::now().to_rfc3339()
             ],
@@ -269,17 +270,12 @@ fn assert_journal_aborted_by_core_read(fixture: &Fixture, journal_id: &str, task
             .unwrap()
     };
     assert_eq!(state(), "prepared");
-    task::get_task(&fixture.runtime, task_id).unwrap();
+    task::get_task(fixture.runtime.stored(), task_id).unwrap();
     assert_eq!(state(), "aborted");
 }
 
 /// Records a task-pilot assessment artifact and its operation comment.
-fn record_pilot_assessment(
-    runtime: &OrbitRuntime,
-    task_id: &str,
-    operation_id: &str,
-    audit: Value,
-) {
+fn record_pilot_assessment(runtime: &Run, task_id: &str, operation_id: &str, audit: Value) {
     let content = serde_json::to_vec(&audit).unwrap();
     let digest = orbit_common::security::release::sha256_hex(&content);
     let path = "pilot/assessment.json";
@@ -440,7 +436,7 @@ fn get_task_artifact_rejects_adversarial_paths() {
         // A concrete escape target outside the artifact root, whose bytes
         // must never appear in a response.
         std::fs::write(
-            fixture.runtime.data_root().join("secret-fixture.txt"),
+            orbit_core::runtime::data_root(fixture.runtime.base()).join("secret-fixture.txt"),
             SECRET_CONTENT,
         )
         .expect("write secret fixture");
@@ -506,11 +502,15 @@ fn get_task_artifact_refuses_symlink_escaping_artifact_root() {
             let (fixture, server, task) = artifact_fixture();
             // Byte-identical to the seeded artifact, so size and digest would pass
             // and only the containment check can refuse the link.
-            let outside_twin = fixture.runtime.data_root().join("outside-twin.json");
+            let outside_twin =
+                orbit_core::runtime::data_root(fixture.runtime.base()).join("outside-twin.json");
             std::fs::write(&outside_twin, br#"{"ok":true}"#).expect("write outside twin");
-            let blob_path =
-                find_artifact_blob(&fixture.runtime.global_root(), &task.id, "subdir/file.json")
-                    .expect("artifact blob exists on disk");
+            let blob_path = find_artifact_blob(
+                &fixture.runtime.base().global_root(),
+                &task.id,
+                "subdir/file.json",
+            )
+            .expect("artifact blob exists on disk");
             assert!(
                 blob_path.components().any(|c| c.as_os_str() == "artifacts"),
                 "blob must live under the artifact directory: {}",
@@ -636,8 +636,8 @@ fn update_task_refuses_to_fabricate_or_reopen_a_completion() {
 }
 
 /// Selectors the task's latest creation grant names, `None` when it has none.
-fn creation_grant(runtime: &OrbitRuntime, task_id: &str) -> Option<Value> {
-    let history = task::get_task_history(runtime, task_id).expect("task history");
+fn creation_grant(runtime: &Run, task_id: &str) -> Option<Value> {
+    let history = task::get_task_history(runtime.stored(), task_id).expect("task history");
     let grant = history
         .iter()
         .rev()
@@ -660,7 +660,7 @@ fn dashboard_allow_missing_context_records_durable_creation_intent() {
             let server = fixture.server(true);
             let runtime = &fixture.runtime;
             std::fs::write(
-                runtime.paths().repo_root.join("existing.rs"),
+                runtime.base().paths().repo_root.join("existing.rs"),
                 "pub fn fixture() {}\n",
             )
             .expect("fixture file");
@@ -1000,7 +1000,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                     },
                 )
                 .unwrap();
-            let blocked_at = task::get_task_history(runtime, &task.id)
+            let blocked_at = task::get_task_history(runtime.stored(), &task.id)
                 .unwrap()
                 .into_iter()
                 .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -1026,7 +1026,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                     },
                 )
                 .unwrap();
-            let blocked = task::get_task(runtime, &task.id).unwrap();
+            let blocked = task::get_task(runtime.stored(), &task.id).unwrap();
 
             let machine_name = Some("http-fixture".to_string());
             let claim = fixture_store::contract::ExecutionClaim {
@@ -1108,7 +1108,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                          (workspace_id, kind, row_id, payload_json, journal_id, created_at) \
                          VALUES (?1, ?2, ?3, ?4, 'sql-only', ?5)",
                         rusqlite::params![
-                            runtime.workspace_id().unwrap(),
+                            runtime.base().workspace_id().unwrap(),
                             kind,
                             claim.claim_id,
                             payload,
@@ -1185,12 +1185,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
 }
 
 /// A task in `status` with an optional `github-pr` reference.
-fn seed_delivery_task(
-    runtime: &OrbitRuntime,
-    title: &str,
-    status: TaskStatus,
-    pr: Option<&str>,
-) -> Task {
+fn seed_delivery_task(runtime: &Run, title: &str, status: TaskStatus, pr: Option<&str>) -> Task {
     task::add_task(
         runtime,
         TaskAddParams {
@@ -1265,7 +1260,7 @@ fn delivery_attention_survives_unrelated_run_history() {
         ]) {
             seed_run(&format!("jrun-old-{}", task.id), &[&task.id], state, 0);
         }
-        let server = fixture.server(true);
+        let server = fixture.server_with_envs(true, &[(HOLD_PROJECTION, OsStr::new("1"))]);
         let before = body_json(request(&server, "/tasks"));
         let expected: Vec<_> = tasks
             .iter()
@@ -1324,6 +1319,133 @@ fn delivery_attention_survives_unrelated_run_history() {
 }
 
 #[test]
+fn delivery_attention_isolates_one_unreadable_history_on_board_and_detail() {
+    contract(
+        "delivery_attention_isolates_one_unreadable_history_on_board_and_detail",
+        || {
+            use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+
+            let fixture = Fixture::new();
+            let good = seed_delivery_task(
+                &fixture.runtime,
+                "Readable review",
+                TaskStatus::Review,
+                None,
+            );
+            let bad = seed_delivery_task(
+                &fixture.runtime,
+                "Unreadable review",
+                TaskStatus::Review,
+                None,
+            );
+            let at = Utc::now();
+            for (run, task) in [
+                ("jrun-readable-leaf", &good),
+                ("jrun-unreadable-leaf", &bad),
+            ] {
+                seed_delivery_run(&fixture, run, &[&task.id], JobRunState::Failed, at);
+                orbit_core::test_support::EngineHost::new(&fixture.runtime)
+                    .apply_task_automation_update(
+                        &task.id,
+                        TaskAutomationUpdate {
+                            job_run_id: Some(run.into()),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                journal_connection(&fixture)
+                    .execute(
+                        "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, ?2, 0, 'activity', 'worktree_setup', 'failed', 'step_failed', 'boom')",
+                        rusqlite::params![fixture.runtime.base().workspace_id().unwrap(), run],
+                    )
+                    .unwrap();
+            }
+            let server = fixture.server_with_envs(true, &[(HOLD_PROJECTION, OsStr::new("1"))]);
+            let healthy = body_json(request(&server, "/tasks"));
+            let expected = attention(&healthy, &good.id);
+            assert!(expected.is_object(), "readable leaf must flag attention");
+            assert_eq!(expected["run_id"], "jrun-readable-leaf");
+            journal_connection(&fixture)
+                .execute(
+                    "UPDATE job_run_steps SET agent_response_json='{' WHERE run_id='jrun-unreadable-leaf'",
+                    [],
+                )
+                .unwrap();
+
+            let row = |page: &Value, id: &str| -> Value {
+                page["items"]
+                    .as_array()
+                    .expect("items")
+                    .iter()
+                    .find(|row| row["id"] == id)
+                    .unwrap_or_else(|| panic!("row {id} retained: {page}"))
+                    .clone()
+            };
+            let assert_unavailable = |value: &Value, label: &str| {
+                assert!(
+                    value.get("delivery_attention").is_none(),
+                    "{label}: unknown attention must not be reported as attention: {value}"
+                );
+                assert_eq!(
+                    value["delivery_attention_error"]["task_id"], bad.id,
+                    "{label}"
+                );
+                assert!(
+                    !value["delivery_attention_error"]["error"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .is_empty(),
+                    "{label}: cause is named: {value}"
+                );
+            };
+            for page in [body_json(request(&server, "/tasks")), tasks_all(&server)] {
+                assert_eq!(
+                    attention(&page, &good.id),
+                    expected,
+                    "readable attention kept"
+                );
+                assert!(
+                    row(&page, &good.id)
+                        .get("delivery_attention_error")
+                        .is_none()
+                );
+                assert_unavailable(&row(&page, &bad.id), "board row");
+            }
+            let detail = body_json(request(&server, &format!("/tasks/{}", bad.id)));
+            assert_eq!(detail["id"], bad.id, "{detail}");
+            assert_unavailable(&detail, "detail");
+            assert_eq!(detail["job_run_id"], "jrun-unreadable-leaf");
+            assert_eq!(
+                detail["job_run_stage_error"]["run_id"],
+                "jrun-unreadable-leaf"
+            );
+            assert!(detail.get("job_run_stage").is_none());
+            let done = detail["status_transitions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|transition| transition["status"] == "done")
+                .unwrap();
+            assert!(done.get("required_field").is_none());
+            assert!(done["required_field_error"].is_string());
+            let board = body_json(request(&server, &format!("/tasks?detail={}", bad.id)));
+            assert_eq!(board["detail"]["id"], bad.id);
+            assert_unavailable(&board["detail"], "selected detail");
+            assert_eq!(
+                board["detail"]["job_run_stage_error"],
+                detail["job_run_stage_error"]
+            );
+            assert_eq!(attention(&board, &good.id), expected);
+            let good_detail = body_json(request(&server, &format!("/tasks/{}", good.id)));
+            assert_eq!(good_detail["delivery_attention"], expected);
+            assert!(good_detail.get("delivery_attention_error").is_none());
+            assert_eq!(good_detail["job_run_stage"]["step_id"], "worktree_setup");
+            assert!(good_detail.get("job_run_stage_error").is_none());
+        },
+    );
+}
+
+#[test]
 fn delivery_attention_flags_failed_review_and_omits_healthy() {
     contract(
         "delivery_attention_flags_failed_review_and_omits_healthy",
@@ -1356,7 +1478,7 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
                     "complete_pr".to_string(),
                     json!({}),
                 );
-                orbit_core::app::run::write_run_state(runtime, run_id, &doc)
+                orbit_core::app::run::write_run_state(runtime.stored(), run_id, &doc)
                     .expect("write run state");
             };
             seed_run(
@@ -1395,6 +1517,7 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
                 hours_ago(4),
             );
             let entry = |at, event: &str, note: Value| TaskHistoryEntry {
+                actor: None,
                 at,
                 by: "system".to_string(),
                 event: event.to_string(),
@@ -1487,7 +1610,7 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
             );
             // The retained ledger is unchanged: admission and push remain,
             // with their original attempt and budget.
-            let history = task::get_task_history(runtime, &recovered.id).expect("history");
+            let history = task::get_task_history(runtime.stored(), &recovered.id).expect("history");
             let events = |name: &str| {
                 history
                     .iter()
@@ -1650,7 +1773,7 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                 "reserved.rs",
                 "expired.rs",
             ] {
-                std::fs::write(runtime.paths().repo_root.join(file), "").unwrap();
+                std::fs::write(runtime.base().paths().repo_root.join(file), "").unwrap();
             }
             let seed = |title: &str, status, selectors: &[&str], tags: &[&str]| {
                 seed_context_task(runtime, title, status, selectors, tags)
@@ -1674,6 +1797,12 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                 "Audit only",
                 in_progress,
                 &["file:audit.rs"],
+                &["no-diff-expected"],
+            );
+            let no_diff_waiter = seed(
+                "Read-only waiter",
+                TaskStatus::Backlog,
+                &["file:held.rs"],
                 &["no-diff-expected"],
             );
             let no_diff_review = seed(
@@ -1707,11 +1836,13 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             let reserve = |task_ids: Vec<String>, file: &str| {
                 json!(
                     runtime
+                        .stored()
                         .stores()
                         .task_reservations()
                         .reserve_task_reservation(
                             fixture_store::contract::TaskReservationReserveParams {
                                 workspace_orbit_dir: runtime
+                                    .base()
                                     .paths()
                                     .orbit_dir
                                     .display()
@@ -1734,7 +1865,7 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             let expired = reserve(vec![], "expired.rs");
             assert_eq!(expired["reserved"], true, "{expired}");
             // Deterministically expire the fixture grant without sleeping or racing a TTL.
-            runtime.sqlite_store().unwrap().with_transaction(|tx| {
+            runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
                 tx.connection().execute(
                     "UPDATE task_reservations SET expires_at = '2000-01-01T00:00:00Z' WHERE reservation_id = ?1",
                     [expired["reservation_id"].as_str().unwrap()],
@@ -1749,8 +1880,17 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                     .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
                     .unwrap()
             };
-            let store_version =
-                || version(&runtime.sqlite_store().unwrap().connection().lock().unwrap());
+            let store_version = || {
+                version(
+                    &runtime
+                        .stored()
+                        .sqlite_store()
+                        .unwrap()
+                        .connection()
+                        .lock()
+                        .unwrap(),
+                )
+            };
             let registry_before = version(&registry_connection);
             let store_before = store_version();
             let envelope_before = std::fs::read(&envelope_path).unwrap();
@@ -1781,11 +1921,12 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             );
             assert_eq!(
                 count("task_envelope_selection"),
-                7,
+                8,
                 "only backlog, active and review envelopes are hydrated"
             );
             assert!(
                 runtime
+                    .stored()
                     .stores()
                     .task_reservations()
                     .list_task_reservation_history(
@@ -1801,7 +1942,7 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             );
             let expiry_events = || {
                 orbit_core::app::audit::list_audit_events(
-                    runtime,
+                    runtime.stored(),
                     None,
                     Some("orbit.task.locks.reserve".into()),
                     None,
@@ -1818,7 +1959,12 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                 0,
                 "HTTP must not expire reservations or record expiry events"
             );
-            let shared = runtime.run_tool("orbit.task.locks", json!({})).unwrap();
+            let shared = orbit_core::adapter::tool_execution::run_tool(
+                runtime,
+                "orbit.task.locks",
+                json!({}),
+            )
+            .unwrap();
             for field in [
                 "locked_files",
                 "by_task",
@@ -1868,6 +2014,10 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             for task in [&no_diff, &no_diff_review] {
                 assert!(!holder_ids.contains(&task.id.as_str()));
             }
+            assert_eq!(
+                http["context_contention"][&no_diff_waiter.id]["entries"],
+                json!([{"selector": "file:held.rs", "known": true, "contenders": []}])
+            );
             let entries = http["context_contention"][&waiting.id]["entries"]
                 .as_array()
                 .unwrap();
@@ -1932,7 +2082,7 @@ fn task_locks_reports_per_selector_active_contention_and_refreshes() {
         || {
             let fixture = Fixture::new();
             let runtime = &fixture.runtime;
-            let repo_root = &runtime.paths().repo_root;
+            let repo_root = &runtime.base().paths().repo_root;
             std::fs::create_dir_all(repo_root.join("src")).expect("source directory");
             std::fs::write(repo_root.join("src/shared.rs"), "pub fn one() {}\n")
                 .expect("source file");
@@ -2133,7 +2283,7 @@ fn task_locks_paced_history_probe() {
         use std::fs;
         let fixture = Fixture::new();
         let runtime = &fixture.runtime;
-        fs::write(runtime.paths().repo_root.join("held.rs"), "").unwrap();
+        fs::write(runtime.base().paths().repo_root.join("held.rs"), "").unwrap();
         let seed =
             |status, title: &str| seed_context_task(runtime, title, status, &["file:held.rs"], &[]);
         let template = seed(TaskStatus::Done, "Historical template");
@@ -2188,6 +2338,7 @@ fn task_locks_paced_history_probe() {
             .replace_task_indexes("ws_http_fixture", &envelopes)
             .unwrap();
         let reserved = runtime
+            .stored()
             .stores()
             .task_reservations()
             .reserve_task_reservation(fixture_store::contract::TaskReservationReserveParams {
@@ -2301,17 +2452,15 @@ print(json.dumps({'first':samples[0],'samples':samples[1:],'p50_ms':warm[9],'p95
     });
 }
 
-/// Hold shapes the task surface accepts, as an object or a two-element array.
-fn valid_holds() -> [Value; 2] {
-    [
-        json!({"reason": "waiting", "until": "tomorrow"}),
-        json!(["waiting", "tomorrow"]),
-    ]
+/// Hold shapes the task surface accepts (converged on the object form).
+fn valid_holds() -> [Value; 1] {
+    [json!({"reason": "waiting", "until": "tomorrow"})]
 }
 
 /// Hold shapes the task surface refuses, each with the case it names.
 fn invalid_holds() -> Vec<(&'static str, Value)> {
     vec![
+        ("Array hold", json!(["waiting", "tomorrow"])),
         ("Missing until", json!({"reason": "waiting"})),
         (
             "Extra hold key",
@@ -2371,10 +2520,74 @@ fn task_hold_validation_over_http() {
             assert_eq!(body["hold"]["until"], "tomorrow");
         }
         for (label, hold) in invalid_holds() {
-            assert_eq!(patch(hold).status(), StatusCode::BAD_REQUEST, "{label}");
+            let response = patch(hold);
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{label}");
+            let body = body_json(response);
+            let error = body["error"].as_str().expect("error message");
+            if matches!(label, "Blank hold" | "Newline hold") {
+                assert!(error.contains("hold.reason"), "{label}: {error}");
+            } else {
+                assert_eq!(
+                    error, "hold must be an object with string fields reason and until",
+                    "{label}: {body}"
+                );
+            }
         }
         assert!(ok_json(patch(json!({})))["hold"].is_null());
     });
+}
+
+#[test]
+fn task_update_shares_input_rules_and_keeps_http_surface_contracts() {
+    contract(
+        "task_update_shares_input_rules_and_keeps_http_surface_contracts",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.server(true);
+            let task = seed_backlog_task(&fixture.runtime, "HTTP update parity");
+            let patch = |body: Value| patch_task(&server, &task.id, body);
+
+            // Complexity: HTTP refuses aliases via serde enum and refuses
+            // `unassessed` via shared assembly.
+            for alias in ["easy", "small", "trivial", "large", "big"] {
+                let response = patch(json!({"complexity": alias}));
+                assert!(
+                    response.status().is_client_error(),
+                    "HTTP PATCH must refuse complexity alias {alias}, got {}",
+                    response.status()
+                );
+            }
+            assert_refused(patch(json!({"complexity": "unassessed"})), "unassessed");
+            let hard = ok_json(patch(json!({"complexity": "hard"})));
+            assert_eq!(hard["complexity"], "hard", "{hard}");
+
+            // `force` without `status` returns the shared task-app error message.
+            let force_only = patch(json!({"force": true}));
+            assert_eq!(force_only.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(
+                body_json(force_only)["error"],
+                "`force` overrides the lifecycle table for a status change, so it requires \
+                 `status`; send the target status or drop `force`"
+            );
+
+            // HTTP wire name stays `task_type`; `type` is refused as unsupported.
+            let typed = ok_json(patch(json!({"task_type": "bug"})));
+            assert_eq!(typed["type"], "bug", "{typed}");
+            assert_refused(patch(json!({"type": "feature"})), "`type`");
+
+            // Dashboard-disallowed fields remain refused with 400 and write nothing.
+            for (field, value) in [
+                ("granted_tools", json!(["orbit.task.show"])),
+                ("requires_labels", json!(["gpu"])),
+                ("source_task_id", json!("TST-1")),
+                ("planned_by", json!("codex")),
+                ("implemented_by", json!("codex")),
+                ("job_run_id", json!("jrun-test")),
+            ] {
+                assert_refused(patch(json!({ field: value })), &format!("`{field}`"));
+            }
+        },
+    );
 }
 
 #[test]
@@ -2385,7 +2598,7 @@ fn task_creation_shares_hold_tags_schedule_defaults_and_refusals_over_http() {
             let fixture = Fixture::new();
             let server = fixture.server(true);
 
-            // Valid hold (object or 2-element array) plus an unrelated explicit tag
+            // Valid hold (object form) plus an unrelated explicit tag
             // appends `no-drain` without discarding the explicit tag.
             for hold in valid_holds() {
                 let created = ok_json(post_task(
@@ -2457,7 +2670,9 @@ fn task_creation_shares_hold_tags_schedule_defaults_and_refusals_over_http() {
                 "retired POST comment must be ignored: {unscheduled_body}"
             );
 
-            let count_before = task::list_tasks(&fixture.runtime).expect("tasks").len();
+            let count_before = task::list_tasks(fixture.runtime.stored())
+                .expect("tasks")
+                .len();
 
             // Invalid holds, malformed/local schedules, invalid status/complexity,
             // body workspace, and unauthorized operator-only fields write nothing.
@@ -2492,7 +2707,9 @@ fn task_creation_shares_hold_tags_schedule_defaults_and_refusals_over_http() {
                 );
             }
 
-            let count_after = task::list_tasks(&fixture.runtime).expect("tasks").len();
+            let count_after = task::list_tasks(fixture.runtime.stored())
+                .expect("tasks")
+                .len();
             assert_eq!(
                 count_after, count_before,
                 "refused HTTP creates must not write tasks"

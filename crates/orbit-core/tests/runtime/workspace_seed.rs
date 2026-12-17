@@ -17,7 +17,7 @@ use orbit_core::app::workspace::{
     seed_absent_workspace_managed_artifacts,
 };
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::with_auto_task_manifest_read_hook;
 use orbit_store::cursor_state_path;
 use orbit_types::workflow::AutoTaskSchedule;
@@ -41,6 +41,7 @@ fn routine_adoption_requires_the_seeded_name_and_preserves_collisions_across_ref
         serde_yaml::from_str(&matching_shipped).expect("task pilot document");
     matching["description"] = "operator-customized pilot".into();
     matching["enabled"] = true.into();
+    matching["hosts"] = vec!["hm_operator"].into();
     matching["trigger"]["state"]["owner_machine"] = "hm_operator".into();
     matching["trigger"]["state"]["branch"] = "operator-branch".into();
     let matching_body = serde_yaml::to_string(&matching).expect("customized pilot");
@@ -160,8 +161,9 @@ fn reconcile_during_lifecycle_change(create_only: bool, restoring: bool) {
     let dir = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
         .expect("isolated roots");
     let (global, workspace) = seeded_host(dir.path());
-    let runtime =
-        Arc::new(OrbitRuntime::from_roots(&global, &workspace).expect("workspace runtime"));
+    let runtime = Arc::new(
+        orbit_core::composition::from_roots(&global, &workspace).expect("workspace runtime"),
+    );
     let catalog = workspace.join("auto_tasks");
     let name = "qa-sweep";
     let path = catalog.join(format!("{name}.yaml"));
@@ -227,7 +229,7 @@ fn reconcile_during_lifecycle_change(create_only: bool, restoring: bool) {
         // A nonblocking probe proves exclusion at the precise read/write
         // boundary without relying on how quickly the writer is scheduled.
         let lock = with_exclusive_file_lock_options(
-            &cursor_state_path(&runtime.paths().state_dir),
+            &cursor_state_path(&runtime.base().paths().state_dir),
             "auto-task cursor",
             FileLockOptions {
                 timeout: Duration::ZERO,
@@ -243,7 +245,7 @@ fn reconcile_during_lifecycle_change(create_only: bool, restoring: bool) {
         let writer = scope.spawn(|| {
             started_tx.send(()).expect("writer admission rendezvous");
             let outcome = if restoring {
-                orbit_core::app::auto_task::auto_task_restore(&runtime, name)
+                orbit_core::app::auto_task::auto_task_restore(runtime.stored(), name)
                     .map(|definition| assert!(!definition.enabled))
             } else {
                 orbit_core::app::auto_task::auto_task_delete(&runtime, delete_params())
@@ -305,6 +307,7 @@ fn reconcile_during_lifecycle_change(create_only: bool, restoring: bool) {
     seed_absent_workspace_managed_artifacts(&global, &workspace, &identity(), "main")
         .expect("later seed");
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &workspace,
         InitOptions {
             refresh_defaults: true,
@@ -316,7 +319,7 @@ fn reconcile_during_lifecycle_change(create_only: bool, restoring: bool) {
     .expect("forced workspace initialization");
     assert_lifecycle_manifest(&catalog, name, restoring, &shipped);
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_show(&runtime, name)
+        orbit_core::app::auto_task::auto_task_show(runtime.base(), name)
             .expect("definition lookup")
             .is_some(),
         restoring
@@ -364,6 +367,7 @@ fn seeded_host(dir: &Path) -> (PathBuf, PathBuf) {
     let global = dir.join("global");
     let workspace = dir.join("repo/.orbit");
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &global,
         InitOptions {
             global_only: true,
@@ -373,6 +377,7 @@ fn seeded_host(dir: &Path) -> (PathBuf, PathBuf) {
     )
     .expect("global defaults");
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &workspace,
         InitOptions {
             refresh_defaults: true,
@@ -598,7 +603,12 @@ fn implicit_runtime_open_and_workspace_init_preserve_legacy_skill_trees() {
         shared_root: workspace.clone(),
         local_root: workspace.clone(),
     };
-    OrbitRuntime::initialize_from_resolved_roots(roots, None).expect("implicit runtime open");
+    orbit_core::composition::initialize_from_resolved_roots(
+        &orbit_common::Env::capture(),
+        roots,
+        None,
+    )
+    .expect("implicit runtime open");
 
     for (layout, path, expected) in &expected_files {
         assert_eq!(
@@ -612,6 +622,7 @@ fn implicit_runtime_open_and_workspace_init_preserve_legacy_skill_trees() {
     }
 
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &workspace,
         InitOptions {
             global_root_override: Some(global),
@@ -636,7 +647,8 @@ fn settings_only_migration_waits_for_crud_and_preserves_concurrent_settings() {
     let dir = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
         .expect("isolated roots");
     let (global, workspace) = seeded_host(dir.path());
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("workspace runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global, &workspace).expect("workspace runtime");
     let auto_tasks = workspace.join("auto_tasks");
     let migrated_name = "friction-curation";
     let edited_name = "qa-sweep";
@@ -664,7 +676,7 @@ fn settings_only_migration_waits_for_crud_and_preserves_concurrent_settings() {
     let (check_tx, check_rx) = sync_channel(1);
     let (done_tx, done_rx) = sync_channel(1);
     let (worker, edited_settings) = with_exclusive_file_lock(
-        &cursor_state_path(&runtime.paths().state_dir),
+        &cursor_state_path(&runtime.base().paths().state_dir),
         "auto-task cursor",
         || {
             let worker = std::thread::spawn(move || {
@@ -727,19 +739,19 @@ fn settings_only_migration_waits_for_crud_and_preserves_concurrent_settings() {
     assert_eq!(settings[edited_name], edited_settings);
     assert_eq!(std::fs::read_to_string(&body_path).unwrap(), bundled_body);
     assert!(
-        orbit_core::app::auto_task::auto_task_show(&runtime, migrated_name)
+        orbit_core::app::auto_task::auto_task_show(runtime.base(), migrated_name)
             .unwrap()
             .unwrap()
             .enabled
     );
     assert!(
-        !orbit_core::app::auto_task::auto_task_show(&runtime, edited_name)
+        !orbit_core::app::auto_task::auto_task_show(runtime.base(), edited_name)
             .unwrap()
             .unwrap()
             .enabled
     );
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_layering(&runtime, migrated_name)
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), migrated_name)
             .unwrap()
             .body,
         AutoTaskBody::Managed
@@ -823,6 +835,7 @@ fn unmanifested_crew_memory_dream_retires_with_its_job() {
             .expect("shipped routine parses")
             .enabled
     );
+    let body = format!("{body}\nhosts: [hm_test]\n");
     let active = catalog.join(format!("{name}.yaml"));
     std::fs::write(&active, &body).expect("write unmanifested copy");
     let authored = "schemaVersion: 1\nname: my-dream\ndescription: Operator schedule\nenabled: true\ntrigger:\n  cron: \"0 3 * * 1\"\n  missed_run: skip\ntarget: job:crew_memory_dream_pipeline\npolicy:\n  timeout_minutes: 30\n  overlap: forbid\n";
@@ -1036,6 +1049,7 @@ fn unmanifested_pilot_warning_triage_is_retired_by_sync_with_recovery_copy() {
 /// Re-run `orbit workspace init` over an existing workspace.
 fn reinit_workspace(global: &Path, workspace: &Path) {
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         workspace,
         InitOptions {
             refresh_defaults: true,
@@ -1047,8 +1061,8 @@ fn reinit_workspace(global: &Path, workspace: &Path) {
     .expect("workspace re-init");
 }
 
-fn listed_enabled(runtime: &OrbitRuntime, name: &str) -> bool {
-    orbit_core::app::auto_task::auto_task_list(runtime)
+fn listed_enabled(runtime: &Run, name: &str) -> bool {
+    orbit_core::app::auto_task::auto_task_list(runtime.base())
         .expect("list auto-tasks")
         .into_iter()
         .find(|definition| definition.name == name)
@@ -1061,8 +1075,9 @@ fn fresh_workspace_seeds_no_default_enabled() {
     let dir = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
         .expect("isolated roots");
     let (global, workspace) = seeded_host(dir.path());
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("workspace runtime");
-    let listed: BTreeMap<String, _> = orbit_core::app::auto_task::auto_task_list(&runtime)
+    let runtime =
+        orbit_core::composition::from_roots(&global, &workspace).expect("workspace runtime");
+    let listed: BTreeMap<String, _> = orbit_core::app::auto_task::auto_task_list(runtime.base())
         .expect("list auto-tasks")
         .into_iter()
         .map(|definition| (definition.name.clone(), definition))
@@ -1114,7 +1129,8 @@ fn reinit_and_sync_preserve_an_operator_edited_host_health_definition() {
         edited,
         "an operator-edited host-health definition keeps its exact bytes"
     );
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("workspace runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global, &workspace).expect("workspace runtime");
     assert!(listed_enabled(&runtime, "host-health"));
 }
 
@@ -1152,8 +1168,9 @@ fn sync_moves_unconfigured_host_health_to_weekly_and_keeps_operator_schedule() {
     std::fs::write(&path, &edited).expect("operator edit");
     reconcile_workspace_managed_artifacts(&global, &workspace, Some(&identity()), "main", false)
         .expect("full sync");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("workspace runtime");
-    let definition = orbit_core::app::auto_task::auto_task_list(&runtime)
+    let runtime =
+        orbit_core::composition::from_roots(&global, &workspace).expect("workspace runtime");
+    let definition = orbit_core::app::auto_task::auto_task_list(runtime.base())
         .expect("list auto-tasks")
         .into_iter()
         .find(|definition| definition.name == "host-health")
@@ -1172,9 +1189,10 @@ fn sync_moves_unconfigured_host_health_to_weekly_and_keeps_operator_schedule() {
         .expect("toggle host-health off");
     reconcile_workspace_managed_artifacts(&global, &workspace, Some(&identity()), "main", false)
         .expect("full sync");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("workspace runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global, &workspace).expect("workspace runtime");
     assert!(!listed_enabled(&runtime, "host-health"));
-    let definition = orbit_core::app::auto_task::auto_task_list(&runtime)
+    let definition = orbit_core::app::auto_task::auto_task_list(runtime.base())
         .expect("list auto-tasks")
         .into_iter()
         .find(|definition| definition.name == "host-health")
@@ -1210,7 +1228,8 @@ fn sync_disables_an_unconfigured_earlier_host_health_copy_and_a_toggle_decides_a
     // No operator configured it, so convergence turns it off.
     reconcile_workspace_managed_artifacts(&global, &workspace, Some(&identity()), "main", false)
         .expect("full sync");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("workspace runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global, &workspace).expect("workspace runtime");
     assert!(!listed_enabled(&runtime, "host-health"));
 
     // Once an operator sets the flag, that flag decides across sync and re-init.
@@ -1219,7 +1238,8 @@ fn sync_disables_an_unconfigured_earlier_host_health_copy_and_a_toggle_decides_a
     reconcile_workspace_managed_artifacts(&global, &workspace, Some(&identity()), "main", false)
         .expect("full sync");
     reinit_workspace(&global, &workspace);
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("workspace runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global, &workspace).expect("workspace runtime");
     assert!(listed_enabled(&runtime, "host-health"));
 }
 

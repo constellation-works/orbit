@@ -16,6 +16,32 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/SKILL.md"),
     ),
     (
+        "orbit/references/lifecycle-essentials.md",
+        include_str!("../../../assets/skills/orbit/references/lifecycle-essentials.md"),
+    ),
+    (
+        "orbit/references/tool-surface-registry-provenance.md",
+        include_str!("../../../assets/skills/orbit/references/tool-surface-registry-provenance.md"),
+    ),
+    (
+        "orbit/references/resident-cycle-escalate-requests.md",
+        include_str!("../../../assets/skills/orbit/references/resident-cycle-escalate-requests.md"),
+    ),
+    (
+        "orbit/references/tool-surface-decisions-plugins.md",
+        include_str!("../../../assets/skills/orbit/references/tool-surface-decisions-plugins.md"),
+    ),
+    (
+        "orbit/references/task-fields-delivery-criteria.md",
+        include_str!("../../../assets/skills/orbit/references/task-fields-delivery-criteria.md"),
+    ),
+    (
+        "orbit/references/resident-cycle-authority-operations.md",
+        include_str!(
+            "../../../assets/skills/orbit/references/resident-cycle-authority-operations.md"
+        ),
+    ),
+    (
         "orbit/references/task-execution-steps.md",
         include_str!("../../../assets/skills/orbit/references/task-execution-steps.md"),
     ),
@@ -162,6 +188,10 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/references/tool-surface-decisions.md"),
     ),
     (
+        "orbit/references/tool-surface-decisions-acts.md",
+        include_str!("../../../assets/skills/orbit/references/tool-surface-decisions-acts.md"),
+    ),
+    (
         "orbit/references/tool-surface-scorecards.md",
         include_str!("../../../assets/skills/orbit/references/tool-surface-scorecards.md"),
     ),
@@ -170,8 +200,16 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/references/tool-surface-notices.md"),
     ),
     (
+        "orbit/references/cli-flag-details.md",
+        include_str!("../../../assets/skills/orbit/references/cli-flag-details.md"),
+    ),
+    (
         "orbit/references/cli-command-details.md",
         include_str!("../../../assets/skills/orbit/references/cli-command-details.md"),
+    ),
+    (
+        "orbit/references/cli-command-help-details.md",
+        include_str!("../../../assets/skills/orbit/references/cli-command-help-details.md"),
     ),
     (
         "orbit/references/attention-reading.md",
@@ -891,6 +929,12 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
     (
         "orbit-setup/references/remote-access-dashboard.md",
         include_str!("../../../assets/skills/orbit-setup/references/remote-access-dashboard.md"),
+    ),
+    (
+        "orbit-setup/references/remote-access-tailscale-serve.md",
+        include_str!(
+            "../../../assets/skills/orbit-setup/references/remote-access-tailscale-serve.md"
+        ),
     ),
     (
         "orbit-setup/references/remote-access-mcp.md",

@@ -35,20 +35,26 @@ use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 use super::owner::broker::raw_call;
-use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::brokered::RunDispatch;
 use crate::adapter::command::dispatch::claimed::owner::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
 };
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::runtime::Run;
 use crate::runtime::plugin::broker::{PeerAnchor, PluginBroker};
 
 pub(super) const FOLLOWER: &str = "hm_follower";
+
 pub(super) const OWNER: &str = "hm_owner";
+
 pub(super) const TASK: &str = "TSO-1";
+
 const LEAF: &str = "jrun-leaf-1";
+
 const LINEAGE: &str = "lineage-1";
+
 pub(super) const GET: &str = "orbit.task.artifact.get";
+
 pub(super) const PUT: &str = "orbit.task.artifact.put";
 
 /// The owner's side of the claim route: answers a read from `artifacts`, any
@@ -62,6 +68,46 @@ pub(super) struct Owner {
     system: Mutex<BTreeSet<String>>,
     pub(super) calls: Mutex<Vec<(String, Value, ToolSessionContext)>>,
     lose_next_put: AtomicBool,
+}
+
+impl Owner {
+    pub(super) fn hold(&self, path: &str, bytes: &[u8]) {
+        self.artifacts
+            .lock()
+            .unwrap()
+            .insert(path.to_string(), bytes.to_vec());
+    }
+
+    /// [`Self::hold`] as Orbit's system writer attaches it.
+    pub(super) fn hold_as_system(&self, path: &str, bytes: &[u8]) {
+        self.hold(path, bytes);
+        self.system.lock().unwrap().insert(path.to_string());
+    }
+
+    pub(super) fn forget(&self, path: &str) {
+        self.artifacts.lock().unwrap().remove(path);
+        self.system.lock().unwrap().remove(path);
+    }
+
+    pub(super) fn reads(&self) -> Vec<String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, ..)| name == GET)
+            .map(|(_, input, _)| input["path"].as_str().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    pub(super) fn puts(&self) -> Vec<Value> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, ..)| name == PUT)
+            .map(|(_, input, _)| input.clone())
+            .collect()
+    }
 }
 
 impl OwnerCoordinator for Owner {
@@ -108,52 +154,12 @@ impl OwnerCoordinator for Owner {
     }
 }
 
-impl Owner {
-    pub(super) fn hold(&self, path: &str, bytes: &[u8]) {
-        self.artifacts
-            .lock()
-            .unwrap()
-            .insert(path.to_string(), bytes.to_vec());
-    }
-
-    /// [`Self::hold`] as Orbit's system writer attaches it.
-    pub(super) fn hold_as_system(&self, path: &str, bytes: &[u8]) {
-        self.hold(path, bytes);
-        self.system.lock().unwrap().insert(path.to_string());
-    }
-
-    pub(super) fn forget(&self, path: &str) {
-        self.artifacts.lock().unwrap().remove(path);
-        self.system.lock().unwrap().remove(path);
-    }
-
-    pub(super) fn reads(&self) -> Vec<String> {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, ..)| name == GET)
-            .map(|(_, input, _)| input["path"].as_str().unwrap_or_default().to_string())
-            .collect()
-    }
-
-    pub(super) fn puts(&self) -> Vec<Value> {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, ..)| name == PUT)
-            .map(|(_, input, _)| input.clone())
-            .collect()
-    }
-}
-
 pub(super) struct Fixture {
     _root: TempDir,
     pub(super) global_root: PathBuf,
     pub(super) worktree: PathBuf,
     pub(super) owner: Arc<Owner>,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) attempt_id: String,
     pub(super) binding: WorkerInvocation,
 }
@@ -185,13 +191,17 @@ impl Fixture {
             bound_run_id: LEAF.into(),
         };
         let owner = Arc::new(Owner::default());
-        let runtime = OrbitRuntime::from_roots(&global_root, &worktree.join(".orbit"))
-            .unwrap()
-            .with_automation_machine_identity(Some(FOLLOWER.into()))
-            .with_worker_invocation(binding.clone(), owner.clone())
-            .unwrap();
-        let workspace = runtime.workspace_id().unwrap();
-        let store = runtime.sqlite_store().unwrap();
+        let runtime = crate::runtime::with_worker_invocation(
+            crate::runtime::with_automation_machine_identity(
+                crate::composition::from_roots(&global_root, &worktree.join(".orbit")).unwrap(),
+                Some(FOLLOWER.into()),
+            ),
+            binding.clone(),
+            owner.clone(),
+        )
+        .unwrap();
+        let workspace = runtime.base().workspace_id().unwrap();
+        let store = runtime.stored().sqlite_store().unwrap();
         let (reservation, _) = store
             .write(|tx| {
                 crate::app::review::ledger::reserve(
@@ -235,12 +245,13 @@ impl Fixture {
 
     fn reviewer_at(&self, event: ReviewerInvocationEvent, now: chrono::DateTime<Utc>) {
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 crate::app::review::ledger::record_invocation(
                     tx,
-                    &self.runtime.workspace_id().unwrap(),
+                    &self.runtime.base().workspace_id().unwrap(),
                     &ReviewInvocationRecord {
                         lineage_key: LINEAGE,
                         attempt_id: &self.attempt_id,
@@ -352,7 +363,7 @@ impl Fixture {
             effective_capabilities: BTreeSet::from([McpCapability::Agent]),
             ..Default::default()
         };
-        super::super::review::execute_brokered(
+        crate::adapter::command::dispatch::claimed::review::execute_brokered(
             &self.runtime,
             &self.run("agent_review_repair"),
             &self.binding,
@@ -460,7 +471,7 @@ fn the_running_reviewer_reads_its_manifest_and_attaches_its_report_through_the_b
     }
 
     let rows = crate::app::audit::list_audit_events(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         Some(PUT.to_string()),
         None,
@@ -635,7 +646,8 @@ fn the_broker_refuses_what_its_records_do_not_admit_without_reaching_the_owner()
     assert!(fixture.owner.puts().is_empty());
 
     let rows =
-        crate::app::audit::list_audit_events(&fixture.runtime, None, None, None, None, 50).unwrap();
+        crate::app::audit::list_audit_events(fixture.runtime.stored(), None, None, None, None, 50)
+            .unwrap();
     let brokered: Vec<_> = rows.iter().filter(|row| row.brokered).collect();
     assert!(
         !brokered.is_empty()
@@ -835,8 +847,8 @@ fn a_reviewer_past_its_deadline_without_finishing_reaches_nothing() {
 fn a_run_two_open_attempts_name_reaches_nothing() {
     let fixture = Fixture::new();
     let broker = fixture.serve("agent_review_repair");
-    let store = fixture.runtime.sqlite_store().unwrap();
-    let workspace = fixture.runtime.workspace_id().unwrap();
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
+    let workspace = fixture.runtime.base().workspace_id().unwrap();
     let (reservation, _) = store
         .write(|tx| {
             crate::app::review::ledger::reserve(

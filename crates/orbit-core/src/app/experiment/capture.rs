@@ -7,8 +7,10 @@ use orbit_types::workflow::{CapturedExperiment, CapturedExperiments};
 use serde_json::Value;
 
 use super::definition::{ExperimentOverlay, overlay_digest};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
 const CAPTURE_LIMIT: usize = 256 * 1024;
@@ -16,19 +18,19 @@ const CAPTURE_LIMIT: usize = 256 * 1024;
 pub(crate) const EXPERIMENT_CAPTURE_KEY: &str = "experiment_capture";
 
 pub(crate) fn capture_task_experiments(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
 ) -> Result<CapturedExperiments, OrbitError> {
     let rows = super::assignment::admit_task_experiments(rt, task)?;
-    capture_experiment_assignments(rt, &task.id, rows)
+    capture_experiment_assignments(rt.stored(), &task.id, rows)
 }
 
 /// Read existing assignments without enrolling during eligibility checks.
 pub(crate) fn existing_task_experiment_capture(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
 ) -> Result<CapturedExperiments, OrbitError> {
-    if rt.role().is_worker() {
+    if rt.base().role().is_worker() {
         let capture = crate::app::run::current_claimed_leaf(rt)?
             .admission
             .receipt
@@ -38,14 +40,14 @@ pub(crate) fn existing_task_experiment_capture(
             .ok_or_else(|| OrbitError::PolicyDenied("missing experiment capture".into()));
     }
     capture_experiment_assignments(
-        rt,
+        rt.stored(),
         task_id,
-        super::assignment::task_experiments(rt, task_id)?,
+        super::assignment::task_experiments(rt.stored(), task_id)?,
     )
 }
 
 fn capture_experiment_assignments(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     rows: Vec<orbit_store::contract::ExperimentAssignment>,
 ) -> Result<CapturedExperiments, OrbitError> {
@@ -69,7 +71,7 @@ fn capture_experiment_assignments(
             .sqlite_store()?
             .read()?
             .experiment()
-            .get(&rt.workspace_id()?, &row.experiment)?
+            .get(&rt.base().workspace_id()?, &row.experiment)?
             .ok_or_else(|| OrbitError::Store("assigned experiment is missing".into()))?;
         let arm = record
             .arms
@@ -116,17 +118,14 @@ fn capture_experiment_assignments(
     Ok(capture)
 }
 
-pub(crate) fn install_experiment_capture(
-    rt: &OrbitRuntime,
-    input: &mut Value,
-) -> Result<(), OrbitError> {
+pub(crate) fn install_experiment_capture(rt: &Run, input: &mut Value) -> Result<(), OrbitError> {
     let Some(task_id) =
         crate::runtime::run_input::singular_task_id_from_input(input).map(str::to_owned)
     else {
         return Ok(());
     };
     // Claimed leaves never consult replica experiments, including on resume.
-    let mut capture = if rt.role().claimed_task() == Some(task_id.as_str()) {
+    let mut capture = if rt.base().role().claimed_task() == Some(task_id.as_str()) {
         let leaf = crate::app::run::current_claimed_leaf(rt)?;
         leaf.admission
             .receipt
@@ -135,7 +134,7 @@ pub(crate) fn install_experiment_capture(
                 OrbitError::PolicyDenied("claimed leaf experiment capture is missing".into())
             })?
     } else {
-        capture_task_experiments(rt, &task::get_task(rt, &task_id)?)?
+        capture_task_experiments(rt.host(), &task::get_task(rt.stored(), &task_id)?)?
     };
     // An explicit run crew supersedes a crew-bearing treatment as a
     // whole: never deliver only part of an arm and count it as treated.

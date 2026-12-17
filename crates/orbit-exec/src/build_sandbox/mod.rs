@@ -21,6 +21,7 @@
 //! for stdout and stderr, a wall-clock bound and a build-directory size bound,
 //! either of which kills the whole process group.
 
+mod host_line;
 mod linux;
 mod macos;
 mod script;
@@ -34,6 +35,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub use host_line::{HostLine, HostLineEnd, HostLineRequest, HostLineRun, run_host_line};
 pub use linux::compile_linux_build_argv;
 pub use macos::compile_macos_build_profile;
 pub use script::{
@@ -195,10 +197,15 @@ pub fn run_build_phase(
 /// system runtime rather than one of the declared toolchain roots.
 fn credential_denies(env: &orbit_common::Env, home: Option<&OsStr>) -> Vec<(PathBuf, bool)> {
     let cargo_home = env.cargo_home();
-    crate::credential_paths::credential_read_denies(home, cargo_home)
-        .into_iter()
-        .map(|deny| (deny.path, deny.file))
-        .collect()
+    crate::credential_paths::credential_read_denies(
+        home,
+        cargo_home,
+        env.xdg_config_home(),
+        env.protected_github_app(),
+    )
+    .into_iter()
+    .map(|deny| (deny.path, deny.file))
+    .collect()
 }
 
 #[cfg(test)]

@@ -126,11 +126,6 @@ const COORDINATION_LOCK_FILE: &str = "task-commit";
 
 const COORDINATION_LOCK_LABEL: &str = "task commit boundary";
 
-/// Written by older versions from the first durable step of a commit until
-/// it had been applied or abandoned, all inside its admission section.
-/// Recovery still honors one such a version left behind, and clears it.
-const PENDING_MARKER_FILE: &str = ".task-commit-pending";
-
 const REQUIRED_MARKER_FILE: &str = ".task-commit-required";
 
 pub(crate) const COMMIT_INTENT_SCHEMA_VERSION: u32 = 2;

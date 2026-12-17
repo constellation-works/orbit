@@ -148,7 +148,7 @@ fn a_before_landing_evidence_hold_leaves_its_task_one_open_pull_request() {
         ),
         "",
     );
-    leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Linux));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Linux));
     leaf.gate_input["before_landing"] = json!(true);
     let (root, origin) = publish_origin(&leaf);
 
@@ -160,13 +160,13 @@ fn a_before_landing_evidence_hold_leaves_its_task_one_open_pull_request() {
         .trim()
         .to_string();
     let forge = forge_with_open_pull_request(&root, &branch);
-    let mut state = orbit_core::app::run::read_run_state(&leaf.pair.follower, &leaf.leaf)
+    let mut state = orbit_core::app::run::read_run_state(leaf.pair.follower.stored(), &leaf.leaf)
         .unwrap()
         .unwrap_or_else(|| PipelineState::new(leaf.leaf.clone(), LEAF_JOB.to_string(), json!({})));
     state.pipeline["push"] = json!({"branch": branch, "local_sha": pushed});
     state.pipeline["pr_open"] =
         json!({"decision": "performed", "pr_number": LEAF_PR, "head": branch});
-    orbit_core::app::run::write_run_state(&leaf.pair.follower, &leaf.leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(leaf.pair.follower.stored(), &leaf.leaf, &state).unwrap();
 
     let admitted = leaf.admit_review();
     assert_eq!(admitted["timing"], "before-landing", "{admitted}");
@@ -298,20 +298,22 @@ fn a_before_landing_evidence_hold_preserves_reviewer_fixes_for_next_claim() {
             ),
             "",
         );
-        leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Linux));
+        leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Linux));
         leaf.gate_input["before_landing"] = json!(true);
         let (_, origin) = publish_origin(&leaf);
         let repo = leaf.pair.follower_repo.clone();
         let branch = format!("orbit/{}", leaf.task);
         git(&repo, &["push", "-q", "origin", &branch]);
         let published = git(&repo, &["rev-parse", "HEAD"]).trim().to_string();
-        let mut state = orbit_core::app::run::read_run_state(&leaf.pair.follower, &leaf.leaf)
-            .unwrap()
-            .unwrap();
+        let mut state =
+            orbit_core::app::run::read_run_state(leaf.pair.follower.stored(), &leaf.leaf)
+                .unwrap()
+                .unwrap();
         state.pipeline["worktree"] = json!({"workspace_path": repo, "head_ref": branch});
         state.pipeline["push"] = json!({"branch": branch, "local_sha": published});
         state.pipeline["pr_open"] = json!({"pr_number": LEAF_PR, "head": branch});
-        orbit_core::app::run::write_run_state(&leaf.pair.follower, &leaf.leaf, &state).unwrap();
+        orbit_core::app::run::write_run_state(leaf.pair.follower.stored(), &leaf.leaf, &state)
+            .unwrap();
 
         if reject_evidence {
             // A ref-specific refusal leaves candidate refs available, unlike

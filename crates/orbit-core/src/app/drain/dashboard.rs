@@ -9,13 +9,14 @@ use orbit_common::governance::authorization::{
 };
 use serde_json::{Value, json};
 
-use crate::app::exec::{Operation, require};
+use crate::app::exec::Operation;
 use crate::app::run::Command;
+use crate::runtime::Host;
 use crate::runtime::host_resource::accuracy::{AccuracySelection, ForecastAccuracy};
 use crate::unit::backlog_forecast::BacklogForecastHistory;
 use crate::unit::crew_pool;
 use crate::unit::workspace_auto::FleetReadinessFacts;
-use crate::{DrainEntryPoint, OrbitError, OrbitRuntime};
+use crate::{DrainEntryPoint, OrbitError};
 
 /// Define dashboard read commands: each is a function building the run
 /// command whose result it names, running `$body` over the bound runtime.
@@ -28,7 +29,7 @@ macro_rules! dashboard_reads {
         $(#[$doc])*
         pub fn $name<'a>($($arg: $ty),*) -> Command<'a, $out> {
             Command::new(Operation::dashboard_read("run", $subcommand), move |core| {
-                let $rt = core.runtime();
+                let $rt = core.run()?;
                 $body
             })
         }
@@ -38,10 +39,10 @@ macro_rules! dashboard_reads {
 dashboard_reads! {
     /// The keys whose change means an executor's readiness changed.
     executor_readiness_keys() -> Vec<String> = "executor-readiness-keys",
-        |rt| crate::unit::workspace_auto::executor_readiness_change_keys(rt);
+        |rt| crate::unit::workspace_auto::executor_readiness_change_keys(rt.host());
     /// The phase of the workspace's drain.
     drain_phase() -> &'static str = "drain-phase",
-        |rt| crate::unit::workspace_auto::workspace_drain_phase(rt);
+        |rt| crate::unit::workspace_auto::workspace_drain_phase(rt.host());
     /// The backlog forecast.
     backlog_forecast(
         history: BacklogForecastHistory,
@@ -61,17 +62,21 @@ dashboard_reads! {
     /// The forecast's accuracy over a selection, reported at `report_at`.
     forecast_accuracy(selection: AccuracySelection, report_at: DateTime<Utc>) -> ForecastAccuracy
         = "forecast-accuracy",
-        |rt| crate::unit::workspace_auto::forecast_accuracy_selected(rt, selection, report_at);
+        |rt| crate::unit::workspace_auto::forecast_accuracy_selected(
+            rt.stored(),
+            selection,
+            report_at,
+        );
     /// The facts fleet readiness is judged from.
     fleet_readiness_facts() -> FleetReadinessFacts = "fleet-readiness-facts",
-        |rt| Ok(crate::unit::workspace_auto::fleet_readiness_facts(rt));
+        |rt| Ok(crate::unit::workspace_auto::fleet_readiness_facts(rt.stored()));
     /// This workspace's fleet readiness under `facts`, and the machine that
     /// owns it when this checkout is a replica.
     fleet_readiness(facts: &'a FleetReadinessFacts) -> (Result<Value, OrbitError>, Option<String>)
         = "fleet-readiness",
         |rt| Ok((
             crate::unit::workspace_auto::workspace_fleet_readiness(rt, facts),
-            rt.replica_owner_machine().map(str::to_string),
+            rt.base().replica_owner_machine().map(str::to_string),
         ));
 }
 
@@ -88,7 +93,7 @@ pub fn dashboard_readiness<'a>(
         Operation::command("run", "readiness")
             .target(Some("workspace"), Some("auto_readiness".into())),
         move |core| {
-            let runtime = core.runtime();
+            let runtime = core.run()?;
             let mut payload = crate::unit::workspace_auto::workspace_auto_readiness_with_detail(
                 runtime,
                 ids,
@@ -97,7 +102,7 @@ pub fn dashboard_readiness<'a>(
                 limit,
                 crews,
             )?;
-            payload["start_options"] = drain_start_options(runtime, hosts)?;
+            payload["start_options"] = drain_start_options(runtime.host(), hosts)?;
             // Whether the caller holds every start control; a read, so
             // nothing is refused.
             let controls_authorized = [
@@ -108,7 +113,16 @@ pub fn dashboard_readiness<'a>(
                 &DASHBOARD_AUTO_DRAIN_MODE,
             ]
             .into_iter()
-            .all(|control| require(core, control).is_ok());
+            .all(|control| {
+                crate::app::run::exec(
+                    core,
+                    Command::new(
+                        Operation::dashboard_read("run", "start-control-access").requires(control),
+                        |_| Ok(()),
+                    ),
+                )
+                .is_ok()
+            });
             if let Some(object) = payload.as_object_mut() {
                 object.insert(
                     "controls_authorized".into(),
@@ -130,13 +144,14 @@ pub fn dashboard_readiness<'a>(
 /// it: `{"timing", "source"}`) [ORB-20510]. A pool configuration the
 /// runtime cannot read leaves `complexity_pools` null; submission reports why.
 fn drain_start_options(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     hosts: Option<&orbit_registry::hosts::HostRegistry>,
 ) -> Result<Value, crate::OrbitError> {
     let workspace_id = runtime
+        .base()
         .workspace_runtime_binding()
         .map(|binding| binding.logical_workspace_id.clone());
-    let owner = runtime.replica_owner_machine().map(str::to_string);
+    let owner = runtime.base().replica_owner_machine().map(str::to_string);
     let owner_host = owner.as_deref().and_then(|machine_id| {
         hosts?
             .hosts()
@@ -157,6 +172,7 @@ fn drain_start_options(
         None => None,
     };
     let crews = runtime
+        .base()
         .configured_crew_registry_projection()
         .crews
         .into_iter()
@@ -170,7 +186,7 @@ fn drain_start_options(
             );
             Value::Null
         });
-    let policy = runtime.operation_policy();
+    let policy = runtime.base().operation_policy();
     let review = if policy.review_before_pr.value {
         json!({"timing": "before-pr", "source": policy.review_before_pr.source.label()})
     } else if policy.review_before_landing.value {
@@ -189,7 +205,7 @@ fn drain_start_options(
             .zip(workspace_id.as_deref())
             .map(|(machine, workspace)| format!("{machine}/{workspace}")),
         "local_refusal": local_refusal,
-        "pull_refusal": crate::unit::distributed::pull_drain_checkout_refusal(runtime)
+        "pull_refusal": crate::unit::distributed::pull_drain_checkout_refusal(runtime.base())
             .map(|error| error.to_string()),
         "crews": crews,
         "complexity_pools": complexity_pools,

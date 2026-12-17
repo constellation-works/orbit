@@ -7,13 +7,15 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::super::super::dispatcher::ResolvedSandbox;
-use super::super::spawn::{SpawnError, SpawnedChild, spawn_child_with_optional_sandbox};
 use super::capture::{
     CapturedOutput, OutputProgress, RollingOutputCapture, default_output_capture_limit,
     finish_captured_output,
 };
 use super::output::{OutputLineContext, TracedCaptureSink};
+use crate::activity_job::cli_runner::spawn::{
+    SpawnError, SpawnedChild, spawn_child_with_optional_sandbox,
+};
+use crate::activity_job::dispatcher::ResolvedSandbox;
 
 /// Newest stdout bytes a progress sample carries. Large enough for one
 /// provider event holding a long assistant message.

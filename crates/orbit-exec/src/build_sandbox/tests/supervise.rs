@@ -5,6 +5,15 @@ use std::time::{Duration, Instant};
 use crate::build_sandbox::supervise::{BuildLog, run};
 use crate::build_sandbox::{BuildPhaseEnd, BuildPhaseNetwork, BuildPhaseRequest, BuildSandboxSpec};
 
+#[cfg(target_os = "linux")]
+const REQUIRE_LANDLOCK_RULESET_ENV: &str = "ORBIT_REQUIRE_LANDLOCK_RULESET";
+
+#[cfg(target_os = "linux")]
+const FETCH_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[cfg(target_os = "linux")]
+const FETCH_PROBE_OUTPUT_LIMIT: usize = 64 * 1024;
+
 fn request<'a>(
     build_dir: &'a Path,
     timeout: Duration,
@@ -51,17 +60,19 @@ fn process_is_gone(pid: i32) -> bool {
 #[test]
 fn a_timed_out_phase_takes_its_process_group_with_it() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let pid_file: PathBuf = dir.path().join("background.pid");
+    // Exercise a spaced path even when the caller's TMPDIR has no spaces; the
+    // shell starts in `build_dir` and must write a relative filename instead of
+    // interpolating a path into shell syntax.
+    let build_dir = dir.path().join("spaced build dir");
+    std::fs::create_dir(&build_dir).expect("spaced build dir");
+    let pid_file: PathBuf = build_dir.join("background.pid");
     let env = path_env();
     let mut log = BuildLog::default();
     let started = Instant::now();
     let end = run(
-        shell(&format!(
-            "sleep 30 & echo $! > {}; echo started; wait",
-            pid_file.display()
-        )),
+        shell("sleep 30 & echo $! > background.pid; echo started; wait"),
         (),
-        &request(dir.path(), Duration::from_millis(500), u64::MAX, &env),
+        &request(&build_dir, Duration::from_millis(500), u64::MAX, &env),
         &mut log,
     )
     .expect("run");
@@ -221,23 +232,132 @@ fn phase_output_shares_one_capped_log_across_streams_and_phases() {
     expected.extend_from_slice(format!("… {elided} bytes of build output elided …\n").as_bytes());
     expected.extend_from_slice(&[b'B'; 50]);
     assert_eq!(log.render(), expected);
+
+    // A build phase that fails to spawn keeps the build-sandbox diagnostic and
+    // OS error without echoing command arguments.
+    let secret = "build-spawn-secret-9e2a4c1b";
+    let mut missing = Command::new("/orbit/nonexistent/build-wrapper");
+    missing.arg(secret);
+    let error = run(
+        missing,
+        (),
+        &request(dir.path(), Duration::from_secs(20), u64::MAX, &env),
+        &mut BuildLog::default(),
+    )
+    .expect_err("a missing build wrapper must fail to start")
+    .to_string();
+    assert!(
+        error.contains("failed to start the build sandbox"),
+        "build phase spawn failure must retain build-sandbox wording: {error}"
+    );
+    assert!(
+        error.contains("No such file or directory") || error.contains("os error 2"),
+        "build phase spawn failure must retain OS error detail: {error}"
+    );
+    assert!(
+        !error.contains(secret),
+        "build phase spawn failure must not echo command secrets: {error}"
+    );
 }
 
-/// The `fetch` ruleset refuses a TCP connect to any port but 443, which is
-/// what keeps loopback and LAN services out of reach on Linux.
+#[cfg(target_os = "linux")]
+fn fetch_ruleset_skip_reason(abi: i64, bash_exists: bool) -> Option<String> {
+    if abi < crate::NETWORK_LANDLOCK_ABI {
+        return Some(format!(
+            "Landlock ABI {abi} is below the required ABI {}; network Landlock is \
+             unavailable or disabled on this kernel",
+            crate::NETWORK_LANDLOCK_ABI
+        ));
+    }
+    if !bash_exists {
+        return Some("/bin/bash is missing; required for /dev/tcp fetch control".to_string());
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn fetch_ruleset_ready(
+    abi: i64,
+    bash_exists: bool,
+    required: bool,
+    out: &mut impl std::io::Write,
+) -> Result<bool, String> {
+    let Some(detail) = fetch_ruleset_skip_reason(abi, bash_exists) else {
+        return Ok(true);
+    };
+    if required {
+        return Err(format!("{REQUIRE_LANDLOCK_RULESET_ENV}=1: {detail}"));
+    }
+    let _ = writeln!(
+        out,
+        "SKIP: fetch ruleset regression: {detail}; set \
+         {REQUIRE_LANDLOCK_RULESET_ENV}=1 to fail instead of skipping"
+    );
+    Ok(false)
+}
+
+/// The `fetch` ruleset refuses outbound TCP connections to any port other
+/// than 443 (and all TCP binds), keeping non-443 loopback and LAN services
+/// out of reach on Linux while still permitting TCP port 443.
 #[cfg(target_os = "linux")]
 /// Unit admission: security invariant at the private TCP-only ruleset seam.
 /// The public fetch path also confines files and namespaces; the exported
 /// plugin network boundary only exposes deny-all TCP.
 #[test]
 fn the_fetch_ruleset_refuses_tcp_to_any_port_but_443() {
-    // Nothing to check on a kernel without network Landlock, or without the
-    // `/dev/tcp` of bash this test connects through.
-    if crate::linux_landlock::abi_version() < crate::NETWORK_LANDLOCK_ABI
-        || !Path::new("/bin/bash").exists()
-    {
+    // Verify visible skip notices and required-mode failure deterministically
+    // without leaking synthetic `SKIP:` lines onto stderr.
+    let mut skip_buf = Vec::new();
+    assert_eq!(
+        fetch_ruleset_ready(crate::NETWORK_LANDLOCK_ABI - 1, true, false, &mut skip_buf),
+        Ok(false)
+    );
+    let abi_notice = String::from_utf8(skip_buf).expect("utf8 abi notice");
+    assert!(
+        abi_notice.starts_with("SKIP: fetch ruleset regression:")
+            && abi_notice.contains("Landlock ABI"),
+        "{abi_notice}"
+    );
+    let mut bash_buf = Vec::new();
+    assert_eq!(
+        fetch_ruleset_ready(crate::NETWORK_LANDLOCK_ABI, false, false, &mut bash_buf),
+        Ok(false)
+    );
+    let bash_notice = String::from_utf8(bash_buf).expect("utf8 bash notice");
+    assert!(
+        bash_notice.starts_with("SKIP: fetch ruleset regression:")
+            && bash_notice.contains("/bin/bash"),
+        "{bash_notice}"
+    );
+    let abi_err = fetch_ruleset_ready(crate::NETWORK_LANDLOCK_ABI - 1, true, true, &mut Vec::new())
+        .expect_err("required mode must fail when Landlock ABI is below NETWORK_LANDLOCK_ABI");
+    assert!(
+        abi_err.contains(REQUIRE_LANDLOCK_RULESET_ENV) && abi_err.contains("Landlock ABI"),
+        "{abi_err}"
+    );
+    let bash_err = fetch_ruleset_ready(crate::NETWORK_LANDLOCK_ABI, false, true, &mut Vec::new())
+        .expect_err("required mode must fail when /bin/bash is missing");
+    assert!(
+        bash_err.contains(REQUIRE_LANDLOCK_RULESET_ENV) && bash_err.contains("/bin/bash"),
+        "{bash_err}"
+    );
+
+    let required = std::env::var(REQUIRE_LANDLOCK_RULESET_ENV).as_deref() == Ok("1");
+    let ready = fetch_ruleset_ready(
+        crate::linux_landlock::abi_version(),
+        Path::new("/bin/bash").exists(),
+        required,
+        &mut std::io::stderr(),
+    )
+    .unwrap_or_else(|detail| panic!("{detail}"));
+    if !ready {
         return;
     }
+
+    let run_probe = |command: &mut Command, deadline: Duration| {
+        orbit_common::process::run_bounded_capped(command, deadline, FETCH_PROBE_OUTPUT_LIMIT)
+    };
+
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
     let port = listener.local_addr().expect("addr").port();
     let connect = |confined: bool| {
@@ -247,7 +367,10 @@ fn the_fetch_ruleset_refuses_tcp_to_any_port_but_443() {
             crate::linux_landlock::restrict_child_tcp_connect_to_port(&mut command, 443)
                 .expect("ruleset")
         });
-        command.status().expect("bash").success()
+        run_probe(&mut command, FETCH_PROBE_TIMEOUT)
+            .expect("bounded bash probe")
+            .status
+            .success()
     };
     assert!(
         connect(false),
@@ -257,4 +380,32 @@ fn the_fetch_ruleset_refuses_tcp_to_any_port_but_443() {
         !connect(true),
         "a fetch phase must not reach a TCP port other than 443"
     );
+
+    // Deterministic timeout handling: a stalled child run through the same
+    // bounded helper times out promptly and leaves its process group reaped.
+    let timeout_dir = tempfile::tempdir().expect("timeout tempdir");
+    let pid_file = timeout_dir.path().join("stalled.pid");
+    let mut stalled = Command::new("/bin/bash");
+    stalled
+        .current_dir(timeout_dir.path())
+        .args(["-c", "echo $$ > stalled.pid; exec sleep 30"]);
+    let started = Instant::now();
+    let timeout_err = run_probe(&mut stalled, Duration::from_millis(400))
+        .expect_err("a stalled fetch probe child must time out");
+    assert!(
+        matches!(timeout_err, orbit_common::OrbitError::ProcessTimeout { .. }),
+        "expected ProcessTimeout, got {timeout_err:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "timeout handling must complete promptly"
+    );
+    if let Ok(text) = std::fs::read_to_string(&pid_file)
+        && let Ok(pid) = text.trim().parse::<i32>()
+    {
+        assert!(
+            process_is_gone(pid),
+            "a timed-out probe child must be reaped"
+        );
+    }
 }

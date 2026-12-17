@@ -46,13 +46,13 @@ fn an_unreadable_requeue_count_refuses_the_requeue_and_records_nothing() {
     let request = FinalRecoveryRequest {
         task_id: task.id.clone(),
         run_id: "jrun-20261021-0100-t1".to_string(),
-        observed: final_recovery_revision(&runtime, &task).expect("observe"),
+        observed: final_recovery_revision(runtime.stored(), &task).expect("observe"),
         repo_root: root.path().join("repo"),
         base_ref: "main".to_string(),
         completion: FinalRecoveryCompletion::Review,
         requeue_bound: FinalRecoveryRequeueBound::default(),
     };
-    let comments_before = task::get_task_comments(&runtime, &task.id)
+    let comments_before = task::get_task_comments(runtime.stored(), &task.id)
         .expect("comments")
         .len();
 
@@ -69,17 +69,17 @@ fn an_unreadable_requeue_count_refuses_the_requeue_and_records_nothing() {
         error.contains("injected requeue count read failure"),
         "{error}"
     );
-    let after = task::get_task(&runtime, &task.id).expect("read task");
+    let after = task::get_task(runtime.stored(), &task.id).expect("read task");
     assert_eq!(after.status, TaskStatus::InProgress, "nothing was requeued");
     assert_eq!(
-        task::get_task_comments(&runtime, &task.id)
+        task::get_task_comments(runtime.stored(), &task.id)
             .expect("comments")
             .len(),
         comments_before,
         "nothing was recorded"
     );
     assert!(
-        !task::get_task_history(&runtime, &task.id)
+        !task::get_task_history(runtime.stored(), &task.id)
             .expect("history")
             .iter()
             .any(|entry| entry.event == FINAL_RECOVERY_REQUEUED_EVENT),

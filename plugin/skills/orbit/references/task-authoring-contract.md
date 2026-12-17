@@ -73,6 +73,14 @@ pickup. Do not confuse a task description with a design document or a transcript
     `rg -n -F 'old_setting' src/ | wc -l` returns 4 at
     filing, require it to return 0 after the removal. Use repository-wide scope
     only when filing-time results show that every match belongs to the target.
+  - Name the workspace guide's lint gate in a lint criterion (for example
+    `make ci-lint-affected`), not a raw `cargo clippy ... --all-targets
+    -- -D warnings`. A raw command skips the repository's lint allowances
+    and can be red on a green base.
+- **Unmeetable before handoff:** the pilot warns on a criterion needing post-merge
+  state ("CI is green after it lands"; a `ci-failure-sweep` repair omits it),
+  required PR checks, an operator act or interactive UI QA the repository
+  forbids. Move it to the reviewer or pipeline, or use a proxy (`make ci-guards`).
 - **Timing and performance criteria:** a timing criterion must be stable under
   re-measurement of an unchanged binary: repeated measurement of the same binary
   on the same fixture must not be able to flip it across its bound.
@@ -220,7 +228,7 @@ filing a move:
 For example, a move that renames a module watched by a dependency-direction guard
 can carry these criteria:
 
-> - `scripts/check-dependency-direction.sh` still fails on a planted import that
+> - `scripts/architecture/check-dependency-direction.sh` still fails on a planted import that
 >   crosses the moved module's boundary, and still passes on the clean tree.
 > - Test edits are limited to the moved module's path literals in the guard's
 >   fixture; no expected message or other test changes.

@@ -18,15 +18,15 @@ use orbit_types::workflow::{
 use serde_json::json;
 use std::path::Path;
 
-use super::super::super::super::input::input_string_field;
-use super::super::super::checks::{
+use super::checks::{AutoFixPull, required_failures};
+use crate::context::{HostEnvironment, ReviewGate};
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::checks::{
     self, CheckReadGap, DeferredLogRead, InheritedFailure, verify_refreshed_head_from_base,
 };
-use super::checks::{AutoFixPull, required_failures};
-use crate::context::{HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment};
 use crate::executor::automation::vcs::freshness::{PrBase, resolve_pr_base};
 use crate::executor::automation::vcs::git::{git_output, slug};
-use crate::executor::automation::vcs::pr_answers::answers::read_pr_status;
+use crate::executor::automation::vcs::pr_answers::answer::read_pr_status;
 
 /// What the base-inherited refresh step decided for one failed head.
 pub(in crate::executor::automation::vcs::pr) enum InheritedRefresh {
@@ -48,7 +48,7 @@ pub(in crate::executor::automation::vcs::pr) enum InheritedRefresh {
 /// whether the failure on `status`'s head is base-inherited and, if so,
 /// reserve and run the head's one base refresh.
 pub(in crate::executor::automation::vcs::pr) fn refresh_inherited_failure<
-    H: ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     pull: AutoFixPull<'_>,
@@ -89,7 +89,7 @@ pub(in crate::executor::automation::vcs::pr) fn refresh_inherited_failure<
         return hold("the input names no base".to_string());
     };
     let PrBase { branch, tip, .. } = match resolve_pr_base(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         input,
         &base_name,
@@ -113,7 +113,7 @@ pub(in crate::executor::automation::vcs::pr) fn refresh_inherited_failure<
         Err(CheckReadGap::Unavailable(why)) => return hold(why),
     };
     let Some(repository) = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &["remote", "get-url", "origin"],
     )
@@ -168,7 +168,7 @@ pub(in crate::executor::automation::vcs::pr) fn refresh_inherited_failure<
     };
     let base_only = |to: &str| {
         verify_refreshed_head_from_base(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace,
             head,
             to,

@@ -10,16 +10,17 @@ use super::report::{
     ExplainSubject, ExplainSubjects, ExplainedDefinition,
 };
 use super::subjects::{Report, SubjectState, subject_tree};
-use crate::OrbitRuntime;
 use crate::app::automation::condition::facts;
 use crate::app::automation::condition::{
     Host, condition_consumer, condition_definition_for, condition_status,
 };
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Explain `definition`: `job:<name>` reports that job's auto-task
 /// steps, anything else one condition definition. Read-only.
 pub fn explain_automation(
-    rt: &OrbitRuntime,
+    rt: &Run,
     definition: &str,
     subject: Option<&str>,
 ) -> Result<AutomationExplain, OrbitError> {
@@ -37,18 +38,19 @@ pub fn explain_automation(
             "definition must name a job after job:".into(),
         ));
     }
-    explain_job_auto_task_steps(rt, job).map(|report| AutomationExplain::Job(Box::new(report)))
+    explain_job_auto_task_steps(rt.host(), job)
+        .map(|report| AutomationExplain::Job(Box::new(report)))
 }
 
 /// Explain one condition definition over live state. `definition` is a
 /// name, or `routine:<name>` / `auto-task:<name>`; `subject` picks the
 /// clause tree's subject. Read-only.
 fn explain_automation_condition(
-    rt: &OrbitRuntime,
+    rt: &Run,
     definition: &str,
     subject: Option<&str>,
 ) -> Result<ConditionExplain, OrbitError> {
-    let found = condition_definition_for(rt, definition)?;
+    let found = condition_definition_for(rt.host(), definition)?;
     let condition = found.condition_definition()?;
     let checked = orbit_automation::condition::check_condition(condition.condition, found.carrier)
         .map_err(|error| {
@@ -60,8 +62,9 @@ fn explain_automation_condition(
             ))
         })?;
     let now = Utc::now();
-    let consumer = condition_consumer(rt, found.carrier, &found.name)?;
+    let consumer = condition_consumer(rt.stored(), found.carrier, &found.name)?;
     let state = rt
+        .stored()
         .sqlite_store()?
         .read()
         .and_then(|snapshot| snapshot.condition().state(&consumer))?;
@@ -74,7 +77,7 @@ fn explain_automation_condition(
     };
     let (own, gathered) = host.prepare_facts(state.as_ref(), now)?;
     let evaluator = ConditionEvaluator::new(&gathered.facts);
-    let tracking = condition_status(rt, &condition, now)?;
+    let tracking = condition_status(rt.host(), &condition, now)?;
     let subject_state = SubjectState {
         state: state.as_ref(),
         hold: Duration::minutes(i64::try_from(condition.condition.for_minutes).unwrap_or(0)),
@@ -91,7 +94,7 @@ fn explain_automation_condition(
                 .collect::<Vec<_>>();
             selected = prefiltered.len();
             for task in prefiltered.into_iter().take(CONDITION_SUBJECTS_PER_PASS) {
-                subjects.push(facts::task_facts(rt, task, &checked.reads)?.0);
+                subjects.push(facts::task_facts(rt.stored(), task, &checked.reads)?.0);
             }
             for task in &subjects {
                 report.record(
@@ -114,7 +117,13 @@ fn explain_automation_condition(
         ),
     }
     let subject = explained_subject(
-        rt, &evaluator, &checked, &gathered, &subjects, &report, subject,
+        rt.stored(),
+        &evaluator,
+        &checked,
+        &gathered,
+        &subjects,
+        &report,
+        subject,
     )?;
     Ok(ConditionExplain {
         definition: ExplainedDefinition {
@@ -136,7 +145,7 @@ fn explain_automation_condition(
             tags: checked.reads.tags.iter().cloned().collect(),
             auto_tasks: checked.reads.auto_task_histories.iter().cloned().collect(),
         },
-        ownership: condition_ownership(rt),
+        ownership: condition_ownership(rt.stored()),
         evaluated_at: now.to_rfc3339(),
         subjects: ExplainSubjects {
             selected,
@@ -155,9 +164,9 @@ fn explain_automation_condition(
 }
 
 /// Workspace and task conditions are the owner checkout's (§4).
-fn condition_ownership(rt: &OrbitRuntime) -> ExplainOwnership {
+fn condition_ownership(rt: &Stored) -> ExplainOwnership {
     let ownership = crate::app::automation::resolve_delivery_ownership(rt, None);
-    let replica = rt.role().is_replica();
+    let replica = rt.base().role().is_replica();
     ExplainOwnership {
         verdict: if replica {
             "replica_checkout"
@@ -171,7 +180,7 @@ fn condition_ownership(rt: &OrbitRuntime) -> ExplainOwnership {
 }
 
 fn explained_subject(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     evaluator: &ConditionEvaluator,
     checked: &CheckedCondition,
     gathered: &facts::GatheredFacts,

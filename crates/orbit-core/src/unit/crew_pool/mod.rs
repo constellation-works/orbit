@@ -26,12 +26,14 @@ mod auto_effort;
 #[cfg(feature = "test-support")]
 mod auto_effort_exploration;
 mod candidate;
-mod candidate_assignment;
 mod claim;
 mod draw;
 #[cfg(feature = "test-support")]
 mod draw_quantile;
+mod experiment_pool;
+mod filing_tags;
 mod host_os_wait;
+mod host_provider_hold;
 mod model_refusal;
 mod pool;
 mod port;
@@ -54,11 +56,9 @@ pub(crate) use auto_effort::{reresolve_auto_candidates, resolve_auto_effort};
 pub use candidate::workspace_complexity_crew_pools;
 pub(crate) use candidate::{
     auto_crew_pools_for_input, auto_task_crew_candidates, complexity_pool_candidates,
-    dispatch_crew_pools, inspection_capable_default_crew, inspection_capable_pool,
-    pool_health_crew_names, unheld_claimed_leaf_crew_candidates, unheld_task_crew_candidates,
-};
-pub(crate) use candidate_assignment::{
-    creation_crew_assignment, rerate_task_crew, task_crew_source,
+    creation_crew_assignment, dispatch_crew_pools, inspection_capable_default_crew,
+    inspection_capable_pool, pool_health_crew_pools, rerate_task_crew, task_crew_source,
+    unheld_claimed_leaf_crew_candidates, unheld_task_crew_candidates,
 };
 pub(crate) use claim::{fresh_claim_crew_task, redraw_unrunnable_pool_crew};
 pub use claim::{record_run_crew_for_job, resolve_crew_for_run_input};
@@ -66,7 +66,12 @@ pub(crate) use draw::{
     complexity_crews_key, complexity_of_crews_key, draw_crew_pool, random_crew_ticket,
     seeded_crew_ticket,
 };
+pub(crate) use experiment_pool::ExperimentCrewPool;
+pub(crate) use filing_tags::{
+    CI_FAILURE_TAG, CODE_SCANNING_TAG, DEPENDABOT_TAG, RECONCILIATION_FOLLOW_UP_TAG_PREFIX,
+};
 pub(crate) use host_os_wait::{task_host_os_wait, task_host_os_wait_with_admitted_crew};
+pub(crate) use host_provider_hold::{HostProviderHold, canonical_provider};
 pub(crate) use model_refusal::{
     AdmissionModelAccessPass, MUSE_MODEL_REFUSAL_WINDOW_HOURS, is_muse_crew,
     pass_workspace_muse_model_refusals, workspace_muse_model_refusals,

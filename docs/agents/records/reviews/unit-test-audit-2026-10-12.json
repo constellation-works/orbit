@@ -4,7 +4,7 @@
   "task_id": "ORB-15727",
   "run_id": "jrun-20261012-0948-c5",
   "audited_head": "dd268d0d5a1640b709bcac0d3759b04879f77a14",
-  "baseline_path": "scripts/unit-test-baseline.json",
+  "baseline_path": "scripts/test-guards/unit-test-baseline.json",
   "baseline_sha256": "22051301ba4196914f602db886b162e629033ddc6a1abe6238693386e51a21da",
   "strategy_path": "docs/design-patterns/test_strategy.md",
   "strategy_sha256": "92e4c0973ad076892d1d5636f7a4db632ed62160027b6f6b0f3c04a2bc7f4c2f",

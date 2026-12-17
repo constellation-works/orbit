@@ -1,6 +1,7 @@
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{FromRequest, Path as UrlPath, Query, Request, State};
+use axum::extract::{FromRequest, FromRequestParts, Path as UrlPath, Query, Request, State};
 use axum::http::StatusCode;
+use axum::http::request::Parts;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::governance::authorization::{DASHBOARD_HOST_EDIT, DASHBOARD_WORKSPACE_REGISTER};
 use orbit_common::{HostRegistryCode, OrbitError};
@@ -11,14 +12,11 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::blocking;
-use super::routines::{action_capability, authorization_denied, authorized_caller};
-use crate::state::DashboardState;
-
-// Compatibility shim. Retirement: callers import `crate::state::host_error_code`.
-pub(crate) use crate::state::host_error_code;
+use super::routines::{action_capability, authorization_denied};
+use crate::state::{DashboardState, HostApiErrorCode};
 
 #[derive(Debug, Deserialize)]
 pub(super) struct HostListQuery {
@@ -33,6 +31,13 @@ pub(super) struct HostRemoveQuery {
     force: bool,
 }
 
+/// Metadata needed to authorize and audit a host-edit request before reading its JSON body.
+pub(super) trait HostEditRequest: DeserializeOwned + Send {
+    const OPERATION: &'static str;
+
+    fn target(parts: &mut Parts, state: &DashboardState) -> impl Future<Output = String> + Send;
+}
+
 /// `orbit host add <ssh> [--name <name>]`. Nothing else is accepted: no
 /// command, and no ssh options.
 #[derive(Debug, Deserialize)]
@@ -43,6 +48,14 @@ pub(super) struct HostAddBody {
     name: Option<String>,
 }
 
+impl HostEditRequest for HostAddBody {
+    const OPERATION: &'static str = "add";
+
+    async fn target(_parts: &mut Parts, _state: &DashboardState) -> String {
+        "unread".to_string()
+    }
+}
+
 /// `orbit host rename <host> <name>`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,12 +63,22 @@ pub(super) struct HostRenameBody {
     name: String,
 }
 
+impl HostEditRequest for HostRenameBody {
+    const OPERATION: &'static str = "rename";
+
+    async fn target(parts: &mut Parts, state: &DashboardState) -> String {
+        UrlPath::<String>::from_request_parts(parts, state)
+            .await
+            .map_or_else(|_| "unread".to_string(), |UrlPath(host)| host)
+    }
+}
+
 /// A typed host-edit body that authorizes the caller before reading its body.
 pub(super) struct AuthorizedHostJson<T>(pub(super) T);
 
 impl<T> FromRequest<DashboardState> for AuthorizedHostJson<T>
 where
-    T: DeserializeOwned + Send,
+    T: HostEditRequest,
 {
     type Rejection = Response;
 
@@ -63,8 +86,33 @@ where
         request: Request,
         state: &DashboardState,
     ) -> Result<Self, Self::Rejection> {
-        if let Err(denial) = authorized_caller(&DASHBOARD_HOST_EDIT, state.operator_session()) {
-            return Err(authorization_denied(denial));
+        let (mut parts, body) = request.into_parts();
+        let target = T::target(&mut parts, state).await;
+        let request = Request::from_parts(parts, body);
+        let state_cloned = state.clone();
+        let admitted = tokio::task::spawn_blocking(move || {
+            admitted_host_root(&state_cloned, json!({"operation": T::OPERATION}), &target).map(drop)
+        })
+        .await;
+        match admitted {
+            Ok(Ok(())) => {}
+            Ok(Err(OrbitError::AuthorizationDenied(denial))) => {
+                return Err(authorization_denied(*denial));
+            }
+            Ok(Err(error)) => {
+                return Err(failure(
+                    HostApiErrorCode::from_orbit_error(&error),
+                    error.to_string(),
+                    None,
+                ));
+            }
+            Err(join) => {
+                return Err(failure(
+                    HostApiErrorCode::InternalError,
+                    format!("host admission panicked: {join}"),
+                    None,
+                ));
+            }
         }
 
         let body = Json::<T>::from_request(request, state).await;
@@ -130,12 +178,16 @@ pub(super) async fn list_hosts(
         let pinned = state.hosts();
         let Some(snapshot) = pinned.snapshot else {
             return Ok(match pinned.load_error {
-                Some(error) => failure(&error.code, error.message, None),
-                None => failure("internal_error", "host file not loaded".into(), None),
+                Some(error) => failure(error.code, error.message, None),
+                None => failure(
+                    HostApiErrorCode::InternalError,
+                    "host file not loaded".into(),
+                    None,
+                ),
             });
         };
         let list = host::list_registered_hosts(
-            orbit_cmd::hosts::ports(),
+            orbit_cmd::hosts::HostServices(state.env()).ports(),
             &snapshot.registry,
             query.probe,
         )?;
@@ -176,25 +228,26 @@ pub(super) async fn show_host(
         let pinned = state.hosts();
         let Some(snapshot) = pinned.snapshot else {
             return Ok(match pinned.load_error {
-                Some(error) => failure(&error.code, error.message, None),
-                None => failure("internal_error", "host file not loaded".into(), None),
+                Some(error) => failure(error.code, error.message, None),
+                None => failure(
+                    HostApiErrorCode::InternalError,
+                    "host file not loaded".into(),
+                    None,
+                ),
             });
         };
-        let detail =
-            host::show_registered_host(orbit_cmd::hosts::ports(), &snapshot.registry, &host)?;
+        let detail = host::show_registered_host(
+            orbit_cmd::hosts::HostServices(state.env()).ports(),
+            &snapshot.registry,
+            &host,
+        )?;
         Ok(Json(to_json(&detail)?).into_response())
     })
     .await
 }
 
-/// Run one admitted host edit and leave its `dashboard.operations` row, for
-/// the session this server answers on.
-fn audited_edit(
-    state: &DashboardState,
-    root: &Path,
-    edit: DashboardHostEdit<'_>,
-) -> Result<host::HostChange, OrbitError> {
-    let origin = DashboardOrigin {
+pub(super) fn host_origin(state: &DashboardState) -> DashboardOrigin {
+    DashboardOrigin {
         host: state
             .env()
             .hostname()
@@ -202,13 +255,43 @@ fn audited_edit(
             .map(str::to_string),
         session: Some(state.web_session_id().to_string()),
         ..Default::default()
-    };
+    }
+}
+
+/// Run one host edit (authorizing `state.session()` in `host::dashboard_edit`)
+/// and leave its `dashboard.operations` row.
+/// The validated host root, once the session may edit hosts. The capability
+/// decision comes first: a read-only session gets its denial whatever the
+/// root, and only a valid root records the denied row. A root host-edit
+/// validation rejects never reaches a write for an admitted session.
+fn admitted_host_root(
+    state: &DashboardState,
+    arguments: Value,
+    target: &str,
+) -> Result<PathBuf, OrbitError> {
+    let root = validated_host_root(state.global_root());
+    host::admit_dashboard_edit(
+        root.as_deref().ok(),
+        state.env(),
+        state.session(),
+        host_origin(state),
+        arguments,
+        target,
+    )?;
+    root
+}
+
+fn audited_edit(
+    state: &DashboardState,
+    root: &Path,
+    edit: DashboardHostEdit<'_>,
+) -> Result<host::HostChange, OrbitError> {
     host::dashboard_edit(
-        orbit_cmd::hosts::ports(),
+        orbit_cmd::hosts::HostServices(state.env()).ports(),
         root,
         state.env(),
         state.session(),
-        origin,
+        host_origin(state),
         edit,
     )
 }
@@ -220,7 +303,7 @@ pub(super) async fn add_host(
     AuthorizedHostJson(body): AuthorizedHostJson<HostAddBody>,
 ) -> Response {
     host_blocking("host add", move || {
-        let root = validated_host_root(state.global_root())?;
+        let root = admitted_host_root(&state, json!({"operation": "add"}), "unread")?;
         let name = body
             .name
             .as_deref()
@@ -246,7 +329,7 @@ pub(super) async fn rename_host(
     AuthorizedHostJson(body): AuthorizedHostJson<HostRenameBody>,
 ) -> Response {
     host_blocking("host rename", move || {
-        let root = validated_host_root(state.global_root())?;
+        let root = admitted_host_root(&state, json!({"operation": "rename"}), &host)?;
         let change = audited_edit(
             &state,
             &root,
@@ -268,11 +351,12 @@ pub(super) async fn remove_host(
     UrlPath(host): UrlPath<String>,
     Query(query): Query<HostRemoveQuery>,
 ) -> Response {
-    if let Err(denial) = authorized_caller(&DASHBOARD_HOST_EDIT, state.operator_session()) {
-        return authorization_denied(denial);
-    }
     host_blocking("host remove", move || {
-        let root = validated_host_root(state.global_root())?;
+        let root = admitted_host_root(
+            &state,
+            json!({"operation": "remove", "force": query.force}),
+            &host,
+        )?;
         let edit = DashboardHostEdit::Remove {
             host: &host,
             force: query.force,
@@ -280,14 +364,19 @@ pub(super) async fn remove_host(
         match audited_edit(&state, &root, edit) {
             Ok(change) => Ok(Json(to_json(&change)?).into_response()),
             Err(error) if error.host_registry_code() == Some(HostRegistryCode::HostInUse) => {
-                let dependents =
-                    host::dependents_of(orbit_cmd::hosts::ports().pull_drains, &root, &host)
-                        .ok()
-                        .flatten()
-                        .map(|dependents| to_json(&dependents))
-                        .transpose()?;
+                let dependents = host::dependents_of(
+                    orbit_cmd::hosts::HostServices(state.env())
+                        .ports()
+                        .pull_drains,
+                    &root,
+                    &host,
+                )
+                .ok()
+                .flatten()
+                .map(|dependents| to_json(&dependents))
+                .transpose()?;
                 Ok(failure(
-                    host_error_code(&error),
+                    HostApiErrorCode::from_orbit_error(&error),
                     error.to_string(),
                     dependents.map(|dependents| ("dependents", dependents)),
                 ))
@@ -298,33 +387,13 @@ pub(super) async fn remove_host(
     .await
 }
 
-pub(super) fn status_for(code: &str) -> StatusCode {
-    match code {
-        "invalid_input" => StatusCode::BAD_REQUEST,
-        "unknown_host" => StatusCode::NOT_FOUND,
-        "host_exists"
-        | "host_name_conflict"
-        | "task_prefix_conflict"
-        | "host_is_local"
-        | "host_in_use"
-        | "host_file_conflict"
-        | "host_identity_mismatch"
-        | "host_too_old"
-        | "ambiguous_destination" => StatusCode::CONFLICT,
-        "unreachable_destination" | "outcome_unknown" | "process_timeout" => {
-            StatusCode::BAD_GATEWAY
-        }
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
-    }
-}
-
 /// `{error, code}`, the CLI's `--json` error object, with the status its code implies.
-fn failure(code: &str, message: String, extra: Option<(&str, Value)>) -> Response {
-    let mut body = json!({ "error": message, "code": code });
+fn failure(code: HostApiErrorCode, message: String, extra: Option<(&str, Value)>) -> Response {
+    let mut body = json!({ "error": message, "code": code.as_str() });
     if let (Some((key, value)), Some(object)) = (extra, body.as_object_mut()) {
         object.insert(key.to_string(), value);
     }
-    (status_for(code), Json(body)).into_response()
+    (code.http_status(), Json(body)).into_response()
 }
 
 /// The body is deserialized by the extractor straight into the handler's
@@ -335,7 +404,7 @@ pub(super) fn parse_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, B
     match body {
         Ok(Json(body)) => Ok(body),
         Err(rejection @ JsonRejection::JsonDataError(_)) => Err(Box::new(failure(
-            "invalid_input",
+            HostApiErrorCode::InvalidInput,
             format!("invalid request body: {}", rejection.body_text()),
             None,
         ))),
@@ -356,7 +425,16 @@ where
 {
     match tokio::task::spawn_blocking(op).await {
         Ok(Ok(response)) => response,
-        Ok(Err(error)) => failure(host_error_code(&error), error.to_string(), None),
-        Err(join) => failure("internal_error", format!("{label} panicked: {join}"), None),
+        Ok(Err(OrbitError::AuthorizationDenied(denial))) => authorization_denied(*denial),
+        Ok(Err(error)) => failure(
+            HostApiErrorCode::from_orbit_error(&error),
+            error.to_string(),
+            None,
+        ),
+        Err(join) => failure(
+            HostApiErrorCode::InternalError,
+            format!("{label} panicked: {join}"),
+            None,
+        ),
     }
 }

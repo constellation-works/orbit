@@ -22,8 +22,7 @@ before applying version-dependent values.
 
 The dashboard Jobs catalogue badges a job failing after 5 consecutive failed
 runs. The badge is display only: it never pauses, disables or changes a job.
-`jobs.failure_streak_warn` loads with a deprecation warning, is ignored, and
-stops being recognised after 2026-12-08. Delete it.
+`jobs.failure_streak_warn` is an ordinary unknown setting. Delete it.
 
 ### Fleet notices
 
@@ -40,7 +39,7 @@ fixed; no key changes them:
 - Size: titles up to 120 characters, bodies up to 4096 UTF-8 bytes, at most
   8 evidence references.
 - Open notices: 20 per workspace, 10 global per owner host, 2 per managed
-  task, 10 open non-status notices per resident mandate. The mandatory status
+  task, 10 open non-status asks per resident mandate (a warn and its escalated incident count as one). The mandatory status
   line is exempt from the per-mandate count but counts toward the workspace
   limit.
 - Post rates: 5 per managed task in 24 hours (corroborations included), 30
@@ -52,8 +51,8 @@ fixed; no key changes them:
   (excluding warn notices and residents' status lines), each body cut to 600
   characters; a read over 2000 ms gives an unavailable brief.
 
-The former `notice.*` keys load with a deprecation warning, are ignored, and
-stop being recognised after 2026-12-08. Delete the `[notice]` table.
+The former `notice.*` keys are ordinary unknown settings. Delete the `[notice]`
+table.
 
 ### Attention
 
@@ -64,8 +63,7 @@ cached 60 seconds, each source read gets 10 seconds, a cross-host call 20
 seconds, each workspace contributes at most 200 candidates, and severity steps
 up at 24 and 72 hours.
 
-The `attention.*` keys load with a deprecation warning, are ignored, and stop
-being recognised after 2026-12-08. Delete them.
+The former `attention.*` keys are ordinary unknown settings. Delete them.
 
 ## Host capability labels
 
@@ -83,12 +81,28 @@ labels and the OS. Verify in `orbit doctor`'s `host-labels` row,
 which reports `machine.labels` with the implicit OS label.
 
 A task's `requires_labels` lists labels a host must **all** carry to start
-it. If no live host carries them, task show (`Placement:`), task list and
-`orbit run readiness` report a placement wait such as:
+it. `orbit task add` and task updates refuse a label set that no registered
+serving host carries together with the task's `os:` tags; the task is not
+written, and the error names the missing labels and known label sets. A task
+waits while a registered host carries its labels but none is live, or once
+none carries them. The task stays in the backlog while it waits.
+
+Task show reports that fleet wait as `Placement:` in text and as
+`placement_wait` in JSON. Task list appends it to `RUNS ON` in text and
+includes `placement_wait` in JSON. `orbit run readiness --json` reports it
+in `placement_wait`. While an eligible carrier is registered but not pulling,
+those surfaces read:
+
+> waits for a host labelled `gpu` (requires_labels): no host carrying them is pulling now (<host> last pulled 12 min ago)
+
+Once no registered serving host carries them, those surfaces read:
 
 > waits for a host labelled `gpu` (requires_labels): no registered serving host carries them
 
-The task stays in the backlog while it waits.
+Plain `orbit run readiness` prints `detail` for `host_labels_missing`, naming
+the labels this host lacks:
+
+> waits for a host labelled `gpu` (requires_labels); this host lacks `gpu`
 
 Map tags to required capabilities in the owning workspace's configuration:
 
@@ -99,9 +113,10 @@ ui = ["visual-fixture"]
 
 Each matching tag adds its labels to the task's explicit `requires_labels`;
 all are required. Tags match after trimming and lowercasing; labels normalize
-like `machine.labels`. The default map is empty. Workspace entries replace
-global ones with the same key spelling; `ui = []` disables an inherited
-mapping. Invalid labels, blank tags and duplicate normalized tag keys are
+like `machine.labels`. The default map is empty. A workspace table replaces
+the whole global table, not one tag: restate any inherited entry it keeps.
+`ui = []` disables the inherited `ui` mapping and drops every other inherited
+mapping too. Invalid labels, blank tags and duplicate normalized tag keys are
 refused at load.
 
 Derived labels apply to existing tasks at next admission and are not stored on
@@ -113,6 +128,9 @@ weaken it. The `ui` browser-kit check stays separate and mandatory.
 Before declaring `visual-fixture` in a host's `machine.labels`, verify the
 workspace's fixture backend inside that host's managed worker runtime with a
 disposable home and workspace; a browser-kit verification or host-shell run
-alone does not prove workers can use it. Hosts whose worker runtime denies it
-must omit the label. Labels describe capabilities, not OSes; if no serving
-host carries a required label, the task waits.
+alone does not prove workers can use it.
+
+Hosts whose worker runtime denies it must omit the label. Labels describe
+capabilities, not OSes; if no registered serving host carries a required label,
+`orbit task add` refuses the task, and if only non-live carriers exist, the task
+waits.

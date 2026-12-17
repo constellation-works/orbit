@@ -3,7 +3,7 @@
 use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
 use orbit_common::test_env;
 use orbit_core::app::run::JobRunListParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::workflow::JobRun;
 use serde_json::Value;
 use std::io::Write;
@@ -98,13 +98,15 @@ impl RoutineRuns {
         let mut errors = Vec::new();
         for repo in &self.repos {
             let result = (|| {
-                let runtime =
-                    OrbitRuntime::from_roots(&self.home.join(".orbit"), &repo.join(".orbit"))
-                        .map_err(|error| error.to_string())?;
+                let runtime = orbit_core::composition::from_roots(
+                    &self.home.join(".orbit"),
+                    &repo.join(".orbit"),
+                )
+                .map_err(|error| error.to_string())?;
                 // Discover every admission, including the --wait seed and a
                 // sweep which failed before retain_sweep could inspect stdout.
                 let runs = orbit_core::app::run::list_job_runs_observed(
-                    &runtime,
+                    runtime.host(),
                     JobRunListParams::default(),
                 )
                 .map_err(|error| error.to_string())?;
@@ -151,7 +153,7 @@ impl Drop for RoutineRuns {
     }
 }
 
-fn settle_run(runtime: &OrbitRuntime, id: &str) -> Result<JobRun, String> {
+fn settle_run(runtime: &Run, id: &str) -> Result<JobRun, String> {
     let deadline = Instant::now() + test_env::FIXTURE_STEP_DEADLINE;
     let mut cancelled = false;
     loop {

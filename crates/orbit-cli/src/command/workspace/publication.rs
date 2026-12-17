@@ -15,6 +15,17 @@ pub struct WorkspacePublicationCommand {
     pub command: WorkspacePublicationSubcommand,
 }
 
+impl ExecuteCore for WorkspacePublicationCommand {
+    fn execute(self, core: &Core) -> CommandOut {
+        match self.command {
+            WorkspacePublicationSubcommand::Bind(args) => args.execute_bind(core, false),
+            WorkspacePublicationSubcommand::Show(args) => args.execute(core),
+            WorkspacePublicationSubcommand::Rebind(args) => args.execute_bind(core, true),
+            WorkspacePublicationSubcommand::Remove(args) => args.execute(core),
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub enum WorkspacePublicationSubcommand {
     /// Bind the selected owned workspace to a dedicated publication repository
@@ -25,17 +36,6 @@ pub enum WorkspacePublicationSubcommand {
     Rebind(WorkspacePublicationBindArgs),
     /// Remove the local binding without deleting or changing the repository
     Remove(WorkspacePublicationRemoveArgs),
-}
-
-impl ExecuteCore for WorkspacePublicationCommand {
-    fn execute(self, core: &Core) -> CommandOut {
-        match self.command {
-            WorkspacePublicationSubcommand::Bind(args) => args.execute_bind(core, false),
-            WorkspacePublicationSubcommand::Show(args) => args.execute(core),
-            WorkspacePublicationSubcommand::Rebind(args) => args.execute_bind(core, true),
-            WorkspacePublicationSubcommand::Remove(args) => args.execute(core),
-        }
-    }
 }
 
 #[derive(Args)]

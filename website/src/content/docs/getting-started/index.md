@@ -1,6 +1,8 @@
 ---
 title: Quickstart
 description: "Install Orbit, set up a repository, and ship a first task to a pull request."
+reader: "an engineer who has a coding-agent CLI and wants to try Orbit"
+question: "how do I install Orbit and ship a first task?"
 ---
 
 Go from nothing to a first shipped task: install the CLI, let your agent set

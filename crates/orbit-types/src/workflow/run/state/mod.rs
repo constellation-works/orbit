@@ -14,5 +14,6 @@ pub use drain::*;
 pub(super) use failure::OWNER_SIGNOFF_REQUIRED_DIAGNOSTIC_TOKEN;
 pub use failure::*;
 pub use pipeline::*;
+pub use pipeline_serialization::decode_terminal_pipeline_payload;
 pub use recovery::*;
 pub use steering::*;

@@ -30,15 +30,10 @@
 //! candidate identity and digest-pinned validation inside the transaction.
 
 mod attempt;
-
 mod context;
-
 mod dispatch;
-
 mod retry;
-
 mod review_port;
-
 mod waiting;
 
 pub(crate) use context::{

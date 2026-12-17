@@ -29,6 +29,7 @@ impl DoctorCommand {
     /// reported alongside.
     pub(crate) fn degraded_report(
         &self,
+        env: &Env,
         root_override: Option<&std::path::Path>,
         bootstrap: &OrbitError,
     ) -> Option<CommandOut> {
@@ -38,6 +39,7 @@ impl DoctorCommand {
         let cwd = std::env::current_dir().ok()?;
         let global_root =
             orbit_cmd::registry_runtime::RegisteredRuntimeFactory::resolve_roots_for_cwd(
+                env,
                 &cwd,
                 root_override,
             )
@@ -61,6 +63,7 @@ impl DoctorCommand {
             "Fix the check above, then rerun `orbit doctor` for the full report."
         };
         let runtime = WorkspaceDoctorResult {
+            call: None,
             duration_ms: 0,
             check_name: "runtime".to_string(),
             status: WorkspaceDoctorStatus::Error,
@@ -115,6 +118,7 @@ impl DoctorCommand {
             unreachable!("a doctor report command answers with its rows")
         };
         let mut results = vec![WorkspaceDoctorResult {
+            call: None,
             duration_ms: 0,
             check_name: "resource-throttle".to_string(),
             status: WorkspaceDoctorStatus::Info,

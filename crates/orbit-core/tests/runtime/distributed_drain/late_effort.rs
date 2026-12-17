@@ -34,8 +34,9 @@ fn cancel_without_effort(pair: &Pair, leaf: String) -> (String, String) {
     let mut run = pair.follower_jobs.get_job_run(&leaf).unwrap().unwrap();
     run.pid = None;
     run.pid_start_time = None;
-    let workspace = pair.follower.workspace_id().unwrap();
+    let workspace = pair.follower.base().workspace_id().unwrap();
     pair.follower
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| tx.job_run().put(&workspace, &run, None))
@@ -71,8 +72,9 @@ fn cancel_without_effort(pair: &Pair, leaf: String) -> (String, String) {
 /// launch record leaves it.
 fn record_follower_launch(pair: &Pair, leaf: &str, effort: ReasoningEffort) {
     let run = pair.follower_jobs.get_job_run(leaf).unwrap().unwrap();
-    let workspace_id = pair.follower.workspace_id().unwrap();
+    let workspace_id = pair.follower.base().workspace_id().unwrap();
     pair.follower
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
@@ -103,8 +105,9 @@ fn follower_model(pair: &Pair, leaf: &str) -> Option<String> {
 
 /// [`record_follower_launch`] on `model`.
 fn record_follower_launch_on(pair: &Pair, leaf: &str, effort: ReasoningEffort, model: &str) {
-    let workspace_id = pair.follower.workspace_id().unwrap();
+    let workspace_id = pair.follower.base().workspace_id().unwrap();
     pair.follower
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
@@ -125,11 +128,12 @@ fn record_follower_launch_on(pair: &Pair, leaf: &str, effort: ReasoningEffort, m
 
 /// The owner's implementer scorecard model and effort of each row.
 fn owner_models_and_efforts(pair: &Pair) -> Vec<(Value, Value)> {
-    let card = pair
-        .wire
-        .owner
-        .run_tool("orbit.agents.scorecard", json!({"role": "implementers"}))
-        .expect("owner scorecard");
+    let card = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.agents.scorecard",
+        json!({"role": "implementers"}),
+    )
+    .expect("owner scorecard");
     card["rows"]
         .as_array()
         .unwrap()
@@ -143,7 +147,7 @@ fn owner_models_and_efforts(pair: &Pair) -> Vec<(Value, Value)> {
 /// removed, as a follower that predates reporting it settled.
 fn forget_owner_settlement(pair: &Pair, claim: &str, field: Option<&str>) {
     let connection =
-        rusqlite::Connection::open(pair.wire.owner.global_root().join("orbit.db")).unwrap();
+        rusqlite::Connection::open(pair.wire.owner.base().global_root().join("orbit.db")).unwrap();
     let payload: String = connection
         .query_row(
             "SELECT payload_json FROM task_coordination_rows \
@@ -172,11 +176,12 @@ fn forget_owner_settlement(pair: &Pair, claim: &str, field: Option<&str>) {
 
 /// The owner's implementer scorecard effort of each row.
 fn owner_efforts(pair: &Pair) -> Vec<Value> {
-    let card = pair
-        .wire
-        .owner
-        .run_tool("orbit.agents.scorecard", json!({"role": "implementers"}))
-        .expect("owner scorecard");
+    let card = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.agents.scorecard",
+        json!({"role": "implementers"}),
+    )
+    .expect("owner scorecard");
     card["rows"]
         .as_array()
         .unwrap()
@@ -189,7 +194,7 @@ fn owner_efforts(pair: &Pair) -> Vec<Value> {
 /// store, by kind and id, with its payload.
 fn owner_coordination_rows(pair: &Pair) -> Vec<(String, String, String)> {
     let connection =
-        rusqlite::Connection::open(pair.wire.owner.global_root().join("orbit.db")).unwrap();
+        rusqlite::Connection::open(pair.wire.owner.base().global_root().join("orbit.db")).unwrap();
     let mut statement = connection
         .prepare(
             "SELECT kind, row_id, payload_json FROM task_coordination_rows \
@@ -271,7 +276,7 @@ fn a_late_report_from_another_machine_is_refused() {
         ..ToolSessionContext::default()
     };
     let error = orbit_core::unit::distributed::serve_claim_effort(
-        &pair.wire.owner,
+        pair.wire.owner.stored(),
         &wrong_session,
         &claim,
         &leaf,
@@ -506,7 +511,7 @@ fn a_late_report_for_a_claim_without_a_settlement_record_is_recorded() {
     };
     let before = owner_state(&pair);
     let error = orbit_core::unit::distributed::serve_claim_effort(
-        &pair.wire.owner,
+        pair.wire.owner.stored(),
         &wrong_session,
         &claim,
         &leaf,
@@ -635,8 +640,9 @@ fn a_replayed_crewless_report_can_be_enriched_with_its_crew() {
 fn set_follower_run_crew(pair: &Pair, leaf: &str, crew: &str) {
     let mut run = pair.follower_jobs.get_job_run(leaf).unwrap().unwrap();
     run.resolved_crew = Some(crew.into());
-    let workspace = pair.follower.workspace_id().unwrap();
+    let workspace = pair.follower.base().workspace_id().unwrap();
     pair.follower
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| tx.job_run().put(&workspace, &run, None))
@@ -645,11 +651,12 @@ fn set_follower_run_crew(pair: &Pair, leaf: &str, crew: &str) {
 
 /// The owner's implementer scorecard rows as `(crew, model, effort)`.
 fn owner_crew_models_and_efforts(pair: &Pair) -> Vec<(Value, Value, Value)> {
-    let card = pair
-        .wire
-        .owner
-        .run_tool("orbit.agents.scorecard", json!({"role": "implementers"}))
-        .expect("owner scorecard");
+    let card = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.agents.scorecard",
+        json!({"role": "implementers"}),
+    )
+    .expect("owner scorecard");
     card["rows"]
         .as_array()
         .unwrap()
@@ -795,11 +802,12 @@ fn a_crewless_late_report_is_not_keyed_to_a_history_crew_of_another_model() {
     assert_eq!(pair.claimed_task(&leaf), pair.tasks[1]);
     late_report(&pair, &claim, &leaf, Some("sol"), "model-sol");
 
-    let card = pair
-        .wire
-        .owner
-        .run_tool("orbit.agents.scorecard", json!({"role": "implementers"}))
-        .expect("owner scorecard");
+    let card = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.agents.scorecard",
+        json!({"role": "implementers"}),
+    )
+    .expect("owner scorecard");
     let mut rows: Vec<(Value, Value)> = card["rows"]
         .as_array()
         .unwrap()

@@ -37,9 +37,30 @@ pub struct DoctorCommand {
     #[command(flatten)]
     pub repairs: DoctorRepairFlags,
 
-    /// Confirm a destructive repair. Required by --fix-orphan-task-stores, which deletes partition directories and their task bundles.
+    /// Confirm a destructive repair
+    ///
+    /// Required by --fix-orphan-task-stores, which deletes partition
+    /// directories and their task bundles.
     #[arg(long)]
     pub confirm: bool,
+}
+
+impl DoctorCommand {
+    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+        match self.command {
+            Some(DoctorSubcommand::AdmissionReceipts(args)) => {
+                return admission_receipts::admission_receipts(core, args.compact);
+            }
+            Some(DoctorSubcommand::Providers(_)) => {
+                return providers::provider_diagnostics(core);
+            }
+            Some(DoctorSubcommand::FsAccess(args)) => {
+                return fs_access::fs_access(core, args.profile, args.path);
+            }
+            None => {}
+        }
+        self.workspace_checks(core, env)
+    }
 }
 
 #[derive(Args, Default, PartialEq, Eq)]
@@ -95,7 +116,10 @@ pub struct DoctorRepairFlags {
     #[arg(long)]
     pub fix_retired_config_keys: bool,
 
-    /// Restore missing review-task pull request references from the owner's accepted follower handoffs, preserving claim and landing state.
+    /// Restore missing review-task pull request references from follower handoffs
+    ///
+    /// Reads the owner's accepted follower handoffs and preserves claim and
+    /// landing state.
     #[arg(long)]
     pub fix_missing_pr_refs: bool,
 }
@@ -114,22 +138,4 @@ pub enum DoctorSubcommand {
     Providers(ProvidersArgs),
     /// Dry-run a workspace-relative path against a filesystem profile's read and modify rules
     FsAccess(FsAccessArgs),
-}
-
-impl DoctorCommand {
-    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
-        match self.command {
-            Some(DoctorSubcommand::AdmissionReceipts(args)) => {
-                return admission_receipts::admission_receipts(core, args.compact);
-            }
-            Some(DoctorSubcommand::Providers(_)) => {
-                return providers::provider_diagnostics(core);
-            }
-            Some(DoctorSubcommand::FsAccess(args)) => {
-                return fs_access::fs_access(core, args.profile, args.path);
-            }
-            None => {}
-        }
-        self.workspace_checks(core, env)
-    }
 }

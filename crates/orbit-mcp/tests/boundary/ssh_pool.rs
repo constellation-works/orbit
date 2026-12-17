@@ -309,9 +309,19 @@ fn pid(answer: &Value) -> i32 {
     i32::try_from(answer["pid"].as_i64().unwrap()).unwrap()
 }
 
+/// True once a direct child of this process has been waited on. `kill(pid, 0)`
+/// still sees an unreaped zombie, so this fails until the owner collects the
+/// child. Use it for the SSH children the probe spawns; `process_gone` is for
+/// reparented grandchildren, which only init can reap.
+fn process_reaped(pid: i32) -> bool {
+    // SAFETY: signal 0 only probes for the process's existence.
+    let result = unsafe { libc::kill(pid, 0) };
+    result == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
 /// True once `pid` can no longer run. An unreaped zombie counts as gone: cleanup
 /// has already killed it, and only its parent or init has not yet collected it.
-/// `kill(pid, 0)` still sees a zombie, so it cannot tell "killed" from "reaped".
+/// For a direct child that is too weak to prove reaping; use `process_reaped`.
 fn process_gone(pid: i32) -> bool {
     !u32::try_from(pid).is_ok_and(orbit_common::process::identity::process_is_alive)
 }
@@ -383,7 +393,7 @@ fn a_session_left_mid_call_is_discarded_instead_of_parked() {
             drop(route);
             let abandoned = journal(dir)[0].0;
             assert!(
-                process_gone(abandoned),
+                process_reaped(abandoned),
                 "a session whose call timed out unanswered is closed, not parked"
             );
 
@@ -415,7 +425,7 @@ fn a_wedged_parked_session_fails_its_health_check_and_is_not_reused() {
             assert_eq!(count(dir, "ping"), 1);
             assert_eq!(count(dir, "initialize"), 2);
             assert!(
-                process_gone(pid(&first)),
+                process_reaped(pid(&first)),
                 "the wedged session is closed so it cannot hold the destination"
             );
         },
@@ -439,7 +449,7 @@ fn a_parked_session_with_a_stale_response_is_discarded_during_its_health_check()
             assert_eq!(second["calls"], 1);
             assert_eq!(count(dir, "ping"), 1);
             assert_eq!(count(dir, "initialize"), 2);
-            assert!(process_gone(pid(&first)));
+            assert!(process_reaped(pid(&first)));
         },
     );
 }
@@ -471,7 +481,7 @@ fn parking_keeps_at_most_one_session_per_destination() {
             assert!(!process_gone(first_pid), "the first session parks");
             drop(second);
             assert!(
-                process_gone(first_pid),
+                process_reaped(first_pid),
                 "parking the second session closes the first: one parked runtime per destination"
             );
             assert!(
@@ -509,7 +519,7 @@ fn shared_ssh_cleanup_respects_group_ownership_across_discard_timeout_startup_an
                 .expect("shared discovery probe succeeds");
             let (ssh_pid, sibling_pid) = *recorded_sessions(dir).last().unwrap();
             cleanup.0.push(sibling_pid);
-            assert!(process_gone(ssh_pid), "shared probe ssh child is reaped");
+            assert!(process_reaped(ssh_pid), "shared probe ssh child is reaped");
             assert!(
                 !process_gone(sibling_pid),
                 "shared discard must not signal an unowned process group"
@@ -524,7 +534,7 @@ fn shared_ssh_cleanup_respects_group_ownership_across_discard_timeout_startup_an
             drop(route);
             let (ssh_pid, sibling_pid) = *recorded_sessions(dir).last().unwrap();
             cleanup.0.push(sibling_pid);
-            assert!(process_gone(ssh_pid), "timed-out shared ssh is reaped");
+            assert!(process_reaped(ssh_pid), "timed-out shared ssh is reaped");
             assert!(
                 !process_gone(sibling_pid),
                 "shared read timeout must not signal an unowned process group"
@@ -550,7 +560,7 @@ fn shared_ssh_cleanup_respects_group_ownership_across_discard_timeout_startup_an
             let (ssh_pid, sibling_pid) = *recorded_sessions(dir).last().unwrap();
             cleanup.0.push(sibling_pid);
             assert!(
-                process_gone(ssh_pid),
+                process_reaped(ssh_pid),
                 "write-timed-out shared ssh is reaped"
             );
             assert!(
@@ -566,7 +576,10 @@ fn shared_ssh_cleanup_respects_group_ownership_across_discard_timeout_startup_an
             assert!(matches!(err, OrbitError::UnreachableDestination(_)));
             let (ssh_pid, sibling_pid) = *recorded_sessions(dir).last().unwrap();
             cleanup.0.push(sibling_pid);
-            assert!(process_gone(ssh_pid), "failed startup shared ssh is reaped");
+            assert!(
+                process_reaped(ssh_pid),
+                "failed startup shared ssh is reaped"
+            );
             assert!(
                 !process_gone(sibling_pid),
                 "shared startup error must not signal an unowned process group"
@@ -599,7 +612,7 @@ fn shared_ssh_cleanup_respects_group_ownership_across_discard_timeout_startup_an
             let (replacement_pid, replacement_sibling) = *recorded_sessions(dir).last().unwrap();
             cleanup.0.push(replacement_sibling);
             assert_ne!(replacement_pid, exited_ssh_pid);
-            assert!(process_gone(exited_ssh_pid), "checked-out ssh is reaped");
+            assert!(process_reaped(exited_ssh_pid), "checked-out ssh is reaped");
             assert!(
                 !process_gone(sibling_pid),
                 "post-reap pool discard must not signal an unowned process group"
@@ -634,7 +647,7 @@ fn dedicated_owner_probe_cleans_up_child_and_descendants_on_timeout() {
             drop(route);
 
             let (ssh_pid, descendant_pid) = recorded_sessions(dir)[0];
-            assert!(process_gone(ssh_pid), "dedicated ssh leader is reaped");
+            assert!(process_reaped(ssh_pid), "dedicated ssh leader is reaped");
             assert!(
                 process_gone(descendant_pid),
                 "dedicated owner probe cleanup kills and drains TERM-ignoring descendants"
@@ -669,7 +682,7 @@ fn dedicated_owner_probe_never_signals_group_after_exit_code_reaps_owner() {
             let (ssh_pid, peer_pid) = recorded_sessions(dir)[0];
             cleanup.0.push(peer_pid);
             assert!(
-                process_gone(ssh_pid),
+                process_reaped(ssh_pid),
                 "startup error exit_code reaps dedicated ssh owner"
             );
             assert!(

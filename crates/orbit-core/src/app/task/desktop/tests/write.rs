@@ -72,9 +72,10 @@ fn provider_reports_pr_17() -> orbit_common::test_env::ScopedEnv {
     orbit_common::test_env::scoped([("PATH", Some(path.to_str().unwrap()))])
 }
 
-fn rewrite_receipt_notes(runtime: &crate::OrbitRuntime, id: &str, legacy: bool) {
+fn rewrite_receipt_notes(runtime: &crate::runtime::Run, id: &str, legacy: bool) {
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-    let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
+    let registry =
+        TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root())).unwrap();
     let path = registry
         .find_task_binding(id)
         .unwrap()
@@ -122,15 +123,16 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     let _gh = provider_reports_pr_17();
     let (_root, runtime) = test_runtime();
     let forge = Arc::new(ReplayForge::default());
-    let runtime = runtime.with_task_pr_forge(forge.clone());
+    let runtime = crate::runtime::with_task_pr_forge(runtime, forge.clone());
     let frictions = FrictionStore::open(
-        runtime.sqlite_store().expect("store"),
-        runtime.workspace_id().expect("workspace id"),
-        runtime.data_root().join("frictions"),
+        runtime.stored().sqlite_store().expect("store"),
+        runtime.base().workspace_id().expect("workspace id"),
+        crate::runtime::data_root(runtime.base()).join("frictions"),
     )
     .expect("friction store");
     let friction = frictions
         .add(FrictionAddParams {
+            actor: None,
             model: "codex".to_string(),
             title: None,
             body: "Desktop completion resolves this target".to_string(),
@@ -145,6 +147,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
         .id;
     let text_friction = frictions
         .add(FrictionAddParams {
+            actor: None,
             model: "codex".to_string(),
             title: None,
             body: "Named only in the task text".to_string(),
@@ -229,7 +232,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
             .status
     };
 
-    super::super::write::FAIL_SIDE_EFFECT_READ.with(|fail| fail.set(true));
+    crate::app::task::desktop::write::FAIL_SIDE_EFFECT_READ.with(|fail| fail.set(true));
     let error = task::desktop_task_write(&runtime, request.clone(), None, None, &operator)
         .expect_err("post-lock read fails once");
     assert!(
@@ -238,7 +241,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
         "{error}"
     );
     assert_eq!(
-        task::get_task(&runtime, &task.id).unwrap().status,
+        task::get_task(runtime.stored(), &task.id).unwrap().status,
         TaskStatus::Done
     );
     assert!(forge.closed.lock().unwrap().is_empty());
@@ -270,7 +273,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     );
     let settled = format!("target={text_friction}");
     assert!(
-        task::get_task_history(&runtime, &task.id)
+        task::get_task_history(runtime.stored(), &task.id)
             .unwrap()
             .iter()
             .any(|entry| {
@@ -284,15 +287,15 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
 
     // A human reopens the target and the forge lists #12 again; neither
     // successful effect is repeated on another replay.
-    runtime
-        .run_tool(
-            "orbit.friction.update",
-            json!({"id": friction, "status": "open"}),
-        )
-        .expect("human reopens target");
+    crate::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.friction.update",
+        json!({"id": friction, "status": "open"}),
+    )
+    .expect("human reopens target");
     *forge.open.lock().unwrap() = open_prs.to_vec();
     rewrite_receipt_notes(&runtime, &task.id, false);
-    let history = task::get_task_history(&runtime, &task.id).unwrap();
+    let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
     let revision = task::desktop_task_snapshot(&runtime, &task.id, &operator)
         .unwrap()
         .revision;
@@ -301,7 +304,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     assert!(again.replayed);
     assert_eq!(again.snapshot.revision, revision);
     assert_eq!(
-        task::get_task_history(&runtime, &task.id).unwrap(),
+        task::get_task_history(runtime.stored(), &task.id).unwrap(),
         history,
         "successful effects are not repeated"
     );
@@ -316,14 +319,14 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
         "a successful resolve must not override a later human reopening"
     );
     rewrite_receipt_notes(&runtime, &task.id, true);
-    let legacy_history = task::get_task_history(&runtime, &task.id).unwrap();
+    let legacy_history = task::get_task_history(runtime.stored(), &task.id).unwrap();
     assert!(
         task::desktop_task_write(&runtime, request, None, None, &operator)
             .unwrap()
             .replayed
     );
     assert_eq!(
-        task::get_task_history(&runtime, &task.id).unwrap(),
+        task::get_task_history(runtime.stored(), &task.id).unwrap(),
         legacy_history
     );
     assert_eq!(

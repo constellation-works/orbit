@@ -4,15 +4,15 @@
 use orbit_core::app::notice::{NoticeCaller, NoticePostRequest, post_notice};
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
+use orbit_core::runtime::scripts::ScriptGrantOptions;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_core::test_support::with_notice_post_time;
 use orbit_types::record::NoticeKind;
 use orbit_types::task::{
-    DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, PluginApply, TaskArtifact,
-    TaskStatus,
+    DecisionAct, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, PluginApply,
+    ScriptAct, TaskArtifact, TaskStatus,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use std::path::Path;
@@ -34,7 +34,7 @@ fn decision_cli_warns_and_completes_when_a_task_artifact_is_missing() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(
+        let runtime = orbit_core::composition::from_roots(
             &fixture.root,
             Path::new(shown["orbit_root"].as_str().unwrap()),
         )
@@ -61,13 +61,13 @@ fn decision_cli_warns_and_completes_when_a_task_artifact_is_missing() {
             Some("codex".into()),
         )
         .unwrap();
-        let file = task::get_task_artifact_manifest(&runtime, &task.id)
+        let file = task::get_task_artifact_manifest(runtime.stored(), &task.id)
             .unwrap()
             .remove(0);
         let bundle = fixture
             .root
             .join("tasks/workspaces")
-            .join(runtime.workspace_id().unwrap())
+            .join(runtime.base().workspace_id().unwrap())
             .join(&task.id);
         std::fs::remove_file(bundle.join("artifacts").join(file.blob)).unwrap();
         task.id
@@ -133,9 +133,10 @@ fn decision_cli_filters_plugin_request_gate() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         let plugin_task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -247,9 +248,10 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         let task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -260,7 +262,7 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
             },
         )
         .unwrap();
-        let history = task::get_task_history(&runtime, &task.id).unwrap();
+        let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
         let blocked_at = history
             .iter()
             .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -276,6 +278,7 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
                     label: "Drop criterion 2".to_string(),
                     consequence: "the old API stays retired".to_string(),
                     option: None,
+                    acts: Vec::new(),
                 },
                 DecisionAnswer {
                     risk_tier: Default::default(),
@@ -283,6 +286,7 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
                     label: "Dismiss".to_string(),
                     consequence: "Leave blocked, stop asking for this episode.".to_string(),
                     option: None,
+                    acts: Vec::new(),
                 },
             ],
             DecisionBinding::BlockEpisode {
@@ -457,9 +461,10 @@ fn decision_raise_cli_raises_lists_and_completes_on_answer() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         task::add_task(
             &runtime,
             TaskAddParams {
@@ -553,9 +558,10 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         let task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -566,7 +572,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             },
         )
         .unwrap();
-        let history = task::get_task_history(&runtime, &task.id).unwrap();
+        let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
         let blocked_at = history
             .iter()
             .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -582,6 +588,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                     label: "Drop criterion 2".to_string(),
                     consequence: "the old API stays retired".to_string(),
                     option: None,
+                    acts: Vec::new(),
                 },
                 DecisionAnswer {
                     risk_tier: Default::default(),
@@ -589,6 +596,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                     label: "Dismiss".to_string(),
                     consequence: "Leave blocked, stop asking for this episode.".to_string(),
                     option: None,
+                    acts: Vec::new(),
                 },
             ],
             DecisionBinding::BlockEpisode {
@@ -623,7 +631,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             )
             .expect("record the proposal comment");
         task::register_decision_channel(
-            &runtime,
+            runtime.base(),
             "email",
             "human:operator",
             "decision-mail",
@@ -646,7 +654,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             },
         )
         .unwrap();
-        let fresh_history = task::get_task_history(&runtime, &fresh_task.id).unwrap();
+        let fresh_history = task::get_task_history(runtime.stored(), &fresh_task.id).unwrap();
         let fresh_blocked_at = fresh_history
             .iter()
             .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -662,6 +670,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                     label: "Drop criterion 2".to_string(),
                     consequence: "the old API stays retired".to_string(),
                     option: None,
+                    acts: Vec::new(),
                 },
                 DecisionAnswer {
                     risk_tier: Default::default(),
@@ -669,6 +678,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                     label: "Dismiss".to_string(),
                     consequence: "Leave blocked, stop asking for this episode.".to_string(),
                     option: None,
+                    acts: Vec::new(),
                 },
             ],
             DecisionBinding::BlockEpisode {
@@ -892,9 +902,10 @@ fn decision_digest_cli_raises_and_refuses_agents() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         let task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -906,7 +917,7 @@ fn decision_digest_cli_raises_and_refuses_agents() {
         )
         .unwrap();
         task::register_decision_channel(
-            &runtime,
+            runtime.base(),
             "email",
             "human:operator",
             "decision-mail",
@@ -1098,7 +1109,7 @@ fn decision_cli_shows_and_answers_a_script_grant_request() {
                 .iter()
                 .copied(),
         );
-        OrbitRuntime::from_roots(&fixture.root, &workspace_root).unwrap()
+        orbit_core::composition::from_roots(&fixture.root, &workspace_root).unwrap()
     };
     let refused = format!(
         "{:?}",
@@ -1139,6 +1150,7 @@ fn decision_cli_shows_and_answers_a_script_grant_request() {
         .assert()
         .success();
     let grant = runtime()
+        .stored()
         .verified_script_grant("report")
         .unwrap()
         .expect("the answer wrote the grant");
@@ -1164,9 +1176,10 @@ fn attention_preserves_review_decisions_bound_to_nonempty_requirements() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         let task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -1251,9 +1264,10 @@ fn resident_grant_from_an_unidentified_cli_caller_raises_a_request() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         let id = task::add_task(
             &runtime,
             TaskAddParams {
@@ -1270,7 +1284,7 @@ fn resident_grant_from_an_unidentified_cli_caller_raises_a_request() {
             "goal": "Exercise the grant request path",
             "exit_criteria": ["The request is answered"],
             "deadline": "2099-01-01T00:00:00Z",
-            "workspaces": [runtime.workspace_id().unwrap()],
+            "workspaces": [runtime.base().workspace_id().unwrap()],
             "crew": "sol",
             "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
         });
@@ -1370,11 +1384,12 @@ fn decision_digest_cli_lists_standing_notices_in_terminal_output() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         task::register_decision_channel(
-            &runtime,
+            runtime.base(),
             "email",
             "human:operator",
             "decision-mail",
@@ -1464,4 +1479,145 @@ fn decision_digest_cli_lists_standing_notices_in_terminal_output() {
         !human.contains("Standing notices"),
         "a disabled selection shows no notice section: {human}"
     );
+}
+
+/// `orbit decision show` on a `script` act renders the output file caps the
+/// operator is asked to grant: the `requested:` line of a missing grant and
+/// the `capabilities:` line once granted both name `output_max_files` and
+/// `output_max_file_bytes` [ORB-35672].
+#[test]
+fn decision_cli_shows_script_act_output_caps() {
+    if crate::isolated_test::run_in_child("decision_cli::decision_cli_shows_script_act_output_caps")
+    {
+        return;
+    }
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap()).to_path_buf();
+    let repo = fixture.repo.clone();
+    std::fs::create_dir_all(repo.join("tools")).unwrap();
+    std::fs::write(repo.join("tools/report.sh"), "#!/bin/sh\necho '{}'\n").unwrap();
+    // This fixture's orbit root sits outside the repo: the catalog reads the
+    // root's manifests and a step snapshot the checkout's, so write both.
+    for scripts in [
+        workspace_root.join("resources/scripts"),
+        repo.join(".orbit/resources/scripts"),
+    ] {
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(
+            scripts.join("report.yaml"),
+            "schemaVersion: 1\nkind: Script\nmetadata:\n  name: report\nspec:\n  description: Fixture report.\n  entry: tools/report.sh\n  files:\n    outputs:\n      max_files: 3\n      max_file_bytes: 2048\n",
+        )
+        .unwrap();
+    }
+    let store_request = |grant_and_run| {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, &workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
+        let holder = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: "Run the capped report".into(),
+                description: "script act output caps fixture".into(),
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let digest = runtime
+            .stored()
+            .script_status("report")
+            .unwrap()
+            .unwrap()
+            .asset
+            .unwrap()
+            .digest;
+        let task_record = task::get_task(runtime.stored(), &holder.id).unwrap();
+        let mut approve = DecisionAnswer::plain("1", "Run it", "The script runs once.");
+        approve.acts.push(DecisionAct::Script(ScriptAct {
+            script: "report".into(),
+            input: serde_json::json!({}),
+            reason: "Check the capped outputs.".into(),
+            script_digest: digest,
+            grant_and_run,
+            digest: "script-act-output-caps".into(),
+        }));
+        let request = DecisionRequest::new(
+            holder.id.to_string(),
+            DecisionGate::ActRequest,
+            vec![
+                approve,
+                DecisionAnswer::plain("2", "Leave it", "Nothing runs."),
+            ],
+            DecisionBinding::for_task(&task_record, None),
+            "agent_request".into(),
+            chrono::Utc::now(),
+        )
+        .with_summary("Run the capped report?".into(), Some("1".into()))
+        .with_topic_and_filer(None, "codex".into());
+        let request_id = request.id.clone();
+        orbit_core::test_support::EngineHost::new(&runtime)
+            .apply_task_automation_update(
+                &holder.id,
+                TaskAutomationUpdate {
+                    append_history: vec![request.history_entry("codex")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        request_id
+    };
+
+    // A missing grant offers "Grant and run": the requested caps show.
+    let request_id = store_request(true);
+    let output = fixture
+        .command(&["decision", "show", &request_id])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let plain = String::from_utf8(output).unwrap();
+    for expected in ["requested:", "≤3 outputs", "≤2048 B/output"] {
+        assert!(plain.contains(expected), "want {expected:?}: {plain}");
+    }
+
+    // A fresh request after the grant shows the granted capabilities.
+    {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::composition::from_roots(&fixture.root, &workspace_root).unwrap();
+        runtime
+            .stored()
+            .grant_script(
+                "report",
+                &ScriptGrantOptions {
+                    output_max_files: Some(3),
+                    output_max_file_bytes: Some(2048),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let granted_request = store_request(false);
+    let output = fixture
+        .command(&["decision", "show", &granted_request])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let plain = String::from_utf8(output).unwrap();
+    for expected in ["capabilities:", "≤3 outputs", "≤2048 B/output"] {
+        assert!(plain.contains(expected), "want {expected:?}: {plain}");
+    }
 }

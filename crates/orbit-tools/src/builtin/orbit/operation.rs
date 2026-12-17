@@ -75,6 +75,18 @@ pub(super) trait GuardedModes: OperationVerb {
         Ok(())
     }
 
+    /// Validate input rules that do not depend on a session or perform a write.
+    fn validate_tool_input(self, _input: &Value) -> Result<(), OrbitError> {
+        Ok(())
+    }
+
+    /// One sentence saying what a call of this verb with `input` would do,
+    /// for a person deciding whether to approve it. Computing it writes
+    /// nothing. `None` for a verb or an input with no preview.
+    fn preview(self, _input: &Value) -> Option<String> {
+        None
+    }
+
     /// JSON Schema the flat parameter list cannot express, such as a guarded
     /// mode's conditionals, applied to the derived input schema. Only MCP
     /// reads it.
@@ -137,6 +149,42 @@ where
         }
     }
 
+    fn check_input(&self, input: &Value) -> Result<Vec<String>, OrbitError> {
+        if let Some(fields) = input.as_object() {
+            for param in self
+                .0
+                .params()
+                .filter(|param| param.mcp_description.is_none())
+            {
+                if fields.contains_key(param.name)
+                    || param
+                        .aliases
+                        .iter()
+                        .any(|alias| fields.contains_key(*alias))
+                {
+                    return Err(OrbitError::InvalidInput(format!(
+                        "unknown field '{}'",
+                        param.name
+                    )));
+                }
+            }
+        }
+        self.0.verb.validate_tool_input(input)?;
+        let mut input = input.clone();
+        self.0.verb.normalize_input(&mut input);
+        let input = self.0.parse_input(input)?;
+        Ok(input.unknown_fields().to_vec())
+    }
+
+    fn preview(&self, input: &Value) -> Option<String> {
+        self.0.verb.preview(input)
+    }
+
+    fn cli_spelling(&self) -> Option<String> {
+        (!self.0.cli_path.is_empty())
+            .then(|| format!("orbit {} {}", V::noun().cli_name, self.0.cli_path.join(" ")))
+    }
+
     fn execute(&self, ctx: &ToolContext, input: Value) -> Result<Value, OrbitError> {
         self.execute_with_input_check(ctx, input, &|_| Ok(()))
     }
@@ -166,10 +214,15 @@ where
         if let Some(served) = self.0.verb.guarded_mode(ctx, &input) {
             return served;
         }
-        super::report_unknown_fields(ctx, self.0.tool_name, &input);
+        let unknown_warnings =
+            super::report_unknown_fields(ctx, self.0.tool_name, &input, |field| {
+                self.0.suggest_unknown_field(field)
+            });
         let mut input = input.into_value();
         self.0.verb.shape_input(ctx, &mut input)?;
-        super::execute_host_action(ctx, input, self.0.verb.into())
+        let mut output = super::execute_host_action(ctx, input, self.0.verb.into())?;
+        super::attach_unknown_field_warnings(&mut output, unknown_warnings);
+        Ok(output)
     }
 }
 
@@ -215,5 +268,6 @@ pub(super) fn operation_tool_schema<V: 'static>(spec: &OperationSpec<V>) -> Tool
             })
             .collect(),
         builtin: true,
+        additional_properties: Some(spec.additional_properties),
     }
 }

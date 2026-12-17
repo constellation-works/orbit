@@ -29,5 +29,10 @@ Each gate below is real and can be adopted. "Orbit:" says what Orbit runs today.
 | R21 | Test: rewrite an approved manifest and assert the grant no longer applies (Orbit: `a_rewritten_manifest_is_registered_inactive_naming_both_digests` in `crates/orbit-core/src/runtime/plugin/tests/host.rs`). |
 | R22 | Test: register a colliding name and assert refusal, not replacement. Otherwise review-only. |
 | R23 | `cargo build --locked` (or `npm ci`, `pip install --require-hashes`); `cargo deny check sources` with `unknown-registry = "deny"` and `unknown-git = "deny"`; `sha256sum -c` on every downloaded tool. Pinning CI actions by SHA is review-only unless a linter enforces it (optional: `zizmor`). Orbit: all of these except the linter. |
-| R24 | `cargo deny check advisories` in CI (Orbit: `make audit`, `scripts/ci-guardrails.sh`); Dependabot or an equivalent for each ecosystem; a digest check for vendored files (Orbit: `scripts/check-dashboard-vendor.py` in `make ci-fast`). |
+| R24 | `cargo deny check advisories` in CI (Orbit: `make audit`, `scripts/ci/ci-guardrails.sh`); Dependabot or an equivalent for each ecosystem; a digest check for vendored files (Orbit: `scripts/dashboard/check-dashboard-vendor.py` in `make ci-fast`). |
 | R25 | review-only. Rust: `clippy::disallowed_methods` in `clippy.toml` can ban non-cryptographic generators in token code. Orbit: not configured. |
+| R26 | Review a mixed change and verify that each affected boundary has evidence or an explicit gap. |
+| R27 | Test that replayed content cannot supply trusted instructions or grant permission. |
+| R28 | Check argument round trips with spaces, quotes and shell metacharacters, or verify the output separates untrusted data from executable text. |
+| R29 | Test that missing or invalid authentication blocks execution before any installation hook runs. |
+| R30 | Verify evidence of failure before the fix and success afterward for each confirmed finding. Record why a manual check cannot run in CI. For moderate or higher severity, recurrence or multiple affected projects, require a rule citation or tracked amendment, a checklist update and an owner for remaining work. |

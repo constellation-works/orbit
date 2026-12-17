@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use super::task::{enter_isolated_child, test_runtime};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
 use crate::app::task::batch_prepare::{
@@ -42,10 +41,10 @@ fn automatic_batch_stops_hydrating_once_max_tasks_are_selected() {
     std::thread::sleep(Duration::from_millis(20));
     let newer = add("newer");
 
-    let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root()))
+    let registry = TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root()))
         .expect("task registry");
     let bundle = registry
-        .canonical_task_bundle_path(&runtime.workspace_id().expect("workspace"), &newer)
+        .canonical_task_bundle_path(&runtime.base().workspace_id().expect("workspace"), &newer)
         .expect("bundle");
     std::fs::remove_file(bundle.join(TASK_DESCRIPTION_FILE_NAME)).expect("drop the later body");
 
@@ -58,7 +57,7 @@ fn automatic_batch_stops_hydrating_once_max_tasks_are_selected() {
             claim: None,
             source_revision: None,
             source: json!({}),
-            workspace_path: runtime.paths().repo_root.clone(),
+            workspace_path: runtime.base().paths().repo_root.clone(),
             automatic_filter: TaskListFilter {
                 statuses: Some(vec![TaskStatus::Proposed]),
                 ..Default::default()
@@ -68,7 +67,7 @@ fn automatic_batch_stops_hydrating_once_max_tasks_are_selected() {
             before_task_count: Vec::new(),
         },
         BatchHooks {
-            held: |_: &OrbitRuntime| Ok(Default::default()),
+            held: |_: &crate::runtime::Run| Ok(Default::default()),
             keep_automatic: |_: &Task| true,
             qualify: |_task: &Task, _: &HeldRuns, _: bool| Ok(Qualification::Selected(())),
             draw: |task: &Task, ()| Ok((json!({"task_id": task.id}), "implementer".to_string())),

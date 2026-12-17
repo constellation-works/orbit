@@ -17,11 +17,13 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use super::preparation::active_task_pilot_preparations;
-use crate::OrbitRuntime;
 use crate::app::run::JobDrainPort;
-use crate::application::contracts::PilotTaskReservation;
+use crate::app::task::PilotTaskReservation;
+use crate::runtime::Base;
+use crate::runtime::Run;
 
 const RESERVATIONS_FILE: &str = "task-pilot-reservations.json";
+
 const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Default, Serialize, Deserialize)]
@@ -35,10 +37,10 @@ struct Reservations {
 
 /// Tasks a live pilot run has reserved, with the reserving run IDs.
 pub(super) fn live_reservations(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {
     let mut by_task = BTreeMap::<String, BTreeSet<String>>::new();
-    for (run_id, task_ids) in read(runtime)?.runs {
+    for (run_id, task_ids) in read(runtime.base())?.runs {
         if !run_is_live(runtime, &run_id)? {
             continue;
         }
@@ -55,7 +57,7 @@ pub(super) fn live_reservations(
 /// run reserved before, so a retried prepare keeps its own tasks. Without a
 /// run ID nothing is reserved, but holders are still reported.
 pub(crate) fn reserve(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: Option<&str>,
     task_ids: &[String],
 ) -> Result<PilotTaskReservation, OrbitError> {
@@ -82,7 +84,7 @@ pub(crate) fn reserve(
                 schema_version: SCHEMA_VERSION,
                 runs: BTreeMap::new(),
             };
-            for (holder, tasks) in read(runtime)?.runs {
+            for (holder, tasks) in read(runtime.base())?.runs {
                 if holder != run_id && run_is_live(runtime, &holder)? {
                     reservations.runs.insert(holder, tasks);
                 }
@@ -95,7 +97,7 @@ pub(crate) fn reserve(
             if !reserved.is_empty() {
                 reservations.runs.insert(run_id.to_string(), reserved);
             }
-            write(runtime, &reservations)?;
+            write(runtime.base(), &reservations)?;
             Ok(held)
         });
     match result {
@@ -112,7 +114,7 @@ pub(crate) fn reserve(
     }
 }
 
-fn run_is_live(runtime: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
+fn run_is_live(runtime: &Run, run_id: &str) -> Result<bool, OrbitError> {
     match crate::app::run::show_job_run(runtime, run_id) {
         Ok(run) => Ok(run.job_id == TASK_PILOT_PIPELINE_JOB && !run.state.is_terminal()),
         Err(OrbitError::NotFound { .. }) => Ok(false),
@@ -120,11 +122,11 @@ fn run_is_live(runtime: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError>
     }
 }
 
-fn path(runtime: &OrbitRuntime) -> PathBuf {
+fn path(runtime: &Base) -> PathBuf {
     runtime.paths().state_dir.join(RESERVATIONS_FILE)
 }
 
-fn read(runtime: &OrbitRuntime) -> Result<Reservations, OrbitError> {
+fn read(runtime: &Base) -> Result<Reservations, OrbitError> {
     let path = path(runtime);
     let mut text = String::new();
     match open_read_only_no_follow(&path).and_then(|mut file| file.read_to_string(&mut text)) {
@@ -147,7 +149,7 @@ fn read(runtime: &OrbitRuntime) -> Result<Reservations, OrbitError> {
     }))
 }
 
-fn write(runtime: &OrbitRuntime, reservations: &Reservations) -> Result<(), OrbitError> {
+fn write(runtime: &Base, reservations: &Reservations) -> Result<(), OrbitError> {
     let path = path(runtime);
     let text = serde_json::to_string_pretty(reservations).map_err(|error| {
         OrbitError::Store(format!("serialize task-pilot reservations: {error}"))

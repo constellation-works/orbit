@@ -3,13 +3,13 @@
 //! unadmittable on this host.
 
 use crate::app::doctor::*;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// `running`/`pending` job runs with no live worker process — dead recorded
 /// owner, or a queued run no worker ever claimed (read-only view of the
 /// reconcile signal; see `app/run/record/reconcile.rs`) [ORB-10070].
-pub(in crate::app::doctor) fn doctor_check_job_runs(
-    runtime: &OrbitRuntime,
-) -> WorkspaceDoctorResult {
+pub(in crate::app::doctor) fn doctor_check_job_runs(runtime: &Stored) -> WorkspaceDoctorResult {
     let running = match crate::app::run::list_orphaned_running_job_runs(runtime) {
         Ok(orphans) => orphans,
         Err(error) => {
@@ -90,9 +90,9 @@ pub(in crate::app::doctor) fn doctor_check_job_runs(
 /// settles it, so one still reported means no evaluation reaches it, and it
 /// admits nothing new until one does or an operator recovers or resets it.
 pub(in crate::app::doctor) fn doctor_check_stalled_automation(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
 ) -> WorkspaceDoctorResult {
-    let stalled = match crate::app::automation::stalled_consumers(runtime) {
+    let stalled = match crate::app::automation::stalled_consumers(runtime.stored()) {
         Ok(stalled) => stalled,
         Err(error) => {
             return check(
@@ -102,7 +102,8 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
             );
         }
     };
-    let unresolvable = match crate::app::automation::unresolvable_delivery_branches(runtime) {
+    let unresolvable = match crate::app::automation::unresolvable_delivery_branches(runtime.host())
+    {
         Ok(unresolvable) => unresolvable,
         Err(error) => {
             return check(
@@ -113,16 +114,17 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
         }
     };
 
-    let unadmittable = match crate::app::automation::unadmittable_delivery_definitions(runtime) {
-        Ok(unadmittable) => unadmittable,
-        Err(error) => {
-            return check(
-                "automation-consumers",
-                WorkspaceDoctorStatus::Warning,
-                format!("cannot resolve delivery automation ownership: {error}"),
-            );
-        }
-    };
+    let unadmittable =
+        match crate::app::automation::unadmittable_delivery_definitions(runtime.host()) {
+            Ok(unadmittable) => unadmittable,
+            Err(error) => {
+                return check(
+                    "automation-consumers",
+                    WorkspaceDoctorStatus::Warning,
+                    format!("cannot resolve delivery automation ownership: {error}"),
+                );
+            }
+        };
 
     let now = chrono::Utc::now();
     let wedged = match crate::app::automation::wedged_delivery_consumers(runtime, now) {
@@ -213,7 +215,7 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
             })
             .collect::<Vec<_>>()
             .join("; ");
-        let base_branch = runtime.workspace_base_branch();
+        let base_branch = runtime.base().workspace_base_branch();
         segments.push(format!(
             "{} enabled delivery definition(s) name a branch that does not exist in this \
              repository and can never baseline: {detail}",
@@ -253,10 +255,22 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
         }
     }
 
-    actionable_check(
+    // Only a lone definition this host cannot admit leaves one call to make:
+    // every other finding names a write that needs a reason or a choice.
+    let call = match unadmittable.as_slice() {
+        [only] if stalled.is_empty() && unresolvable.is_empty() && wedged.is_empty() => {
+            auto_task_off_call(runtime.base(), &only.definition)
+        }
+        _ => None,
+    };
+    let row = actionable_check(
         "automation-consumers",
         WorkspaceDoctorStatus::Warning,
         segments.join("; "),
         remediation.join(" "),
-    )
+    );
+    match call {
+        Some(call) => row.with_call(call),
+        None => row,
+    }
 }

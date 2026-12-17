@@ -139,8 +139,8 @@ awards no bands or ranks, and scores are only descriptive.
 
 ## Tie bands, uncertainty and cost
 
-On a qualified board, a model starts a new band only when the model
-above beats it in at least 95% of 1000 paired bootstrap draws
+On a qualified board, a model starts a new band when any model already
+in the current band beats it in at least 95% of 1000 paired bootstrap draws
 (`paired_probabilities` in JSON), resampled within each model's tiers
 with expectations and scales fixed. Bands take dense ranks — `1`, `2`,
 `3` however many share one — and a shared band reads `=`, such as

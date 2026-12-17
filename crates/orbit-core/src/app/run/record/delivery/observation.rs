@@ -14,10 +14,12 @@ use super::checkpoint::{
     run_task_ids, state_belongs_to,
 };
 use super::parsing::{observe_commit, observe_landing, parse_commit_output, summarize};
-use crate::OrbitRuntime;
 use crate::app::run::JobAutomationPort;
 use crate::app::run::V2JobNameCache;
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 pub(super) const COMMIT_ACTIVITY: &str = "git_commit";
 
@@ -116,23 +118,23 @@ pub(crate) struct CodebaseDeliveryScan {
 /// of this workspace. Read-only: the run is read as stored, without the
 /// stale-run reconciliation an operator read performs.
 pub fn observe_run_delivery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_id: &str,
 ) -> Result<RunDeliveryObservation, OrbitError> {
     let task_id = bounded_id(task_id, "task_id")?;
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     observe_run_delivery_for_task(rt, run_id, &task)
 }
 
 /// [`observe_run_delivery`] when the caller already holds `task`.
 pub(crate) fn observe_run_delivery_for_task(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task: &orbit_types::task::Task,
 ) -> Result<RunDeliveryObservation, OrbitError> {
     let run_id = bounded_id(run_id, "run_id")?;
-    let run = crate::app::run::show_job_run_observed(rt, run_id)?;
+    let run = crate::app::run::show_job_run_observed(rt.stored(), run_id)?;
     if !run_task_ids(&run).contains(&task.id.as_str()) {
         return Err(OrbitError::InvalidInput(format!(
             "run '{run_id}' did not deliver task '{}' in this workspace",
@@ -140,7 +142,7 @@ pub(crate) fn observe_run_delivery_for_task(
         )));
     }
     project_stored_delivery(
-        rt,
+        rt.host(),
         &run,
         &task.id,
         || delivery_repository(rt),
@@ -156,19 +158,19 @@ pub(crate) fn observe_run_delivery_for_task(
 /// [`observe_run_delivery`] makes. The owner holds no record of the
 /// leaf, so only this side can answer for it.
 pub(crate) fn observe_claimed_leaf_delivery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     leaf: &crate::app::run::ClaimedLeaf,
 ) -> Result<RunDeliveryObservation, OrbitError> {
     let run_id = leaf.binding.bound_run_id.as_str();
     let task_id = leaf.claim.task_id.as_str();
-    let run = crate::app::run::show_job_run_observed(rt, run_id)?;
+    let run = crate::app::run::show_job_run_observed(rt.stored(), run_id)?;
     if !run_task_ids(&run).contains(&task_id) {
         return Err(OrbitError::InvalidInput(format!(
             "run '{run_id}' did not deliver its claimed task"
         )));
     }
     project_stored_delivery(
-        rt,
+        rt.host(),
         &run,
         task_id,
         || delivery_repository(rt),
@@ -179,7 +181,7 @@ pub(crate) fn observe_claimed_leaf_delivery(
 /// The observation of `run` for `task_id`, whose ownership the caller
 /// has already established.
 pub(super) fn project_stored_delivery(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     task_id: &str,
     repository: impl FnOnce() -> Result<String, String>,
@@ -187,14 +189,14 @@ pub(super) fn project_stored_delivery(
 ) -> Result<RunDeliveryObservation, OrbitError> {
     let run_id = run.run_id.as_str();
     let shape = delivery_shape(rt, run, definitions)?;
-    let state = crate::app::run::read_run_state(rt, run_id)?;
+    let state = crate::app::run::read_run_state(rt.stored(), run_id)?;
     let (repository, repository_unavailable) = match repository() {
         Ok(identity) => (Some(identity), None),
         Err(reason) => (None, Some(reason)),
     };
     let executed = shape
         .as_ref()
-        .map(|shape| super::execution::delivery_execution_records(rt, run, shape));
+        .map(|shape| super::execution::delivery_execution_records(rt.stored(), run, shape));
     let commit = match &executed {
         Some(Err(gap)) => commit_gap(*gap, shape.as_ref().and_then(|shape| shape.commit.as_ref())),
         _ => observe_stored_commit(
@@ -221,7 +223,7 @@ pub(super) fn project_stored_delivery(
     let delivery_status = summarize(run.state, &commit, &landing);
     Ok(RunDeliveryObservation {
         schema_version: RUN_DELIVERY_SCHEMA_VERSION,
-        workspace_id: rt.workspace_id()?,
+        workspace_id: rt.base().workspace_id()?,
         repository,
         repository_unavailable,
         task_id: task_id.to_string(),
@@ -239,7 +241,7 @@ pub(super) fn project_stored_delivery(
 /// definition where one exists. An unresolved or non-host action never
 /// authenticates a checkpoint.
 pub(super) fn delivery_shape(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     definitions: &DeliveryDefinitions,
 ) -> Result<Option<DeliveryJobShape>, OrbitError> {
@@ -270,12 +272,12 @@ pub(super) fn delivery_shape(
 /// definition, and a task whose only delivery is that run would then
 /// look like a task with no recorded delivery.
 pub(super) fn run_definition(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run_id: &str,
     job_id: &str,
     definitions: &DeliveryDefinitions,
 ) -> Result<Option<JobV2>, OrbitError> {
-    match crate::app::run::read_run_definition_snapshot(rt, run_id)? {
+    match crate::app::run::read_run_definition_snapshot(rt.base(), run_id)? {
         Some((job, _)) => Ok(Some(job)),
         None => Ok(crate::app::run::v2_job_by_name_cached(
             rt,
@@ -286,7 +288,7 @@ pub(super) fn run_definition(
 }
 
 pub(super) fn observe_stored_commit(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     state: Option<&PipelineState>,
     shape: Option<&DeliveryJobShape>,
@@ -323,7 +325,7 @@ pub(super) fn observe_stored_commit(
 /// behind a matching checkpoint. Only the copied prefix through the
 /// producer must contain identical checkpoint bytes.
 pub(super) fn inherited_commit(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     current_state: &PipelineState,
     step: &DeliveryStep,
@@ -347,7 +349,7 @@ pub(super) fn inherited_commit(
         }
         hops += 1;
         // This query is scoped by the answering runtime's workspace.
-        let parent = crate::app::run::show_job_run_observed(rt, &parent_id)
+        let parent = crate::app::run::show_job_run_observed(rt.stored(), &parent_id)
             .map_err(|_| DeliveryEvidenceGap::OwnershipMismatch)?;
         if parent.job_id != run.job_id || !run_task_ids(&parent).contains(&task_id) {
             return Err(DeliveryEvidenceGap::OwnershipMismatch);
@@ -359,8 +361,8 @@ pub(super) fn inherited_commit(
         if shape.commit.as_ref() != Some(step) {
             return Err(DeliveryEvidenceGap::CheckpointInconsistent);
         }
-        let parent = super::execution::delivery_execution_records(rt, &parent, &shape)?;
-        let state = crate::app::run::read_run_state(rt, &parent_id)
+        let parent = super::execution::delivery_execution_records(rt.stored(), &parent, &shape)?;
+        let state = crate::app::run::read_run_state(rt.stored(), &parent_id)
             .ok()
             .flatten()
             .ok_or(DeliveryEvidenceGap::StateMissing)?;
@@ -392,7 +394,7 @@ pub(super) fn inherited_commit(
 /// run's own submitted input and a job that holds task delivery — so the
 /// default never picks a run the explicit form would refuse.
 pub fn observe_task_delivery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     run_id: Option<&str>,
 ) -> Result<RunDeliveryObservation, OrbitError> {
@@ -406,23 +408,23 @@ pub fn observe_task_delivery(
 /// Find this workspace's latest delivery observation for one task, if a
 /// delivery run was submitted with it.
 pub(crate) fn find_task_delivery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
 ) -> Result<Option<RunDeliveryObservation>, OrbitError> {
     find_task_delivery_with_task_id(rt, task_id).map(|(_, observation)| observation)
 }
 
 fn find_task_delivery_with_task_id(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
 ) -> Result<(String, Option<RunDeliveryObservation>), OrbitError> {
     let task_id = bounded_id(task_id, "task_id")?;
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     // Filter submitted task bindings before hydrating run inputs, newest
     // first. No global cap: newer non-delivery jobs must not hide the
     // latest delivery run. Steps are not needed to choose the run.
     let runs = crate::app::run::record::query::list_job_runs_filtered_backend(
-        rt,
+        rt.stored(),
         &JobRunQuery {
             task_id: Some(task.id.clone()),
             include_steps: false,
@@ -430,7 +432,7 @@ fn find_task_delivery_with_task_id(
         },
     )?;
     let run_id = latest_delivery_run_id(
-        rt,
+        rt.host(),
         runs.iter()
             .filter(|run| run_task_ids(run).contains(&task.id.as_str()))
             .map(|run| (run.run_id.as_str(), run.job_id.as_str())),
@@ -451,7 +453,7 @@ fn find_task_delivery_with_task_id(
 /// Everything `scan` holds is resolved once across the scan, including
 /// a failed resolution.
 pub(crate) fn observe_codebase_task_delivery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     scan: &CodebaseDeliveryScan,
 ) -> Result<RunDeliveryObservation, OrbitError> {
@@ -459,11 +461,11 @@ pub(crate) fn observe_codebase_task_delivery(
     let task_id = bounded_id(task_id, "task_id")?;
     let runs = scan
         .runs
-        .get_or_init(|| delivery_runs_by_task(rt).map_err(|error| error.to_string()))
+        .get_or_init(|| delivery_runs_by_task(rt.stored()).map_err(|error| error.to_string()))
         .as_ref()
         .map_err(|error| OrbitError::Store(error.clone()))?;
     let run_id = latest_delivery_run_id(
-        rt,
+        rt.host(),
         runs.get(task_id)
             .into_iter()
             .flatten()
@@ -471,14 +473,14 @@ pub(crate) fn observe_codebase_task_delivery(
         &scan.definitions,
     )?
     .ok_or_else(|| no_task_delivery_run(task_id))?;
-    let run = crate::app::run::show_job_run_observed(rt, &run_id)?;
+    let run = crate::app::run::show_job_run_observed(rt.stored(), &run_id)?;
     if !run_task_ids(&run).contains(&task_id) {
         return Err(OrbitError::InvalidInput(format!(
             "run '{run_id}' did not deliver task '{task_id}' in this workspace"
         )));
     }
     project_stored_delivery(
-        rt,
+        rt.host(),
         &run,
         task_id,
         || {
@@ -492,7 +494,7 @@ pub(crate) fn observe_codebase_task_delivery(
 
 /// Every run of this workspace by the tasks it was submitted with, newest
 /// first, from one listing without steps.
-pub(super) fn delivery_runs_by_task(rt: &OrbitRuntime) -> Result<RunsByTask, OrbitError> {
+pub(super) fn delivery_runs_by_task(rt: &Stored) -> Result<RunsByTask, OrbitError> {
     let mut by_task = RunsByTask::new();
     let runs = crate::app::run::record::query::list_job_runs_filtered_backend(
         rt,
@@ -517,17 +519,22 @@ pub(crate) fn delivery_repository_reads() -> u64 {
     DELIVERY_REPOSITORY_READS.with(std::cell::Cell::get)
 }
 
-pub(super) fn delivery_repository(rt: &OrbitRuntime) -> Result<String, String> {
-    rt.delivery_repository
-        .get_or_init(|| {
-            #[cfg(feature = "test-support")]
-            DELIVERY_REPOSITORY_READS.with(|reads| reads.set(reads.get() + 1));
+#[cfg(feature = "test-support")]
+pub(crate) fn add_delivery_repository_reads(delta: u64) {
+    if delta > 0 {
+        DELIVERY_REPOSITORY_READS.with(|reads| reads.set(reads.get().saturating_add(delta)));
+    }
+}
 
-            crate::app::port::JobAutomation(rt)
-                .source_repository()
-                .map_err(|error| one_line_unavailable_reason(&error.to_string()))
-        })
-        .clone()
+pub(super) fn delivery_repository(rt: &Run) -> Result<String, String> {
+    rt.base().delivery_repository(|| {
+        #[cfg(feature = "test-support")]
+        DELIVERY_REPOSITORY_READS.with(|reads| reads.set(reads.get() + 1));
+
+        crate::app::port::JobAutomation(rt)
+            .source_repository()
+            .map_err(|error| one_line_unavailable_reason(&error.to_string()))
+    })
 }
 
 fn one_line_unavailable_reason(text: &str) -> String {
@@ -555,7 +562,7 @@ fn one_line_unavailable_reason(text: &str) -> String {
 /// Skipping that run would report no delivery, which is the answer for
 /// a task that was never submitted by one.
 pub(super) fn latest_delivery_run_id<'a>(
-    rt: &OrbitRuntime,
+    rt: &Host,
     runs: impl Iterator<Item = (&'a str, &'a str)>,
     definitions: &DeliveryDefinitions,
 ) -> Result<Option<String>, OrbitError> {

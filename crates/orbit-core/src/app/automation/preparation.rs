@@ -1,7 +1,9 @@
 //! Authoritative task/source inputs for the shared material fingerprint.
 
 use orbit_automation::members::preparation::{self, MaterialEvidence};
-use orbit_automation::routines::loader::declared_routine_names;
+use orbit_automation::routines::loader::{
+    RoutineDefinitionProblem, declared_routine_names, scan_routine_definitions,
+};
 use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::Selector;
@@ -18,12 +20,15 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
 use crate::app::automation::source::{
     BudgetClock, LISTING_LIMIT, OUTPUT_LIMIT, SOURCE_DEADLINE, Source,
 };
 use crate::app::task;
-use crate::application::contracts::PilotFingerprints;
+use crate::app::task::PilotFingerprints;
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Repository instructions captured from one immutable source revision.
 ///
@@ -53,17 +58,31 @@ pub(super) struct PreparationRoutine {
 /// admission pass. Ownership limits which routines can make a task wait.
 pub(crate) struct FootprintPilots {
     pub(super) routines: Vec<PreparationRoutine>,
+    /// Read, parse and listing failures. Non-empty means the catalog cannot
+    /// prove the pilot is off.
+    catalog_problems: Vec<RoutineDefinitionProblem>,
 }
 
 impl FootprintPilots {
-    /// Read preparation routines from both definition origins. A routine
-    /// that does not parse prepares nothing.
-    pub(crate) fn load(runtime: &OrbitRuntime) -> Self {
+    /// Read preparation routines from both definition origins.
+    ///
+    /// A definition that does not read or parse prepares nothing. It is also
+    /// not absence: [`Self::state`] stays enabled so the pilot-off waiver is
+    /// not granted, and [`Self::catalog_problems`] names the failure.
+    pub(crate) fn load(runtime: &Stored) -> Self {
         let identity = runtime.automation_machine_identity();
-        let routines = declared_routine_names(&runtime.shared_root())
-            .into_values()
-            .filter_map(|path| {
-                let definition = parse_routine_yaml(&std::fs::read_to_string(&path).ok()?).ok()?;
+        let scan = scan_routine_definitions(&runtime.base().shared_root());
+        let mut seen = BTreeSet::new();
+        let routines = scan
+            .parsed
+            .into_iter()
+            .filter_map(|(path, definition)| {
+                // The first file to claim a name wins, matching
+                // `declared_routine_names`. A later duplicate is not a second
+                // pilot.
+                if !seen.insert(definition.name.clone()) {
+                    return None;
+                }
                 let trigger = definition.trigger.state?;
                 (trigger.kind == StateTriggerKind::PreparationEligible).then(|| {
                     let wait = trigger
@@ -80,12 +99,34 @@ impl FootprintPilots {
                 })
             })
             .collect();
-        Self { routines }
+        let catalog_problems = scan.problems;
+        if !catalog_problems.is_empty() {
+            tracing::warn!(
+                count = catalog_problems.len(),
+                "preparation catalog could not be loaded; readiness guards stay in place"
+            );
+        }
+        Self {
+            routines,
+            catalog_problems,
+        }
     }
 
-    /// The workspace setting, independent of pauses, ownership and eligibility.
+    /// Read, parse and listing failures from the catalog this pass loaded.
+    pub(crate) fn catalog_problems(&self) -> &[RoutineDefinitionProblem] {
+        &self.catalog_problems
+    }
+
+    /// The workspace setting admission uses for the pilot-off waiver.
+    ///
+    /// `Off` only when every routine definition was read and parsed and none
+    /// is an enabled preparation routine. A catalog that could not be read
+    /// or parsed is not off: the state stays `Enabled` so the footprint and
+    /// complexity guards remain. Pauses, ownership and eligibility do not
+    /// change this.
     pub(crate) fn state(&self) -> TaskPilotState {
-        if self.routines.iter().any(|routine| routine.enabled) {
+        if !self.catalog_problems.is_empty() || self.routines.iter().any(|routine| routine.enabled)
+        {
             TaskPilotState::Enabled
         } else {
             TaskPilotState::Off
@@ -167,10 +208,7 @@ fn selector_store(revision: &str, path: &str, object: Option<String>) {
 /// eligibility, and its freshness resolved routine > `config.toml` > built-in
 /// default per key [ORB-12745, ORB-13638]. A run with no trigger evaluates
 /// the default eligibility under the configured freshness.
-pub(crate) fn resolve_policy(
-    runtime: &OrbitRuntime,
-    trigger: Option<&StateTrigger>,
-) -> PreparationPolicy {
+pub(crate) fn resolve_policy(runtime: &Base, trigger: Option<&StateTrigger>) -> PreparationPolicy {
     let configured = runtime.task_pilot_freshness();
     match trigger {
         Some(trigger) => PreparationPolicy {
@@ -195,7 +233,7 @@ pub(crate) fn resolve_policy(
 /// fingerprint computed under the wrong policy never matches an accepted
 /// assessment, so stale evidence is withheld rather than trusted.
 pub(crate) fn consumer_policy(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     consumer: &str,
 ) -> Result<PreparationPolicy, OrbitError> {
     let Some((_, name)) = consumer.rsplit_once("/routine/") else {
@@ -213,7 +251,7 @@ pub(crate) fn consumer_policy(
 /// The policy a task-pilot run evaluates: its state claim's consumer policy,
 /// or the unrouted one for an explicit or manual run that carries no claim.
 pub(crate) fn claim_policy(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     claim: Option<&MemberAttempt>,
 ) -> Result<PreparationPolicy, OrbitError> {
     claim
@@ -222,7 +260,7 @@ pub(crate) fn claim_policy(
 }
 
 pub(crate) fn fingerprint(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task: &Task,
     revision: &str,
     policy: &PreparationPolicy,
@@ -231,7 +269,7 @@ pub(crate) fn fingerprint(
         runtime,
         task,
         revision,
-        &|revision| instructions(runtime, revision),
+        &|revision| instructions(runtime.base(), revision),
         policy,
     )
 }
@@ -240,7 +278,7 @@ pub(crate) fn fingerprint(
 /// Keep its no-target freshness check on the same material contract while
 /// recording explicitly that no immutable source or instructions were pinned.
 pub(crate) fn pilot_fingerprint(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task: &Task,
     revision: Option<&str>,
     policy: &PreparationPolicy,
@@ -259,7 +297,7 @@ pub(crate) fn pilot_fingerprint(
 }
 
 pub(crate) fn instructions(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     revision: &str,
 ) -> Result<InstructionSnapshot, AutomationError> {
     if let Ok(cached) = instructions_cache().lock()
@@ -276,10 +314,10 @@ pub(crate) fn instructions(
         Ok(repo) => instructions_in_process(
             &repo,
             revision,
-            runtime.execution_env_policy().process_env(),
+            runtime.environment().delivery_environment(),
         )?,
         Err(_) => instructions_with_git(
-            &Source::new(root, runtime.execution_env_policy().process_env()),
+            &Source::new(root, runtime.environment().delivery_environment()),
             revision,
         )?,
     };
@@ -401,7 +439,7 @@ fn instructions_with_git(
 /// Reads instructions through `instructions` — so a caller can share one
 /// snapshot per revision — and only when the policy makes them material.
 pub(crate) fn fingerprint_with_instructions(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task: &Task,
     revision: &str,
     instructions: &dyn Fn(&str) -> Result<InstructionSnapshot, AutomationError>,
@@ -412,7 +450,7 @@ pub(crate) fn fingerprint_with_instructions(
 }
 
 pub(crate) fn fingerprints(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task: &Task,
     revision: &str,
     policy: &PreparationPolicy,
@@ -428,7 +466,7 @@ pub(crate) fn fingerprints(
 /// Re-read the freshness components at refusal time. Apply uses this only
 /// when the status-neutral retry cannot absorb a material drift.
 pub(crate) fn component_digests(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task: &Task,
     revision: &str,
     policy: &PreparationPolicy,
@@ -438,7 +476,7 @@ pub(crate) fn component_digests(
 }
 
 fn read_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task: &Task,
     revision: &str,
     policy: &PreparationPolicy,
@@ -447,7 +485,7 @@ fn read_evidence(
         runtime,
         task,
         Some(revision),
-        &|revision| instructions(runtime, revision),
+        &|revision| instructions(runtime.base(), revision),
         policy,
     )
 }
@@ -455,16 +493,19 @@ fn read_evidence(
 /// Read only the evidence `policy` makes material: an unread input can
 /// neither invalidate an assessment nor cost a git or registry lookup.
 fn evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task: &Task,
     revision: Option<&str>,
     instructions: &dyn Fn(&str) -> Result<InstructionSnapshot, AutomationError>,
     policy: &PreparationPolicy,
 ) -> Result<MaterialEvidence, AutomationError> {
     let freshness = &policy.freshness;
-    let mut evidence = MaterialEvidence::default();
+    let mut evidence = MaterialEvidence {
+        pilot_feasibility_rules: Some(task::pilot::feasibility_rules_digest()),
+        ..MaterialEvidence::default()
+    };
     if freshness.includes(MaterialField::Dependencies) {
-        evidence.dependencies = Value::Array(dependency_evidence(runtime, task)?);
+        evidence.dependencies = Value::Array(dependency_evidence(runtime.stored(), task)?);
     }
     if freshness.includes(MaterialField::Crew) {
         evidence.assignment = assignment_evidence(runtime, task)?;
@@ -481,7 +522,7 @@ fn evidence(
         (_, None) => json!("no_git_source"),
         (SourceSensitivity::Any, Some(revision)) => json!(revision),
         (SourceSensitivity::ContextFiles, Some(revision)) => {
-            selector_objects(runtime, revision, &task.context_files)?
+            selector_objects(runtime.base(), revision, &task.context_files)?
         }
     };
     Ok(evidence)
@@ -493,7 +534,7 @@ fn evidence(
 /// commit touching a path under it (`file:`/`dir:` by prefix, `symbol:`
 /// through its file). Module and command selectors name no repository path.
 fn selector_objects(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     revision: &str,
     selectors: &[String],
 ) -> Result<Value, AutomationError> {
@@ -536,7 +577,7 @@ fn selector_objects(
         }
         let tree = match &repo {
             Some(repo) => revision_tree(repo, revision)?.id().to_string(),
-            None => Source::new(root, runtime.execution_env_policy().process_env()).git(&[
+            None => Source::new(root, runtime.environment().delivery_environment()).git(&[
                 "rev-parse",
                 "--verify",
                 "--end-of-options",
@@ -590,7 +631,7 @@ fn selector_objects(
             ];
             args.extend(uncached.iter().map(String::as_str));
             let listing =
-                Source::new(root, runtime.execution_env_policy().process_env()).git(&args)?;
+                Source::new(root, runtime.environment().delivery_environment()).git(&args)?;
             let mut found = std::collections::BTreeSet::new();
             for entry in listing.split('\0') {
                 let Some((meta, path)) = entry.split_once('\t') else {
@@ -658,7 +699,7 @@ fn local_git_error(error: git2::Error) -> AutomationError {
     )))
 }
 
-fn dependency_evidence(runtime: &OrbitRuntime, task: &Task) -> Result<Vec<Value>, AutomationError> {
+fn dependency_evidence(runtime: &Stored, task: &Task) -> Result<Vec<Value>, AutomationError> {
     let mut dependencies = Vec::new();
     let mut resolved = Vec::new();
 
@@ -720,7 +761,7 @@ fn dependency_evidence(runtime: &OrbitRuntime, task: &Task) -> Result<Vec<Value>
 /// The crew a task would actually run under. Looked up, not dispatch-checked:
 /// enabling or disabling the crew does not change what the task would be
 /// prepared against, and dispatch refuses a disabled crew on its own.
-fn assignment_evidence(runtime: &OrbitRuntime, task: &Task) -> Result<Value, AutomationError> {
+fn assignment_evidence(runtime: &Host, task: &Task) -> Result<Value, AutomationError> {
     let assignment = runtime.lookup_crew_for_task(None, task.crew.as_deref())?;
     Ok(json!({"effective_assignment": {"crew": assignment.name,
         "model": assignment.assignment.model, "provider": assignment.assignment.provider}}))
@@ -731,7 +772,7 @@ fn assignment_evidence(runtime: &OrbitRuntime, task: &Task) -> Result<Value, Aut
 /// their checkpoints as holds; a terminal run no longer prevents another pilot
 /// from preparing its tasks.
 pub(crate) fn active_task_pilot_preparations(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {
     let mut prepared_by_task = active_preparations(runtime, "task_pilot_pipeline")?;
     // A run holds its tasks from its reservation in prepare, before its
@@ -743,24 +784,21 @@ pub(crate) fn active_task_pilot_preparations(
 }
 
 pub(crate) fn active_escalation_triages(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {
-    active_preparations(
-        runtime,
-        crate::application::contracts::ESCALATION_TRIAGE_JOB,
-    )
+    active_preparations(runtime, crate::app::task::ESCALATION_TRIAGE_JOB)
 }
 
 /// The prepared checkpoint of each live escalation triage run that holds
 /// `task_id`, by run id.
 pub(crate) fn escalation_triage_checkpoints_holding(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
 ) -> Result<BTreeMap<String, Value>, OrbitError> {
     let mut holding = BTreeMap::new();
     for_each_active_preparation(
         runtime,
-        crate::application::contracts::ESCALATION_TRIAGE_JOB,
+        crate::app::task::ESCALATION_TRIAGE_JOB,
         |run_id, output, task_ids| {
             if task_ids.iter().any(|id| id == task_id) {
                 holding.insert(run_id.to_string(), output.clone());
@@ -773,7 +811,7 @@ pub(crate) fn escalation_triage_checkpoints_holding(
 /// The tasks each live run of `job_id` holds by a successful preparation
 /// checkpoint, keyed by task.
 fn active_preparations(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     job_id: &str,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {
     let mut prepared_by_task = BTreeMap::<String, BTreeSet<String>>::new();
@@ -791,17 +829,18 @@ fn active_preparations(
 /// Visit each live run of `job_id` that holds tasks by a successful
 /// preparation checkpoint, with that checkpoint and the tasks it holds.
 fn for_each_active_preparation(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     job_id: &str,
     mut visit: impl FnMut(&str, &Value, Vec<String>),
 ) -> Result<(), OrbitError> {
-    let workspace_root = runtime.paths().repo_root.canonicalize()?;
+    let workspace_root = runtime.base().paths().repo_root.canonicalize()?;
     for state in [
         JobRunState::Pending,
         JobRunState::Running,
         JobRunState::Retrying,
     ] {
         let runs = runtime
+            .stored()
             .stores()
             .jobs()
             .list_job_runs_filtered(&JobRunQuery {
@@ -817,7 +856,8 @@ fn for_each_active_preparation(
             if run.state.is_terminal() {
                 continue;
             }
-            let Some(state) = crate::app::run::read_run_state(runtime, &run.run_id)? else {
+            let Some(state) = crate::app::run::read_run_state(runtime.stored(), &run.run_id)?
+            else {
                 continue;
             };
             let Some((output, task_ids)) =

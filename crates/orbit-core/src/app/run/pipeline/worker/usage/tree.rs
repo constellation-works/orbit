@@ -26,7 +26,7 @@
 use orbit_common::process::ancestry::SessionTree;
 use orbit_common::process::ancestry::{ProcessStartKey, ProcessTreeProcess, TreeCpuAccount};
 
-use super::super::scope::ScopeUsage;
+use crate::app::run::pipeline::worker::scope::ScopeUsage;
 
 /// Turns process-tree snapshots into the monotonic usage the minute aggregator
 /// already records for a cgroup scope.

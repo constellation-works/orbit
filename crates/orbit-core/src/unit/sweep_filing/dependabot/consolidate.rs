@@ -25,24 +25,25 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::code_groups::{
-    CodeAlertGroup, CodeGroupTaskRequest, cause_key, code_group_task_params, evidence_to_alert,
-    group_alert_numbers, group_bounds, group_code_alerts, group_paths,
+    AlertLine, CodeAlertGroup, CodeGroupTaskRequest, CodeScanningFilingAlert, cause_key,
+    code_group_task_params, group_alert_numbers, group_bounds, group_code_alerts, group_paths,
 };
-use super::filing::{CODE_KEY_PREFIX, field};
-use crate::OrbitRuntime;
+use super::filing::CODE_KEY_PREFIX;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
-use crate::application::contracts::CODE_SCANNING_TAG;
+use crate::runtime::Run;
+use crate::unit::crew_pool::CODE_SCANNING_TAG;
 use crate::unit::sweep_filing::bounded_u64;
 
 const DEFAULT_MAX_GROUPS: u64 = 10;
+
 const MAX_GROUPS: u64 = 50;
 
 /// A per-alert task the consolidation can fold into a group.
 struct SourceTask {
     id: String,
     repository: String,
-    alert: Value,
+    alert: CodeScanningFilingAlert,
     dependencies: Vec<String>,
     context_files: Vec<String>,
 }
@@ -57,7 +58,7 @@ struct Consolidation {
 }
 
 pub(crate) fn consolidate_code_scanning_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let apply = input
@@ -66,13 +67,13 @@ pub(crate) fn consolidate_code_scanning_tasks(
         .unwrap_or_default();
     let max_groups = bounded_u64(input, "max_groups", DEFAULT_MAX_GROUPS, MAX_GROUPS)? as usize;
 
-    let mut tasks = task::list_tasks_by_tags(runtime, &[CODE_SCANNING_TAG.to_string()])?;
+    let mut tasks = task::list_tasks_by_tags(runtime.stored(), &[CODE_SCANNING_TAG.to_string()])?;
     tasks.sort_by(|left, right| left.id.cmp(&right.id));
 
     let mut skipped = Vec::new();
     let mut sources = Vec::new();
     for task in &tasks {
-        let history = task::get_task_history(runtime, &task.id)?;
+        let history = task::get_task_history(runtime.stored(), &task.id)?;
         match classify(task, &history) {
             Ok(Some(source)) => sources.push(source),
             Ok(None) => {}
@@ -86,7 +87,7 @@ pub(crate) fn consolidate_code_scanning_tasks(
 
     let mut groups = Vec::new();
     for consolidation in consolidations.iter().take(max_groups) {
-        let params = replacement_params(consolidation, &runtime.paths().repo_root);
+        let params = replacement_params(consolidation, &runtime.base().paths().repo_root);
         let mut entry = describe(consolidation, &params);
         if apply {
             apply_one(runtime, consolidation, params, &mut entry)?;
@@ -136,10 +137,10 @@ fn classify(task: &Task, history: &[TaskHistoryEntry]) -> Result<Option<SourceTa
     // entry with no decision consults the single legacy markdown reader;
     // a mismatched decision never falls through to text.
     let (repository, alert) = match CodeScanningAlertEvidence::from_history(history) {
-        Ok(Some(evidence)) => {
-            let repository = evidence.repository.clone();
-            (repository, evidence_to_alert(&evidence))
-        }
+        Ok(Some(evidence)) => (
+            evidence.repository.clone(),
+            CodeScanningFilingAlert::from_evidence(&evidence),
+        ),
         Ok(None) => {
             let Some(parsed) = parse_alert_evidence_legacy(&task.description) else {
                 return Err("unparsable_evidence");
@@ -228,12 +229,8 @@ fn plan(sources: Vec<SourceTask>) -> (Vec<Consolidation>, Vec<Value>) {
 
 /// Cause plus alert number: the identity that maps a grouped alert back to the
 /// task it came from, without assuming alert numbers are unique across causes.
-fn cause_alert_id(repository: &str, alert: &Value) -> String {
-    format!(
-        "{}#{}",
-        cause_key(repository, alert),
-        field(alert, "number")
-    )
+fn cause_alert_id(repository: &str, alert: &CodeScanningFilingAlert) -> String {
+    format!("{}#{}", cause_key(repository, alert), alert.number)
 }
 
 fn union_of<'a>(values: impl Iterator<Item = &'a Vec<String>>) -> Vec<String> {
@@ -250,8 +247,8 @@ fn describe(consolidation: &Consolidation, params: &TaskAddParams) -> Value {
     json!({
         "cause_key": consolidation.group.cause_key,
         "repository": consolidation.repository,
-        "rule_id": field(lead, "rule_id"),
-        "message": field(lead, "message"),
+        "rule_id": lead.rule_id,
+        "message": lead.message,
         "alert_numbers": group_alert_numbers(&consolidation.group),
         "paths": group_paths(&consolidation.group),
         "source_task_ids": consolidation.source_ids,
@@ -271,14 +268,14 @@ fn describe(consolidation: &Consolidation, params: &TaskAddParams) -> Value {
 /// the replacement is already correct, and the next pass sees the leftover as
 /// the sole task for its cause and leaves it alone.
 fn apply_one(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     consolidation: &Consolidation,
     params: TaskAddParams,
     entry: &mut Value,
 ) -> Result<(), OrbitError> {
     for source_id in &consolidation.source_ids {
-        let source = task::get_task(runtime, source_id)?;
-        let history = task::get_task_history(runtime, source_id)?;
+        let source = task::get_task(runtime.stored(), source_id)?;
+        let history = task::get_task_history(runtime.stored(), source_id)?;
         if !matches!(classify(&source, &history), Ok(Some(_))) {
             entry["applied"] = json!(false);
             entry["not_applied_reason"] = json!("source_task_started");
@@ -291,7 +288,7 @@ fn apply_one(
     let mut not_retired = Vec::new();
     for source_id in &consolidation.source_ids {
         let outcome = task::reject_task(
-            runtime,
+            runtime.host(),
             source_id,
             format!("Consolidated into covering task {}", replacement.id),
             Some(format!(
@@ -311,9 +308,9 @@ fn apply_one(
 }
 
 fn replacement_params(consolidation: &Consolidation, repo_root: &std::path::Path) -> TaskAddParams {
-    let snapshot = json!({"repository": {"full_name": consolidation.repository}});
     let mut params = code_group_task_params(&CodeGroupTaskRequest {
-        snapshot: &snapshot,
+        repository: Some(&consolidation.repository),
+        collection_bounds: None,
         group: &consolidation.group,
         covered_siblings: &[],
         repo_root,
@@ -340,15 +337,16 @@ fn replacement_params(consolidation: &Consolidation, repo_root: &std::path::Path
 
 /// LEGACY READER — the single compatibility reader for per-alert tasks
 /// filed before typed evidence existed. It reads a swept task's
-/// `## Alert evidence` block back into the alert shape the group builder
-/// consumes, and `classify` consults it only for a creation history entry
-/// with no decision. New tasks are read from their typed decision.
+/// `## Alert evidence` block directly into [`CodeScanningFilingAlert`], and
+/// `classify` consults it only for a creation history entry with no decision.
+/// New tasks are read from their typed decision.
 ///
 /// Only that section is read, so a later section cannot inject a key, and
 /// every field the cause signature depends on is required — a record edited
 /// past recognition is reported as unparsable instead of being grouped on
 /// partial evidence.
-fn parse_alert_evidence_legacy(description: &str) -> Option<(String, Value)> {
+// compat-until: 2026-11-21 (7ed5cad6cf98, ORB-17633)
+fn parse_alert_evidence_legacy(description: &str) -> Option<(String, CodeScanningFilingAlert)> {
     let fields = evidence_fields(description);
     let text = |key: &str| fields.get(key).cloned();
     let quoted = |key: &str| fields.get(key).and_then(|value| backticks(value));
@@ -365,24 +363,24 @@ fn parse_alert_evidence_legacy(description: &str) -> Option<(String, Value)> {
 
     Some((
         repository,
-        json!({
-            "number": number,
-            "rule_id": rule_id,
-            "rule_name": rule_name,
-            "security_severity": quoted("Security severity")?,
-            "tool_name": tool_name,
-            "tool_version": tool_version,
-            "tool_guid": tool_guid,
-            "message": text("Message")?,
-            "ref": quoted("Ref")?,
-            "commit_sha": quoted("Commit")?,
-            "path": path,
-            "start_line": lines.map(|(start, _)| start),
-            "end_line": lines.map(|(_, end)| end),
-            "created_at": quoted("Created").unwrap_or_default(),
-            "updated_at": quoted("Updated").unwrap_or_default(),
-            "html_url": text("Alert URL").unwrap_or_default(),
-        }),
+        CodeScanningFilingAlert {
+            number,
+            rule_id: rule_id.trim().to_string(),
+            rule_name: rule_name.trim().to_string(),
+            security_severity: quoted("Security severity")?.trim().to_string(),
+            tool_name: tool_name.trim().to_string(),
+            tool_version: tool_version.trim().to_string(),
+            tool_guid: tool_guid.trim().to_string(),
+            message: text("Message")?.trim().to_string(),
+            git_ref: quoted("Ref")?.trim().to_string(),
+            commit_sha: quoted("Commit")?.trim().to_string(),
+            path: path.trim().to_string(),
+            start_line: AlertLine::from_line(lines.map(|(start, _)| start)),
+            end_line: AlertLine::from_line(lines.map(|(_, end)| end)),
+            created_at: quoted("Created").unwrap_or_default().trim().to_string(),
+            updated_at: quoted("Updated").unwrap_or_default().trim().to_string(),
+            html_url: text("Alert URL").unwrap_or_default().trim().to_string(),
+        },
     ))
 }
 

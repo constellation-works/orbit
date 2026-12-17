@@ -34,6 +34,55 @@ pub trait Tool: Send + Sync {
     fn execution_kind(&self) -> ToolExecutionKind {
         ToolExecutionKind::Mutating
     }
+    /// Check `input` against this tool's own input contract without running
+    /// it, and return the fields the contract does not declare. The default
+    /// reads the advertised parameters: a tool that parses its own input
+    /// runs that parse instead.
+    fn check_input(&self, input: &Value) -> Result<Vec<String>, OrbitError> {
+        let schema = self.schema();
+        let Some(fields) = input.as_object() else {
+            return Err(OrbitError::InvalidInput(format!(
+                "{} input must be a JSON object",
+                schema.name
+            )));
+        };
+        let aliases = self.input_aliases();
+        let supplied = |name: &str| {
+            fields.contains_key(name)
+                || aliases
+                    .iter()
+                    .any(|(canonical, alias)| *canonical == name && fields.contains_key(*alias))
+        };
+        if let Some(missing) = schema
+            .parameters
+            .iter()
+            .find(|param| param.required && !supplied(&param.name))
+        {
+            return Err(OrbitError::InvalidInput(format!(
+                "`{}` requires `{}`",
+                schema.name, missing.name
+            )));
+        }
+        Ok(fields
+            .keys()
+            .filter(|field| {
+                !schema.parameters.iter().any(|param| &param.name == *field)
+                    && !aliases.iter().any(|(_, alias)| alias == field)
+            })
+            .cloned()
+            .collect())
+    }
+    /// One sentence saying what a call with `input` would do, for a person
+    /// deciding whether to approve it. Computing it writes nothing. `None`
+    /// for a tool that cannot say.
+    fn preview(&self, _input: &Value) -> Option<String> {
+        None
+    }
+    /// The command line that reaches the same operation, without its
+    /// arguments (`orbit task update`). `None` for a tool with no command.
+    fn cli_spelling(&self) -> Option<String> {
+        None
+    }
     /// Execute with an additional surface check before dispatch. Tools that
     /// own input parsing run the check after field shapes are validated and
     /// before requiring fields; other tools check the original input.

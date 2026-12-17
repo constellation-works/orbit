@@ -188,7 +188,7 @@ impl ForwardMarker {
                 std::process::id(),
                 SEQUENCE.fetch_add(1, Ordering::Relaxed),
             ));
-            match private_dir(&dir) {
+            match orbit_common::fs::io::create_private_dir(&dir) {
                 Ok(()) => return Ok(Self { dir }),
                 Err(error) => last_error = Some(error),
             }
@@ -589,14 +589,6 @@ pub(crate) fn select_local_port(
         None if probe_bindable(preferred_default).is_ok() => Ok(preferred_default),
         None => ephemeral_port(),
     }
-}
-
-/// Create `dir`, failing if it exists; on Unix only its owner may enter it.
-fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir)
 }
 
 /// Wait until `ssh` has bound the local forward, or until it exits.

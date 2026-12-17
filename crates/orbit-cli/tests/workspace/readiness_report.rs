@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tempfile::{TempDir, tempdir};
+use tempfile::{TempDir, tempdir_in};
 
 use crate::git_repo;
 use crate::host_fleet::{Fleet, Install};
@@ -52,7 +52,7 @@ impl Fixture {
         workspace_name: Option<&str>,
         workspace: &[&str],
     ) -> Self {
-        let root = tempdir().expect("fixture root");
+        let root = tempdir_in(test_env::unenclosed_temp_dir()).expect("fixture root");
         let home = root.path().join("home");
         let repo = root.path().join("repo");
         let bare = root.path().join("origin.git");

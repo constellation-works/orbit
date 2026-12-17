@@ -16,8 +16,8 @@ use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_types::task::TaskStatus;
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::stored::locks::lock_context_files_for_task;
 
 /// One pending task reduced to the fields the analysis reads.
@@ -79,12 +79,12 @@ impl LockContentionReport {
 /// context files, and a parent does not inherit a child's footprint, so
 /// bodies and tasks outside `statuses` are not loaded.
 pub fn task_lock_contention(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     statuses: &[TaskStatus],
 ) -> Result<LockContentionReport, OrbitError> {
     let tasks = task::list_task_metadata(rt)?;
-    let repo_root = rt.paths().repo_root.as_path();
-    let unlocked = rt.unlocked_context_paths();
+    let repo_root = rt.base().paths().repo_root.as_path();
+    let unlocked = rt.base().unlocked_context_paths();
     let surfaces: Vec<LockSurface> = tasks
         .iter()
         .filter(|task| statuses.contains(&task.status))
@@ -93,7 +93,10 @@ pub fn task_lock_contention(
             selectors: lock_context_files_for_task(task, repo_root, unlocked),
         })
         .collect();
-    Ok(compute_contention(&surfaces, rt.footprint_lock_modes()))
+    Ok(compute_contention(
+        &surfaces,
+        rt.base().footprint_lock_modes(),
+    ))
 }
 
 /// Whether two lock surfaces would refuse to be held at the same time.

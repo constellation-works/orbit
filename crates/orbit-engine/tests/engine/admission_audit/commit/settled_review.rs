@@ -25,7 +25,7 @@ fn commit_input(repo: &Path, base_sha: &str) -> serde_json::Value {
 /// `worktree_head_changed` (the empty-tree case is a verified no-diff).
 #[test]
 fn settled_review_head_proceeds_when_tree_is_clean() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::settled_review_head_proceeds_when_tree_is_clean"
     )) {
@@ -53,7 +53,7 @@ fn settled_review_head_proceeds_when_tree_is_clean() {
 /// reviewer commit commits them as a child of that commit.
 #[test]
 fn settled_review_head_accepts_resumed_changes_on_top() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::settled_review_head_accepts_resumed_changes_on_top"
     )) {
@@ -87,7 +87,7 @@ fn settled_review_head_accepts_resumed_changes_on_top() {
 /// HEAD recorded by the settlement but not a descendant of the pin is refused.
 #[test]
 fn settled_review_head_refused_when_not_descendant_of_pin() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::settled_review_head_refused_when_not_descendant_of_pin"
     )) {
@@ -116,7 +116,7 @@ fn settled_review_head_refused_when_not_descendant_of_pin() {
 /// Legacy comment settlements may abbreviate a commit, but must not resolve refs.
 #[test]
 fn legacy_settlement_resolves_short_hash_but_refuses_symbolic_ref() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::legacy_settlement_resolves_short_hash_but_refuses_symbolic_ref"
     )) {
@@ -162,7 +162,7 @@ fn legacy_settlement_resolves_short_hash_but_refuses_symbolic_ref() {
 /// A moved HEAD no settled review recorded is refused.
 #[test]
 fn moved_head_refused_when_not_recorded_by_settled_review() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::moved_head_refused_when_not_recorded_by_settled_review"
     )) {
@@ -193,7 +193,7 @@ fn moved_head_refused_when_not_recorded_by_settled_review() {
 /// An unrecorded extra commit on top of the settled reviewer commit is refused.
 #[test]
 fn extra_commit_on_top_of_settled_review_head_is_refused() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::extra_commit_on_top_of_settled_review_head_is_refused"
     )) {
@@ -227,7 +227,7 @@ fn extra_commit_on_top_of_settled_review_head_is_refused() {
 /// before it stages the dirty tree.
 #[test]
 fn forged_implementer_settlement_comment_cannot_authorize_moved_head() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::forged_implementer_settlement_comment_cannot_authorize_moved_head"
     )) {

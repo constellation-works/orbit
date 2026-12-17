@@ -30,15 +30,25 @@ use std::marker::PhantomData;
 
 use crate::Store;
 use crate::contract::{
-    AuditRetentionTable, JournalRetentionCandidates, RetentionIdSource, RetentionSelection,
+    AuditRetentionTable, BacklogForecastCandidates, BacklogForecastKeep,
+    JournalRetentionCandidates, MATURE_MIN_MODEL_VERSION, RetentionIdSource, RetentionSelection,
     RetentionWorkspaceScope, StoreSpace, TaskLockDenialRecord,
 };
-use crate::driver::sqlite::codec::unsigned;
+use crate::driver::sqlite::codec::{stamp, unsigned};
 use crate::store::{Snapshot, Tx};
 
 /// Rows read per blob-reference chunk. Each chunk is its own read, so a scan
 /// never pins one snapshot across the whole history.
 const REFERENCE_SCAN_CHUNK: i64 = 2_000;
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// Payload-measuring queries (size sums, page accounting by object) run
+    /// on this thread. Each one walks a table's rows for a partition or the
+    /// whole host store.
+    pub(crate) static RETENTION_PAYLOAD_SCANS: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+}
 
 /// Terminal states whose pipeline state retention may drop. `held` is
 /// terminal but still resumable by review evidence, so it is absent.
@@ -49,6 +59,32 @@ const ARCHIVABLE_RUN_STATES: [JobRunState; 5] = [
     JobRunState::Cancelled,
     JobRunState::Interrupted,
 ];
+
+/// The rows of one workspace's backlog forecasts retention may delete, as
+/// `workspace_id`, `forecast_at` and the bytes of their stored documents.
+/// Parameters: `?1` workspace, `?2` newest rows kept, `?3` cutoff, `?4`
+/// mature rows kept per model version, `?5` first mature model version. A row
+/// is protected when it is among the workspace's newest or among the newest
+/// rows of its model version that are at least as old as the cutoff. Both
+/// window ranks run over the key and model version only, never the JSON
+/// documents; sizes are read from the survivors by primary key.
+const PRUNABLE_FORECASTS_SQL: &str = "\
+    SELECT r.workspace_id, r.forecast_at, \
+        octet_length(f.inputs_json) + octet_length(f.result_json) \
+            + octet_length(f.tasks_json) AS bytes \
+    FROM ( \
+        SELECT workspace_id, forecast_at, \
+            ROW_NUMBER() OVER (ORDER BY forecast_at DESC) AS recency, \
+            ROW_NUMBER() OVER ( \
+                PARTITION BY model_version, (forecast_at <= ?3 AND model_version >= ?5) \
+                ORDER BY forecast_at DESC) AS cohort_rank, \
+            (forecast_at <= ?3 AND model_version >= ?5) AS mature \
+        FROM backlog_forecasts WHERE workspace_id = ?1) AS r \
+    JOIN backlog_forecasts f \
+        ON f.workspace_id = r.workspace_id AND f.forecast_at = r.forecast_at \
+    WHERE r.recency > ?2 AND r.forecast_at < ?3 \
+        AND NOT (r.mature AND r.cohort_rank <= ?4) \
+    ORDER BY r.forecast_at";
 
 /// One workspace's prunable journal rows: applied before `?2`, less each
 /// task's newest applied row. The index on `(workspace_id, state, created_at)`
@@ -187,6 +223,26 @@ impl<'a, 'tx> RetentionRepository<'a, Tx<'tx>> {
         }
     }
 
+    /// Delete the named backlog forecast rows by primary key. No ranking or
+    /// scan runs here: [`Self::backlog_forecast_candidates`] chose the keys
+    /// by a read, and the caller chunks the slice. Returns how many went.
+    pub fn delete_backlog_forecast_rows(
+        &self,
+        keys: &[(String, String)],
+    ) -> Result<usize, OrbitError> {
+        let mut delete = self
+            .conn
+            .prepare("DELETE FROM backlog_forecasts WHERE workspace_id = ?1 AND forecast_at = ?2")
+            .map_err(sqlite_store_error)?;
+        let mut removed = 0;
+        for (workspace_id, forecast_at) in keys {
+            removed += delete
+                .execute(params![workspace_id, forecast_at])
+                .map_err(sqlite_store_error)?;
+        }
+        Ok(removed)
+    }
+
     /// Delete the named journal rows that are still `applied`. Returns how
     /// many went. No limit applies: every ID in `journal_ids` is processed,
     /// so the caller chunks the slice.
@@ -210,6 +266,53 @@ impl<'a, 'tx> RetentionRepository<'a, Tx<'tx>> {
 }
 
 impl<Access> RetentionRepository<'_, Access> {
+    /// Payload in recent audit, run-state and journal rows on this host.
+    /// This lower bound excludes indexes, row overhead and other tables.
+    pub fn recent_payload_bytes(
+        &self,
+        audit: DateTime<Utc>,
+        runs: DateTime<Utc>,
+        journal: DateTime<Utc>,
+    ) -> Result<u64, OrbitError> {
+        count_payload_scans(1);
+        self.conn.query_row(
+            "SELECT (SELECT COALESCE(SUM(octet_length(payload_json)), 0) FROM v2_audit_events WHERE ts >= ?1) + \
+             (SELECT COALESCE(SUM(octet_length(command) + COALESCE(octet_length(arguments_json), 0) + COALESCE(octet_length(stdout_truncated), 0) + COALESCE(octet_length(stderr_truncated), 0) + COALESCE(octet_length(error_message), 0) + octet_length(working_directory)), 0) FROM audit_events WHERE timestamp >= ?1) + \
+             (SELECT COALESCE(SUM(octet_length(s.pipeline_state_json)), 0) FROM job_run_states s JOIN job_runs r ON r.workspace_id = s.workspace_id AND r.run_id = s.run_id WHERE COALESCE(r.finished_at, r.created_at) >= ?2) + \
+             (SELECT COALESCE(SUM(octet_length(intent_json)), 0) FROM task_commit_journal WHERE COALESCE(applied_at, created_at) >= ?3)",
+            params![audit.to_rfc3339(), runs.to_rfc3339(), journal.to_rfc3339()],
+            |row| row.get::<_, i64>(0),
+        ).map(unsigned).map_err(sqlite_store_error)
+    }
+
+    /// Allocated SQLite pages by table or index, largest first. This includes
+    /// index and overflow pages, unlike the retention payload estimates.
+    pub fn largest_objects(&self) -> Result<Vec<(String, u64)>, OrbitError> {
+        count_payload_scans(1);
+        let mut stmt = self.conn.prepare(
+            "SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name ORDER BY bytes DESC LIMIT 5",
+        ).map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, unsigned(row.get::<_, i64>(1)?)))
+            })
+            .map_err(sqlite_store_error)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(sqlite_store_error)
+    }
+
+    /// Selected large workspace payloads, including retained rows. This is a
+    /// lower bound, not an allocation or a share of indexes and other tables.
+    pub fn workspace_payload_bytes(&self, workspace_id: &str) -> Result<u64, OrbitError> {
+        count_payload_scans(1);
+        self.conn.query_row(
+            "SELECT (SELECT COALESCE(SUM(octet_length(payload_json)), 0) FROM v2_audit_events WHERE workspace_id = ?1) + \
+             (SELECT COALESCE(SUM(octet_length(pipeline_state_json)), 0) FROM job_run_states WHERE workspace_id = ?1) + \
+             (SELECT COALESCE(SUM(octet_length(intent_json)), 0) FROM task_commit_journal WHERE workspace_id = ?1)",
+            [workspace_id], |row| row.get::<_, i64>(0),
+        ).map(unsigned).map_err(sqlite_store_error)
+    }
+
     /// All lock-conflict attempts in one workspace, independent of audit
     /// retention.
     pub fn task_lock_denials(
@@ -227,7 +330,7 @@ impl<Access> RetentionRepository<'_, Access> {
             let timestamp: String = row.get(1)?;
             Ok(TaskLockDenialRecord {
                 execution_id: row.get(0)?,
-                timestamp: crate::parse_timestamp(&timestamp)?,
+                timestamp: crate::parse_timestamp_column(&timestamp, 1)?,
                 job_run_id: row.get(2)?,
                 arguments_json: row.get(3)?,
             })
@@ -255,8 +358,9 @@ impl<Access> RetentionRepository<'_, Access> {
         let conn = self.conn;
         let cutoff = cutoff.to_rfc3339();
         let (rows, bytes) = match table {
-            AuditRetentionTable::Command => conn
-                .query_row(
+            AuditRetentionTable::Command => {
+                count_payload_scans(1);
+                conn.query_row(
                     "SELECT COUNT(*), COALESCE(SUM( \
                          octet_length(command) + COALESCE(octet_length(arguments_json), 0) \
                          + COALESCE(octet_length(stdout_truncated), 0) \
@@ -267,7 +371,8 @@ impl<Access> RetentionRepository<'_, Access> {
                     params![cutoff],
                     |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
                 )
-                .map_err(sqlite_store_error)?,
+                .map_err(sqlite_store_error)?
+            }
             AuditRetentionTable::Run => sum_scoped(
                 conn,
                 &scope_ids(scope),
@@ -296,6 +401,52 @@ impl<Access> RetentionRepository<'_, Access> {
         Ok(selection(rows, bytes))
     }
 
+    /// Backlog forecast rows in `scope` older than `cutoff`, except what
+    /// `keep` protects: each workspace's newest rows whatever their age, so a
+    /// long idle stretch never empties what scoring reads, and its newest
+    /// mature rows per model version, the cohorts live calibration reads.
+    /// Scoring and calibration read each workspace's newest rows, the 90-day
+    /// window behind them and, per model version, a bounded sample of the
+    /// rows at least 90 days old, so the retained horizon must cover all
+    /// three. The rows come back as primary keys with their byte size, oldest
+    /// first within each id, ranked here once by a read so no write
+    /// transaction ranks or sorts a partition.
+    pub fn backlog_forecast_candidates(
+        &self,
+        scope: RetentionWorkspaceScope<'_>,
+        cutoff: DateTime<Utc>,
+        keep: BacklogForecastKeep,
+    ) -> Result<BacklogForecastCandidates, OrbitError> {
+        let cutoff = stamp(cutoff);
+        let newest = i64::try_from(keep.newest).unwrap_or(i64::MAX);
+        let mature = i64::try_from(keep.mature_per_version).unwrap_or(i64::MAX);
+        let mut stmt = self
+            .conn
+            .prepare(PRUNABLE_FORECASTS_SQL)
+            .map_err(sqlite_store_error)?;
+        let mut candidates = BacklogForecastCandidates::default();
+        for id in scope_ids(scope) {
+            let rows = stmt
+                .query_map(
+                    params![id, newest, cutoff, mature, MATURE_MIN_MODEL_VERSION],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                        ))
+                    },
+                )
+                .map_err(sqlite_store_error)?;
+            for row in rows {
+                let (workspace_id, forecast_at, bytes) = row.map_err(sqlite_store_error)?;
+                candidates.keys.push((workspace_id, forecast_at));
+                candidates.bytes += unsigned(bytes);
+            }
+        }
+        Ok(candidates)
+    }
+
     /// `applied` task commit journal rows in `scope` settled before `cutoff`,
     /// except each task's newest applied row. Recovery replays only
     /// `prepared` and `committed` rows, so neither is ever selected, and
@@ -311,7 +462,9 @@ impl<Access> RetentionRepository<'_, Access> {
             .prepare(JOURNAL_CANDIDATES_SQL)
             .map_err(sqlite_store_error)?;
         let mut candidates = JournalRetentionCandidates::default();
-        for workspace_id in scope_ids(scope) {
+        let ids = scope_ids(scope);
+        count_payload_scans(ids.len());
+        for workspace_id in ids {
             let rows = stmt
                 .query_map(params![workspace_id, cutoff], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -447,14 +600,53 @@ pub fn visit_blob_reference_text(
         &[],
         visit,
     )?;
+    let mut decode_error = None;
     scan_chunks(
         store,
         "job_run_states",
         "SELECT rowid, pipeline_state_json FROM job_run_states \
          WHERE rowid > ?1 AND rowid <= ?3 ORDER BY rowid LIMIT ?2",
         &[],
-        visit,
-    )
+        &mut |text| {
+            visit(text);
+            if !text.contains("\"terminal_pipeline_compressed\"") {
+                return;
+            }
+            let parsed = match serde_json::from_str::<serde_json::Value>(text) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    decode_error = Some(error.to_string());
+                    return;
+                }
+            };
+            if parsed
+                .get("terminal_pipeline_compressed")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+            {
+                match serde_json::from_str::<orbit_types::workflow::PipelineState>(text)
+                    .and_then(|state| serde_json::to_string(&state.pipeline))
+                {
+                    Ok(pipeline) => visit(&pipeline),
+                    Err(error) => decode_error = Some(error.to_string()),
+                }
+            }
+        },
+    )?;
+    if let Some(error) = decode_error {
+        return Err(OrbitError::Store(format!(
+            "cannot scan compressed pipeline for blob references: {error}"
+        )));
+    }
+    Ok(())
+}
+
+/// Count `scans` payload-measuring queries on this thread, under test support.
+fn count_payload_scans(scans: usize) {
+    #[cfg(any(test, feature = "test-support"))]
+    RETENTION_PAYLOAD_SCANS.with(|count| count.set(count.get() + scans as u64));
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = scans;
 }
 
 fn selection(rows: i64, bytes: i64) -> RetentionSelection {
@@ -485,6 +677,7 @@ fn distinct_workspace_ids(
         RetentionIdSource::RunAudit => "SELECT DISTINCT workspace_id FROM v2_audit_events",
         RetentionIdSource::JobRuns => "SELECT DISTINCT workspace_id FROM job_runs",
         RetentionIdSource::CommitJournal => "SELECT DISTINCT workspace_id FROM task_commit_journal",
+        RetentionIdSource::BacklogForecast => "SELECT DISTINCT workspace_id FROM backlog_forecasts",
     };
     let mut stmt = conn.prepare(sql).map_err(sqlite_store_error)?;
     stmt.query_map([], |row| row.get::<_, String>(0))
@@ -500,6 +693,7 @@ fn sum_scoped(
     cutoff: &str,
     sql: &str,
 ) -> Result<(i64, i64), OrbitError> {
+    count_payload_scans(ids.len());
     let mut rows = 0i64;
     let mut bytes = 0i64;
     for id in ids {

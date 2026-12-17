@@ -5,9 +5,10 @@ use orbit_tools::plugin::{PluginSourceRequest, resolve_plugin_source};
 const PIN_LABEL: &str = "the `.orbit/plugins.yaml` pin for 'demo'";
 
 /// A source with no pinned digest, as `orbit plugin add <path>` supplies one.
-fn unpinned(source: &str) -> PluginSourceRequest<'_> {
+fn unpinned<'a>(source: &'a str, scratch_root: &'a std::path::Path) -> PluginSourceRequest<'a> {
     PluginSourceRequest {
         source,
+        scratch_root,
         expected_digest: None,
         digest_origin: PIN_LABEL,
     }
@@ -74,9 +75,12 @@ fn unsafe_git_sources_are_refused_before_git_is_spawned() {
         "git+-uplugin",
         "git+https://example.com/demo.git#-upload-pack=payload",
     ] {
-        let error = resolve_plugin_source(&orbit_common::Env::capture(), &unpinned(source))
-            .expect_err("unsafe Git source must be refused")
-            .to_string();
+        let error = resolve_plugin_source(
+            &orbit_common::Env::capture(),
+            &unpinned(source, args_capture.parent().unwrap()),
+        )
+        .expect_err("unsafe Git source must be refused")
+        .to_string();
         assert!(
             error.contains(source),
             "refusal must name the source entry {source:?}: {error}"

@@ -612,17 +612,20 @@ pub(super) fn read_pipeline_worker_log_tail_at_size(file: &mut File, len: u64) -
     }
 }
 
+// `File::set_permissions` is fchmod on the open descriptor, so the mode is never
+// re-resolved by path.
 #[cfg(unix)]
 fn restrict_pipeline_worker_log_directory(directory: &File, path: &Path) -> Result<(), OrbitError> {
-    if unsafe { libc::fchmod(directory.as_raw_fd(), 0o700) } < 0 {
-        let error = std::io::Error::last_os_error();
-        Err(OrbitError::Io(format!(
-            "restrict pipeline worker log directory '{}': {error}",
-            path.display()
-        )))
-    } else {
-        Ok(())
-    }
+    use std::os::unix::fs::PermissionsExt;
+
+    directory
+        .set_permissions(std::fs::Permissions::from_mode(0o700))
+        .map_err(|error| {
+            OrbitError::Io(format!(
+                "restrict pipeline worker log directory '{}': {error}",
+                path.display()
+            ))
+        })
 }
 
 #[cfg(not(unix))]
@@ -632,15 +635,15 @@ fn restrict_pipeline_worker_log_directory(_path: &Path) -> Result<(), OrbitError
 
 #[cfg(unix)]
 fn restrict_pipeline_worker_log_file(file: &File, path: &Path) -> Result<(), OrbitError> {
-    if unsafe { libc::fchmod(file.as_raw_fd(), 0o600) } < 0 {
-        let error = std::io::Error::last_os_error();
-        Err(OrbitError::Io(format!(
-            "restrict pipeline worker log '{}': {error}",
-            path.display()
-        )))
-    } else {
-        Ok(())
-    }
+    use std::os::unix::fs::PermissionsExt;
+
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))
+        .map_err(|error| {
+            OrbitError::Io(format!(
+                "restrict pipeline worker log '{}': {error}",
+                path.display()
+            ))
+        })
 }
 
 #[cfg(not(unix))]

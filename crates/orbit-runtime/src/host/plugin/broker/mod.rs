@@ -33,17 +33,22 @@ pub use protocol::{BrokerRequest, EntryPoint};
 pub use socket::sweep_orphaned;
 
 /// One set of built-in tools a broker runs besides plugin tools (design §3):
-/// the read-only `github.*` discovery surface. The other is a claimed
+/// the read-only `github.*` discovery surface (CI runs, pull requests and a
+/// pull request's delivery evidence, tags and a branch's required checks). The other is a claimed
 /// worker's owner calls, `orbit_types::tool::CLAIMED_OWNER_TOOLS`. Each runs `gh` with the host
 /// account's credentials, which every agent sandbox masks, so a confined
 /// agent can reach them only through the host. The list is closed: nothing
 /// that changes GitHub is ever brokered.
-const HOST_CREDENTIALED_READS: [&str; 5] = [
+const HOST_CREDENTIALED_READS: [&str; 9] = [
     "github.auth.status",
+    "github.pr.delivery",
     "github.pr.list",
+    "github.pr.state",
+    "github.ref.checks",
     "github.run.list",
     "github.run.logs",
     "github.run.view",
+    "github.tag.list",
 ];
 
 /// The built-in a sandboxed resident cycle starts a leaf run through. The
@@ -180,6 +185,22 @@ impl PluginBroker {
     }
 }
 
+impl Drop for PluginBroker {
+    fn drop(&mut self) {
+        self.anchor.close();
+        drop(self.server.take());
+        if let Err(error) = self.socket.remove() {
+            tracing::warn!(
+                target: "orbit.plugin_broker",
+                run_id = %self.run_id,
+                dir = %self.socket.dir().display(),
+                error = %error,
+                "could not remove the plugin broker socket directory"
+            );
+        }
+    }
+}
+
 impl PluginBrokerHandle for PluginBroker {
     fn socket_path(&self) -> &Path {
         self.socket.socket_path()
@@ -199,19 +220,14 @@ impl PluginBrokerHandle for PluginBroker {
     }
 }
 
-impl Drop for PluginBroker {
-    fn drop(&mut self) {
-        self.anchor.close();
-        drop(self.server.take());
-        if let Err(error) = self.socket.remove() {
-            tracing::warn!(
-                target: "orbit.plugin_broker",
-                run_id = %self.run_id,
-                dir = %self.socket.dir().display(),
-                error = %error,
-                "could not remove the plugin broker socket directory"
-            );
-        }
+impl crate::Host {
+    /// Each provider launch owns its socket and peer anchor until teardown.
+    pub fn plugin_broker(
+        &self,
+        run_id: &str,
+        dispatch: Arc<dyn BrokerDispatch>,
+    ) -> Result<PluginBroker, OrbitError> {
+        PluginBroker::start(&self.base().global_root(), run_id, dispatch)
     }
 }
 

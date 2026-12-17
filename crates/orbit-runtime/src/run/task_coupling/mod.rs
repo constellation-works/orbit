@@ -6,13 +6,15 @@ mod reservation_cleanup;
 
 use orbit_types::task::TaskHistoryEntry;
 
+use crate::stored::Stored;
+
 pub use reservation_cleanup::StaleTaskReservation;
 
 /// History event a final-recovery requeue records; cleanup preserves that
 /// decision and the applier counts these events toward its requeue bound.
 pub const FINAL_RECOVERY_REQUEUED_EVENT: &str = "final_recovery_requeued";
 
-impl crate::RuntimeKernel {
+impl Stored {
     /// Whether a task's linked run may be read from this machine's store.
     ///
     /// Run IDs are machine-local. An explicit binding must match this

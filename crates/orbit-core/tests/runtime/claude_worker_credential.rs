@@ -10,7 +10,7 @@ use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::SubmissionKind;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::unit::distributed::WorkspacePullRequest;
 use orbit_types::workflow::JobRunTrigger;
 use serde_json::{Value, json};
@@ -24,7 +24,7 @@ const CONFIG: &str = "[crews.writer]\nmodel = \"writer-model\"\nprovider = \"cla
 
 const REMEDY_MARK: &str = "setup-token";
 
-fn submit(runtime: &OrbitRuntime, allowed: &[String]) -> Result<(), OrbitError> {
+fn submit(runtime: &Run, allowed: &[String]) -> Result<(), OrbitError> {
     orbit_core::app::run::submit_workspace_auto_run(
         runtime,
         orbit_core::app::run::AutoDrainRequest {
@@ -49,7 +49,7 @@ fn submit(runtime: &OrbitRuntime, allowed: &[String]) -> Result<(), OrbitError> 
 /// Admit a drain that must not be refused. The shipped worker cannot start in
 /// this fixture, so an admitted submission persists its run and then reports
 /// that spawn failure.
-fn admit(runtime: &OrbitRuntime, allowed: &[String]) {
+fn admit(runtime: &Run, allowed: &[String]) {
     match submit(runtime, allowed) {
         Ok(()) => {}
         Err(OrbitError::Execution(message)) if message.contains("spawn pipeline worker") => {}
@@ -59,7 +59,7 @@ fn admit(runtime: &OrbitRuntime, allowed: &[String]) {
 
 /// The input of the newest drain run, which an admitted submission persists
 /// even though its worker never starts.
-fn drain_input(runtime: &OrbitRuntime) -> Value {
+fn drain_input(runtime: &Run) -> Value {
     orbit_core::app::run::list_job_runs(
         runtime,
         JobRunListParams {
@@ -78,7 +78,7 @@ fn drain_input(runtime: &OrbitRuntime) -> Value {
 
 /// How many drain runs have been persisted, so a test can tell that an
 /// admission added its own run rather than reading back an earlier one.
-fn drain_run_count(runtime: &OrbitRuntime) -> usize {
+fn drain_run_count(runtime: &Run) -> usize {
     orbit_core::app::run::list_job_runs(
         runtime,
         JobRunListParams {
@@ -91,7 +91,7 @@ fn drain_run_count(runtime: &OrbitRuntime) -> usize {
     .len()
 }
 
-fn remedy_warnings(runtime: &OrbitRuntime) -> usize {
+fn remedy_warnings(runtime: &Run) -> usize {
     orbit_core::app::run::submission_notices(runtime, SubmissionKind::Drain)
         .warnings()
         .iter()

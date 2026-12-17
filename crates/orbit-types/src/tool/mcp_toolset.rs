@@ -325,9 +325,28 @@ impl McpRole {
         }
     }
 
+    /// Individual tools this role serves beyond its toolsets, by canonical
+    /// name. They are granted like a `tool:<name>` selection entry, so the
+    /// rest of their toolset stays unserved. The operator role serves
+    /// `orbit.resident.control` alone, so an operator-authorized session can
+    /// pause, resume, stop or wake a mandate without taking on the resident
+    /// toolset's grant, relay, show, list and checkpoint tools.
+    pub fn tools(self) -> &'static [&'static str] {
+        match self {
+            Self::Operator => &["orbit.resident.control"],
+            Self::Manager | Self::Resident | Self::Agent | Self::Reader => &[],
+        }
+    }
+
     /// Whether this role's surface includes `toolset`.
     pub fn includes(self, toolset: McpToolset) -> bool {
         toolset == McpToolset::Core || self.toolsets().contains(&toolset)
+    }
+
+    /// Whether this role serves the tool `name` (canonical spelling) of
+    /// `toolset`, by that toolset or by [`Self::tools`].
+    pub fn serves_tool(self, toolset: McpToolset, name: &str) -> bool {
+        self.includes(toolset) || self.tools().contains(&name)
     }
 
     fn known_names() -> String {
@@ -372,12 +391,6 @@ pub struct McpToolsetSelection {
     run_bound_tools: BTreeSet<String>,
 }
 
-impl Default for McpToolsetSelection {
-    fn default() -> Self {
-        Self::default_only()
-    }
-}
-
 impl McpToolsetSelection {
     /// The surface with no role: core and the default tier.
     pub fn default_only() -> Self {
@@ -409,7 +422,11 @@ impl McpToolsetSelection {
         Self {
             enabled,
             role: Some(role),
-            explicit_tools: BTreeSet::new(),
+            explicit_tools: role
+                .tools()
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect(),
             run_bound_tools: BTreeSet::new(),
         }
     }
@@ -560,6 +577,11 @@ impl McpToolsetSelection {
             .chain(
                 self.explicit_tools
                     .iter()
+                    .filter(|name| {
+                        !self
+                            .role
+                            .is_some_and(|role| role.tools().contains(&name.as_str()))
+                    })
                     .map(|name| format!("tool:{name}")),
             )
             .collect::<Vec<_>>();
@@ -568,5 +590,11 @@ impl McpToolsetSelection {
             (true, None) => Some("default".to_string()),
             (true, Some(_)) => None,
         }
+    }
+}
+
+impl Default for McpToolsetSelection {
+    fn default() -> Self {
+        Self::default_only()
     }
 }

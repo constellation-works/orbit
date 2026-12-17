@@ -23,7 +23,9 @@ pub(super) const PROVIDER_FAILURE_PREDICATES: [fn(&str) -> bool; 5] = [
 /// frame. Parse one value at a time to preserve valid multiline frames. On an
 /// error, skip the malformed record's first line, since the parser may have
 /// read into a following valid frame before discovering the error.
-pub(in super::super) fn stdout_frames(stdout: &[u8]) -> impl Iterator<Item = Value> + '_ {
+pub(in crate::activity_job::cli_runner::orchestrator) fn stdout_frames(
+    stdout: &[u8],
+) -> impl Iterator<Item = Value> + '_ {
     let mut rest = stdout;
     std::iter::from_fn(move || {
         loop {
@@ -250,7 +252,7 @@ pub(super) fn provider_result_terminal_error(provider: &str, stdout: &[u8]) -> O
 /// The failure a provider wrote in its own control-plane `frame`, never
 /// assistant or tool text, and never an Orbit envelope, which describes the
 /// work rather than the provider.
-pub(in super::super) fn provider_failure<'a>(
+pub(in crate::activity_job::cli_runner::orchestrator) fn provider_failure<'a>(
     provider: &str,
     frame: &'a Value,
 ) -> Option<&'a Value> {

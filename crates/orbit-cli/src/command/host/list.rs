@@ -13,11 +13,18 @@ pub struct HostListArgs {
     pub no_probe: bool,
 }
 
-pub(super) fn execute(args: HostListArgs, global_root: &Path) -> CommandOut {
-    run(Command::List {
-        global_root: global_root.to_path_buf(),
-        probe: !args.no_probe,
-    })
+pub(super) fn execute(
+    env: &orbit_common::Env,
+    args: HostListArgs,
+    global_root: &Path,
+) -> CommandOut {
+    run(
+        env,
+        Command::List {
+            global_root: global_root.to_path_buf(),
+            probe: !args.no_probe,
+        },
+    )
 }
 
 /// A table of the hosts; `orbit host show` has each one's full detail.

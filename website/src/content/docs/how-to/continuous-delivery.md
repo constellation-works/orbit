@@ -1,12 +1,18 @@
 ---
 title: Run a delivery window
-description: "Prepare and approve tasks, check readiness, run a time-bounded drain, retune or stop it, and recover failures."
+description: "Prepare and approve tasks, check readiness, run a time-bounded drain, retune or stop it, and clean up worktrees."
+reader: "an operator running a backlog through an Orbit delivery window"
+question: "how do I run a delivery window?"
 ---
 
-A delivery window drains your approved backlog for a set time. Orbit starts
-backlog tasks in parallel until the window closes; work already in flight
-finishes. Starting a window returns a run ID, not finished work, so check each
-task's status before you treat it as delivered.
+Run a delivery window to drain your approved backlog in parallel for a set
+time. Orbit starts backlog tasks until the window closes, and work already in
+flight finishes.
+
+Starting a window returns a run ID, not finished work. Check each task's status
+before you treat it as delivered. For failure recovery, see
+[Recover a failed delivery](/how-to/recover-delivery/). For automatic restarts,
+see [Keep a drain running](/how-to/standing-drain/).
 
 Each step gives the [dashboard](/how-to/dashboard/) or agent route, then the
 CLI. To drain the same workspace from a second machine, see
@@ -42,9 +48,8 @@ Without task IDs, the pilot picks up `proposed` and `backlog` tasks whose
 `context_files` is empty or whose complexity is unassessed. Name a task ID to
 audit it again.
 
-Before you approve, check the pilot run and the context files it applied: in
-the dashboard, **Jobs › History** and the task's **context files** in
-**Tasks**; from the CLI:
+Before you approve, check the pilot run and the context files it applied. Use
+**Jobs › History** and **Tasks** in the dashboard, or the CLI:
 
 ```bash
 orbit run history -j task_pilot_pipeline
@@ -52,22 +57,100 @@ orbit run show "$PILOT_RUN_ID"
 orbit task show "$TASK_ID" --fields status,context_files
 ```
 
+### Pilot notes
+
+A workspace can have the pilot write a short note on a task under each label the
+workspace names, and leave a label out when it has nothing to say. Notes sit in
+the assessment beside the context files and complexity. Read them as advice: they
+cannot change the assessment's findings, approve a task or hold one.
+
+Map each label to a committed instruction file in the workspace's
+`config.toml`:
+
+```toml
+[workflow.pilot_notes.review_focus]
+instruction = "instructions/review-focus.md"
+
+[workflow.pilot_notes.global_note]
+instruction = false # switch off a note with this label from global config
+```
+
+- A label starts with a lowercase ASCII letter, then uses only lowercase
+  letters, digits, `_` or `-`, and is at most 32 characters.
+- `instruction` is a repository-relative path with `/` separators, with no `..`
+  and no absolute path. The file is at most 4 KiB, valid UTF-8 and not blank.
+- The pilot reads the file from the commit it prepares against, not from your
+  worktree, so commit the file before you pilot.
+- A workspace table replaces the global table with the same label. A workspace
+  allows at most four active notes.
+
+A bad label, a fifth active note or a bad path is a config error. A missing,
+empty, oversized or non-UTF-8 file switches off only its own label for that run,
+and the pilot still runs. `orbit doctor --check pilot-notes` finds unusable
+files. Edit `config.toml` directly: `orbit config get` and `orbit config set` do
+not handle this table.
+
+The pilot receives each file's text under a `Pilot notes` section of its prompt
+and returns at most one note per label. Each note is plain text of up to 1 KiB.
+Orbit drops a returned note, without an error, when it is a fifth or later note,
+names an unknown label, repeats a label (the first stands), is empty, is too
+large or is not plain text. A later pilot replaces the notes of the previous
+assessment as a whole.
+
+To read the notes:
+
+- **CLI:** `orbit task show "$TASK_ID"` prints a `Pilot notes:` block after the
+  comments, with one bullet per note as `label: text`. `--fields pilot_notes`
+  returns the same notes as JSON: `[]` when the latest assessment has none, and
+  `null` when the task has no assessment.
+- **Run:** `orbit run show "$PILOT_RUN_ID"` lists a `Pilot notes:` line for each
+  pilot dispatch, naming each label's file and the revision it was read at. It
+  does not print the note text.
+- **Dashboard:** the pilot's comment on a task shows its summary, with each
+  note beneath it under its label.
+- **Audit:** `activity.pilot_notes_applied` records each label's file, revision,
+  SHA-256 and size, or why the label was switched off. It never records the
+  text.
+
+Orbit never reads what a note says. Admission, attention, the drain and
+freshness ignore notes, so a note never holds a task, approves one or makes a
+piloted task stale. Check the pilot run and its context files before you
+approve, as above.
+
 ### If you edit a piloted task
 
 Editing the description or acceptance criteria makes the assessment stale.
-Dispatch holds the task as `pilot_assessment_stale` until a fresh pilot
-completes, unless the task carries `no-diff-expected` or `no-diff-needed`:
-a no-diff task's result lies outside the repository, so its pilot assessment
-no longer applies and holds nothing, `host_operational` included. An operator
-can also skip pilot admission with the `no-pilot` tag, which bypasses a stale
-assessment and ordinary findings but not a current `host_operational` hold.
-The routine and the drain queue that pilot themselves, but neither pilots a
-no-diff task. So does an
-edit to `context_files` by a person or an agent session on a `proposed` or
-`backlog` task whose latest assessment holds a warning or an admission hold,
-the usual answer to a scope or footprint finding. A comment, a plan or
-execution-summary update, the pilot's own selector writes and the selectors a
-run adds do not queue a pilot, and an edit to any other field does not either.
+Dispatch also holds a task as `pilot_assessment_stale` when its latest pilot
+receipt predates Orbit's shipped feasibility rules. A fresh assessment clears
+the stale hold; an authorized operator can also bypass it with `no-pilot`.
+
+Tasks tagged `no-diff-expected` or `no-diff-needed` are exempt. A no-diff
+task's result lies outside the repository, so its pilot assessment no longer
+applies and holds nothing, `host_operational` included.
+
+An operator can also skip pilot admission with the `no-pilot` tag. It bypasses
+a stale assessment and ordinary findings, but not a current `host_operational`
+hold.
+
+The routine and the drain queue a fresh pilot when:
+
+- you edit the description or acceptance criteria of a task without a no-diff
+  tag; or
+- Orbit's shipped pilot feasibility rules change and the latest receipt lacks
+  the current rules digest; or
+- a person or an agent session edits `context_files` on a `proposed` or
+  `backlog` task whose latest assessment holds a warning or an admission hold
+  (the usual answer to a scope or footprint finding).
+
+Scheduled discovery and an `--approve-proposed` drain also queue a fresh pilot
+when the feasibility-rule digest is outdated and no live claim holds the task.
+If a requested re-check finds outdated feasibility rules, it runs a full
+assessment with `mode_reason: feasibility_rules_changed`.
+
+Neither the routine nor the drain pilots a no-diff task. A comment, a plan or
+execution-summary update, the pilot's own selector writes, the selectors a run
+adds, and edits to any other field do not queue a pilot.
+
 An operator can request one on the owner:
 
 ```bash
@@ -75,29 +158,31 @@ orbit task repilot "$TASK_ID"
 orbit task repilot "$TASK_ID" --full   # reassess everything, not only the held findings
 ```
 
-The request is refused while a pilot or a delivery holds the task, for a
-human crew, and on a replica checkout. It is also refused for a task tagged
-`no-diff-expected`, `no-diff-needed`, or `no-pilot`: an operator can pilot
-such a task anyway with `orbit task repilot "$TASK_ID" --force`.
+The request is refused while a pilot or a delivery holds the task, for a human
+crew, and on a replica checkout. It is also refused for a task tagged
+`no-diff-expected`, `no-diff-needed`, or `no-pilot`. An operator can pilot such
+a task anyway with `orbit task repilot "$TASK_ID" --force`.
 
 ### If the pilot holds a task
 
 The pilot holds a task whose criteria the implementing agent cannot satisfy.
-Read the finding in the pilot run (`orbit run show "$PILOT_RUN_ID"`) or in the
-task details under the dashboard's [Tasks view](/how-to/dashboard/#tasks).
+Read the finding in `orbit run show "$PILOT_RUN_ID"` or in the task details
+under the dashboard's [Tasks view](/how-to/dashboard/tasks/#tasks).
 
 | Finding | Cause | Fix |
 |---|---|---|
 | `utility_warnings` | A criterion needs evidence the agent cannot produce, such as an owner-only audit report. | Rewrite it to a check the agent can repeat, for example "Run `npm run check` and record the outcome". Keep owner-only evidence as a separate operator validation. |
 | `start_prerequisites` | The task says not to start until something else happens. | Record a dependency on the real task, or set `not_before` for a known start time. |
 
-After you add the evidence, rewrite the criterion or fix the task's
-`context_files`, the next pilot pass reassesses the task on its own; a comment
-does not. An operator can also run `orbit task repilot "$TASK_ID"`. To clear the hold from the dashboard, see
-[Clear a pilot admission hold](/how-to/dashboard/#clear-a-pilot-admission-hold).
-An operator can skip an ordinary pilot-admission hold with the `no-pilot`
-tag; a current host-operational hold stays. See
-[Skip pilot in Readiness](/how-to/dashboard/#skip-pilot-in-readiness).
+After you add the evidence, rewrite the criterion, or fix `context_files`, the
+next pilot pass reassesses the task on its own. A comment does not. An operator
+can also run `orbit task repilot "$TASK_ID"`.
+
+To clear the hold from the dashboard, see
+[Clear a pilot admission hold](/how-to/dashboard/tasks/#clear-a-pilot-admission-hold).
+An operator can skip an ordinary pilot-admission hold with the `no-pilot` tag,
+though a current host-operational hold stays; see
+[Skip pilot in Readiness](/how-to/dashboard/tasks/#skip-pilot-in-readiness).
 
 ## 2. Authorize the backlog
 
@@ -122,9 +207,13 @@ orbit run auto --for 4h --approve-proposed
 ```
 
 While the window is open, the drain pilots and approves `proposed` tasks,
-including tasks filed after it starts. A task qualifies when it has context
-files and an assessed complexity, or the `no-diff-expected` tag, and its pilot
-reports no duplicate, already-landed, conflict or warning finding.
+including tasks filed after it starts. A task qualifies when it has
+`context_files` and an assessed complexity, and its pilot reports no
+duplicate, already-landed, conflict, or warning finding. A proposal already
+carrying `no-diff-expected` or `no-diff-needed` does not qualify: it stays
+`proposed` with no pilot, no hold, and no warning. A task the approving pilot
+itself tags `no-diff-expected` during its assessment still completes that
+approval.
 
 - Tasks tagged `no-auto-approve` or `no-drain` stay `proposed` until a human
   approves them.
@@ -141,12 +230,12 @@ Readiness is a read-only snapshot of what a window would start now and why the
 rest would wait. It reserves nothing, so an eligible task is not guaranteed to
 start.
 
-- **Dashboard:** the Tasks dock's **Drain** tab shows eligible and waiting
-  counts and the slots in use. The task list's **Backlog** card sorts tasks
-  into **Eligible now**, **Waiting on locks**, **Waiting on capacity** and
-  **Waiting, other**; each row's tooltip names what it waits on. The **In
-  progress** card counts the files running tasks have locked, and a running
-  row's tooltip lists them.
+- **Dashboard (Drain tab):** the Tasks dock's **Drain** tab shows eligible and
+  waiting counts and the slots in use.
+- **Dashboard (task list):** the **Backlog** card sorts tasks into **Eligible
+  now**, **Waiting on locks**, **Waiting on capacity**, and **Waiting, other**;
+  each row's tooltip names what it waits on. The **In progress** card counts the
+  files running tasks have locked, and a running row's tooltip lists them.
 - **CLI:**
 
   ```bash
@@ -168,12 +257,12 @@ whose `context_files` overlap cannot run at once;
 | Reason | Meaning | What to do |
 |---|---|---|
 | `surface_reserved` | A critical or high-priority task ahead in the queue is waiting on file locks this task overlaps. | Nothing. It starts once that task starts. |
-| `awaiting_footprint`, `awaiting_exclusive_slot` | The task has no `context_files`, so it holds no lock. With an enabled pilot, the drain waits for the pilot to fill them in, then runs the task alone. | File such tasks as `proposed` so the pilot prepares them first, have an operator [waive readiness](/how-to/dashboard/#waive-readiness), or disable the preparation routine to let the drain run it beside other work. |
-| `perf_lane_busy` | The task is tagged `performance` or `perf-review`, so it measures with the host-wide perf lane, and another such task is running or already admitted on this host. The detail names that task. A pull onto this host waits the same way, including while an owner-local wave has admitted one that is not yet in progress. A perf task on another host does not hold this host's lane. | Nothing. It starts once that task leaves `in-progress` and no owner-local wave still holds the lane. |
-| `pilot_assessment_stale` | The description or criteria changed after the last assessment. | [Wait for the automatic pilot or repilot the task](#if-you-edit-a-piloted-task). |
+| `awaiting_footprint`, `awaiting_exclusive_slot` | The task has no `context_files`, so it holds no lock. With an enabled pilot, the drain waits for the pilot to fill them in, then runs the task alone. | File such tasks as `proposed` so the pilot prepares them first, have an operator [waive readiness](/how-to/dashboard/tasks/#waive-readiness), or disable the preparation routine to let the drain run it beside other work. |
+| `perf_lane_busy` | The task is tagged `performance` or `perf-review`, and another such task holds this host's perf lane. The detail names that task. | Nothing. See [Perf lane holds](#perf-lane-holds). |
+| `pilot_assessment_stale` | The description or criteria changed, or the latest receipt predates the shipped feasibility rules. | [Wait for the automatic pilot or repilot the task](#if-you-edit-a-piloted-task). |
 | `pilot_duplicate`, `pilot_already_landed` | The latest pilot assessment found duplicate or already-landed work. | Read the finding in the task comments, then repilot or [record a decision](#override-a-pilot-admission-hold). |
 | `native_os_required` | The criteria need native-host evidence this host cannot produce. | Route the task to a capable host, re-scope the criteria, or [record a decision](#override-a-pilot-admission-hold). |
-| `host_operational_handoff` | The latest pilot disposition is host-operational, and the work still matches that assessment. | Re-scope the acceptance criteria, or [record a decision](#override-a-pilot-admission-hold). Adding `no-pilot` does not release this hold. |
+| `host_operational_handoff` | The latest pilot disposition is host-operational, or its `utility_warnings` include `sandboxed_git_metadata`. That warning can accompany a `selectors` disposition and keeps the hold across plan or `context_files` edits while it remains unresolved. | Re-scope the task or [record a decision](#override-a-pilot-admission-hold). Adding `no-pilot` does not release this hold. |
 | `crew_not_allowed` | A [crew restriction](#restrict-a-window-to-some-crews) excludes the task's crew. | Change the task's crew or widen the restriction. |
 | `human_crew` | The task is assigned to a [human crew](/reference/config/#human-crews), so no drain admits it. | Reassign it to an agent crew. |
 | `no_drain_tag` | The task carries `no-drain`: it ships only when you ship it explicitly, and a drain does not auto-approve it. | Remove the tag. |
@@ -186,6 +275,20 @@ whose `context_files` overlap cannot run at once;
 
 Neither approval nor the drain bypasses dependencies or locks, so a window can
 end with tasks still in the backlog.
+
+When a provider refuses a run, Orbit returns its tasks to the backlog and
+temporarily holds the affected crews. Admission can choose another crew or
+wait for the hold to expire.
+
+#### Perf lane holds
+
+A task tagged `performance` or `perf-review` measures with the host-wide perf
+lane. It starts once the holding task leaves `in-progress` and no owner-local
+wave still holds the lane.
+
+A pull onto this host waits the same way, including while an owner-local wave
+has admitted a perf task that is not yet in progress. A perf task on another
+host does not hold this host's lane.
 
 ### Override a pilot admission hold
 
@@ -207,7 +310,7 @@ decisions release nothing, and all other admission checks still apply.
 
 - **Dashboard:** on **Drain → Start**, set **Window length** (1 to 24 hours)
   and **Parallel tasks**, choose the options below, then click **Start …
-  window** and confirm. See [Auto-drain](/how-to/dashboard/#auto-drain).
+  window** and confirm. See [Auto-drain](/how-to/dashboard/runs/#auto-drain).
 - **Agent:** ask for a window and say how long, how many tasks at once, and
   whether to complete them.
 - **CLI:**
@@ -222,14 +325,15 @@ decisions release nothing, and all other admission checks still apply.
 |---|---|---|
 | `--for <duration>` | **Window length** | How long new work may start. A task in flight when it expires still finishes. |
 | `--concurrency <n>` | **Parallel tasks** | Tasks in flight at once (default 5). Not a batch size: the drain refills each free slot from the whole backlog. |
-| `--complete` | **Mark shipped tasks done** | Moves every task the window ships from `review` to `done`; without it they stop at `review`. See [Completing work with `--complete`](/getting-started/workflows/#completing-work-with---complete). |
+| `--complete` | **Mark shipped tasks done** | Grants completion authority: a shipped change may land and its task moves from `review` to `done`, unless a completion hold keeps it in `review`. Without it they stop at `review`. See [Completing work with `--complete`](/getting-started/workflows/#completing-work-with---complete). |
 | `--approve-proposed` | **Approve qualifying proposals** | [Lets the window approve](#let-the-window-approve) qualifying `proposed` tasks. |
 | `--auto-fix` | **Auto-fix PR blockers** | [Repairs the window's blocked pull requests](#repair-blocked-pull-requests). |
 | `--review <layer>` | **Review before landing** | Adds `before-landing` review to this window only (`before-pr` is deprecated). |
 | `--allow-crew <crews>` | None | [Restricts the window to some crews](#restrict-a-window-to-some-crews). |
-| `--auto-concurrency <mode>` | None | Forecast-based admission: `off`, `shadow` (record what the forecast would admit) or `enforce` (fit new work within measured CPU and memory capacity, under the `--concurrency` ceiling). Omitted, the host's configured mode applies. |
+| `--auto-concurrency <mode>` | None | Forecast-based admission: `off`, `shadow` (record what the forecast would admit), or `enforce` (fit new work within measured CPU and memory capacity, under `--concurrency`). Omitted, the host's configured mode applies. |
 
-In the dashboard, **Mark shipped tasks done**, **Approve qualifying proposals**, and **Auto-fix PR blockers** need an operator session.
+In the dashboard, **Mark shipped tasks done**, **Approve qualifying proposals**,
+and **Auto-fix PR blockers** need an operator session.
 
 ### Follow the window
 
@@ -276,23 +380,24 @@ The drain watches each pull request it opened:
   `workflow.purpose_crews.auto_fix`, else `workflow.low_complexity_crews`, and
   narrowed by `--allow-crew`. The repair must pass your required validation
   before it is pushed, and the drain then checks the new head.
-- Missing approvals, permissions, admin rules, unknown status and failed
+- Missing approvals, permissions, admin rules, unknown status, and failed
   optional checks start no agent.
 
 Only one attempt for a head and blocker may be live at a time. If its run is
 still live or its end cannot be confirmed, that pair remains reserved. Once the
-run is confirmed ended without publishing a new head, its admitted attempt
-still counts toward the PR's three-attempt budget, but another run may try the
-same head and blocker while budget remains. An out-of-run hand-back whose
-resumed run never admits an attempt is not repeated for that head and blocker;
-blocker hand-backs are also capped at three per PR. Attempts are recorded in
-the task's history. For the crew settings, see
-[System work](/reference/config/#system-work).
+run ends without publishing a new head, its attempt still counts toward the
+PR's three-attempt budget, though another run may try the same head and blocker
+while budget remains.
+
+An out-of-run hand-back whose resumed run never admits an attempt is not
+repeated for that head and blocker; blocker hand-backs are also capped at three
+per PR. Attempts are recorded in the task's history. For the crew settings,
+see [System work](/reference/config/#system-work).
 
 ### Restrict a window to some crews
 
 `--allow-crew` limits one drain to the crews you name, for example when a
-provider is down, rate-limited or out of budget. The dashboard's start card
+provider is down, rate-limited, or out of budget. The dashboard's start card
 has no crew restriction.
 
 ```bash
@@ -303,7 +408,7 @@ orbit run readiness --allow-crew opus,sonnet   # preview what would be skipped
 - The restriction applies to this run only and changes no configuration. An
   unknown or empty crew name fails before anything is dispatched.
 - Every activity in the run is checked, including recovery steps. Aliases
-  with the same provider, model and account pass; a crew with its own `env`
+  with the same provider, model, and account pass; a crew with its own `env`
   is a separate account and must be named.
 - An excluded task stays in `backlog` as `crew_not_allowed`. Orbit never
   falls back to another provider. To move the task, change its crew in
@@ -355,8 +460,10 @@ orbit run cancel "$CHILD_RUN_ID" --confirm
 ```
 
 A cancelled task returns to `backlog` with the reason, and its candidate stays
-available to resume. Add `--block` to keep the task `blocked` for manual
-recovery instead.
+available to resume. If its delivery already landed (a local fast-forward, or a
+merged pull request on the task's delivery branch), the task moves to `review`
+instead. Add `--block` to keep the task `blocked` for manual recovery in either
+case.
 
 Cancelling a local drain's own run leaves its children running. To stop the
 drain and every task run it started:
@@ -365,139 +472,17 @@ drain and every task run it started:
 orbit run cancel "$AUTO_RUN_ID" --confirm --force
 ```
 
-The command exits 1 when a child's stop cannot be confirmed. Cancelling a
-[pull drain](/how-to/distributed-drain/#stop-cancel-and-settle) is graceful:
-unlaunched claims return to the owner's backlog and launched tasks finish.
-`--force` stops those too.
+Each stopped child's task takes the same outcome as above. The command exits 1
+when a child's stop cannot be confirmed.
 
-## 7. Recover from a failed delivery
+Cancelling a [pull drain](/how-to/distributed-drain/#stop-cancel-and-settle) is
+graceful: unlaunched claims return to the owner's backlog and launched tasks
+finish. `--force` stops those too. Claims a pull drain releases return to the
+owner's backlog; the review outcome applies only to owner-local tasks.
 
-Ask your agent first. The `orbit-orchestrate` skill reads the run evidence,
-matches it to a known failure, and files a repair task when the code needs
-fixing.
+<a id="8-clean-up-and-keep-the-record"></a>
 
-By hand, find out why the run failed before you retry. Fix a real code, review
-or dependency problem first.
-
-1. **Find the failure.** In **Jobs › History**, filter to **Failed** and open
-   the run; it opens on the failed step and its error. From the CLI:
-
-   ```bash
-   orbit run history --failures      # one row per task and root cause
-   orbit run show "$AUTO_RUN_ID"     # the window's failed children
-   orbit run logs "$CHILD_RUN_ID"
-   ```
-
-2. **Check the recovery steps.** A failure the agent declares itself goes
-   through step recovery before the task becomes `blocked`. Read those steps
-   before you decide what the task needs.
-3. **Retry deliberately.** `orbit task show "$TASK_ID"` prints the exact
-   command on its `Next:` line. Once the cause is fixed, either:
-   - click **Resume** on the failed run in **Jobs**
-     (`orbit job resume <run-id>`) to continue from its first unsuccessful
-     step; or
-   - move the task back to `backlog` in **Tasks**
-     (`orbit task update "$TASK_ID" --status backlog`) so a later window runs
-     it again and resumes any saved candidate.
-
-A task that you cancelled with `--block` also needs the move back to
-`backlog`.
-
-### If the block was infrastructure
-
-A task blocked by a missing provider launcher or a transient infrastructure
-failure can return to the backlog once the cause clears:
-
-```bash
-orbit task recheck-blocked             # report which blocks have cleared
-orbit task recheck-blocked --confirm   # return those tasks to backlog
-```
-
-A task blocked by its own failure stays blocked. Each published candidate is
-requeued this way at most twice; after that, use `orbit task requeue`. A host
-or environment failure that keeps recurring needs the host fixed, not another
-attempt.
-
-### If the blocked task offers Approve and land
-
-A blocked task whose failed run handed off a pull request can offer **Approve
-and land** on its block decision (`orbit decision answer <request-id> land`).
-Only an operator can choose it. Orbit merges and completes the task only when
-the pull request is open, not a draft, still at the handed-off head, free of
-conflicts, and free of failed or pending required checks. Otherwise it refuses
-and leaves the request open.
-
-### If the blocked task has an open review finding
-
-When a reviewed candidate can still return to the backlog, its block decision
-offers an answer that accepts the open findings and resumes that same
-candidate. Choosing it does not change the task's description or acceptance
-criteria. The successor delivery validates the candidate and follows its
-selected review policy; a fresh independent review runs only when that policy
-calls for one. The normal landing gates still apply.
-
-An option that would change the description or acceptance criteria says that
-the reviewed candidate is discarded. Choosing it discards the candidate and
-closes its pull request, including when required checks have not passed. A
-delivery that is still running is refused until that run stops; the refusal
-is not caused by the option's rewrite. On the dashboard that refusal stays
-on the decision card until you dismiss it or it expires.
-
-### If a run is stuck pending
-
-A run stuck `pending` with no live worker still holds its task reservations.
-Cancel it in **Jobs** or with `orbit run cancel "$RUN_ID" --confirm`. The
-[stuck job runs runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-18-stuck-job-runs.md)
-explains how to tell a stuck run from a slow one.
-
-### Repair a cancelled owner-local published PR
-
-`orbit job resume` refuses cancelled runs. When you cancelled an owner-local
-PR run after it published, and its task is still in `review`, an operator on
-the owning host can authorize the remaining work on the same branch and pull
-request. The pull request must be open and unmerged, with automatic merge
-disabled.
-
-First update the task so its description, criteria and context files describe
-the work you authorize. Then inspect:
-
-```bash
-orbit tool run orbit.run --input \
-  '{"action":"resume","id":"<cancelled-run-id>","source_repair":{"action":"inspect","task_id":"<task-id>"}}'
-```
-
-Copy the whole returned `binding` object into a request file, unchanged, and
-submit it:
-
-```json
-{
-  "action": "resume",
-  "id": "<cancelled-run-id>",
-  "source_repair": {
-    "action": "submit",
-    "task_id": "<task-id>",
-    "request_key": "published-source-repair-1",
-    "binding": { "<replace with the entire inspected binding>": "" },
-    "diagnosis": "Name the failing CI job or source defect, its published head, and the source edits you authorize."
-  }
-}
-```
-
-```bash
-orbit tool run orbit.run --input-file source-repair-request.json
-```
-
-Repeating the identical request returns the same run, so a lost reply is safe
-to retry. A changed payload under the same `request_key` is refused, and each
-pull request has a bounded repair budget. If the workspace has an exclusive
-claim, add its `claim_token` as a top-level field in both requests.
-
-The new run continues the saved candidate, reruns your required validation,
-and stops at `review` with auto-fix off. The
-[stuck job runs runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-18-stuck-job-runs.md)
-covers refusals and edge cases.
-
-## 8. Clean up and keep the record
+## 7. Clean up and keep the record
 
 Check the workspace, then reclaim the worktrees that settled tasks left:
 
@@ -508,64 +493,43 @@ orbit gc worktrees --confirm             # remove settled worktrees
 orbit gc worktrees --reclaim --confirm   # free build output, keep checkouts
 ```
 
-`orbit gc worktrees` collects worktrees whose task is `done`, `rejected` or
-`archived`, or has been parked in `someday` for 14 days (336 hours; the
-`worktree.parked_reclaim_after_hours` key is ignored). `--reclaim` deletes only
-the paths in `worktree.reclaim`. A failed run's checkout stays available for
-rescue. The [`worktree-gc` routine](/how-to/recurring-work/#2-turn-on-routines)
-does the same on a schedule, and also prunes entries in the checkout's
-`.orbit/tmp` that have not changed for 24 hours.
+`orbit gc worktrees` collects worktrees whose task is `done`, `rejected`, or
+`archived`, or has been parked in `someday` for 14 days (336 hours). With
+`--reclaim`, each eligible checkout is kept while paths configured in
+`worktree.reclaim` are removed from inside it.
+
+Eligible host validation output stored outside the checkout can also be
+reclaimed when it belongs to a terminal, inactive run. Without `--confirm`,
+reclaim mode previews the output it would remove; add `--confirm` to remove it.
+Output that is still in use or cannot be attributed safely is retained.
+
+A failed run's checkout stays available for rescue. The
+[`worktree-gc` routine](/how-to/recurring-work/#2-turn-on-routines) does the
+same on a schedule, and also prunes entries in the checkout's `.orbit/tmp`
+that have not changed for 24 hours.
 
 A delivery window changes a lot of task state. To snapshot it somewhere you
 can restore from, see [Publish and restore tasks](/how-to/task-publication/).
 To operate across hosts, see
 [federated MCP setup](/how-to/mcp-integration/#register-the-federated-mux).
 
-## Standing drain
+## Related guides
 
-A standing drain can keep an authorized backlog moving without someone
-restarting each window. It is opt-in: `workflow.standing_drain.enabled` defaults
-to `false`, and enabling it is an operator decision. When enabled, the owner
-host's clock may submit one bounded drain on each tick. A replica never submits
-keeper drains.
+<a id="7-recover-from-a-failed-delivery"></a>
+<a id="if-the-block-was-infrastructure"></a>
+<a id="if-the-blocked-task-offers-approve-and-land"></a>
+<a id="if-the-blocked-task-has-an-open-review-finding"></a>
+<a id="if-a-run-is-stuck-pending"></a>
+<a id="repair-a-cancelled-owner-local-published-pr"></a>
 
-### Start and pause drain intent
+- [Recover a failed delivery](/how-to/recover-delivery/): inspect failed runs,
+  retry or requeue blocked tasks, handle review and merge decisions, and repair
+  cancelled pull requests.
 
-A hand start records the workspace's drain intent as `on`: run `orbit run auto`,
-click **Drain → Start** in the dashboard, or call MCP `orbit.workflow` `auto`.
-A hand stop records it as `paused`: run `orbit run auto --stop` or click
-**Stop** in the dashboard. The keeper does not resume a pause; start a drain by
-hand to set intent back to `on`. If no one has started a drain, intent is `off`
-and the keeper leaves it alone. A window ending or a drain crashing leaves
-intent `on`.
+<a id="standing-drain"></a>
+<a id="start-and-pause-drain-intent"></a>
+<a id="what-the-keeper-submits"></a>
+<a id="recover-an-open-crash-breaker"></a>
 
-### What the keeper submits
-
-On each owner clock tick, the keeper submits only when it is enabled, intent is
-`on`, `backlog` or `proposed` work is waiting, no drain is pending or running,
-the newest drain is not held, the minimum interval has passed since that drain
-ended, and the crash breaker is closed. The drain still uses the normal
-admission rules. Its window and options come from these settings, not from the
-last hand-started drain:
-
-| Key | Default | Effect |
-|---|---|---|
-| `workflow.standing_drain.enabled` | `false` | Lets the owner's clock submit bounded drains. Enabling it is an operator decision. |
-| `workflow.standing_drain.window` | `"24h"` | Length of each drain window (`1m`–`24h`). |
-| `workflow.standing_drain.concurrency` | unset | Worker limit (`1`–`64`); unset uses the drain default of 5. |
-| `workflow.standing_drain.complete` | `false` | Marks shipped tasks `done`, like `orbit run auto --complete`. |
-| `workflow.standing_drain.approve_proposed` | `false` | Lets the drain approve `proposed` tasks that pass the task pilot. Enabling it is an operator decision. |
-| `workflow.standing_drain.auto_fix` | `false` | Lets the drain repair failed checks and conflicts on its pull requests. |
-| `workflow.standing_drain.min_resubmit_interval` | `"10m"` | Minimum time after the newest drain ends before another submission (`1m`–`24h`). |
-| `workflow.standing_drain.max_failed_resubmits` | `3` | Failure threshold for the crash breaker (`1`–`100`). |
-
-### Recover an open crash breaker
-
-The breaker opens when this many keeper drains fail or are interrupted within
-one hour of each other. Upgrade interruptions do not count. Once open, it stays
-open even after the failures are older than an hour; a person must start a
-drain by hand to close it. Check `orbit run readiness` and the owner's
-`standing-drain` row in `orbit doctor` for the keeper and breaker state. Resolve
-the failure, then start a drain by hand. `orbit attention` reports
-`drain_breaker_open` while the breaker is open, and `drain_paused` when the
-keeper is enabled, work waits, and intent has been paused for over 12 hours.
+- [Keep a drain running](/how-to/standing-drain/): enable the standing-drain
+  keeper, pause or resume drain intent, and recover an open crash breaker.

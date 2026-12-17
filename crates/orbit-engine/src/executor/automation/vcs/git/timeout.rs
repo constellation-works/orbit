@@ -26,6 +26,7 @@ pub(crate) struct GitTimeoutBudget {
 
 impl GitTimeoutBudget {
     pub const MIN_MS: u64 = 1;
+
     pub const MAX_MS: u64 = 600_000;
 
     pub const DEFAULT: Self = Self {

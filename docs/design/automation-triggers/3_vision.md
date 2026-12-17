@@ -2,7 +2,7 @@
 title: Automation Triggers — Vision
 owner: codex
 created_date: 2026-09-05
-updated_date: 2026-11-16
+updated_date: 2026-12-13
 last_validated: 2026-11-16
 status: Draft
 feature: automation-triggers
@@ -96,7 +96,7 @@ admission and receipt application get idempotency guarantees.
   The source inventory in [Design section 1](./2_design.md#1-current-implementation-and-gaps)
   distinguishes those actual contracts from proposed extensions.
 - The [review gate](../review-gate/2_design.md), from [ORB-11333], defines the
-  review semantics that consume trigger evidence. Operation mode, which also
+  review semantics that consume trigger evidence. Operation mode ([ORB-11314], [ORB-11316]), which also
   proposed cadence and scoped authority, was removed on 2026-09-21
   ([orbit-core decisions](../orbit-core/4_decisions.md)).
 - Existing pilot partitions, triage disposition application, run child linkage,

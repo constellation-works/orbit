@@ -5,7 +5,7 @@ use orbit_core::app::run::PipelineWaitStatus;
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
@@ -22,6 +22,32 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tempfile::TempDir;
 
 use crate::fixture_template::TreeTemplate;
+
+/// Config a fixture adds: `workflow` lines inside `[workflow]`, and `crews`
+/// tables after the rest.
+#[derive(Default)]
+struct ConfigExtra {
+    workflow: &'static str,
+    crews: &'static str,
+}
+
+/// Gives a terminal run the duration that finalization writes beside
+/// `finished_at`. A run saved with `finished_at` alone is repaired by the next
+/// history read, and that write changes its evidence digest under a binding
+/// already taken, so the scenario would test a state finalization does not write.
+pub(super) fn complete_terminal_timing(run: &mut JobRun) {
+    if !run.state.is_terminal() || run.duration_ms.is_some() {
+        return;
+    }
+    if let (Some(finished), Some(started)) = (run.finished_at, run.started_at) {
+        run.duration_ms = Some(
+            finished
+                .signed_duration_since(started)
+                .num_milliseconds()
+                .max(0) as u64,
+        );
+    }
+}
 
 pub(super) fn git(repo: &Path, args: &[&str]) -> String {
     let output = crate::git_test_support::command()
@@ -168,7 +194,7 @@ impl SourceCheckout {
 pub(super) struct Fixture {
     pub(super) _root: TempDir,
     pub(super) repo: PathBuf,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) task: String,
     pub(super) source: JobRun,
     pub(super) state: PipelineState,
@@ -191,7 +217,37 @@ impl Fixture {
         refs: Vec<ExternalRef>,
         command: &str,
     ) -> Self {
-        Self::build_shaped(timing, agent, number, refs, command, false)
+        Self::build_shaped(
+            timing,
+            agent,
+            number,
+            refs,
+            command,
+            false,
+            ConfigExtra::default(),
+        )
+    }
+
+    /// A workspace whose medium complexity pool holds a Claude crew and a
+    /// Codex crew, for a scenario that gates the Claude provider.
+    pub(super) fn with_medium_pool() -> Self {
+        Self::build_shaped(
+            "none",
+            false,
+            "17",
+            Vec::new(),
+            "true",
+            false,
+            ConfigExtra {
+                workflow: "medium_complexity_crews = [\"gated\", \"open\"]\n",
+                crews: concat!(
+                    "[crews.gated]\nprovider = \"claude\"\n",
+                    "model = \"gated-model\"\nbackend = \"cli\"\n",
+                    "[crews.open]\nprovider = \"codex\"\n",
+                    "model = \"open-model\"\nbackend = \"cli\"\n",
+                ),
+            },
+        )
     }
 
     pub(super) fn with_policy(timing: &str) -> Self {
@@ -233,7 +289,15 @@ impl Fixture {
     /// A PR-mode workspace whose task declares `source.txt` as its footprint
     /// and is assessed, so the drain's admission and readiness judge it.
     pub(super) fn drained() -> Self {
-        Self::build_shaped("none", false, "17", Vec::new(), "true", true)
+        Self::build_shaped(
+            "none",
+            false,
+            "17",
+            Vec::new(),
+            "true",
+            true,
+            ConfigExtra::default(),
+        )
     }
 
     pub(super) fn handoff() -> Self {
@@ -253,7 +317,12 @@ impl Fixture {
         refs: Vec<ExternalRef>,
         command: &str,
         drained: bool,
+        extra: ConfigExtra,
     ) -> Self {
+        let ConfigExtra {
+            workflow: workflow_extra,
+            crews: crews_extra,
+        } = extra;
         let command = serde_json::to_string(command).unwrap();
         let root = TempDir::new_in(bulk_root()).unwrap();
         let repo = root.path().join("repo");
@@ -264,7 +333,14 @@ impl Fixture {
             "before-pr" => "before_pr = true",
             _ => "before_pr = false\nbefore_landing = false",
         };
-        std::fs::write(repo.join(".orbit/config.toml"), format!("[crews.fixture]\nprovider = \"codex\"\nmodel = \"fixture-model\"\nbackend = \"cli\"\n[workflow]\ndefault_crew = \"fixture\"\nrequired_validation_commands = [{command}]\n[operation]\nreview_crew = \"fixture\"\n[review]\n{review}\n")).unwrap();
+        let fixture_crew =
+            "[crews.fixture]\nprovider = \"codex\"\nmodel = \"fixture-model\"\nbackend = \"cli\"\n";
+        let config = format!(
+            "{fixture_crew}[workflow]\ndefault_crew = \"fixture\"\n\
+             required_validation_commands = [{command}]\n{workflow_extra}\
+             [operation]\nreview_crew = \"fixture\"\n[review]\n{review}\n{crews_extra}"
+        );
+        std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
         let jobs = global.join("resources/jobs");
         let activities = global.join("resources/activities");
         std::fs::create_dir_all(&jobs).unwrap();
@@ -293,29 +369,33 @@ impl Fixture {
         let yaml = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: task_pr_pipeline\nspec:\n  state: enabled\n  task_delivery: {}\n  steps:\n    - {id: worktree, target: 'activity:worktree_setup'}\n    - {id: commit, target: 'activity:git_commit'}\n    - {id: prepare_branch, target: 'activity:pr_prepare'}\n    - {id: sync_base, target: 'activity:git_rebase'}\n    - {id: push, target: 'activity:git_push'}\n    - {id: pr_open, target: 'activity:pr_open'}\n    - {id: resume_candidate, target: 'activity:candidate_resume'}\n    - {id: complete_pr, target: 'activity:pr_complete'}\n";
         std::fs::write(jobs.join("task_pr_pipeline.yaml"), yaml).unwrap();
         crate::fixture_template::seed_store(&global);
-        let runtime = if drained {
-            OrbitRuntime::from_roots_with_binding(
-                &global,
-                &repo.join(".orbit"),
-                WorkspaceRuntimeBinding {
-                    logical_workspace_id: "ws_published".into(),
-                    task_partition_id: "ws_published".into(),
-                    owner_machine_id: None,
-                    checkout_role: None,
-                    repo_root: repo.clone(),
-                    ship_mode: ShipMode::Pr,
-                    base_branch: Some("main".into()),
-                },
-            )
-            .unwrap()
-            .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm())
-        } else {
-            OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap()
-        }
-        .with_automation_execution_location(Some(ExecutionLocation {
-            machine_id: "hm_fixture".into(),
-            machine_name: None,
-        }));
+        let runtime = orbit_core::runtime::with_automation_execution_location(
+            if drained {
+                orbit_core::runtime::with_host_resource_probe(
+                    orbit_core::composition::from_roots_with_binding(
+                        &global,
+                        &repo.join(".orbit"),
+                        WorkspaceRuntimeBinding {
+                            logical_workspace_id: "ws_published".into(),
+                            task_partition_id: "ws_published".into(),
+                            owner_machine_id: None,
+                            checkout_role: None,
+                            repo_root: repo.clone(),
+                            ship_mode: ShipMode::Pr,
+                            base_branch: Some("main".into()),
+                        },
+                    )
+                    .unwrap(),
+                    crate::dispatch_admission::PressureProbe::calm(),
+                )
+            } else {
+                orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap()
+            },
+            Some(ExecutionLocation {
+                machine_id: "hm_fixture".into(),
+                machine_name: None,
+            }),
+        );
         let task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -377,6 +457,7 @@ impl Fixture {
             .unwrap();
         source.state = JobRunState::Cancelled;
         source.finished_at = Some(Utc::now());
+        complete_terminal_timing(&mut source);
         let mut state = PipelineState::new(
             source.run_id.clone(),
             source.job_id.clone(),
@@ -438,14 +519,15 @@ impl Fixture {
         }
         state.compact_for_terminal(JobRunState::Cancelled);
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&runtime.workspace_id().unwrap(), &source, None)
+                    .put(&runtime.base().workspace_id().unwrap(), &source, None)
             })
             .unwrap();
-        orbit_core::app::run::write_run_state(&runtime, &source.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(runtime.stored(), &source.run_id, &state).unwrap();
         orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &task,
@@ -523,31 +605,63 @@ impl Fixture {
     /// Admit final recovery on this fixture's runtime: give it a crew pool
     /// and reopen the runtime on that configuration.
     pub(super) fn enable_final_recovery(&mut self) {
-        let config = self.repo.join(".orbit/config.toml");
-        let text = std::fs::read_to_string(&config).unwrap().replacen(
-            "[workflow]\n",
-            "[workflow]\nfinal_recovery_crews = [\"fixture\"]\n",
-            1,
-        );
-        std::fs::write(&config, text).unwrap();
-        self.runtime =
-            OrbitRuntime::from_roots(&self._root.path().join("global"), &self.repo.join(".orbit"))
-                .unwrap()
-                .with_automation_execution_location(Some(ExecutionLocation {
-                    machine_id: "hm_fixture".into(),
-                    machine_name: None,
-                }));
+        self.reconfigure(|text| {
+            text.replacen(
+                "[workflow]\n",
+                "[workflow]\nfinal_recovery_crews = [\"fixture\"]\n",
+                1,
+            )
+        });
+    }
+
+    /// Configure a human crew, which holds the decisions Orbit raises, and
+    /// reopen the runtime on that configuration.
+    pub(super) fn add_human_crew(&mut self) {
+        self.reconfigure(|text| format!("{text}\n[crews.dk]\nkind = \"human\"\n"));
+    }
+
+    /// Make the fixture crew read `entry` (`NAME=SOURCE`) from the launching
+    /// environment, and reopen the runtime on that configuration. A crew's
+    /// `env` is read only from the global config.
+    pub(super) fn set_crew_env(&mut self, entry: &str) {
+        let global = self._root.path().join("global");
+        std::fs::create_dir_all(&global).unwrap();
+        std::fs::write(
+            global.join("config.toml"),
+            format!("[crews.fixture]\nenv = [\"{entry}\"]\n"),
+        )
+        .unwrap();
+        self.reconfigure(|text| text);
+    }
+
+    /// Replace the workspace's required validation list with `commands` (a
+    /// TOML array) and reopen the runtime on that configuration.
+    pub(super) fn require_commands(&mut self, commands: &str) {
+        self.reconfigure(|text| {
+            text.lines()
+                .map(|line| {
+                    if line.starts_with("required_validation_commands = ") {
+                        format!("required_validation_commands = {commands}")
+                    } else {
+                        line.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n"
+        });
     }
 
     /// Replace only isolated fixture evidence, including deliberately inconsistent refs.
     pub(super) fn replace_refs(&self, refs: Vec<ExternalRef>) {
         use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
         let registry =
-            TaskRegistryStore::open(&task_registry_path(&self.runtime.global_root())).unwrap();
+            TaskRegistryStore::open(&task_registry_path(&self.runtime.base().global_root()))
+                .unwrap();
         orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
             registry,
-            self.runtime.workspace_id().unwrap(),
-            self.runtime.sqlite_store().unwrap().clone(),
+            self.runtime.base().workspace_id().unwrap(),
+            self.runtime.stored().sqlite_store().unwrap().clone(),
         )
         .unwrap()
         .task
@@ -587,8 +701,24 @@ impl Fixture {
         };
         self.state.pipeline[settle] = json!({"gate":"passed","reviewer_fixed":true,
             "implementation_head_sha":implementation,"reviewed_head_sha":self.head,"reviewed_base_sha":self.base});
-        self.state.pipeline[validate] = json!({"phase":"validate","decision":"passed",
-            "branch":self.branch,"tested_head":self.head});
+        // A workspace that requires no command keeps the host's own output:
+        // the reviewer revalidation observes and attributes, but runs nothing.
+        self.state.pipeline[validate] = if self
+            .runtime
+            .base()
+            .workflow_required_validation_commands()
+            .is_empty()
+        {
+            self.action(
+                "candidate_validate",
+                json!({"job_run_id":self.source.run_id,"completed_task_ids":[self.task],
+                    "workspace_path":self.repo,"base_sha":self.base,
+                    "ownership_base_sha":implementation}),
+            )
+        } else {
+            json!({"phase":"validate","decision":"passed","branch":self.branch,
+                "tested_head":self.head})
+        };
         if landing {
             self.state.pipeline["landing_push"] = json!({"phase":"push","branch":self.branch,
                 "local_sha":self.head,"remote_sha_before":implementation});
@@ -656,8 +786,12 @@ impl Fixture {
         }
         self.state.compact_for_terminal(JobRunState::Cancelled);
         std::fs::write(path, serde_yaml::to_string(&job).unwrap()).unwrap();
-        orbit_core::app::run::write_run_state(&self.runtime, &self.source.run_id, &self.state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(
+            self.runtime.stored(),
+            &self.source.run_id,
+            &self.state,
+        )
+        .unwrap();
     }
 
     pub(super) fn request(&self, action: &str) -> Value {
@@ -665,9 +799,12 @@ impl Fixture {
     }
 
     pub(super) fn inspect(&self) -> Value {
-        self.runtime
-            .run_tool_as_human("orbit.workflow.run.resume", self.request("inspect"))
-            .unwrap()["binding"]
+        orbit_core::adapter::tool_execution::run_tool_as_human(
+            &self.runtime,
+            "orbit.workflow.run.resume",
+            self.request("inspect"),
+        )
+        .unwrap()["binding"]
             .clone()
     }
 
@@ -712,17 +849,19 @@ impl Fixture {
     /// The substitute worker has exited and been joined. The harness now
     /// drives this admitted run's host actions in-process as its worker.
     pub(super) fn start_actions(&self, id: &str) {
-        let mut run = orbit_core::app::run::show_job_run_observed(&self.runtime, id).unwrap();
+        let mut run =
+            orbit_core::app::run::show_job_run_observed(self.runtime.stored(), id).unwrap();
         run.state = JobRunState::Running;
         run.started_at = Some(Utc::now());
         run.finished_at = None;
         run.pid = Some(std::process::id());
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&self.runtime.workspace_id().unwrap(), &run, None)
+                    .put(&self.runtime.base().workspace_id().unwrap(), &run, None)
             })
             .unwrap();
     }
@@ -748,16 +887,34 @@ impl Fixture {
 
     pub(super) fn assert_original(&self) {
         assert_eq!(
-            orbit_core::app::run::show_job_run_observed(&self.runtime, &self.source.run_id)
+            orbit_core::app::run::show_job_run_observed(self.runtime.stored(), &self.source.run_id)
                 .unwrap()
                 .state,
             self.source.state
         );
         assert_eq!(
-            orbit_core::app::run::read_run_state(&self.runtime, &self.source.run_id)
+            orbit_core::app::run::read_run_state(self.runtime.stored(), &self.source.run_id)
                 .unwrap()
                 .unwrap(),
             self.state
+        );
+    }
+
+    /// Rewrite the fixture's config with `edit` and reopen the runtime on it.
+    fn reconfigure(&mut self, edit: impl FnOnce(String) -> String) {
+        let config = self.repo.join(".orbit/config.toml");
+        let text = edit(std::fs::read_to_string(&config).unwrap());
+        std::fs::write(&config, text).unwrap();
+        self.runtime = orbit_core::runtime::with_automation_execution_location(
+            orbit_core::composition::from_roots(
+                &self._root.path().join("global"),
+                &self.repo.join(".orbit"),
+            )
+            .unwrap(),
+            Some(ExecutionLocation {
+                machine_id: "hm_fixture".into(),
+                machine_name: None,
+            }),
         );
     }
 }

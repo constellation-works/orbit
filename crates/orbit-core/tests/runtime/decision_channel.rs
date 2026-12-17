@@ -3,14 +3,15 @@
 //! test channel submits a human's answer through core with a per-request
 //! token, and every refusal in the §5 table applies nothing.
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use orbit_common::OrbitError;
 use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::app::task::{
     self, DecisionDigest, DecisionSubmitCaller, DecisionSubmitParams, DkimTxtResolver,
 };
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::HostEnvironment;
 use orbit_engine::RunLifecycle;
@@ -51,140 +52,37 @@ const AUTH_DMARC_FAIL: &str = "mx.example.com; dkim=pass; spf=pass; dmarc=fail";
 
 const FORGED: &str = "forged@example.net";
 
-const DECISION_CHANNEL_REFERENCE: &str =
-    include_str!("../../assets/skills/orbit/references/tool-surface-decisions.md");
-
 struct Fixture {
     _root: TempDir,
     global: PathBuf,
     repo: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     runs: std::cell::Cell<u32>,
 }
 
-/// A blocked task, its open request and the token minted for that request.
-struct Blocked {
-    task: String,
-    request: DecisionRequest,
-    token: String,
-}
-
-fn fixture() -> Fixture {
-    fixture_with_config("[decision_channel]\nenabled = true\n")
-}
-
-/// A fixture whose channel is registered for the bound plugin and sender.
-fn registered_fixture() -> Fixture {
-    let fx = fixture();
-    fx.register();
-    fx
-}
-
-fn fixture_with_config(config: &str) -> Fixture {
-    crate::scenarios::require_isolated_mutable_fixture("decision_channel::fixture");
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("global");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    if !config.is_empty() {
-        std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
-    }
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    Fixture {
-        _root: root,
-        global,
-        repo,
-        runtime,
-        runs: std::cell::Cell::new(0),
-    }
-}
-
-/// The submission the bound plugin makes for `request`: the operator's
-/// sender and a passing `Authentication-Results`.
-fn plugin_submission(request: &DecisionRequest, answer: &str, token: &str) -> DecisionSubmitParams {
-    DecisionSubmitParams {
-        channel: CHANNEL.to_string(),
-        request_id: request.id.clone(),
-        answer_id: answer.to_string(),
-        note: None,
-        token: token.to_string(),
-        sender: Some(SENDER.to_string()),
-        auth_results: Some(AUTH_PASS.to_string()),
-        raw_message: None,
-        caller: Fixture::plugin_caller(),
-    }
-}
-
-/// The refusal `result` must carry: its message names `code`.
-fn refusal<T: Debug>(result: Result<T, OrbitError>, code: &str) -> String {
-    let error = result.expect_err("the call is refused").to_string();
-    assert!(error.contains(code), "want {code}: {error}");
-    error
-}
-
-/// The digest's request for `task`.
-fn request_for(requests: &[DecisionRequest], task: &str) -> DecisionRequest {
-    requests
-        .iter()
-        .find(|request| request.task_id == task)
-        .unwrap_or_else(|| panic!("the digest raised a request for {task}"))
-        .clone()
-}
-
-/// The candidate and status a task-revision request is bound to.
-fn revision(request: &DecisionRequest) -> (Option<&str>, &TaskStatus) {
-    match &request.binding {
-        DecisionBinding::TaskRevision {
-            candidate, status, ..
-        } => (candidate.as_deref(), status),
-        other => panic!(
-            "a {:?} request binds to a task revision: {other:?}",
-            request.gate
-        ),
-    }
-}
-
-/// A plugin the channel is not bound to.
-fn rogue_plugin() -> DecisionSubmitCaller {
-    DecisionSubmitCaller::PluginCallback {
-        plugin: "other-plugin".to_string(),
-    }
-}
-
-fn decision_answer(id: &str, label: &str, consequence: &str) -> DecisionAnswer {
-    DecisionAnswer {
-        risk_tier: Default::default(),
-        id: id.into(),
-        label: label.into(),
-        consequence: consequence.into(),
-        option: None,
-    }
-}
-
 impl Fixture {
-    fn human(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-            .unwrap()
-            .with_actor(ActorIdentity::human(HUMAN))
+    fn human(&self) -> Run {
+        orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human(HUMAN),
+        )
     }
 
     fn add_task(&self, title: &str, description: &str, criterion: &str) -> String {
-        let task = self
-            .runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "title": title,
-                    "description": description,
-                    "acceptance_criteria": [criterion],
-                    "complexity": "low",
-                    "type": "chore",
-                    "workspace": self.repo.to_string_lossy(),
-                    "model": "codex"
-                }),
-            )
-            .unwrap();
+        let task = orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.add",
+            json!({
+                "title": title,
+                "description": description,
+                "acceptance_criteria": [criterion],
+                "complexity": "low",
+                "type": "chore",
+                "workspace": self.repo.to_string_lossy(),
+                "model": "codex"
+            }),
+        )
+        .unwrap();
         task["id"].as_str().unwrap().to_string()
     }
 
@@ -212,14 +110,15 @@ impl Fixture {
 
     fn update(&self, mut input: Value) {
         input["model"] = json!("codex");
-        self.runtime.run_tool("orbit.task.update", input).unwrap();
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
+            .unwrap();
     }
 
     fn escalate(&self, task: &str) {
         self.update(json!({"id": task, "status": "in_progress"}));
         let observed = task::final_recovery_revision(
-            &self.runtime,
-            &task::get_task(&self.runtime, task).unwrap(),
+            self.runtime.stored(),
+            &task::get_task(self.runtime.stored(), task).unwrap(),
         )
         .unwrap();
         self.runs.set(self.runs.get() + 1);
@@ -245,11 +144,13 @@ impl Fixture {
     }
 
     fn status(&self, task: &str) -> TaskStatus {
-        task::get_task(&self.runtime, task).unwrap().status
+        task::get_task(self.runtime.stored(), task).unwrap().status
     }
 
     fn comments(&self, task: &str) -> usize {
-        task::get_task_comments(&self.runtime, task).unwrap().len()
+        task::get_task_comments(self.runtime.stored(), task)
+            .unwrap()
+            .len()
     }
 
     fn mint(&self, request: &DecisionRequest) -> String {
@@ -266,7 +167,7 @@ impl Fixture {
     fn blocked_expiring(&self, expires_at: Option<chrono::DateTime<chrono::Utc>>) -> Blocked {
         let task = self.task();
         self.escalate(&task);
-        let blocked_at = task::get_task_history(&self.runtime, &task)
+        let blocked_at = task::get_task_history(self.runtime.stored(), &task)
             .unwrap()
             .iter()
             .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -332,13 +233,19 @@ impl Fixture {
     }
 
     fn register_with_senders(&self, allowed_senders: Vec<String>) {
-        task::register_decision_channel(&self.runtime, CHANNEL, HUMAN, PLUGIN, allowed_senders)
-            .unwrap();
+        task::register_decision_channel(
+            self.runtime.base(),
+            CHANNEL,
+            HUMAN,
+            PLUGIN,
+            allowed_senders,
+        )
+        .unwrap();
     }
 
     fn register_dkim(&self, required: bool) {
         task::register_decision_channel_with_dkim_requirement(
-            &self.runtime,
+            self.runtime.base(),
             CHANNEL,
             HUMAN,
             PLUGIN,
@@ -446,6 +353,7 @@ impl Fixture {
                 task,
                 TaskAutomationUpdate {
                     append_comments: vec![TaskComment {
+                        actor: None,
                         at: chrono::Utc::now(),
                         by: "task-pilot".to_string(),
                         message: format!("operation_id={}\n{audit}", "a".repeat(64)),
@@ -489,7 +397,7 @@ impl Fixture {
     }
 
     fn requested_entries(&self, task: &str) -> usize {
-        task::get_task_history(&self.runtime, task)
+        task::get_task_history(self.runtime.stored(), task)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == DECISION_REQUESTED_EVENT)
@@ -507,9 +415,12 @@ impl Fixture {
             failed_step_id: "review".to_string(),
             durable_ref: None,
             carry_failure: None,
-            task_spec_digest: task::get_task(&self.runtime, task).unwrap().spec_digest(),
+            task_spec_digest: task::get_task(self.runtime.stored(), task)
+                .unwrap()
+                .spec_digest(),
         };
         let entry = TaskHistoryEntry {
+            actor: None,
             at: chrono::Utc::now(),
             by: "system".to_string(),
             event: CANDIDATE_HELD_EVENT.to_string(),
@@ -541,30 +452,19 @@ impl Fixture {
     }
 }
 
+/// A blocked task, its open request and the token minted for that request.
+struct Blocked {
+    task: String,
+    request: DecisionRequest,
+    token: String,
+}
+
 /// Parks the first task-boundary lock report until the test releases it, so
 /// the channel store lock can be probed while a slow task write is in flight.
 struct ParkTaskBoundaryReport {
     parked: Sender<()>,
     release: Mutex<Receiver<()>>,
     captured: AtomicBool,
-}
-
-#[derive(Default)]
-struct BoundaryFields {
-    label: String,
-    message: String,
-}
-
-impl tracing::field::Visit for BoundaryFields {
-    // `record_str` defaults to this path, so strings arrive quoted; the
-    // checks below are substring matches, which quoting leaves unchanged.
-    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn Debug) {
-        match field.name() {
-            "label" => self.label = format!("{value:?}"),
-            "message" => self.message = format!("{value:?}"),
-            _ => {}
-        }
-    }
 }
 
 impl<S: tracing::Subscriber> Layer<S> for ParkTaskBoundaryReport {
@@ -581,6 +481,118 @@ impl<S: tracing::Subscriber> Layer<S> for ParkTaskBoundaryReport {
         if boundary && !self.captured.swap(true, Ordering::SeqCst) {
             let _ = self.parked.send(());
             let _ = self.release.lock().expect("report release lock").recv();
+        }
+    }
+}
+
+fn fixture() -> Fixture {
+    fixture_with_config("[decision_channel]\nenabled = true\n")
+}
+
+/// A fixture whose channel is registered for the bound plugin and sender.
+fn registered_fixture() -> Fixture {
+    let fx = fixture();
+    fx.register();
+    fx
+}
+
+fn fixture_with_config(config: &str) -> Fixture {
+    crate::scenarios::require_isolated_mutable_fixture("decision_channel::fixture");
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    if !config.is_empty() {
+        std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
+    }
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    Fixture {
+        _root: root,
+        global,
+        repo,
+        runtime,
+        runs: std::cell::Cell::new(0),
+    }
+}
+
+/// The submission the bound plugin makes for `request`: the operator's
+/// sender and a passing `Authentication-Results`.
+fn plugin_submission(request: &DecisionRequest, answer: &str, token: &str) -> DecisionSubmitParams {
+    DecisionSubmitParams {
+        channel: CHANNEL.to_string(),
+        request_id: request.id.clone(),
+        answer_id: answer.to_string(),
+        note: None,
+        token: token.to_string(),
+        sender: Some(SENDER.to_string()),
+        auth_results: Some(AUTH_PASS.to_string()),
+        raw_message: None,
+        caller: Fixture::plugin_caller(),
+    }
+}
+
+/// The refusal `result` must carry: its message names `code`.
+fn refusal<T: Debug>(result: Result<T, OrbitError>, code: &str) -> String {
+    let error = result.expect_err("the call is refused").to_string();
+    assert!(error.contains(code), "want {code}: {error}");
+    error
+}
+
+/// The digest's request for `task`.
+fn request_for(requests: &[DecisionRequest], task: &str) -> DecisionRequest {
+    requests
+        .iter()
+        .find(|request| request.task_id == task)
+        .unwrap_or_else(|| panic!("the digest raised a request for {task}"))
+        .clone()
+}
+
+/// The candidate and status a task-revision request is bound to.
+fn revision(request: &DecisionRequest) -> (Option<&str>, &TaskStatus) {
+    match &request.binding {
+        DecisionBinding::TaskRevision {
+            candidate, status, ..
+        } => (candidate.as_deref(), status),
+        other => panic!(
+            "a {:?} request binds to a task revision: {other:?}",
+            request.gate
+        ),
+    }
+}
+
+/// A plugin the channel is not bound to.
+fn rogue_plugin() -> DecisionSubmitCaller {
+    DecisionSubmitCaller::PluginCallback {
+        plugin: "other-plugin".to_string(),
+    }
+}
+
+fn decision_answer(id: &str, label: &str, consequence: &str) -> DecisionAnswer {
+    DecisionAnswer {
+        risk_tier: Default::default(),
+        id: id.into(),
+        label: label.into(),
+        consequence: consequence.into(),
+        option: None,
+        acts: Vec::new(),
+    }
+}
+
+#[derive(Default)]
+struct BoundaryFields {
+    label: String,
+    message: String,
+}
+
+impl tracing::field::Visit for BoundaryFields {
+    // `record_str` defaults to this path, so strings arrive quoted; the
+    // checks below are substring matches, which quoting leaves unchanged.
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn Debug) {
+        match field.name() {
+            "label" => self.label = format!("{value:?}"),
+            "message" => self.message = format!("{value:?}"),
+            _ => {}
         }
     }
 }
@@ -633,7 +645,7 @@ fn a_slow_decision_task_report_does_not_hold_the_channel_store_lock() {
 
 fn a_registered_channel_applies_an_answer_as_the_human_with_provenance() {
     let fx = registered_fixture();
-    let channels = task::list_decision_channels(&fx.runtime).unwrap();
+    let channels = task::list_decision_channels(fx.runtime.base()).unwrap();
     assert_eq!(channels.len(), 1);
     assert_eq!(channels[0].epoch, 1);
     assert!(!channels[0].revoked);
@@ -670,7 +682,7 @@ fn a_registered_channel_applies_an_answer_as_the_human_with_provenance() {
         TaskStatus::Backlog,
         "the answer applied"
     );
-    let history = task::get_task_history(&fx.runtime, &b.task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &b.task).unwrap();
     let answered_entry = history
         .iter()
         .find(|entry| entry.event == DECISION_ANSWERED_EVENT)
@@ -776,7 +788,7 @@ fn every_refusal_applies_nothing() {
     // under the previous epoch is refused even though unexpired, and a
     // fresh token under the new epoch applies.
     let rotated = fx.blocked();
-    let info = task::rotate_decision_channel_key(&fx.runtime, CHANNEL).unwrap();
+    let info = task::rotate_decision_channel_key(fx.runtime.base(), CHANNEL).unwrap();
     assert_eq!(info.epoch, 2);
     refusal(fx.submit_blocked(&rotated, "1"), "token_consumed");
     assert_eq!(fx.status(&rotated.task), TaskStatus::Blocked);
@@ -787,7 +799,7 @@ fn every_refusal_applies_nothing() {
 
     // Revocation is immediate.
     let revoked = fx.blocked();
-    task::revoke_decision_channel(&fx.runtime, CHANNEL).unwrap();
+    task::revoke_decision_channel(fx.runtime.base(), CHANNEL).unwrap();
     fx.assert_refused_untouched(&revoked, "channel_revoked", || {
         fx.submit_blocked(&revoked, "1")
     });
@@ -901,35 +913,27 @@ fn an_empty_plugin_sender_is_refused_with_or_without_an_allowlist() {
 }
 
 fn registration_refuses_an_automation_human_and_a_duplicate() {
-    let reference = DECISION_CHANNEL_REFERENCE
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert!(reference.contains("a new channel name starts at key epoch 1"));
-    assert!(reference.contains("An active name cannot be registered again"));
-    assert!(reference.contains("Re-registering a revoked name uses the previous epoch + 1"));
-
     let fx = fixture();
     refusal(
-        task::register_decision_channel(&fx.runtime, "robot", "task-pilot", PLUGIN, vec![]),
+        task::register_decision_channel(fx.runtime.base(), "robot", "task-pilot", PLUGIN, vec![]),
         "automation actor",
     );
     fx.register();
     refusal(
-        task::register_decision_channel(&fx.runtime, CHANNEL, HUMAN, PLUGIN, vec![]),
+        task::register_decision_channel(fx.runtime.base(), CHANNEL, HUMAN, PLUGIN, vec![]),
         "already registered",
     );
     // The refused duplicate generated no new key: the original channel
     // still verifies at epoch 1.
     assert_eq!(
-        task::list_decision_channels(&fx.runtime).unwrap()[0].epoch,
+        task::list_decision_channels(fx.runtime.base()).unwrap()[0].epoch,
         1
     );
 
-    let revoked = task::revoke_decision_channel(&fx.runtime, CHANNEL).unwrap();
+    let revoked = task::revoke_decision_channel(fx.runtime.base(), CHANNEL).unwrap();
     assert_eq!(revoked.epoch, 1);
     let reregistered =
-        task::register_decision_channel(&fx.runtime, CHANNEL, HUMAN, PLUGIN, vec![]).unwrap();
+        task::register_decision_channel(fx.runtime.base(), CHANNEL, HUMAN, PLUGIN, vec![]).unwrap();
     assert_eq!(reregistered.epoch, revoked.epoch + 1);
 }
 
@@ -966,7 +970,13 @@ fn the_digest_raises_one_proposed_approval_per_proposed_task_idempotently() {
         );
         assert_eq!(
             request.category.as_deref(),
-            Some(format!("{}/proposed_approval", fx.runtime.workspace_id().unwrap()).as_str())
+            Some(
+                format!(
+                    "{}/proposed_approval",
+                    fx.runtime.base().workspace_id().unwrap()
+                )
+                .as_str()
+            )
         );
         assert_eq!(request.raised_by, "digest");
         assert_eq!(request.state, DecisionRequestState::Open);
@@ -1017,7 +1027,8 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
     let healthy_request = request_for(&digest.requests, &healthy);
     // The workspace scan must also tolerate a broken task with no decisions.
     let no_decisions = fx.task();
-    let registry = TaskRegistryStore::open(&task_registry_path(&fx.runtime.global_root())).unwrap();
+    let registry =
+        TaskRegistryStore::open(&task_registry_path(&fx.runtime.base().global_root())).unwrap();
     for id in [&damaged, &no_decisions] {
         let update = TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -1028,17 +1039,22 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
         };
         task::update_task_with_identity(&fx.runtime, id, update, None, Some("codex".into()))
             .unwrap();
-        let file = task::get_task_artifact_manifest(&fx.runtime, id)
+        let file = task::get_task_artifact_manifest(fx.runtime.stored(), id)
             .unwrap()
             .remove(0);
         let bundle = registry
-            .canonical_task_bundle_path(&fx.runtime.workspace_id().unwrap(), id)
+            .canonical_task_bundle_path(&fx.runtime.base().workspace_id().unwrap(), id)
             .unwrap();
         // Reproduce the observed dangling manifest in this disposable store.
         std::fs::remove_file(bundle.join("artifacts").join(file.blob)).unwrap();
     }
-    let decisions = fx.runtime.run_tool("orbit.decision.list", json!({}));
-    let tasks = fx.runtime.run_tool(
+    let decisions = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.list",
+        json!({}),
+    );
+    let tasks = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
         "orbit.task.list",
         json!({"fields": ["id", "title", "open_decisions"], "limit": 10}),
     );
@@ -1082,7 +1098,7 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
     assert_eq!(digest.requests[0].id, healthy_request.id);
     assert_eq!(digest.warnings.len(), 2, "{digest:?}");
     for error in [
-        task::get_task(&fx.runtime, &damaged).unwrap_err(),
+        task::get_task(fx.runtime.stored(), &damaged).unwrap_err(),
         task::get_decision_request(&fx.runtime, &damaged_request.id).unwrap_err(),
         task::answer_decision_request_as_human(
             &fx.human(),
@@ -1093,9 +1109,12 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
             Some("cli".into()),
         )
         .unwrap_err(),
-        fx.runtime
-            .run_tool("orbit.decision.list", json!({"task_id": damaged}))
-            .unwrap_err(),
+        orbit_core::adapter::tool_execution::run_tool(
+            &fx.runtime,
+            "orbit.decision.list",
+            json!({"task_id": damaged}),
+        )
+        .unwrap_err(),
     ] {
         assert!(
             matches!(error, OrbitError::TaskBundleCorrupt { .. }),
@@ -1192,7 +1211,9 @@ fn a_review_approval_binds_to_the_candidate_and_supersedes_on_replacement() {
     fx.update(json!({"id": task, "status": "in_progress"}));
     fx.update(json!({"id": task, "status": "review"}));
     assert_eq!(fx.status(&task), TaskStatus::Review);
-    let description = task::get_task(&fx.runtime, &task).unwrap().description;
+    let description = task::get_task(fx.runtime.stored(), &task)
+        .unwrap()
+        .description;
 
     fx.hold_candidate(&task, "candidate-a");
     let digest = fx.digest(Fixture::plugin_caller()).unwrap();
@@ -1204,7 +1225,13 @@ fn a_review_approval_binds_to_the_candidate_and_supersedes_on_replacement() {
     );
     assert_eq!(
         first.category.as_deref(),
-        Some(format!("{}/review_approval", fx.runtime.workspace_id().unwrap()).as_str())
+        Some(
+            format!(
+                "{}/review_approval",
+                fx.runtime.base().workspace_id().unwrap()
+            )
+            .as_str()
+        )
     );
     assert_eq!(first.state, DecisionRequestState::Open);
     let (candidate, status) = revision(&first);
@@ -1285,7 +1312,9 @@ fn the_digest_writes_nothing_while_the_decision_channel_is_disabled() {
     let fx = fixture_with_config("");
     fx.register();
     let task = fx.proposed_task("Undecided while disabled");
-    let history = task::get_task_history(&fx.runtime, &task).unwrap().len();
+    let history = task::get_task_history(fx.runtime.stored(), &task)
+        .unwrap()
+        .len();
 
     let digest = fx.digest(Fixture::plugin_caller()).unwrap();
     assert!(digest.requests.is_empty());
@@ -1293,7 +1322,9 @@ fn the_digest_writes_nothing_while_the_decision_channel_is_disabled() {
     assert!(digest.expiring.is_empty());
     assert_eq!(fx.requested_entries(&task), 0, "no request was written");
     assert_eq!(
-        task::get_task_history(&fx.runtime, &task).unwrap().len(),
+        task::get_task_history(fx.runtime.stored(), &task)
+            .unwrap()
+            .len(),
         history,
         "the digest wrote no history entry"
     );
@@ -1354,32 +1385,32 @@ fn an_edit_between_an_answers_lookup_and_its_apply_supersedes_the_answer() {
     let stale = request_for(&fx.digest(Fixture::plugin_caller()).unwrap().raised, &task);
     let comments = fx.comments(&task);
 
-    let editor = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    let editor = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let edited = task.clone();
     let refused = orbit_core::test_support::with_decision_answer_checkpoint(
         move || {
-            editor
-                .run_tool(
-                    "orbit.task.update",
-                    json!({
-                        "id": edited,
-                        "description": "A proposal rewritten while the answer was in flight.",
-                        "model": "codex",
-                    }),
-                )
-                .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &editor,
+                "orbit.task.update",
+                json!({
+                    "id": edited,
+                    "description": "A proposal rewritten while the answer was in flight.",
+                    "model": "codex",
+                }),
+            )
+            .unwrap();
         },
         || fx.submit_minted(&stale, "approve"),
     );
     refusal(refused, "request_superseded");
-    let stored = task::get_task(&fx.runtime, &task).unwrap();
+    let stored = task::get_task(fx.runtime.stored(), &task).unwrap();
     assert_eq!(stored.status, TaskStatus::Proposed, "no approval applied");
     assert_eq!(
         stored.description, "A proposal rewritten while the answer was in flight.",
         "only the competing edit landed"
     );
     assert_eq!(fx.comments(&task), comments, "no answer comment");
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     assert!(
         !history
             .iter()
@@ -1404,7 +1435,7 @@ fn an_edit_between_an_answers_lookup_and_its_apply_supersedes_the_answer() {
         "{resolution:?}"
     );
     assert_eq!(fx.status(&task), TaskStatus::Backlog);
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     let answers = history
         .iter()
         .filter(|entry| entry.event == DECISION_ANSWERED_EVENT)
@@ -1470,7 +1501,7 @@ fn a_digest_approve_is_refused_while_the_pilot_holds_or_no_footprint_is_prepared
     assert_eq!(answered.state, DecisionRequestState::Answered);
     assert_eq!(answered.resolution.unwrap().answered_by, HUMAN);
     assert_eq!(fx.status(&unprepared), TaskStatus::Backlog);
-    let context_files = task::get_task(&fx.runtime, &unprepared)
+    let context_files = task::get_task(fx.runtime.stored(), &unprepared)
         .unwrap()
         .context_files;
     assert!(
@@ -1821,7 +1852,7 @@ fn core_dkim_refuses_non_wsp_bytes_added_to_a_signed_header() {
 fn a_channel_requiring_dkim_refuses_a_submission_without_a_raw_message() {
     let fx = fixture();
     let info = task::register_decision_channel_with_dkim_requirement(
-        &fx.runtime,
+        fx.runtime.base(),
         CHANNEL,
         HUMAN,
         PLUGIN,
@@ -1856,10 +1887,10 @@ fn a_masked_decision_channel_store_refuses_instead_of_reading_as_empty() {
     std::fs::write(&sentinel, b"masked").unwrap();
     let before = std::fs::read(store.join("channels.json")).unwrap();
 
-    refusal(task::list_decision_channels(&fx.runtime), MASKED);
+    refusal(task::list_decision_channels(fx.runtime.base()), MASKED);
     refusal(
         task::register_decision_channel(
-            &fx.runtime,
+            fx.runtime.base(),
             "sms",
             HUMAN,
             PLUGIN,
@@ -1868,7 +1899,7 @@ fn a_masked_decision_channel_store_refuses_instead_of_reading_as_empty() {
         MASKED,
     );
     refusal(
-        task::rotate_decision_channel_key(&fx.runtime, CHANNEL),
+        task::rotate_decision_channel_key(fx.runtime.base(), CHANNEL),
         MASKED,
     );
     refusal(
@@ -1886,7 +1917,12 @@ fn a_masked_decision_channel_store_refuses_instead_of_reading_as_empty() {
     );
 
     std::fs::remove_file(&sentinel).unwrap();
-    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+    assert_eq!(
+        task::list_decision_channels(fx.runtime.base())
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 /// The store holds every channel's current and previous key, so an existing
@@ -1912,7 +1948,7 @@ fn unsafe_store_refusals() {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
     };
     let assert_refused = |fx: &Fixture, why: &str| {
-        let error = refusal(task::list_decision_channels(&fx.runtime), REFUSED);
+        let error = refusal(task::list_decision_channels(fx.runtime.base()), REFUSED);
         assert!(error.contains(why), "want {why}: {error}");
         assert!(
             !error.contains(CANARY),
@@ -1920,7 +1956,7 @@ fn unsafe_store_refusals() {
         );
         refusal(
             task::register_decision_channel(
-                &fx.runtime,
+                fx.runtime.base(),
                 "sms",
                 HUMAN,
                 PLUGIN,
@@ -1934,7 +1970,12 @@ fn unsafe_store_refusals() {
     mode(&file, 0o640);
     assert_refused(&fx, "mode 640");
     mode(&file, 0o600);
-    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+    assert_eq!(
+        task::list_decision_channels(fx.runtime.base())
+            .unwrap()
+            .len(),
+        1
+    );
 
     // A symlinked state file, even to a private file with the canary inside.
     let target = fx.global.join("elsewhere.json");
@@ -1951,13 +1992,23 @@ fn unsafe_store_refusals() {
     std::fs::remove_dir(&file).unwrap();
     std::fs::write(&file, &original).unwrap();
     mode(&file, 0o600);
-    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+    assert_eq!(
+        task::list_decision_channels(fx.runtime.base())
+            .unwrap()
+            .len(),
+        1
+    );
 
     // A store directory open to group or world.
     mode(&store, 0o750);
     assert_refused(&fx, "mode 750");
     mode(&store, 0o700);
-    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+    assert_eq!(
+        task::list_decision_channels(fx.runtime.base())
+            .unwrap()
+            .len(),
+        1
+    );
 
     // A symlinked store directory.
     let moved = fx.global.join("moved-channels");
@@ -1972,14 +2023,143 @@ fn unsafe_store_refusals() {
         original,
         "nothing was written"
     );
-    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+    assert_eq!(
+        task::list_decision_channels(fx.runtime.base())
+            .unwrap()
+            .len(),
+        1
+    );
 
     // An absent store still reads as empty.
     std::fs::remove_dir_all(&store).unwrap();
     assert!(
-        task::list_decision_channels(&fx.runtime)
+        task::list_decision_channels(fx.runtime.base())
             .unwrap()
             .is_empty()
+    );
+}
+
+/// ORB-34138: a decision-channel store leaf swapped to a symlink after the
+/// initial read is refused at staging time, leaving the link, its referent,
+/// and the store directory intact without a timing race.
+fn a_symlinked_decision_channel_store_leaf_at_staging_is_refused() {
+    #[cfg(unix)]
+    staging_symlink_refusal();
+}
+
+#[cfg(unix)]
+fn staging_symlink_refusal() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    const REFUSED: &str = "refusing the decision channel store";
+    const CANARY: &str = "canary-decision-channel-referent";
+
+    let fx = fixture();
+    let store = fx.global.join("state/decision-channels");
+    let file = store.join("channels.json");
+
+    let assert_no_staging_leftovers = || {
+        let entries: Vec<String> = std::fs::read_dir(&store)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            entries.iter().all(|name| !name.ends_with(".tmp")),
+            "staging left temp files behind: {entries:?}"
+        );
+    };
+
+    // 1. First write (`register_decision_channel`): `channels.json` is absent
+    //    at read, then swapped to a symlink immediately before staging.
+    let outside_first = fx.global.join("outside-first-channels.json");
+    std::fs::write(&outside_first, CANARY).unwrap();
+    let planted_first = outside_first.clone();
+    let error = orbit_core::test_support::with_decision_channel_store_write_hook(
+        move |target| {
+            symlink(&planted_first, target).unwrap();
+        },
+        || {
+            refusal(
+                task::register_decision_channel(
+                    fx.runtime.base(),
+                    CHANNEL,
+                    HUMAN,
+                    PLUGIN,
+                    vec![SENDER.to_string()],
+                ),
+                REFUSED,
+            )
+        },
+    );
+    assert!(error.contains("is a symlink"), "{error}");
+    assert!(!error.contains(CANARY), "refusal leaked contents: {error}");
+    assert!(
+        std::fs::symlink_metadata(&file)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "destination symlink must remain intact"
+    );
+    assert_eq!(std::fs::read_link(&file).unwrap(), outside_first);
+    assert_eq!(std::fs::read_to_string(&outside_first).unwrap(), CANARY);
+    assert_no_staging_leftovers();
+
+    // 2. Normal first registration succeeds atomically at 0o600 after removing
+    //    the symlink.
+    std::fs::remove_file(&file).unwrap();
+    let registered = task::register_decision_channel(
+        fx.runtime.base(),
+        CHANNEL,
+        HUMAN,
+        PLUGIN,
+        vec![SENDER.to_string()],
+    )
+    .unwrap();
+    assert_eq!(registered.epoch, 1);
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let saved_channels = std::fs::read(&file).unwrap();
+
+    // 3. Replacement write (`rotate_decision_channel_key`): regular file read,
+    //    then swapped to a symlink immediately before staging.
+    let outside_rotate = fx.global.join("outside-rotate-channels.json");
+    std::fs::write(&outside_rotate, CANARY).unwrap();
+    let planted_rotate = outside_rotate.clone();
+    let error = orbit_core::test_support::with_decision_channel_store_write_hook(
+        move |target| {
+            std::fs::remove_file(target).unwrap();
+            symlink(&planted_rotate, target).unwrap();
+        },
+        || {
+            refusal(
+                task::rotate_decision_channel_key(fx.runtime.base(), CHANNEL),
+                REFUSED,
+            )
+        },
+    );
+    assert!(error.contains("is a symlink"), "{error}");
+    assert!(!error.contains(CANARY), "refusal leaked contents: {error}");
+    assert!(
+        std::fs::symlink_metadata(&file)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "rotation symlink must remain intact"
+    );
+    assert_eq!(std::fs::read_to_string(&outside_rotate).unwrap(), CANARY);
+    assert_no_staging_leftovers();
+
+    // 4. Restoring the regular file allows normal atomic replacement rotation.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(&file, &saved_channels).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let rotated = task::rotate_decision_channel_key(fx.runtime.base(), CHANNEL).unwrap();
+    assert_eq!(rotated.epoch, 2);
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
     );
 }
 
@@ -2011,4 +2191,5 @@ crate::scenario_table!(
     a_channel_requiring_dkim_refuses_a_submission_without_a_raw_message,
     a_masked_decision_channel_store_refuses_instead_of_reading_as_empty,
     an_unsafe_decision_channel_store_refuses_before_parsing_keys,
+    a_symlinked_decision_channel_store_leaf_at_staging_is_refused,
 );

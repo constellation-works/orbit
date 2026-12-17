@@ -41,6 +41,36 @@ pub enum ParamType {
     Array,
 }
 
+impl ParamType {
+    /// The `ToolParam::param_type` token for this parameter type.
+    pub fn as_tool_param_type(self) -> &'static str {
+        match self {
+            ParamType::String | ParamType::RawString | ParamType::Path => "string",
+            ParamType::StringList | ParamType::EnumList(_) => "string_list",
+            ParamType::Integer => "integer",
+            ParamType::UnsignedInteger => "u64",
+            ParamType::Boolean | ParamType::Switch => "boolean",
+            // Wire enum values are carried separately in `ToolParam::enum_values`,
+            // so the outer `param_type` token stays `"string"`.
+            ParamType::Enum(_) => "string",
+            ParamType::Object => "object",
+            ParamType::Array => "object_array",
+        }
+    }
+
+    /// Allowed wire values for [`Self::Enum`] and [`Self::EnumList`]; empty
+    /// for other parameter types.
+    pub fn wire_enum_values(self) -> Vec<String> {
+        match self {
+            ParamType::Enum(values) | ParamType::EnumList(values) => values
+                .iter()
+                .map(|value| value.wire_name().to_string())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// One allowed value of a [`ParamType::Enum`] parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EnumValue {
@@ -86,36 +116,6 @@ impl EnumValue {
     }
 }
 
-impl ParamType {
-    /// The `ToolParam::param_type` token for this parameter type.
-    pub fn as_tool_param_type(self) -> &'static str {
-        match self {
-            ParamType::String | ParamType::RawString | ParamType::Path => "string",
-            ParamType::StringList | ParamType::EnumList(_) => "string_list",
-            ParamType::Integer => "integer",
-            ParamType::UnsignedInteger => "u64",
-            ParamType::Boolean | ParamType::Switch => "boolean",
-            // Wire enum values are carried separately in `ToolParam::enum_values`,
-            // so the outer `param_type` token stays `"string"`.
-            ParamType::Enum(_) => "string",
-            ParamType::Object => "object",
-            ParamType::Array => "object_array",
-        }
-    }
-
-    /// Allowed wire values for [`Self::Enum`] and [`Self::EnumList`]; empty
-    /// for other parameter types.
-    pub fn wire_enum_values(self) -> Vec<String> {
-        match self {
-            ParamType::Enum(values) | ParamType::EnumList(values) => values
-                .iter()
-                .map(|value| value.wire_name().to_string())
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
-}
-
 /// Help/description text that is either fixed or assembled at call time.
 ///
 /// Some descriptions interpolate live configuration (the friction taxonomy, for
@@ -127,6 +127,8 @@ pub enum Description {
     Static(&'static str),
     /// Computed on demand, for text that interpolates live data.
     Computed(fn() -> String),
+    /// Accepted on the wire but deliberately omitted from the public MCP schema.
+    Unadvertised,
 }
 
 impl Description {
@@ -135,6 +137,7 @@ impl Description {
         match self {
             Description::Static(text) => (*text).to_string(),
             Description::Computed(resolve) => resolve(),
+            Description::Unadvertised => String::new(),
         }
     }
 }
@@ -177,8 +180,9 @@ pub struct ParamSpec {
     pub default: Option<&'static str>,
     /// How the tool host redacts this parameter before it is persisted.
     pub redact: Redaction,
-    /// MCP tool-schema description. `None` keeps the parameter off the MCP
-    /// schema entirely.
+    /// MCP tool-schema description. `None` keeps the parameter off the schema
+    /// and rejects it as tool input. Use [`Description::Unadvertised`] for an
+    /// accepted wire field that must not appear in the public schema.
     pub mcp_description: Option<Description>,
     /// Command-line binding. `None` keeps the parameter off the CLI entirely.
     ///

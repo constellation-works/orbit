@@ -5,7 +5,6 @@ use chrono::{Duration, Utc};
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::JobRunState;
@@ -23,7 +22,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
     let global = root.path().join("home/.orbit");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -35,8 +34,8 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
     .unwrap();
     let task_id = task.id.to_string();
     let now = Utc::now();
-    let store = runtime.sqlite_store().unwrap();
-    let partition = runtime.workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
+    let partition = runtime.base().workspace_id().unwrap();
     let cases = [
         (
             "old",
@@ -142,12 +141,13 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
             limit: Some(1),
             ..params
         };
-        let runs = orbit_core::app::run::list_job_runs_observed(&runtime, params.clone()).unwrap();
+        let runs =
+            orbit_core::app::run::list_job_runs_observed(runtime.host(), params.clone()).unwrap();
         assert_eq!(runs.len(), 1, "{params:?}");
         assert_eq!(runs[0].job_id, expected, "{params:?}");
     }
     let combined = orbit_core::app::run::list_job_runs_observed(
-        &runtime,
+        runtime.host(),
         JobRunListParams {
             task_id: Some(task_id.clone()),
             states: vec![JobRunState::Failed, JobRunState::Held],
@@ -167,7 +167,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
     // Array and singular bindings both match, each run once; empty,
     // malformed and unbound runs stay out.
     let bound = orbit_core::app::run::list_job_runs_observed(
-        &runtime,
+        runtime.host(),
         JobRunListParams {
             task_id: Some(task_id.clone()),
             since: Some(since),
@@ -186,7 +186,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
     );
     assert!(
         orbit_core::app::run::list_job_runs_observed(
-            &runtime,
+            runtime.host(),
             JobRunListParams {
                 since: Some(now + Duration::seconds(1)),
                 limit: Some(1),
@@ -197,7 +197,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         .is_empty()
     );
     let held = orbit_core::app::run::list_job_runs_observed(
-        &runtime,
+        runtime.host(),
         JobRunListParams {
             states: vec![JobRunState::Held],
             limit: Some(1),
@@ -213,7 +213,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         [&partition],
     ).unwrap();
     let matched = orbit_core::app::run::list_job_runs_observed(
-        &runtime,
+        runtime.host(),
         JobRunListParams {
             task_id: Some(task_id.clone()),
             states: vec![JobRunState::Failed, JobRunState::Held],
@@ -244,7 +244,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
     for limit in [1, 200] {
         let before = std::fs::read_to_string(&log).unwrap().lines().count();
         let runs = orbit_core::app::run::list_job_runs_observed(
-            &runtime,
+            runtime.host(),
             JobRunListParams {
                 limit: Some(limit),
                 ..Default::default()
@@ -252,18 +252,18 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         )
         .unwrap();
         assert_eq!(runs.len(), limit);
-        let output = runtime
-            .execute_tool_command_with_session_context(
-                "orbit.run",
-                json!({"action": "list", "limit": limit}),
-                None,
-                Some("codex".into()),
-                ToolSessionContext {
-                    effective_capabilities: BTreeSet::from([McpCapability::Operator]),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        let output = orbit_core::adapter::command::execute_tool_command_with_session_context(
+            &runtime,
+            "orbit.run",
+            json!({"action": "list", "limit": limit}),
+            None,
+            Some("codex".into()),
+            ToolSessionContext {
+                effective_capabilities: BTreeSet::from([McpCapability::Operator]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let items = output["items"].as_array().unwrap();
         assert_eq!(items.len(), limit);
         if limit == 200 {
@@ -283,7 +283,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         );
     }
     // Prove the query counter observes actual reads, rather than a disabled target.
-    task::get_task(&runtime, &task_id).unwrap();
+    task::get_task(runtime.stored(), &task_id).unwrap();
     assert!(
         !std::fs::read_to_string(&log).unwrap().is_empty(),
         "task-query tracing must be active"

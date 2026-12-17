@@ -9,7 +9,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::PrInfrastructureEvidence;
 use serde_json::Value;
 
-use super::answers::{CheckState, classify_check_fields};
+use super::answer::{CheckState, classify_check_fields};
 use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
 

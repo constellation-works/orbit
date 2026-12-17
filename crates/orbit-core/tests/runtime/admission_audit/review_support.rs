@@ -7,7 +7,7 @@
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::{Dispatch, ReviewGate, RunLifecycle};
 use orbit_engine::{ReviewReleaseRequest, ReviewerInvocationRequest};
 use orbit_types::task::{Task, TaskArtifact, TaskPriority, TaskStatus, TaskType};
@@ -30,246 +30,8 @@ pub(super) const BEFORE_PR: &str = "[crews.reviewers]\nmodel = \"review-model\"\
 
 pub(super) struct Fixture {
     pub(super) _root: TempDir,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) repo: PathBuf,
-}
-
-/// A workspace runtime with the given config over a git checkout whose
-/// `main` branch has one commit.
-fn fixture(config_toml: &str) -> Fixture {
-    let (root, runtime, repo) = runtime_with_workspace_config(Some(config_toml));
-    orbit_core::bootstrap::init::init_workspace_at_root(
-        &runtime.global_root(),
-        orbit_core::bootstrap::init::InitOptions {
-            global_only: true,
-            ..Default::default()
-        },
-    )
-    .expect("seed the shipped job catalog");
-    git(&repo, &["init"]);
-    git(&repo, &["checkout", "-b", "main"]);
-    git(&repo, &["config", "user.name", "Orbit Test"]);
-    git(&repo, &["config", "user.email", "orbit-test@example.com"]);
-    git(&repo, &["config", "commit.gpgsign", "false"]);
-    fs::write(repo.join(".gitignore"), ".orbit/\n").expect("ignore orbit store");
-    fs::write(repo.join("README.md"), "fixture\n").expect("write readme");
-    fs::write(repo.join("src.txt"), "implementation target\n").expect("write source");
-    git(&repo, &["add", ".gitignore", "README.md", "src.txt"]);
-    git(&repo, &["commit", "-m", "seed"]);
-    Fixture {
-        _root: root,
-        runtime,
-        repo: repo.to_path_buf(),
-    }
-}
-
-pub(super) fn git(current_dir: &Path, args: &[&str]) -> String {
-    let output = crate::git_test_support::command()
-        .args(args)
-        .current_dir(current_dir)
-        .env("GIT_AUTHOR_NAME", "orbit[impl-model]")
-        .env("GIT_AUTHOR_EMAIL", "agent@orbit.invalid")
-        .env("GIT_COMMITTER_NAME", "orbit")
-        .env("GIT_COMMITTER_EMAIL", "orbit@orbit.local")
-        .output()
-        .unwrap_or_else(|error| panic!("spawn git {}: {error}", args.join(" ")));
-    assert!(
-        output.status.success(),
-        "git {} failed: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
-
-/// A task in progress whose scope is the seeded source file.
-fn seed_task(runtime: &OrbitRuntime, title: &str) -> Task {
-    task::add_task(
-        runtime,
-        TaskAddParams {
-            title: title.to_string(),
-            description: format!("Fixture task: {title}"),
-            acceptance_criteria: vec!["The fixture outcome is observable.".to_string()],
-            plan: "Change the source file.".to_string(),
-            context_files: vec!["file:src.txt".to_string()],
-            priority: TaskPriority::Medium,
-            task_type: Some(TaskType::Chore),
-            status: Some(TaskStatus::InProgress),
-            ..TaskAddParams::default()
-        },
-    )
-    .expect("seed task")
-}
-
-/// Persist a delivery run for `job` carrying the captured review admission,
-/// and bind the tasks to it as the pipeline would.
-fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRun {
-    let mut input = json!({
-        "task_ids": task_ids,
-        "base_branch": "main",
-        "base_sync": "local",
-        "allowed_crews": [],
-    });
-    // Persist the same fixture admission DTO, using the exported policy view.
-    // Capture itself is covered by the retained private capture test.
-    let policy = runtime.operation_policy();
-    input["review"] = serde_json::to_value(orbit_types::workflow::ReviewAdmission {
-        contract_version: REVIEW_CONTRACT_VERSION,
-        policy_version: policy.version,
-        timing: if policy.review_before_pr.value {
-            orbit_types::workflow::ReviewTiming::BeforePr
-        } else {
-            orbit_types::workflow::ReviewTiming::None
-        },
-        timing_source: policy.review_before_pr.source.label().into(),
-        crew: policy.review_crew.value.first().cloned(),
-        crew_pool: Vec::new(),
-        crew_source: policy.review_crew.source.label().into(),
-        budget: policy.review_budget(),
-        required_validation_commands: Some(
-            runtime.workflow_required_validation_commands().to_vec(),
-        ),
-        baseline_commands: runtime.review_baseline_commands().to_vec(),
-        host_evidence: policy.review_host_evidence.value.clone(),
-        selective_before_landing: None,
-        captured_at: Utc::now(),
-    })
-    .unwrap();
-    let run = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(runtime),
-        job,
-        1,
-        Utc::now(),
-        Some(input),
-        None,
-    )
-    .expect("insert run");
-    bind_tasks(runtime, task_ids, &run.run_id);
-    run
-}
-
-/// Point the tasks at `run_id`, as admitting them to a delivery run does.
-fn bind_tasks(runtime: &OrbitRuntime, task_ids: &[String], run_id: &str) {
-    for task_id in task_ids {
-        task::force_update_task_with_identity(
-            runtime,
-            task_id,
-            TaskUpdateParams {
-                job_run_id: Some(Some(run_id.to_string())),
-                execution_summary: Some(
-                    "Outcome: success\n\nChanges:\n- Updated src.txt.".to_string(),
-                ),
-                ..TaskUpdateParams::default()
-            },
-            None,
-            None,
-        )
-        .expect("bind task to run");
-    }
-}
-
-/// Check out a candidate branch with one implementation commit over `main`.
-fn implement_candidate(repo: &Path, task_id: &str) -> String {
-    git(repo, &["checkout", "-b", &format!("orbit/{task_id}")]);
-    fs::write(repo.join("src.txt"), "implementation target\nimplemented\n").expect("edit");
-    git(repo, &["add", "src.txt"]);
-    git(
-        repo,
-        &["commit", "-m", &format!("feat: implement [{task_id}]")],
-    );
-    git(repo, &["rev-parse", "HEAD"])
-}
-
-pub(super) fn report(attempt_id: &str, verdict: ReviewVerdict, repaired: bool) -> ReviewReport {
-    ReviewReport {
-        external_evidence: Vec::new(),
-        schema_version: REVIEW_CONTRACT_VERSION,
-        attempt_id: attempt_id.to_string(),
-        verdict,
-        summary: "Checked the change against the criteria.".to_string(),
-        findings: if repaired || verdict == ReviewVerdict::Reject {
-            vec![ReviewFinding {
-                id: "F1".to_string(),
-                severity: "medium".to_string(),
-                summary: "Missing trailing note".to_string(),
-                paths: vec!["src.txt".to_string()],
-                disposition: if repaired {
-                    FindingDisposition::Repaired
-                } else {
-                    FindingDisposition::Open
-                },
-                change: repaired.then(|| "Appended the trailing note".to_string()),
-            }]
-        } else {
-            Vec::new()
-        },
-        validation: vec![ReviewValidation {
-            id: Some("V1".to_string()),
-            command: "make ci-fast".to_string(),
-            outcome: ValidationOutcome::Passed,
-            role: ValidationRole::Required,
-            note: None,
-            check: None,
-            control: None,
-            sources: Vec::new(),
-            mutation_target: Vec::new(),
-            repaired_blob: Default::default(),
-            deferred: Vec::new(),
-            baseline: None,
-        }],
-        retired_validation: Vec::new(),
-        escalation: (verdict == ReviewVerdict::Reject)
-            .then(|| "decide whether the note is required".to_string()),
-    }
-}
-
-/// [ORB-14616] A counterfactual control the reviewer ran on the candidate:
-/// it mutated `targets`, and the checks in `sources` rejected the mutation.
-/// The fixture's scope is `src.txt`; `README.md` is outside it.
-pub(super) fn counterfactual(sources: &[&str], targets: &[&str]) -> ReviewValidation {
-    ReviewValidation {
-        id: None,
-        command: "make test-guard".to_string(),
-        outcome: ValidationOutcome::Failed,
-        role: ValidationRole::ExpectedFailure,
-        note: Some("deleted the guarded conjunct; the repaired test failed".to_string()),
-        check: None,
-        control: Some(NegativeControl::Counterfactual),
-        sources: sources.iter().map(|source| (*source).to_string()).collect(),
-        mutation_target: targets.iter().map(|target| (*target).to_string()).collect(),
-        repaired_blob: Default::default(),
-        deferred: Vec::new(),
-        baseline: None,
-    }
-}
-
-/// Persist the reviewer's report artifact the way the reviewer tool does.
-pub(super) fn write_report(runtime: &OrbitRuntime, task_id: &str, report: &ReviewReport) {
-    write_report_bytes(
-        runtime,
-        task_id,
-        serde_json::to_vec(report).expect("serialize report"),
-    );
-}
-
-/// Persist report bytes exactly as given, drifted or malformed.
-pub(super) fn write_report_bytes(runtime: &OrbitRuntime, task_id: &str, content: Vec<u8>) {
-    task::force_update_task_with_identity(
-        runtime,
-        task_id,
-        TaskUpdateParams {
-            upsert_artifacts: vec![TaskArtifact {
-                path: REVIEW_REPORT_ARTIFACT.to_string(),
-                content,
-                media_type: "application/json".to_string(),
-                created_by: None,
-            }],
-            ..TaskUpdateParams::default()
-        },
-        None,
-        None,
-    )
-    .expect("write review report");
 }
 
 /// Fixture with a task bundle, its admitted run, and a checked-out
@@ -280,27 +42,6 @@ pub(super) struct Gated {
     pub(super) bundle: Vec<String>,
     pub(super) run_id: String,
     pub(super) implementation_sha: String,
-}
-
-pub(super) fn gated_fixture(config: &str) -> Gated {
-    gated_bundle_fixture(config, 1)
-}
-
-/// A gated fixture delivering `tasks` tasks together in one run.
-pub(super) fn gated_bundle_fixture(config: &str, tasks: usize) -> Gated {
-    let fixture = fixture(config);
-    let bundle = (0..tasks)
-        .map(|index| seed_task(&fixture.runtime, &format!("gated change {index}")).id)
-        .collect::<Vec<_>>();
-    let run = admitted_run(&fixture.runtime, "task_pr_pipeline", &bundle);
-    let implementation_sha = implement_candidate(&fixture.repo, &bundle[0]);
-    Gated {
-        fixture,
-        task_id: bundle[0].clone(),
-        bundle,
-        run_id: run.run_id,
-        implementation_sha,
-    }
 }
 
 impl Gated {
@@ -437,7 +178,7 @@ impl Gated {
 
     /// The task's comments, oldest first.
     pub(super) fn comments(&self) -> Vec<String> {
-        task::get_task_comments(&self.fixture.runtime, &self.task_id)
+        task::get_task_comments(self.fixture.runtime.stored(), &self.task_id)
             .expect("read comments")
             .into_iter()
             .map(|comment| comment.message)
@@ -448,12 +189,13 @@ impl Gated {
     pub(super) fn ledger(&self, admission: &Value) -> ReviewLedger {
         let runtime = &self.fixture.runtime;
         runtime
+            .stored()
             .sqlite_store()
             .expect("store")
             .read()
             .and_then(|snapshot| {
                 snapshot.review().ledger(
-                    &runtime.workspace_id().expect("workspace"),
+                    &runtime.base().workspace_id().expect("workspace"),
                     admission["lineage_key"].as_str().expect("lineage key"),
                 )
             })
@@ -496,16 +238,282 @@ impl Gated {
     }
 
     pub(super) fn certificate(&self) -> ReviewCertificate {
-        let artifact =
-            task::get_task_artifact(&self.fixture.runtime, &self.task_id, REVIEW_GATE_ARTIFACT)
-                .expect("read")
-                .expect("certificate artifact");
+        let artifact = task::get_task_artifact(
+            self.fixture.runtime.stored(),
+            &self.task_id,
+            REVIEW_GATE_ARTIFACT,
+        )
+        .expect("read")
+        .expect("certificate artifact");
         serde_json::from_slice(&artifact.content).expect("certificate json")
     }
 }
 
+/// A workspace runtime with the given config over a git checkout whose
+/// `main` branch has one commit.
+fn fixture(config_toml: &str) -> Fixture {
+    let (root, runtime, repo) = runtime_with_workspace_config(Some(config_toml));
+    orbit_core::bootstrap::init::init_workspace_at_root(
+        &orbit_common::Env::capture(),
+        &runtime.base().global_root(),
+        orbit_core::bootstrap::init::InitOptions {
+            global_only: true,
+            ..Default::default()
+        },
+    )
+    .expect("seed the shipped job catalog");
+    git(&repo, &["init"]);
+    git(&repo, &["checkout", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Orbit Test"]);
+    git(&repo, &["config", "user.email", "orbit-test@example.com"]);
+    git(&repo, &["config", "commit.gpgsign", "false"]);
+    fs::write(repo.join(".gitignore"), ".orbit/\n").expect("ignore orbit store");
+    fs::write(repo.join("README.md"), "fixture\n").expect("write readme");
+    fs::write(repo.join("src.txt"), "implementation target\n").expect("write source");
+    git(&repo, &["add", ".gitignore", "README.md", "src.txt"]);
+    git(&repo, &["commit", "-m", "seed"]);
+    Fixture {
+        _root: root,
+        runtime,
+        repo: repo.to_path_buf(),
+    }
+}
+
+pub(super) fn git(current_dir: &Path, args: &[&str]) -> String {
+    let output = crate::git_test_support::command()
+        .args(args)
+        .current_dir(current_dir)
+        .env("GIT_AUTHOR_NAME", "orbit[impl-model]")
+        .env("GIT_AUTHOR_EMAIL", "agent@orbit.invalid")
+        .env("GIT_COMMITTER_NAME", "orbit")
+        .env("GIT_COMMITTER_EMAIL", "orbit@orbit.local")
+        .output()
+        .unwrap_or_else(|error| panic!("spawn git {}: {error}", args.join(" ")));
+    assert!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// A task in progress whose scope is the seeded source file.
+fn seed_task(runtime: &Run, title: &str) -> Task {
+    task::add_task(
+        runtime,
+        TaskAddParams {
+            title: title.to_string(),
+            description: format!("Fixture task: {title}"),
+            acceptance_criteria: vec!["The fixture outcome is observable.".to_string()],
+            plan: "Change the source file.".to_string(),
+            context_files: vec!["file:src.txt".to_string()],
+            priority: TaskPriority::Medium,
+            task_type: Some(TaskType::Chore),
+            status: Some(TaskStatus::InProgress),
+            ..TaskAddParams::default()
+        },
+    )
+    .expect("seed task")
+}
+
+/// Persist a delivery run for `job` carrying the captured review admission,
+/// and bind the tasks to it as the pipeline would.
+fn admitted_run(runtime: &Run, job: &str, task_ids: &[String]) -> JobRun {
+    let mut input = json!({
+        "task_ids": task_ids,
+        "base_branch": "main",
+        "base_sync": "local",
+        "allowed_crews": [],
+    });
+    // Persist the same fixture admission DTO, using the exported policy view.
+    // Capture itself is covered by the retained private capture test.
+    let policy = runtime.base().operation_policy();
+    input["review"] = serde_json::to_value(orbit_types::workflow::ReviewAdmission {
+        contract_version: REVIEW_CONTRACT_VERSION,
+        policy_version: policy.version,
+        timing: if policy.review_before_pr.value {
+            orbit_types::workflow::ReviewTiming::BeforePr
+        } else {
+            orbit_types::workflow::ReviewTiming::None
+        },
+        timing_source: policy.review_before_pr.source.label().into(),
+        crew: policy.review_crew.value.first().cloned(),
+        crew_pool: Vec::new(),
+        crew_source: policy.review_crew.source.label().into(),
+        budget: policy.review_budget(),
+        required_validation_commands: Some(
+            runtime
+                .base()
+                .workflow_required_validation_commands()
+                .to_vec(),
+        ),
+        baseline_commands: orbit_core::runtime::review_baseline_commands(runtime.base()).to_vec(),
+        host_evidence: policy.review_host_evidence.value.clone(),
+        selective_before_landing: None,
+        captured_at: Utc::now(),
+    })
+    .unwrap();
+    let run = RunLifecycle::insert_job_run(
+        &orbit_core::test_support::EngineHost::new(runtime),
+        job,
+        1,
+        Utc::now(),
+        Some(input),
+        None,
+    )
+    .expect("insert run");
+    bind_tasks(runtime, task_ids, &run.run_id);
+    run
+}
+
+/// Point the tasks at `run_id`, as admitting them to a delivery run does.
+fn bind_tasks(runtime: &Run, task_ids: &[String], run_id: &str) {
+    for task_id in task_ids {
+        task::force_update_task_with_identity(
+            runtime,
+            task_id,
+            TaskUpdateParams {
+                job_run_id: Some(Some(run_id.to_string())),
+                execution_summary: Some(
+                    "Outcome: success\n\nChanges:\n- Updated src.txt.".to_string(),
+                ),
+                ..TaskUpdateParams::default()
+            },
+            None,
+            None,
+        )
+        .expect("bind task to run");
+    }
+}
+
+/// Check out a candidate branch with one implementation commit over `main`.
+fn implement_candidate(repo: &Path, task_id: &str) -> String {
+    git(repo, &["checkout", "-b", &format!("orbit/{task_id}")]);
+    fs::write(repo.join("src.txt"), "implementation target\nimplemented\n").expect("edit");
+    git(repo, &["add", "src.txt"]);
+    git(
+        repo,
+        &["commit", "-m", &format!("feat: implement [{task_id}]")],
+    );
+    git(repo, &["rev-parse", "HEAD"])
+}
+
+pub(super) fn report(attempt_id: &str, verdict: ReviewVerdict, repaired: bool) -> ReviewReport {
+    ReviewReport {
+        external_evidence: Vec::new(),
+        schema_version: REVIEW_CONTRACT_VERSION,
+        attempt_id: attempt_id.to_string(),
+        verdict,
+        summary: "Checked the change against the criteria.".to_string(),
+        findings: if repaired || verdict == ReviewVerdict::Reject {
+            vec![ReviewFinding {
+                id: "F1".to_string(),
+                severity: "medium".to_string(),
+                summary: "Missing trailing note".to_string(),
+                paths: vec!["src.txt".to_string()],
+                disposition: if repaired {
+                    FindingDisposition::Repaired
+                } else {
+                    FindingDisposition::Open
+                },
+                change: repaired.then(|| "Appended the trailing note".to_string()),
+            }]
+        } else {
+            Vec::new()
+        },
+        validation: vec![ReviewValidation {
+            id: Some("V1".to_string()),
+            command: "make ci-fast".to_string(),
+            outcome: ValidationOutcome::Passed,
+            role: ValidationRole::Required,
+            note: None,
+            check: None,
+            control: None,
+            sources: Vec::new(),
+            mutation_target: Vec::new(),
+            repaired_blob: Default::default(),
+            deferred: Vec::new(),
+            baseline: None,
+        }],
+        retired_validation: Vec::new(),
+        escalation: (verdict == ReviewVerdict::Reject)
+            .then(|| "decide whether the note is required".to_string()),
+    }
+}
+
+/// [ORB-14616] A counterfactual control the reviewer ran on the candidate:
+/// it mutated `targets`, and the checks in `sources` rejected the mutation.
+/// The fixture's scope is `src.txt`; `README.md` is outside it.
+pub(super) fn counterfactual(sources: &[&str], targets: &[&str]) -> ReviewValidation {
+    ReviewValidation {
+        id: None,
+        command: "make test-guard".to_string(),
+        outcome: ValidationOutcome::Failed,
+        role: ValidationRole::ExpectedFailure,
+        note: Some("deleted the guarded conjunct; the repaired test failed".to_string()),
+        check: None,
+        control: Some(NegativeControl::Counterfactual),
+        sources: sources.iter().map(|source| (*source).to_string()).collect(),
+        mutation_target: targets.iter().map(|target| (*target).to_string()).collect(),
+        repaired_blob: Default::default(),
+        deferred: Vec::new(),
+        baseline: None,
+    }
+}
+
+/// Persist the reviewer's report artifact the way the reviewer tool does.
+pub(super) fn write_report(runtime: &Run, task_id: &str, report: &ReviewReport) {
+    write_report_bytes(
+        runtime,
+        task_id,
+        serde_json::to_vec(report).expect("serialize report"),
+    );
+}
+
+/// Persist report bytes exactly as given, drifted or malformed.
+pub(super) fn write_report_bytes(runtime: &Run, task_id: &str, content: Vec<u8>) {
+    task::force_update_task_with_identity(
+        runtime,
+        task_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact {
+                path: REVIEW_REPORT_ARTIFACT.to_string(),
+                content,
+                media_type: "application/json".to_string(),
+                created_by: None,
+            }],
+            ..TaskUpdateParams::default()
+        },
+        None,
+        None,
+    )
+    .expect("write review report");
+}
+
+pub(super) fn gated_fixture(config: &str) -> Gated {
+    gated_bundle_fixture(config, 1)
+}
+
+/// A gated fixture delivering `tasks` tasks together in one run.
+pub(super) fn gated_bundle_fixture(config: &str, tasks: usize) -> Gated {
+    let fixture = fixture(config);
+    let bundle = (0..tasks)
+        .map(|index| seed_task(&fixture.runtime, &format!("gated change {index}")).id)
+        .collect::<Vec<_>>();
+    let run = admitted_run(&fixture.runtime, "task_pr_pipeline", &bundle);
+    let implementation_sha = implement_candidate(&fixture.repo, &bundle[0]);
+    Gated {
+        fixture,
+        task_id: bundle[0].clone(),
+        bundle,
+        run_id: run.run_id,
+        implementation_sha,
+    }
+}
+
 pub(super) fn review_gate_admit(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, orbit_engine::DispatchError> {
@@ -518,7 +526,7 @@ pub(super) fn review_gate_admit(
 }
 
 fn review_gate_settle(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, orbit_engine::DispatchError> {
@@ -531,7 +539,7 @@ fn review_gate_settle(
 }
 
 pub(super) fn record_reviewer_invocation(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &ReviewerInvocationRequest,
 ) -> Result<Option<u64>, orbit_common::OrbitError> {
     ReviewGate::record_reviewer_invocation(
@@ -541,14 +549,14 @@ pub(super) fn record_reviewer_invocation(
 }
 
 fn release_review_attempt(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &ReviewReleaseRequest,
 ) -> Result<(), orbit_common::OrbitError> {
     ReviewGate::release_review_attempt(&orbit_core::test_support::EngineHost::new(runtime), request)
 }
 
 pub(super) fn review_report_correction(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &orbit_engine::ReviewReportCorrectionRequest,
 ) -> Result<Option<String>, orbit_common::OrbitError> {
     ReviewGate::review_report_correction(

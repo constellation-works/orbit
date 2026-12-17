@@ -3,6 +3,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::act_council::{
+    ACT_COUNCIL_ACTOR, ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_SEATED_EVENT, ActCouncil,
+    ActCouncilBallot,
+};
 use super::binding::{self, DecisionBinding};
 use super::gates::{CONSENSUS_CALL_APPROVE, CONSENSUS_CALL_DECLINE, DecisionGate};
 use super::model::{
@@ -83,7 +87,34 @@ pub fn decision_requests_from_history(
     let mut superseded = BTreeSet::new();
     let mut last_close = None;
     let mut actions_by_key: BTreeMap<String, ResidentActionRow> = BTreeMap::new();
+    // The latest council seated on each act request, with its run's ballots.
+    let mut councils: BTreeMap<String, ActCouncil> = BTreeMap::new();
     for entry in history {
+        if entry.by == ACT_COUNCIL_ACTOR
+            && let Some(note) = entry.note.as_deref()
+        {
+            match entry.event.as_str() {
+                // A later run's seating replaces an earlier one, whose
+                // ballots no longer count.
+                ACT_COUNCIL_SEATED_EVENT => {
+                    if let Ok(mut council) = serde_json::from_str::<ActCouncil>(note) {
+                        council.panel.ballots.clear();
+                        council.panel.tally.clear();
+                        council.state = Default::default();
+                        council.to_operator = None;
+                        councils.insert(council.request_id.clone(), council);
+                    }
+                }
+                ACT_COUNCIL_BALLOT_EVENT => {
+                    if let Ok(ballot) = serde_json::from_str::<ActCouncilBallot>(note)
+                        && let Some(council) = councils.get_mut(&ballot.ballot.request_id)
+                    {
+                        council.record(ballot);
+                    }
+                }
+                _ => {}
+            }
+        }
         if entry.event == CONSENSUS_VERDICT_EVENT
             && entry.by == CONSENSUS_PEER_ACTOR
             && let Some(verdict) = entry
@@ -154,14 +185,23 @@ pub fn decision_requests_from_history(
         {
             withdrawn.insert(id);
         }
-        // Only the first outcome counts: an apply runs once.
+        // Only the first outcome counts: an apply runs once. A later outcome
+        // may only settle an act row the first left `pending`, as a script
+        // act's run does when it ends.
         if entry.event == DECISION_APPLIED_EVENT
             && let Some(outcome) = entry
                 .note
                 .as_deref()
                 .and_then(|note| serde_json::from_str::<DecisionApplied>(note).ok())
         {
-            applied.entry(outcome.request_id.clone()).or_insert(outcome);
+            match applied.entry(outcome.request_id.clone()) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert(outcome);
+                }
+                std::collections::btree_map::Entry::Occupied(mut slot) => {
+                    slot.get_mut().settle_pending_acts(outcome);
+                }
+            }
         }
         if entry.event == DECISION_SUPERSEDED_EVENT
             && let Some(id) = entry.note.as_deref()
@@ -172,9 +212,10 @@ pub fn decision_requests_from_history(
             let Some(note) = entry.note.as_deref() else {
                 continue;
             };
-            let Ok(resolution) = serde_json::from_str::<DecisionResolution>(note) else {
+            let Ok(mut resolution) = serde_json::from_str::<DecisionResolution>(note) else {
                 continue;
             };
+            resolution.actor.clone_from(&entry.actor);
             let request_id = if resolution.request_id.is_empty() {
                 let Some(operation_id) = entry.operation_id.clone() else {
                     continue;
@@ -361,6 +402,12 @@ pub fn decision_requests_from_history(
         }
     }
     for (index, request) in requests.iter_mut().enumerate() {
+        if request.gate == DecisionGate::ActRequest
+            && let Some(mut council) = councils.remove(&request.id)
+        {
+            council.settle_at(now);
+            request.act_council = Some(Box::new(council));
+        }
         let mut changes = route_changes.remove(&request.id).unwrap_or_default();
         let mut election_closed = None;
         if let Some(decision) = request.consensus_decision.as_deref_mut() {
@@ -448,6 +495,7 @@ pub fn decision_requests_from_history(
                 Some(incumbent) => {
                     request.state = DecisionRequestState::Answered;
                     request.resolution = Some(DecisionResolution {
+                        actor: None,
                         request_id: request.id.clone(),
                         answer_id: incumbent,
                         answered_by: CONSENSUS_PEER_ACTOR.to_string(),
@@ -459,6 +507,8 @@ pub fn decision_requests_from_history(
                         model: None,
                         confirmation: None,
                         apply: None,
+                        act_apply: None,
+                        allowed: None,
                     });
                 }
                 None => request.state = DecisionRequestState::Expired,
@@ -490,6 +540,9 @@ pub fn decision_requests_from_history(
                         resolution.answered_at,
                         now,
                     );
+                }
+                if let Some(acts) = resolution.act_apply.as_mut() {
+                    derive_act_rows(acts, applied.get(&request.id));
                 }
                 request.resolution = Some(resolution);
                 derive_consensus_call_state(
@@ -660,6 +713,19 @@ fn derive_consensus_call_state(
             } else {
                 call.state = ConsensusCallState::Approved;
             }
+        }
+    }
+}
+
+/// Fold an act request's recorded rows into its pending ones. A row is taken
+/// only for the act it was written for.
+fn derive_act_rows(apply: &mut super::act::DecisionActApply, outcome: Option<&DecisionApplied>) {
+    let Some(outcome) = outcome else {
+        return;
+    };
+    for (row, recorded) in apply.rows.iter_mut().zip(&outcome.acts) {
+        if row.digest == recorded.digest {
+            *row = recorded.clone();
         }
     }
 }

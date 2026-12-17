@@ -5,6 +5,10 @@ use crate::app::run::catalog::check_auto_task_job;
 use crate::app::run::run_definition_snapshot_path;
 use crate::app::run::{JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, delivery};
 use crate::app::task;
+use crate::app::task::ci_sweep_resolution::refuse_resolved_repair;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
 /// Durable insertion outcome before worker setup, which runs outside task locks.
@@ -32,7 +36,7 @@ pub(super) enum SubmissionAuditOutcome<'a> {
 /// Record the `pipeline.invoke` audit for a pipeline submission. Audit
 /// failures are logged without replacing the submission outcome.
 pub(super) fn record_submission_audit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     job_name: &str,
     input: &Value,
     priority: Option<&str>,
@@ -99,7 +103,7 @@ pub(super) fn record_submission_audit(
 /// source's checkpoints and reconciles the lineage's task ownership before
 /// the worker can reach `worktree_setup`.
 pub(crate) fn submit_persisted_pipeline_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     submission: PipelineSubmission<'_>,
 ) -> Result<PipelineInvokeResult, OrbitError> {
     submit_keyed_pipeline_run(rt, submission).map(|(result, _)| result)
@@ -109,7 +113,7 @@ pub(crate) fn submit_persisted_pipeline_run(
 /// keyed submission resolved an existing run (`true`) instead of
 /// admitting a new one.
 pub(crate) fn submit_keyed_pipeline_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     submission: PipelineSubmission<'_>,
 ) -> Result<(PipelineInvokeResult, bool), OrbitError> {
     match submit_persisted_pipeline_run_with_admission(rt, submission, None)? {
@@ -122,7 +126,7 @@ pub(crate) fn submit_keyed_pipeline_run(
 }
 
 pub(super) fn submit_persisted_pipeline_run_with_admission(
-    rt: &OrbitRuntime,
+    rt: &Run,
     submission: PipelineSubmission<'_>,
     admission: Option<&ChildPipelineAdmission>,
 ) -> Result<ChildSubmission, OrbitError> {
@@ -136,8 +140,13 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         action_key,
         retry_key,
         reconciliation,
-        trigger,
+        mut trigger,
+        operator_binding,
     } = submission;
+    rt.base().ensure_registered_record_workspace()?;
+    if admission.is_none() {
+        crate::app::run::stamp_run_starter(&mut trigger, || rt.host().local_record_actor());
+    }
     // The removed trusted-host admission key must never authorize a new
     // process. Refusing it here — on the single path every submission
     // surface funnels through — is what stops `orbit run job`, a resume,
@@ -170,15 +179,27 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
             "source repair input is reserved for explicit operator admission".into(),
         ));
     }
+    // An owner-issued run binding is resolved and authorized here, on the
+    // path every submission surface funnels through, and its input key is
+    // removed so no stored input, resume or child inherits it.
+    let mut input = input;
+    let mut run_binding = crate::app::run::admit_submission_binding(
+        rt,
+        &mut input,
+        operator_binding,
+        &trigger,
+        admission.map(|admission| admission.parent_run_id.as_str()),
+    )?;
     // Resolve cardinality before reclamation, policy capture, run insertion
     // or resume seeding. Refusal must leave retained candidates untouched.
     let mut catalog_path = None;
     let spec = match &definition {
-        SubmittedDefinition::Catalog => crate::app::run::load_v2_job_asset_by_name(rt, job_name)
-            .map(|(path, spec)| {
+        SubmittedDefinition::Catalog => {
+            crate::app::run::load_v2_job_asset_by_name(rt.host(), job_name).map(|(path, spec)| {
                 catalog_path = Some(path);
                 spec
-            }),
+            })
+        }
         SubmittedDefinition::Snapshot { spec, .. } => Ok((*spec).clone()),
     };
     let mut input = input;
@@ -188,11 +209,11 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         if !spec.auto_task_steps().is_empty() {
             check_auto_task_job(job_name, Path::new(job_name), spec, Utc::now())?;
         }
-        crate::app::run::validate_pilot_string_task_ids_input(rt, job_name, spec, &input)?;
+        crate::app::run::validate_pilot_string_task_ids_input(rt.host(), job_name, spec, &input)?;
         delivery::normalize_delivery_input(spec, &mut input)?;
     }
     let reuse_admission = resume.is_some() && !source_repair;
-    crate::app::port::JobAutoConcurrency(rt).install_auto_concurrency(
+    crate::app::port::JobAutoConcurrency(rt.host()).install_auto_concurrency(
         job_name,
         &mut input,
         reuse_admission || replay_source_run_id.is_some(),
@@ -202,7 +223,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
     // child inherits its parent's snapshot, an ordinary delivery
     // submission captures the effective policy once, and ordinary input
     // naming the key is refused.
-    crate::app::port::JobReview(rt).install_review_admission(
+    crate::app::port::JobReview(rt.stored()).install_review_admission(
         job_name,
         &mut input,
         admission.map(|admission| admission.parent_run_id.as_str()),
@@ -212,6 +233,17 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         // Preserve policy refusals for unavailable definitions while every
         // resolved PR leaf was already checked before those policies ran.
         let spec = spec?;
+        if spec.checkout.is_some() {
+            let binding = run_binding
+                .as_mut()
+                .filter(|binding| binding.tools.is_some() && !spec.owns_task_worktree)
+                .ok_or_else(|| {
+                    OrbitError::PolicyDenied(
+                        "checkout none requires a tool-scoped binding and no task worktree".into(),
+                    )
+                })?;
+            binding.checkout_none = true;
+        }
         if spec.state != JobScheduleState::Enabled {
             return Err(OrbitError::InvalidInput(format!(
                 "job '{job_name}' is disabled"
@@ -221,16 +253,33 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         if job_name == "ci_failure_sweep_pipeline"
             && matches!(definition, SubmittedDefinition::Catalog)
         {
-            crate::app::run::resolve_ci_sweep_input(rt, &spec, &mut input)?;
+            crate::app::run::resolve_ci_sweep_input(rt.base(), &spec, &mut input)?;
         }
 
         // Selection, durable insertion and crew write-back share the same
         // task lock as scope updates and pilot reassessment. The submitted
         // selection then reserves the task before setup binds job_run_id.
-        let locked_task = crew_pool::crew_admission_task_id(job_name, &input)
+        let crew_task = crew_pool::crew_admission_task_id(job_name, &input);
+        let writes_crew = crew_task.is_some();
+        let locked_task = crew_task
+            .or_else(|| {
+                matches!(
+                    job_name,
+                    orbit_types::workflow::TASK_LANDING_PIPELINE_JOB
+                        | orbit_types::workflow::TASK_PILOT_PIPELINE_JOB
+                )
+                .then(|| crate::runtime::run_input::singular_task_id_from_input(&input))
+                .flatten()
+            })
             .filter(|_| !rt.stored().task().held_by_owner())
             .map(ToOwned::to_owned);
         let mut persist = || -> Result<PipelineCrewAdmission, OrbitError> {
+            if let Some(task_id) = locked_task.as_deref() {
+                task::ensure_task_not_closing(rt.stored(), task_id)?;
+                if writes_crew {
+                    refuse_resolved_repair(rt.stored(), task_id)?;
+                }
+            }
             // A task an auto-task job step minted starts only while its
             // step still admits it (ORB-20158). A child of a running
             // delivery is already inside that start.
@@ -239,28 +288,68 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
             {
                 refuse_step_bound_start(rt, task_id)?;
             }
-            let mut admission_task_writes = crew_pool::install_auto_crew_admission(
+            let mut admission_task_writes = match crew_pool::install_auto_crew_admission(
                 rt,
                 job_name,
                 &mut input,
                 admission.map(|admission| admission.parent_run_id.as_str()),
                 reuse_admission,
                 &mut crew_pool::random_crew_ticket,
-            )?;
+            ) {
+                Ok(writes) => writes,
+                // A parent drain must keep admitting the rest of the window
+                // when one backlog task still names a crew that has since
+                // been switched off or removed from the built-ins. A direct
+                // submit keeps the refusal.
+                Err(OrbitError::InvalidInput(message))
+                    if admission.is_some() && orbit_config::is_disabled_crew_message(&message) =>
+                {
+                    tracing::warn!(
+                        job = job_name,
+                        "drain admission skipped a task whose assigned crew is disabled: {message}"
+                    );
+                    return Ok(PipelineCrewAdmission::Resolved(ChildSubmission::Skipped(
+                        format!("disabled crew: {message}"),
+                    )));
+                }
+                Err(
+                    OrbitError::InvalidInput(message)
+                    | OrbitError::InvalidInputDiagnostic { message, .. },
+                ) if admission.is_some()
+                    && orbit_config::is_retired_builtin_crew_message(&message) =>
+                {
+                    tracing::warn!(
+                        job = job_name,
+                        "drain admission skipped a task whose assigned built-in crew was removed: {message}"
+                    );
+                    return Ok(PipelineCrewAdmission::Resolved(ChildSubmission::Skipped(
+                        format!("retired crew: {message}"),
+                    )));
+                }
+                Err(error) => return Err(error),
+            };
             super::worker::install_resource_class_admission(
-                rt,
+                rt.stored(),
                 job_name,
                 &mut input,
                 admission.map(|admission| admission.parent_run_id.as_str()),
                 reuse_admission || replay_source_run_id.is_some(),
             );
             let submitted_at = Utc::now();
+            let jobs = rt
+                .stored()
+                .stores()
+                .jobs()
+                .with_submission_trigger(trigger.clone())
+                .with_run_binding(run_binding.clone());
             let mut existing_automation_run = false;
             let mut seed_after_insert = false;
             let run = if let Some(admission) = admission {
                 match rt
+                    .stored()
                     .stores()
                     .jobs()
+                    .with_run_binding(run_binding.clone())
                     .admit_child_job_run(&ChildJobRunAdmissionParams {
                         parent_run_id: admission.parent_run_id.clone(),
                         parent_step_id: admission.parent_step_id.clone(),
@@ -279,11 +368,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                     }
                 }
             } else if let Some(key) = action_key {
-                match rt
-                    .stores()
-                    .jobs()
-                    .insert_automation_job_run(job_name, input.clone(), key)?
-                {
+                match jobs.insert_automation_job_run(job_name, input.clone(), key)? {
                     KeyedJobRunAdmission::Admitted(run) => *run,
                     KeyedJobRunAdmission::Existing(run) => {
                         existing_automation_run = true;
@@ -295,22 +380,20 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 // transaction, so concurrent submitters of one key — in any
                 // process — admit one run. A resolved retry spawns nothing: the
                 // original admission already delivered its worker.
-                match rt
-                    .stores()
-                    .jobs()
-                    .insert_keyed_job_run(&KeyedJobRunParams {
-                        job_id: job_name.to_string(),
-                        retry_key_field: retry_key.field.to_string(),
-                        scan_limit: retry_key.scan_limit,
-                        scheduled_at: submitted_at,
-                        input: input.clone(),
-                    })? {
+                match jobs.insert_keyed_job_run(&KeyedJobRunParams {
+                    job_id: job_name.to_string(),
+                    retry_key_field: retry_key.field.to_string(),
+                    scan_limit: retry_key.scan_limit,
+                    scheduled_at: submitted_at,
+                    input: input.clone(),
+                })? {
                     KeyedJobRunAdmission::Admitted(run) => {
                         seed_after_insert = true;
                         *run
                     }
                     KeyedJobRunAdmission::Existing(run) => {
                         let active_runs = rt
+                            .stored()
                             .stores()
                             .jobs()
                             .list_pending_or_running_job_runs(job_name)?;
@@ -336,14 +419,14 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 // `ResumeRunInFlight` in the same transaction that would have
                 // inserted, so concurrent resumes from any surface yield one run.
                 let run = match resume {
-                    Some(plan) => rt.stores().jobs().insert_resume_job_run(
+                    Some(plan) => jobs.insert_resume_job_run(
                         job_name,
                         plan.attempt,
                         submitted_at,
                         Some(input.clone()),
                         &plan.source.run_id,
                     )?,
-                    None => rt.stores().jobs().insert_job_run(
+                    None => jobs.insert_job_run(
                         job_name,
                         1,
                         submitted_at,
@@ -368,19 +451,14 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 seed_after_insert,
             })
         };
-        let persisted = if let Some(task_id) = locked_task {
-            let mut persisted = None;
-            rt.stores()
-                .tasks()
-                .with_task_write_lock(&task_id, &mut || {
-                    persisted = Some(persist()?);
-                    Ok(())
-                })?;
-            persisted.ok_or_else(|| {
-                OrbitError::Execution("pipeline admission did not run under its task lock".into())
-            })?
-        } else {
-            persist()?
+        let persisted = match locked_task.as_deref() {
+            Some(task_id) if writes_crew => {
+                task::with_task_write_locked(rt.stored(), task_id, persist)?
+            }
+            // Landing intentionally runs under the handoff's claim. Its
+            // admission only reads the closure fence and inserts a run.
+            Some(task_id) => task::with_task_comment_write_locked(rt.stored(), task_id, persist)?,
+            None => persist()?,
         };
         let (run, submitted_at, existing_automation_run, seed_after_insert) = match persisted {
             PipelineCrewAdmission::Inserted {
@@ -410,14 +488,20 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         // admission and keeps its state.
         let delivered = (|| -> Result<ChildSubmission, OrbitError> {
             if seed_after_insert {
-                crate::app::run::seed_v2_pipeline_run(rt, &run, &input, resume, trigger.clone())?;
+                crate::app::run::seed_v2_pipeline_run(
+                    rt.host(),
+                    &run,
+                    &input,
+                    resume,
+                    trigger.clone(),
+                )?;
             }
             // The transaction's outcome, rather than the run's
             // pending/running state, decides initialization. A retry may
             // resolve a pending run whose worker has already started
             // writing checkpoints or controls.
             if !existing_automation_run {
-                record_run_trigger(rt, &run.run_id, &trigger)?;
+                record_run_trigger(rt.stored(), &run.run_id, &trigger)?;
                 // [ORB-14777] A child inherits its drain's environment, so
                 // only the submission that starts a process records it.
                 if admission.is_none() {
@@ -429,7 +513,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
             // submission must not depend on the source file surviving
             // unchanged until the detached worker gets around to reading it.
             if let SubmittedDefinition::Snapshot { yaml, .. } = &definition {
-                write_run_definition_snapshot(rt, &run.run_id, yaml)?;
+                write_run_definition_snapshot(rt.base(), &run.run_id, yaml)?;
             }
             if !existing_automation_run && !spec.auto_task_steps().is_empty() {
                 freeze_auto_task_submission(
@@ -450,12 +534,19 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 crate::app::run::reconcile_stale_job_runs(rt, Some(job_name)),
             );
             let active_runs = rt
+                .stored()
                 .stores()
                 .jobs()
                 .list_pending_or_running_job_runs(job_name)?;
             let queue_position =
                 pipeline_run_queue_position(&active_runs, &run.run_id, spec.max_active_runs);
             let queued = queue_position.is_some();
+
+            if let Some(plan) = resume
+                && let Some(recovery) = &plan.merge_quota_recovery
+            {
+                recovery.record(rt.stored(), &plan.source.run_id, &run.run_id)?;
+            }
 
             // A repeated automation admission resolves the original run.
             // Only pending runs need delivery; the existing Start CAS
@@ -468,15 +559,16 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                     input["__worker_containment_strict"] == true,
                 )
             {
-                let log_note = match pipeline_worker_log_path(&rt.paths().logs_dir, &run.run_id) {
-                    Ok(worker_log) => format!("; worker log: '{}'", worker_log.display()),
-                    Err(_) => String::new(),
-                };
+                let log_note =
+                    match pipeline_worker_log_path(&rt.base().paths().logs_dir, &run.run_id) {
+                        Ok(worker_log) => format!("; worker log: '{}'", worker_log.display()),
+                        Err(_) => String::new(),
+                    };
                 let message = format!(
                     "pipeline worker for run '{}' could not start from registered \
                      workspace '{}': {error}{log_note}",
                     run.run_id,
-                    rt.paths().repo_root.display(),
+                    rt.base().paths().repo_root.display(),
                 );
                 let error_code = matches!(error, OrbitError::WorkerContainmentUnavailable { .. })
                     .then_some(worker::scope::WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE);
@@ -525,7 +617,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 .and_then(ChildSubmission::run_id)
                 .unwrap_or_default(),
             crate::app::run::record_pipeline_audit(
-                rt,
+                rt.stored(),
                 "pipeline.resume",
                 result.as_ref().ok().and_then(ChildSubmission::run_id),
                 actor,
@@ -556,7 +648,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
 /// one included, and record its checkpoint. A resume keeps the frozen
 /// definition and checkpoint its source left.
 fn freeze_auto_task_submission(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     definition: &SubmittedDefinition<'_>,
     catalog_path: Option<&Path>,
@@ -564,9 +656,9 @@ fn freeze_auto_task_submission(
     submitted_at: chrono::DateTime<Utc>,
 ) -> Result<(), OrbitError> {
     if let Some(checkpoint) =
-        crate::app::run::read_run_state(rt, run_id)?.and_then(|state| state.auto_task)
+        crate::app::run::read_run_state(rt.stored(), run_id)?.and_then(|state| state.auto_task)
     {
-        return write_run_definition_snapshot(rt, run_id, &checkpoint.frozen_job);
+        return write_run_definition_snapshot(rt.base(), run_id, &checkpoint.frozen_job);
     }
     let yaml = match (definition, catalog_path) {
         (SubmittedDefinition::Snapshot { yaml, .. }, _) => (*yaml).to_string(),
@@ -581,7 +673,7 @@ fn freeze_auto_task_submission(
                     path.display()
                 )));
             }
-            write_run_definition_snapshot(rt, run_id, &yaml)?;
+            write_run_definition_snapshot(rt.base(), run_id, &yaml)?;
             yaml
         }
         (SubmittedDefinition::Catalog, None) => {
@@ -596,12 +688,12 @@ fn freeze_auto_task_submission(
 /// Refuse to start a task an auto-task job step minted while its step no
 /// longer admits it. A task that does not resolve is left to the
 /// submission's own checks to report.
-fn refuse_step_bound_start(rt: &OrbitRuntime, task_id: &str) -> Result<(), OrbitError> {
-    let Ok(task) = task::get_task(rt, task_id) else {
+fn refuse_step_bound_start(rt: &Run, task_id: &str) -> Result<(), OrbitError> {
+    let Ok(task) = task::get_task(rt.stored(), task_id) else {
         return Ok(());
     };
     match crate::app::port::JobAutoTask(rt)
-        .step_bound_start_hold(&task, &|| task::get_task_history(rt, task_id))
+        .step_bound_start_hold(&task, &|| task::get_task_history(rt.stored(), task_id))
     {
         Some(hold) => Err(OrbitError::InvalidInput(format!(
             "{task_id} is held: {hold}; nothing was submitted"
@@ -611,7 +703,7 @@ fn refuse_step_bound_start(rt: &OrbitRuntime, task_id: &str) -> Result<(), Orbit
 }
 
 pub(crate) fn write_run_definition_snapshot(
-    rt: &OrbitRuntime,
+    rt: &Base,
     run_id: &str,
     yaml: &str,
 ) -> Result<(), OrbitError> {
@@ -633,7 +725,7 @@ pub(crate) fn write_run_definition_snapshot(
 /// worker returns successfully, leaving the run's real state to the worker
 /// that does own it.
 pub(super) fn record_deduplicated_start(
-    rt: &OrbitRuntime,
+    rt: &Base,
     run: &JobRun,
     reason: &str,
 ) -> Result<(), OrbitError> {
@@ -646,23 +738,28 @@ pub(super) fn record_deduplicated_start(
         "duplicate job run start delivery deduplicated; the incumbent \
          owner keeps execution authority",
     );
-    rt.record_event(OrbitEvent::JobRunStartDeduplicated {
-        job_id: run.job_id.clone(),
-        run_id: run.run_id.clone(),
-        attempt: run.attempt,
-        reason: reason.to_string(),
-    })
+    crate::runtime::record_event(
+        rt,
+        OrbitEvent::JobRunStartDeduplicated {
+            job_id: run.job_id.clone(),
+            run_id: run.run_id.clone(),
+            attempt: run.attempt,
+            reason: reason.to_string(),
+        },
+    )
 }
 
 pub(crate) fn record_run_trigger(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     trigger: &JobRunTrigger,
 ) -> Result<(), OrbitError> {
     rt.stores()
         .jobs()
         .update_run_state(run_id, &mut |_, state| {
-            state.trigger = Some(trigger.clone());
+            if state.trigger.is_none() {
+                state.trigger = Some(trigger.clone());
+            }
             Ok(())
         })?;
     Ok(())
@@ -672,13 +769,14 @@ pub(crate) fn record_run_trigger(
 /// this submitting process does not hold, so `run show` and the dashboard
 /// explain a worker that fell back to another login or a crew that was
 /// excluded. Writes nothing when none are unset.
-fn record_run_env_pass_unset(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError> {
-    let unset = rt.unset_env_pass_names();
+fn record_run_env_pass_unset(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
+    let unset = rt.base().unset_env_pass_names();
     let crew_unset = super::claude_credential::unset_crew_env(rt);
     if unset.is_empty() && crew_unset.is_empty() {
         return Ok(());
     }
-    rt.stores()
+    rt.stored()
+        .stores()
         .jobs()
         .update_run_state(run_id, &mut |_, state| {
             state.env_pass_unset = unset.clone();

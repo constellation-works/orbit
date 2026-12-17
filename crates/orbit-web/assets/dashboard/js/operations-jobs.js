@@ -40,9 +40,8 @@ const JOB_RUN_LIMIT = 100;
 export let lastJobs = null;
 registerOperationsReset(() => { lastJobs = null; updateJobFailureBadges([]); });
 
-// Jobs whose recent runs failed in a row, from /api/jobs/failure-streaks.
-// `null` means unknown (not yet read, or the read failed): the catalogue then
-// shows no badge and the rail pills stay as they were.
+// Monotonic request counter for /api/jobs/failure-streaks; stale or failed
+// reads leave the catalogue and rail pills as they were.
 let jobFailureRequest = 0;
 
 function failureStreakText(streak) {

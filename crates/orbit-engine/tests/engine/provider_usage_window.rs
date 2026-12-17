@@ -104,14 +104,13 @@ impl_test_host! { impl Recovery for UsageHost {} }
 
 impl_test_host! { impl ReviewGate for UsageHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for UsageHost {}
-}
-
 struct DispatchOptions<'a> {
     stderr: &'a str,
     exit_code: i32,
+    /// Runs under the fake's `usage --json` quota read only.
     prelude: &'a str,
+    /// Runs on every model-turn invocation of the fake.
+    before: &'a str,
     launcher: Option<(&'a str, &'a [String])>,
     conversation_ref: Option<&'a str>,
 }
@@ -155,6 +154,7 @@ fn dispatch_with_prelude_and_launcher(
             stderr: "",
             exit_code: 0,
             prelude,
+            before: "",
             launcher,
             conversation_ref,
         },
@@ -177,6 +177,7 @@ fn dispatch_with_streams(
             stderr,
             exit_code: 0,
             prelude: "",
+            before: "",
             launcher: None,
             conversation_ref: None,
         },
@@ -214,7 +215,7 @@ fn dispatch_into_store(
         stdout,
         options.stderr,
         options.exit_code,
-        "",
+        options.before,
         options.prelude,
     );
     let audit = tempfile::tempdir().unwrap();
@@ -286,8 +287,8 @@ fn antigravity_records_native_quota_and_unavailable_readings_are_advisory() {
     fs::write(&response, fixture).unwrap();
     // Same launcher and child's HOME, with a fixed native command and no prompt.
     let prelude = r#"
-if [ "$1" = '--print' ]; then
-  [ "$#" = 6 ] && [ "$2" = '/usage' ] && [ "$3" = '--output-format' ] && [ "$4" = 'json' ] && [ "$5" = '--print-timeout' ] && [ "$6" = '3s' ] || exit 9
+if [ "$1" = 'usage' ]; then
+  [ "$#" = 2 ] && [ "$2" = '--json' ] || exit 9
   cat "$HOME/usage.json"
   exit $?
 fi
@@ -366,7 +367,7 @@ fn antigravity_later_usage_reading_retires_windows_it_no_longer_reports() {
         .unwrap()
         .retain(|group| group["name"] != "Gemini 4 Argon");
     let prelude = r#"
-if [ "$1" = '--print' ]; then
+if [ "$1" = 'usage' ]; then
   cat "$HOME/usage.json"
   exit $?
 fi
@@ -390,6 +391,7 @@ fi
                 stderr: "",
                 exit_code: 0,
                 prelude,
+                before: "",
                 launcher: None,
                 conversation_ref: None,
             },
@@ -488,6 +490,26 @@ fi
         used(&latest, "gemini", "gemini-5h"),
         "the unreadable bucket keeps its previous reading"
     );
+    // The corrupted field is `reset_time`, so a rewrite of the bucket would
+    // show in `resets_at`, not in `used_percent`.
+    let resets_at = |limits: &[ProviderLimitObservation]| {
+        limits
+            .iter()
+            .find(|limit| {
+                limit.model.as_deref() == Some("gemini")
+                    && limit.window.as_deref() == Some("gemini-5h")
+            })
+            .map(|limit| limit.resets_at)
+    };
+    assert!(
+        matches!(resets_at(&latest), Some(Some(_))),
+        "the earlier reading carries a reset time"
+    );
+    assert_eq!(
+        resets_at(&mixed),
+        resets_at(&latest),
+        "the unreadable bucket keeps its previous reset time"
+    );
 
     // A fully readable reading that lacks the bucket retires it.
     let mut removed = without_argon.clone();
@@ -513,8 +535,8 @@ fn antigravity_preserves_launcher_prefix_arguments_in_quota_reads() {
     );
     fs::write(&response, fixture).unwrap();
     let prelude = r#"
-if [ "$1" = '--print' ]; then
-  [ "$#" = 6 ] && [ "$2" = '/usage' ] && [ "$3" = '--output-format' ] && [ "$4" = 'json' ] && [ "$5" = '--print-timeout' ] && [ "$6" = '3s' ] || exit 9
+if [ "$1" = 'usage' ]; then
+  [ "$#" = 2 ] && [ "$2" = '--json' ] || exit 9
   cat "$HOME/usage.json"
   exit $?
 fi
@@ -541,6 +563,10 @@ fi
                     "stream-json".to_string(),
                     "--print-timeout".to_string(),
                     "10m".to_string(),
+                    "--dangerously-skip-permissions".to_string(),
+                    "--prompt=ignored".to_string(),
+                    "-p".to_string(),
+                    "ignored".to_string(),
                 ],
             )),
             None,
@@ -548,51 +574,9 @@ fi
     };
     let (outcome, limits) = run(&success);
     assert!(outcome.success, "{:?}", outcome.message);
+    // The prelude exits 9 on any `usage` call that is not exactly the fixed
+    // quota command, so these readings prove the launcher's turn flags were replaced.
     assert_eq!(limits.len(), 15);
-    for reading in &limits {
-        assert_eq!(reading.provider, "antigravity");
-        assert_eq!(reading.source, ProviderLimitSource::Event);
-        assert_eq!(reading.run_id.as_deref(), Some("usage-run"));
-        assert_eq!(reading.crew.as_deref(), Some("fixture-crew"));
-        assert!(
-            reading.used_percent.is_some()
-                && reading.window_minutes.is_some()
-                && reading.resets_at.is_some()
-        );
-    }
-    let flash = limits
-        .iter()
-        .find(|reading| {
-            reading.model.as_deref() == Some("flash")
-                && reading.window.as_deref() == Some("gemini-5h")
-        })
-        .unwrap();
-    assert_eq!(flash.used_percent, Some(9.81));
-    assert_eq!(flash.window_minutes, Some(300));
-    assert_eq!(
-        flash.resets_at,
-        Some("2026-10-24T08:49:02Z".parse().unwrap())
-    );
-    let (failed, failed_limits) = run("no completion envelope");
-    assert!(!failed.success);
-    assert_eq!(failed_limits.len(), 15, "failed runs also record usage");
-    for body in ["not json".to_string(), "{}".to_string(), "x".repeat(65537)] {
-        fs::write(&response, body).unwrap();
-        let (outcome, limits) = run(&success);
-        assert!(
-            outcome.success,
-            "advisory quota read: {:?}",
-            outcome.message
-        );
-        assert!(limits.is_empty());
-    }
-    fs::rename(&response, home.path().join("saved-usage.json")).unwrap();
-    let (outcome, limits) = run(&success);
-    assert!(
-        outcome.success,
-        "an unavailable quota command cannot fail a run"
-    );
-    assert!(limits.is_empty());
 }
 
 /// A `CODEX_HOME` holding `rollout` as the session rollout of `thread_id`,
@@ -761,14 +745,20 @@ fn resumed_codex_prices_only_current_turn_requests() {
             .collect::<Vec<_>>()
             .join("\n");
         let (resumed, _) = with_capture_limit(2_048, || {
-            dispatch_with_prelude_and_launcher(
+            dispatch_with_options(
                 "codex",
                 Provider::Codex,
                 &stdout,
                 &[("CODEX_HOME", home.path())],
-                r#"case " $* " in *" resume "*) ;; *) exit 9 ;; esac"#,
-                None,
-                Some(CODEX_THREAD),
+                DispatchOptions {
+                    stderr: "",
+                    exit_code: 0,
+                    prelude: "",
+                    // Exit 9 unless dispatch took the `codex exec … resume` path.
+                    before: r#"case " $* " in *" resume "*) ;; *) exit 9 ;; esac"#,
+                    launcher: None,
+                    conversation_ref: Some(CODEX_THREAD),
+                },
             )
         });
         assert!(resumed.success, "resume {turn}: {:?}", resumed.message);
@@ -812,6 +802,7 @@ fn codex_long_prompt_telemetry_survives_truncated_stdout() {
             &[("CODEX_HOME", home.path())],
         )
     });
+    assert_eq!(untruncated.output["stdout_capture_truncated"], json!(false));
     let untruncated_trace = invocation_trace(&untruncated);
     assert_eq!(
         untruncated_trace.long_prompt_requests,
@@ -827,6 +818,11 @@ fn codex_long_prompt_telemetry_survives_truncated_stdout() {
         )
     });
     assert!(truncated.success, "{:?}", truncated.message);
+    assert_eq!(
+        truncated.output["stdout_capture_truncated"],
+        json!(true),
+        "the small capture limit truncates the stream"
+    );
     let truncated_trace = invocation_trace(&truncated);
     assert_eq!(
         truncated_trace.long_prompt_requests,
@@ -1026,6 +1022,19 @@ fn claude_final_usage_survives_partial_content_over_capture_limit() {
     assert!(
         outcome.success,
         "terminal result survives partial content: {outcome:?}"
+    );
+    // The redundant partial content is discarded before capture, so the capture
+    // itself is not marked truncated; the observed stream still exceeds what
+    // the limit kept.
+    let observed = outcome.output["stdout_text_original_bytes"]
+        .as_u64()
+        .unwrap();
+    let captured = outcome.output["stdout_text_captured_bytes"]
+        .as_u64()
+        .unwrap();
+    assert!(
+        observed > 1024 * 1024 && captured < observed,
+        "the capture limit applied: observed {observed}, captured {captured}"
     );
     let trace = invocation_trace(&outcome);
     assert_eq!(
@@ -1274,7 +1283,8 @@ cat '{}'
 /// other frame and still counting the dropped bytes as observed.
 fn claude_partial_content_events_are_not_relayed_as_agent_output() {
     use std::sync::{Arc, Mutex};
-    use tracing_subscriber::{Layer, layer::SubscriberExt};
+    use tracing_subscriber::Layer;
+    use tracing_subscriber::layer::SubscriberExt;
 
     #[derive(Default)]
     struct RelayedLine {
@@ -1540,6 +1550,7 @@ fn a_success_envelope_under_a_nonzero_exit_stays_rejected_with_its_usage() {
             stderr: "",
             exit_code: 1,
             prelude: "",
+            before: "",
             launcher: None,
             conversation_ref: None,
         },

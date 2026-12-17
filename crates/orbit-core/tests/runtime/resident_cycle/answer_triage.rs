@@ -1,8 +1,11 @@
 //! A resident's `answer_triage` right answers a final-recovery triage request
-//! through the brokered `orbit.decision.answer`, but only one whose every
-//! answer is low risk and reversible, with no human action, and only with its
-//! recommended answer. The record names the resident; every other request
-//! stays the operator's.
+//! through the brokered `orbit.decision.answer`, but only when its request risk
+//! tier (the highest across offered answers) and recommended answer's risk are
+//! `routine` or `reversible`, it has no human action, its recommended answer
+//! does not archive, reject or land, and the cycle picks only that answer. A
+//! non-recommended archive is reversible and may be offered, but any higher-risk
+//! answer still holds the request back. The record names the resident; every
+//! other request stays the operator's.
 
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
@@ -45,9 +48,11 @@ fn blocked_on(fx: &Fixture, title: &str, decision: Value) -> (String, String) {
             ..Default::default()
         },
     );
-    let observed =
-        task::final_recovery_revision(&fx.runtime, &task::get_task(&fx.runtime, &task).unwrap())
-            .unwrap();
+    let observed = task::final_recovery_revision(
+        fx.runtime.stored(),
+        &task::get_task(fx.runtime.stored(), &task).unwrap(),
+    )
+    .unwrap();
     task::apply_final_recovery(
         &fx.runtime,
         &FinalRecoveryRequest {
@@ -63,7 +68,7 @@ fn blocked_on(fx: &Fixture, title: &str, decision: Value) -> (String, String) {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Blocked
     );
     let request = task::list_decision_requests(&fx.runtime, None, Some(&task), false)
@@ -97,7 +102,7 @@ fn a_resident_answers_a_reversible_final_recovery_request_with_its_recommendatio
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let (task, request) = blocked_on(&fx, "Reconcile the totals", decide());
     // An escalation asking for a human action, and a card offering a reject.
     let (escalated, needs_human) = blocked_on(
@@ -144,7 +149,7 @@ fn a_resident_answers_a_reversible_final_recovery_request_with_its_recommendatio
             );
             assert_eq!(state(&fx, id), DecisionRequestState::Open, "{why}");
             assert_eq!(
-                task::get_task(&fx.runtime, held).unwrap().status,
+                task::get_task(fx.runtime.stored(), held).unwrap().status,
                 TaskStatus::Blocked,
                 "{why}"
             );
@@ -178,11 +183,127 @@ fn a_resident_answers_a_reversible_final_recovery_request_with_its_recommendatio
         resolution.provenance
     );
     assert!(resolution.is_automation_answer(), "never read as a human's");
-    let after = task::get_task(&fx.runtime, &task).unwrap();
+    let after = task::get_task(fx.runtime.stored(), &task).unwrap();
     assert_eq!(after.status, TaskStatus::Backlog);
     assert_eq!(
         after.acceptance_criteria,
         ["The total counts active tasks only."]
+    );
+}
+
+/// A final-recovery `decide` card: requeue (recommended) or archive.
+fn archive_alternative() -> Value {
+    let mut card = decide();
+    card["options"][1] = json!({
+        "summary": "Archive this attempt",
+        "consequence": "The attempt is archived.",
+        "action": {"kind": "archive"}
+    });
+    card
+}
+
+/// A final-recovery `decide` card: archive (recommended) or re-pilot.
+fn archive_recommended() -> Value {
+    let mut card = decide();
+    card["options"][0] = json!({
+        "summary": "Archive this attempt",
+        "consequence": "The attempt is archived.",
+        "action": {"kind": "archive"}
+    });
+    card
+}
+
+#[cfg(unix)]
+#[test]
+fn a_resident_answers_a_requeue_when_only_the_alternative_archives() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::answer_triage::a_resident_answers_a_requeue_when_only_the_alternative_archives",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
+    let (task, request) = blocked_on(&fx, "Reconcile the totals", archive_alternative());
+    let mandate = fx.mandate(&task);
+    fx.grant(&mandate, &["answer_triage"]);
+    let run = fx.cycle_run(&mandate, "resident-cycle-answer-triage-archive");
+    fx.begin_cycle(&run, Utc::now());
+
+    fx.as_brokered_cycle(&mandate, &run, || {
+        // The non-recommended archive answer does not hold the request back.
+        let answered = answer(&fx, &request, "1", &workspace).expect("answer_triage answers");
+        assert!(
+            answered["resident_action_key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with(&format!("resident:{mandate}:"))),
+            "the answer is on the cycle's ledger: {answered}"
+        );
+    });
+
+    let resolved = task::get_decision_request(&fx.runtime, &request)
+        .unwrap()
+        .unwrap();
+    assert_eq!(resolved.state, DecisionRequestState::Answered);
+    let resolution = resolved.resolution.expect("the answer is recorded");
+    assert_eq!(resolution.answer_id, "1");
+    assert_eq!(
+        resolution.answered_by, "codex",
+        "the run's identity answers"
+    );
+    assert!(
+        resolution
+            .provenance
+            .as_deref()
+            .is_some_and(|via| via.starts_with(&format!("resident resident:{mandate}:"))),
+        "the record names the resident: {:?}",
+        resolution.provenance
+    );
+    assert!(resolution.is_automation_answer(), "never read as a human's");
+    let after = task::get_task(fx.runtime.stored(), &task).unwrap();
+    assert_eq!(after.status, TaskStatus::Backlog);
+    assert_eq!(
+        after.acceptance_criteria,
+        ["The total counts active tasks only."]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_resident_refuses_a_request_whose_recommended_answer_archives() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::answer_triage::a_resident_refuses_a_request_whose_recommended_answer_archives",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
+    let (task, request) = blocked_on(&fx, "Reconcile the totals", archive_recommended());
+    let recommended = task::get_decision_request(&fx.runtime, &request)
+        .unwrap()
+        .expect("final recovery opened a decision request")
+        .recommended
+        .expect("final recovery marks a recommendation");
+    assert_eq!(recommended, "1");
+    let mandate = fx.mandate(&task);
+    fx.grant(&mandate, &["answer_triage"]);
+    let run = fx.cycle_run(&mandate, "resident-cycle-answer-triage-refuse");
+    fx.begin_cycle(&run, Utc::now());
+
+    fx.as_brokered_cycle(&mandate, &run, || {
+        let error = answer(&fx, &request, &recommended, &workspace)
+            .expect_err("archive stays the operator's");
+        assert!(error.contains("resident_answer_refused"), "{error}");
+        assert!(
+            error.contains(&format!("recommended answer `{recommended}`")),
+            "the refusal names the recommended answer: {error}"
+        );
+        assert_eq!(state(&fx, &request), DecisionRequestState::Open);
+    });
+
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
+        TaskStatus::Blocked,
+        "the refused answer applies nothing"
     );
 }
 
@@ -195,7 +316,7 @@ fn answering_needs_a_live_cycle_holding_answer_triage() {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let (task, request) = blocked_on(&fx, "Reconcile the totals", decide());
 
     let dispatcher = fx.mandate(&task);
@@ -215,7 +336,7 @@ fn answering_needs_a_live_cycle_holding_answer_triage() {
     assert!(error.contains("inactive"), "{error}");
     assert_eq!(state(&fx, &request), DecisionRequestState::Open);
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Blocked
     );
 }

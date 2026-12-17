@@ -30,7 +30,7 @@ fn invalid_names_and_values_are_refused_without_echoing_the_value() {
     assert!(store.put("demo", "Bad Name", &value("x")).is_err());
     assert!(store.put("../demo", "token", &value("x")).is_err());
     assert!(PluginSecretValue::new(String::new()).is_err());
-    let oversized = "s".repeat(super::super::secrets::MAX_PLUGIN_SECRET_BYTES + 1);
+    let oversized = "s".repeat(crate::host::plugin::secrets::MAX_PLUGIN_SECRET_BYTES + 1);
     let error = PluginSecretValue::new(oversized.clone())
         .expect_err("oversized value")
         .to_string();
@@ -193,10 +193,11 @@ fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
             .push((path.to_path_buf(), observed_file.exists()));
     })));
 
+    let syncs_before_create = orbit_common::fs::io::durability_syncs_requested();
     let first = store.put("demo", "token", &value("secret")).expect("put");
     let create = events.replace(Vec::new());
-    // Bottom-up through the directories this write created, ending at the
-    // deepest one that already existed.
+    // The store directory comes first, followed by each new ancestor and the
+    // deepest one that already existed. The atomic helper syncs the first.
     let expected: Vec<_> = dir
         .ancestors()
         .take_while(|path| *path != global_root)
@@ -209,13 +210,20 @@ fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
     );
     assert_eq!(
         create.iter().map(|(path, _)| path).collect::<Vec<_>>(),
-        expected.iter().collect::<Vec<_>>()
+        expected.iter().skip(1).collect::<Vec<_>>(),
+        "the atomic helper syncs the store directory; the store syncs its new ancestors"
     );
     assert!(
         create.iter().all(|(_, exists)| *exists),
         "rename precedes directory syncs"
     );
+    assert_eq!(
+        orbit_common::fs::io::durability_syncs_requested() - syncs_before_create,
+        expected.len() as u64 + 1,
+        "the atomic helper syncs the staged file and store directory, then the store syncs each new ancestor"
+    );
 
+    let syncs_before_swap = orbit_common::fs::io::durability_syncs_requested();
     let swap = store
         .compare_and_swap("demo", "token", &value("rotated"), Some(&first))
         .expect("compare and swap");
@@ -225,18 +233,40 @@ fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
     ));
     assert_eq!(
         events.replace(Vec::new()),
-        vec![(dir.clone(), true)],
-        "an existing store syncs only its own directory"
+        expected
+            .iter()
+            .skip(1)
+            .map(|path| (path.clone(), true))
+            .collect::<Vec<_>>(),
+        "each write syncs the bounded ancestor chain"
+    );
+    assert_eq!(
+        orbit_common::fs::io::durability_syncs_requested() - syncs_before_swap,
+        expected.len() as u64 + 1,
+        "the file and bounded directory chain are synced"
     );
 
+    let syncs_before_remove = orbit_common::fs::io::durability_syncs_requested();
     assert!(store.remove("demo", "token").expect("remove"));
     assert_eq!(
         events.replace(Vec::new()),
         vec![(dir, false)],
         "unlink precedes directory sync"
     );
+    assert_eq!(
+        orbit_common::fs::io::durability_syncs_requested() - syncs_before_remove,
+        1,
+        "last-secret removal syncs the directory containing the deleted file"
+    );
     assert!(!store.remove("demo", "token").expect("absent removal"));
-    assert!(events.borrow().is_empty());
+    assert_eq!(
+        events
+            .borrow()
+            .iter()
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>(),
+        expected.iter().collect::<Vec<_>>()
+    );
     crate::host::plugin::secrets::observe_secret_syncs(None);
 }
 
@@ -290,12 +320,236 @@ fn first_noop_publishes_directories_before_later_put() {
             events.iter().map(|(path, _)| path).collect::<Vec<_>>(),
             expected
                 .iter()
-                .chain(std::iter::once(&dir))
+                .chain(expected.iter().skip(1))
                 .collect::<Vec<_>>()
         );
-        assert!(events[..expected.len()].iter().all(|(_, exists)| !exists));
-        assert!(events.last().expect("put sync").1);
+        assert!(
+            events
+                .iter()
+                .take(expected.len())
+                .all(|(_, exists)| !exists)
+        );
+        assert!(
+            events
+                .iter()
+                .skip(expected.len())
+                .all(|(_, exists)| *exists)
+        );
+        assert!(file.exists(), "the later put publishes the secret file");
         drop(events);
         crate::host::plugin::secrets::observe_secret_syncs(None);
     }
+}
+
+#[test]
+fn concurrent_first_writers_publish_ancestor_chain() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::mpsc;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let guarded = root.path().join("guarded");
+    let global_root = guarded.join("global");
+    orbit_common::fs::io::create_private_dir_all(&global_root).expect("global root");
+    #[cfg(unix)]
+    let _restore = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&guarded, std::fs::Permissions::from_mode(0o111))
+            .expect("traverse-only ancestor");
+        RestoreMode(guarded.clone())
+    };
+    let store = PluginSecretStore::new(&global_root);
+    let first = store.clone();
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (resume_tx, resume_rx) = mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        crate::host::plugin::secrets::observe_secret_lock(Some(Box::new(move || {
+            ready_tx.send(()).expect("signal directory creation");
+            resume_rx.recv().expect("resume first writer");
+        })));
+        first.put("first", "token", &value("a"))
+    });
+    ready_rx.recv().expect("first writer paused");
+    let dir = plugin_secret_store_dir(&global_root);
+    assert!(dir.is_dir());
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&events);
+    crate::host::plugin::secrets::observe_secret_syncs(Some(Box::new(move |path| {
+        captured.borrow_mut().push(path.to_path_buf());
+    })));
+    let result = store.put("second", "token", &value("b"));
+    crate::host::plugin::secrets::observe_secret_syncs(None);
+    resume_tx.send(()).expect("release first writer");
+    handle
+        .join()
+        .expect("first writer thread")
+        .expect("first put");
+    result.expect("second put while first is paused");
+    let expected: Vec<_> = dir
+        .ancestors()
+        .take_while(|path| *path != global_root)
+        .map(std::path::Path::to_path_buf)
+        .chain(std::iter::once(global_root.clone()))
+        .skip(1)
+        .collect();
+    assert_eq!(
+        *events.borrow(),
+        expected,
+        "second writer syncs every ancestor through the global root"
+    );
+}
+
+/// ORB-34138: a destination leaf swapped to a symlink after the initial read
+/// is refused before staging, leaving the link, its referent, and the store
+/// directory intact without a timing race.
+#[cfg(unix)]
+#[test]
+fn staging_refuses_destination_leaf_symlink_leaving_link_and_referent_intact() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    struct ClearWriteObserver;
+    impl Drop for ClearWriteObserver {
+        fn drop(&mut self) {
+            crate::host::plugin::secrets::observe_secret_write(None);
+        }
+    }
+
+    let _clear = ClearWriteObserver;
+    let root = tempfile::tempdir().expect("tempdir");
+    let store = PluginSecretStore::new(root.path());
+    let dir = plugin_secret_store_dir(root.path());
+    let file = dir.join("demo.json");
+
+    let assert_no_staging_leftovers = || {
+        let entries: Vec<String> = std::fs::read_dir(&dir)
+            .expect("read secret dir")
+            .map(|entry| {
+                entry
+                    .expect("dir entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert!(
+            entries.iter().all(|name| !name.ends_with(".tmp")),
+            "staging left temp files behind: {entries:?}"
+        );
+    };
+
+    // 1. First write: destination absent at read, swapped to a symlink to an
+    //    existing referent immediately before staging.
+    let outside_first = root.path().join("outside-first.txt");
+    std::fs::write(&outside_first, "referent-first").expect("write first referent");
+    let planted_first = outside_first.clone();
+    crate::host::plugin::secrets::observe_secret_write(Some(Box::new(move |target| {
+        symlink(&planted_first, target).expect("plant first-write symlink");
+    })));
+    let err = store
+        .put("demo", "token", &value("s3cret-first"))
+        .expect_err("first write to symlinked leaf must be refused")
+        .to_string();
+    crate::host::plugin::secrets::observe_secret_write(None);
+    assert!(err.contains("symlink"), "expected symlink refusal: {err}");
+    assert!(
+        !err.contains("s3cret-first"),
+        "refusal must not echo secret value: {err}"
+    );
+    assert!(
+        std::fs::symlink_metadata(&file)
+            .expect("symlink metadata")
+            .file_type()
+            .is_symlink(),
+        "destination symlink must remain intact"
+    );
+    assert_eq!(
+        std::fs::read_link(&file).expect("read symlink"),
+        outside_first
+    );
+    assert_eq!(
+        std::fs::read_to_string(&outside_first).expect("read referent"),
+        "referent-first"
+    );
+    assert_no_staging_leftovers();
+
+    // 2. Dangling symlink at staging time is also refused and stays dangling.
+    std::fs::remove_file(&file).expect("remove first symlink");
+    let dangling_target = root.path().join("does-not-exist");
+    let planted_dangling = dangling_target.clone();
+    crate::host::plugin::secrets::observe_secret_write(Some(Box::new(move |target| {
+        symlink(&planted_dangling, target).expect("plant dangling symlink");
+    })));
+    let err = store
+        .put("demo", "token", &value("s3cret-dangling"))
+        .expect_err("dangling symlink leaf must be refused")
+        .to_string();
+    crate::host::plugin::secrets::observe_secret_write(None);
+    assert!(err.contains("symlink"), "expected symlink refusal: {err}");
+    assert!(
+        std::fs::symlink_metadata(&file)
+            .expect("dangling symlink metadata")
+            .file_type()
+            .is_symlink(),
+        "dangling symlink must remain intact"
+    );
+    assert!(
+        std::fs::symlink_metadata(&dangling_target).is_err(),
+        "dangling referent must not be created"
+    );
+    assert_no_staging_leftovers();
+
+    // 3. Normal first write succeeds atomically at 0o600 after removing the link.
+    std::fs::remove_file(&file).expect("remove dangling symlink");
+    let v1 = store
+        .put("demo", "token", &value("v1"))
+        .expect("normal first write succeeds");
+    assert_eq!(
+        std::fs::metadata(&file)
+            .expect("file metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert_eq!(
+        store
+            .get("demo", "token")
+            .expect("get v1")
+            .expect("stored v1")
+            .value
+            .expose(),
+        "v1"
+    );
+
+    // 4. Compare-and-swap replacement: regular file read at v1, swapped to a
+    //    symlink before staging.
+    let outside_swap = root.path().join("outside-swap.txt");
+    std::fs::write(&outside_swap, "referent-swap").expect("write swap referent");
+    let planted_swap = outside_swap.clone();
+    crate::host::plugin::secrets::observe_secret_write(Some(Box::new(move |target| {
+        std::fs::remove_file(target).expect("remove regular target before symlink");
+        symlink(&planted_swap, target).expect("plant swap symlink");
+    })));
+    let err = store
+        .compare_and_swap("demo", "token", &value("v2-secret"), Some(&v1))
+        .expect_err("swap to symlinked leaf must be refused")
+        .to_string();
+    crate::host::plugin::secrets::observe_secret_write(None);
+    assert!(err.contains("symlink"), "expected symlink refusal: {err}");
+    assert!(
+        !err.contains("v2-secret"),
+        "refusal must not echo secret value: {err}"
+    );
+    assert!(
+        std::fs::symlink_metadata(&file)
+            .expect("swap symlink metadata")
+            .file_type()
+            .is_symlink(),
+        "swap symlink must remain intact"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&outside_swap).expect("read swap referent"),
+        "referent-swap"
+    );
+    assert_no_staging_leftovers();
 }

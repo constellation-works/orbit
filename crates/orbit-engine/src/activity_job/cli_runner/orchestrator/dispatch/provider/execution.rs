@@ -3,6 +3,7 @@
 use orbit_agent::{AgentRequest, apply_antigravity_print_timeout};
 use orbit_common::env_vars;
 use orbit_common::security::redaction::{PatternRedactor, argv_redactor};
+use orbit_common::text::floor_char_boundary;
 use orbit_tools::plugin::BrokeredCaller;
 use orbit_types::workflow::ActivityToolDenyPolicy;
 use orbit_types::workflow::PR_CONFLICT_RECOVERY_ACTIVITY;
@@ -11,27 +12,33 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::super::super::super::super::dispatcher::DispatchError;
-use super::super::super::super::envelope::{agent_visible_tools, cli_agent_envelope_json};
-use super::super::super::super::launcher::{orbit_tool_env, resolve_provider_launcher};
-use super::super::super::super::plugin_broker::RunPluginBroker;
-use super::super::super::super::prompt_file::PromptFile;
-use super::super::super::environment::provider_child_environment;
-use super::super::super::prepare::{
-    SourceCheckout, prepare_dispatch_sandbox, resolve_dispatch_sandbox,
-};
-use super::super::{CliDispatchContext, post_run, preparation as dispatch_preparation, subprocess};
 use super::{environment, preparation};
 use crate::activity_job::audit_writer::V2AuditWriter;
 use crate::activity_job::cli_runner::argv::{
     codex_mcp_server_launch_args, try_audit_argv_for_dispatch,
 };
+use crate::activity_job::cli_runner::envelope::{agent_visible_tools, cli_agent_envelope_json};
 use crate::activity_job::cli_runner::image_input::StagedImages;
 use crate::activity_job::cli_runner::inspection::InspectionTools;
+use crate::activity_job::cli_runner::launcher::{orbit_tool_env, resolve_provider_launcher};
+use crate::activity_job::cli_runner::orchestrator::dispatch::{
+    CliDispatchContext, post_run, preparation as dispatch_preparation, subprocess,
+};
+use crate::activity_job::cli_runner::orchestrator::environment::provider_child_environment;
 use crate::activity_job::cli_runner::orchestrator::policy::advertise_resident_tools;
+use crate::activity_job::cli_runner::orchestrator::prepare::{
+    SourceCheckout, prepare_dispatch_sandbox, resolve_dispatch_sandbox,
+};
+use crate::activity_job::cli_runner::plugin_broker::RunPluginBroker;
+use crate::activity_job::cli_runner::prompt_file::PromptFile;
+use crate::activity_job::dispatcher::DispatchError;
 use crate::activity_job::dispatcher::{DispatchOutcome, ResolvedSandbox};
 use crate::activity_job::workspace::{WorktreeBoundaryGuard, WorktreeDispatch};
 use crate::context::PluginBrokerRun;
+
+const AUDIT_ARG_MAX_BYTES: usize = 1024;
+
+const AUDIT_ARG_TRUNCATED: &str = " [truncated]";
 
 struct ProviderArgvContext<'a> {
     provider_enum: Provider,
@@ -57,6 +64,19 @@ struct PreparedProviderArgv {
 }
 
 impl PreparedProviderArgv {
+    fn audit_argv_preview(&self) -> Vec<String> {
+        self.argv_redacted
+            .iter()
+            .map(|arg| {
+                if arg.len() <= AUDIT_ARG_MAX_BYTES {
+                    return arg.clone();
+                }
+                let end = floor_char_boundary(arg, AUDIT_ARG_MAX_BYTES - AUDIT_ARG_TRUNCATED.len());
+                format!("{}{AUDIT_ARG_TRUNCATED}", &arg[..end])
+            })
+            .collect()
+    }
+
     fn stdin_bytes<'a>(&self, prompt: &'a [u8]) -> &'a [u8] {
         if self.prompt_file.is_some() {
             &[]
@@ -126,7 +146,7 @@ fn stage_provider_argv(
     .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
     let argv_redacted: Vec<String> = audit_argv
         .iter()
-        .map(|a| ctx.redaction.apply_str(a))
+        .map(|arg| ctx.redaction.apply_str(arg))
         .collect();
 
     // The prompt the provider receives, whether on stdin or in its file.
@@ -141,7 +161,7 @@ fn stage_provider_argv(
     })
 }
 
-pub(in super::super) fn dispatch_prepared_provider(
+pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prepared_provider(
     process_env: &orbit_common::Env,
     context: CliDispatchContext<'_>,
     prepared: dispatch_preparation::PreparedCliDispatch<'_>,
@@ -190,6 +210,7 @@ pub(in super::super) fn dispatch_prepared_provider(
         tool_ctx,
         declared_worktree_pair,
         bound_claim,
+        isolated_root,
         source_checkout,
         experiment_overlays,
         experiment_records,
@@ -238,7 +259,7 @@ pub(in super::super) fn dispatch_prepared_provider(
     let active_conversation_ref = match requested_conversation_ref {
         Some(conversation_ref) if agent.supports_continuity() => Some(conversation_ref),
         Some(_) => {
-            let _ = host.record_resident_continuity_rebuilt(run_id);
+            let _ = host.record_resident_continuity_rebuilt(run_id, "provider_cannot_resume");
             normalized_continuity_input = Some(preparation::rebuilt_envelope_input(envelope_input));
             None
         }
@@ -277,7 +298,7 @@ pub(in super::super) fn dispatch_prepared_provider(
         .map_err(|err| DispatchError::CliInvocationPermanent(format!("agent invoke: {err}")))?;
     let model = agent.model_name().map(str::to_string);
     let resolved_program = resolve_provider_launcher(
-        &host.process_env(),
+        &host.run_settings().execution.launcher,
         &provider,
         &invocation.program,
         subprocess_cwd.as_deref(),
@@ -298,7 +319,7 @@ pub(in super::super) fn dispatch_prepared_provider(
         &spec.crew_env,
         invocation.required_env_vars,
     );
-    let orbit_env = orbit_tool_env(&host.process_env(), &child_env)
+    let orbit_env = orbit_tool_env(&host.run_settings().execution.launcher, &child_env)
         .map_err(|error| DispatchError::CliInvocationPermanent(error.message))?;
     let codex_mcp_args = if provider == "codex" {
         let orbit_bin = orbit_env
@@ -315,20 +336,23 @@ pub(in super::super) fn dispatch_prepared_provider(
         None
     };
 
-    let scratch_root = subprocess_cwd
-        .clone()
+    let scratch_root = isolated_root
+        .as_ref()
+        .map(|dir| dir.path().to_path_buf())
+        .or_else(|| subprocess_cwd.clone())
         .or_else(|| std::env::current_dir().ok())
         .ok_or_else(|| {
             DispatchError::CliInvocationPermanent("cannot locate invocation scratch root".into())
         })?;
     let scratch = orbit_common::fs::path::ensure_orbit_scratch_dir(&scratch_root)
         .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
-    let _skill_root = super::super::super::skills::prepare_experiment_skill_root(
-        &provider,
-        &experiment_overlays,
-        &scratch,
-        &mut child_env,
-    )?;
+    let _skill_root =
+        crate::activity_job::cli_runner::orchestrator::skills::prepare_experiment_skill_root(
+            &provider,
+            &experiment_overlays,
+            &scratch,
+            &mut child_env,
+        )?;
     if !experiment_records.is_empty() {
         audit.emit_lossy(V2AuditEventKind::ExperimentOverlayApplied {
             step_id: step_id.to_string(),
@@ -379,7 +403,7 @@ pub(in super::super) fn dispatch_prepared_provider(
     // The primary's baseline is the workspace base branch, never whichever
     // branch it has checked out [ORB-19177].
     let mut worktree_boundary = WorktreeBoundaryGuard::capture(
-        process_env,
+        &host.run_settings().execution.delivery,
         WorktreeDispatch {
             input,
             task_ctx: task_ctx.as_ref(),
@@ -438,7 +462,7 @@ pub(in super::super) fn dispatch_prepared_provider(
             .ok()
             .map(|bytes| format!("sha256:{}", orbit_types::identity::sha256_hex(bytes))),
         task_scope_blob_ref,
-        argv_redacted: staged_argv.argv_redacted.clone(),
+        argv_redacted: staged_argv.audit_argv_preview(),
         stdin_blob_ref: staged_argv.stdin_blob_ref.clone(),
         model: model_redacted,
         cwd: subprocess_cwd_string.clone(),
@@ -514,6 +538,9 @@ pub(in super::super) fn dispatch_prepared_provider(
     let plugin_broker = RunPluginBroker::start(host, run_id, broker_run.as_ref(), sandbox);
     child_env.retain(|(key, _)| key != crate::context::PLUGIN_BROKER_ENV);
     child_env.extend(plugin_broker.env());
+    if isolated_root.is_some() {
+        child_env.retain(|(name, _)| !forge_variable(name));
+    }
     let agent_execution_id = host
         .begin_agent_execution(
             run_id,
@@ -559,7 +586,7 @@ pub(in super::super) fn dispatch_prepared_provider(
             process_exit.stderr.bytes(),
         )
     {
-        let _ = host.record_resident_continuity_rebuilt(run_id);
+        let _ = host.record_resident_continuity_rebuilt(run_id, "resume_failed");
         let fallback_input = preparation::rebuilt_envelope_input(envelope_input);
         let fallback_envelope_json = cli_agent_envelope_json(
             &envelope_spec,
@@ -617,6 +644,17 @@ pub(in super::super) fn dispatch_prepared_provider(
             task_ids: &task_ids,
         })?;
     }
+    // A resident cycle's next run resumes the conversation this one ended
+    // with. Nothing else tells Orbit the provider's own session id.
+    if !continuity_off
+        && envelope_input.pointer("/brief/mandate").is_some()
+        && process_exit.exit_code == Some(0)
+        && !process_exit.timed_out
+        && !process_exit.stalled
+        && let Some(reference) = agent.conversation_ref(process_exit.stdout.bytes())
+    {
+        let _ = host.record_resident_conversation_ref(run_id, &reference);
+    }
     post_run::finish_cli_dispatch(post_run::CliProviderCompletion {
         started_at,
         context,
@@ -640,4 +678,21 @@ pub(in super::super) fn dispatch_prepared_provider(
         build_wait_directory: &build_wait_directory,
         process_exit,
     })
+}
+
+fn forge_variable(name: &str) -> bool {
+    let key = name.to_ascii_uppercase();
+    [
+        "GIT_",
+        "GH_",
+        "GITHUB_",
+        "GITLAB_",
+        "GLAB_",
+        "BITBUCKET_",
+        "FORGEJO_",
+        "GITEA_",
+        "SSH_",
+    ]
+    .iter()
+    .any(|prefix| key.starts_with(prefix))
 }

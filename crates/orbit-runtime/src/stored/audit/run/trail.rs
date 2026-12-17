@@ -15,7 +15,8 @@ use super::projection::{
     provider_processes_from_events, recovery_attempts_from_partitioned_rows, run_audit_event,
     step_index_by_id,
 };
-use crate::RuntimeKernel;
+use crate::base::Base;
+use crate::stored::Stored;
 
 pub const MAX_RECOVERY_ATTEMPTS: usize = 8;
 
@@ -268,37 +269,6 @@ pub struct RunProviderProcess {
     pub stopped_descendants: Vec<RunStoppedDescendant>,
 }
 
-/// A descendant of a provider child that stayed stopped (state `T`) past the
-/// supervisor's threshold, and what the supervisor did about it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RunStoppedDescendant {
-    pub ts: Option<DateTime<Utc>>,
-    pub pid: u32,
-    pub pid_start_time: Option<String>,
-    pub command: Option<String>,
-    pub stopped_ms: Option<u64>,
-    /// The supervisor delivered `SIGKILL` to it.
-    pub ended: bool,
-    pub error: Option<String>,
-    /// The same process was still stopped when this projection was read.
-    pub still_stopped: bool,
-}
-
-impl RunStoppedDescendant {
-    pub fn to_json(&self) -> Value {
-        serde_json::json!({
-            "ts": self.ts.map(|ts| ts.to_rfc3339()),
-            "pid": self.pid,
-            "pid_start_time": self.pid_start_time,
-            "command": self.command,
-            "stopped_ms": self.stopped_ms,
-            "ended": self.ended,
-            "error": self.error,
-            "still_stopped": self.still_stopped,
-        })
-    }
-}
-
 impl RunProviderProcess {
     /// The stopped descendant an open, live child is blocked on: one the
     /// supervisor found stopped past its threshold that is still stopped now.
@@ -347,6 +317,37 @@ impl RunProviderProcess {
             "blocked_on_stopped_descendant": self
                 .blocked_on_stopped_descendant()
                 .map(RunStoppedDescendant::to_json),
+        })
+    }
+}
+
+/// A descendant of a provider child that stayed stopped (state `T`) past the
+/// supervisor's threshold, and what the supervisor did about it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunStoppedDescendant {
+    pub ts: Option<DateTime<Utc>>,
+    pub pid: u32,
+    pub pid_start_time: Option<String>,
+    pub command: Option<String>,
+    pub stopped_ms: Option<u64>,
+    /// The supervisor delivered `SIGKILL` to it.
+    pub ended: bool,
+    pub error: Option<String>,
+    /// The same process was still stopped when this projection was read.
+    pub still_stopped: bool,
+}
+
+impl RunStoppedDescendant {
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({
+            "ts": self.ts.map(|ts| ts.to_rfc3339()),
+            "pid": self.pid,
+            "pid_start_time": self.pid_start_time,
+            "command": self.command,
+            "stopped_ms": self.stopped_ms,
+            "ended": self.ended,
+            "error": self.error,
+            "still_stopped": self.still_stopped,
         })
     }
 }
@@ -416,22 +417,24 @@ pub struct RunAuditView {
     pub script_executions: Vec<super::RunScriptExecution>,
 }
 
-impl RuntimeKernel {
+impl crate::Stored {
     /// Provider subprocesses recorded for a run, oldest first, each with a
     /// liveness verdict for the ones that have not reported an exit.
     ///
-    /// This is the only observability channel for ship-pipeline
-    /// (`workflow_ship`) implementation agents: they are children of the
-    /// pipeline worker, not of the Worker daemon, so they never appear in the
-    /// Worker run store that `agent_run_list` reads.
+    /// Ship-pipeline (`workflow_ship`) implementation agents run as children of
+    /// the pipeline worker; observe them through the paired process/finish
+    /// events surfaced here and `orbit run show`, which prints one `Agent:`
+    /// line per still-open child.
     pub fn collect_run_provider_processes(
         &self,
         run_id: &str,
     ) -> Result<Vec<RunProviderProcess>, OrbitError> {
         self.collect_run_provider_processes_with(run_id, probe_process_liveness)
     }
+}
 
-    /// Inner, testable form of [`Self::collect_run_provider_processes`] with the
+impl Stored {
+    /// Inner, testable form of [`Stored::collect_run_provider_processes`] with the
     /// liveness probe injected, so pairing and projection can be asserted
     /// without depending on real live PIDs.
     pub fn collect_run_provider_processes_with<P>(
@@ -453,7 +456,7 @@ impl RuntimeKernel {
     /// `orbit run show` needs the steps because a v2 pipeline run keeps them
     /// only here: its job-run record's `steps` are empty while the same trail
     /// answers `orbit run events` in full [ORB-12113]. Paying for one read
-    /// rather than two is the same reason [`Self::collect_run_execution_progress`]
+    /// rather than two is the same reason [`Stored::collect_run_execution_progress`]
     /// exists.
     pub fn collect_run_audit_view(&self, run_id: &str) -> Result<RunAuditView, OrbitError> {
         self.collect_run_audit_view_with(run_id, probe_process_liveness)
@@ -492,6 +495,142 @@ impl RuntimeKernel {
         })
     }
 
+    pub fn collect_run_audit_events(&self, run_id: &str) -> Result<Vec<RunAuditEvent>, OrbitError> {
+        let mut rows = Vec::new();
+        let mut offset = 0;
+        loop {
+            let page = self.list_v2_audit_events(V2AuditEventFilter {
+                workspace_id: String::new(),
+                run_id: Some(run_id.to_string()),
+                source: Some("v2_envelope".to_string()),
+                limit: Some(RUN_AUDIT_PAGE_SIZE),
+                offset: Some(offset),
+                ..Default::default()
+            })?;
+            let page_len = page.len();
+            rows.extend(page);
+            if page_len < RUN_AUDIT_PAGE_SIZE {
+                break;
+            }
+            offset += page_len;
+        }
+        Ok(run_audit_events_from_rows(rows.into_iter().rev()))
+    }
+
+    pub fn collect_run_audit_steps(&self, run_id: &str) -> Result<Vec<RunAuditStep>, OrbitError> {
+        Ok(audit_steps_from_events(
+            &self.collect_step_lifecycle_events(run_id)?,
+        ))
+    }
+
+    /// Recovery evidence for a list page from one audit-store handle.
+    ///
+    /// [ORB-11625] The previous list path scanned each run's full v2 envelope
+    /// (`limit: 50_000`) and opened the audit store once per row. This loads
+    /// only step- and final-recovery rows, each capped per run at
+    /// `RECOVERY_FETCH_PER_RUN`, and a presence set for `unavailable` vs
+    /// `not_attempted`. A page-wide LIMIT is not used: it would starve later
+    /// runs with shorter histories. Store-handle reuse is ORB-11632; this
+    /// method must not add a per-run `Store::open`.
+    pub fn collect_run_recovery_attempts_for_runs(
+        &self,
+        run_ids: &[String],
+    ) -> Result<RunRecoveryAttemptsPage, OrbitError> {
+        if run_ids.is_empty() {
+            return Ok(RunRecoveryAttemptsPage {
+                by_run_id: HashMap::new(),
+                event_queries: 0,
+                presence_queries: 0,
+                per_run_fetch_limit: RECOVERY_FETCH_PER_RUN,
+            });
+        }
+
+        let workspace_id = self.base().workspace_id()?;
+        let snapshot = self.stores().host_store().read()?;
+        let v2 = snapshot.v2_audit();
+        let mut rows = v2.list_for_runs_partitioned(
+            &workspace_id,
+            run_ids,
+            Some("v2_envelope"),
+            Some("step_recovery_attempted"),
+            RECOVERY_FETCH_PER_RUN,
+        )?;
+        rows.extend(v2.list_for_runs_partitioned(
+            &workspace_id,
+            run_ids,
+            Some("v2_envelope"),
+            Some("final_recovery_attempted"),
+            RECOVERY_FETCH_PER_RUN,
+        )?);
+        // Merge newest first before applying the shared per-run display limit.
+        rows.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.id.cmp(&a.id)));
+        let present = v2.run_ids_with_events(&workspace_id, run_ids, Some("v2_envelope"))?;
+
+        let mut grouped: HashMap<String, Vec<orbit_store::V2AuditEventRow>> = HashMap::new();
+        for row in rows {
+            grouped.entry(row.run_id.clone()).or_default().push(row);
+        }
+
+        let mut by_run_id = HashMap::new();
+        for run_id in run_ids {
+            let attempts = match grouped.get(run_id) {
+                Some(run_rows) => recovery_attempts_from_partitioned_rows(run_id, run_rows),
+                None if present.contains(run_id) => RunRecoveryAttempts::not_attempted(),
+                None => RunRecoveryAttempts::unavailable(),
+            };
+            by_run_id.insert(run_id.clone(), attempts);
+        }
+
+        Ok(RunRecoveryAttemptsPage {
+            by_run_id,
+            event_queries: 2,
+            presence_queries: 1,
+            per_run_fetch_limit: RECOVERY_FETCH_PER_RUN,
+        })
+    }
+
+    /// Reconstruct the current in-flight or latest finished step from a run's
+    /// step-lifecycle audit trail, preferring an active started step over
+    /// closed ones.
+    pub fn collect_latest_audit_step(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<RunAuditStep>, OrbitError> {
+        Ok(latest_audit_step_from_events(
+            &self.collect_step_lifecycle_events(run_id)?,
+        ))
+    }
+
+    /// Read every finished step attempt, retaining failures overwritten by a
+    /// later retry in the final-step projection.
+    pub fn collect_run_audit_step_attempts(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<RunAuditStep>, OrbitError> {
+        Ok(audit_step_attempts_from_events(
+            &self.collect_step_lifecycle_events(run_id)?,
+        ))
+    }
+
+    /// The newest valid timestamp carried by the newest v2 envelope rows for
+    /// a run. This deliberately reads the envelope payload rather than the
+    /// audit row ordering: imports and delayed writers can persist rows out of
+    /// timestamp order.
+    pub fn latest_run_audit_timestamp(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<DateTime<Utc>>, OrbitError> {
+        let rows = self.list_v2_audit_events(V2AuditEventFilter {
+            workspace_id: String::new(),
+            run_id: Some(run_id.to_string()),
+            source: Some("v2_envelope".to_string()),
+            limit: Some(RUN_AUDIT_PAGE_SIZE),
+            ..Default::default()
+        })?;
+
+        Ok(latest_timestamp_from_envelope_rows(rows))
+    }
+
     /// [ORB-11752] The run's live progress: open activity step plus a bounded,
     /// liveness-probed view of the provider children it spawned.
     ///
@@ -525,76 +664,6 @@ impl RuntimeKernel {
         Ok(self
             .collect_bounded_run_progress_with(run_id, probe)?
             .progress)
-    }
-
-    pub fn collect_run_audit_events(&self, run_id: &str) -> Result<Vec<RunAuditEvent>, OrbitError> {
-        let mut rows = Vec::new();
-        let mut offset = 0;
-        loop {
-            let page = self.list_v2_audit_events(V2AuditEventFilter {
-                workspace_id: String::new(),
-                run_id: Some(run_id.to_string()),
-                source: Some("v2_envelope".to_string()),
-                limit: Some(RUN_AUDIT_PAGE_SIZE),
-                offset: Some(offset),
-                ..Default::default()
-            })?;
-            let page_len = page.len();
-            rows.extend(page);
-            if page_len < RUN_AUDIT_PAGE_SIZE {
-                break;
-            }
-            offset += page_len;
-        }
-        Ok(run_audit_events_from_rows(rows.into_iter().rev()))
-    }
-
-    /// The newest valid timestamp carried by the newest v2 envelope rows for
-    /// a run. This deliberately reads the envelope payload rather than the
-    /// audit row ordering: imports and delayed writers can persist rows out of
-    /// timestamp order.
-    pub fn latest_run_audit_timestamp(
-        &self,
-        run_id: &str,
-    ) -> Result<Option<DateTime<Utc>>, OrbitError> {
-        let rows = self.list_v2_audit_events(V2AuditEventFilter {
-            workspace_id: String::new(),
-            run_id: Some(run_id.to_string()),
-            source: Some("v2_envelope".to_string()),
-            limit: Some(RUN_AUDIT_PAGE_SIZE),
-            ..Default::default()
-        })?;
-
-        Ok(latest_timestamp_from_envelope_rows(rows))
-    }
-
-    pub fn collect_run_audit_steps(&self, run_id: &str) -> Result<Vec<RunAuditStep>, OrbitError> {
-        Ok(audit_steps_from_events(
-            &self.collect_step_lifecycle_events(run_id)?,
-        ))
-    }
-
-    /// Reconstruct the current in-flight or latest finished step from a run's
-    /// step-lifecycle audit trail, preferring an active started step over
-    /// closed ones.
-    pub fn collect_latest_audit_step(
-        &self,
-        run_id: &str,
-    ) -> Result<Option<RunAuditStep>, OrbitError> {
-        Ok(latest_audit_step_from_events(
-            &self.collect_step_lifecycle_events(run_id)?,
-        ))
-    }
-
-    /// Read every finished step attempt, retaining failures overwritten by a
-    /// later retry in the final-step projection.
-    pub fn collect_run_audit_step_attempts(
-        &self,
-        run_id: &str,
-    ) -> Result<Vec<RunAuditStep>, OrbitError> {
-        Ok(audit_step_attempts_from_events(
-            &self.collect_step_lifecycle_events(run_id)?,
-        ))
     }
 
     /// Lifecycle rows for one run, oldest first, paging until the trail ends.
@@ -650,94 +719,6 @@ impl RuntimeKernel {
             .unwrap_or_else(RunRecoveryAttempts::unavailable))
     }
 
-    /// Recovery evidence for a list page from one audit-store handle.
-    ///
-    /// [ORB-11625] The previous list path scanned each run's full v2 envelope
-    /// (`limit: 50_000`) and opened the audit store once per row. This loads
-    /// only step- and final-recovery rows, each capped per run at
-    /// `RECOVERY_FETCH_PER_RUN`, and a presence set for `unavailable` vs
-    /// `not_attempted`. A page-wide LIMIT is not used: it would starve later
-    /// runs with shorter histories. Store-handle reuse is ORB-11632; this
-    /// method must not add a per-run `Store::open`.
-    pub fn collect_run_recovery_attempts_for_runs(
-        &self,
-        run_ids: &[String],
-    ) -> Result<RunRecoveryAttemptsPage, OrbitError> {
-        if run_ids.is_empty() {
-            return Ok(RunRecoveryAttemptsPage {
-                by_run_id: HashMap::new(),
-                event_queries: 0,
-                presence_queries: 0,
-                per_run_fetch_limit: RECOVERY_FETCH_PER_RUN,
-            });
-        }
-
-        let workspace_id = self.workspace_id()?;
-        let snapshot = self.stores().host_store().read()?;
-        let v2 = snapshot.v2_audit();
-        let mut rows = v2.list_for_runs_partitioned(
-            &workspace_id,
-            run_ids,
-            Some("v2_envelope"),
-            Some("step_recovery_attempted"),
-            RECOVERY_FETCH_PER_RUN,
-        )?;
-        rows.extend(v2.list_for_runs_partitioned(
-            &workspace_id,
-            run_ids,
-            Some("v2_envelope"),
-            Some("final_recovery_attempted"),
-            RECOVERY_FETCH_PER_RUN,
-        )?);
-        // Merge newest first before applying the shared per-run display limit.
-        rows.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.id.cmp(&a.id)));
-        let present = v2.run_ids_with_events(&workspace_id, run_ids, Some("v2_envelope"))?;
-
-        let mut grouped: HashMap<String, Vec<orbit_store::V2AuditEventRow>> = HashMap::new();
-        for row in rows {
-            grouped.entry(row.run_id.clone()).or_default().push(row);
-        }
-
-        let mut by_run_id = HashMap::new();
-        for run_id in run_ids {
-            let attempts = match grouped.get(run_id) {
-                Some(run_rows) => recovery_attempts_from_partitioned_rows(run_id, run_rows),
-                None if present.contains(run_id) => RunRecoveryAttempts::not_attempted(),
-                None => RunRecoveryAttempts::unavailable(),
-            };
-            by_run_id.insert(run_id.clone(), attempts);
-        }
-
-        Ok(RunRecoveryAttemptsPage {
-            by_run_id,
-            event_queries: 2,
-            presence_queries: 1,
-            per_run_fetch_limit: RECOVERY_FETCH_PER_RUN,
-        })
-    }
-
-    /// Collect CLI invocation records for a run, optionally stopping after
-    /// `limit` invocations and reading only a preview window of each blob.
-    ///
-    /// Passing `None` for both bounds loads every invocation's full
-    /// stdout/stderr. Callers that only render a truncated preview should
-    /// pass both bounds so a long run is not charged a full multi-MB blob
-    /// read per invocation.
-    pub fn collect_run_cli_invocations_bounded(
-        &self,
-        run_id: &str,
-        limit: Option<usize>,
-        blob_preview_max_bytes: Option<usize>,
-    ) -> Result<Vec<RunCliInvocationRecord>, OrbitError> {
-        self.collect_run_cli_invocations_filtered(
-            run_id,
-            limit,
-            blob_preview_max_bytes,
-            None,
-            &HashSet::new(),
-        )
-    }
-
     /// Collect full CLI invocation records for a run that are not in
     /// `seen_event_ids`, optionally limited to one `step_id`.
     ///
@@ -765,7 +746,7 @@ impl RuntimeKernel {
             return Ok(Vec::new());
         }
         let events = self.collect_run_audit_events(run_id)?;
-        let blob_store = BlobStore::new(self.v2_audit_blob_root());
+        let blob_store = BlobStore::new(self.base().v2_audit_blob_root());
         let step_index_by_id = step_index_by_id(&audit_steps_from_events(&events));
         let mut records = Vec::new();
 
@@ -791,6 +772,30 @@ impl RuntimeKernel {
         Ok(records)
     }
 
+    /// Collect CLI invocation records for a run, optionally stopping after
+    /// `limit` invocations and reading only a preview window of each blob.
+    ///
+    /// Passing `None` for both bounds loads every invocation's full
+    /// stdout/stderr. Callers that only render a truncated preview should
+    /// pass both bounds so a long run is not charged a full multi-MB blob
+    /// read per invocation.
+    pub fn collect_run_cli_invocations_bounded(
+        &self,
+        run_id: &str,
+        limit: Option<usize>,
+        blob_preview_max_bytes: Option<usize>,
+    ) -> Result<Vec<RunCliInvocationRecord>, OrbitError> {
+        self.collect_run_cli_invocations_filtered(
+            run_id,
+            limit,
+            blob_preview_max_bytes,
+            None,
+            &HashSet::new(),
+        )
+    }
+}
+
+impl Base {
     pub(super) fn v2_audit_blob_root(&self) -> PathBuf {
         self.data_root().join("state").join("audit").join("blobs")
     }

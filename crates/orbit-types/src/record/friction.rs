@@ -35,6 +35,7 @@ impl FrictionDedupeKey {
     ///
     /// Legacy rows recorded before `automatic_dedupe_key` existed are matched
     /// on this full line so a longer key sharing this prefix stays distinct.
+    // compat-until: 2027-01-03 (9fdb3160c)
     pub fn legacy_body_marker_line(&self) -> String {
         format!("dedupe-key: {}\n", self.0)
     }
@@ -90,12 +91,6 @@ pub enum FrictionStatus {
     Resolved,
 }
 
-impl Display for FrictionStatus {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 impl FrictionStatus {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -103,6 +98,12 @@ impl FrictionStatus {
             FrictionStatus::Triaged => "triaged",
             FrictionStatus::Resolved => "resolved",
         }
+    }
+}
+
+impl Display for FrictionStatus {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -121,6 +122,8 @@ impl FromStr for FrictionStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FrictionRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Box<crate::identity::RecordActor>>,
     pub id: String,
     /// The record's handle in lists, tables, and search.
     ///

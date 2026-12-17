@@ -55,16 +55,6 @@ pub struct PluginBuildSpec {
     pub timeout_ms: Option<u64>,
 }
 
-/// One declared build output.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PluginBuildOutput {
-    /// Relative to `{{build_dir}}`.
-    pub from: String,
-    /// Relative to the plugin root.
-    pub to: String,
-}
-
 impl PluginBuildSpec {
     /// The bound each phase runs under.
     pub fn effective_timeout_ms(&self) -> u64 {
@@ -135,6 +125,16 @@ impl PluginBuildSpec {
             _ => Ok(()),
         }
     }
+}
+
+/// One declared build output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginBuildOutput {
+    /// Relative to `{{build_dir}}`.
+    pub from: String,
+    /// Relative to the plugin root.
+    pub to: String,
 }
 
 /// What a host recorded about the build that produced an installed plugin

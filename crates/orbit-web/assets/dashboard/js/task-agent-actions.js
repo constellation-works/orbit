@@ -132,6 +132,7 @@ function appendAgentRunControls(spec, actions, task, detail, context, view) {
   const refusal = spec.refusals.get(taskShared.taskDispatchIdentity(task));
   if (refusal) {
     const note = actionErrorNode(refusal);
+    note.classList.add("agent-action-refusal");
     note.style.flexBasis = "100%";
     actions.appendChild(note);
   }
@@ -165,11 +166,15 @@ export function pilotSignature(task) {
 
 async function submitTaskAgentAction(detail, button, path, body) {
   for (const note of detail.querySelectorAll(".lifecycle-actions .action-error")) note.remove();
-  for (const action of detail.querySelectorAll(".action")) action.disabled = true;
+  const controls = [...detail.querySelectorAll(".action")].map(node => ({ node, disabled: node.disabled }));
+  const oldText = button.textContent;
+  for (const { node } of controls) node.disabled = true;
   button.innerHTML = `<span class="spinner"></span>wait`;
   try {
     return await postJson(path, body);
   } finally {
+    for (const { node, disabled } of controls) node.disabled = disabled;
+    button.textContent = oldText;
     // A repeated refusal can have exactly the previous text. The mounted
     // detail now shows pending controls, so settlement must repaint it even
     // in that case. The pinned wrapper owns the hash outside the list.
@@ -323,7 +328,7 @@ export function appendRecoveryControls(actions, task, detail, context, mutable) 
     const settle = el("button", {
       class: "action settle-merged",
       text: "Settle merged PR",
-      "aria-description": disabledDescription || "Settle this task as done from its delivery pull request if that pull request already merged outside the pipeline into its target branch; if it has not merged, nothing changes",
+      "aria-description": disabledDescription || "Settle this task as done from its delivery pull request if that pull request already merged outside the pipeline into its target branch; if it has not merged, nothing changes. A merged delivery can still be refused, for example when its newest handoff report lists unmet criteria; the refusal reason appears beneath this task's actions",
     });
     settle.disabled = !mutable;
     settle.addEventListener("click", (e) => { e.stopPropagation(); runRecovery(task, detail, settle, context, "settle"); });
@@ -333,6 +338,7 @@ export function appendRecoveryControls(actions, task, detail, context, mutable) 
   const refusal = recoveryRefusals.get(refusalKey);
   if (refusal) {
     const note = actionErrorNode(refusal, undefined, recoveryRefusalDetails.get(refusalKey));
+    note.classList.add("agent-action-refusal");
     note.style.flexBasis = "100%";
     actions.appendChild(note);
   }
@@ -340,6 +346,28 @@ export function appendRecoveryControls(actions, task, detail, context, mutable) 
 
 export function recoverySignature(task) {
   return recoveryRefusals.get(taskShared.taskDispatchIdentity(task)) || "";
+}
+
+// Retained drafts cannot rebuild their action footer, so reconcile its feedback.
+export function refreshAgentRefusals(wrap, task) {
+  const detail = wrap.matches(".task-detail") ? wrap : wrap.querySelector(".task-detail");
+  if (!detail) return;
+  for (const node of detail.querySelectorAll(".agent-action-refusal")) node.remove();
+  const key = taskShared.taskDispatchIdentity(task);
+  const actions = detail.querySelector(".lifecycle-actions");
+  for (const [message, diagnostic] of [
+    [pilotRefusals.get(key), null],
+    [triageRefusals.get(key), null],
+    [recoveryRefusals.get(key), recoveryRefusalDetails.get(key)],
+  ]) {
+    if (!message) continue;
+    const note = actionErrorNode(message, undefined, diagnostic);
+    note.classList.add("agent-action-refusal");
+    if (actions) {
+      note.style.flexBasis = "100%";
+      actions.appendChild(note);
+    } else detail.prepend(note);
+  }
 }
 
 async function runRecovery(task, detail, btnNode, context, kind) {
@@ -351,7 +379,7 @@ async function runRecovery(task, detail, btnNode, context, kind) {
   let successText;
   if (kind === "settle") {
     if (typeof window.confirm !== "function" || !window.confirm(
-      `Settle merged PR for ${task.id}? If its delivery pull request already merged outside the pipeline into its target branch, the task moves to done with a landing note naming the pull request and merge commit. If it has not merged, nothing changes and the refusal is shown here.`,
+      `Settle merged PR for ${task.id}? If its delivery pull request already merged outside the pipeline into its target branch, the task moves to done with a landing note naming the pull request and merge commit, unless Orbit refuses it. A merged delivery can still be refused, for example when its newest handoff report lists unmet or partly met criteria or cannot be read; the refusal reason then appears beneath this task's actions. If the pull request has not merged, nothing changes.`,
     )) return;
     suffix = "/settle-merged";
     body = {};

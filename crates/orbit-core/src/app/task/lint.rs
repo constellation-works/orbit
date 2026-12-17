@@ -10,9 +10,9 @@ use std::time::Instant;
 use super::paths::{
     context_workspace_root, is_path_under_workspace, normalize_path_token, task_path_exists,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::DeclaredContextFiles;
+use crate::runtime::Stored;
 use crate::runtime::base::path::declared_context::declared_context_files;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -38,10 +38,10 @@ pub enum TaskLintSeverity {
     Warning,
 }
 
-pub fn lint_task(rt: &OrbitRuntime, id: &str) -> Result<TaskLintReport, OrbitError> {
+pub fn lint_task(rt: &Stored, id: &str) -> Result<TaskLintReport, OrbitError> {
     let started_at = Instant::now();
     let task = task::get_task(rt, id)?;
-    let workspace_root = context_workspace_root(&rt.paths().repo_root, None);
+    let workspace_root = context_workspace_root(&rt.base().paths().repo_root, None);
     let declared = declared_context_files(&task.context_files, &workspace_root);
     let description_paths = extract_task_path_mentions(&task.description, &workspace_root);
     let mut findings = Vec::new();
@@ -76,7 +76,7 @@ pub fn lint_task(rt: &OrbitRuntime, id: &str) -> Result<TaskLintReport, OrbitErr
 /// exactly what the task used to declare, so the diagnostic points at the
 /// evidence-backed repair rather than asking for a guess ([ORB-12490]).
 fn lint_context_surface(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     declared: &DeclaredContextFiles,
     findings: &mut Vec<TaskLintFinding>,

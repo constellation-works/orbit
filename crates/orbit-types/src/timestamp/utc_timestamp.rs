@@ -25,6 +25,34 @@ pub struct UtcTimestamp {
     leap_second: bool,
 }
 
+impl UtcTimestamp {
+    fn format_utc(&self, f: &mut fmt::Formatter<'_>, separator: char, suffix: &str) -> fmt::Result {
+        let (year, month, day) = self.utc.date().to_calendar_date();
+        let (hour, minute, second, nanos) = self.utc.time().as_hms_nano();
+        let second = if self.leap_second { 60 } else { second };
+        if (0..=9999).contains(&year) {
+            write!(f, "{year:04}")?;
+        } else {
+            write!(f, "{year:+05}")?;
+        }
+        write!(
+            f,
+            "-{:02}-{day:02}{separator}{hour:02}:{minute:02}:{second:02}",
+            u8::from(month)
+        )?;
+        if nanos != 0 {
+            if nanos.is_multiple_of(1_000_000) {
+                write!(f, ".{:03}", nanos / 1_000_000)?;
+            } else if nanos.is_multiple_of(1_000) {
+                write!(f, ".{:06}", nanos / 1_000)?;
+            } else {
+                write!(f, ".{nanos:09}")?;
+            }
+        }
+        f.write_str(suffix)
+    }
+}
+
 impl Ord for UtcTimestamp {
     fn cmp(&self, other: &Self) -> Ordering {
         self.utc
@@ -71,34 +99,6 @@ impl FromStr for UtcTimestamp {
     }
 }
 
-impl UtcTimestamp {
-    fn format_utc(&self, f: &mut fmt::Formatter<'_>, separator: char, suffix: &str) -> fmt::Result {
-        let (year, month, day) = self.utc.date().to_calendar_date();
-        let (hour, minute, second, nanos) = self.utc.time().as_hms_nano();
-        let second = if self.leap_second { 60 } else { second };
-        if (0..=9999).contains(&year) {
-            write!(f, "{year:04}")?;
-        } else {
-            write!(f, "{year:+05}")?;
-        }
-        write!(
-            f,
-            "-{:02}-{day:02}{separator}{hour:02}:{minute:02}:{second:02}",
-            u8::from(month)
-        )?;
-        if nanos != 0 {
-            if nanos.is_multiple_of(1_000_000) {
-                write!(f, ".{:03}", nanos / 1_000_000)?;
-            } else if nanos.is_multiple_of(1_000) {
-                write!(f, ".{:06}", nanos / 1_000)?;
-            } else {
-                write!(f, ".{nanos:09}")?;
-            }
-        }
-        f.write_str(suffix)
-    }
-}
-
 impl fmt::Debug for UtcTimestamp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.format_utc(f, 'T', "Z")
@@ -131,6 +131,7 @@ impl<'de> Deserialize<'de> for UtcTimestamp {
     }
 }
 
+// compat-until: 2026-12-18 (c80b06f74, ORB-25632)
 pub(crate) fn deserialize_legacy_utc_timestamp<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,

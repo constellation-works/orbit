@@ -67,6 +67,27 @@ impl AuditStepOutcome {
         }
     }
 
+    /// The persisted job-run step state for a recorded outcome.
+    ///
+    /// A missing outcome and an unrecognised spelling both warn and persist
+    /// as failed, matching the previous string mapping.
+    pub fn job_run_state(outcome: Option<&Self>) -> JobRunState {
+        match outcome {
+            Some(Self::Success | Self::Succeeded | Self::Finished) => JobRunState::Success,
+            Some(Self::Failed | Self::Error | Self::Denied) => JobRunState::Failed,
+            Some(Self::Timeout) => JobRunState::Timeout,
+            Some(Self::Skipped) => JobRunState::Skipped,
+            Some(Self::Cancelled) => JobRunState::Cancelled,
+            Some(Self::Interrupted) => JobRunState::Interrupted,
+            Some(Self::Held) => JobRunState::Held,
+            Some(Self::Retrying) => JobRunState::Retrying,
+            Some(Self::Pending) => JobRunState::Pending,
+            Some(Self::Running) => JobRunState::Running,
+            Some(Self::Other(spelling)) => unrecognized_audit_outcome(spelling),
+            None => unrecognized_audit_outcome("<missing>"),
+        }
+    }
+
     /// The exact spelling recorded on the audit row.
     pub fn as_str(&self) -> &str {
         match self {
@@ -108,27 +129,6 @@ impl AuditStepOutcome {
             self,
             Self::Error | Self::Failed | Self::Denied | Self::Timeout | Self::Interrupted
         ) || (include_cancelled && matches!(self, Self::Cancelled))
-    }
-
-    /// The persisted job-run step state for a recorded outcome.
-    ///
-    /// A missing outcome and an unrecognised spelling both warn and persist
-    /// as failed, matching the previous string mapping.
-    pub fn job_run_state(outcome: Option<&Self>) -> JobRunState {
-        match outcome {
-            Some(Self::Success | Self::Succeeded | Self::Finished) => JobRunState::Success,
-            Some(Self::Failed | Self::Error | Self::Denied) => JobRunState::Failed,
-            Some(Self::Timeout) => JobRunState::Timeout,
-            Some(Self::Skipped) => JobRunState::Skipped,
-            Some(Self::Cancelled) => JobRunState::Cancelled,
-            Some(Self::Interrupted) => JobRunState::Interrupted,
-            Some(Self::Held) => JobRunState::Held,
-            Some(Self::Retrying) => JobRunState::Retrying,
-            Some(Self::Pending) => JobRunState::Pending,
-            Some(Self::Running) => JobRunState::Running,
-            Some(Self::Other(spelling)) => unrecognized_audit_outcome(spelling),
-            None => unrecognized_audit_outcome("<missing>"),
-        }
     }
 }
 

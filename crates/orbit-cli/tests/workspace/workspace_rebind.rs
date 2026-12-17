@@ -10,7 +10,7 @@ use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
 use orbit_common::OrbitError;
 use orbit_common::test_env;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -324,6 +324,57 @@ fn torn_rebind_retry_survives_registry_normalization() {
     );
 
     fs::remove_file(&history).expect("remove the history blocker");
+
+    // A decision from a newer schema is refused before any registry change.
+    let checkouts = |path: &Path| -> Value {
+        let registry: Value =
+            serde_json::from_slice(&fs::read(path).expect("registry")).expect("parse registry");
+        registry["checkouts"].clone()
+    };
+    let checkouts_before = checkouts(&registry_path);
+    let mut newer = pending_json.clone();
+    newer["schema_version"] = serde_json::json!(2);
+    fs::write(
+        &pending,
+        serde_json::to_vec_pretty(&newer).expect("newer pending JSON"),
+    )
+    .expect("write schema 2 pending decision");
+    let refused = run(
+        &home,
+        &home,
+        &[
+            "--workspace",
+            WORKSPACE,
+            "workspace",
+            "rebind",
+            "--path",
+            &moved.to_string_lossy(),
+            "--json",
+        ],
+    );
+    assert!(
+        !refused.status.success(),
+        "a schema 2 pending decision must be refused\n{}",
+        text(&refused)
+    );
+    assert!(
+        text(&refused).contains("unsupported schema 2; upgrade Orbit"),
+        "refusal must carry the upgrade message\n{}",
+        text(&refused)
+    );
+    assert_eq!(
+        checkouts_before,
+        checkouts(&registry_path),
+        "the refusal must not change the registered checkouts"
+    );
+    assert!(pending.is_file(), "the refusal must keep the decision");
+
+    // Schema 1 resumes to completion.
+    fs::write(
+        &pending,
+        serde_json::to_vec_pretty(&pending_json).expect("pending JSON"),
+    )
+    .expect("restore schema 1 pending decision");
     succeed(
         &home,
         &home,
@@ -348,15 +399,19 @@ fn torn_rebind_retry_survives_registry_normalization() {
 /// The observational and writable factory opens must fail as one error while
 /// the decision is pending.
 fn refusal_message(global: &Path) -> String {
-    let selected = RegisteredRuntimeFactory::resolve_workspace_selector(global, WORKSPACE)
-        .expect("resolve the workspace the rebind left registered");
+    let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
+        &orbit_common::Env::capture(),
+        global,
+        WORKSPACE,
+    )
+    .expect("resolve the workspace the rebind left registered");
     let observational = expect_refused(
         orbit_cmd::test_support::open_registered_checkout_observational(
             global,
             &selected.workspace,
             &selected.checkout,
         )
-        .map(orbit_core::composition::Opening::into_runtime),
+        .and_then(orbit_core::composition::Opening::into_run),
         "observational open",
     );
     let registered = expect_refused(
@@ -365,7 +420,7 @@ fn refusal_message(global: &Path) -> String {
             &selected.workspace,
             &selected.checkout,
         )
-        .map(orbit_core::composition::Opening::into_runtime),
+        .and_then(orbit_core::composition::Opening::into_run),
         "writable factory open",
     );
     assert_eq!(
@@ -375,7 +430,7 @@ fn refusal_message(global: &Path) -> String {
     observational
 }
 
-fn expect_refused(result: Result<OrbitRuntime, OrbitError>, label: &str) -> String {
+fn expect_refused(result: Result<Run, OrbitError>, label: &str) -> String {
     match result {
         Ok(_) => panic!("{label} opened a runtime while a checkout rebind is pending"),
         Err(error) => error.to_string(),
@@ -383,15 +438,19 @@ fn expect_refused(result: Result<OrbitRuntime, OrbitError>, label: &str) -> Stri
 }
 
 fn open_normally(global: &Path) {
-    let selected = RegisteredRuntimeFactory::resolve_workspace_selector(global, WORKSPACE)
-        .expect("resolve the recovered workspace");
+    let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
+        &orbit_common::Env::capture(),
+        global,
+        WORKSPACE,
+    )
+    .expect("resolve the recovered workspace");
     expect_opened(
         orbit_cmd::test_support::open_registered_checkout_observational(
             global,
             &selected.workspace,
             &selected.checkout,
         )
-        .map(orbit_core::composition::Opening::into_runtime),
+        .and_then(orbit_core::composition::Opening::into_run),
         "observational open after recovery",
     );
     expect_opened(
@@ -400,12 +459,12 @@ fn open_normally(global: &Path) {
             &selected.workspace,
             &selected.checkout,
         )
-        .map(orbit_core::composition::Opening::into_runtime),
+        .and_then(orbit_core::composition::Opening::into_run),
         "writable factory open after recovery",
     );
 }
 
-fn expect_opened(result: Result<OrbitRuntime, OrbitError>, label: &str) {
+fn expect_opened(result: Result<Run, OrbitError>, label: &str) {
     if let Err(error) = result {
         panic!("{label}: {error}");
     }

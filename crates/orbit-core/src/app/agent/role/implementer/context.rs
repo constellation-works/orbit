@@ -10,7 +10,7 @@ use super::performance::{ESCAPED_REGRESSIONS, Key, configured_type, tier};
 use crate::app::agent::fact::TaskFacts;
 use crate::app::agent::score::{RowInput, Stat, number};
 use crate::app::agent::{AgentFacts, WindowBounds};
-use crate::application::statistics;
+use crate::unit::statistics;
 
 /// Append diff economy after all rows' tallies exist, so the fleet and the
 /// rows count the same row-task observations, and return each row's

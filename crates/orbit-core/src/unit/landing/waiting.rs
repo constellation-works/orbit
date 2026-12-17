@@ -8,15 +8,15 @@ use super::LandingDispatch;
 use super::context;
 use super::dispatch;
 use super::retry;
-use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 
 // Count all attempts, including explicit retries, so neither restarts nor
 // alternating stop reasons replenish the automatic budget for this handoff.
 const MAX_AUTOMATIC_LANDING_ATTEMPTS: u32 = 4;
 
 pub(super) fn retry_waiting_landing(
-    rt: &OrbitRuntime,
+    rt: &Run,
     attempt: &LandingAttempt,
     now: DateTime<Utc>,
 ) -> Result<Option<LandingDispatch>, OrbitError> {
@@ -24,7 +24,7 @@ pub(super) fn retry_waiting_landing(
         || attempt.attempt == 0
         || now.signed_duration_since(attempt.updated_at).num_seconds()
             < 60 * (1_i64 << (attempt.attempt - 1))
-        || dispatch::landing_job_is_live(rt, attempt)?
+        || dispatch::landing_job_is_live(rt.stored(), attempt)?
     {
         return Ok(None);
     }
@@ -40,7 +40,7 @@ pub(super) fn retry_waiting_landing(
     let Some(gate) = refusal.waiting_gate else {
         return Ok(None);
     };
-    let context = context::handoff_landing_context(rt, &attempt.handoff_id)?;
+    let context = context::handoff_landing_context(rt.stored(), &attempt.handoff_id)?;
     if !orbit_engine::landing_wait_gate_cleared(&rt.engine_host(), &context, gate)? {
         return Ok(None);
     }
@@ -61,5 +61,6 @@ pub(super) fn retry_waiting_landing(
         ),
         request_key: format!("owner-waiting-gate:{}", attempt.attempt),
     };
-    retry::reserve_landing_retry(rt, &rt.workspace_id()?, &request, "owner-landing").map(Some)
+    retry::reserve_landing_retry(rt, &rt.base().workspace_id()?, &request, "owner-landing")
+        .map(Some)
 }

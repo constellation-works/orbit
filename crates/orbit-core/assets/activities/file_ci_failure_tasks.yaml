@@ -138,9 +138,12 @@ spec:
     `[ci-failure-sweep] CI red on <branch>, evidence incomplete` bug task
     tagged `ci-evidence-incomplete`, carrying the run URLs, the evidence gaps
     and any partial log excerpt, unless a still-open sweep task already
-    carries that identity's `ci-failure:<key>` tag. It is filed even when the
-    rest of the snapshot fails retryable, is never a pilot candidate, and is
-    reported in `evidence_incomplete` (`filed` or `existing`) and
+    carries that identity's `ci-failure:<key>` tag or a recently completed
+    (`Done` within 30 days) sweep task with that identity's `ci-failure:<key>`
+    tag finished strictly after every failing run in the group was created.
+    It is filed even when the rest of the snapshot fails retryable, is never a
+    pilot candidate, and is reported in `evidence_incomplete` (`filed`,
+    `existing`, or `repaired_pending_rerun`) and
     `audit.evidence_incomplete_task_ids`. A current failure is never converted to
     `no_current_failure` merely because its handoff failed. Every
     successful output includes an `audit` object with counts and identities for
@@ -342,7 +345,8 @@ spec:
         description: >
           Landing-branch failures collection could not evidence across its
           retry window, one entry per branch and workflow with `outcome`
-          `filed` or `existing`, `task_id`, `failure_key`, run IDs and URLs.
+          `filed`, `existing`, or `repaired_pending_rerun`, `task_id`,
+          `failure_key`, run IDs and URLs.
         items:
           type: object
       deferred:

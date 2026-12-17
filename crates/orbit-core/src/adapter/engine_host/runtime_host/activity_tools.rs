@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::OrbitRuntime;
 use crate::adapter::tool_host::{ToolHostRun, build_orbit_tool_host};
 use crate::app::resident;
 use crate::app::run::{
@@ -16,6 +15,9 @@ use crate::app::run::{
     drops_disallowed_requirements, granted_tool_refusal,
 };
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Activities whose tool baseline carries the fleet-notice write tools, so
 /// a managed run can warn other agents about a problem outside its task
@@ -60,11 +62,11 @@ fn apply_notice_agent_posting_baseline(
 }
 
 pub(super) fn resolve_activity_tools(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task_ids: &[String],
     baseline_tools: &[String],
 ) -> Result<ResolvedActivityTools, DispatchError> {
-    let tasks = load_tasks(runtime, task_ids)?;
+    let tasks = load_tasks(runtime.stored(), task_ids)?;
     let (requested_tools, omitted_requirement_notes) = admit_required_tools(runtime, &tasks, None)?;
     if requested_tools.is_empty() {
         return Ok(ResolvedActivityTools {
@@ -113,15 +115,15 @@ pub(super) fn resolve_activity_tools(
 /// coordination and claimed-mode checks, and a cycle's call its guard, at
 /// call time.
 pub(super) fn resolve_activity_tool_denials(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: Option<&str>,
     task_ids: &[String],
     activity: &str,
     disallow_list: &[String],
 ) -> Result<ResolvedActivityTools, DispatchError> {
-    let tasks = load_tasks(runtime, task_ids)?;
+    let tasks = load_tasks(runtime.stored(), task_ids)?;
     let mut grants = if activity == IMPLEMENTING_ACTIVITY {
-        resolve_granted_deny_lifts(runtime, &tasks, activity, disallow_list)?
+        resolve_granted_deny_lifts(runtime.host(), &tasks, activity, disallow_list)?
     } else {
         GrantedDenyLifts::default()
     };
@@ -139,8 +141,9 @@ pub(super) fn resolve_activity_tool_denials(
             .cloned()
             .collect(),
     };
+    let host = runtime.host();
     let (requested_tools, omitted_requirement_notes) =
-        admit_required_tools(runtime, &tasks, Some(&deny_policy)).map_err(|error| match error {
+        admit_required_tools(host, &tasks, Some(&deny_policy)).map_err(|error| match error {
             DispatchError::RequiredToolAdmission {
                 task_id,
                 tool_name,
@@ -156,7 +159,7 @@ pub(super) fn resolve_activity_tool_denials(
             }
             other => other,
         })?;
-    let registered_tools = runtime.allowlist_known_tool_names();
+    let registered_tools = runtime.host().allowlist_known_tool_names();
     let mut effective_tools = tools_allowed_by_disallow_list(
         &deny_policy.disallow_list,
         registered_tools.iter().map(String::as_str),
@@ -186,7 +189,7 @@ fn resident_deny_lifts(resident_tools: &[String], disallow_list: &[String]) -> V
         .collect()
 }
 
-fn load_tasks(runtime: &OrbitRuntime, task_ids: &[String]) -> Result<Vec<Task>, DispatchError> {
+fn load_tasks(runtime: &Stored, task_ids: &[String]) -> Result<Vec<Task>, DispatchError> {
     task_ids
         .iter()
         .map(|task_id| {
@@ -197,7 +200,7 @@ fn load_tasks(runtime: &OrbitRuntime, task_ids: &[String]) -> Result<Vec<Task>, 
             })?;
             // A task that still stores pre-family tool names is rewritten on
             // detection; admission below reads either form [ORB-23552].
-            runtime.heal_task_tool_names(&task);
+            crate::migrate::tool_name::heal_task_tool_names(runtime, &task);
             Ok(task)
         })
         .collect()
@@ -210,7 +213,7 @@ fn load_tasks(runtime: &OrbitRuntime, task_ids: &[String]) -> Result<Vec<Task>, 
 /// that is unavailable, now always operator-only, or still covered by a
 /// wildcard entry refuses admission rather than starting a run without it.
 fn resolve_granted_deny_lifts(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     tasks: &[Task],
     activity: &str,
     disallow_list: &[String],
@@ -276,7 +279,7 @@ fn resolve_granted_deny_lifts(
 /// for each omission. Returns the admitted names sorted and deduped, plus
 /// those notes in task order.
 fn admit_required_tools(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     tasks: &[Task],
     deny_policy: Option<&ActivityToolDenyPolicy>,
 ) -> Result<(Vec<String>, Vec<String>), DispatchError> {
@@ -337,17 +340,18 @@ fn admit_required_tools(
 /// rebind this context via [`rebind_activity_tool_context_to_worktree`] after
 /// authenticating the single admitted task and its `worktree_setup` checkout.
 pub(super) fn tool_context_for_activity(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: Option<&str>,
     fs_profile: Option<&str>,
     fs_audit: Option<Arc<dyn FsAuditLogger>>,
     proc_allowed_programs: Option<&[String]>,
 ) -> ToolContext {
     let workspace_root = runtime
+        .base()
         .paths()
         .repo_root
         .canonicalize()
-        .unwrap_or_else(|_| runtime.paths().repo_root.clone());
+        .unwrap_or_else(|_| runtime.base().paths().repo_root.clone());
 
     // Every context built here belongs to a v2 activity, so `proc.spawn` is
     // always activity-scoped: a missing program policy denies every program
@@ -358,7 +362,7 @@ pub(super) fn tool_context_for_activity(
     let proc_allowed_programs = proc_allowed_programs
         .map(|programs| programs.to_vec())
         .unwrap_or_default();
-    let proc_spawn_environment = Some(runtime.agent_environment(&[]));
+    let proc_spawn_environment = Some(runtime.base().agent_environment(&[]));
     let run_id = run_id.map(str::trim).filter(|value| !value.is_empty());
     let activity = run_id.map(|job_run_id| ActivityBinding {
         job_run_id: job_run_id.to_string(),
@@ -366,12 +370,12 @@ pub(super) fn tool_context_for_activity(
     });
 
     ToolContext {
-        env: runtime.env().clone(),
+        env: runtime.base().env().clone(),
         cwd: std::env::current_dir()
             .ok()
             .map(|cwd| cwd.to_string_lossy().into_owned()),
         workspace_root: Some(workspace_root),
-        policy_engine: Some(Arc::new(runtime.policy_engine().clone())),
+        policy_engine: Some(Arc::new(runtime.base().policy_engine().clone())),
         fs_profile: Some(fs_profile.unwrap_or(UNRESTRICTED_FS_PROFILE).to_string()),
         fs_audit,
         proc_allowed_programs,
@@ -402,7 +406,7 @@ pub(super) fn tool_context_for_activity(
 /// worktree so plugin workspace context, process cwd, callback scope, and
 /// `{{workspace}}` filesystem grants all follow that checkout together.
 pub(in crate::adapter::engine_host) fn rebind_activity_tool_context_to_worktree(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     tool_context: &mut ToolContext,
     worktree_root: &Path,
     run_id: &str,

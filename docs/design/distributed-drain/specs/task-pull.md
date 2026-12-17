@@ -2,7 +2,6 @@
 type: design
 summary: Spec for idempotent owner-side task admission, request receipts, execution claims, and lifecycle invariants.
 last_validated: 2026-11-16
-last_updated: 2026-11-29
 title: Spec — orbit.task.pull
 owner: claude
 status: Draft
@@ -10,6 +9,7 @@ feature: distributed-drain
 tags: [distributed-drain, pull, queue, spec]
 related_features: [distributed-drain, federated-mcp, host-registry]
 related_artifacts: [ORB-12488, ORB-12616, ORB-12500, ORB-13625, ORB-13941, ORB-13992, ORB-13908, ORB-14149, ORB-14192, ORB-14938, ORB-17304]
+created_date: 2026-09-18
 ---
 
 # Spec: `orbit.task.pull`
@@ -128,8 +128,8 @@ the first fungible task while opus-assigned and `os:macos` tasks queued.
   own live row as its capability. Without that row the order is canonical. Owner-local crew
   eligibility is unchanged.
 - **Policy.** Exclusivity reaches across the band, the order above. Since [ORB-22808] the
-  reach is fixed: the former `workflow.admission_affinity` key (`priority`, `off`) is ignored
-  with a deprecation warning.
+  reach is fixed: the former `workflow.admission_affinity` key (`priority`, `off`) is an
+  ordinary unknown setting.
 - **Explainability.** An admitted receipt records `affinity`: the task's class (`exclusive`,
   `shared` or `fungible`, every live executor eligible), its eligible-executor count, the reach
   in force and the census machine ids it was ordered against. A same-request replay returns the
@@ -179,7 +179,7 @@ defined in [design §4.1](../2_design.md#41-read-only-admission-probe).
 | `run_context` | object | Calling drain's `run_id`, `job_name`, and diagnostic `machine_name` |
 | `crews` | object, optional | Executor crew capability: `runnable` (crew names its window preflight found runnable; absent means unrestricted), `default_crew` (what a task naming no crew runs as there; absent admits no crew-less task), `excluded` (`{crew, source, reason}` crews it will not run while the exclusion stands; an authentication exclusion is scoped to the provider account and can lift within the window when a declared `auth_probe` passes) and the weekly usage pressure it reports per crew, which admission uses only as the lowest ordering tiebreak above age. Absent: every crew is admissible |
 | `os` | enum, optional | Executor host OS: `linux`, `macos` or `windows`. A task carrying `os:` tags is admitted only to an executor whose OS one of them names. Absent (an OS outside that set): only tasks without an `os:` tag are admissible |
-| `browser_kit` | bool, optional | Whether the executor's host has a verified headless browser kit (`orbit browser-kit verify` passed against the installed version). A task tagged `ui` is admitted only to an executor that declares one. Absent: `false`, so a request without the field is offered no `ui` task |
+| `browser_kit` | bool, optional | Whether the executor's host has a verified headless browser kit (`orbit config browser-kit verify` passed against the installed version). A task tagged `ui` is admitted only to an executor that declares one. Absent: `false`, so a request without the field is offered no `ui` task |
 | `admissible` | object, optional | The work the executor's host load forecast has room for, sent under `machine.auto_concurrency` `enforce` ([auto-concurrency §6](../../auto-concurrency/2_design.md#6-pull-drains)): `keys` (`{work_class, complexity}` pairs, `work_class` `change` or `no-diff`, `complexity` absent for unset) and `templates` (`auto-task:` template names). A template task is admissible when its template is listed, any other task when its work class and complexity are. Absent: every task is admissible |
 
 The caller persists the request before sending it. One drain run uses many request IDs. There is
@@ -203,9 +203,9 @@ reports typed `protocol_skew` before sending any pull. Binary-version equality i
 because wire changes can land between releases. Completion authorization is resolved
 from durable owner-side grants; the input does not grant merge rights.
 
-Followers must match the owner's pull request schema, independently of `orbit --version`.
+Followers must match the owner's distributed-drain wire schema, independently of `orbit --version`.
 The read-only probe reports `protocol_fingerprint`, a SHA-256 fingerprint of the JSON schema
-derived from the running build's `AdmissionRequest` and all its nested types. The follower
+derived from the running build's `AdmissionRequest`, `TaskHandoff`, `HandoffValidationLog`, and all their nested types. The follower
 first probes with legacy-compatible fields, checks that fingerprint and `protocol_schema`,
 then declares `caller_fingerprint` on a second probe. A different or missing fingerprint,
 including a legacy owner, refuses with typed `protocol_skew` before any `orbit.task.pull`.
@@ -220,8 +220,9 @@ commit/tree IDs and evidence hashes: read-only calls fail negotiation;
 mutating calls report `OutcomeUnknown` so the follower reconciles or replays the
 same request.
 Credentials remain scrubbed even when they overlap an identity. Known
-`XDG_SESSION_*`, `DBUS_SESSION_BUS_ADDRESS`, `SESSION_MANAGER` and
-`TERM_SESSION_ID` metadata is excluded from session-name matching; credential
+`XDG_SESSION_*`, `DBUS_SESSION_BUS_ADDRESS`, `SESSION_MANAGER`,
+`TERM_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID` and
+`ORBIT_SESSION_ID` metadata is excluded from session-name matching; credential
 words still take precedence, and other session names retain conservative
 handling. Purely numeric environment values shorter than 12 digits are
 excluded from substring substitution.
@@ -324,7 +325,7 @@ for a pull drain as for a local one.
    declares, and record it in `os_unavailable` with the wait (`waits for a macos host
    (os:macos); the executor runs linux`). Then skip a candidate tagged `ui` (exactly, ignoring
    case) when the request does not declare `browser_kit`, and record it in
-   `browser_kit_unavailable` with the wait, which names `orbit browser-kit install`. An `os:*` tag outside the reserved namespace, which
+   `browser_kit_unavailable` with the wait, which names `orbit config browser-kit install`. An `os:*` tag outside the reserved namespace, which
    task writes reject but an older stored task may carry, is satisfied by no executor.
    `no-diff-expected` tasks are claimable by a remote executor: its claimed leaf hands off
    `NoDiff`, files findings on the owner through the claimed-owner broker and opens no PR
@@ -874,7 +875,7 @@ differs from the captured one as `review_contract_mismatch`. A missing field rea
 commands, so an older contract or certificate means what it meant when it was written; a leaf
 that does not carry the list cannot deliver a before-PR claim from an owner that lists any.
 
-Candidate validation can also carry `flaky` evidence on an exit-zero handoff log: the initial required-command failure, a comparable passing base, and one passing isolated candidate replay of at most three failed tests. The report pins the command, run, base and tested head; its `failing_tests` selection must match the named failures and its executed count must cover all of them. Acceptance refuses mismatched evidence, records `flaky_validation` in owner task history, and files each command/test signature once as a friction before dispatching landing. Pre-publication validation passes the same record to PR rendering and pinning. See [candidate-only flakes](../../../config/05-workflow-validation.md#a-red-base-is-held-not-blocked).
+Candidate validation can also carry `flaky` evidence on an exit-zero handoff log: the initial required-command failure, a comparable passing base, and one passing isolated candidate replay of at most three failed tests. The report pins the command, run, base and tested head; its `failing_tests` selection must match the named failures and its executed count must cover all of them. Acceptance refuses mismatched evidence, records `flaky_validation` in owner task history, and files each command/test signature once as a friction before dispatching landing. Pre-publication validation passes the same record to PR rendering and pinning. See [candidate-only flakes](../../../config/30-validation-holds.md#replay-candidate-only-flakes).
 
 The separate deterministic candidate validation runs the owner's required commands captured
 at claim admission, and the owner verifies its exact-run, exact-head logs against its current

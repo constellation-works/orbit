@@ -2,8 +2,8 @@
 title: Automation Triggers — Design
 owner: codex
 created_date: 2026-09-05
-updated_date: 2026-11-28
-last_validated: 2026-11-28
+updated_date: 2026-12-13
+last_validated: 2026-12-13
 status: Draft
 feature: automation-triggers
 doc_role: design
@@ -19,7 +19,7 @@ related_artifacts: [ORB-11315, ORB-11314, ORB-11316]
 
 **Delivery triggers are implemented in [ORB-11330]; bounded state consumers in [ORB-11331].**
 The supported configuration, evidence contract and operational limits are in
-[Operations](references/operations.md). Later sections retain the broader design intent;
+[Operations](references/operations.md). The broader design intent, specified in [ORB-11315], is retained in later sections;
 the schema-v2 YAML in section 8 is illustrative and is not accepted configuration.
 Historical ADRs are not inputs to this design.
 
@@ -97,10 +97,10 @@ reject ambiguous multi-host placement rather than imply distributed exactly-once
 Existing multi-pin time routines continue their independent per-host behavior.
 
 Each pass captures `now`, effective definition revision, source head and scan
-ceiling. Proposed initial limits: 200 source records per workspace/pass, 10 remote
-evidence lookups, 50 batch members, one active batch per consumer, and a 30-second
-evaluation deadline. A batch is also capped at 1 MiB, and the pending commit set at
-5,000 IDs;
+ceiling. The delivery trigger ships these limits: 200 first-parent commits per
+pass, 10 provider lookups, 50 batch members, one active batch per consumer, and a
+30-second source deadline. A batch is also capped at 1 MiB, and the pending commit
+set at 5,000 IDs;
 oversized indivisible deliveries defer with an explicit reason until an operator
 selects a supported larger-work path. Limits never silently shorten coverage.
 Persist continuations and rotate consumers/sources for
@@ -340,20 +340,18 @@ long enough to reject replay; missing state is a diagnostic, not a fresh baselin
 
 Observe proposed/backlog tasks authorized for preparation. No-diff tasks retain
 the current exclusion unless an explicitly supported preparation contract needs
-them. Missing selectors are one reason for a first assessment. Description or
-acceptance-criteria edits after an assessment queue a fresh automatic pilot
-when no live execution claim or unresolved failed pilot holds the task. Other
-material or policy changes never request another automatic pilot through the
-routine. An `--approve-proposed` drain repilots a stale assessment automatically
-when its certified description/criteria or other material drifted; scheduled
-discovery does so only when its certified description/criteria drifted. Both
+them. Missing selectors are one reason for a first assessment. Edits to the
+description, acceptance criteria or shipped pilot feasibility rules queue a
+fresh automatic pilot. An `--approve-proposed` drain also repilots when other
+certified material drifted. Both
 require that no live execution claim or unresolved failed pilot holds the task.
 Tasks in progress, review, terminal, withdrawn, or
 human-blocked are not automatic pilot candidates. Preparing proposed work does
 not approve it.
 
 A material fingerprint (`material_v2`) covers the pilot contract version, the
-eligibility verdict, and the task inputs the consumer's resolved freshness names
+shipped pilot feasibility rules, the eligibility verdict and the task inputs
+the consumer's resolved freshness names
 [ORB-13638]. By default those are normalized title, description, acceptance
 criteria, plan and selectors: what an assessment is about. Tags, crew and its
 resolved model/provider, required tools, type, complexity, relations, dependency
@@ -369,8 +367,9 @@ reorder candidates; comments, summaries, timestamps, run linkage and
 instrumentation never invalidate. Proposed/backlog share an eligibility class
 so authorized promotion alone does not cause a pilot loop.
 
-Use proposed defaults of a two-minute quiet period, ten-minute maximum wait and
-50 tasks per batch, preserving partitions of at most five. Coalesce repeated
+The seeded `task_pilot` routine defaults to a two-minute quiet period, a
+ten-minute maximum wait, 50 candidates per evaluation (`max_items`) and five
+tasks per run (`batch_size`), preserving partitions of at most five. Coalesce repeated
 changes to a pending task into its newest fingerprint. One in-flight assessment
 per task/fingerprint; changes during execution remain pending and do not mutate
 the captured snapshot. Any active pilot run also holds its tasks across
@@ -427,17 +426,13 @@ unready verdict and evidence from an explicit pilot. Routine windows report
 `fresh` or `fresh_unready` without another provider run or consumer-local
 receipt. Description/criteria edits renew automatic preparation eligibility for
 proposed and backlog tasks without an applied assessment. For tasks with an
-applied assessment, this scheduling reuse is independent of dispatch freshness:
-a description or acceptance-criteria edit queues a fresh automatic routine
-pilot when no live execution claim or unresolved failed pilot holds the task,
-and other material or policy edits do not. An `--approve-proposed`
-drain still queues a fresh pilot automatically for a stale assessment whose
-certified description/criteria or other material drifted and no live execution
-claim holds it, while scheduled discovery still queues one automatically only
-for a stale assessment whose certified description/criteria drifted and no live
-execution claim holds it. Active pilots and live execution claims keep their
-holds, and failed attempts retain their retry bounds before reuse. Other
-repilots, such as one for a material or policy-only change or one held by an
+applied assessment, the routine requires a fresh pilot after an edit to the
+description, acceptance criteria or shipped feasibility rules. A receipt
+without the current feasibility digest also withholds dispatch. An
+`--approve-proposed` drain also repilots when other certified material changes.
+Active pilots and live execution claims keep their holds, and failed attempts
+retain their retry bounds before reuse. Other repilots, such as one for a
+configured freshness policy change or one held by an
 unresolved failed attempt, need an explicit operator request:
 `orbit task repilot <id>`, tool `orbit.task.recover` action `repilot`, task update `repilot: true`,
 or a decision option action `re_pilot`. The explicit legacy command
@@ -492,6 +487,20 @@ write failures still fail.
 A blocked-by-decision, duplicate, or low-utility verdict is a fresh
 assessment with `ready=false`; do not rerun it every clock tick. Invalid or failed
 assessments retry within budget, then wait for material change or explicit reset.
+A member whose holder closed (done, archived, deleted) cannot change and
+must not hold the consumer in `needs_attention`. Far below capacity the
+evaluation asks the owner, by identity and in one read bounded by the stored
+failure records, which exhausted failed members the page did not list it still
+observes. Those it no longer observes lose their failure record and working
+state, and dispatch nothing. When no exhausted failure sits outside the page
+and the in-flight attempt, the eligible set is empty and the evaluation skips
+the read entirely. When a page does not fit (a deferred entry) or the failed
+records leave no room for a full batch, the evaluation instead asks about the
+broader retained working set — every pending, assessed, withheld and failed key
+the page did not list — so that query is not bounded by the failure records.
+Members a page lists, the in-flight attempt's members, and members the
+owner still observes although the page did not reach them stay. Receipts stay
+durable.
 
 A claim freezes its members' source, and the branch head can move under it
 while the pilot runs: a drain lands every few minutes, an operator pull or
@@ -590,7 +599,8 @@ once:
   with debounce 2 minutes, max-wait 10 minutes, at most 50 candidates and
   batches of 5 that share one stored crew, until it was retired.
 - **Pipeline.** `prepare_escalation_triage` pins the source revision,
-  re-checks each claimed member and draws one triager per task from
+  re-checks each claimed member (or, on a manual run with no claim, each
+  `task_ids` entry) and draws one triager per task from
   `workflow.purpose_crews.pilot_warning_triage` when it is set and holds an
   inspection-capable member (recorded as `purpose:pilot_warning_triage`),
   else from the hard tier, passing over
@@ -598,16 +608,39 @@ once:
   pool offers another, else the inspection-capable default crew. It
   partitions the tasks by crew, at most five per partition.
   `triage_escalation` then reads each hold at the pinned revision. There is
-  no apply step: a task settles from its marker, and one the run left
-  unmarked fails `no_triage_marker`.
+  no apply step: a task settles from its marker. The shipped job runs with
+  `state_automation` null, so no routine member settles it: a run that leaves
+  a hold unmarked records no outcome and is not retried automatically. Under
+  the retired routine, member settlement failed a stopped attempt's unmarked
+  member as `no_triage_marker` only while its assessment still qualified with
+  the same fingerprint; a changed or no-longer-held assessment superseded it.
 - **Decision.** The triager calls `orbit.task.block_triage` with
   `subject: "pilot_warning"`. `candidates` lists the qualifying holds and why
   each other held task is excluded. `propose` records two or three options with
-  a recommendation; `report` records the human action that settles the hold.
-  Each decision writes one system comment quoting the holding findings and one
-  `pilot_warning_triaged` marker, and changes no other field. `requeue`, a
-  `blocker` argument, a task with no hold awaiting triage and an assessment
-  already triaged are refused, and nothing is recorded.
+  a recommendation on a new `DecisionRequest` unless a plugin decision is
+  already open. Each action writes one concise
+  system comment headed `pilot_warning_triage` (a `disposition`, `outcome`,
+  `by`, and `summary:` line plus a `decision: <id>` line, or a notice that no
+  pilot decision request was opened because a plugin decision is already open
+  on the task) and one `pilot_warning_triaged` marker, and changes no other
+  field. The comment does not quote the holding findings or restate proposal
+  options or recommendation: findings stay on the assessment, and proposal
+  options and recommendation are carried by the `DecisionRequest` when one is
+  opened.
+
+  `report` takes a required `reason` for the human action and an optional,
+  separate `summary`. When pilot triage opens a `DecisionRequest`, it stores
+  the trimmed, redacted reason in that request's `human_action` field. The
+  request and comment summary use the supplied, trimmed and redacted summary;
+  when it is omitted, they use the trimmed, redacted reason as a fallback. If
+  any plugin decision is already open, triage opens no new pilot
+  `DecisionRequest` for either action, but still writes the comment and marker.
+  In that branch, the reason is not saved as a pilot request's `human_action`:
+  a separate summary leaves the report's action out of the pilot-triage record,
+  while an omitted summary makes it visible in the comment through the fallback.
+  Both actions refuse a task that no longer qualifies. `requeue`, a `blocker`
+  argument, a task with no hold awaiting triage and an assessment already
+  triaged are refused, and nothing is recorded.
 - **Trust boundary.** The lane only proposes. It cannot approve, promote, clear
   a hold or edit task material, and an automation-authored admission comment
   does not count as an operator decision. Drain approval and no-diff
@@ -657,7 +690,7 @@ both `schedule` and `trigger` are rejected. Provenance fields are omitted here.
 # This candidate named coverage integrated_qa_v1. That contract is retired:
 # persisted batches, evidence and automation state still decode it, and new
 # definitions cannot select it. Hands-on QA is qa-sweep and qa-full-sweep.
-# The delivery coverage new definitions select is landed_code_review_v1.
+# New definitions select landed_code_review_v1 or scoped_security_review_v1.
 schemaVersion: 2
 name: qa-sweep
 description: Validate a captured integration range hands-on
@@ -748,15 +781,19 @@ enabled somewhere, an unwaived task runs only alone once no pilot here will
 supply selectors (`awaiting_exclusive_slot`) [ORB-15191]. A pilot assessment that
 leaves the task without selectors ends the wait.
 
-The operator's `readiness-waived` tag or the absence of any enabled
-`preparation_eligible` routine waives the footprint rule and complexity gate.
-Admission gives selector-free work no file lock or whole-tree reservation, and
+The operator's `readiness-waived` tag ([ORB-25084]) or the absence of any enabled
+`preparation_eligible` routine waives the footprint rule and complexity gate
+([ORB-30077] designed the pilot-off waiver; [ORB-30082] implemented it).
+Absence counts only when every routine definition was read and parsed. A
+definition that cannot be read or parsed keeps both guards, and the drain
+reports the configuration problem instead of the pilot-off waiver.
+When the waiver applies, admission gives selector-free work no file lock or whole-tree reservation, and
 counts it as editing work in its wave. Declared selectors still lock. Task
 readiness reports the waiver source, the write warning uses the same gap text,
 and the local drain records an `admitted_unprepared` history event for a task
 admitted under the pilot-off rule ([spec](specs/unprepared-admission.md)).
 `orbit run readiness`, `GET /api/workflows/auto/readiness` and the dashboard Drain card
-report the pilot-off state and the unprepared backlog tasks the drain admits under it. A
+report the pilot-off state and the unprepared backlog tasks the drain admits under it ([ORB-30083]). A
 multi-slot drain prints one line at start, and `orbit routine disable` on the last enabled
 preparation routine and `orbit routine enable` on the first print what changes for admission; the dashboard toggle API (`POST /api/routines/toggle`) and MCP `orbit.routine.control` toggle include `task_pilot: "off"` or `"on"` only when the edit switches that state.
 A live pilot's preparation reservation or successful checkpoint still holds
@@ -768,12 +805,17 @@ Exempt and waived tasks use their configured or default crew. Missing
 validation permission still holds admission. The low/medium/hard examples in the activity contract are
 deterministic policy fixtures, not a claim about live-model accuracy.
 
-For the routine example Core supplies a reserved `trigger_batch` input plus
-explicit `task_ids` members; templates or arbitrary run input cannot
-override the server-issued batch. Auto-task creation attaches the same manifest
-as task input evidence without invoking a job. [ORB-11330] implemented delivery
-batch attachment, and [ORB-11331] implemented
-state preparation input; [ORB-12746] extended it to batches of explicit task IDs.
+For scheduled task-pilot preparation, Core supplies `state_automation` (the
+state-member claim) alongside explicit `task_ids`; `task_pilot_pipeline`
+forwards both to `prepare_task_pilot`. This preparation input is distinct from
+delivery automation: when a routine's delivery action targets a job, Core
+submits its `BatchAttempt` as the `automation` input, with the batch, input
+digest, attempt and action key; templates and arbitrary run input cannot
+override that server-issued batch. When a delivery action targets an auto-task,
+Core mints the task and attaches that same manifest as task-input evidence
+without invoking a job. [ORB-11330] implemented delivery-batch attachment,
+[ORB-11331] implemented state-preparation input, and [ORB-12746] extended
+preparation to explicit batches of task IDs.
 The schema-v2 spelling above remains illustrative; the accepted schema-v1 forms
 are in [Operations](./references/operations.md).
 Time alternatives are `trigger: {kind: cron, cron: "0 6 * * *", missed_run: catch_up_once}`
@@ -796,7 +838,7 @@ drift from task completion time. No OR/AND trigger language is proposed.
 ## 10. Compatibility and migration
 
 Cadence, thresholds and batch/resource defaults come from the definition
-itself. Operation mode, which once proposed supplying them as global →
+itself. Operation mode ([ORB-11314], [ORB-11316]), which once proposed supplying them as global →
 workspace → run defaults plus scoped grants, was removed on 2026-09-21
 ([orbit-core decisions](../orbit-core/4_decisions.md)). An explicit operator
 invocation may provide an audited override for that invocation, subject to the
@@ -809,8 +851,7 @@ host ownership, local pause, job availability, capacity,
 task approval and repository rules all constrain action. A lower threshold
 creates no permission to promote/commit/merge. Current
 `--complete` is default-off; triggers do not alter it. Orbit task PRs target
-`agent-main`; this task's PR is left unmerged, with no auto-merge or scheduled
-agent review. A finding task is not authorization to implement it. Routine
+`agent-main`; a trigger never merges one. A finding task is not authorization to implement it. Routine
 enablement remains deliberate and worker tool/sandbox/crew restrictions survive.
 
 Preserve schema v1 bytes and behavior, including user-edited schedules, disabled
@@ -875,9 +916,9 @@ Clippy for changed crates, and `make goldens` when CLI help, MCP text, or
 another golden surface changes. Whole-workspace commands are not blanket local
 pre-handoff gates; the delivery pipeline owns required PR checks and any
 configured final validation. Documentation validation uses
-`python3 scripts/check-doc-links.py`; when an indexed row changes, regenerate
+`python3 scripts/docs/check-doc-links.py`; when an indexed row changes, regenerate
 with `make docs-index` and verify with
-`scripts/generate-doc-indexes.sh --check`. Metadata, YAML consistency and
+`scripts/docs/generate-doc-indexes.sh --check`. Metadata, YAML consistency and
 timeline invariants are not yet automated.
 
 Extend existing routine/auto-task/task/run/audit projections with effective trigger
@@ -928,6 +969,7 @@ to change; future implementation scope and changes to live defaults still requir
 - [ORB-25084] — lets an operator waive a backlog task's readiness gaps with the `readiness-waived` tag.
 - [ORB-30077] — designed the workspace-wide backlog waiver when the task pilot is off.
 - [ORB-30082] — implemented the waiver, task warnings and admission history.
+- [ORB-30083] — added the drain readiness readout, routine notices and dashboard cards for the pilot-off state.
 - [ORB-11314] — designed the operation-mode presets for automated preparation and delivery; the mode concept was later removed.
 - [ORB-11316] — extended the operation-mode design with review timing and repair policy; the mode concept was later removed.
 - [ORB-21238] — let an operator skip a stale pilot with the `no-pilot` tag, which admission honors even when a receipt exists.

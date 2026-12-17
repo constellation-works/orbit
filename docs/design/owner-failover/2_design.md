@@ -2,7 +2,7 @@
 title: Owner Failover — Design
 owner: claude
 created_date: 2026-10-31
-updated_date: 2026-11-04
+updated_date: 2026-12-13
 last_validated: 2026-11-27
 status: Draft
 feature: owner-failover
@@ -34,7 +34,7 @@ here.
 ## 1. Current contracts this design changes
 
 Every row cites the shipped contract and states the proposed change. On acceptance, the cited
-docs would be updated in the implementing changes, not in this proposal.
+docs would be updated in the implementing changes, not in this proposal. The distributed-drain contract comes from [ORB-12488], and the publication contract from [ORB-11068].
 
 | Contract today | Where | Proposed change |
 |---|---|---|
@@ -366,7 +366,7 @@ be lower than `change_seq`.
 A fence commit is an ordinary publication commit with `fence` set and `owner_epoch`
 incremented by one. It is pushed with the same exact compare-and-swap as every publication
 ([task-publication §5](../task-publication/2_design.md#5-compare-and-swap-and-competing-writers),
-[ORB-11110]). Of two competing fence attempts against one observed tip, exactly one succeeds.
+[ORB-11074], [ORB-11110]). Of two competing fence attempts against one observed tip, exactly one succeeds.
 The loser changes nothing locally.
 
 The publisher's rejection rule gains one branch:
@@ -554,7 +554,7 @@ keeps the idea and replaces the fixed +100 with a per-epoch ID range sized from 
 
 Measured on 2026-10-31 on the owner, dk-server-2 (`hm_9ca6004473492f06`), from the ws_orbit
 store through `orbit tool run orbit.task.list` (`created_at` of all 9,752 retained tasks,
-ORB-00017 to ORB-20620, created 2026-05-13 to 2026-10-31). "IDs" counts allocator advance,
+IDs 00017 to 20620, created 2026-05-13 to 2026-10-31). "IDs" counts allocator advance,
 including IDs whose tasks were later deleted. "Tasks" counts retained tasks only.
 
 | Window | Tasks created | IDs consumed | Per day |
@@ -588,7 +588,7 @@ When epoch `E + 1` starts, the fence commit records:
 - `prior_id_ceiling = id_base(E + 1) − 1`.
 
 With today's numbers, `R(72 h) = 1,314`, so `B = 1,971`, and `H = 20,620` gives
-`id_base = 23,000`. The old owner can mint ORB-20621 to ORB-22999 (2,379 IDs) without a
+`id_base = 23,000`. The old owner can mint IDs 20621 to 22999 (2,379 IDs) without a
 collision. That is about 10 days at the 30-day average or 5.4 days at the peak 72-hour rate.
 In the common case, the old owner is simply down, mints nothing, and the gap stays empty.
 
@@ -947,5 +947,8 @@ cannot fail over, and its behaviour is unchanged.
 - [ORB-11076] — implemented the staged, rolled-back restore that takeover promotion reuses.
 - [ORB-11110] — made publication an exact compare-and-swap, the fence this design relies on.
 - [ORB-13663] — made follower settlements durable and idempotently retried.
+- [ORB-12488] — authored the distributed-drain owner/follower contract that §1 changes.
+- [ORB-11068] — specified the dedicated publication repository that §4 reuses as the fence.
+- [ORB-11074] — published task snapshots with an owner-only compare-and-swap push, which §4.2 reuses.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

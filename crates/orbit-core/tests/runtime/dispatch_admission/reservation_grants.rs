@@ -1,4 +1,4 @@
-//! A no-diff grant checks persistent holders while retaining no files.
+//! A no-diff grant respects explicit reservations while retaining no files.
 
 use orbit_core::app::task;
 use orbit_engine::HostEnvironment;
@@ -42,8 +42,9 @@ fn no_diff_grants_check_frozen_claims_after_reservation_expiry() {
         phase: ExecutionClaimPhase::Running,
         repair: None,
     };
-    let workspace_id = runtime.workspace_id().unwrap();
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     connection.execute(
         "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
          VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
@@ -61,19 +62,9 @@ fn no_diff_grants_check_frozen_claims_after_reservation_expiry() {
         }
     };
     for pipeline in [false, true] {
-        let refused = grant(pipeline);
-        assert_eq!(refused["reserved"], false, "{refused}");
-        assert!(refused["reservation_id"].is_null());
-        assert!(
-            refused["conflicts"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|conflict| {
-                    conflict["file"] == "file:shared.txt" && conflict["held_by_id"] == holder.id
-                }),
-            "the expired reservation leaves its frozen footprint protected: {refused}"
-        );
+        let granted = grant(pipeline);
+        assert_eq!(granted["reserved"], true, "{granted}");
+        assert_eq!(granted["reserved_files"], json!([]));
     }
     claim.phase = ExecutionClaimPhase::Revoked;
     connection
@@ -172,7 +163,7 @@ fn no_diff_grants_wait_for_persistent_holders_then_hold_no_files() {
             // Move the fixture lease into the past without releasing it.
             // The grant must expire the row in its own transaction.
             let connection =
-                rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+                rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
             let expires_at = Utc::now() - chrono::Duration::minutes(1);
             assert_eq!(connection.execute(
                 "UPDATE task_reservations SET created_at=?1, expires_at=?2 WHERE reservation_id=?3",
@@ -275,8 +266,9 @@ fn closing_rescued_blocked_task_through_the_task_tool_succeeds_without_force_whi
         phase: ExecutionClaimPhase::Running,
         repair: None,
     };
-    let workspace_id = runtime.workspace_id().unwrap();
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     connection
         .execute(
             "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
@@ -347,7 +339,9 @@ fn closing_rescued_blocked_task_through_the_task_tool_succeeds_without_force_whi
             .expect_err("a start of work on an overlapping claim's files is refused");
         assert_names_claim(&refusal, case);
         assert_eq!(
-            task::get_task(&runtime, &rescued.id).unwrap().status,
+            task::get_task(runtime.stored(), &rescued.id)
+                .unwrap()
+                .status,
             TaskStatus::Blocked,
             "{case}: a refused start leaves the task blocked"
         );
@@ -370,7 +364,9 @@ fn closing_rescued_blocked_task_through_the_task_tool_succeeds_without_force_whi
     .expect_err("an overlapping claim refuses the pickup");
     assert_names_claim(&refusal, "a proposed pickup");
     assert_eq!(
-        task::get_task(&runtime, &proposed.id).unwrap().status,
+        task::get_task(runtime.stored(), &proposed.id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
     let message = refusal.to_string();
@@ -408,10 +404,10 @@ fn closing_rescued_blocked_task_through_the_task_tool_succeeds_without_force_whi
         let written = as_operator(&runtime, "orbit.task.update", input);
         assert_eq!(written["status"], status, "{written}");
     }
-    let closed = task::get_task(&runtime, &rescued.id).unwrap();
+    let closed = task::get_task(runtime.stored(), &rescued.id).unwrap();
     assert_eq!(closed.execution_summary, summary);
     assert!(
-        !task::get_task_history(&runtime, &rescued.id)
+        !task::get_task_history(runtime.stored(), &rescued.id)
             .unwrap()
             .iter()
             .any(|entry| entry.event == "started" || entry.event == "forced"),
@@ -457,8 +453,9 @@ fn proposed_pickup_preserves_typed_store_error_when_start_write_fails_after_appr
         phase: ExecutionClaimPhase::Running,
         repair: None,
     };
-    let workspace_id = runtime.workspace_id().unwrap();
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     connection
         .execute(
             "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
@@ -485,7 +482,11 @@ fn proposed_pickup_preserves_typed_store_error_when_start_write_fails_after_appr
     // Unbind the checkout so the start write's footprint guard fails with a
     // typed store error after the approval write has committed. The approval
     // targets `backlog`, which needs no checkout, so it still lands.
-    let registry_path = runtime.global_root().join("tasks").join("index.sqlite");
+    let registry_path = runtime
+        .base()
+        .global_root()
+        .join("tasks")
+        .join("index.sqlite");
     let registry = rusqlite::Connection::open(&registry_path).unwrap();
     assert_eq!(
         registry
@@ -525,7 +526,9 @@ fn proposed_pickup_preserves_typed_store_error_when_start_write_fails_after_appr
         "partial approval and recovery must be explicit: {message}"
     );
     assert_eq!(
-        task::get_task(&runtime, &proposed.id).unwrap().status,
+        task::get_task(runtime.stored(), &proposed.id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog,
         "the approval write commits before the typed start failure"
     );

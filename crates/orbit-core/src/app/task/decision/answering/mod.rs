@@ -1,12 +1,13 @@
 //! Apply and validate a human decision answer.
 
+mod act;
 mod admission;
 #[cfg(feature = "test-support")]
 pub(crate) mod answer_checkpoint;
 mod fresh;
 mod option;
+mod plugin_apply;
 mod record;
-
 mod resident;
 
 use orbit_types::task::{DecisionApplyProvenance, DecisionApplyRecord};
@@ -15,6 +16,7 @@ use serde_json::Value;
 use crate::app::task::DeferredApprovalEffects;
 use crate::app::task::TriageTarget;
 
+pub(crate) use act::{as_dashboard_press, complete_when_every_act_applied, record_act_row};
 pub(in crate::app::task) use admission::{decision_comment, ensure_request_answerable};
 pub(in crate::app::task) use fresh::{DerivedAnswer, admit_derived_answer, with_derived_answer};
 pub(crate) use option::option_returns_blocked_task_to_backlog;
@@ -40,6 +42,9 @@ struct DecisionAnswerEffects {
     /// A plugin request's apply call, admitted under the task lock and run
     /// once that lock is released.
     plugin_apply: Option<PluginApplyCall>,
+    /// An act request's approved acts, admitted under the task lock and
+    /// called once that lock is released.
+    act_apply: Option<act::ActApplyCall>,
 }
 
 /// One admitted apply call of an answered plugin request.

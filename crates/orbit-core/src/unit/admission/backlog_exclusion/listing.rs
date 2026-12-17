@@ -1,3 +1,4 @@
+use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
 use orbit_store::contract::{ExecutionClaim, OwnerWaveCandidate};
 use orbit_types::task::{
@@ -5,32 +6,38 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::ShipMode;
 use serde_json::Value;
+use std::cell::LazyCell;
 use std::collections::BTreeMap;
 
-use super::super::pass_error::PassError;
-use super::super::unknown_footprint::{FootprintGuard, FootprintWave, whole_tree_holder};
 use super::exclusions::{
     browser_kit_exclusion, clears_complexity_gate, footprint_exclusion, host_labels_exclusion,
     host_os_exclusion, human_crew_exclusion, inherited_only_epic_root_exclusion,
-    pilot_finding_exclusion, pilot_preparation_exclusion, scheduled_exclusion,
+    pilot_finding_exclusion, pilot_preparation_exclusion, recovery_wait_exclusion,
+    scheduled_exclusion,
 };
 use super::snapshot::backlog_snapshot_in_mode;
 use super::{
     BacklogTaskConflict, BacklogTaskExclusion, BacklogTaskExclusionReason, workspace_ship_mode,
 };
-use crate::OrbitRuntime;
 use crate::app::gc;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
+use crate::app::task::ci_sweep_resolution::{CiSweepResolution, repair_candidate};
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::lock_context_files_for_task;
 use crate::unit::admission::auto_admission::PERF_LANE_SELECTOR;
 use crate::unit::admission::claim_holder::{ClaimHolders, claim_detail};
+use crate::unit::admission::pass_error::PassError;
+use crate::unit::admission::unknown_footprint::{FootprintGuard, FootprintWave, whole_tree_holder};
 use crate::unit::crew_pool;
 
 /// The claims currently protecting tasks and their frozen surfaces.
 fn live_execution_claims(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
 ) -> Result<Vec<ExecutionClaim>, DispatchError> {
     Ok(task::inspect_live_execution_claims(runtime)
@@ -44,7 +51,7 @@ fn live_execution_claims(
 }
 
 fn claim_lock_exclusion(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     task_id: String,
     footprint: &[String],
     claim: &ExecutionClaim,
@@ -86,7 +93,7 @@ fn perf_lane_exclusion(task_id: String, holder: &str) -> BacklogTaskExclusion {
 }
 
 pub(crate) fn list_backlog_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -94,14 +101,14 @@ pub(crate) fn list_backlog_tasks(
 }
 
 pub(crate) fn preview_named_backlog_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
 ) -> Result<Value, DispatchError> {
     list_backlog_tasks_impl(runtime, "ship preflight", input, true)
 }
 
 fn list_backlog_tasks_impl(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     preview: bool,
@@ -130,12 +137,13 @@ fn list_backlog_tasks_impl(
         // `install_auto_crew_admission` cannot disagree about which tasks an
         // allowlist permits; a direct call without a run reads the workspace's
         // current pools rather than falling back to the default crew chain.
-        let pools = crew_pool::auto_crew_pools_for_input(runtime, input).map_err(|error| {
-            DispatchError::DeterministicActionFailed {
-                action: action.to_string(),
-                message: error.to_string(),
-            }
-        })?;
+        let pools =
+            crew_pool::auto_crew_pools_for_input(runtime.host(), input).map_err(|error| {
+                DispatchError::DeterministicActionFailed {
+                    action: action.to_string(),
+                    message: error.to_string(),
+                }
+            })?;
         let mode = match input.get("mode").and_then(Value::as_str) {
             Some(mode) => ShipMode::parse(mode.trim()).map_err(|error| {
                 DispatchError::DeterministicActionFailed {
@@ -143,19 +151,17 @@ fn list_backlog_tasks_impl(
                     message: error.to_string(),
                 }
             })?,
-            None => workspace_ship_mode(runtime),
+            None => workspace_ship_mode(runtime.base()),
         };
-        let review =
-            crate::app::review::input_run_review_admission(runtime, input).map_err(|error| {
-                DispatchError::DeterministicActionFailed {
-                    action: action.to_string(),
-                    message: error.to_string(),
-                }
+        let review = crate::app::review::input_run_review_admission(runtime.stored(), input)
+            .map_err(|error| DispatchError::DeterministicActionFailed {
+                action: action.to_string(),
+                message: error.to_string(),
             })?;
         let mut snapshot = backlog_snapshot_in_mode(
             runtime,
             action,
-            allowlist_from_input(runtime, action, input)?.as_ref(),
+            allowlist_from_input(runtime.host(), action, input)?.as_ref(),
             &pools,
             mode,
             review.as_ref(),
@@ -167,14 +173,14 @@ fn list_backlog_tasks_impl(
         // with no footprint to the drain's rule: it waits for its pilot, or
         // goes alone. Other live leaves carrying tasks are the work in flight;
         // this run carries none yet.
-        let live_tasks = crate::app::port::TaskWorkspaceAuto(runtime)
+        let live_tasks = crate::app::port::TaskWorkspaceAuto(runtime.stored())
             .live_leaf_task_ids()
             .map_err(|error| DispatchError::DeterministicActionFailed {
                 action: action.to_string(),
                 message: format!("list live leaf runs: {error}"),
             })?;
         snapshot
-            .include_tasks(runtime, &live_tasks, false)
+            .include_tasks(runtime.stored(), &live_tasks, false)
             .map_err(|error| DispatchError::DeterministicActionFailed {
                 action: action.to_string(),
                 message: format!("read live leaf tasks: {error}"),
@@ -200,8 +206,8 @@ fn list_backlog_tasks_impl(
             };
             let edits = !lock_context_files_for_task(
                 task,
-                runtime.paths().repo_root.as_path(),
-                runtime.unlocked_context_paths(),
+                runtime.base().paths().repo_root.as_path(),
+                runtime.base().unlocked_context_paths(),
             )
             .is_empty();
             match wave.awaiting(task).or_else(|| wave.check(task, edits)) {
@@ -224,12 +230,11 @@ fn list_backlog_tasks_impl(
         // Discovery records handoffs inside the admission snapshot. An
         // explicit ship never builds that snapshot, so it records here.
         if !preview {
-            crate::app::task::pilot::record_backlog_pilot_operator_handoffs(runtime).map_err(
-                |error| DispatchError::DeterministicActionFailed {
+            crate::app::task::pilot::record_backlog_pilot_operator_handoffs(runtime.host())
+                .map_err(|error| DispatchError::DeterministicActionFailed {
                     action: action.into(),
                     message: format!("record pilot operator handoffs: {error}"),
-                },
-            )?;
+                })?;
         }
         let mut tasks = Vec::new();
         let mut excluded = Vec::new();
@@ -237,7 +242,7 @@ fn list_backlog_tasks_impl(
         // task a live claim is already executing be dispatched beside itself.
         // Discovery reaches the same rule through the claim footprints
         // `backlog_snapshot` merges into its holders.
-        let live_claims = live_execution_claims(runtime, action)?;
+        let live_claims = live_execution_claims(runtime.stored(), action)?;
         let claimed_tasks = live_claims
             .iter()
             .map(|claim| claim.task_id.clone())
@@ -250,19 +255,20 @@ fn list_backlog_tasks_impl(
         // Built on first need and reused: the hierarchy read and walk cover
         // the whole workspace, so doing them per epic candidate is quadratic.
         let mut epic_roots: Option<BTreeMap<String, Vec<String>>> = None;
-        let executor_host_os = runtime.executor_host_os_limits().map_err(|error| {
+        let executor_host_os = runtime.host().executor_host_os_limits().map_err(|error| {
             DispatchError::DeterministicActionFailed {
                 action: action.to_string(),
                 message: format!("read executor host operating systems: {error}"),
             }
         })?;
-        let pools = crew_pool::auto_crew_pools_for_input(runtime, input).map_err(|error| {
-            DispatchError::DeterministicActionFailed {
-                action: action.to_string(),
-                message: error.to_string(),
-            }
-        })?;
-        let kit_verified = runtime.browser_kit_verified();
+        let pools =
+            crew_pool::auto_crew_pools_for_input(runtime.host(), input).map_err(|error| {
+                DispatchError::DeterministicActionFailed {
+                    action: action.to_string(),
+                    message: error.to_string(),
+                }
+            })?;
+        let kit_verified = runtime.host().browser_kit_verified();
         // An operator's explicit ship overrides the drain's readiness gates
         // (see `operator_override`); a drain child carrying task ids does not.
         let operator_override = input
@@ -272,16 +278,46 @@ fn list_backlog_tasks_impl(
         let pilot = if preview || operator_override {
             TaskPilotState::Enabled
         } else {
-            crate::app::automation::FootprintPilots::load(runtime).state()
+            crate::app::automation::FootprintPilots::load(runtime.stored()).state()
         };
+        let ci_resolution = LazyCell::new(|| CiSweepResolution::load(runtime.stored()));
+        let selecting_run = LazyCell::new(|| {
+            let run_id = input.get("run_id").and_then(Value::as_str)?;
+            let run = runtime
+                .stored()
+                .stores()
+                .jobs()
+                .get_job_run(run_id)
+                .ok()??;
+            (run.job_id == orbit_types::workflow::TASK_AUTO_PIPELINE_JOB).then_some(run_id)
+        });
         for task_id in &explicit_task_ids {
-            let task = task::get_task(runtime, task_id).map_err(|err| {
+            let task = task::get_task(runtime.stored(), task_id).map_err(|err| {
                 DispatchError::DeterministicActionFailed {
                     action: action.to_string(),
                     message: format!("load task {task_id}: {err}"),
                 }
             })?;
-            if let Some(exclusion) = human_crew_exclusion(runtime, &task) {
+            if !preview && repair_candidate(&task) {
+                let resolve_error = |error: &OrbitError| {
+                    DispatchError::action_failed(action, format!("resolve CI repair: {error}"))
+                };
+                if let Some(resolution) = ci_resolution.as_ref().map_err(resolve_error)?
+                    && resolution
+                        .archive_if_green(runtime.stored(), &task, *selecting_run)
+                        .map_err(|error| resolve_error(&error))?
+                        .is_some()
+                {
+                    continue;
+                }
+            }
+            if let Some(exclusion) = human_crew_exclusion(runtime.host(), &task) {
+                excluded.push(exclusion);
+                continue;
+            }
+            if let Some(exclusion) =
+                recovery_wait_exclusion(&task, task::recovery_wait(runtime, &task))
+            {
                 excluded.push(exclusion);
                 continue;
             }
@@ -289,7 +325,7 @@ fn list_backlog_tasks_impl(
             // override is on record; this catches a run resumed or replayed
             // after `not_before` was set.
             if !(preview && operator_override)
-                && let Some(exclusion) = scheduled_exclusion(runtime, &task)
+                && let Some(exclusion) = scheduled_exclusion(runtime.stored(), &task)
             {
                 excluded.push(exclusion);
                 continue;
@@ -298,11 +334,12 @@ fn list_backlog_tasks_impl(
                 excluded.push(pilot_preparation_exclusion(&task.id));
                 continue;
             }
-            let admitted_crew = crew_pool::admitted_task_crew_for_input(runtime, input, &task.id)
-                .map_err(|error| DispatchError::DeterministicActionFailed {
-                action: action.to_string(),
-                message: format!("read admitted task crew: {error}"),
-            })?;
+            let admitted_crew =
+                crew_pool::admitted_task_crew_for_input(runtime.stored(), input, &task.id)
+                    .map_err(|error| DispatchError::DeterministicActionFailed {
+                        action: action.to_string(),
+                        message: format!("read admitted task crew: {error}"),
+                    })?;
             if let Some(exclusion) = host_os_exclusion(
                 runtime,
                 &task,
@@ -313,7 +350,7 @@ fn list_backlog_tasks_impl(
                 excluded.push(exclusion);
                 continue;
             }
-            if let Some(exclusion) = host_labels_exclusion(runtime, &task) {
+            if let Some(exclusion) = host_labels_exclusion(runtime.base(), &task) {
                 excluded.push(exclusion);
                 continue;
             }
@@ -352,12 +389,13 @@ fn list_backlog_tasks_impl(
             // who pays for the hierarchy read, never who is withheld.
             if has_epic_tag(&task.tags) && task.context_files.is_empty() {
                 if epic_roots.is_none() {
-                    let workspace_tasks = task::list_task_metadata(runtime).map_err(|err| {
-                        DispatchError::DeterministicActionFailed {
-                            action: action.to_string(),
-                            message: format!("list tasks: {err}"),
-                        }
-                    })?;
+                    let workspace_tasks =
+                        task::list_task_metadata(runtime.stored()).map_err(|err| {
+                            DispatchError::DeterministicActionFailed {
+                                action: action.to_string(),
+                                message: format!("list tasks: {err}"),
+                            }
+                        })?;
                     let roots = inherited_only_epic_roots(
                         workspace_tasks.iter().map(EpicHierarchyNode::from),
                     )
@@ -378,7 +416,7 @@ fn list_backlog_tasks_impl(
                     continue;
                 }
             }
-            if let Some(exclusion) = pilot_finding_exclusion(runtime, action, &task)? {
+            if let Some(exclusion) = pilot_finding_exclusion(runtime.host(), action, &task)? {
                 excluded.push(exclusion);
                 continue;
             }
@@ -399,14 +437,15 @@ fn list_backlog_tasks_impl(
             tasks.push(task);
         }
         // [ORB-23894] Nor may an override start a task the work-start guard
-        // would refuse for an execution claim over its whole context, no-diff
-        // work included. Known no-diff claim holders lock nothing for other
+        // would refuse for an execution claim over its whole context.
+        // Known no-diff claim holders lock nothing for other
         // tasks; missing metadata does not exempt a frozen claim footprint.
         let holders = ClaimHolders::from_claims(&live_claims);
         let no_diff_holders = if live_claims.is_empty() || tasks.is_empty() {
             std::collections::BTreeSet::new()
         } else {
             runtime
+                .stored()
                 .stores()
                 .tasks()
                 .task_envelopes_for_ids(&claimed_tasks)
@@ -419,18 +458,18 @@ fn list_backlog_tasks_impl(
                 .map(|task| task.id)
                 .collect()
         };
-        let workspace_root = runtime.paths().repo_root.as_path();
+        let workspace_root = runtime.base().paths().repo_root.as_path();
         tasks.retain(|task| {
             let Some((claim, overlapping)) = holders.refusing_work_start(
                 task,
                 workspace_root,
-                runtime.footprint_lock_modes(),
+                runtime.base().footprint_lock_modes(),
                 |holder| no_diff_holders.contains(holder),
             ) else {
                 return true;
             };
             excluded.push(claim_lock_exclusion(
-                runtime,
+                runtime.base(),
                 task.id.clone(),
                 &overlapping,
                 claim,
@@ -450,8 +489,8 @@ fn list_backlog_tasks_impl(
                 } else {
                     lock_context_files_for_task(
                         task,
-                        runtime.paths().repo_root.as_path(),
-                        runtime.unlocked_context_paths(),
+                        runtime.base().paths().repo_root.as_path(),
+                        runtime.base().unlocked_context_paths(),
                     )
                 },
             })
@@ -460,13 +499,15 @@ fn list_backlog_tasks_impl(
             Vec::new()
         } else {
             runtime
+                .stored()
                 .stores()
                 .task_coordination()
                 .admit_owner_wave(
                     &candidates,
                     runtime
+                        .stored()
                         .automation_machine_identity()
-                        .or(runtime.workspace_owner_machine_id()),
+                        .or(runtime.base().workspace_owner_machine_id()),
                 )
                 .map_err(|error| DispatchError::DeterministicActionFailed {
                     action: action.to_string(),
@@ -490,7 +531,7 @@ fn list_backlog_tasks_impl(
             };
             tasks.retain(|task| task.id != admission.task_id);
             excluded.push(claim_lock_exclusion(
-                runtime,
+                runtime.base(),
                 admission.task_id,
                 &candidate.footprint,
                 &claim,
@@ -536,7 +577,7 @@ fn list_backlog_tasks_impl(
 /// The run-scoped crew allowlist carried on a deterministic action's input
 /// [ORB-11242]. Absent or empty means unrestricted.
 pub(crate) fn allowlist_from_input(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     action: &str,
     input: &Value,
 ) -> Result<Option<CrewAllowlist>, DispatchError> {
@@ -549,7 +590,7 @@ pub(crate) fn allowlist_from_input(
 }
 
 pub(super) fn active_pilot_preparations(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
 ) -> Result<BTreeMap<String, std::collections::BTreeSet<String>>, PassError> {
     crate::app::automation::active_task_pilot_preparations(runtime)

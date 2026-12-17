@@ -9,7 +9,7 @@ use orbit_types::workflow::{
 use std::collections::BTreeMap;
 
 use super::mutation;
-use crate::context::RunLifecycle;
+use crate::context::{RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::completion_deadline;
 use crate::executor::automation::vcs::handoff::HandoffContext;
 use crate::executor::automation::vcs::operations::process;
@@ -105,7 +105,7 @@ pub(super) fn merge_request_failure(error: OrbitError, context: String) -> Orbit
 /// boundary still protects against exhaustion after this observation.
 pub(super) fn check_merge_quota_resume<H: RunLifecycle + ?Sized>(
     host: &H,
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     context: &HandoffContext,
     pr_number: &str,
 ) -> Result<bool, OrbitError> {

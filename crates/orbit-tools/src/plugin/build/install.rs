@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Component, Path};
 
-use super::super::source::MAX_UNPACKED_BYTES;
+use crate::plugin::source::MAX_UNPACKED_BYTES;
 
 /// Copy each declared output from the build directory into `staging` (the
 /// install's copy of the pristine plugin root) and record it (§3.4, §3.6).

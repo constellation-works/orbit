@@ -77,7 +77,7 @@ fn reserved_aliases_and_duplicate_canonical_requirements_cannot_create_a_hold() 
         assert!(fixture.settle().is_err(), "refuse {paths:?}");
         assert!(
             task::get_task_artifact(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &fixture.task_id,
                 REVIEW_EVIDENCE_HOLD_ARTIFACT
             )
@@ -101,7 +101,7 @@ fn valid_requirement_and_log_aliases_use_canonical_store_keys() {
     assert!(fixture.settle().is_err());
     let hold: ReviewEvidenceHold = serde_json::from_slice(
         &task::get_task_artifact(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             &fixture.task_id,
             REVIEW_EVIDENCE_HOLD_ARTIFACT,
         )
@@ -123,7 +123,7 @@ fn valid_requirement_and_log_aliases_use_canonical_store_keys() {
     );
     attach_as_operator(&fixture, "evidence/check.json", &evidence);
     assert_eq!(
-        task::get_task(&fixture.runtime, &fixture.task_id)
+        task::get_task(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
             .status,
         TaskStatus::Backlog
@@ -146,7 +146,7 @@ fn distinct_requirements_keep_independent_evidence() {
     assert!(fixture.settle().is_err());
     let hold: ReviewEvidenceHold = serde_json::from_slice(
         &task::get_task_artifact(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             &fixture.task_id,
             REVIEW_EVIDENCE_HOLD_ARTIFACT,
         )
@@ -174,7 +174,7 @@ fn distinct_requirements_keep_independent_evidence() {
         );
         if index == 0 {
             assert_eq!(
-                task::get_task(&fixture.runtime, &fixture.task_id)
+                task::get_task(fixture.runtime.stored(), &fixture.task_id)
                     .unwrap()
                     .status,
                 TaskStatus::InProgress
@@ -182,14 +182,14 @@ fn distinct_requirements_keep_independent_evidence() {
         }
     }
     assert_eq!(
-        task::get_task(&fixture.runtime, &fixture.task_id)
+        task::get_task(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
             .status,
         TaskStatus::Backlog
     );
     for (index, name) in ["first", "second"].into_iter().enumerate() {
         let log = task::get_task_artifact(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             &fixture.task_id,
             &format!("evidence/{name}.log.json"),
         )

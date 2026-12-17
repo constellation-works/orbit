@@ -17,7 +17,7 @@ mod terminalization;
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::Recovery;
 use orbit_engine::RunLifecycle;
@@ -37,108 +37,61 @@ struct Fixture {
     // Shared with worker guards, which retain it if a worker outlives teardown.
     _root: Arc<TempDir>,
     global: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo: PathBuf,
     jobs: Arc<JobRuns>,
-}
-
-fn execute_tool_command_with_current_env(
-    runtime: &OrbitRuntime,
-    name: &str,
-    input: Value,
-) -> Result<Value, orbit_common::OrbitError> {
-    let env = orbit_common::Env::capture();
-    runtime
-        .execute_tool_command_dispatch_with_session_context_and_env(
-            &env,
-            orbit_core::adapter::command::ToolCommandCall {
-                name,
-                input,
-                agent_override: None,
-                model_override: None,
-                entry_point: orbit_core::adapter::command::ToolEntryPoint::Cli,
-                session_context: orbit_types::tool::ToolSessionContext::default(),
-            },
-        )
-        .map(|outcome| outcome.value)
-}
-
-fn fixture(pool: &str) -> Fixture {
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("global");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    std::fs::write(
-        repo.join(".orbit/config.toml"),
-        format!(
-            "[workflow]\ndefault_crew = \"sol\"\nfinal_recovery_crews = {pool}\n\n\
-             [crews.sol]\nprovider = \"codex\"\nmodel = \"sol-model\"\n\n\
-             [crews.luna]\nprovider = \"codex\"\nmodel = \"luna-model\"\n"
-        ),
-    )
-    .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-    );
-    Fixture {
-        _root: Arc::new(root),
-        global,
-        runtime,
-        repo,
-        jobs,
-    }
 }
 
 impl Fixture {
     /// An in-progress task, as a failing run holds it.
     fn task(&self) -> String {
-        let task = self
-            .runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "title": "Recover a failed run",
-                    "description": "Final recovery fixture task.",
-                    "acceptance_criteria": ["Recovered."],
-                    "complexity": "low",
-                    "workspace": self.repo.to_string_lossy(),
-                    "type": "chore",
-                    "model": "codex"
-                }),
-            )
-            .unwrap();
+        let task = orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.add",
+            json!({
+                "title": "Recover a failed run",
+                "description": "Final recovery fixture task.",
+                "acceptance_criteria": ["Recovered."],
+                "complexity": "low",
+                "workspace": self.repo.to_string_lossy(),
+                "type": "chore",
+                "model": "codex"
+            }),
+        )
+        .unwrap();
         let id = task["id"].as_str().unwrap().to_string();
         for update in [
             json!({"id": id, "plan": "1. Do it.", "model": "codex"}),
             json!({"id": id, "status": "backlog", "model": "codex"}),
             json!({"id": id, "status": "in_progress", "model": "codex"}),
         ] {
-            self.runtime.run_tool("orbit.task.update", update).unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &self.runtime,
+                "orbit.task.update",
+                update,
+            )
+            .unwrap();
         }
         id
     }
 
     /// A task whose implementer needs tools a recovery activity may disallow.
     fn task_requiring(&self, tools: &[&str]) -> String {
-        let task = self
-            .runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "title": "Require a tool recovery must not call",
-                    "description": "Admission fixture for a disallowed requirement.",
-                    "acceptance_criteria": ["Admitted."],
-                    "complexity": "low",
-                    "workspace": self.repo.to_string_lossy(),
-                    "type": "chore",
-                    "model": "codex",
-                    "required_tools": tools,
-                }),
-            )
-            .unwrap();
+        let task = orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.add",
+            json!({
+                "title": "Require a tool recovery must not call",
+                "description": "Admission fixture for a disallowed requirement.",
+                "acceptance_criteria": ["Admitted."],
+                "complexity": "low",
+                "workspace": self.repo.to_string_lossy(),
+                "type": "chore",
+                "model": "codex",
+                "required_tools": tools,
+            }),
+        )
+        .unwrap();
         task["id"].as_str().unwrap().to_string()
     }
 
@@ -207,7 +160,7 @@ impl Fixture {
         decision: FinalRecoveryDecision,
         resume_step_index: Option<u32>,
     ) -> Result<FinalRecoveryApplied, orbit_common::OrbitError> {
-        // Named through the trait: `OrbitRuntime` also has the applier's own
+        // Named through the trait: `Run` also has the applier's own
         // `apply_final_recovery`, which the host method calls after recording.
         Recovery::apply_final_recovery(
             &orbit_core::test_support::EngineHost::new(&self.runtime),
@@ -280,9 +233,12 @@ impl Fixture {
 
     /// The decision comments the applier wrote on `task`.
     fn decision_comments(&self, task: &str) -> usize {
-        self.runtime
-            .run_tool("orbit.task.show", json!({ "id": task }))
-            .unwrap()["comments"]
+        orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.show",
+            json!({ "id": task }),
+        )
+        .unwrap()["comments"]
             .as_array()
             .unwrap()
             .iter()
@@ -295,9 +251,12 @@ impl Fixture {
     }
 
     fn status(&self, task: &str) -> String {
-        self.runtime
-            .run_tool("orbit.task.show", json!({ "id": task }))
-            .unwrap()["status"]
+        orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.show",
+            json!({ "id": task }),
+        )
+        .unwrap()["status"]
             .as_str()
             .unwrap()
             .to_string()
@@ -317,16 +276,17 @@ impl Fixture {
             self.jobs.write_run_state(&publisher, &state).unwrap();
         }
         let mut run =
-            orbit_core::app::run::show_job_run_observed(&self.runtime, &publisher).unwrap();
+            orbit_core::app::run::show_job_run_observed(self.runtime.stored(), &publisher).unwrap();
         run.state = JobRunState::Failed;
         run.pid = None;
         run.finished_at = Some(Utc::now());
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&self.runtime.workspace_id().unwrap(), &run, None)
+                    .put(&self.runtime.base().workspace_id().unwrap(), &run, None)
             })
             .unwrap();
         RunLifecycle::apply_task_automation_update(
@@ -341,14 +301,14 @@ impl Fixture {
         )
         .unwrap();
         assert_eq!(self.status(&task), "blocked");
-        let view = task::blocked_recovery_view(&self.runtime, Utc::now())
+        let view = task::blocked_recovery_view(self.runtime.stored(), Utc::now())
             .unwrap()
             .into_iter()
             .find(|view| view.episode.task_id == task)
             .expect("blocked episode");
         let observed = task::final_recovery_revision(
-            &self.runtime,
-            &task::get_task(&self.runtime, &task).unwrap(),
+            self.runtime.stored(),
+            &task::get_task(self.runtime.stored(), &task).unwrap(),
         )
         .unwrap();
         let episode = orbit_core::app::task::BlockedRecoveryInput {
@@ -397,9 +357,12 @@ impl Fixture {
     }
 
     fn history_events(&self, task: &str) -> Vec<String> {
-        self.runtime
-            .run_tool("orbit.task.show", json!({ "id": task }))
-            .unwrap()["history"]
+        orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.show",
+            json!({ "id": task }),
+        )
+        .unwrap()["history"]
             .as_array()
             .unwrap()
             .iter()
@@ -412,9 +375,12 @@ impl Fixture {
     fn comments_text(&self, task: &str) -> String {
         let requests =
             task::list_decision_requests(&self.runtime, None, Some(task), false).unwrap();
-        self.runtime
-            .run_tool("orbit.task.show", json!({ "id": task }))
-            .unwrap()["comments"]
+        orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.show",
+            json!({ "id": task }),
+        )
+        .unwrap()["comments"]
             .as_array()
             .unwrap()
             .iter()
@@ -426,6 +392,56 @@ impl Fixture {
             )
             .collect::<Vec<_>>()
             .join("\n")
+    }
+}
+
+fn execute_tool_command_with_current_env(
+    runtime: &Run,
+    name: &str,
+    input: Value,
+) -> Result<Value, orbit_common::OrbitError> {
+    let env = orbit_common::Env::capture();
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        runtime,
+        &env,
+        orbit_core::adapter::command::ToolCommandCall {
+            name,
+            input,
+            agent_override: None,
+            model_override: None,
+            entry_point: orbit_core::adapter::command::ToolEntryPoint::Cli,
+            session_context: orbit_types::tool::ToolSessionContext::default(),
+        },
+    )
+    .map(|outcome| outcome.value)
+}
+
+fn fixture(pool: &str) -> Fixture {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    std::fs::write(
+        repo.join(".orbit/config.toml"),
+        format!(
+            "[workflow]\ndefault_crew = \"sol\"\nfinal_recovery_crews = {pool}\n\n\
+             [crews.sol]\nprovider = \"codex\"\nmodel = \"sol-model\"\n\n\
+             [crews.luna]\nprovider = \"codex\"\nmodel = \"luna-model\"\n"
+        ),
+    )
+    .unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+    );
+    Fixture {
+        _root: Arc::new(root),
+        global,
+        runtime,
+        repo,
+        jobs,
     }
 }
 
@@ -733,6 +749,7 @@ fn an_escalation_blocks_the_task_and_continues_into_the_failure_path() {
         &run,
         &task,
         FinalRecoveryDecision::Escalate {
+            act: Some(orbit_types::workflow::FinalRecoveryAct::Authority),
             diagnosis: "the provider rejected the push".to_string(),
             human_action: "grant the token repository write access".to_string(),
             summary: None,
@@ -789,10 +806,12 @@ fn a_run_resumed_after_a_crash_mid_settlement_converges_on_one_outcome() {
     let fault = fixture.fail_outcome_writes();
     fixture.apply(&run, &task, archive(), None);
     drop(fault);
-    let before = fixture
-        .runtime
-        .run_tool("orbit.task.show", json!({ "id": task }))
-        .unwrap();
+    let before = orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.task.show",
+        json!({ "id": task }),
+    )
+    .unwrap();
 
     let resumed = fixture.resumed_run(&run);
     let replayed = fixture.apply(&resumed, &task, archive(), None);
@@ -800,10 +819,12 @@ fn a_run_resumed_after_a_crash_mid_settlement_converges_on_one_outcome() {
         matches!(replayed, FinalRecoveryApplied::Settled { .. }),
         "{replayed:?}"
     );
-    let after = fixture
-        .runtime
-        .run_tool("orbit.task.show", json!({ "id": task }))
-        .unwrap();
+    let after = orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.task.show",
+        json!({ "id": task }),
+    )
+    .unwrap();
     for field in ["status", "comments", "history", "updated_at"] {
         assert_eq!(after[field], before[field], "{field} changed on replay");
     }
@@ -841,7 +862,7 @@ fn a_run_resumed_after_a_crash_mid_settlement_converges_on_one_outcome() {
 
 fn final_recovery_log_tail_reads_only_the_requested_runs_bounded_log() {
     let fixture = fixture("[]");
-    let logs = &fixture.runtime.paths().logs_dir;
+    let logs = &fixture.runtime.base().paths().logs_dir;
     std::fs::create_dir_all(logs).unwrap();
     std::fs::write(
         logs.join("jrun-own.worker.log"),
@@ -920,8 +941,8 @@ fn final_recovery_keeps_run_observers_and_every_declared_tool_write_denied() {
         );
         for tool in &denied {
             assert!(
-                !resolved.effective_tools.contains(tool),
-                "denied tool {tool} must never be delegated to the harness"
+                !orbit_types::workflow::tool_allowed(tool, &resolved.effective_tools),
+                "denied tool {tool} must never be delegated to the harness, alone or through its whole family"
             );
         }
 
@@ -1012,15 +1033,14 @@ fn agent_loop_activities_withhold_run_show_and_keep_its_operator_gate() {
     }
 
     let _env = orbit_common::test_env::scoped([("ORBIT_AGENT_NAME", Some("codex"))]);
-    let error = fixture
-        .runtime
-        .execute_tool_command(
-            "orbit.run",
-            json!({"action": "show", "id": "jrun-missing"}),
-            None,
-            None,
-        )
-        .unwrap_err();
+    let error = orbit_core::adapter::command::execute_tool_command(
+        &fixture.runtime,
+        "orbit.run",
+        json!({"action": "show", "id": "jrun-missing"}),
+        None,
+        None,
+    )
+    .unwrap_err();
     assert!(
         matches!(error, OrbitError::CapabilityDenied(_)),
         "run.show remains operator-only for agent sessions: {error}"

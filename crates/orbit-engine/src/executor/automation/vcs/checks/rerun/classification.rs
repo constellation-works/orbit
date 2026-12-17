@@ -2,20 +2,21 @@
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::{CiRerunAdmission, CiRerunPlan, CiRerunRoot};
-use std::{collections::BTreeSet, path::Path};
+use std::collections::BTreeSet;
+use std::path::Path;
 
-use super::super::super::pr_answers::PullRequestStatus;
-use super::super::{
-    jobs::{answers, commit_jobs, failed_step, job_label, unsuccessful},
-    log::job_log,
-};
 use super::conclusion::conclusion_root;
 use super::send::{RerunPurpose, admit_rerun, send_reserved_rerun};
 use super::step::CiRerunStep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+use crate::executor::automation::vcs::checks::jobs::{
+    answers, commit_jobs, failed_step, job_label, unsuccessful,
+};
+use crate::executor::automation::vcs::checks::log::job_log;
 use crate::executor::automation::vcs::checks::rerun_request::{
     PlanError, RerunPlanRequest, authenticated_plan,
 };
+use crate::executor::automation::vcs::pr_answers::PullRequestStatus;
 
 /// The landing identity an unchanged-head rerun is planned for: the owner
 /// tasks, the pull status, the accepted base and its branch, and the
@@ -95,7 +96,7 @@ pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun
         tasks,
         handoff,
         &plan,
-        super::super::super::completion_deadline::now_ms()?,
+        crate::executor::automation::vcs::completion_deadline::now_ms()?,
     )? {
         CiRerunAdmission::Reserved
             if send_reserved_rerun(host, workspace, tasks, handoff, pr, &plan, deadline_ms)? =>
@@ -173,7 +174,7 @@ pub(in crate::executor::automation::vcs) fn request_no_edit_repair_rerun<
                 "CI retry job identity is incomplete".into(),
             ));
         };
-        if super::super::jobs::concluded_stopped(job).is_some() {
+        if crate::executor::automation::vcs::checks::jobs::concluded_stopped(job).is_some() {
             let Some(mut root) = conclusion_root(job) else {
                 return Ok(CiRerunStep::Wait(
                     "CI retry job identity is incomplete".into(),
@@ -299,7 +300,7 @@ fn no_edit_rerun_failed_reason<H: HostEnvironment + ?Sized>(
     head_sha: &str,
     run_id: u64,
     failed: &[(Option<String>, String)],
-    run_failed_jobs: &[&super::super::super::operations::CiCommitJobEvidence],
+    run_failed_jobs: &[&crate::executor::automation::vcs::operations::CiCommitJobEvidence],
     deadline_ms: u64,
 ) -> String {
     const MAX_REPORTED_TESTS: usize = 20;
@@ -327,11 +328,11 @@ fn no_edit_rerun_failed_reason<H: HostEnvironment + ?Sized>(
         let Some(id) = job.job_id.number() else {
             continue;
         };
-        if super::super::jobs::concluded_stopped(job).is_some() {
+        if crate::executor::automation::vcs::checks::jobs::concluded_stopped(job).is_some() {
             continue;
         }
         if let Ok(log) = job_log(host, workspace, run_id, id, job, Some(deadline_ms)) {
-            for name in super::super::super::super::ci::log_signature::failing_test_names(&log) {
+            for name in crate::executor::automation::ci::log_signature::failing_test_names(&log) {
                 if !test_names.iter().any(|existing| existing == &name) {
                     test_names.push(name);
                 }

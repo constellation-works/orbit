@@ -25,6 +25,10 @@ const DENIAL_MARKERS: &[&str] = &[
 /// `through`, `with`, `from`, `by`). A validation verb alone (`validate
 /// `tool``) does not count: it may only describe checking the tool's own
 /// behaviour, and silence is preferred over inventing a requirement.
+///
+/// A cue that only names where a value came from is not one of these calls:
+/// `` returned by `tool` `` and `` from `tool`'s output ``. `run` followed
+/// by `parameter` names that parameter.
 const INVOCATION_CUES: &[&str] = &[
     "run",
     "runs",
@@ -52,11 +56,41 @@ const INVOCATION_CUES: &[&str] = &[
     "by",
 ];
 
+/// Verbs that make a following `by` describe where a value came from
+/// (`` returned by `tool` ``) rather than a call.
+const PROVENANCE_RETURN_VERBS: &[&str] = &["return", "returns", "returned", "returning"];
+
+/// Nouns that, immediately after `run`, show it names a parameter
+/// (`` the `run` parameter of `tool` ``) rather than an imperative.
+const RUN_PARAMETER_NOUNS: &[&str] = &["parameter", "param", "parameters", "params"];
+
 /// Passive verbs that, after a tool mention, still ask for a call:
 /// `` `tool` is invoked to … ``.
 const INVOKED_VERBS: &[&str] = &[
     "run", "running", "called", "calling", "invoked", "invoking", "executed", "used",
 ];
+
+/// Nouns that make a clause's subject an automated test: `A unit test …`,
+/// `The regression tests …`.
+const TEST_NOUNS: &[&str] = &["test", "tests"];
+
+/// Words that open a subject noun phrase. A determiner also ends a run of
+/// modifiers, so `the agent runs the test` has no test subject.
+const SUBJECT_DETERMINERS: &[&str] = &["a", "an", "the", "any", "each", "every", "this"];
+
+/// Words that cannot sit inside a test-subject noun phrase, so `a task to
+/// test …` or `a report of the test …` is not read as one.
+const SUBJECT_BREAKERS: &[&str] = &[
+    "to", "of", "for", "that", "which", "who", "with", "in", "on", "at", "by", "from", "and", "or",
+    "is", "are", "be",
+];
+
+/// Conjunctions that may open a new clause: `A unit test passes and run …`.
+const COORDINATORS: &[&str] = &["and", "then", "but", "or"];
+
+/// Base-form invocation verbs. After a coordinator they give an imperative to
+/// the implementer rather than continue the test's own predicate.
+const IMPERATIVE_CUES: &[&str] = &["run", "call", "invoke", "execute", "use"];
 
 #[derive(Clone, Copy)]
 enum Quoting {
@@ -86,6 +120,31 @@ pub(crate) fn positive_validation_tools<'a>(
 /// task input normalization.
 pub(crate) fn positive_criterion_sentences(task: &Task) -> Vec<(usize, String, Vec<String>)> {
     positive_criteria_sentences(&task.acceptance_criteria)
+}
+
+/// Pair each positive, masked sentence with the corresponding original text.
+/// Count characters rather than bytes because masking replaces quoted Unicode
+/// characters with single-byte spaces.
+pub(crate) fn positive_sentences_with_raw(task: &Task) -> Vec<(String, String)> {
+    let mut result = Vec::new();
+    for (index, criterion, _) in positive_criterion_sentences(task) {
+        let raw = &task.acceptance_criteria[index - 1];
+        let mut offset = 0;
+        for sentence in sentences(&criterion) {
+            if let Some(relative) = criterion[offset..].find(sentence) {
+                let start = offset + relative;
+                let end = start + sentence.len();
+                let start_chars = criterion[..start].chars().count();
+                let length = sentence.chars().count();
+                let original = raw.chars().skip(start_chars).take(length).collect();
+                offset = end;
+                if !expects_denial(sentence) {
+                    result.push((sentence.to_string(), original));
+                }
+            }
+        }
+    }
+    result
 }
 
 /// The unquoted text of each 1-based criterion string alongside its positive
@@ -226,8 +285,14 @@ fn is_tool_name_char(character: char) -> bool {
 /// Only a cue in the few words around the mention counts — before it an
 /// invocation verb or route preposition, after it a passive invocation —
 /// so a subject mention such as "An `orbit.workflow` action auto call …"
-/// or "… name mode resize on `orbit.workflow` …" stays silent. When no
-/// cue is present the distinction cannot be drawn, and silence is
+/// or "… name mode resize on `orbit.workflow` …" stays silent. A clause
+/// whose subject is an automated test (`A runtime test calls …`, `Tests
+/// run …`) describes what the test code calls, so its cues do not count;
+/// an imperative after a coordinator (`… and run …`) opens a new clause for
+/// the implementer. A provenance cue (`` returned by `tool` ``,
+/// `` from `tool`'s output ``) and a `run` that names a parameter do not
+/// count.
+/// When no cue is present the distinction cannot be drawn, and silence is
 /// preferred over inventing a requirement (see `tools_named_in`).
 pub(crate) fn sentence_requires_tool_invocation(sentence: &str, tool: &str) -> bool {
     let lowered = sentence.to_ascii_lowercase();
@@ -243,12 +308,13 @@ pub(crate) fn sentence_requires_tool_invocation(sentence: &str, tool: &str) -> b
             .rsplit([';', ','])
             .next()
             .unwrap_or_default();
-        let before_words: Vec<&str> = clause.split_whitespace().map(normalize_cue_word).collect();
-        if before_words
-            .iter()
-            .rev()
-            .take(4)
-            .any(|word| INVOCATION_CUES.contains(word))
+        let clause_words: Vec<&str> = clause.split_whitespace().map(normalize_cue_word).collect();
+        let before_words = imperative_clause(&clause_words);
+        let after_tool = &lowered[index + tool.len()..];
+        // A test subject's own predicate describes the test code's calls, so a
+        // cue there asks the implementer for nothing.
+        if !starts_with_test_subject(before_words)
+            && preceding_cue_asks_for_call(before_words, after_tool)
         {
             return true;
         }
@@ -284,4 +350,101 @@ fn normalize_cue_word(word: &str) -> &str {
     word.trim_matches(|character: char| {
         !character.is_ascii_alphanumeric() && !matches!(character, '/' | '_' | '-')
     })
+}
+
+/// Whether one of the four words before the mention asks for a call.
+///
+/// Provenance is not a call: `` returned by `tool` `` and
+/// `` from `tool`'s output `` say where a value came from.
+/// `` the `run` parameter `` names that parameter; an imperative
+/// `` run `tool` `` has no parameter noun between the verb and the tool,
+/// so it still counts.
+fn preceding_cue_asks_for_call(before_words: &[&str], after_tool: &str) -> bool {
+    let start = before_words.len().saturating_sub(4);
+    before_words
+        .iter()
+        .enumerate()
+        .skip(start)
+        .any(|(position, word)| cue_asks_for_call(before_words, position, word, after_tool))
+}
+
+fn cue_asks_for_call(words: &[&str], position: usize, word: &str, after_tool: &str) -> bool {
+    INVOCATION_CUES.contains(&word)
+        && !is_provenance_cue(words, position, word, after_tool)
+        && !(word == "run" && run_names_a_parameter(words, position))
+}
+
+fn is_provenance_cue(words: &[&str], position: usize, word: &str, after_tool: &str) -> bool {
+    match word {
+        "by" => position.checked_sub(1).is_some_and(|previous| {
+            words
+                .get(previous)
+                .is_some_and(|prior| PROVENANCE_RETURN_VERBS.contains(prior))
+        }),
+        // The opening backtick of `` `tool` `` is its own whitespace token in
+        // the prefix and normalizes to an empty word, so `from` is not the
+        // vector's last entry even when it immediately introduces the tool.
+        "from" => {
+            words[position + 1..].iter().all(|word| word.is_empty())
+                && names_possessive_output(after_tool)
+        }
+        _ => false,
+    }
+}
+
+/// `` `tool`'s output `` immediately after the mention: the cue `from`
+/// introduces the value's source, not a route to a call.
+fn names_possessive_output(after_tool: &str) -> bool {
+    let rest = after_tool.trim_start();
+    let rest = rest.strip_prefix('`').unwrap_or(rest).trim_start();
+    rest.starts_with("'s output") || rest.starts_with("\u{2019}s output")
+}
+
+fn run_names_a_parameter(words: &[&str], position: usize) -> bool {
+    words
+        .get(position + 1)
+        .is_some_and(|next| RUN_PARAMETER_NOUNS.contains(next))
+}
+
+/// The words from a clause's last coordinator that opens an imperative
+/// (`and run`, `then call`). Those words start a new implementer clause, so
+/// a test subject before the coordinator does not govern them.
+fn imperative_clause<'a>(words: &'a [&'a str]) -> &'a [&'a str] {
+    words
+        .windows(2)
+        .rposition(|pair| COORDINATORS.contains(&pair[0]) && IMPERATIVE_CUES.contains(&pair[1]))
+        .map_or(words, |position| &words[position + 1..])
+}
+
+/// Whether a clause's grammatical subject is an automated test: `Tests …`,
+/// or a determiner, up to three plain modifiers, then `test` or `tests`
+/// (`A runtime test …`). A bare singular `Test` is the imperative verb, as in
+/// `Test by calling …`, so only the plural counts without a determiner.
+fn starts_with_test_subject(words: &[&str]) -> bool {
+    match words.split_first() {
+        Some((first, _)) if *first == "tests" => true,
+        Some((first, rest)) if SUBJECT_DETERMINERS.contains(first) => {
+            for word in rest.iter().take(4) {
+                if TEST_NOUNS.contains(word) {
+                    return true;
+                }
+                if !is_plain_modifier(word) {
+                    return false;
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// A word that may modify a subject noun: alphanumeric with hyphens, and
+/// neither a determiner nor a word that ends a noun phrase.
+fn is_plain_modifier(word: &str) -> bool {
+    !word.is_empty()
+        && word
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-')
+        && !SUBJECT_DETERMINERS.contains(&word)
+        && !SUBJECT_BREAKERS.contains(&word)
 }

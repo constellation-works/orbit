@@ -41,37 +41,49 @@ use super::{
     CONTEXT_CREATION_RETAINED, CONTEXT_EVIDENCE_DROPPED, CONTEXT_EVIDENCE_RETAINED,
     VALIDATION_TOOL_WARNINGS,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Prepared-snapshot fields: the mode prepare chose, why a full pilot was
 /// chosen when a prior assessment exists, and that assessment's id.
 pub(super) const PILOT_MODE: &str = "pilot_mode";
+
 pub(super) const PILOT_MODE_REASON: &str = "pilot_mode_reason";
+
 pub(super) const PRIOR_ASSESSMENT_ID: &str = "prior_assessment_id";
+
 /// Prepared-snapshot field carrying the re-check input; the partition lists
 /// the same inputs by task id under [`RECHECKS`].
 pub(super) const RECHECK: &str = "recheck";
+
 pub(super) const RECHECKS: &str = "rechecks";
+
 /// Assessment fields: the mode the receipt was produced in and, in a
 /// re-check, the pilot's verdict per prior holding finding and the prior
 /// fields apply kept.
 pub(crate) const MODE: &str = "mode";
+
 /// Why a full assessment ran although a prior one existed.
 pub(crate) const MODE_REASON: &str = "mode_reason";
+
 /// The mode reason of a full assessment a pilot returned for a re-check
 /// task: the re-check itself needed a full pilot.
 pub(crate) const RECHECK_ESCALATED: &str = "recheck_escalated";
+
 pub(super) const RECHECK_FINDINGS: &str = "recheck_findings";
+
 pub(super) const RECHECK_KEPT_FIELDS: &str = "recheck_kept_fields";
+
 /// Audit field: the task as the receipt assessed it.
 pub(super) const RECHECK_BASIS: &str = "recheck_basis";
 
 pub(crate) const MODE_FULL: &str = "full";
+
 pub(crate) const MODE_RECHECK: &str = "recheck";
 
 /// Default bound on a prior assessment's age for a re-check.
 pub(super) const DEFAULT_RECHECK_MAX_AGE_HOURS: u64 = 72;
+
 /// Below this word-set similarity a title or description counts as
 /// rewritten, so the re-check cannot bound the scope change.
 pub(super) const SCOPE_SIMILARITY_THRESHOLD: f64 = 0.6;
@@ -162,7 +174,7 @@ impl RecheckPlan {
 /// Decide whether `task` is re-checked against its latest assessment or
 /// piloted in full at `source_revision`.
 pub(super) fn plan(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     workspace_root: &Path,
     task: &Task,
     source_revision: Option<&str>,
@@ -180,6 +192,9 @@ pub(super) fn plan(
     let Some(prior) = audit.get("assessment").filter(|value| value.is_object()) else {
         return Ok(RecheckPlan::full("prior_assessment_unreadable", prior_id));
     };
+    if !super::feasibility::feasibility_rules_current(&audit) {
+        return Ok(RecheckPlan::full("feasibility_rules_changed", prior_id));
+    }
     let holding = holding_findings(prior);
     if holding.is_empty() {
         return Ok(RecheckPlan::full("prior_not_held", prior_id));

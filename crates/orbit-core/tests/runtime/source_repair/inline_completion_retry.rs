@@ -26,8 +26,9 @@ pub(super) fn audit_started(f: &Fixture, run: &JobRun, step: &str) {
         kind,
     };
     f.runtime
+        .stored()
         .insert_v2_audit_event(&orbit_core::test_support::V2AuditEventInsertParams {
-            workspace_id: f.runtime.workspace_id().unwrap(),
+            workspace_id: f.runtime.base().workspace_id().unwrap(),
             event_id: event.envelope.event_id.clone(),
             source: "v2_envelope".into(),
             schema_version: 1,
@@ -91,7 +92,7 @@ fn supported_retry_refuses_unbound_grants_receipts_and_checkpoints() {
             refused_without_effects(&f, f.request("inspect"), case);
             save_run(&f, member);
         }
-        let original = orbit_core::app::run::read_run_state(&f.runtime, &member.run_id)
+        let original = orbit_core::app::run::read_run_state(f.runtime.stored(), &member.run_id)
             .unwrap()
             .unwrap();
         for case in [
@@ -124,9 +125,11 @@ fn supported_retry_refuses_unbound_grants_receipts_and_checkpoints() {
                 _ => unreachable!(),
             }
             assert_ne!(changed, original, "{case} must change the host proof");
-            orbit_core::app::run::write_run_state(&f.runtime, &member.run_id, &changed).unwrap();
+            orbit_core::app::run::write_run_state(f.runtime.stored(), &member.run_id, &changed)
+                .unwrap();
             refused_without_effects(&f, f.request("inspect"), case);
-            orbit_core::app::run::write_run_state(&f.runtime, &member.run_id, &original).unwrap();
+            orbit_core::app::run::write_run_state(f.runtime.stored(), &member.run_id, &original)
+                .unwrap();
         }
         for key in [
             "handoff_run_id",
@@ -139,9 +142,11 @@ fn supported_retry_refuses_unbound_grants_receipts_and_checkpoints() {
         ] {
             let mut changed = original.clone();
             changed.failure_activity_checkpoint.as_mut().unwrap().output[key] = json!("foreign");
-            orbit_core::app::run::write_run_state(&f.runtime, &member.run_id, &changed).unwrap();
+            orbit_core::app::run::write_run_state(f.runtime.stored(), &member.run_id, &changed)
+                .unwrap();
             refused_without_effects(&f, f.request("inspect"), key);
-            orbit_core::app::run::write_run_state(&f.runtime, &member.run_id, &original).unwrap();
+            orbit_core::app::run::write_run_state(f.runtime.stored(), &member.run_id, &original)
+                .unwrap();
         }
         // A changed host record must invalidate the previously inspected binding
         // even when it still proves that this retry had no source effects.
@@ -198,6 +203,7 @@ fn supported_retry_refuses_source_audits_and_mutation_history() {
                     &f.task,
                     TaskAutomationUpdate {
                         append_history: vec![orbit_types::task::TaskHistoryEntry {
+                            actor: None,
                             at: retry.created_at,
                             by: "system".into(),
                             event: case.into(),
@@ -224,9 +230,10 @@ fn supported_retry_requires_unique_complete_host_grant_history() {
     let (f, _, held) = supported_incident();
     let events = f
         .runtime
+        .base()
         .global_root()
         .join("tasks/workspaces")
-        .join(f.runtime.workspace_id().unwrap())
+        .join(f.runtime.base().workspace_id().unwrap())
         .join(&f.task)
         .join(orbit_types::task::TASK_EVENTS_FILE_NAME);
     let original = std::fs::read_to_string(&events).unwrap();
@@ -281,6 +288,7 @@ fn supported_retry_requires_unique_complete_host_grant_history() {
     }
     f.inspect();
     f.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {

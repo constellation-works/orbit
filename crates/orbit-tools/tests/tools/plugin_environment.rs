@@ -982,3 +982,23 @@ fn overlapping_child_environment_calls_serialize_program_link_publication() {
         "stale staging link pruned, no other entries"
     );
 }
+
+#[test]
+fn binding_limits_the_callback_session_intersection() {
+    let mut fixture = FollowFixture::new();
+    fixture.spec.grants = PluginGrantSet::from_grants([PluginGrant::OrbitTools]);
+    fixture.spec.permissions.orbit_tools = vec!["orbit.run:show".into(), "orbit.run:resume".into()];
+    fixture.ctx.run_binding = Some(
+        serde_json::from_value(json!({
+            "id":"reader", "revision":"fixture", "workspace":"demo", "plugin":"demo",
+            "subject":"office", "role":"reader", "mandate":"read",
+            "issued_at":"2026-01-01T00:00:00Z", "expires_at":"2026-01-01T01:00:00Z",
+            "tools":["orbit.run:show"]
+        }))
+        .unwrap(),
+    );
+    fixture.ctx.allowed_tools.clear();
+    assert_eq!(fixture.spec.allowed_tools(&fixture.ctx), ["orbit.run:show"]);
+    fixture.ctx.allowed_tools = vec!["orbit.run:resume".into()];
+    assert!(fixture.spec.allowed_tools(&fixture.ctx).is_empty());
+}

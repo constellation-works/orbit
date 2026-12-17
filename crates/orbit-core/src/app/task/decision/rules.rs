@@ -8,6 +8,7 @@ use crate::app::task::corpus_path;
 pub use super::rendering::set_rule_auto_in_markdown;
 
 const RULES_HEADING: &str = "## Rules";
+
 pub(super) const OPERATOR_AUTO: &str = "operator";
 
 /// Status of one curated rule. Document frontmatter status is a different field.

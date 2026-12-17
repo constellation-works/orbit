@@ -10,8 +10,9 @@ use std::collections::BTreeSet;
 
 use super::definition::{ExperimentOverlay, PopulationFilter};
 use super::record::{AssignmentMode, assign_experiments};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
 /// Why a task was excluded because another experiment owns one of its
@@ -25,7 +26,7 @@ pub(crate) const EXPLICIT_CREW_EXCLUSION: &str = "explicit_crew";
 
 /// Assign eligible running experiments once, before any delivery crew draw.
 pub(crate) fn admit_task_experiments(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
 ) -> Result<Vec<ExperimentAssignment>, OrbitError> {
     let mode = if rt.current_experiments_enabled() {
@@ -39,9 +40,9 @@ pub(crate) fn admit_task_experiments(
         .crew
         .as_deref()
         .is_some_and(|crew| !crew.trim().is_empty())
-        && crew_pool::task_crew_source(rt, task)? == Some(CrewSource::Explicit);
-    let workspace = rt.workspace_id()?;
-    rt.sqlite_store()?.write(|tx| {
+        && crew_pool::task_crew_source(rt.stored(), task)? == Some(CrewSource::Explicit);
+    let workspace = rt.base().workspace_id()?;
+    rt.stored().sqlite_store()?.write(|tx| {
         assign_experiments(
             tx,
             &workspace,
@@ -141,12 +142,12 @@ pub(crate) fn admit_task_experiments(
 /// older task pin; a later audited task pin or explicit run choice wins.
 /// Already admitted runs retain their captured treatment.
 pub fn force_experiment_assignment(
-    rt: &OrbitRuntime,
+    rt: &Host,
     id: &str,
     task_id: &str,
     arm: &str,
 ) -> Result<Vec<ExperimentAssignment>, OrbitError> {
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     if task.status.is_terminal() {
         return Err(OrbitError::InvalidInput(
             "cannot assign an experiment to a terminal task".into(),
@@ -157,8 +158,8 @@ pub fn force_experiment_assignment(
             "experiments.enabled is false".into(),
         ));
     }
-    let workspace = rt.workspace_id()?;
-    rt.sqlite_store()?.write(|tx| {
+    let workspace = rt.base().workspace_id()?;
+    rt.stored().sqlite_store()?.write(|tx| {
         assign_experiments(
             tx,
             &workspace,
@@ -220,13 +221,13 @@ pub fn force_experiment_assignment(
 
 /// Stored assignment readout, including surface-conflict exclusions.
 pub fn task_experiments(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
 ) -> Result<Vec<ExperimentAssignment>, OrbitError> {
     rt.sqlite_store()?
         .read()?
         .experiment_assignment()
-        .list_for_task(&rt.workspace_id()?, task_id)
+        .list_for_task(&rt.base().workspace_id()?, task_id)
 }
 
 fn population_matches(filter: &PopulationFilter, task: &Task) -> bool {

@@ -39,7 +39,8 @@ fn state(fixture: &Fixture, kind: &str, name: &str) -> AutomationState {
         tree: "b".repeat(40),
     };
     AutomationState {
-        consumer: orbit_core::app::automation::consumer_key(&fixture.runtime, kind, name).unwrap(),
+        consumer: orbit_core::app::automation::consumer_key(fixture.runtime.stored(), kind, name)
+            .unwrap(),
         epoch: "retained-definition".into(),
         repository: "fixture".into(),
         branch: "agent-main".into(),
@@ -58,6 +59,8 @@ fn state(fixture: &Fixture, kind: &str, name: &str) -> AutomationState {
         unresolved: BTreeMap::new(),
         associations: BTreeMap::new(),
         lookup_retries: Default::default(),
+        risk_classifications: Default::default(),
+        security_lookahead: None,
     }
 }
 
@@ -65,7 +68,7 @@ fn state(fixture: &Fixture, kind: &str, name: &str) -> AutomationState {
 // that created its assessments. The HTTP reader must neither rewrite nor ship it.
 fn seed(fixture: &Fixture, state: &AutomationState) {
     let encoded = serde_json::to_string(state).unwrap();
-    fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
+    fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
         tx.connection().execute(
             "INSERT INTO automation_consumers (consumer, generation, state_json) VALUES (?1, 1, ?2)",
             [state.consumer.as_str(), encoded.as_str()],
@@ -85,7 +88,7 @@ fn automation_lists_bound_inventories_and_full_state_is_explicit_and_scoped() {
             fs::create_dir_all(&routines).unwrap();
             fs::write(routines.join("pilot.yaml"), format!(
             "schemaVersion: 1\nname: pilot\nenabled: false\ntarget: job:task_pilot_pipeline\ntrigger:\n  state:\n    kind: preparation_eligible\n    owner_machine: {}\n    branch: agent-main\n    debounce_minutes: 2\n    max_wait_minutes: 10\n    max_items: 50\n    retries: 1\n    deadline_minutes: 90\n",
-            fixture.runtime.automation_machine_identity().unwrap()
+            fixture.runtime.stored().automation_machine_identity().unwrap()
         )).unwrap();
             let mut routine = state(&fixture, "routine", "pilot");
             let now = Utc::now();
@@ -282,7 +285,7 @@ fn routine_last_fire_reports_the_newer_state_triggered_run() {
             fs::create_dir_all(&routines).unwrap();
             fs::write(routines.join("pilot.yaml"), format!(
                 "schemaVersion: 1\nname: pilot\nenabled: false\ntarget: job:task_pilot_pipeline\ntrigger:\n  state:\n    kind: preparation_eligible\n    owner_machine: {}\n    branch: agent-main\n    debounce_minutes: 2\n    max_wait_minutes: 10\n    max_items: 50\n    retries: 1\n    deadline_minutes: 90\n",
-                fixture.runtime.automation_machine_identity().unwrap()
+                fixture.runtime.stored().automation_machine_identity().unwrap()
             )).unwrap();
             let store = orbit_core::test_support::fixture_store::Store::open(
                 &fixture.global.join("orbit.db"),
@@ -393,11 +396,12 @@ fn routine_last_fire_reports_the_newer_state_triggered_run() {
             pipeline.trigger = Some(JobRunTrigger::state_routine("pilot", "consumer-fixture"));
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
+                        &fixture.runtime.base().workspace_id().unwrap(),
                         &run,
                         Some(&pipeline),
                     )
@@ -417,11 +421,12 @@ fn routine_last_fire_reports_the_newer_state_triggered_run() {
             ));
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
+                        &fixture.runtime.base().workspace_id().unwrap(),
                         &other,
                         Some(&other_pipeline),
                     )
@@ -476,11 +481,12 @@ fn routine_last_fire_reports_condition_triggered_runs() {
             ));
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
+                        &fixture.runtime.base().workspace_id().unwrap(),
                         &failed,
                         Some(&pipeline),
                     )
@@ -497,11 +503,12 @@ fn routine_last_fire_reports_condition_triggered_runs() {
             ));
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
+                        &fixture.runtime.base().workspace_id().unwrap(),
                         &other,
                         Some(&other_pipeline),
                     )
@@ -557,11 +564,12 @@ fn routine_last_fire_reports_condition_triggered_runs() {
             ));
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
+                        &fixture.runtime.base().workspace_id().unwrap(),
                         &succeeded,
                         Some(&ok_pipeline),
                     )
@@ -799,11 +807,12 @@ fn routine_streak_merges_automation_history_and_marks_bounded_history() {
                 pipeline.trigger = Some(JobRunTrigger::routine("review", start.to_rfc3339()));
                 fixture
                     .runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .write(|tx| {
                         tx.job_run().put(
-                            &fixture.runtime.workspace_id().unwrap(),
+                            &fixture.runtime.base().workspace_id().unwrap(),
                             &run,
                             Some(&pipeline),
                         )
@@ -825,11 +834,12 @@ fn routine_streak_merges_automation_history_and_marks_bounded_history() {
                     Some(JobRunTrigger::state_routine("review", "delivery-consumer"));
                 fixture
                     .runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .write(|tx| {
                         tx.job_run().put(
-                            &fixture.runtime.workspace_id().unwrap(),
+                            &fixture.runtime.base().workspace_id().unwrap(),
                             &run,
                             Some(&pipeline),
                         )
@@ -847,11 +857,12 @@ fn routine_streak_merges_automation_history_and_marks_bounded_history() {
             pipeline.trigger = Some(JobRunTrigger::state_routine("other", "other-consumer"));
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
+                        &fixture.runtime.base().workspace_id().unwrap(),
                         &other,
                         Some(&pipeline),
                     )
@@ -1005,7 +1016,11 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
             ] {
                 fixture.job(job);
             }
-            let machine = fixture.runtime.automation_machine_identity().unwrap();
+            let machine = fixture
+                .runtime
+                .stored()
+                .automation_machine_identity()
+                .unwrap();
             let routines = fixture.work.join("routines");
             fs::create_dir_all(&routines).unwrap();
             fs::write(
@@ -1117,6 +1132,13 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                 breaker["trial_expected_at"], armed_cron["next_due"],
                 "{armed_cron}"
             );
+            // A tripped routine's next evaluation is its trial's expected
+            // time, never the breaker's admission stamp [ORB-36757].
+            assert_eq!(armed_cron["state"], "tripped", "{armed_cron}");
+            assert_eq!(
+                armed_cron["next_evaluation"]["at"], armed_cron["next_due"],
+                "tripped timed trial uses only its expected time: {armed_cron}"
+            );
 
             // 2. In-flight cron trial once a non-skipped fire is created after admission.
             let trial_slot = (admitted_at + Duration::seconds(30)).to_rfc3339();
@@ -1165,6 +1187,11 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
             assert!(
                 in_flight_cron["breaker"]["trial_expected_at"].is_null(),
                 "{in_flight_cron}"
+            );
+            assert_eq!(in_flight_cron["state"], "tripped", "{in_flight_cron}");
+            assert!(
+                in_flight_cron["next_evaluation"]["at"].is_null(),
+                "running trial shows no next-evaluation timestamp: {in_flight_cron}"
             );
 
             // 3. Settled trial awaiting sweep and closed breaker report "none".
@@ -1250,7 +1277,7 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
             // 5. Event-driven routines (state, delivery, condition): bypassed trials stay armed
             //    with null expected time (waiting for an event), then switch to in_flight once
             //    an automation-admitted run starts after trial_started_at.
-            let workspace_id = fixture.runtime.workspace_id().unwrap();
+            let workspace_id = fixture.runtime.base().workspace_id().unwrap();
             for (index, (name, job_id, trigger)) in [
                 (
                     "state_watch",
@@ -1301,6 +1328,11 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                     pending["breaker"]["trial_expected_at"].is_null(),
                     "event-driven pending bypass has no scheduled instant: {pending}"
                 );
+                assert_eq!(pending["state"], "tripped", "{pending}");
+                assert!(
+                    pending["next_evaluation"]["at"].is_null(),
+                    "event trial shows no next-evaluation timestamp: {pending}"
+                );
 
                 let event_admitted = seed_at + Duration::seconds(5);
                 set_breaker(
@@ -1328,6 +1360,11 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                     armed["breaker"]["trial_expected_at"].is_null(),
                     "event-driven armed bypass waits for an event: {armed}"
                 );
+                assert_eq!(armed["state"], "tripped", "{armed}");
+                assert!(
+                    armed["next_evaluation"]["at"].is_null(),
+                    "event trial shows no next-evaluation timestamp: {armed}"
+                );
 
                 let mut run =
                     fixture.seed_run(&format!("jrun-{name}-trial"), job_id, JobRunState::Running);
@@ -1338,6 +1375,7 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                 pipeline.trigger = Some(trigger);
                 fixture
                     .runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .write(|tx| tx.job_run().put(&workspace_id, &run, Some(&pipeline)))
@@ -1352,6 +1390,30 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                     running["breaker"]["trial_expected_at"].is_null(),
                     "{running}"
                 );
+                assert_eq!(running["state"], "tripped", "{running}");
+                assert!(
+                    running["next_evaluation"]["at"].is_null(),
+                    "running event trial shows no next-evaluation timestamp: {running}"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn accepted_evidence_rejects_blank_workspace() {
+    isolated(
+        "automation::accepted_evidence_rejects_blank_workspace",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.server(true);
+            for workspace in ["", "%20"] {
+                let response = server.get(&format!(
+                    "/api/automation/routine/test/coverage/batch/evidence?workspace={workspace}"
+                ));
+                assert_eq!(response.status(), 400);
+                let body: Value = response.json().unwrap();
+                assert_eq!(body["error"], "select a workspace");
             }
         },
     );

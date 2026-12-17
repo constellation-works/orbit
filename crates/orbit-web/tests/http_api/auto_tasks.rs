@@ -73,7 +73,7 @@ fn instance(fixture: &Fixture, tags: Vec<String>, status: TaskStatus) -> Task {
     .unwrap();
     if status == TaskStatus::Archived {
         task::archive_task_as_operator(&fixture.runtime, &task.id, false).unwrap();
-        task::get_task(&fixture.runtime, &task.id).unwrap()
+        task::get_task(fixture.runtime.stored(), &task.id).unwrap()
     } else {
         task
     }
@@ -244,7 +244,9 @@ fn instance_projection_preserves_status_order_cursor_and_scheduler_dedupe() {
             }
             cursors.get_mut("cursor-only").unwrap()["last_task_id"] = json!(cursor_id);
             write_json(
-                &orbit_core::app::auto_task::cursor_state_path(&fixture.runtime.paths().state_dir),
+                &orbit_core::app::auto_task::cursor_state_path(
+                    &fixture.runtime.base().paths().state_dir,
+                ),
                 json!({"definitions":cursors}),
             );
             expected.insert("empty".into(), (None, None, false));
@@ -260,8 +262,8 @@ fn instance_projection_preserves_status_order_cursor_and_scheduler_dedupe() {
                 assert_eq!(row["may_create_open_duplicate"], json!(open), "{name}");
                 assert_eq!(
                     orbit_core::app::auto_task::open_auto_task_instance(
-                        &fixture.runtime,
-                        &orbit_core::app::auto_task::auto_task_show(&fixture.runtime, name)
+                        fixture.runtime.stored(),
+                        &orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), name)
                             .unwrap()
                             .unwrap()
                     )
@@ -433,8 +435,9 @@ fn list_keeps_delivery_schedules_independent_of_corrupt_time_cursors() {
                 format!("# provenance: plugin:fixture-missing@1.0.0\n{body}"),
             )
             .unwrap();
-            let cursor =
-                orbit_core::app::auto_task::cursor_state_path(&fixture.runtime.paths().state_dir);
+            let cursor = orbit_core::app::auto_task::cursor_state_path(
+                &fixture.runtime.base().paths().state_dir,
+            );
             fs::create_dir_all(cursor.parent().unwrap()).unwrap();
             fs::write(&cursor, "{broken").unwrap();
 
@@ -490,10 +493,13 @@ fn list_keeps_delivery_schedules_independent_of_corrupt_time_cursors() {
 
             // Malformed trigger state is independent of malformed time cursors.
             for name in ["delivery", "disabled"] {
-                let consumer =
-                    orbit_core::app::automation::consumer_key(&fixture.runtime, "auto-task", name)
-                        .unwrap();
-                fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
+                let consumer = orbit_core::app::automation::consumer_key(
+                    fixture.runtime.stored(),
+                    "auto-task",
+                    name,
+                )
+                .unwrap();
+                fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
                     tx.connection().execute(
                         "INSERT INTO automation_consumers (consumer, generation, state_json) VALUES (?1, 1, ?2)",
                         [consumer.as_str(), "{broken-trigger"],
@@ -632,7 +638,7 @@ fn delete_audits(
     status: AuditEventStatus,
 ) -> Vec<orbit_types::telemetry::AuditEvent> {
     orbit_core::app::audit::list_audit_events_with_kind(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         None,
         Some("auto_task.delete".into()),
@@ -648,7 +654,7 @@ fn mint_audits(
     status: AuditEventStatus,
 ) -> Vec<orbit_types::telemetry::AuditEvent> {
     orbit_core::app::audit::list_audit_events_with_kind(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         None,
         Some("auto_task.mint".into()),
@@ -713,7 +719,7 @@ fn mint_requires_acknowledgement_before_authorization_and_audits_request_flag() 
                 "denied row records the request's acknowledgement flag: {denied_args}"
             );
             assert!(
-                task::list_tasks_by_tags(&fixture.runtime, &[auto_task_tag("manual-mint")])
+                task::list_tasks_by_tags(fixture.runtime.stored(), &[auto_task_tag("manual-mint")])
                     .unwrap()
                     .is_empty(),
                 "unacknowledged mint must not create a task"
@@ -744,7 +750,7 @@ fn mint_requires_acknowledgement_before_authorization_and_audits_request_flag() 
                 })
             );
             assert_eq!(
-                task::list_tasks_by_tags(&fixture.runtime, &[auto_task_tag("manual-mint")])
+                task::list_tasks_by_tags(fixture.runtime.stored(), &[auto_task_tag("manual-mint")])
                     .unwrap()
                     .len(),
                 1
@@ -791,7 +797,7 @@ fn delete_audits_authorized_removal_open_task_refusal_and_operator_denial() {
                 );
                 assert_eq!(denied["operation"], json!("auto_task.delete"), "{denied}");
                 assert!(
-                    orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "retire-me")
+                    orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "retire-me")
                         .unwrap()
                         .is_some(),
                     "a denied delete must leave the definition"
@@ -830,7 +836,7 @@ fn delete_audits_authorized_removal_open_task_refusal_and_operator_denial() {
                 "{refused}"
             );
             assert!(
-                orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "held-open")
+                orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "held-open")
                     .unwrap()
                     .is_some()
             );
@@ -868,7 +874,7 @@ fn delete_audits_authorized_removal_open_task_refusal_and_operator_denial() {
                 "{forced}"
             );
             assert!(
-                orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "held-open")
+                orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "held-open")
                     .unwrap()
                     .is_none()
             );
@@ -890,7 +896,7 @@ fn delete_audits_authorized_removal_open_task_refusal_and_operator_denial() {
                 "{deleted}"
             );
             assert!(
-                orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "retire-me")
+                orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "retire-me")
                     .unwrap()
                     .is_none()
             );
@@ -976,7 +982,8 @@ fn listing_profile_preserves_http_fields_and_condition_presence() {
                 ),
             ] {
                 definitions.push(
-                    orbit_core::app::auto_task::auto_task_add(&fixture.runtime, AutoTaskAddParams {
+                    orbit_core::app::auto_task::auto_task_add(
+                        &fixture.runtime, AutoTaskAddParams {
                             name: name.into(),
                             description: raw.clone(),
                             schedule,

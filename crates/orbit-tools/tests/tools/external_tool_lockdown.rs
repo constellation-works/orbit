@@ -14,7 +14,9 @@ mod unix_tests {
     use tempfile::tempdir;
 
     const CHILD_MARKER: &str = "ORBIT_TEST_EXTERNAL_TOOL_LOCKDOWN_CHILD";
+
     const SYNTHETIC_GH_TOKEN: &str = "orbit-test-synthetic-gh-token";
+
     const TEST_NAME: &str = "external_tool_lockdown::unix_tests::external_tool_drops_ambient_credentials_and_keeps_runtime_context";
 
     fn external_tool(path: &str) -> ExternalTool {

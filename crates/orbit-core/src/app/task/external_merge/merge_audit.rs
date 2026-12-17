@@ -22,7 +22,7 @@ use orbit_types::workflow::MergeMessage;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -46,7 +46,7 @@ pub(crate) struct PullRequestMergeAttribution<'a> {
 /// Merge `number` at `head_sha` through `forge`, auditing the request and its
 /// outcome.
 pub(crate) fn audited_forge_merge(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     forge: &dyn TaskPrForge,
     repo_root: &Path,
     number: u64,
@@ -56,7 +56,7 @@ pub(crate) fn audited_forge_merge(
 ) -> Result<PullRequestMergeOutcome, OrbitError> {
     let pull_request = number.to_string();
     let request = json!({"pull_request": number, "head_sha": head_sha});
-    record_merge_audit(
+    if let Err(error) = record_merge_audit(
         runtime,
         attribution,
         &pull_request,
@@ -64,7 +64,11 @@ pub(crate) fn audited_forge_merge(
         AuditEventStatus::Success,
         None,
         request.clone(),
-    )?;
+    ) {
+        return Ok(PullRequestMergeOutcome::NotSent {
+            reason: error.to_string(),
+        });
+    }
     let outcome = forge.merge_pull_request(repo_root, number, head_sha, message);
     let (phase, status, detail, error_message) = match &outcome {
         Ok(PullRequestMergeOutcome::Merged { merge_commit }) => (
@@ -72,6 +76,12 @@ pub(crate) fn audited_forge_merge(
             AuditEventStatus::Success,
             json!({"merge_commit": merge_commit}),
             None,
+        ),
+        Ok(PullRequestMergeOutcome::NotSent { reason }) => (
+            "failed",
+            AuditEventStatus::Failure,
+            json!({"reason": reason, "merge_not_sent": true}),
+            Some(reason.clone()),
         ),
         Ok(PullRequestMergeOutcome::Refused { reason }) => (
             "refused",
@@ -102,7 +112,7 @@ pub(crate) fn audited_forge_merge(
 /// outcome. The engine names its run and step in
 /// [`orbit_engine::PR_MERGE_ATTRIBUTION_FIELD`].
 pub(crate) fn audited_private_vcs_merge(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let named = |field: &str| {
@@ -139,13 +149,16 @@ pub(crate) fn audited_private_vcs_merge(
         request.clone(),
     )?;
     let outcome = orbit_engine::run_private_vcs_operation(
-        runtime.env(),
+        runtime.base().env(),
         orbit_engine::PRIVATE_VCS_PR_MERGE,
         input,
     );
     let (phase, status, detail, error_message) = match &outcome {
         Ok(response) => {
-            let (phase, status) = if response.get("ambiguous_merge").is_some() {
+            let (phase, status) = if response.get("merge_not_sent").is_some() {
+                // Connection establishment failed before the merge was sent.
+                ("failed", AuditEventStatus::Failure)
+            } else if response.get("ambiguous_merge").is_some() {
                 // The forge's reply was lost: the merge may or may not exist.
                 ("ambiguous", AuditEventStatus::Failure)
             } else if response.get("merged").and_then(Value::as_bool) == Some(false) {
@@ -164,9 +177,11 @@ pub(crate) fn audited_private_vcs_merge(
                     "merge_commit": response.get("landed_commit"),
                     "refusal": response.get("refusal"),
                     "ambiguous_merge": response.get("ambiguous_merge"),
+                    "merge_not_sent": response.get("merge_not_sent"),
                 }),
                 response
-                    .get("ambiguous_merge")
+                    .get("merge_not_sent")
+                    .or_else(|| response.get("ambiguous_merge"))
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned),
             )
@@ -198,7 +213,7 @@ fn merged_fields(mut request: Value, detail: Value) -> Value {
 }
 
 fn record_merge_outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     attribution: &PullRequestMergeAttribution<'_>,
     pull_request: &str,
     phase: &str,
@@ -227,7 +242,7 @@ fn record_merge_outcome(
 }
 
 fn record_merge_audit(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     attribution: &PullRequestMergeAttribution<'_>,
     pull_request: &str,
     phase: &str,
@@ -243,7 +258,7 @@ fn record_merge_audit(
     if let (Value::Object(payload), Value::Object(detail)) = (&mut payload, detail) {
         payload.extend(detail);
     }
-    let workspace_id = runtime.workspace_id().ok();
+    let workspace_id = runtime.base().workspace_id().ok();
     record_system_audit_event(
         runtime,
         SystemAuditEvent {

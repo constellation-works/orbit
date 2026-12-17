@@ -3,7 +3,7 @@ type: design
 summary: "Spec: Artifact Write Redaction"
 tags: ["auditability"]
 last_validated: 2026-10-24
-last_updated: 2026-11-03
+created_date: 2026-05-17
 ---
 
 # Spec: Artifact Write Redaction
@@ -54,7 +54,8 @@ whose names indicate credentials: names containing `SECRET`, `TOKEN`,
 `AUTHORS`, or `AUTHORED`; names ending in `_KEY` and
 most names containing `SESSION` are also covered. Well-known non-credential
 session metadata such as `XDG_SESSION_*`, `DBUS_SESSION_BUS_ADDRESS`,
-`SESSION_MANAGER`, and `TERM_SESSION_ID` is exempt unless the name also
+`SESSION_MANAGER`, `TERM_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`,
+`CODEX_SESSION_ID`, and `ORBIT_SESSION_ID` is exempt unless the name also
 contains a credential indicator. After trimming, values shorter than four
 bytes, the ordinary values `user`, `true`, `false`, `none`, `null`, `root`,
 `main`, `test`, `prod`, `local`, and `auto`, and pure ASCII decimal values

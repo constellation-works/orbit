@@ -13,9 +13,11 @@ use orbit_types::workflow::REVIEW_CONTRACT_VERSION;
 use std::collections::BTreeSet;
 use std::time::Instant;
 
-use crate::OrbitRuntime;
+use crate::app::review::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
 use crate::app::review::crew::pre_landing_review_crew_unset;
-use crate::application::contracts::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 use crate::unit::crew_pool::random_crew_ticket;
 
 /// The authorization reference an owner-policy completion carries: the config
@@ -39,7 +41,7 @@ pub struct DeclaredCallerContract {
 /// Whether this host's `review.timing` is `before_pr`. A follower declares it on every probe;
 /// a pull declares the value its drain captured at submission
 /// [ORB-13992]. After-landing review never enters the protocol.
-pub(crate) fn local_review_before_pr(rt: &OrbitRuntime) -> bool {
+pub(crate) fn local_review_before_pr(rt: &Base) -> bool {
     rt.operation_policy().review_before_pr.value
 }
 
@@ -48,10 +50,7 @@ pub(crate) fn local_review_before_pr(rt: &OrbitRuntime) -> bool {
 /// [ORB-13908]. A claimed leaf reviews with exactly the captured crew, so
 /// a follower that cannot resolve it refuses before it claims anything
 /// rather than claiming a task its gate would escalate.
-pub(crate) fn claimed_review_refusal(
-    rt: &OrbitRuntime,
-    ship: &AdmissionShipContract,
-) -> Option<String> {
+pub(crate) fn claimed_review_refusal(rt: &Host, ship: &AdmissionShipContract) -> Option<String> {
     let review = ship.review.as_ref()?;
     if !ship.before_pr && !ship.before_landing {
         return None;
@@ -84,9 +83,11 @@ pub(crate) fn claimed_review_refusal(
 /// the owner, so the caller has to reach the owner rather than this
 /// checkout. Every owner-side drain tool, read-only ones included, comes
 /// through here, which is why the message does not talk about writes.
-pub(super) fn ensure_distributed_owner_workspace(rt: &OrbitRuntime) -> Result<(), OrbitError> {
+pub(super) fn ensure_distributed_owner_workspace(rt: &Stored) -> Result<(), OrbitError> {
     rt.ensure_coordination_task_write_permitted()
-        .map_err(|error| distributed_owner_workspace_refusal(rt.role().replica_owner(), error))
+        .map_err(|error| {
+            distributed_owner_workspace_refusal(rt.base().role().replica_owner(), error)
+        })
 }
 
 /// The owner-tool wording of an owner-workspace refusal: a replica of
@@ -106,8 +107,9 @@ pub(super) fn distributed_owner_workspace_refusal(
     }
 }
 
-pub(crate) fn distributed_owner_machine_id(rt: &OrbitRuntime) -> Option<String> {
-    rt.workspace_owner_machine_id()
+pub(crate) fn distributed_owner_machine_id(rt: &Stored) -> Option<String> {
+    rt.base()
+        .workspace_owner_machine_id()
         .map(ToOwned::to_owned)
         .or_else(|| rt.automation_machine_identity().map(ToOwned::to_owned))
 }
@@ -116,10 +118,10 @@ pub(crate) fn distributed_owner_machine_id(rt: &OrbitRuntime) -> Option<String> 
 /// admission captures them in each receipt and the probe reports them,
 /// so a claimed leaf validates against the owner's lists and a replica
 /// whose own copy drifted is warned.
-pub(crate) fn owner_validation_gates(rt: &OrbitRuntime) -> orbit_types::workflow::ValidationGates {
+pub(crate) fn owner_validation_gates(rt: &Base) -> orbit_types::workflow::ValidationGates {
     orbit_types::workflow::ValidationGates {
         required_validation_commands: rt.workflow_required_validation_commands().to_vec(),
-        baseline_commands: rt.review_baseline_commands().to_vec(),
+        baseline_commands: crate::runtime::review_baseline_commands(rt).to_vec(),
         // [ORB-16855] The leaf judges light-delivery tags against the
         // owner's allow-list, which acceptance judges again.
         light_delivery_paths: Some(rt.workflow_light_delivery_paths().to_vec()),
@@ -128,7 +130,7 @@ pub(crate) fn owner_validation_gates(rt: &OrbitRuntime) -> orbit_types::workflow
 }
 
 /// Ship configuration as the owner resolves it for its own deliveries.
-pub(crate) fn owner_ship_contract(rt: &OrbitRuntime) -> AdmissionShipContract {
+pub(crate) fn owner_ship_contract(rt: &Host) -> AdmissionShipContract {
     owner_ship_contract_for(rt, None)
 }
 
@@ -143,16 +145,14 @@ pub(crate) fn owner_ship_contract(rt: &OrbitRuntime) -> AdmissionShipContract {
 /// caller-chosen machine id, so the list is policy, not a security
 /// boundary. It carries no capture time, so a follower that echoes
 /// the probed contract still matches the owner's current resolution.
-pub(super) fn owner_ship_contract_for(
-    rt: &OrbitRuntime,
-    executor: Option<&str>,
-) -> AdmissionShipContract {
-    let base_branch = rt.workspace_base_branch().to_string();
-    let policy = rt.operation_policy();
-    let before_pr = local_review_before_pr(rt);
+pub(super) fn owner_ship_contract_for(rt: &Host, executor: Option<&str>) -> AdmissionShipContract {
+    let base_branch = rt.base().workspace_base_branch().to_string();
+    let policy = rt.base().operation_policy();
+    let before_pr = local_review_before_pr(rt.base());
     let before_landing = policy.reviews_before_landing_for(executor);
     AdmissionShipContract {
         mode: match rt
+            .base()
             .workspace_runtime_binding()
             .map(|binding| binding.ship_mode)
         {
@@ -163,14 +163,16 @@ pub(super) fn owner_ship_contract_for(
         base_branch,
         before_pr,
         before_landing,
-        completion: rt.workflow_distributed_completion().to_string(),
-        authorization_reference: owner_completion_authority(rt),
+        completion: rt.base().workflow_distributed_completion().to_string(),
+        authorization_reference: owner_completion_authority(rt.base()),
         review: (before_pr || before_landing).then(|| AdmissionReviewContract {
             contract_version: REVIEW_CONTRACT_VERSION,
             crew: claim_review_crew(rt),
             budget: policy.review_budget(),
-            required_validation_commands: Some(rt.workflow_required_validation_commands().to_vec()),
-            baseline_commands: rt.review_baseline_commands().to_vec(),
+            required_validation_commands: Some(
+                rt.base().workflow_required_validation_commands().to_vec(),
+            ),
+            baseline_commands: crate::runtime::review_baseline_commands(rt.base()).to_vec(),
             host_evidence: policy.review_host_evidence.value.clone(),
             selective_before_landing: None,
         }),
@@ -186,8 +188,8 @@ pub(super) fn owner_ship_contract_for(
 /// follower implements the claim, so the draw has no implementer to
 /// avoid. Each probe draws afresh; [`adopt_requested_review_crew`]
 /// lets the pull that echoes it be admitted.
-fn claim_review_crew(rt: &OrbitRuntime) -> Option<String> {
-    let pool = crate::app::review::pre_landing_review_crew_pool_members(rt).ok()?;
+fn claim_review_crew(rt: &Host) -> Option<String> {
+    let pool = crate::app::review::pre_landing_review_crew_pool_members(rt.base()).ok()?;
     let first = pool.first().map(|member| member.name.clone());
     if pool.len() < 2 {
         return first;
@@ -214,7 +216,7 @@ fn claim_review_crew(rt: &OrbitRuntime) -> Option<String> {
 /// draws per probe, so only the crew may differ from the owner's own
 /// draw; everything else is still compared exactly.
 pub(super) fn adopt_requested_review_crew(
-    rt: &OrbitRuntime,
+    rt: &Host,
     owner: &mut AdmissionShipContract,
     requested: &AdmissionShipContract,
 ) {
@@ -227,7 +229,7 @@ pub(super) fn adopt_requested_review_crew(
     ) else {
         return;
     };
-    let drawable = crate::app::review::pre_landing_review_crew_pool_members(rt)
+    let drawable = crate::app::review::pre_landing_review_crew_pool_members(rt.base())
         .and_then(|pool| crate::app::review::review_crew_candidates(rt, &pool))
         .is_ok_and(|candidates| {
             candidates
@@ -246,14 +248,14 @@ pub(super) fn adopt_requested_review_crew(
 /// sent. Admission pins it into the claim's ship contract, acceptance
 /// records it as the handoff's authorization, and landing rechecks it, so
 /// withdrawing the key stops every handoff that has not landed yet.
-pub(crate) fn owner_completion_authority(rt: &OrbitRuntime) -> Option<String> {
+pub(crate) fn owner_completion_authority(rt: &Base) -> Option<String> {
     (rt.workflow_distributed_completion() == "done").then(|| OWNER_COMPLETION_POLICY.to_string())
 }
 
 /// Evaluate the declared caller contract against the shared admission
 /// ladder, without creating anything.
 pub(super) fn declared_contract_refusal(
-    rt: &OrbitRuntime,
+    rt: &Base,
     session: &ToolSessionContext,
     declared: &DeclaredCallerContract,
     ship: &AdmissionShipContract,

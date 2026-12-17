@@ -11,7 +11,9 @@ use orbit_types::task::{ExecutorOsLimit, TagLabelRequirements, Task};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 
 /// Read once per readiness response. Historical claims and host reachability
 /// cannot establish the capability of a currently pulling drain.
@@ -23,72 +25,29 @@ pub(super) struct FollowerEvidence {
     tag_label_requirements: TagLabelRequirements,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum FollowerReportState {
-    Stopped,
-    Unavailable,
-    Stale,
-    Recent,
-}
-
-impl FollowerReportState {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Stopped => "stopped",
-            Self::Unavailable => "unavailable",
-            Self::Stale => "stale",
-            Self::Recent => "recent",
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum FollowerEvidenceStatus {
-    Unavailable,
-    NoCompatibleRecent,
-    CompatibleRecent,
-}
-
-#[derive(Serialize)]
-struct FollowerExecutorObservation {
-    machine_id: String,
-    run_id: String,
-    seen_at: DateTime<Utc>,
-    state: FollowerReportState,
-    compatible: bool,
-    refusal: Option<String>,
-}
-
-#[derive(Serialize)]
-pub(super) struct FollowerExecutorEvidence {
-    pub(super) status: FollowerEvidenceStatus,
-    executors: Vec<FollowerExecutorObservation>,
-    detail: String,
-}
-
 impl FollowerEvidence {
-    pub(super) fn read(runtime: &OrbitRuntime) -> Self {
+    pub(super) fn read(runtime: &Host) -> Self {
         let now = Utc::now();
         Self {
             rows: runtime
+                .stored()
                 .stores()
                 .tasks()
                 .recorded_executor_census()
                 .map(|rows| {
                     rows.into_iter()
                         .filter(|row| {
-                            Some(row.machine_id.as_str()) != runtime.automation_machine_identity()
+                            Some(row.machine_id.as_str())
+                                != runtime.stored().automation_machine_identity()
                         })
                         .map(|row| {
-                            let state = follower_report_state(runtime, &row, now);
+                            let state = follower_report_state(runtime.stored(), &row, now);
                             (row, state)
                         })
                         .collect()
                 }),
             limits: runtime.executor_host_os_limits(),
-            tag_label_requirements: runtime.tag_label_requirements().clone(),
+            tag_label_requirements: runtime.base().tag_label_requirements().clone(),
         }
     }
 
@@ -176,8 +135,53 @@ impl FollowerEvidence {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum FollowerReportState {
+    Stopped,
+    Unavailable,
+    Stale,
+    Recent,
+}
+
+impl FollowerReportState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped",
+            Self::Unavailable => "unavailable",
+            Self::Stale => "stale",
+            Self::Recent => "recent",
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum FollowerEvidenceStatus {
+    Unavailable,
+    NoCompatibleRecent,
+    CompatibleRecent,
+}
+
+#[derive(Serialize)]
+struct FollowerExecutorObservation {
+    machine_id: String,
+    run_id: String,
+    seen_at: DateTime<Utc>,
+    state: FollowerReportState,
+    compatible: bool,
+    refusal: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(super) struct FollowerExecutorEvidence {
+    pub(super) status: FollowerEvidenceStatus,
+    executors: Vec<FollowerExecutorObservation>,
+    detail: String,
+}
+
 /// The observer's offline acknowledgements, independent of pull admission.
-pub(super) fn acknowledged_hosts(runtime: &OrbitRuntime) -> Vec<AcknowledgedHost> {
+pub(super) fn acknowledged_hosts(runtime: &Base) -> Vec<AcknowledgedHost> {
     match orbit_registry::hosts::load_host_registry(&runtime.global_root()) {
         Ok(registry) => {
             let now = Utc::now();
@@ -196,7 +200,7 @@ pub(super) fn acknowledged_hosts(runtime: &OrbitRuntime) -> Vec<AcknowledgedHost
 }
 
 fn follower_report_state(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     row: &ExecutorCensusEntry,
     now: DateTime<Utc>,
 ) -> FollowerReportState {
@@ -246,10 +250,13 @@ fn capability_refusal(
 /// Use the same normalized selectors and lock modes as local admission, with
 /// no wave selection, capacity guess or mutation of the admission snapshot.
 pub(super) fn follower_footprint_conflicts(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     task: &Task,
     holders: &crate::unit::admission::AdmissionHolders,
 ) -> Vec<crate::unit::admission::AdmissionConflict> {
+    if orbit_types::task::is_no_diff_expected(&task.tags) {
+        return Vec::new();
+    }
     let mut conflicts = crate::runtime::stored::locks::lock_context_files_for_task(
         task,
         &runtime.paths().repo_root,

@@ -28,31 +28,47 @@ crate::scenario_table!(
     alternating_blockers_on_one_head_record_each_code_once,
     a_retargeted_pull_request_is_not_merged_and_lands_once_restored,
     second_read_rerun_or_changed_head_waits_while_forge_refusal_records_reason,
-    a_failed_merge_audit_stores_redacted_error_and_leaves_request_empty
+    an_unsent_merge_is_no_forge_refusal_and_the_same_head_lands_once_recovered,
+    a_failed_merge_audit_stores_redacted_error_and_leaves_request_empty,
+    an_authorised_delivery_held_for_unmet_criteria_is_not_merged_or_settled,
+    an_authorised_delivery_with_an_unreadable_unmet_criteria_report_is_not_merged,
+    an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared
 );
 
-/// A finished delivery run of `task` that carried `completion`.
-fn delivery_run(
+/// A finished delivery run carrying `tasks` with `completion`, recorded at `at`.
+pub(super) fn delivery_run_for_tasks_at(
     fx: &Fixture,
-    task: &str,
+    tasks: &[&str],
     completion: &str,
     state: JobRunState,
     code: Option<&str>,
+    at: chrono::DateTime<Utc>,
+) -> String {
+    delivery_run_with_input(
+        fx,
+        json!({ "task_ids": tasks, "completion": completion }),
+        state,
+        code,
+        at,
+    )
+}
+
+/// A finished delivery run recorded at `at` with `input`.
+pub(super) fn delivery_run_with_input(
+    fx: &Fixture,
+    input: serde_json::Value,
+    state: JobRunState,
+    code: Option<&str>,
+    at: chrono::DateTime<Utc>,
 ) -> String {
     let jobs = orbit_core::runtime::JobRuns::shared(
-        fx.runtime.sqlite_store().unwrap(),
-        fx.runtime.workspace_id().unwrap(),
+        fx.runtime.stored().sqlite_store().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
-        .insert_job_run(
-            "task_pr_pipeline",
-            1,
-            Utc::now(),
-            Some(json!({ "task_ids": [task], "completion": completion })),
-            None,
-        )
+        .insert_job_run("task_pr_pipeline", 1, at, Some(input), None)
         .unwrap();
-    jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
+    jobs.mark_job_run_running(&run.run_id, at, std::process::id())
         .unwrap();
     jobs.complete_job_run_step(
         &run.run_id,
@@ -60,8 +76,8 @@ fn delivery_run(
             step_index: 0,
             target_type: JobTargetType::Activity,
             target_id: "pr_complete".into(),
-            started_at: Utc::now(),
-            finished_at: Utc::now(),
+            started_at: at,
+            finished_at: at,
             duration_ms: Some(1),
             exit_code: None,
             agent_response_json: None,
@@ -72,13 +88,24 @@ fn delivery_run(
         },
     )
     .unwrap();
-    jobs.finalize_job_run(&run.run_id, state, Utc::now(), Some(1))
+    jobs.finalize_job_run(&run.run_id, state, at, Some(1))
         .unwrap();
     run.run_id
 }
 
+/// A finished delivery run of `task` that carried `completion`.
+pub(super) fn delivery_run(
+    fx: &Fixture,
+    task: &str,
+    completion: &str,
+    state: JobRunState,
+    code: Option<&str>,
+) -> String {
+    delivery_run_for_tasks_at(fx, &[task], completion, state, code, Utc::now())
+}
+
 /// The watch's `passed` observation of the scripted pull request.
-fn observe_passed(fx: &Fixture, task: &str) {
+pub(super) fn observe_passed(fx: &Fixture, task: &str) {
     let note = RecordedLandingChecksObservation::settled(
         LandingChecksObservationState::Passed,
         LAND_PR.to_string(),
@@ -105,8 +132,8 @@ fn observe_passed(fx: &Fixture, task: &str) {
         .unwrap();
 }
 
-fn follow_ups(fx: &Fixture, task: &str) -> Vec<LandingFollowUp> {
-    task::get_task_history(&fx.runtime, task)
+pub(super) fn follow_ups(fx: &Fixture, task: &str) -> Vec<LandingFollowUp> {
+    task::get_task_history(fx.runtime.stored(), task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == LANDING_FOLLOW_UP_EVENT)
@@ -199,7 +226,7 @@ fn a_held_inconclusive_evidence_delivery_is_not_merged_without_a_passed_check_an
     );
     fx.assert_done(&task, "the owner settles the merged task");
     let rows = orbit_core::app::audit::list_audit_events_with_kind(
-        &fx.runtime,
+        fx.runtime.stored(),
         None,
         None,
         Some("pull_request".into()),
@@ -257,7 +284,7 @@ fn a_failed_merge_audit_stores_redacted_error_and_leaves_request_empty() {
     );
     fx.assert_status(&task, TaskStatus::Review, "failed merge remains in review");
     let rows = orbit_core::app::audit::list_audit_events_with_kind(
-        &fx.runtime,
+        fx.runtime.stored(),
         None,
         None,
         Some("pull_request".into()),
@@ -638,4 +665,98 @@ fn second_read_rerun_or_changed_head_waits_while_forge_refusal_records_reason() 
         "forge refusal quotes its reason: {}",
         recorded[0].detail
     );
+}
+
+/// A merge that never reached the forge (a failed pre-send read or audit) is
+/// not a refusal: the sweep records no follow-up or decision, direct landing
+/// reports the underlying failure rather than a landing refusal, and the same
+/// head lands once the failure clears.
+fn an_unsent_merge_is_no_forge_refusal_and_the_same_head_lands_once_recovered() {
+    const REASON: &str = "repository method lookup failed";
+
+    // The sweep: repeated unsent attempts stop nothing.
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    forge.not_send_merge(Some(REASON));
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    for _ in 0..2 {
+        tick(&fx, false, false);
+    }
+    assert!(forge.merges().is_empty(), "nothing was sent");
+    fx.assert_status(&task, TaskStatus::Review, "an unsent merge stays in review");
+    assert!(
+        follow_ups(&fx, &task).is_empty(),
+        "an unsent merge records no follow-up: {:?}",
+        follow_ups(&fx, &task)
+    );
+    forge.not_send_merge(None);
+    tick(&fx, false, false);
+    assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);
+    fx.assert_done(&task, "the same head lands once the read recovers");
+
+    // Direct landing: the underlying failure, not a landing refusal.
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    forge.not_send_merge(Some(REASON));
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    let error = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+        .expect_err("an unsent merge does not land");
+    assert!(
+        !matches!(error, orbit_common::OrbitError::PolicyDenied(_)),
+        "an unsent merge is not a refusal: {error}"
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains(REASON) && !message.contains("task_landing_refused"),
+        "{message}"
+    );
+    assert!(forge.merges().is_empty());
+    forge.not_send_merge(None);
+    task::land_task_pull_request(&fx.runtime, &task, Some("operator")).expect("retry lands");
+    fx.assert_done(&task, "the retry lands the same head");
+}
+
+/// The sweep tick and the owner pass leave `task` and its open pull request
+/// alone: nothing merged, nothing settled.
+fn assert_not_landed(fx: &Fixture, forge: &FakeForge, task: &str, case: &str) {
+    tick(fx, false, false);
+    let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+    assert!(landed.is_empty(), "{case}: {landed:?}");
+    assert!(
+        forge.merges().is_empty(),
+        "{case}: the pull request is not merged"
+    );
+    fx.assert_status(task, TaskStatus::Review, case);
+}
+
+fn an_authorised_delivery_held_for_unmet_criteria_is_not_merged_or_settled() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(
+        &fx,
+        &task,
+        "done",
+        JobRunState::Held,
+        Some("delivery_check_runs_absent"),
+    );
+    fx.report_partial_criterion(&task);
+    assert_not_landed(&fx, &forge, &task, "active report");
+}
+
+fn an_authorised_delivery_with_an_unreadable_unmet_criteria_report_is_not_merged() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    observe_passed(&fx, &task);
+    fx.report_unmet_criteria(&task, "not json");
+    assert_not_landed(&fx, &forge, &task, "unreadable report");
+}
+
+fn an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    observe_passed(&fx, &task);
+    fx.report_partial_criterion(&task);
+    assert_not_landed(&fx, &forge, &task, "active report");
+    fx.clear_unmet_criteria(&task);
+    let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+    assert_eq!(landed.len(), 1, "{landed:?}");
+    assert_eq!(forge.merges().len(), 1);
+    fx.assert_done(&task, "a cleared report lands normally");
 }

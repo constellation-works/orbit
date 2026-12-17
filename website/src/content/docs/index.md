@@ -58,7 +58,7 @@ next: false
       </li>
       <li>
         <h3>You review the result <span class="orbit-state">review</span></h3>
-        <p>Merge the pull request and approve the task to close it. Or pass <code>--complete</code> and Orbit merges as soon as branch protection allows.</p>
+        <p>Merge the pull request and approve the task to close it. Or pass <code>--complete</code> and Orbit can merge when branch protection and completion gates allow. Unmet criteria can keep the task in review.</p>
       </li>
     </ol>
   </div>
@@ -89,7 +89,7 @@ next: false
 <section class="orbit-section" aria-labelledby="orbit-modes">
   <div class="orbit-section-head">
     <h2 id="orbit-modes" class="orbit-section-heading">Choose where a run stops</h2>
-    <p class="orbit-section-lede"><code>orbit run ship</code> and <code>orbit run auto</code> print a run ID and return; the work carries on without you. <a href="/getting-started/workflows/">Delivery workflows</a></p>
+    <p class="orbit-section-lede"><code>orbit run ship</code> and <code>orbit run auto</code> print a run ID and return; the work carries on without you. <a href="/getting-started/workflows/">Delivery workflows</a>. For deferred Bubblewrap tests, PR completion and claimed settlement use hosted Linux results; batch, manual and automatic landing check them before merging. The named tests and all required checks must pass on the exact PR head. Settlement can reuse evidence recorded for the same native merge.</p>
   </div>
     <table class="orbit-modes">
       <thead>
@@ -99,12 +99,12 @@ next: false
         <tr>
           <th scope="row"><code>orbit run ship "$TASK_ID"</code></th>
           <td><code>review</code>, with the pull request open</td>
-          <td>Merges when branch protection allows, then closes the task</td>
+          <td>Merges when gates allow; unmet criteria can keep the task in review</td>
         </tr>
         <tr>
           <th scope="row"><code>orbit run ship "$TASK_ID" --mode local</code></th>
           <td><code>review</code>, already merged into the base branch; no pull request</td>
-          <td>Closes the task once the work is merged and pushed</td>
+          <td>Closes the task once merged and pushed if no completion hold remains; a reported unmet or partial criterion keeps it in review even when no <code>completion.hold</code> rule matches</td>
         </tr>
         <tr>
           <th scope="row"><code>orbit run auto --for 4h</code></th>

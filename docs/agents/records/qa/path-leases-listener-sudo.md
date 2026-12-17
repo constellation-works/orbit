@@ -2,6 +2,7 @@
 type: context
 summary: "Disposable-guest recipe: a warmed sudo timestamp lets a noninteractive child become the listener user, and timestamp_timeout=0 denies that child."
 last_validated: 2026-10-26
+created_date: 2026-10-25
 ---
 
 # Path-lease listener sudo on a disposable host

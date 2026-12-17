@@ -57,9 +57,12 @@ fn incident() -> (Fixture, PathBuf, String) {
 fn adopting_inspection(f: &Fixture) -> Result<Value, String> {
     let mut request = f.request("inspect");
     request["source_repair"]["adopt_retained_edits"] = json!(true);
-    f.runtime
-        .run_tool_as_human("orbit.workflow.run.resume", request)
-        .map_err(|error| error.to_string())
+    orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        request,
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
@@ -118,14 +121,16 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
     refused_without_effects(&f, input.clone(), "moved head");
     std::fs::write(&f.answer, original.to_string()).unwrap();
 
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input.clone())
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input.clone(),
+    )
+    .unwrap();
     let id = result["run_id"].as_str().unwrap().to_string();
     assert_eq!(result["completion"], "review");
     f.wait(&id);
-    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, &id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &id).unwrap();
     let admitted = run.input.as_ref().unwrap();
     assert_eq!(admitted["completion"], "review");
     assert_eq!(admitted["auto_fix"], false);
@@ -135,14 +140,16 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
     );
 
     // Replay returns the original successor and spends no second attempt.
-    let replayed = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input.clone())
-        .unwrap();
+    let replayed = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input.clone(),
+    )
+    .unwrap();
     assert_eq!(replayed["run_id"], id.as_str());
     assert_eq!(replayed["replayed"], true);
     let reservations = |f: &Fixture| {
-        task::get_task_history(&f.runtime, &f.task)
+        task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .into_iter()
             .filter(|entry| entry.event == "source_repair_reserved")
@@ -164,7 +171,7 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
         "{merged}"
     );
     assert!(merged.ends_with("final recovery edit"), "{merged}");
-    let resumed = orbit_core::app::run::read_run_state(&f.runtime, &id)
+    let resumed = orbit_core::app::run::read_run_state(f.runtime.stored(), &id)
         .unwrap()
         .unwrap()
         .pipeline["resume_candidate"]
@@ -176,7 +183,7 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
         resumed["repair"]["retained_patch"]["sha256"],
         bound["sha256"]
     );
-    let applied = task::get_task_history(&f.runtime, &f.task)
+    let applied = task::get_task_history(f.runtime.stored(), &f.task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "source_repair_retained_patch_applied")
@@ -186,9 +193,13 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
     assert_eq!(applied[0]["source_run_id"], f.source.run_id);
     assert_eq!(applied[0]["sha256"], bound["sha256"]);
     assert_eq!(applied[0]["run_id"], id.as_str());
-    let log = task::get_task_artifact(&f.runtime, &f.task, &format!("validation/{id}/0.json"))
-        .unwrap()
-        .unwrap();
+    let log = task::get_task_artifact(
+        f.runtime.stored(),
+        &f.task,
+        &format!("validation/{id}/0.json"),
+    )
+    .unwrap()
+    .unwrap();
     let log: Value = serde_json::from_slice(&log.content).unwrap();
     assert_eq!(log["tested_head"], repaired);
     assert_eq!(log["exit_code"], 0);
@@ -484,10 +495,12 @@ fn binary_conflict_before_resume(f: &Fixture, checkout: &std::path::Path) -> Bin
     input["source_repair"]["policy_digest"] = inspection["policy_digest"].clone();
     input["source_repair"]["unmet_acceptance"] =
         json!("Required help-entrypoint check failed; retained binary edit must be carried.");
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input)
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input,
+    )
+    .unwrap();
     let id = result["run_id"].as_str().unwrap().to_string();
     f.wait(&id);
     f.start_actions(&id);
@@ -727,10 +740,12 @@ fn retained_symlink_conflict_to_directory_preserves_both_sides_in_successor() {
     input["source_repair"]["policy_digest"] = inspection["policy_digest"].clone();
     input["source_repair"]["unmet_acceptance"] =
         json!("Required help-entrypoint check failed; retained symlink edit must be carried.");
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input)
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input,
+    )
+    .unwrap();
     let id = result["run_id"].as_str().unwrap().to_string();
     f.wait(&id);
     f.start_actions(&id);
@@ -880,10 +895,12 @@ fn retained_crlf_unmarked_conflict_preserves_all_sides() {
     let mut input = f.submit(inspection["binding"].clone());
     input["source_repair"]["policy_digest"] = inspection["policy_digest"].clone();
     input["source_repair"]["unmet_acceptance"] = json!("Retained CRLF edit must be carried.");
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input)
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input,
+    )
+    .unwrap();
     let id = result["run_id"].as_str().unwrap().to_string();
     f.wait(&id);
     f.start_actions(&id);
@@ -979,10 +996,12 @@ fn retained_custom_width_text_conflict_stays_a_marked_text_conflict() {
     input["source_repair"]["unmet_acceptance"] = json!(
         "Required help-entrypoint check failed; retained custom-width text edits must be carried."
     );
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input)
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input,
+    )
+    .unwrap();
     let id = result["run_id"].as_str().unwrap().to_string();
     f.wait(&id);
     f.start_actions(&id);
@@ -1171,10 +1190,12 @@ fn retained_merge_time_attribute_and_invalid_marker_size_stay_marked_conflicts()
     input["source_repair"]["unmet_acceptance"] = json!(
         "Required help-entrypoint check failed; retained merge-time attribute and fallback markers must stay marked."
     );
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input)
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input,
+    )
+    .unwrap();
     let id = result["run_id"].as_str().unwrap().to_string();
     f.wait(&id);
     f.start_actions(&id);

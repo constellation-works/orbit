@@ -1,0 +1,19 @@
+{
+  "run_id": "jrun-resident-refusal",
+  "job_id": "resident_cycle",
+  "initial_input": {},
+  "pipeline": {},
+  "step_outputs": {},
+  "pipeline_patches": {},
+  "step_states": {},
+  "next_step_index": 0,
+  "previous_step_state": null,
+  "iteration": 0,
+  "resident_checkpoint_refusal": {
+    "cycle": "cycle-2026-12-11-01",
+    "code": "resident_record_invalid",
+    "field": "decisions.p_wrong",
+    "message": "resident_record_invalid: unsupported `decisions.p_wrong`: certain"
+  },
+  "updated_at": "2026-12-11T00:00:00Z"
+}

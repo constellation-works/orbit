@@ -19,6 +19,8 @@
 //! held. The operator's `readiness-waived` tag or the absence of an enabled
 //! preparation routine waives the rule: the task skips the pilot and
 //! exclusive-slot waits, reserves nothing and holds no tree while it runs.
+//! A preparation catalog that cannot be read or parsed is not that absence,
+//! so the rule stays and the drain reports the configuration problem.
 //! The wave counts it as editing work and respects any tree holder. Other work
 //! may run beside it. Single-slot drains and explicit ships skip the rule.
 
@@ -30,8 +32,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::auto_admission::{
     AdmissionConflict, ConflictProvenance, DeferralReason, DeferredAdmission,
 };
-use crate::OrbitRuntime;
 use crate::app::automation::FootprintPilots;
+use crate::runtime::Stored;
 
 /// The stand-in selector a whole-tree conflict names on both sides: the
 /// blocker declared no footprint, so every path is spoken for.
@@ -226,7 +228,7 @@ impl<'a> FootprintWave<'a> {
 /// Reuse the pass's pilot snapshot. Read a task's comments only when
 /// a pilot would still prepare it.
 pub(crate) fn footprint_waits<'a>(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     tasks: impl IntoIterator<Item = &'a Task>,
     now: DateTime<Utc>,

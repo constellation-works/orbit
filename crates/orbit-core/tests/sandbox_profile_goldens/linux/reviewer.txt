@@ -20,9 +20,6 @@ modify:
   <ROOT>/home/.orbit/orbit.db
   <ROOT>/home/.orbit/orbit.db-wal
   <ROOT>/home/.orbit/orbit.db-shm
-  <ROOT>/repo/.orbit/state/semantic.db
-  <ROOT>/repo/.orbit/state/semantic.db-wal
-  <ROOT>/repo/.orbit/state/semantic.db-shm
   <ROOT>/home/.codex
   <ROOT>/home/.claude
   <ROOT>/home/.gemini
@@ -35,18 +32,16 @@ runtime write authority:
   <ROOT>/home/.orbit/orbit.db
   <ROOT>/home/.orbit/orbit.db-wal
   <ROOT>/home/.orbit/orbit.db-shm
-  <ROOT>/repo/.orbit/state/semantic.db
-  <ROOT>/repo/.orbit/state/semantic.db-wal
-  <ROOT>/repo/.orbit/state/semantic.db-shm
 bwrap:
   --die-with-parent
   --new-session
   --unshare-all
   --share-net
-  --ro-bind / /
+  <read-only host entries>
   --dev /dev
   --proc /proc
   --tmpfs /tmp
+  --remount-ro /
   --ro-bind <ROOT> <ROOT>
   --ro-bind <ROOT>/home <ROOT>/home
   --ro-bind <ROOT>/home/.orbit <ROOT>/home/.orbit
@@ -57,9 +52,6 @@ bwrap:
   --bind-fd <fd> <ROOT>/home/.orbit/orbit.db
   --bind-fd <fd> <ROOT>/home/.orbit/orbit.db-wal
   --bind-fd <fd> <ROOT>/home/.orbit/orbit.db-shm
-  --bind-fd <fd> <ROOT>/repo/.orbit/state/semantic.db
-  --bind-fd <fd> <ROOT>/repo/.orbit/state/semantic.db-wal
-  --bind-fd <fd> <ROOT>/repo/.orbit/state/semantic.db-shm
   --bind <ROOT>/home/.codex <ROOT>/home/.codex
   --bind <ROOT>/home/.claude <ROOT>/home/.claude
   --bind <ROOT>/home/.gemini <ROOT>/home/.gemini
@@ -69,6 +61,7 @@ bwrap:
   --ro-bind <ROOT>/home/.orbit/state/plugin-broker/masked <ROOT>/home/.orbit/state/plugin-secrets
   --ro-bind <ROOT>/home/.orbit/state/plugin-broker/masked <ROOT>/home/.orbit/state/decision-channels
   --ro-bind <ROOT>/home/.orbit/state/plugin-broker/masked <ROOT>/home/.orbit/state/github-run-logs
+  --ro-bind <ROOT>/home/.orbit/state/plugin-broker/masked <ROOT>/home/.orbit/protected
   --ro-bind <ROOT>/home/.orbit/state/plugin-broker/masked <ROOT>/home/.orbit/ssh
   --dev-bind /dev/null <ROOT>/home/.orbit/clock.env
   --tmpfs <ROOT>/home/.orbit/run

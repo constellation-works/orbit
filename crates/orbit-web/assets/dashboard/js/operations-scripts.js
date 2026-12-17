@@ -17,12 +17,30 @@ const STATE_LABELS = {
 const short = digest => (digest ? String(digest).slice(0, 12) : "-");
 const scriptDiffOpen = new Map();
 const scriptDiffScroll = new Map();
-// Disclosure state and the rail count belong to the workspace that was read.
+const pendingGrants = new Set();
+// Keys whose grant POST has not returned. A list that lands during that POST
+// must not drop them: duplicate-submit protection lasts for the POST only.
+const grantPostsInFlight = new Set();
+let lastScriptsPayload = null;
+// Disclosure state, pending grants and the rail count belong to the workspace that was read.
 registerOperationsReset(() => {
   scriptDiffOpen.clear();
   scriptDiffScroll.clear();
+  pendingGrants.clear();
+  grantPostsInFlight.clear();
+  lastScriptsPayload = null;
   setRailSubtabCount("rail-count-ops-scripts", "");
 });
+
+// A successful list is this visit's picture of every script. Drop guards whose
+// POST already finished so a later revocation of the same digest can be granted
+// again. A readback that failed or was superseded never reaches its own
+// callback; the next list that does paint is what releases it.
+function releaseSettledGrantGuards() {
+  for (const key of [...pendingGrants]) {
+    if (!grantPostsInFlight.has(key)) pendingGrants.delete(key);
+  }
+}
 
 function capabilityText(caps) {
   if (!caps) return "none";
@@ -66,38 +84,55 @@ function diffBlock(script) {
 
 function grantButton(payload, script) {
   if (script.state === "granted" || !script.current_digest || script.state === "orphaned") return null;
+  const grantKey = `${script.name}:${script.current_digest}`;
   const button = el("button", { class: "operation-button", type: "button", text: `Grant ${short(script.current_digest)}` });
   const reason = actionReason(payload, "grant");
   if (reason) {
     button.disabled = true;
     return explainUnavailable(button, reason);
   }
+  if (pendingGrants.has(grantKey)) button.disabled = true;
   button.addEventListener("click", async () => {
-    button.disabled = true;
+    if (pendingGrants.has(grantKey)) return;
     // Pin the host and workspace the operator reviewed: the request stays
     // bound to this visit even when the operator switches scope mid-flight,
     // and a late reply never paints or refreshes another visit (A→B→A is a
     // new visit, so returning to the same id is still stale).
     const visit = captureWorkspaceVisit();
+    pendingGrants.add(grantKey);
+    grantPostsInFlight.add(grantKey);
+    button.disabled = true;
     const grantPath = `/api/scripts/${encodeURIComponent(script.name)}/grant`;
     const grantBody = { digest: script.current_digest };
     try {
-      await requestJson(grantPath, "POST", grantBody, visit);
+      // The server records the grant before it constructs HTTP 200, and this panel never
+      // reads the reply: only the status decides, so a dropped reply body is not a refusal.
+      await requestJson(grantPath, "POST", grantBody, visit, { ignoreSuccessBody: true });
     } catch (error) {
+      if (visit.isCurrent()) {
+        pendingGrants.delete(grantKey);
+        grantPostsInFlight.delete(grantKey);
+      }
       if (!visit.isCurrent() || error?.code === "stale_workspace_visit") return;
-      button.disabled = false;
+      if (button.isConnected) button.disabled = false;
+      else if (lastScriptsPayload) renderScripts(lastScriptsPayload);
       feedback("script-operation-feedback", "error", `Grant refused: ${error.message || error}`);
       return;
     }
+    // A stale visit must not alter a matching grant in the current visit.
     if (!visit.isCurrent()) return;
+    // The POST has settled. Later list renders may drop this guard; one that
+    // is still in flight, for another script, stays until its own POST returns.
+    grantPostsInFlight.delete(grantKey);
     feedback("script-operation-feedback", "success", `Granted ${script.name} at ${short(script.current_digest)}.`);
     try {
-      await fetchAndRenderScripts();
+      await fetchAndRenderScripts({ beforeRender: () => { if (visit.isCurrent()) pendingGrants.delete(grantKey); } });
     } catch (error) {
       // A successful grant followed by a failed readback keeps the grant
-      // outcome: the refresh failure is a separate warning, not a refusal,
-      // and the stale Grant button stays disabled so it cannot invite a
-      // duplicate write. Mirrors runOperation's refresh-failure handling.
+      // outcome: the refresh failure is a separate warning, not a refusal.
+      // The guard stays until a later successful list paints this visit, so
+      // the same digest can be granted again once that list shows it revoked.
+      // Mirrors runOperation's refresh-failure message.
       if (!visit.isCurrent()) return;
       document.getElementById("script-operation-feedback")?.appendChild(el("span", {
         text: `\nRefresh failed: ${error.message || error}. The grant succeeded; refresh before granting again.`,
@@ -143,6 +178,7 @@ function renderScripts(payload) {
   const body = document.getElementById("scripts-body");
   const count = document.getElementById("scripts-count");
   if (!body) return;
+  lastScriptsPayload = payload;
   const scripts = payload?.scripts || [];
   const pending = scripts.filter(script => script.state !== "granted").length;
   if (count) count.textContent = String(scripts.length);
@@ -155,6 +191,12 @@ function renderScripts(payload) {
   for (const script of scripts) body.append(scriptCard(payload, script));
 }
 
-export async function fetchAndRenderScripts() {
-  await requestPanel("scripts-body", "scripts", () => fetchJson("/api/scripts"), renderScripts, "scripts-count");
+export async function fetchAndRenderScripts({ beforeRender = null } = {}) {
+  await requestPanel("scripts-body", "scripts", () => fetchJson("/api/scripts"), payload => {
+    beforeRender?.();
+    // Includes a refresh that superseded the grant's own readback: that read
+    // never runs its callback, and this one is the panel's current picture.
+    releaseSettledGrantGuards();
+    renderScripts(payload);
+  }, "scripts-count");
 }

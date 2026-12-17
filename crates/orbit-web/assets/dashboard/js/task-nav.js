@@ -159,7 +159,7 @@ export function openVisibleTask(taskId, context, { workspace = shownTaskWorkspac
   // A full page has no list beside it: the link opens that task's own page,
   // whatever the list's filter hides.
   if (taskState.taskPageId) {
-    if (taskState.taskPageId !== taskId) openLinkedTaskPage(taskId, context);
+    if (taskState.taskPageId !== taskId || workspace !== shownTaskWorkspace()) openLinkedTaskPage(taskId, context, workspace);
     return;
   }
   // A relation names a task in the shown task's own workspace: in the
@@ -289,19 +289,20 @@ export function openTaskPage(taskId, context) {
 // Follow a link from one full page to another task's page. The route changes
 // with the state, so the address, reload and Back name the task on screen; Back
 // returns to the page left, and the page has no list entry behind it.
-function openLinkedTaskPage(taskId, context) {
+function openLinkedTaskPage(taskId, context, workspace) {
   taskState.taskPageReturn = null;
   taskState.taskPageId = taskId;
   taskState.taskPageError = null;
   taskState.taskActionNotice = null;
   taskState.focusPaneTitle = true;
   taskState.selectedTaskId = null;
-  taskState.selectedTaskWorkspace = null;
+  taskState.selectedTaskWorkspace = workspace || null;
   taskState.pinnedExternalTask = null;
   taskState.pendingOpenTaskId = taskId;
   setOpenTask(taskId);
-  rerender(context);
-  window.location.hash = taskPageHash(taskId);
+  const hash = taskPageHash(taskId);
+  if (window.location.hash === hash) rerender(context);
+  else window.location.hash = hash;
 }
 
 // Leave the page state; the next render restores the list where it was.
@@ -321,7 +322,9 @@ function leaveTaskPage(context) {
   const taskId = taskState.taskPageId;
   if (!taskId) return;
   const fromList = Boolean(taskState.taskPageReturn && taskState.taskPageReturn.id === taskId);
+  const failed = Boolean(taskState.taskPageError);
   exitTaskPageState();
+  if (failed) setOpenTask(null);
   if (!fromList && isTaskPaneCovered()) taskState.paneOpenedCovered = false;
   if (!taskState.pinnedExternalTask && filterTasks(taskList(context), context).some((task) => task.id === taskId)) {
     taskState.selectedTaskId = taskId;
@@ -753,7 +756,7 @@ function navigateTasksHash(context) {
     window.location.hash = hash;
     return;
   }
-  window.history.replaceState(null, "", hash);
+  window.history.replaceState(window.history.state, "", hash);
   recordRoutedHref();
   applyTasksHashQuery(new URLSearchParams(hash.split("?")[1] || ""), context, taskState.taskPageId);
   refreshChips(context);
@@ -1010,8 +1013,15 @@ function buildWorkspaceFilter(context) {
       if (list.hidden) button.click();
     }
   });
+  let pointerInside = false;
+  button.addEventListener("mousedown", (event) => {
+    pointerInside = true;
+    if (event.button === 0) event.preventDefault();
+  });
+  wrap.addEventListener("click", () => { pointerInside = false; });
   wrap.append(button, list);
   wrap.addEventListener("focusout", (event) => {
+    if (pointerInside && !event.relatedTarget) return;
     if (!wrap.contains(event.relatedTarget)) closeTaskWorkspaceFilter();
   });
   return wrap;

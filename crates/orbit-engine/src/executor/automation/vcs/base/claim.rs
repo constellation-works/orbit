@@ -25,13 +25,15 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use super::super::baseline::{
+use crate::context::{HostEnvironment, VcsEnvironment};
+use crate::executor::automation::vcs::baseline::{
     BaseCommandResult, FAILING_TESTS_KEY, cached_base_check, compare_claimed_with_base_until,
     compare_with_base_until, hold_failures, known_red, run_validation_command_until,
 };
-use super::super::git::{BaseSyncMode, resolve_worktree_start_point};
-use super::super::required::command::{VALIDATION_TIMEOUT_MS, ValidationSummary};
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::git::{BaseSyncMode, resolve_worktree_start_point};
+use crate::executor::automation::vcs::required::command::{
+    VALIDATION_TIMEOUT_MS, ValidationSummary,
+};
 
 /// The share of a [`ReplayBudget`] reserved for the base replay: one part in
 /// this many.
@@ -256,7 +258,7 @@ impl KnownRedUnconfirmed {
 ///
 /// Only call this with a command the host itself trusts: it runs on the host,
 /// outside any agent sandbox.
-pub fn verify_base_failure<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn verify_base_failure<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     base_sha: &str,
@@ -375,7 +377,7 @@ pub fn verify_base_failure<H: HostEnvironment + RuntimeHostProcessEnvironment + 
         .is_none()
         .then(|| cached_base_check(host, workspace_path, base_sha, command, full.as_ref()))
         .flatten()
-        .filter(super::super::baseline::BaselineCheck::conclusive);
+        .filter(crate::executor::automation::vcs::baseline::BaselineCheck::conclusive);
     // A timed-out run is compared whole for evidence, never confirmed.
     let narrowed = (!run.timed_out || cut.is_some())
         .then(|| failing_tests_selection(full.as_ref(), &on_candidate, claimed_failures))
@@ -531,7 +533,7 @@ pub fn verify_base_failure<H: HostEnvironment + RuntimeHostProcessEnvironment + 
 ///
 /// Only call this with a command the owner itself requires: it runs on the
 /// owner's host, outside any agent sandbox.
-pub fn verify_claimed_known_red<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn verify_claimed_known_red<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     report: &ClaimedKnownRed<'_>,
@@ -558,14 +560,14 @@ pub fn verify_claimed_known_red<H: HostEnvironment + RuntimeHostProcessEnvironme
         ));
     }
     verify_claimed_known_red_base(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         base_branch,
         base_sync,
         base_sha,
     )?;
     let cached = cached_base_check(host, workspace_path, base_sha, command, selection)
-        .filter(super::super::baseline::BaselineCheck::conclusive);
+        .filter(crate::executor::automation::vcs::baseline::BaselineCheck::conclusive);
     let (check, whole) = match (cached, failing_tests_selection(selection, failures, &[])) {
         (Some(check), _) => (check, true),
         (None, Some(narrowed)) => (
@@ -634,7 +636,7 @@ pub fn verify_claimed_known_red<H: HostEnvironment + RuntimeHostProcessEnvironme
 /// This check runs no validation command and applies even when the follower's
 /// OS prevents comparison with an owner-side base run.
 pub fn verify_claimed_known_red_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     base_branch: &str,
     base_sync: BaseSyncMode,

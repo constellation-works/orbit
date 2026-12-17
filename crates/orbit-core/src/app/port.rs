@@ -8,6 +8,7 @@ use orbit_engine::WorktreeGcResult;
 use orbit_types::workflow::handoff::LandingRetryRequest;
 use serde_json::Value;
 
+use crate::OrbitError;
 use crate::app::automation::{
     AutomationAutoTaskPort, AutomationBoardPort, AutomationNoticePort, AutomationResidentPort,
     AutomationReviewPort,
@@ -30,12 +31,12 @@ use crate::app::task::{
     TaskRiskinessEstimator, TaskRunReadPort, TaskSweepFilingPort, TaskWorkspaceAutoPort,
 };
 use crate::app::{codebase, gc};
-use crate::application::tag_instructions::TagInstructionExperimentPort;
+use crate::runtime::Run;
 use crate::unit::distributed::{
     DistributedAdmissionPort, DistributedAutoTaskPort, DistributedExperimentPort,
 };
 use crate::unit::landing;
-use crate::{OrbitError, OrbitRuntime};
+use crate::unit::tag_instruction::TagInstructionExperimentPort;
 
 pub(crate) use super::agent::TaskPort as TaskAgent;
 pub(crate) use super::auto_task::{
@@ -186,25 +187,26 @@ const _: fn(&codebase::TaskRiskinessModel) -> &dyn TaskRiskinessEstimator = |mod
 const _: fn(&ResidentActionTicket) -> &dyn TaskResidentTicket = |ticket| ticket;
 
 /// Binds `resident`'s read-only due-check attention query to `app::attention`.
-pub(crate) struct ResidentAttention<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct ResidentAttention<'a>(pub(crate) &'a Run);
 
 impl ResidentAttentionPort for ResidentAttention<'_> {
     fn resident_due_attention(
         &self,
         input: Value,
         covered_workspaces: &std::collections::BTreeSet<String>,
-    ) -> Result<Vec<orbit_types::tool::AttentionItem>, OrbitError> {
-        super::attention::query::ResidentDueAttention(self.0).query(input, covered_workspaces)
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<orbit_types::tool::AttentionEnvelope, OrbitError> {
+        super::attention::query::ResidentDueAttention(self.0).query_at(
+            input,
+            covered_workspaces,
+            now,
+        )
     }
 }
 
 impl ResidentRoutineStatusPort for ResidentRoutineStatus<'_> {
     fn disabled_resident_cycle_routine_name(&self) -> Option<String> {
         self.disabled_cycle_routine_name()
-    }
-
-    fn disabled_resident_cycle_for_cards(&self) -> Option<String> {
-        self.disabled_cycle_for_cards()
     }
 }
 
@@ -229,7 +231,7 @@ impl ReviewLandingDispatchPort for ReviewLandingDispatch<'_> {
 }
 
 /// Binds run lifecycle hooks to the worktree collector in `gc`.
-pub(crate) struct JobGc<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct JobGc<'a>(pub(crate) &'a Run);
 
 impl JobGcPort for JobGc<'_> {
     fn reclaim_worktrees_on_admission(&self) {

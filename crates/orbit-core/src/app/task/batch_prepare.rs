@@ -12,14 +12,17 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskListFilter;
 use crate::app::task::pilot::{bounded_usize, string_array};
+use crate::runtime::Run;
 
 const DEFAULT_MAX_PARTITION_SIZE: usize = 5;
+
 const HARD_MAX_PARTITION_SIZE: usize = 5;
+
 const DEFAULT_MAX_TASKS: usize = 50;
+
 const HARD_MAX_TASKS: usize = 500;
 
 /// One candidate's fate from a caller's qualification hook.
@@ -116,7 +119,7 @@ fn admit_loaded_candidate<T>(
 /// Run the shared batch-selection skeleton; [`BatchHooks`] carry the steps'
 /// behavioural differences.
 pub(crate) fn prepare_batch<T, H, K, Q, D, S, P>(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     run_id: Option<&str>,
@@ -124,7 +127,7 @@ pub(crate) fn prepare_batch<T, H, K, Q, D, S, P>(
     hooks: BatchHooks<H, K, Q, D, S, P>,
 ) -> Result<Value, DispatchError>
 where
-    H: FnOnce(&OrbitRuntime) -> Result<HeldRuns, OrbitError>,
+    H: FnOnce(&Run) -> Result<HeldRuns, OrbitError>,
     K: Fn(&Task) -> bool,
     Q: FnMut(&Task, &HeldRuns, bool) -> Result<Qualification<T>, OrbitError>,
     D: FnMut(&Task, T) -> Result<(Value, String), OrbitError>,
@@ -139,7 +142,7 @@ where
         skipped_detail,
         partition_extra,
     } = hooks;
-    let failed = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
+    let failed = |error: OrbitError| DispatchError::action_failed_from(action, &error);
     if let Some(claim) = &spec.claim
         && (spec.source_revision.as_deref() != Some(claim.member.source.commit.as_str())
             || input.get("task_ids") != Some(&json!(claim.task_ids())))
@@ -198,7 +201,7 @@ where
                     format!("explicit task_ids contains duplicate {task_id}"),
                 ));
             }
-            let task = task::get_task(runtime, task_id).map_err(|error| {
+            let task = task::get_task(runtime.stored(), task_id).map_err(|error| {
                 if matches!(error, OrbitError::NotFound { .. }) {
                     DispatchError::action_failed(
                         action,
@@ -219,9 +222,10 @@ where
             )?;
         }
     } else {
-        let mut envelopes = task::task_candidates(runtime, &spec.automatic_filter, usize::MAX)
-            .map_err(&failed)?
-            .items;
+        let mut envelopes =
+            task::task_candidates(runtime.stored(), &spec.automatic_filter, usize::MAX)
+                .map_err(&failed)?
+                .items;
         // Oldest first, so a capped pass makes progress through them.
         // Full bodies stop once `max_tasks` are selected: the tail is never
         // hydrated or qualified, so it may include non-candidates.
@@ -238,7 +242,7 @@ where
                     .or_default() += 1;
                 continue;
             }
-            let task = task::get_task(runtime, &envelope.id).map_err(&failed)?;
+            let task = task::get_task(runtime.stored(), &envelope.id).map_err(&failed)?;
             if keep_automatic(&task) {
                 admit_loaded_candidate(
                     task,
@@ -296,7 +300,7 @@ where
         "state_automation": spec.claim,
         "mode": if explicit { "explicit" } else { "automatic" },
         "workspace_path": spec.workspace_path,
-        "owner_machine": runtime.automation_execution_location(),
+        "owner_machine": runtime.stored().automation_execution_location(),
         // Results of this run must carry the observed-revision proof.
         crate::app::task::pilot::INSPECTION_PROOF_KEY: true,
         "source": spec.source,

@@ -4,7 +4,7 @@ The attention kinds for hosts, fleet notices, residents, routines, the standing-
 
 ## Host health
 
-Local `host_unhealthy` reports failing or warning default `orbit doctor` workspace checks, which include a follower's pull drain ending on protocol skew. Its severity is `critical` on the owner host only when a check errors; a result with warnings alone is `high`. On a federated read it also reports a registered host whose binary version or pull-protocol fingerprint differs from this one.
+Local `host_unhealthy` reports failing or warning default `orbit doctor` workspace checks except those marked slow, which the `orbit attention` doctor read omits. This includes a follower's pull drain ending on protocol skew. Its severity is `critical` on the owner host only when a check errors; a result with warnings alone is `high`. On a federated read it also reports a registered host whose binary version or pull-protocol fingerprint differs from this one.
 
 ## Fleet notices
 
@@ -28,6 +28,10 @@ When the workspace's resident cycle routine is disabled, the stall reason names 
 
 `routine_tripped` reports a routine whose circuit breaker is open on this host: its last three fires failed with the same error class, so the sweep stopped firing it. It is default-selected, high severity, and each checkout reports the routines its workspace defines. `detail` carries `error_class`, `last_run_id`, `trips` and `next_trial_at`; `since` is the trip time.
 
+`next_trial_at` is the stored backoff expiry: it is not rewritten when a trial is admitted or a bypass is
+requested, so it still shows the last backoff expiry while a trial runs or a bypass is pending. For the
+trial phase and expected fire time, run `orbit routine show <name> --json` and read `breaker.trial_phase` and `breaker.trial_expected_at`; the plain and table output print neither. `trial_expected_at` is `null` when `trial_phase` is not `armed` or the routine waits for an event.
+
 The sweep lets one trial fire through after a backoff (15 minutes, doubling per failed trial up to 4 hours) and on the first sweep after the host's Orbit build changes; a successful trial closes the breaker. `next` suggests `orbit routine breaker reset <name>` once the cause is fixed, with `orbit routine show <name>` and `orbit routine breaker bypass <name>` (one fire on the next sweep) as follow-ups.
 
 ## Standing-drain keeper
@@ -45,6 +49,28 @@ Both are default-selected; `next` suggests starting a drain by hand (`orbit run 
 With a hold recorded the item is low and stays low however old it is; `reason` is the hold's reason and release condition. With the tag alone it is medium, high after 24 hours, and `reason` is `tagged no-drain with no hold recorded`. `detail` carries `task_hold` (the record, or `null`) and `ready_since`, the latest of the move to `backlog`, the last dependency finishing, `not_before` and the hold's `set_at`.
 
 `next` is `orbit.task.update` with `hold: {}`, which releases the hold and removes the tag. `also` offers `orbit run ship <id>` (runs the task once and keeps the hold) and `orbit.task.show`; with no hold recorded it also offers `orbit.task.update` with a `hold`, whose `needs` are `reason` and `until`. Attention never writes either text. To see only unexplained holds, read `--kind held_ready --severity medium`. A replica degrades it like the other task-level kinds.
+
+## Parked locks
+
+`parked_lock` names a task that holds footprint locks while nobody moves it and keeps an otherwise
+eligible task out of every drain. The holder is in `review`, or `in-progress` and tagged `no-drain`
+(which no drain admits or supervises), and has been in that state for two hours.
+
+A blocked task is a
+`backlog` task whose dependencies are `done`, that is not tagged `no-drain` or on a human crew,
+whose `not_before` has passed, and whose footprint overlaps the holder's at a point
+`workflow.lock_modes` does not share: the overlap admission defers as `conflict_deferred`. It is
+derived only on the workspace owner.
+
+One item per holder: `task` is the holder, `since` is when it entered its state, and `reason` names
+the state and the blocked tasks. `detail` carries `parked_as` (`review`, `review, no-drain` or
+`in-progress, no-drain`), `parked_since`, `blocked` (up to 20 task ids) and `blocked_count`. It is
+medium and rises with age. It clears when the holder leaves the state, releases its lock or no task
+it blocks remains eligible.
+
+`next` is `orbit.task.show` on the holder, with `orbit run readiness` as the follow-up. Attention
+never moves the holder: finishing its review or returning it to `backlog` is the owner's call. A
+replica degrades it like the other task-level kinds.
 
 ## Provider-limit waits
 

@@ -14,31 +14,18 @@
 //! Tier: composing. Names: task, run, automation, review, notice, resident, plugin, auto_task.
 
 mod dashboard;
-
 mod edit_contract;
-
 mod guarded_edit;
-
 mod lease;
-
 mod loader;
-
 mod materialize;
-
 mod resident_port;
-
 mod seed;
-
 mod status;
-
 mod store;
-
 mod sweep;
-
 mod template;
-
 mod toggle;
-
 mod trigger_edit;
 
 use orbit_common::OrbitError;
@@ -49,7 +36,7 @@ use serde_json::{Value, json};
 use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use crate::Core;
 
-pub use crate::application::store_opener::StoreOpener;
+pub use crate::unit::store_opener::StoreOpener;
 pub use edit_contract::{
     RoutineEditOutcome, RoutineEditRefusal, RoutineEnabledOutcome, TaskPilotSwitch,
 };
@@ -57,7 +44,7 @@ pub use loader::{
     DiscoveredWorkspaces, OwnerOnlyRoutine, RetiredRoutine, RoutineLoadError,
     RoutineWorkspaceProvider, declares_any_routine_name,
 };
-pub(crate) use materialize::reconcile_default_routines_for_policy;
+pub(crate) use materialize::{reconcile_default_routines_for_policy, seeded_defaults};
 pub(crate) use orbit_automation::routines::due::{minimum_cron_interval, parse_cron};
 pub(crate) use orbit_clock::doctor_clock_not_running_issue;
 pub use orbit_clock::{
@@ -77,7 +64,7 @@ pub use status::{
 pub(crate) use status::{
     checkout_edit_report, checkout_routine_statuses, set_routine_enabled, toggle_checkout_routine,
 };
-pub use store::{RoutineMachineIdentity, ensure_routine_store};
+pub use store::{RoutineMachineIdentity, RoutineStore};
 pub(crate) use store::{host_routine_breakers, rename_host_routine_source};
 pub use sweep::{
     AutoTaskSweepReport, ExternalMergeSweepReport, RoutineSweepReport, SweepContext, SweepOptions,
@@ -261,7 +248,9 @@ struct RoutineApp;
 
 impl App for RoutineApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
@@ -283,12 +272,7 @@ impl App for RoutineApp {
                 name,
                 enabled,
                 statuses,
-            } => Outcome::EnabledSet(toggle::set_enabled(
-                core.runtime(),
-                &name,
-                enabled,
-                statuses,
-            )?),
+            } => Outcome::EnabledSet(toggle::set_enabled(core.run()?, &name, enabled, statuses)?),
             Command::Dashboard(origin, write) => {
                 Outcome::Dashboard(dashboard::write(core, &origin.machine_name, write)?)
             }

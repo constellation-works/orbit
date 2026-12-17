@@ -1,25 +1,25 @@
 use orbit_tools::ToolContext;
 use orbit_types::workflow::activity_job::{Provider, V2AuditEventKind};
-use orbit_types::workflow::{ExperimentActivityOverlay, ExperimentOverlayRecord};
+use orbit_types::workflow::{ExperimentActivityOverlay, ExperimentOverlayRecord, is_claimed_run};
 use serde_json::Value;
 use std::time::Duration;
 
-use super::super::super::super::dispatcher::{DispatchError, DispatchOutcome};
-use super::super::super::super::workspace::validate_declared_worktree_pair;
-use super::super::super::envelope::{task_id_from_input, task_ids_from_input};
-use super::super::super::inspection::{admit_inspection, prepare_inspection_tools};
-use super::super::policy::{
+use super::CliDispatchContext;
+use crate::activity_job::cli_runner::envelope::{task_id_from_input, task_ids_from_input};
+use crate::activity_job::cli_runner::image_input::{ImageInputPlan, admit_image_input};
+use crate::activity_job::cli_runner::inspection::InspectionTools;
+use crate::activity_job::cli_runner::inspection::{admit_inspection, prepare_inspection_tools};
+use crate::activity_job::cli_runner::orchestrator::policy::{
     ActivityToolGrant, apply_experiment_tool_overlays, resolve_activity_tool_grant,
 };
-use super::super::prepare::{
+use crate::activity_job::cli_runner::orchestrator::prepare::{
     SourceCheckout, activity_tool_context, invocation_timeout_seconds, prepare_source_checkout,
     reject_removed_trusted_host_execution, require_conflict_recovery_target,
 };
-use super::CliDispatchContext;
-use crate::activity_job::cli_runner::image_input::{ImageInputPlan, admit_image_input};
-use crate::activity_job::cli_runner::inspection::InspectionTools;
 use crate::activity_job::dispatcher::ResolvedCliExecutor;
+use crate::activity_job::dispatcher::{DispatchError, DispatchOutcome};
 use crate::activity_job::workspace::DeclaredWorktreePair;
+use crate::activity_job::workspace::validate_declared_worktree_pair;
 use crate::context::Dispatch;
 use crate::context::ResolvedActivityTools;
 use crate::executor::automation::vcs::git::{GitTimeoutBudget, GitTimeoutBudgetGuard};
@@ -53,6 +53,7 @@ pub(super) struct PreparedCliDispatch<'a> {
     pub(super) tool_ctx: ToolContext,
     pub(super) declared_worktree_pair: Option<DeclaredWorktreePair>,
     pub(super) bound_claim: bool,
+    pub(super) isolated_root: Option<tempfile::TempDir>,
     pub(super) source_checkout: SourceCheckout,
     pub(super) experiment_overlays: Vec<ExperimentActivityOverlay>,
     pub(super) experiment_records: Vec<ExperimentOverlayRecord>,
@@ -200,9 +201,9 @@ pub(crate) fn dispatch_cli_invocation(
     require_conflict_recovery_target(activity_name, &task_ids, input, run_id)?;
     // A worker binding constrains every agent step, including recovery hooks.
     // An input claim flag can also narrow the tools a step receives.
-    let worker = host.worker_invocation();
-    let claimed = worker.is_some() || input.get("claimed").and_then(Value::as_bool) == Some(true);
-    let bound_claim = worker.is_some_and(|worker| worker.bound_run_id == run_id);
+    let worker = host.worker_claim();
+    let claimed = worker.is_some() || is_claimed_run(input);
+    let bound_claim = worker.is_some_and(|worker| worker.run_id == run_id);
     let mut grant =
         resolve_activity_tool_grant(host, spec, run_id, activity_name, claimed, &task_ids)?;
     // A live experiment arm's tool delta applies after the grant, so the
@@ -230,7 +231,7 @@ pub(crate) fn dispatch_cli_invocation(
         task_id: task_id.map(ToOwned::to_owned),
         task_ids: task_ids.clone(),
         requested_tools: activity_tools.requested_tools.clone(),
-        effective_tools: activity_tools.effective_tools.clone(),
+        effective_tools: Vec::new(),
         tools: activity_tools.effective_tools.clone(),
         tool_policy: Some(tool_policy),
         tool_disallow_list: tool_disallow_list.clone(),
@@ -246,7 +247,7 @@ pub(crate) fn dispatch_cli_invocation(
     // A shipment pipeline renders the assigned checkout twice: once as the
     // child cwd and once inside the agent contract. Validate that pair against
     // the registered primary before sandbox construction or provider spawn.
-    let process_env = host.process_env();
+    let process_env = host.run_settings().execution.delivery.clone();
     let declared_worktree_pair = validate_declared_worktree_pair(
         &process_env,
         input,
@@ -255,15 +256,23 @@ pub(crate) fn dispatch_cli_invocation(
         &provider,
         tool_ctx.workspace_root.as_deref(),
     )?;
-    let source_checkout = prepare_source_checkout(
-        &process_env,
-        input,
-        task_ctx.as_ref(),
-        tool_ctx.workspace_root.as_deref(),
-        fs_profile,
-    )?;
+    // Keep the directory guard alive across the invocation and all retries.
+    let mut isolated_root = None;
+    let source_checkout = if host.checkout_none(run_id)? {
+        let (guard, source) = isolated_checkout()?;
+        isolated_root = Some(guard);
+        source
+    } else {
+        prepare_source_checkout(
+            &process_env,
+            input,
+            task_ctx.as_ref(),
+            tool_ctx.workspace_root.as_deref(),
+            fs_profile,
+        )?
+    };
     super::provider::dispatch_prepared_provider(
-        &process_env,
+        &host.run_settings().execution.provider,
         context,
         PreparedCliDispatch {
             provider,
@@ -284,9 +293,45 @@ pub(crate) fn dispatch_cli_invocation(
             tool_ctx,
             declared_worktree_pair,
             bound_claim,
+            isolated_root,
             source_checkout,
             experiment_overlays,
             experiment_records,
         },
     )
+}
+
+fn isolated_checkout() -> Result<(tempfile::TempDir, SourceCheckout), DispatchError> {
+    // Managed workers can point TMPDIR inside a checkout. Keep this run outside it.
+    #[cfg(unix)]
+    let root = std::path::Path::new("/tmp");
+    #[cfg(not(unix))]
+    let root = std::env::temp_dir();
+    let scratch = tempfile::Builder::new()
+        .prefix("orbit-bound-")
+        .tempdir_in(root)
+        .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
+    let cwd = scratch
+        .path()
+        .canonicalize()
+        .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
+    if cwd.ancestors().any(|dir| dir.join(".git").exists()) {
+        return Err(DispatchError::CliInvocationPermanent(
+            "scratch directory inside a checkout".into(),
+        ));
+    }
+    // Provider bookkeeping belongs beside the empty working directory.
+    let cwd = cwd.join("work");
+    orbit_common::fs::io::create_private_dir(&cwd)
+        .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
+    let subprocess_cwd_string = Some(cwd.display().to_string());
+    let source = SourceCheckout {
+        source_cwd: Some(cwd.clone()),
+        inspection: None,
+        inspection_input: None,
+        inspection_task_ctx: None,
+        subprocess_cwd: Some(cwd),
+        subprocess_cwd_string,
+    };
+    Ok((scratch, source))
 }

@@ -80,6 +80,8 @@ pub enum RetentionIdSource {
     JobRuns,
     /// `task_commit_journal`.
     CommitJournal,
+    /// `backlog_forecasts`.
+    BacklogForecast,
 }
 
 /// Applied task commit journal rows a retention pass may delete, named by
@@ -89,6 +91,16 @@ pub struct JournalRetentionCandidates {
     /// Oldest settled first.
     pub journal_ids: Vec<String>,
     /// Bytes of the selected rows' stored text.
+    pub bytes: u64,
+}
+
+/// Backlog forecast rows a retention pass may delete, named by primary key so
+/// each delete batch is short and repeats no ranking.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BacklogForecastCandidates {
+    /// `(workspace_id, forecast_at)` keys, oldest first within each id.
+    pub keys: Vec<(String, String)>,
+    /// Bytes of the selected rows' stored documents.
     pub bytes: u64,
 }
 

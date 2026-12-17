@@ -34,8 +34,8 @@ model = \"claude-opus\"
 fn owner_run_fails(pair: &Pair, task: &str, crew: &str, class: ProviderFailureClass) {
     let owner = &pair.wire.owner;
     let jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
     let input = json!({ "task_ids": [task], "crew": crew });
     let now = Utc::now();
@@ -95,7 +95,7 @@ fn an_owners_failed_login_does_not_keep_the_task_from_a_follower() {
     owner_run_fails(&pair, &task, "luna", ProviderFailureClass::Capacity);
     owner_run_fails(&pair, &task, "sol", ProviderFailureClass::Unavailable);
 
-    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
+    let history = task::get_task_history(pair.wire.owner.stored(), &task).unwrap();
     let entry = history.last().expect("history");
     assert_eq!(entry.event, PROVIDER_FAILURE_HOLD_EVENT, "{entry:?}");
     let hold = ProviderFailureHold::from_text(entry.note.as_deref().unwrap_or_default())

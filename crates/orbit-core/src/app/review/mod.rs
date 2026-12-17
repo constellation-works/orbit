@@ -29,45 +29,27 @@
 //! Tier: core. Names: task, run, automation.
 
 mod admission;
-
 mod automation_port;
-
 mod candidate_size_port;
-
 mod cargo_target;
-
 mod coverage;
-
 pub(crate) mod crew;
-
 mod dashboard;
-
+mod distributed_gate;
 mod distributed_port;
-
 pub(crate) mod evidence;
-
 pub(crate) mod flaky;
-
 mod fulfilment;
-
 pub(crate) mod gate;
-
 mod handoff;
-
 mod landing;
-
 mod landing_dispatch_port;
-
 pub(crate) mod ledger;
-
+pub(crate) mod operator_input;
 mod projection;
-
 pub(crate) mod reconciliation;
-
 mod scenario_row;
-
 mod switches;
-
 mod task_port;
 
 use orbit_common::OrbitError;
@@ -79,7 +61,6 @@ use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use crate::Core;
 use crate::app::task;
 
-pub use crate::application::operator_input::replay_key;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use admission::pull_review_request_refusal;
 pub(crate) use admission::{
@@ -94,6 +75,7 @@ pub(crate) use cargo_target::CargoOwners;
 pub(crate) use crew::{
     draw_review_crew, pre_landing_review_crew_pool_members, review_crew_candidates,
 };
+pub use distributed_gate::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
 pub(crate) use distributed_port::ReviewDistributedPort;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use fulfilment::run_review_evidence_fulfilment_tick;
@@ -110,6 +92,7 @@ pub(crate) use handoff::{
 };
 pub(crate) use landing::record_review_landing;
 pub(crate) use landing_dispatch_port::ReviewLandingDispatchPort;
+pub use operator_input::replay_key;
 pub(crate) use projection::task_review_projection;
 pub(crate) use scenario_row::unreconciled_scenario_deferrals;
 #[cfg(not(feature = "test-support"))]
@@ -282,7 +265,9 @@ struct ReviewApp;
 
 impl App for ReviewApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
@@ -293,14 +278,13 @@ impl App for ReviewApp {
     }
 
     fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
             Command::ClaimConsole {
                 task_id,
                 state,
                 detail,
             } => Outcome::ClaimConsole(handoff::distributed_claim_console_filtered(
-                runtime,
+                core.run()?,
                 task_id.as_deref(),
                 state,
                 detail,
@@ -327,7 +311,7 @@ impl App for ReviewApp {
 /// links, within the bounded resume chain. Review admission and evidence
 /// receipt must agree on the checkpoint owner's authority.
 pub(crate) fn resumes_owner(
-    runtime: &crate::OrbitRuntime,
+    runtime: &crate::runtime::Stored,
     run_id: &str,
     owner: &str,
 ) -> Result<bool, OrbitError> {
@@ -378,14 +362,12 @@ pub(crate) fn automation_error(error: orbit_automation::AutomationError) -> Orbi
 /// The tool chokepoint supplies operator authorization; managed leaves are
 /// refused here as well, including an accidentally elevated run.
 pub(crate) fn reset_review(
-    runtime: &crate::OrbitRuntime,
+    runtime: &crate::runtime::Stored,
     input: &serde_json::Value,
 ) -> Result<serde_json::Value, OrbitError> {
     use orbit_common::protocol::tool_input::required_string;
     use orbit_store::contract::ReviewResetRequest;
-    if orbit_common::governance::authorization::agent_context_declared(
-        runtime.execution_env_policy().process_env(),
-    ) {
+    if runtime.base().environment().agent_context_declared {
         return Err(OrbitError::CapabilityDenied(
             "managed agents cannot reset review budgets".into(),
         ));
@@ -395,7 +377,7 @@ pub(crate) fn reset_review(
     let reason = required_string(input, &["reason"], "reason")?;
     task::get_task(runtime, &id)?;
     runtime.ensure_coordination_task_write_permitted()?;
-    let actor = runtime.actor().resolve_write_label(None, None)?;
+    let actor = runtime.base().actor().resolve_write_label(None, None)?;
     let adopt = input
         .get("adopt_configured_budget")
         .and_then(serde_json::Value::as_bool)
@@ -403,13 +385,13 @@ pub(crate) fn reset_review(
     let ledger = runtime.sqlite_store()?.write(|tx| {
         crate::app::review::ledger::review_reset(
             tx,
-            &runtime.workspace_id()?,
+            &runtime.base().workspace_id()?,
             &ReviewResetRequest {
                 lineage_key: &lineage,
                 task_id: &id,
                 reason: &reason,
                 actor: &actor,
-                budget: adopt.then(|| runtime.operation_policy().review_budget()),
+                budget: adopt.then(|| runtime.base().operation_policy().review_budget()),
                 now: chrono::Utc::now(),
             },
         )

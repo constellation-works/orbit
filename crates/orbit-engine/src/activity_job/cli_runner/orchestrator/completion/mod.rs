@@ -13,8 +13,8 @@ use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
 
-use super::super::supervisor::CapturedOutput;
 use super::limit::UsageWindowContext;
+use crate::activity_job::cli_runner::supervisor::CapturedOutput;
 use crate::activity_job::dispatcher::ResolvedSandbox;
 use crate::activity_job::workspace::WorktreeBoundaryGuard;
 

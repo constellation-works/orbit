@@ -105,10 +105,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for DeclaredBlockerHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for DeclaredBlockerHost {}
-}
-
 fn scripted_activity(action: &str) -> ActivityV2 {
     ActivityV2 {
         description: String::new(),

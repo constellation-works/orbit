@@ -13,9 +13,8 @@ use super::fingerprint::{
 };
 use super::rebase_recovery::RebaseContinuation;
 use super::{DeclaredWorktreePair, DispatchError, V2AuditWriter, WorktreeBoundaryGuard};
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle, VcsEnvironment};
 
 /// Record-store paths rewritten by the engine and by out-of-run curation.
 /// They are not part of a run's code candidate.
@@ -37,7 +36,7 @@ impl WorktreeBoundaryGuard {
     /// `primary_base_branch` is the workspace's `workflow.base_branch`: the
     /// primary's baseline, whatever branch the primary has checked out.
     pub(crate) fn capture(
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         dispatch: WorktreeDispatch<'_>,
         subprocess_cwd: Option<&Path>,
         registered_primary_root: Option<&Path>,
@@ -205,7 +204,7 @@ impl WorktreeBoundaryGuard {
 
         let assigned_before = git_fingerprint(process_env, &assigned_root)?;
         Ok(Some(Self {
-            process_env: process_env.clone(),
+            process_env: process_env.delivery_settings(),
             task_id,
             run_id: run_id.to_string(),
             provider: provider.to_string(),
@@ -297,15 +296,15 @@ impl WorktreeBoundaryGuard {
     /// recovery widens from its host continuation instead.
     fn widen_for_agent_changes(
         &self,
-        host: &(impl RunLifecycle + RuntimeHostProcessEnvironment + ?Sized),
+        host: &(impl RunLifecycle + RuntimeHostRunSettings + ?Sized),
         task_ids: &[String],
     ) -> Result<(), DispatchError> {
         let Some(step) = ContextWideningStep::for_activity(&self.activity) else {
             return Ok(());
         };
-        let after = git_fingerprint(&host.process_env(), &self.assigned_root)?;
+        let after = git_fingerprint(&host.run_settings().execution.delivery, &self.assigned_root)?;
         let paths = changed_paths(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &self.assigned_root,
             &self.assigned_before,
             &after,
@@ -331,7 +330,7 @@ impl WorktreeBoundaryGuard {
     /// candidate.
     fn verify_checkouts(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         continuation: HostContinuation,
         allow_primary_hold: bool,
     ) -> Result<(), DispatchError> {
@@ -465,7 +464,7 @@ impl WorktreeBoundaryGuard {
 
     fn checkout_stop(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         evidence: IntegrityEvidence<'_>,
     ) -> DispatchError {
         let IntegrityEvidence {
@@ -566,14 +565,7 @@ impl WorktreeBoundaryGuard {
     /// or one that stops again on a later pick of that same rebase.
     pub(crate) fn verify_after_provider(
         self,
-        host: &(
-             impl HostEnvironment
-             + Recovery
-             + ReviewGate
-             + RunLifecycle
-             + RuntimeHostProcessEnvironment
-             + ?Sized
-         ),
+        host: &(impl HostEnvironment + Recovery + ReviewGate + RunLifecycle + ?Sized),
         recovery_succeeded: bool,
         recovery_step_id: Option<&str>,
         task_ids: &[String],
@@ -658,7 +650,7 @@ pub(super) struct PrimaryBaseline {
 
 impl PrimaryBaseline {
     fn capture(
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         root: &Path,
         before: &GitWorktreeFingerprint,
         base_branch: &str,
@@ -732,7 +724,7 @@ impl PrimaryBaseline {
     /// checkout carries its dirt across the switch.
     fn admits_move(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         root: &Path,
         before: &GitWorktreeFingerprint,
         after: &GitWorktreeFingerprint,

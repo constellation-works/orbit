@@ -18,7 +18,11 @@ fn dashboard_timing_edits_persist_guards_and_refuse_stale_values() {
         || {
             let fixture = Fixture::new();
             fixture.job("task_pilot_pipeline");
-            let owner = fixture.runtime.automation_machine_identity().unwrap();
+            let owner = fixture
+                .runtime
+                .stored()
+                .automation_machine_identity()
+                .unwrap();
             let delivery = json!({
                 "branch":"agent-main", "threshold":2, "max_wait_minutes":10,
                 "max_items":5, "retries":0, "coverage":"landed_code_review_v1",
@@ -119,10 +123,13 @@ fn dashboard_timing_edits_persist_guards_and_refuse_stale_values() {
                                 .clone()
                         } else {
                             serde_json::to_value(
-                                orbit_core::app::auto_task::auto_task_show(&fixture.runtime, &name)
-                                    .unwrap()
-                                    .unwrap()
-                                    .schedule,
+                                orbit_core::app::auto_task::auto_task_show(
+                                    fixture.runtime.base(),
+                                    &name,
+                                )
+                                .unwrap()
+                                .unwrap()
+                                .schedule,
                             )
                             .unwrap()
                         }
@@ -202,7 +209,7 @@ fn denied_schedule_audits(
     operation: &str,
 ) -> Vec<orbit_types::telemetry::AuditEvent> {
     orbit_core::app::audit::list_audit_events_with_kind(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         None,
         Some(operation.into()),
@@ -240,7 +247,7 @@ fn invalid_nested_timing_edits_audit_denials_and_refuse_operators() {
                 AutoTaskSchedule::cron("* * * * *"),
             );
             let stored_schedule = serde_json::to_value(
-                orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "denied-auto")
+                orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "denied-auto")
                     .unwrap()
                     .unwrap()
                     .schedule,
@@ -363,7 +370,7 @@ fn invalid_nested_timing_edits_audit_denials_and_refuse_operators() {
                 "a denied trigger edit must not write"
             );
             let schedule_now = serde_json::to_value(
-                orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "denied-auto")
+                orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "denied-auto")
                     .unwrap()
                     .unwrap()
                     .schedule,
@@ -412,10 +419,13 @@ fn invalid_nested_timing_edits_audit_denials_and_refuse_operators() {
             );
             assert_eq!(
                 serde_json::to_value(
-                    orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "denied-auto")
-                        .unwrap()
-                        .unwrap()
-                        .schedule,
+                    orbit_core::app::auto_task::auto_task_show(
+                        fixture.runtime.base(),
+                        "denied-auto"
+                    )
+                    .unwrap()
+                    .unwrap()
+                    .schedule,
                 )
                 .unwrap(),
                 stored_schedule
@@ -451,7 +461,7 @@ fn dashboard_schedule_edit_reports_missing_and_already_matched_without_writing()
                 AutoTaskSchedule::every_minutes(15),
             );
             let stamp = || {
-                orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "matched")
+                orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "matched")
                     .unwrap()
                     .unwrap()
                     .updated_at
@@ -507,10 +517,13 @@ fn weekday_and_modifier_saves_and_misplaced_plus_is_refused() {
             };
             let auto_schedule = || {
                 serde_json::to_value(
-                    orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "weekday-auto")
-                        .unwrap()
-                        .unwrap()
-                        .schedule,
+                    orbit_core::app::auto_task::auto_task_show(
+                        fixture.runtime.base(),
+                        "weekday-auto",
+                    )
+                    .unwrap()
+                    .unwrap()
+                    .schedule,
                 )
                 .unwrap()
             };

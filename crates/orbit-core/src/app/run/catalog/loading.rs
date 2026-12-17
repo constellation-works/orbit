@@ -1,6 +1,5 @@
 use chrono::{DateTime, Utc};
 use orbit_automation::condition::{CheckedJobWaits, check_job_waits};
-use orbit_common::Env;
 use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, GIT_OUTPUT_LIMIT};
 use orbit_common::process::run_bounded_capped;
 use orbit_common::{NotFoundKind, OrbitError};
@@ -12,12 +11,12 @@ use serde_json::Value;
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::DEFAULT_JOB_FILES;
 use super::projection::{JobCatalogEntry, JobCatalogFilter};
-use crate::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::unit::managed_asset::{
     ManagedAssetLayout, ManagedAssetReconciliation, reconcile_managed_assets,
 };
@@ -125,7 +124,7 @@ enum HardDirectoryErrorPolicy {
 /// merges job defaults. Both collection and pilot admission then consume
 /// the same durable input, independent of GitHub's release default.
 pub(crate) fn resolve_ci_sweep_input(
-    rt: &OrbitRuntime,
+    rt: &Base,
     spec: &JobV2,
     input: &mut Value,
 ) -> Result<(), OrbitError> {
@@ -145,7 +144,7 @@ pub(crate) fn resolve_ci_sweep_input(
 }
 
 pub(super) fn ci_sweep_integration_branch(
-    rt: &OrbitRuntime,
+    rt: &Base,
     spec: &JobV2,
     input: &Value,
 ) -> Result<String, OrbitError> {
@@ -192,7 +191,7 @@ pub(super) fn ci_sweep_integration_branch(
 }
 
 pub fn list_job_catalog_with_last_run(
-    rt: &OrbitRuntime,
+    rt: &Host,
     include_disabled: bool,
     filter: JobCatalogFilter,
 ) -> Result<Vec<(JobCatalogEntry, Option<JobRun>)>, OrbitError> {
@@ -221,6 +220,7 @@ pub fn list_job_catalog_with_last_run(
         .map(|(entry, _)| entry.job_id.clone())
         .collect::<Vec<_>>();
     let mut latest = rt
+        .stored()
         .stores()
         .jobs()
         .latest_job_runs(&job_ids)?
@@ -241,7 +241,7 @@ pub fn list_job_catalog_with_last_run(
 /// A control that validates against a job's declared limits must be able to
 /// answer even in a workspace whose `resources/jobs` directory is empty; the
 /// shipped asset is the same document seeding would have written there.
-pub(crate) fn resolved_job_spec(rt: &OrbitRuntime, job_id: &str) -> Result<JobV2, OrbitError> {
+pub(crate) fn resolved_job_spec(rt: &Host, job_id: &str) -> Result<JobV2, OrbitError> {
     match show_job_catalog_entry(rt, job_id) {
         Ok(entry) => Ok(entry.spec),
         Err(OrbitError::NotFound { .. }) => shipped_job_spec(job_id),
@@ -253,7 +253,7 @@ pub(crate) fn resolved_job_spec(rt: &OrbitRuntime, job_id: &str) -> Result<JobV2
 /// execution loads, so a preflight checks the layer submission admits. A
 /// name the catalog does not hold reads its shipped asset, as
 /// `resolved_job_spec` does (ORB-11253).
-pub fn job_default_input(rt: &OrbitRuntime, job_id: &str) -> Result<Option<Value>, OrbitError> {
+pub fn job_default_input(rt: &Host, job_id: &str) -> Result<Option<Value>, OrbitError> {
     let spec = match load_v2_job_asset_by_name(rt, job_id) {
         Ok((_, spec)) => spec,
         Err(OrbitError::NotFound { .. }) => shipped_job_spec(job_id)?,
@@ -262,11 +262,8 @@ pub fn job_default_input(rt: &OrbitRuntime, job_id: &str) -> Result<Option<Value
     Ok(spec.default_input)
 }
 
-pub fn show_job_catalog_entry(
-    rt: &OrbitRuntime,
-    job_id: &str,
-) -> Result<JobCatalogEntry, OrbitError> {
-    let dirs = v2_job_asset_dirs(rt);
+pub fn show_job_catalog_entry(rt: &Host, job_id: &str) -> Result<JobCatalogEntry, OrbitError> {
+    let dirs = v2_job_asset_dirs(rt.base());
     let (mut v2_jobs, diagnostics) = load_v2_job_catalog_with_diagnostics(rt, dirs.clone())?;
     let selected_path = v2_jobs.get(job_id).map(|(path, _)| path.to_path_buf());
     if let Some(diagnostic) = diagnostics
@@ -285,8 +282,8 @@ pub fn show_job_catalog_entry(
     Err(OrbitError::not_found(NotFoundKind::Job, job_id.to_string()))
 }
 
-pub(crate) fn load_v2_job_assets(rt: &OrbitRuntime) -> Result<V2JobCatalog, OrbitError> {
-    load_v2_job_catalog(rt, v2_job_asset_dirs(rt))
+pub(crate) fn load_v2_job_assets(rt: &Host) -> Result<V2JobCatalog, OrbitError> {
+    load_v2_job_catalog(rt, v2_job_asset_dirs(rt.base()))
 }
 
 /// Job names [`load_v2_job_asset_by_name`] would resolve, parsed once
@@ -310,15 +307,15 @@ pub(crate) fn load_v2_job_assets(rt: &OrbitRuntime) -> Result<V2JobCatalog, Orbi
 /// Build the execution-name index once while retaining errors from any
 /// layer that could not be loaded. The named execution path remains strict
 /// and will re-read its eligible directories before dispatch.
-pub(crate) fn load_v2_job_execution_membership(rt: &OrbitRuntime) -> V2JobExecutionMembership {
+pub(crate) fn load_v2_job_execution_membership(rt: &Host) -> V2JobExecutionMembership {
     let (catalog, diagnostics, _) = load_v2_job_catalog_layers(
         rt,
-        v2_job_membership_dirs(rt),
+        v2_job_membership_dirs(rt.base()),
         HardDirectoryErrorPolicy::Continue,
     );
     let errors = diagnostics.into_iter().map(|d| d.error).collect();
-    let jobs_dir = &rt.paths().jobs_dir;
-    let global_jobs_dir = rt.paths().global_dir.join("resources/jobs");
+    let jobs_dir = &rt.base().paths().jobs_dir;
+    let global_jobs_dir = rt.base().paths().global_dir.join("resources/jobs");
     let workspace_dir_is_distinct = *jobs_dir != global_jobs_dir;
     let names = catalog
         .iter()
@@ -335,14 +332,14 @@ pub(crate) fn load_v2_job_execution_membership(rt: &OrbitRuntime) -> V2JobExecut
 }
 
 pub(super) fn load_v2_job_catalog(
-    rt: &OrbitRuntime,
+    rt: &Host,
     dirs: Vec<CatalogDirectory<V2JobCatalogDirKind>>,
 ) -> Result<V2JobCatalog, OrbitError> {
     load_v2_job_catalog_with_diagnostics(rt, dirs).map(|(catalog, _)| catalog)
 }
 
 pub(super) fn load_v2_job_catalog_with_diagnostics(
-    rt: &OrbitRuntime,
+    rt: &Host,
     dirs: Vec<CatalogDirectory<V2JobCatalogDirKind>>,
 ) -> Result<(V2JobCatalog, Vec<V2JobCatalogDiagnostic>), OrbitError> {
     tracing::debug!(job_catalog_load = true);
@@ -363,7 +360,7 @@ pub(super) fn load_v2_job_catalog_with_diagnostics(
 }
 
 fn load_v2_job_catalog_layers(
-    rt: &OrbitRuntime,
+    rt: &Host,
     dirs: Vec<CatalogDirectory<V2JobCatalogDirKind>>,
     policy: HardDirectoryErrorPolicy,
 ) -> (
@@ -440,7 +437,7 @@ fn load_v2_job_catalog_layers(
 /// longer parse yields a diagnostic, never a failed catalog: every other
 /// job must remain dispatchable.
 pub(super) fn load_plugin_job_files(
-    rt: &OrbitRuntime,
+    rt: &Host,
     catalog: &mut V2JobCatalog,
     report: &mut dyn FnMut(OrbitError),
 ) {
@@ -458,15 +455,12 @@ pub(super) fn load_plugin_job_files(
     }
 }
 
-pub(super) fn v2_job_asset_dirs(rt: &OrbitRuntime) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
-    v2_job_asset_dirs_with_env(
-        rt,
-        v2_job_env_dirs(rt.execution_env_policy().process_env()).as_deref(),
-    )
+pub(super) fn v2_job_asset_dirs(rt: &Base) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
+    v2_job_asset_dirs_with_env(rt, rt.environment().job_catalog_dirs.as_deref())
 }
 
 pub(super) fn v2_job_asset_dirs_with_env(
-    rt: &OrbitRuntime,
+    rt: &Base,
     env_dirs: Option<&str>,
 ) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
     let mut dirs = CatalogDirectoryList::default();
@@ -480,16 +474,11 @@ pub(super) fn v2_job_asset_dirs_with_env(
     dirs.into_vec()
 }
 
-pub(super) fn v2_job_membership_dirs(
-    rt: &OrbitRuntime,
-) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
+pub(super) fn v2_job_membership_dirs(rt: &Base) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
     let mut dirs = CatalogDirectoryList::default();
     // Same layering as named execution, with the workspace dir always
     // present so one parse covers both default and custom job names.
-    push_v2_job_env_dirs(
-        &mut dirs,
-        v2_job_env_dirs(rt.execution_env_policy().process_env()).as_deref(),
-    );
+    push_v2_job_env_dirs(&mut dirs, rt.environment().job_catalog_dirs.as_deref());
     dirs.push(
         rt.paths().global_dir.join("resources/jobs"),
         V2JobCatalogDirKind::Global,
@@ -499,10 +488,10 @@ pub(super) fn v2_job_membership_dirs(
 }
 
 pub(crate) fn load_v2_job_asset_by_name(
-    rt: &OrbitRuntime,
+    rt: &Host,
     job_id: &str,
 ) -> Result<(PathBuf, JobV2), OrbitError> {
-    let dirs = v2_job_asset_dirs_for_execution(rt, job_id);
+    let dirs = v2_job_asset_dirs_for_execution(rt.base(), job_id);
     let (mut catalog, diagnostics) = load_v2_job_catalog_with_diagnostics(rt, dirs.clone())?;
     let selected_path = catalog.get(job_id).map(|(path, _)| path.to_path_buf());
     if let Some(diagnostic) = diagnostics
@@ -522,7 +511,7 @@ pub(crate) fn load_v2_job_asset_by_name(
 /// would load, from one parse of the catalog for all names. Only the
 /// definition matters to such a read, so a failed resolution is `None`.
 pub(crate) fn v2_job_by_name_cached(
-    rt: &OrbitRuntime,
+    rt: &Host,
     cache: &V2JobNameCache,
     job_id: &str,
 ) -> Option<JobV2> {
@@ -530,7 +519,7 @@ pub(crate) fn v2_job_by_name_cached(
         return resolved.clone();
     }
     let loaded = cache.catalog.get_or_init(|| {
-        let dirs = v2_job_membership_dirs(rt);
+        let dirs = v2_job_membership_dirs(rt.base());
         let (catalog, diagnostics) = load_v2_job_catalog_with_diagnostics(rt, dirs.clone()).ok()?;
         let workspace_index = dirs
             .iter()
@@ -559,18 +548,18 @@ pub(crate) fn v2_job_by_name_cached(
 }
 
 pub(super) fn v2_job_asset_dirs_for_execution(
-    rt: &OrbitRuntime,
+    rt: &Base,
     job_id: &str,
 ) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
     v2_job_asset_dirs_for_execution_with_env(
         rt,
         job_id,
-        v2_job_env_dirs(rt.execution_env_policy().process_env()).as_deref(),
+        rt.environment().job_catalog_dirs.as_deref(),
     )
 }
 
 pub(super) fn v2_job_asset_dirs_for_execution_with_env(
-    rt: &OrbitRuntime,
+    rt: &Base,
     job_id: &str,
     env_dirs: Option<&str>,
 ) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
@@ -664,13 +653,6 @@ pub(super) fn ci_branch_field(input: &Value, key: &str) -> Result<Option<String>
             "CI sweep integration branch input.{key} must be a string"
         ))),
     }
-}
-
-pub(super) fn v2_job_env_dirs(env: &Env) -> Option<String> {
-    env.orbit_job_dir()
-        .and_then(OsStr::to_str)
-        .or_else(|| env.orbit_v2_job_dir().and_then(OsStr::to_str))
-        .map(ToOwned::to_owned)
 }
 
 pub(super) fn push_v2_job_env_dirs(

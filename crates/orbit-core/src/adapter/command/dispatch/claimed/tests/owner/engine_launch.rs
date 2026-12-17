@@ -142,8 +142,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for LaunchHost {} }
 
-impl_test_host! { impl RuntimeHostProcessEnvironment for LaunchHost {} }
-
 fn platform_sandbox(test: &str) -> Option<ExecutorSandboxKind> {
     #[cfg(target_os = "linux")]
     {

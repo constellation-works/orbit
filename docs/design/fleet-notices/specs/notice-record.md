@@ -9,7 +9,7 @@ feature: fleet-notices
 tags: [fleet-notices, spec]
 related_features: [fleet-notices, human-decision-channel]
 related_artifacts: [ORB-21207]
-last_updated: 2026-11-28
+created_date: 2026-11-01
 ---
 
 # Spec: Notice record and lifecycle
@@ -47,7 +47,7 @@ unattended, and dedupe keeps forty agents hitting one bug from producing forty n
 | `expires_at` | RFC 3339, required | Set at post from `expires_in_hours` or an explicit instant, bounded by [Expiry](#expiry). |
 | `opened_at` | RFC 3339, required | First post. |
 | `updated_at` | RFC 3339, required | Last post that changed content or expiry. A [repeat](#retries) changes neither, so it never moves `updated_at`. |
-| `revision` | integer, required | Starts at 1; each post that changes a content field (`title`, `body`, `kind`, `evidence`, `hosts`, `scope`) increments it. An expiry change alone does not. The brief records `id@revision` ([notice-delivery](./notice-delivery.md#delivery-record)). |
+| `revision` | integer, required | Starts at 1; each post that changes a content field (`title`, `body`, `kind`, `evidence`, `hosts`, `scope`) increments it. An expiry-only renewal updates `expires_at` and `updated_at` without incrementing it. The brief records `id@revision` ([notice-delivery](./notice-delivery.md#delivery-record)). |
 | `reports` | object, required | `{count, last_at}`: matching posts on this open notice, including the first, except [repeats](#retries). Each bumping post increments `count` and sets `last_at`. A corroborating post bumps it without changing content. |
 | `closed` | object | Present once closed: `{at, by, cause}` plus `reason` for manual closes. `cause` is `manual`, `linked_task_done` or `resident_mandate_ended`. For `cause: manual`, `by` has the `author` shape and `reason` is required, 1–240 characters (supplied to `orbit.notice.close`). For either system cause, `by` is exactly `{class: "system"}` — not an `author` value, carrying none of the author fields (`crew`, `model`, `task_id`, `run_id`, `machine_id`) and never valid as a poster class — and `reason` is absent; readers render the cause as written. |
 | `status` | enum, required in output | The effective state, below. Never stored as `expired`. |
@@ -69,7 +69,12 @@ Computed per read, in this order:
 3. `now >= expires_at` → **expired**.
 4. Otherwise → **open**.
 
-Only **open** notices are delivered to briefs, listed by default, and shown by `orbit attention`.
+Ordinary reads deliver only **open** notices: the `fleet_notices` block of an opted-in activity brief
+([notice-delivery](./notice-delivery.md#brief-delivery)), the default `orbit notice list` and
+`orbit attention`. The resident cycle brief is the exception. It does not filter by state: it
+quotes every state in its mandate's scope, open notices first, then retained closed and expired
+ones, at most 20 (`crates/orbit-core/src/app/resident/notice_brief.rs`). The resident cycle
+activity declares no `fleet_notices` opt-in, so it never receives the open-only block.
 A linked task that is terminal but not `done` (`archived` or `rejected`) does not close the
 notice; the list output carries `linked_task.status` and attention raises the notice's severity
 one step so a human or orchestrator decides ([notice-delivery](./notice-delivery.md#attention-kind)).
@@ -113,8 +118,22 @@ Every notice has an `expires_at`; there is no "never". Defaults and caps, all fi
 | Cap, `agent` (default = cap) | — (refused) | 24 h | — (refused) | 24 h |
 | Resident cycle | 72 h default, 7 d cap | 24 h | — (refused) | 24 h; the status line is set to twice the heartbeat |
 
-Every post of a resident's notice renews its expiry from the time of that post
-([notice-authority](./notice-authority.md#resident-mandates)).
+An ordinary resident post sets expiry from the time of that post. An exact [repeat](#retries) writes
+nothing. A `warn` restatement of the open warning by the same mandate within 24 hours of its
+`updated_at` also writes nothing when it keeps the same title and evidence, scope and linked task
+where named, and body unless the post cites evidence, and its expiry request matches the latest
+write. Compare the request as sent (`expires_in_hours` or `expires_at`), not the instant a relative
+duration resolves to. A suppressed restatement returns `updated` and leaves `expires_at`,
+`updated_at` and `reports` unchanged. If a valid expiry request changes, including from a relative
+duration to an absolute instant or vice versa, the post follows the ordinary update path: it applies
+the requested expiry, advances `updated_at` and increments `reports`; `revision` changes only if a
+content field changes. After 24 hours, even an otherwise matching valid restatement follows the
+ordinary update path and counts another report ([notice-authority](./notice-authority.md#resident-mandates)).
+
+For example, a sequence that creates a warn with `expires_in_hours: 12`, changes it to
+`expires_in_hours: 3`, repeats that same relative request, changes to an absolute `expires_at`, then
+repeats that same absolute request increments `reports` for the two changed requests; the two
+unchanged requests do not increment it.
 
 A requested expiry beyond the poster's cap is refused (`notice_expiry_exceeds_cap`), never
 clamped silently. An expiry in the past or less than 5 minutes ahead is refused. A non-repeat

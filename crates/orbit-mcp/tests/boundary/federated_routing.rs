@@ -439,6 +439,7 @@ mod task_route {
     use super::*;
 
     const LOCAL_MACHINE: &str = "hm_local";
+
     const DOWN_MACHINE: &str = "hm_down";
 
     fn snapshot(machine_id: &str, workspaces: &[(&str, &str)]) -> DestinationSnapshot {
@@ -1041,6 +1042,7 @@ mod notice_aggregation {
     use orbit_types::workspace::WorkspaceStatus;
 
     const OTHER_MACHINE: &str = "hm_other";
+
     const DOWN_MACHINE: &str = "hm_down";
 
     fn snapshot(
@@ -1556,5 +1558,569 @@ fn workspace_discovery_redacts_older_peer_descriptors() {
             workspace_fields.remove(key);
         }
         assert_eq!(Value::Object(workspace_fields), *expected);
+    }
+}
+
+#[test]
+fn federated_workspace_and_workspaceless_notice_list_refuse_unknown_fields() {
+    let probe = ScriptedProbe::new();
+    let log = probe.call_log();
+    let mux = FederatedMcpHost::new(
+        vec![destination("orbit-owner", OWNER_MACHINE)],
+        Arc::new(probe),
+    );
+
+    let ws_err = mux
+        .call_tool(
+            "orbit.workspace.list",
+            json!({ "bogus_field": 1 }),
+            ToolSessionContext::default(),
+        )
+        .expect_err("unknown field on federated workspace list must be refused");
+    assert!(
+        matches!(ws_err, OrbitError::InvalidInput(_))
+            && ws_err.to_string().contains("unknown field 'bogus_field'"),
+        "{ws_err:?}"
+    );
+
+    let notice_err = mux
+        .call_tool(
+            "orbit.notice.list",
+            json!({ "bogus_field": 1 }),
+            ToolSessionContext::default(),
+        )
+        .expect_err("unknown field on workspace-less federated notice list must be refused");
+    assert!(
+        matches!(notice_err, OrbitError::InvalidInput(_))
+            && notice_err
+                .to_string()
+                .contains("unknown field 'bogus_field'"),
+        "{notice_err:?}"
+    );
+    assert!(
+        log.calls().is_empty(),
+        "unknown-field refusal must happen before fanning out to owners: {:?}",
+        log.calls()
+    );
+}
+
+#[test]
+fn workspace_list_accepts_model_attribution_key() {
+    use orbit_mcp::workspace_list_includes_crews;
+
+    // The direct gate shared by `list_workspaces` and
+    // `list_federated_workspaces`: `model` is allowed and does not change
+    // the crews decision.
+    assert!(!workspace_list_includes_crews(&json!({})).unwrap());
+    assert!(
+        !workspace_list_includes_crews(&json!({ "model": "claude" })).unwrap(),
+        "`model` must be accepted and ignored on the direct gate"
+    );
+    assert!(workspace_list_includes_crews(&json!({ "include": ["crews"] })).unwrap());
+    assert!(
+        workspace_list_includes_crews(&json!({ "include": ["crews"], "model": "claude" })).unwrap(),
+        "`model` must not change the crews decision"
+    );
+    let direct_err = workspace_list_includes_crews(&json!({ "bogus_field": 1 }))
+        .expect_err("an undeclared field is still refused on the direct gate");
+    assert!(
+        matches!(direct_err, OrbitError::InvalidInput(_))
+            && direct_err
+                .to_string()
+                .contains("unknown field 'bogus_field'"),
+        "{direct_err:?}"
+    );
+
+    // The federated route answers the same listing with and without `model`.
+    let probe = ScriptedProbe::new().answering(
+        OWNER_MACHINE,
+        DestinationSnapshot {
+            machine_id: OWNER_MACHINE.into(),
+            workspaces: vec![workspace("ws_orbit", Some(OWNER_MACHINE))],
+            crews: Default::default(),
+            host: Default::default(),
+        },
+    );
+    let mux = FederatedMcpHost::new(
+        vec![destination("orbit-owner", OWNER_MACHINE)],
+        Arc::new(probe),
+    );
+    let plain = mux
+        .call_tool(
+            "orbit.workspace.list",
+            json!({}),
+            ToolSessionContext::default(),
+        )
+        .unwrap();
+    let with_model = mux
+        .call_tool(
+            "orbit.workspace.list",
+            json!({ "model": "claude" }),
+            ToolSessionContext::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        plain, with_model,
+        "`model` must not change the federated listing"
+    );
+    let plain_crews = mux
+        .call_tool(
+            "orbit.workspace.list",
+            json!({ "include": ["crews"] }),
+            ToolSessionContext::default(),
+        )
+        .unwrap();
+    let model_crews = mux
+        .call_tool(
+            "orbit.workspace.list",
+            json!({ "include": ["crews"], "model": "claude" }),
+            ToolSessionContext::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        plain_crews, model_crews,
+        "`model` must not change the federated crews listing"
+    );
+    let federated_err = mux
+        .call_tool(
+            "orbit.workspace.list",
+            json!({ "bogus_field": 1 }),
+            ToolSessionContext::default(),
+        )
+        .expect_err("an undeclared field is still refused on the federated route");
+    assert!(
+        matches!(federated_err, OrbitError::InvalidInput(_))
+            && federated_err
+                .to_string()
+                .contains("unknown field 'bogus_field'"),
+        "{federated_err:?}"
+    );
+}
+
+#[test]
+fn taskless_act_raise_preserves_ambient_owner_and_routes_replica_without_selector() {
+    let probe = ScriptedProbe::new()
+        .answering(
+            OWNER_MACHINE,
+            DestinationSnapshot {
+                machine_id: OWNER_MACHINE.into(),
+                workspaces: vec![workspace("ws_orbit", Some(OWNER_MACHINE))],
+                crews: Default::default(),
+                host: Default::default(),
+            },
+        )
+        .answering(
+            REPLICA_MACHINE,
+            DestinationSnapshot {
+                machine_id: REPLICA_MACHINE.into(),
+                workspaces: vec![workspace("ws_orbit", Some(OWNER_MACHINE))],
+                crews: Default::default(),
+                host: Default::default(),
+            },
+        );
+    let log = probe.call_log();
+    let mux = FederatedMcpHost::new(
+        vec![
+            destination("owner", OWNER_MACHINE),
+            destination("replica", REPLICA_MACHINE),
+        ],
+        Arc::new(probe),
+    );
+    let input = json!({
+        "action": "raise",
+        "options": [{
+            "label": "Post", "consequence": "Posted",
+            "acts": [{
+                "kind": "orbit", "tool": "orbit.notice.post", "input": {}, "reason": "Notice"
+            }]
+        }]
+    });
+    for machine in [REPLICA_MACHINE, OWNER_MACHINE] {
+        mux.call_tool(
+            "orbit.decision",
+            input.clone(),
+            ToolSessionContext {
+                workspace: Some(format!("{machine}/ws_orbit")),
+                ..ToolSessionContext::default()
+            },
+        )
+        .unwrap();
+    }
+    let calls = log.calls();
+    assert_eq!(calls[0].0, REPLICA_MACHINE);
+    assert!(calls[0].2.get("workspace").is_none());
+    assert_eq!(calls[1].0, OWNER_MACHINE);
+    assert_eq!(calls[1].2["workspace"], "ws_orbit");
+    let mut explicit = input;
+    explicit["workspace"] = json!(format!("{REPLICA_MACHINE}/ws_orbit"));
+    mux.call_tool("orbit.decision", explicit, ToolSessionContext::default())
+        .unwrap();
+    assert_eq!(log.calls()[2].2["workspace"], "ws_orbit");
+}
+
+#[test]
+fn decision_raise_routes_by_act_task_prefix_and_by_explicit_host() {
+    use orbit_mcp::federated::AttentionFanout;
+    use orbit_registry::hosts::{HostEntry, TaskPrefixTable};
+    use std::collections::BTreeMap;
+
+    const LOCAL: &str = "hm_local";
+    let probe = ScriptedProbe::new()
+        .answering(
+            LOCAL,
+            DestinationSnapshot {
+                machine_id: LOCAL.into(),
+                workspaces: vec![workspace("ws_local", Some(LOCAL))],
+                crews: Default::default(),
+                host: Default::default(),
+            },
+        )
+        .answering(
+            OWNER_MACHINE,
+            DestinationSnapshot {
+                machine_id: OWNER_MACHINE.into(),
+                workspaces: vec![workspace("ws_owner", Some(OWNER_MACHINE))],
+                crews: Default::default(),
+                host: Default::default(),
+            },
+        );
+    let log = probe.call_log();
+    let prefixes = TaskPrefixTable::new(
+        Some("LOC".into()),
+        vec![HostEntry {
+            name: "mars".into(),
+            ssh: "operator@mars".into(),
+            machine_id: OWNER_MACHINE.into(),
+            task_prefix: "MRS".into(),
+            host_os: None,
+            offline: None,
+        }],
+    );
+    let mux = FederatedMcpHost::new(
+        vec![
+            Destination::local(LOCAL, "earth"),
+            destination("operator@mars", OWNER_MACHINE),
+        ],
+        Arc::new(probe),
+    )
+    .with_task_prefix_routing(prefixes)
+    .with_attention_fanout(AttentionFanout {
+        host_names: BTreeMap::from([(OWNER_MACHINE.to_string(), "mars".to_string())]),
+        ..AttentionFanout::default()
+    });
+
+    // 1. No `workspace`, no `task_id`: an `orbit` act targeting `MRS-42` routes to `mars`.
+    mux.call_tool(
+        "orbit.decision",
+        json!({
+            "action": "raise",
+            "model": "claude",
+            "question": "Reject MRS-42?",
+            "options": [{
+                "label": "Reject MRS-42",
+                "consequence": "Task is rejected.",
+                "acts": [{
+                    "kind": "orbit",
+                    "tool": "orbit.task.update",
+                    "input": { "id": "MRS-42", "status": "rejected" },
+                    "reason": "Superseded."
+                }]
+            }]
+        }),
+        ToolSessionContext::default(),
+    )
+    .unwrap();
+    let calls = log.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, OWNER_MACHINE);
+    assert!(
+        calls[0].2.get("workspace").is_none(),
+        "destination resolves task owner without a fabricated workspace selector: {:?}",
+        calls[0].2
+    );
+
+    // 2. Explicit `host: "mars"` with no `workspace` and no task routes to `mars`.
+    mux.call_tool(
+        "orbit.decision",
+        json!({
+            "action": "raise",
+            "host": "mars",
+            "model": "claude",
+            "question": "Post maintenance notice on mars?",
+            "options": [{
+                "label": "Post notice",
+                "consequence": "Notice appears on mars.",
+                "acts": [{
+                    "kind": "orbit",
+                    "tool": "orbit.notice.post",
+                    "input": { "severity": "info", "summary": "Maintenance", "ttl": "1h" },
+                    "reason": "Scheduled maintenance."
+                }]
+            }]
+        }),
+        ToolSessionContext {
+            workspace: Some(format!("{LOCAL}/ws_local")),
+            ..ToolSessionContext::default()
+        },
+    )
+    .unwrap();
+    let calls = log.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].0, OWNER_MACHINE);
+    assert_eq!(calls[1].2["host"], OWNER_MACHINE);
+    assert!(calls[1].2.get("workspace").is_none());
+
+    // 3. Conflicting `host` and target task prefix fails before dispatch.
+    let conflict = mux
+        .call_tool(
+            "orbit.decision",
+            json!({
+                "action": "raise",
+                "host": "earth",
+                "model": "claude",
+                "question": "Reject MRS-42 on earth?",
+                "options": [{
+                    "label": "Reject",
+                    "consequence": "Rejected.",
+                    "acts": [{
+                        "kind": "orbit",
+                        "tool": "orbit.task.update",
+                        "input": { "id": "MRS-42", "status": "rejected" },
+                        "reason": "Superseded."
+                    }]
+                }]
+            }),
+            ToolSessionContext::default(),
+        )
+        .expect_err("conflicting host and task prefix must fail");
+    assert!(
+        matches!(conflict, OrbitError::InvalidInput(_)),
+        "{conflict:?}"
+    );
+    assert_eq!(log.calls().len(), 2);
+}
+
+#[test]
+fn decision_raise_rewrites_caller_local_host_alias_across_all_routes() {
+    use orbit_mcp::federated::AttentionFanout;
+    use orbit_registry::hosts::{HostEntry, TaskPrefixTable};
+    use std::collections::BTreeMap;
+
+    const LOCAL: &str = "hm_local";
+    let make_mux = |with_prefixes: bool| {
+        let probe = ScriptedProbe::new()
+            .answering(
+                LOCAL,
+                DestinationSnapshot {
+                    machine_id: LOCAL.into(),
+                    workspaces: vec![workspace("ws_local", Some(LOCAL))],
+                    crews: Default::default(),
+                    host: Default::default(),
+                },
+            )
+            .answering(
+                OWNER_MACHINE,
+                DestinationSnapshot {
+                    machine_id: OWNER_MACHINE.into(),
+                    workspaces: vec![workspace("ws_owner", Some(OWNER_MACHINE))],
+                    crews: Default::default(),
+                    host: Default::default(),
+                },
+            );
+        let log = probe.call_log();
+        let mut mux = FederatedMcpHost::new(
+            vec![
+                Destination::local(LOCAL, "earth"),
+                destination("operator@mars-box", OWNER_MACHINE),
+            ],
+            Arc::new(probe),
+        )
+        .with_attention_fanout(AttentionFanout {
+            host_names: BTreeMap::from([(OWNER_MACHINE.to_string(), "mars-alias".to_string())]),
+            ..AttentionFanout::default()
+        });
+        if with_prefixes {
+            mux = mux.with_task_prefix_routing(TaskPrefixTable::new(
+                Some("LOC".into()),
+                vec![HostEntry {
+                    name: "mars-alias".into(),
+                    ssh: "operator@mars-box".into(),
+                    machine_id: OWNER_MACHINE.into(),
+                    task_prefix: "MRS".into(),
+                    host_os: None,
+                    offline: None,
+                }],
+            ));
+        }
+        (mux, log)
+    };
+
+    let (mux, log) = make_mux(true);
+    let notice_options = json!([{
+        "label": "Post notice",
+        "consequence": "Notice appears on mars.",
+        "acts": [{
+            "kind": "orbit",
+            "tool": "orbit.notice.post",
+            "input": { "kind": "info", "title": "Maintenance", "expires_in_hours": 1 },
+            "reason": "Scheduled maintenance."
+        }]
+    }]);
+
+    // 1. Host-only raise rewrites caller-local alias to destination machine_id.
+    mux.call_tool(
+        "orbit.decision",
+        json!({
+            "action": "raise",
+            "host": "mars-alias",
+            "model": "claude",
+            "question": "Post maintenance notice on mars?",
+            "options": notice_options,
+        }),
+        ToolSessionContext::default(),
+    )
+    .unwrap();
+
+    // 2. Task-targeted raise with matching `host` alias rewrites `host` to machine_id.
+    mux.call_tool(
+        "orbit.decision",
+        json!({
+            "action": "raise",
+            "host": "mars-alias",
+            "task_id": "MRS-42",
+            "model": "claude",
+            "question": "Choose a path for MRS-42?",
+            "options": [
+                { "label": "Option A", "consequence": "Path A.", "recommended": true },
+                { "label": "Option B", "consequence": "Path B.", "recommended": false },
+            ],
+        }),
+        ToolSessionContext::default(),
+    )
+    .unwrap();
+
+    // 3. Workspace-qualified raise with matching `host` alias rewrites `host` to machine_id.
+    mux.call_tool(
+        "orbit.decision",
+        json!({
+            "action": "raise",
+            "host": "mars-alias",
+            "workspace": format!("{OWNER_MACHINE}/ws_owner"),
+            "task_id": "MRS-43",
+            "model": "claude",
+            "question": "Choose a path for MRS-43?",
+            "options": [
+                { "label": "Option A", "consequence": "Path A.", "recommended": true },
+                { "label": "Option B", "consequence": "Path B.", "recommended": false },
+            ],
+        }),
+        ToolSessionContext::default(),
+    )
+    .unwrap();
+
+    let calls = log.calls();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(calls[0].0, OWNER_MACHINE);
+    assert_eq!(calls[0].2["host"], OWNER_MACHINE);
+    assert!(calls[0].2.get("workspace").is_none());
+
+    assert_eq!(calls[1].0, OWNER_MACHINE);
+    assert_eq!(calls[1].2["host"], OWNER_MACHINE);
+    assert_eq!(calls[1].2["task_id"], "MRS-42");
+    assert!(calls[1].2.get("workspace").is_none());
+
+    assert_eq!(calls[2].0, OWNER_MACHINE);
+    assert_eq!(calls[2].2["host"], OWNER_MACHINE);
+    assert_eq!(calls[2].2["workspace"], "ws_owner");
+    assert_eq!(calls[2].2["task_id"], "MRS-43");
+
+    // 4. Without task prefix routing, a task-targeted raise carrying `host` falls
+    // through to host routing and still rewrites `host` to machine_id.
+    let (mux_no_prefix, log_no_prefix) = make_mux(false);
+    mux_no_prefix
+        .call_tool(
+            "orbit.decision",
+            json!({
+                "action": "raise",
+                "host": "mars-alias",
+                "task_id": "MRS-44",
+                "model": "claude",
+                "question": "Choose a path for MRS-44?",
+                "options": [
+                    { "label": "Option A", "consequence": "Path A.", "recommended": true },
+                    { "label": "Option B", "consequence": "Path B.", "recommended": false },
+                ],
+            }),
+            ToolSessionContext::default(),
+        )
+        .unwrap();
+    let calls_no_prefix = log_no_prefix.calls();
+    assert_eq!(calls_no_prefix.len(), 1, "{calls_no_prefix:?}");
+    assert_eq!(calls_no_prefix[0].0, OWNER_MACHINE);
+    assert_eq!(calls_no_prefix[0].2["host"], OWNER_MACHINE);
+    assert_eq!(calls_no_prefix[0].2["task_id"], "MRS-44");
+}
+
+#[test]
+fn in_process_route_checks_both_schema_forms_and_tool_spellings() {
+    use orbit_mcp::federated::{DestinationProbe, InProcessDestinationProbe};
+    use orbit_types::tool::{McpToolDefinition, McpToolScope, ToolSchema};
+    struct SchemaHost(bool);
+    impl McpHost for SchemaHost {
+        fn list_mcp_tool_definitions(&self) -> Result<Vec<McpToolDefinition>, OrbitError> {
+            Ok(vec![
+                McpToolDefinition::new(
+                    ToolSchema {
+                        name: "example.tool".into(),
+                        description: "example".into(),
+                        parameters: vec![],
+                        builtin: false,
+                        additional_properties: None,
+                    },
+                    McpToolScope::Global,
+                )
+                .with_input_schema(Some(
+                    json!({"type":"object", "properties":{"custom":{"type":"string"}}}),
+                )),
+            ])
+        }
+        fn dynamic_mcp_tool_definitions(
+            &self,
+        ) -> Result<Option<Arc<Vec<McpToolDefinition>>>, OrbitError> {
+            if self.0 {
+                Ok(Some(Arc::new(self.list_mcp_tool_definitions()?)))
+            } else {
+                Ok(None)
+            }
+        }
+        fn call_tool(&self, _: &str, _: Value, _: ToolSessionContext) -> Result<Value, OrbitError> {
+            Ok(json!({"machine_id":"hm_local", "workspaces":[]}))
+        }
+    }
+    for dynamic in [false, true] {
+        let probe = InProcessDestinationProbe::new(
+            Arc::new(SchemaHost(dynamic)),
+            ToolSessionContext::default(),
+        );
+        let mut route = probe
+            .open_route(&Destination::local("hm_local", "local"))
+            .expect("open local route");
+        for name in ["example.tool", "example_tool"] {
+            assert!(
+                route
+                    .supports_tool_argument(name, "custom")
+                    .expect("schema lookup")
+            );
+            assert!(
+                !route
+                    .supports_tool_argument(name, "missing")
+                    .expect("schema lookup")
+            );
+        }
+        assert!(
+            !route
+                .supports_tool_argument("example.other", "custom")
+                .expect("schema lookup")
+        );
     }
 }

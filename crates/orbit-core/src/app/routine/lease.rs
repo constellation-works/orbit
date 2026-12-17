@@ -15,7 +15,9 @@ pub(super) fn sweep_owner_lease_lifetimes(
             skipped_workspaces.insert(workspace.name.clone());
             continue;
         }
-        if let Err(error) = orbit_runtime::task_pr_forge::sweep_lease_lifetimes(runtime, deadline) {
+        if let Err(error) =
+            orbit_runtime::task_pr_forge::sweep_lease_lifetimes(runtime.host(), deadline)
+        {
             tracing::warn!(workspace = %workspace.name, %error, "sweep.lease_lifetimes_failed");
         }
     }

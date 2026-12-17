@@ -9,7 +9,7 @@ use super::*;
 
 #[test]
 fn settlement_records_each_superseded_pr_and_keeps_unrelated_prs_open() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "task_external_merge::pr_supersession::settlement_records_each_superseded_pr_and_keeps_unrelated_prs_open",
     ) {
         return;
@@ -60,7 +60,7 @@ fn settlement_records_each_superseded_pr_and_keeps_unrelated_prs_open() {
         for number in [11, 13] {
             let comment = &state.closure_comments[&number];
             assert!(comment.contains("superseded by #12"), "{comment}");
-            let history = task::get_task_history(&fx.runtime, &task).unwrap();
+            let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
             let entries = history
                 .iter()
                 .filter(|entry| entry.event == "pull_request_closed")

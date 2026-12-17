@@ -2,16 +2,22 @@
 
 ## What attention lists
 
-`orbit attention` / `orbit.attention` is a read-only derived view. It lists
-`pilot_warning`, `pilot_hold`, `blocked`, `decision_open`, `review_waiting`,
-`review_delivery_stalled`, `run_failed`,
-`run_stuck`, `claim_stale`, `delivery_stale_base`, `ci_red`, `friction_untriaged`,
-`host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
-`drain_breaker_open`, `held_ready` and `provider_limit_wait`.
+`orbit attention` / `orbit.attention` is a read-only derived view. Task-level
+kinds are `pilot_warning`, `pilot_hold`, `blocked`, `decision_open`,
+`review_waiting`, `review_delivery_stalled`, `merge_settlement_refused`,
+`held_ready`, `provider_limit_wait`, `final_recovery_wait`, `parked_lock`,
+`act_open` and `act_failed`.
+
+Runtime, record and host kinds are `run_failed`, `run_stuck`, `claim_stale`,
+`delivery_stale_base`, `ci_red`, `friction_untriaged`, `host_unhealthy`,
+`notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused` and
+`drain_breaker_open`.
+
+A `pilot_warning` has `detail.held: true` and stays low severity when the task has `no-auto-approve`, `no-drain`, or a recorded hold. A task assigned to a configured human crew emits no `pilot_warning` item at all; `orbit task list --pilot-warnings` still lists it. Filter the held items out when looking for actionable warnings; other pilot warnings have `detail.held: false` and retain their normal severity and age escalation.
 
 For `run_stuck`, `detail.owner_liveness` is `alive`, `stopped`, or `unknown`; `unknown` means the owner cannot be judged, not that it is alive or dead. `current_step_source` identifies a `step_row`, `audit`, or `none`; see [runtime kinds](attention-kinds.md#runtime-kinds).
 
-Reading it never dispatches or approves work. Open decisions fold into the hold, block or review they decide. `next` suggests a command and, when available, its exact tool/input; `needs` names arguments the operator must supply.
+Reading it never dispatches or approves work. Open decisions fold into the hold, block or review they decide; open act requests appear separately as `act_open` (never folded into `decision_open`) across every registered host, carrying the request id and linking to `orbit decision show <id>`, and disappear once answered. `next` suggests a command and, when available, its exact tool/input; `needs` names arguments the operator must supply.
 
 `review_delivery_stalled` names the owner-side PR, blocker and next action
 when landing stopped or its current head has been conflicting or failing a
@@ -70,11 +76,13 @@ To wait without spending a model turn, mint a grant on a read and block in the s
 
 The grant lasts two hours, covers only the workspaces that read named, and gives agent-level reads (operator kinds stay `degraded`); a shell without one is refused with `capability_denied`, and so is a plain `orbit attention` that names `--workspace`, `--host` or `--all`: a selector is not a capability.
 
-Exit `0`: new items, printed with the next cursor. Exit `3`: timeout with no
-change. Exit `4`: the `degraded` set changed. Exit `5`: the final read before
-the deadline failed, either every read failed or only the last one after earlier
-reads succeeded. No envelope is printed and the `wait` record carries the error,
-so exit `5` alone does not show that every poll failed.
+Exit `0`: a nonempty attention delta is printed with the next cursor. It can
+contain new items or materially changed existing items, so it does not imply a
+new subject. Exit `3`: timeout with no change. Exit `4`: the `degraded` set
+changed. Exit `5`: the final read failed before the deadline, either every read
+failed or only the last one after earlier reads succeeded. No envelope is
+printed and the `wait` record carries the error, so exit `5` alone does not show
+that every poll failed.
 
 A timeout still lists `degraded`, and `wait.all_sources_readable` is false while
 any source is unreadable: not all-clear. Re-mint when the grant expires.
@@ -83,4 +91,4 @@ any source is unreadable: not all-clear. Re-mint when the grant expires.
 
 These values are fixed in code, not settings: `cursor_ttl_hours=24`, `age_bump_hours=[24,72]`, `run_window_hours=48`, `run_stuck_after_minutes=120`, `ci_cache_seconds=60`, `source_timeout_seconds=10`, `fanout_budget_seconds=20`, `per_workspace_item_cap=200`.
 
-The former `attention.*` keys are removed: they load only as ignored keys (recognised until 2026-12-08), `orbit config get`/`set` refuse them, and there is no config readback for them; delete them from config. Querying attention changes none of these fixed values.
+The former `attention.*` keys are removed: they are ordinary unknown settings, `orbit config get`/`set` report an unknown key, and there is no config readback for them; delete them from config. Querying attention changes none of these fixed values.

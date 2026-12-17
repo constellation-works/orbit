@@ -46,9 +46,9 @@ comments and handoffs; quote a legacy ID with its workspace
 (`<workspace>:<monthly-id>`).
 
 Every issued monthly ID stays a permanent alias of its canonical ID. Agents
-write them through `orbit.friction` (actions `add` and `update`) and read them
-through `orbit.search` (kind `friction`); the `orbit friction` CLI serves
-people.
+write them through `orbit.friction` (actions `add` and `update`), read them
+through `orbit.search` (kind `friction`), and get rates from `orbit.friction`
+action `stats`; the `orbit friction` CLI serves people.
 
 Any
 `.orbit/frictions/` markdown tree is legacy evidence, and editing a file there
@@ -58,7 +58,7 @@ cannot change what a read returns. Creation is durable; `update` can replace the
 orbit tool run orbit.friction --input '{"action":"add",
   "title": "<the surface and the failure, max 120 chars>",
   "body": "<what happened, where, and why it caused friction>",
-  "tags": ["<tag>"], "during_task": "<optional task id>",
+  "tags": ["<tag>"], "during_task": "<optional task id>"
 }'
 ```
 

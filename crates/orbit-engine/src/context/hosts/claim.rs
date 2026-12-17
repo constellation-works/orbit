@@ -1,5 +1,19 @@
 //! Trusted claim execution and owner-side handoff landing types.
 
+/// The claim a claimed worker process executes, resolved once from the
+/// process's role. An operator or drain-owner process has none.
+///
+/// It names only what the engine decides from: which run the worker is bound
+/// to and which task its claim names. The worker invocation itself stays with
+/// the runtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerClaim {
+    /// The one run this worker executes.
+    pub run_id: String,
+    /// The task the claim names.
+    pub task_id: String,
+}
+
 /// Trusted execution facts for one claimed distributed leaf [ORB-12616].
 ///
 /// The runtime resolves every field from its own process worker binding and
@@ -34,6 +48,8 @@ pub struct ClaimExecutionContext {
 /// candidate to look for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandoffLandingContext {
+    /// The current candidate-scoped landing authorization is an operator approval.
+    pub operator_approved: bool,
     pub handoff_id: String,
     pub task_id: String,
     pub claim_id: String,

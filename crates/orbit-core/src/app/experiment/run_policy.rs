@@ -5,14 +5,15 @@ use orbit_config::{CrewPoolEntry, canonical_crew_pool_entries};
 use serde_json::Value;
 
 use super::definition::ExperimentOverlay;
-use crate::OrbitRuntime;
-use crate::application::contracts::ExperimentCrewPool;
+use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::unit::crew_pool;
+use crate::unit::crew_pool::ExperimentCrewPool;
 
 /// Freeze a claimed leaf's treatment once on the executing host. Its
 /// pipeline state retains both the draw and any availability deviation.
 pub(crate) fn install_claimed_experiment_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &mut Value,
 ) -> Result<(), OrbitError> {
     let leaf = crate::app::run::current_claimed_leaf(rt)?;
@@ -67,7 +68,7 @@ pub(crate) fn install_claimed_experiment_crew(
         not_before: None,
     };
     input["auto_crew_pools"] =
-        serde_json::to_value(crew_pool::auto_crew_pools_for_input(rt, input)?)
+        serde_json::to_value(crew_pool::auto_crew_pools_for_input(rt.host(), input)?)
             .map_err(|error| OrbitError::Execution(format!("serialize crew pools: {error}")))?;
     // The owner writes the leaf's crew back to its task when it settles.
     let writes = crew_pool::capture_task_crew_selection(
@@ -82,7 +83,7 @@ pub(crate) fn install_claimed_experiment_crew(
 
 /// Existing assignments only: eligibility must never enroll a task.
 pub(crate) fn experiment_crew_pool(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
 ) -> Result<Option<ExperimentCrewPool>, OrbitError> {
     let capture = super::capture::existing_task_experiment_capture(rt, task_id)?;
@@ -103,7 +104,8 @@ pub(crate) fn experiment_crew_pool(
                     weight: member.weight,
                 })
                 .collect::<Vec<_>>();
-            let entries = canonical_crew_pool_entries(&entries, rt.settings().crews(), &source)?;
+            let entries =
+                canonical_crew_pool_entries(&entries, rt.base().settings().crews(), &source)?;
             return Ok(Some(ExperimentCrewPool {
                 entries,
                 source,
@@ -120,7 +122,7 @@ pub(crate) fn experiment_crew_pool(
 /// registry member may run all population tiers. Host filters still apply
 /// at admission, where the executing host is known.
 pub(crate) fn validate_experiment_crews(
-    rt: &OrbitRuntime,
+    rt: &Host,
     name: &str,
     arms: &[(String, ExperimentOverlay)],
 ) -> Result<(), OrbitError> {
@@ -145,7 +147,7 @@ pub(crate) fn validate_experiment_crews(
                     orbit_types::identity::human_crew_refusal(&source, &human.name),
                 ));
             }
-            canonical_crew_pool_entries(&entries, rt.settings().crews(), &source)?;
+            canonical_crew_pool_entries(&entries, rt.base().settings().crews(), &source)?;
             for member in &entries {
                 rt.resolve_crew_for_task(Some(&member.name), None)?;
             }

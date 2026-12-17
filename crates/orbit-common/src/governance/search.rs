@@ -21,6 +21,7 @@ pub const SEARCH: NounSpec<SearchVerb> = NounSpec {
     cli_groups: &[],
     operations: SEARCH_OPERATIONS,
 };
+
 const KINDS: &[EnumValue] = &[
     EnumValue::plain("task"),
     EnumValue::plain("friction"),
@@ -50,7 +51,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
             ParamType::String,
             "Search terms (optional if `kind: friction`).",
             CliArgKind::Positional,
-            "Tasks match non-adjacent terms: all terms first, then partial matches by term count and BM25. Frictions match a case-insensitive substring",
+            "Search terms: tasks match non-adjacent terms, frictions a substring\n\nTasks match all terms first, then partial matches by term count and BM25. Frictions match a case-insensitive substring",
         )),
         defaulted(
             both(
@@ -68,7 +69,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 ParamType::Integer,
                 "Max results, <=1000. Omitted or 0 uses the default: 10, or 1000 for a friction listing (`kind: friction` with no `query`).",
                 flag("limit"),
-                "Maximum total results returned (across all kinds when --kind all; round-robin per kind to ensure fair representation). 0 uses the default: 10",
+                "Maximum total results returned; 0 uses the default: 10\n\nCounted across all kinds when --kind all, round-robin per kind to ensure fair representation",
             ),
             "10",
         ),
@@ -81,6 +82,16 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 "Filter by tag (AND semantics). Applies to task and friction results; decision requests carry no tags",
             ),
             &["tags"],
+        ),
+        aliased(
+            both(
+                "exclude_tag",
+                ParamType::StringList,
+                "Drop hits carrying any listed tag; `ns:*` drops a namespace.",
+                list_flag("exclude-tag", Some("TAGS")),
+                "Drop results carrying any of these tags\n\nAn entry ending in :* drops every tag in that namespace, e.g. auto-task:*. Matching ignores case. Composes with --tag; a tag in both is refused. Applies to task and friction results; decision requests carry no tags",
+            ),
+            &["exclude_tags"],
         ),
         both(
             "all",
@@ -95,7 +106,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 ParamType::StringList,
                 "Per-kind status tokens (e.g. `task:open`).",
                 list_flag("status", None),
-                "Explicit per-kind status override, e.g. task:open,friction:open,decision:superseded. task:open covers proposed/backlog/in-progress/review/blocked. Overrides --all for the named kind",
+                "Explicit per-kind status override, e.g. task:open,friction:open\n\nAlso decision:superseded. task:open covers proposed/backlog/in-progress/review/blocked. Overrides --all for the named kind",
             ),
             &["statuses"],
         ),
@@ -204,6 +215,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
         ),
     ],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -223,6 +235,7 @@ operation_registry! {
 const fn flag(long: &'static str) -> CliArgKind {
     CliArgKind::flag(long)
 }
+
 const fn list_flag(long: &'static str, value_name: Option<&'static str>) -> CliArgKind {
     CliArgKind::Flag {
         long,

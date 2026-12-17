@@ -26,11 +26,13 @@ Use this kind only for this refusal; a failing check or a missing prerequisite
 is a different outcome. A reviewer whose step is refused the same way follows
 this too.
 
-The owner counts each distinct failed run or claimed release in one per-task
-upgrade-readmission episode shared across hosts. The first two qualifying
-refusals return the task to `backlog` under history event
-`upgrade_pending_requeued`. For a claimed leaf, the settlement also has phase
-`revoked` and `last_event` `upgrade_pending_requeued`.
+The owner counts each distinct held owner run (`upgrade_pending`) or claimed
+release in one per-task upgrade-readmission episode shared across hosts. An
+owner-local `upgrade_pending` run ends `held` (`upgrade_pending`), not
+`failed`. The first two qualifying refusals return the task to `backlog`
+under history event `upgrade_pending_requeued`. For a claimed leaf, the
+settlement also has phase `revoked` and `last_event`
+`upgrade_pending_requeued`.
 
 The third qualifying refusal blocks the task with its candidate kept under
 `upgrade_readmission_exhausted`; a claimed settlement has phase `failed` and
@@ -64,9 +66,9 @@ then uses `upgrade_readmission_exhausted`; the settlement's
 `release.budget_exhausted: true` marks the claim-budget cutoff, and there is no
 second `claim_release_budget_exhausted` event.
 
-An owner `task_pr_pipeline` run spends no claim-release budget. Its first two
-qualifying refusals return the task to `backlog` under
-`upgrade_pending_requeued`; the third blocks it under
+An owner `task_pr_pipeline` run spends no claim-release budget. The run ends
+`held` with `upgrade_pending`. Its first two qualifying refusals return the
+task to `backlog` under `upgrade_pending_requeued`; the third blocks it under
 `upgrade_readmission_exhausted`. The owner pipeline commits the candidate and
 pushes it to `refs/orbit/candidates/<task-id>/<run-id>` on `origin`, without
 opening a pull request.
@@ -74,8 +76,10 @@ opening a pull request.
 An episode ends only when the task moves to `review` or `done`, or an operator
 records `upgrade_readmission_reset`. Requeues, probes, waiting and time do not
 end it. To reset an exhausted episode, confirm `orbit doctor` reports the
-upgrade settled, then an operator runs `orbit task requeue <task-id> --reason
-'<why>'`.
+upgrade settled, then requeue the task (`orbit task requeue <task-id> --reason
+'<why>'` from an operator shell, or from an agent session raise
+`orbit.task.recover` action `requeue` as an `orbit` act via `orbit.decision`
+action `raise`).
 
 Requeue rechecks that the installed binary is compatible with live Orbit
 processes and that no upgrade is waiting to switch the store generation. If the
@@ -187,7 +191,7 @@ kind `finding_invalid` and the same evidence instead.
 Before attempting or claiming a sandbox deferral, read and follow this
 subsection.
 
-Only a required affected-test gate may qualify, and it must exit 0 while
+Only a required affected-test gate or a required `orbit plugin test` gate in a macOS worker may qualify, and it must exit 0 while
 printing only notices for tests whose nested sandbox the agent lane refuses:
 `DEFERRED: agent lane sandbox cannot nest Bubblewrap:` on Linux, `SKIP:
 sandbox-exec cannot apply a profile:` on macOS, or `DEFERRED: ps denied:` on a
@@ -210,8 +214,13 @@ notices. Return only the summary path in this handoff:
 {"deferred_sandbox_validation":{"summary":".orbit/tmp/<file>.json"}}
 ```
 
-Do not add other output keys. Orbit derives and checks the record from the
-summary, including that the command is a required gate, the exit status is 0,
+The deferral field contains only `summary`; do not add other keys inside it.
+For a verified Bubblewrap partial, also return a sibling `unmet_criteria` entry
+with `status: "partial"`, `owed_to: "bubblewrap_tests"` and the exact deferred
+nextest identities in `bubblewrap_tests`. See
+[pipeline evidence](task-fields-delivery-criteria.md#unmet-criteria-owed-to-pipeline-evidence).
+
+Orbit derives and checks the record from the summary, including that the command is a required gate, the exit status is 0,
 tests ran, the base matches, and every notice is eligible for this lane. Orbit
 runs one refusal probe for each notice kind; every probe must refuse.
 
@@ -220,10 +229,26 @@ replays the gate outside the agent sandbox before delivery, and the replay must
 run tests without deferral. In the execution summary, name the gate, summary
 path and notices, and mark the deferred coverage `not_run`, never passed.
 
-A required `orbit plugin test` gate in a macOS worker must also set
-`ORBIT_VALIDATION_GATE` to the gate exactly as configured and
-`ORBIT_VALIDATION_BASE` to `input.base_sha`. Without both values, the route
-fails with `validation_route_unavailable` and runs no case.
+A required `orbit plugin test` gate in a macOS worker defers only when its
+backend needs a Seatbelt profile and the lane's Seatbelt apply probe reports
+a nested refusal. In that nested-refusal case the run must also set
+`ORBIT_VALIDATION_SUMMARY`, `ORBIT_VALIDATION_GATE` to the gate exactly as
+configured, and `ORBIT_VALIDATION_BASE` to `input.base_sha`.
+
+A missing summary, a missing gate, or a missing base value there fails the
+route with `validation_route_unavailable` and runs no case instead of
+deferring. `ORBIT_REQUIRE_SANDBOX_EXEC=1` refuses there instead of deferring
+too.
+
+Outside that case — an unsandboxed (`sandbox: none`) backend, a lane where
+the probe applies or the host is not macOS, or a lane where the probe
+reports an absent or broken wrapper — the run executes its normal fail-closed
+conformance and missing variables cause no refusal.
+
+An absent or broken wrapper is not a nested refusal and cannot qualify for
+deferral: the confined backend spawn refuses an absent or non-executable
+trusted wrapper, and any other spawn or profile failure stays a conformance
+failure.
 
 No other check can be deferred. This includes a nonzero exit, any other `SKIP:`
 or `skipping` notice, a gate that ran or selected no tests, a notice for a

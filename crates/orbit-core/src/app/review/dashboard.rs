@@ -15,8 +15,8 @@ use super::{DashboardAction, DashboardWrite, DashboardWritten, ReviewLandingDisp
 use crate::Core;
 use crate::app::exec::{DashboardOrigin, DashboardRow, Operation};
 use crate::app::port::ReviewLandingDispatch;
+use crate::app::review::operator_input;
 use crate::app::task::with_task_write_provenance;
-use crate::application::operator_input;
 
 /// Actor recorded for a dashboard-authored owner decision. The dashboard is a
 /// human surface, so approval is attributed to a human even when the server
@@ -62,7 +62,7 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
         write,
     } = action;
     let (_, _, _, prepared) = prepare(write);
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let outcome = with_task_write_provenance(
         TaskWriteProvenance::new(Some(TaskWriteSurface::Web), write_caller),
         || match prepared {
@@ -78,7 +78,11 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
                 &format!("dashboard-approve:{handoff_id}:{request_id}"),
             ),
             PreparedWrite::Retry { request } => ReviewLandingDispatch(runtime)
-                .retry_handoff_as_operator(&runtime.workspace_id()?, &request, OPERATOR_ACTOR)
+                .retry_handoff_as_operator(
+                    &runtime.base().workspace_id()?,
+                    &request,
+                    OPERATOR_ACTOR,
+                )
                 .map(|(response, _)| response),
             PreparedWrite::Revoke {
                 handoff_id,
@@ -86,7 +90,7 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
                 reason,
                 request_id,
             } => super::handoff::revoke_handoff_as_operator(
-                runtime,
+                runtime.host(),
                 &handoff_id,
                 &expected,
                 OPERATOR_ACTOR,
@@ -113,7 +117,7 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
     );
     Ok(match outcome {
         Ok(value) => DashboardWritten::Applied(value),
-        Err(error) => match super::handoff::handoff_console_refusal(runtime, &error) {
+        Err(error) => match super::handoff::handoff_console_refusal(runtime.base(), &error) {
             Some(refusal) => DashboardWritten::Refused {
                 refusal,
                 message: error.to_string(),

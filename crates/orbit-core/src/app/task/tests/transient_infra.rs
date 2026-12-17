@@ -13,13 +13,14 @@ use serde_json::json;
 
 use super::task::{enter_isolated_child, test_runtime};
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::TaskAddParams;
 use crate::app::task::params::TaskRecordUpdateParams;
 use crate::app::task::records::TaskRecords;
 use crate::app::task::transient_infra::PRESERVATION_FAULT;
-use crate::application::contracts::EngineHostPort;
 
 const SECRET_PASSWORD: &str = "supersecretpassword";
+
 const SECRET_TOKEN: &str = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
 
 #[test]
@@ -42,6 +43,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
     )
     .expect("add task");
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
@@ -72,6 +74,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
         }),
     });
     runtime
+        .stored()
         .stores()
         .jobs()
         .write_run_state(&run.run_id, &state)
@@ -93,6 +96,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
         class: TransientInfrastructure::StoreLocked,
     };
     runtime
+        .stored()
         .stores()
         .task_records()
         .update(
@@ -101,6 +105,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
                 actor: "system".into(),
                 append_history: vec![
                     TaskHistoryEntry {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         event: TRANSIENT_INFRA_BLOCKED_EVENT.into(),
@@ -113,6 +118,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
                         caller: None,
                     },
                     TaskHistoryEntry {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         event: "final_recovery_decided".into(),
@@ -154,7 +160,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
     task::requeue_cleared_transient_infra_blocks(&runtime)
         .expect("deferral is recorded, not fatal");
 
-    let history = task::get_task_history(&runtime, &task.id).expect("history");
+    let history = task::get_task_history(runtime.stored(), &task.id).expect("history");
     let note = history
         .iter()
         .rev()

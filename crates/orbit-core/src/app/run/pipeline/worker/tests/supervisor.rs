@@ -18,11 +18,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use super::super::super::wait::{sleep_until_worker_exit, worker_exits_seen};
-use super::super::command::WorkerCommandConfig;
-use super::super::supervisor::{PipelineRunHost, PipelineWorkerSupervisor};
-use super::super::supervisor::{WorkerLaunchError, handoff_worker};
 use crate::app::run::SupervisedRuns;
+use crate::app::run::pipeline::wait::{sleep_until_worker_exit, worker_exits_seen};
+use crate::app::run::pipeline::worker::command::WorkerCommandConfig;
+use crate::app::run::pipeline::worker::supervisor::{PipelineRunHost, PipelineWorkerSupervisor};
+use crate::app::run::pipeline::worker::supervisor::{WorkerLaunchError, handoff_worker};
 use crate::runtime::event_bus::EventLog;
 
 struct ReadFaultStore {
@@ -190,7 +190,7 @@ fn a_closed_observer_channel_stops_and_reaps_the_spawned_child() {
 
 #[test]
 fn store_read_faults_retain_supervision_and_reap_in_a_live_parent() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &store_read_faults_retain_supervision_and_reap_in_a_live_parent,
     )) {
         return;
@@ -372,7 +372,7 @@ sys.exit(7)
 
 #[test]
 fn a_sigterm_stopped_worker_keeps_its_rescue_candidate_before_terminalizing() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_sigterm_stopped_worker_keeps_its_rescue_candidate_before_terminalizing,
     )) {
         return;
@@ -437,7 +437,7 @@ fn a_sigterm_stopped_worker_keeps_its_rescue_candidate_before_terminalizing() {
 
 #[test]
 fn a_sigkilled_worker_keeps_its_rescue_candidate_before_terminalizing() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_sigkilled_worker_keeps_its_rescue_candidate_before_terminalizing,
     )) {
         return;

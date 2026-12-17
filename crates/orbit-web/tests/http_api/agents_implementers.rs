@@ -1014,6 +1014,7 @@ fn delivery_review_regressions_rank_crews_without_pre_landing_review() {
             for (index, id) in ids.iter().take(3).enumerate() {
                 fixture
                     .runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .write(|tx| {

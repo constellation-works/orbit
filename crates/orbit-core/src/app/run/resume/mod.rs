@@ -69,6 +69,12 @@ pub(crate) use source_repair::{
     source_repair_request, source_repair_retained_patch, stopped_native_settlement_proof,
     submit_delivery_recovery, unbound_publication_on_record_with, validate_source_repair_admission,
 };
-pub(super) use submit::submit_completion_repair_run;
+pub(crate) use submit::submit_drain_resume;
 pub use submit::submit_resume_run;
+pub(crate) use submit::{
+    DrainResume, MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecovery, merge_quota_recovery_now,
+};
 pub use submit::{ResumeSubmissionProfile, ResumeSubmissionReceipt};
+
+#[cfg(feature = "test-support")]
+pub use submit::with_merge_quota_recovery_time;

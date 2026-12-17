@@ -23,7 +23,7 @@ use orbit_types::workflow::{
     TASK_PILOT_ACTIVITY, tool_allowed, tools_allowed_by_disallow_list,
 };
 
-use super::super::super::dispatcher::DispatchError;
+use crate::activity_job::dispatcher::DispatchError;
 use crate::context::{Recovery, ResolvedActivityTools};
 
 /// Legacy-allowlist entry a deny-mode run stamps when its disallow list covers

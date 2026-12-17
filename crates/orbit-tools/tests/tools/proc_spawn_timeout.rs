@@ -103,7 +103,9 @@ fn timed_out_command_recommends_native_shell_transport() {
 #[test]
 fn activity_budget_lets_a_command_outlast_the_unscoped_ceiling() {
     use orbit_common::test_env::{SupervisorSeam, with_supervision_clock, with_supervisor_seam};
-    use std::{cell::Cell, rc::Rc, time::Instant};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::Instant;
 
     let root = tempfile::tempdir().expect("fixture root");
     let ready = root.path().join("ready");

@@ -16,7 +16,9 @@ Options:
           Reconciliation finalizes an orphaned pending or running run as interrupted, releases its task reservations, and settles with their owner the pull claims an ended drain or leaf left.
 
       --verbose
-          Also list the catalog layer of every job and activity reference; by default only references that did not resolve to a shipped definition
+          Also list the catalog layer of every job and activity reference
+          
+          By default only references that did not resolve to a shipped definition are listed.
 
   -h, --help
           Print help (see a summary with '-h')

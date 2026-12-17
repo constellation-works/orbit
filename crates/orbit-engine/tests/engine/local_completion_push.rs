@@ -276,6 +276,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for Host {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 completion_hold_rules: self.hold_rules.lock().expect("hold_rules").clone(),
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),
                 ..orbit_engine::RunSettings::default()
@@ -329,10 +330,6 @@ impl_test_host! {
 impl_test_host! { impl Recovery for Host {} }
 
 impl_test_host! { impl ReviewGate for Host {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for Host {}
-}
 
 #[test]
 fn completion_publishes_the_merged_base_when_the_remote_is_level() {
@@ -501,6 +498,105 @@ fn completion_stays_in_review_when_already_contained_publication_is_refused() {
             );
             assert_eq!(fx.host.status(), TaskStatus::Review);
             assert!(!fx.host.completed(), "completion is never reached");
+        },
+    );
+}
+
+#[test]
+fn remote_integration_protects_ignored_files_on_an_unheld_base() {
+    git_fixture::isolated(
+        module_path!(),
+        "remote_integration_protects_ignored_files_on_an_unheld_base",
+        || {
+            for collision in [true, false] {
+                let fx = Fixture::new("task.txt", "task\n");
+                std::fs::write(fx.repo.join("private.txt"), "tracked\n").unwrap();
+                git(&fx.repo, &["add", "private.txt"]);
+                git(&fx.repo, &["commit", "-m", "local private"]);
+                let local_main = fx.local("main");
+                git(&fx.repo, &["checkout", "-b", "side", "main^", "--"]);
+                let file = if collision {
+                    "private.txt"
+                } else {
+                    "unrelated.txt"
+                };
+                std::fs::create_dir_all(fx.repo.join(".git/info")).unwrap();
+                std::fs::write(fx.repo.join(".git/info/exclude"), format!("/{file}\n")).unwrap();
+                std::fs::write(fx.repo.join(file), "owner bytes\n").unwrap();
+                let moved = fx.push_from_another_host("other.txt", "other\n");
+                let result = orbit_engine::execute_deterministic_action(
+                    &fx.host,
+                    "git_push",
+                    &Value::Null,
+                    &json!({
+                        "workspace_path": fx.host.worktree,
+                        "branch": "main",
+                        "integrate_remote": true,
+                    }),
+                    false,
+                    &std::collections::HashMap::new(),
+                    None,
+                );
+                if collision {
+                    assert!(result.is_err(), "{result:?}");
+                    assert_eq!(git(&fx.repo, &["branch", "--show-current"]), "side");
+                    assert_eq!(fx.local("main"), local_main);
+                    assert_eq!(fx.remote("main"), moved);
+                    assert_eq!(fx.local("task-branch"), fx.task_commit);
+                } else {
+                    assert!(result.is_ok(), "{result:?}");
+                    assert_eq!(git(&fx.repo, &["branch", "--show-current"]), "main");
+                    assert_eq!(fx.remote("main"), fx.local("main"));
+                }
+                assert_eq!(
+                    std::fs::read_to_string(fx.repo.join(file)).unwrap(),
+                    "owner bytes\n"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn remote_integration_refuses_a_dirty_checkout_on_another_branch_without_switching_it() {
+    git_fixture::isolated(
+        module_path!(),
+        "remote_integration_refuses_a_dirty_checkout_on_another_branch_without_switching_it",
+        || {
+            let fx = Fixture::new("task.txt", "task\n");
+            let moved = fx.push_from_another_host("other.txt", "other\n");
+            let local_main = fx.local("main");
+            // No worktree holds `main`; the repo root sits on another branch
+            // with a tracked edit that does not conflict with `main`.
+            git(&fx.repo, &["checkout", "-b", "side"]);
+            std::fs::write(fx.repo.join("README.md"), "dirty\n").unwrap();
+            let failed = orbit_engine::execute_deterministic_action(
+                &fx.host,
+                "git_push",
+                &Value::Null,
+                &json!({
+                    "workspace_path": fx.host.worktree,
+                    "branch": "main",
+                    "integrate_remote": true,
+                }),
+                false,
+                &std::collections::HashMap::new(),
+                None,
+            );
+            let message = format!("{failed:?}");
+            assert!(failed.is_err(), "{message}");
+            assert!(message.contains("must be clean"), "{message}");
+            assert_eq!(
+                git(&fx.repo, &["rev-parse", "--abbrev-ref", "HEAD"]),
+                "side",
+                "the dirty checkout is never switched onto the base: {message}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(fx.repo.join("README.md")).unwrap(),
+                "dirty\n"
+            );
+            assert_eq!(fx.remote("main"), moved, "nothing was published");
+            assert_eq!(fx.local("main"), local_main, "the local base is unchanged");
         },
     );
 }

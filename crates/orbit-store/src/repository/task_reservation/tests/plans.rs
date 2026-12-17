@@ -5,7 +5,7 @@
 
 use rusqlite::Connection;
 
-use super::super::rows::{
+use crate::repository::task_reservation::rows::{
     HOLDS_PATHS, LEASE_ROWS, TASK_RESERVATION_ROWS, reservation_scope_clause,
 };
 use crate::{Store, TaskReservationScope};

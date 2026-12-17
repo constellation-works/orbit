@@ -19,7 +19,7 @@ the notices in scope; a notice never widens a resident's rights (see
 [Manager](manager-mandates.md) and [Resident cycle](resident-cycle-act.md)). The workspace owner
 holds it.
 
-`orbit.notice.post` takes `kind` and `title` (at most 120 characters), and
+`orbit.notice.post` takes `kind` and `title` (at most 120 characters, never a placeholder), and
 optionally `body`, `scope` (`workspace`, the default, or `global`),
 `dedupe_key`, `linked_task`, `close_on_linked_done` (default true with a link),
 `evidence` (up to 8 `{type, value}`, type `task`, `run`, `friction`,
@@ -50,10 +50,26 @@ terms: it may also post `warn`, needs no linked task or evidence, and keeps one
 `info` status line under `resident:<mandate>:status` whose expiry Orbit sets to
 twice the mandate's heartbeat (naming an expiry there is refused).
 
-Each post of a resident's notice renews it: a warn lasts 72 h from the post, at
-most 168 h. An omitted key on a resident's warn is `resident:<mandate>:` plus
+A resident warning lasts 72 h by default, at most 168 h. Within 24 h of its
+last update, a restatement with the same title and evidence, scope and linked
+task when specified, and body unless evidence is cited is suppressed only
+when its expiry request also matches the latest write.
+
+Compare the request as sent: the relative `expires_in_hours` value or absolute
+`expires_at` value; do not compare a relative request with the instant it
+resolves to. An unchanged request leaves `expires_at`, `updated_at` and
+reports unchanged. A changed, valid relative or absolute expiry request is
+applied as an ordinary post and counts another report, even when the ask and
+evidence stay the same.
+
+After 24 h, a valid restatement is an ordinary post and counts another report.
+Change the title when the ask changes. When a warning cites a decision, the
+sweep checks its answer and any required applications before closing it, even
+if a linked task is already done.
+
+An omitted key on a resident's warn is `resident:<mandate>:` plus
 the usual derived key. Keys under `resident:` are refused for every other
-poster. Its limits are 10 open non-status notices per mandate, with its
+poster. Its limits are 10 open non-status asks per mandate (a warn and the incident it escalated into count as one), with its
 mandatory status line exempt from that count.
 
 All open notices, including the status line, count toward the 20-per-workspace
@@ -72,10 +88,13 @@ count) and 30 per orchestrator crew per hour.
 
 Other refusals:
 `notice_scope_refused`, `notice_kind_refused`, `notice_evidence_required`,
-`notice_close_refused`, `notice_not_found` and `notice_invalid_field`; a replica
-refuses every notice tool, reads included, with `capability_refused` — address
-the owner by its federated selector instead, and a managed agent on a follower
-posts through its worker binding's owner route.
+`notice_close_refused`, `notice_not_found` and `notice_invalid_field` (an
+unlisted evidence type, which the refusal answers with the list, or a
+placeholder title such as `{{title}}` or `TBD`).
+
+A replica refuses every notice tool, reads included, with
+`capability_refused`: address the owner by its federated selector instead. A
+managed agent on a follower posts through its worker binding's owner route.
 
 A `linked_task` must be a task
 the home owner holds, in the home or another of its workspaces; a task on
@@ -129,6 +148,6 @@ for the operator includes the history. Status is computed when read: closed,
 then linked task done, then expired, else open.
 
 The CLI mirrors the tools: `orbit notice post --kind <k> --title <t> [--body <text> | --body-file <path>]
-[--scope global] [--link <task>] [--keep-after-done] [--evidence type=value]
+[--scope global] [--link <task>] [--dedupe-key <key>] [--keep-after-done] [--evidence type=value]
 [--host <machine>] [--expires-in <hours> | --expires-at <time>]`, `close <id>
 --reason <why>` (or `--dedupe-key`), `list` and `show <id>`, all with `--json`.

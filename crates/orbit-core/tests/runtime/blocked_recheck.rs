@@ -19,7 +19,7 @@ use serde_json::json;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use super::recovery_fixture::{Fixture, fixture};
+use super::recovery_fixture::{Fixture, fixture, fixture_with_config};
 
 /// A forge whose only pull request, #17, is merged (or not) as configured.
 struct MergeForge {
@@ -70,7 +70,7 @@ fn a_blocked_task_whose_pull_request_merged_externally_settles_without_an_agent(
     let forge = Arc::new(MergeForge {
         merged: Mutex::new(None),
     });
-    fx.runtime = fx.runtime.clone().with_task_pr_forge(forge.clone());
+    fx.runtime = orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge.clone());
     assert!(task::recheck_blocked_tasks(&fx.runtime).unwrap().is_empty());
     assert_eq!(fx.status(&task), "blocked");
 
@@ -88,7 +88,7 @@ fn a_blocked_task_whose_pull_request_merged_externally_settles_without_an_agent(
     assert_eq!(fx.status(&task), "done");
 
     // The settlement records why in history, once.
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     let rechecked = history
         .iter()
         .filter(|entry| entry.event == "blocked_task_rechecked")
@@ -131,11 +131,8 @@ impl TaskPrForge for GreenForge {
             },
             head_sha: self.head.clone(),
             conflicting: false,
-            failed_required_checks: Vec::new(),
-            pending_required_checks: Vec::new(),
             passed_required_checks: vec!["CI".into()],
-            unreported_required_checks: Vec::new(),
-            requires_status_checks: None,
+            ..PullRequestBlockers::default()
         }))
     }
 
@@ -185,6 +182,7 @@ fn record_base_red(fx: &Fixture, task: &str, head: &str, storage: BaseRedStorage
         task,
         TaskAutomationUpdate {
             append_history: vec![TaskHistoryEntry {
+                actor: None,
                 at: chrono::Utc::now(),
                 by: "system".into(),
                 event: PR_AUTO_FIX_BASE_RED_EVENT.into(),
@@ -225,9 +223,12 @@ fn run_blocks(fx: &Fixture, task: &str, base_red_head: Option<&str>, storage: Ba
 
 fn green_fixture(head: &str) -> Fixture {
     let mut fx = fixture();
-    fx.runtime = fx.runtime.clone().with_task_pr_forge(Arc::new(GreenForge {
-        head: head.to_string(),
-    }));
+    fx.runtime = orbit_core::runtime::with_task_pr_forge(
+        fx.runtime.clone(),
+        Arc::new(GreenForge {
+            head: head.to_string(),
+        }),
+    );
     fx
 }
 
@@ -238,7 +239,7 @@ fn a_base_red_block_on_the_current_head_requeues_once_the_checks_pass() {
         fx.record_pull_request(&task, 17);
         run_blocks(&fx, &task, Some(HEAD), storage);
 
-        let before = task::get_task_history(&fx.runtime, &task).unwrap();
+        let before = task::get_task_history(fx.runtime.stored(), &task).unwrap();
         let held = before
             .iter()
             .find(|entry| entry.event == PR_AUTO_FIX_BASE_RED_EVENT)
@@ -252,7 +253,7 @@ fn a_base_red_block_on_the_current_head_requeues_once_the_checks_pass() {
         assert_eq!(settled.len(), 1, "{settled:?}");
         assert_eq!(settled[0].kind, RecheckKind::ChecksGreen);
         assert_eq!(fx.status(&task), "backlog");
-        let history = task::get_task_history(&fx.runtime, &task).unwrap();
+        let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
         let retained = history
             .iter()
             .find(|entry| entry.event == PR_AUTO_FIX_BASE_RED_EVENT)
@@ -309,8 +310,211 @@ fn a_block_that_base_red_history_did_not_cause_stays_blocked_with_green_checks()
     }
 }
 
+fn superseded_delivery_attempts_are_archived_before_recovery() {
+    use orbit_core::app::task::{TaskAddOptions, TaskAddParams};
+    use orbit_types::workflow::automation::{
+        AcceptedCoverage, AutomationState, BatchAttempt, BatchState, CoverageBatch, CoverageClass,
+        SourceRevision, attempt_action_key,
+    };
+
+    for case in ["backoff", "minted", "receipt", "current", "exhausted"] {
+        let mut fx = fixture_with_config(
+            r#"
+[workflow]
+default_crew = "implementer"
+[workflow.purpose_crews]
+final_recovery = ["implementer"]
+[crews.implementer]
+model = "implementer-model"
+provider = "codex"
+backend = "cli"
+"#,
+        );
+        fx.runtime = orbit_core::runtime::with_automation_machine_identity(
+            fx.runtime.clone(),
+            Some("fixture-machine".into()),
+        );
+        let batch_id = format!("batch-{case}");
+        let key = attempt_action_key(&batch_id, 1);
+        let (old, _) = task::add_task_with_options(
+            &fx.runtime,
+            TaskAddParams {
+                title: "Delivery automation attempt".into(),
+                tags: vec!["auto-task:fixture".into()],
+                system_created: true,
+                ..Default::default()
+            },
+            TaskAddOptions {
+                action_key: Some(&key),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        fx.update(json!({"id": old.id, "plan": "Do the review."}));
+        fx.update(json!({"id": old.id, "status": "backlog"}));
+        run_blocks(&fx, &old.id, None, BaseRedStorage::Typed);
+        let consumer =
+            orbit_core::app::automation::consumer_key(fx.runtime.stored(), "auto-task", "fixture")
+                .unwrap();
+        let rev = SourceRevision {
+            commit: "base".into(),
+            tree: "tree".into(),
+        };
+        let now = chrono::Utc::now();
+        let current = matches!(case, "current" | "exhausted");
+        let attempt = BatchAttempt {
+            batch: CoverageBatch {
+                schema_version: 1,
+                id: batch_id.clone(),
+                consumer: consumer.clone(),
+                epoch: "epoch".into(),
+                repository: "repo".into(),
+                branch: "main".into(),
+                coverage: CoverageClass::LandedCodeReviewV1,
+                from_exclusive: rev.clone(),
+                through_inclusive: rev.clone(),
+                commits: vec![],
+                deliveries: vec![],
+                exclusions: vec![],
+                created_at: now,
+                max_attempts: 2,
+                retry_until: now + chrono::Duration::hours(1),
+                security: None,
+            },
+            input_digest: "digest".into(),
+            attempt: if current { 1 } else { 2 },
+            action_key: attempt_action_key(&batch_id, if current { 1 } else { 2 }),
+            action_id: if current {
+                Some(old.id.clone())
+            } else if case == "minted" {
+                Some("retry-task".into())
+            } else {
+                None
+            },
+            state: if case == "exhausted" {
+                BatchState::Exhausted
+            } else if case == "minted" {
+                BatchState::Admitted
+            } else {
+                BatchState::Claimed
+            },
+            reason: None,
+            retry_after: Some(now + chrono::Duration::minutes(5)),
+            reissue: None,
+        };
+        let state = AutomationState {
+            members: None,
+            consumer: consumer.clone(),
+            epoch: "epoch".into(),
+            trigger: None,
+            repository: "repo".into(),
+            branch: "main".into(),
+            generation: 0,
+            baseline: rev.clone(),
+            observed: rev.clone(),
+            covered: rev,
+            pending_commits: vec![],
+            pending: vec![],
+            waived: vec![],
+            excluded: vec![],
+            unresolved: Default::default(),
+            associations: Default::default(),
+            lookup_retries: Default::default(),
+            risk_classifications: Default::default(),
+            security_lookahead: None,
+            active: if case == "receipt" {
+                None
+            } else {
+                Some(attempt)
+            },
+            stall: None,
+        };
+        let retry_id = if case == "receipt" {
+            let key2 = attempt_action_key(&batch_id, 2);
+            let (retry, _) = task::add_task_with_options(
+                &fx.runtime,
+                TaskAddParams {
+                    title: "Retry".into(),
+                    system_created: true,
+                    ..Default::default()
+                },
+                TaskAddOptions {
+                    action_key: Some(&key2),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            Some(retry.id)
+        } else {
+            None
+        };
+        let store = fx.runtime.stored().sqlite_store().unwrap();
+        store
+            .write(|tx| {
+                tx.automation().insert_state(&state)?;
+                if let Some(retry_id) = &retry_id {
+                    // Older receipts must remain discoverable beyond the first page.
+                    for index in 0..101 {
+                        tx.automation().insert_receipt(
+                            &state,
+                            &AcceptedCoverage {
+                                batch_id: format!("unrelated-{index}"),
+                                action_id: "other".into(),
+                                input_digest: "digest".into(),
+                                evidence_digest: "digest".into(),
+                                evidence: vec![],
+                                evidence_reference: "fixture".into(),
+                                submitted_by: "fixture".into(),
+                                accepted_at: now + chrono::Duration::seconds(index + 1),
+                            },
+                        )?;
+                    }
+                    tx.automation().insert_receipt(
+                        &state,
+                        &AcceptedCoverage {
+                            batch_id: batch_id.clone(),
+                            action_id: retry_id.clone(),
+                            input_digest: "digest".into(),
+                            evidence_digest: "digest".into(),
+                            evidence: vec![],
+                            evidence_reference: "fixture".into(),
+                            submitted_by: "fixture".into(),
+                            accepted_at: now,
+                        },
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let settled = if case == "backoff" {
+            let tick = task::run_blocked_task_recovery_tick(&fx.runtime, now).unwrap();
+            assert!(tick.skipped.is_none());
+            assert!(tick.dispatched.is_empty());
+            tick.rechecked
+        } else {
+            task::recheck_blocked_tasks(&fx.runtime).unwrap()
+        };
+        if current {
+            assert_eq!(fx.status(&old.id), "blocked", "{case}");
+            assert!(settled.is_empty(), "{case}: {settled:?}");
+        } else {
+            assert_eq!(fx.status(&old.id), "archived", "{case}");
+            assert_eq!(settled[0].kind, RecheckKind::SupersededAutomationAttempt);
+            let history = task::get_task_history(fx.runtime.stored(), &old.id).unwrap();
+            assert!(history.iter().any(|entry| {
+                entry.event == "blocked_task_rechecked"
+                    && entry
+                        .note
+                        .as_deref()
+                        .is_some_and(|note| note.contains("kind=superseded_automation_attempt"))
+            }));
+        }
+    }
+}
+
 crate::scenario_table!(
     mutable_scenarios,
+    superseded_delivery_attempts_are_archived_before_recovery,
     a_blocked_task_whose_pull_request_merged_externally_settles_without_an_agent,
     a_base_red_block_on_the_current_head_requeues_once_the_checks_pass,
     a_block_that_base_red_history_did_not_cause_stays_blocked_with_green_checks,

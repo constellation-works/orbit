@@ -24,16 +24,6 @@ pub struct HostUsageReading {
     pub memory_total_bytes: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(super) enum CpuTicks {
-    Proc {
-        busy: u64,
-        total: u64,
-    },
-    #[cfg(any(target_os = "macos", test))]
-    Mach([u32; 4]),
-}
-
 impl HostUsageReading {
     /// Busy and total ticks in one usable interval. Mach counters wrap
     /// individually at 32 bits; procfs counters must advance monotonically.
@@ -62,6 +52,16 @@ impl HostUsageReading {
         };
         (total > 0 && busy <= total).then_some((busy, total))
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum CpuTicks {
+    Proc {
+        busy: u64,
+        total: u64,
+    },
+    #[cfg(any(target_os = "macos", test))]
+    Mach([u32; 4]),
 }
 
 /// Read native macOS statistics for the default `/proc` root, otherwise

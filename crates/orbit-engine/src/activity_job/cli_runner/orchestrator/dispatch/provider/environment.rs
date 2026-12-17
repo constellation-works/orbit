@@ -1,7 +1,7 @@
 //! Child environment, provenance and per-run advisory database preparation.
 
 use orbit_common::env_vars;
-/// Environment variable `scripts/cargo-deny.sh` reads for a writable
+/// Environment variable `scripts/release/cargo-deny.sh` reads for a writable
 /// advisory database root [ORB-11983].
 use orbit_common::env_vars::CARGO_DENY_DB_PATH as CARGO_DENY_DB_PATH_ENV;
 use orbit_common::process::build_budget::WAIT_DIRECTORY_ENV;
@@ -13,16 +13,18 @@ use orbit_tools::ToolContext;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::super::super::environment::{
+use crate::activity_job::cli_runner::inspection::SourceInspection;
+use crate::activity_job::cli_runner::orchestrator::dispatch::CliDispatchContext;
+use crate::activity_job::cli_runner::orchestrator::environment::{
     activity_deadline_env, add_browser_kit_env, require_claude_worker_credential, require_crew_env,
 };
-use super::super::super::policy::{activity_policy_env, drop_inherited_policy_env};
-use super::super::CliDispatchContext;
-use crate::activity_job::cli_runner::inspection::SourceInspection;
+use crate::activity_job::cli_runner::orchestrator::policy::{
+    activity_policy_env, drop_inherited_policy_env,
+};
 use crate::activity_job::dispatcher::{DispatchError, ResolvedSandbox};
 use crate::context::{
     HostEnvironment, ProvenanceEnv, ResolvedActivityTools, RunLifecycle,
-    RuntimeHostProcessEnvironment, default_python_cache_prefix, provenance_env,
+    default_python_cache_prefix, provenance_env,
 };
 
 /// Scratch subdirectory holding this run's cargo-deny advisory database.
@@ -123,9 +125,7 @@ fn sandbox_profile_allows_modify(
     Ok(allowed)
 }
 
-pub(super) fn prepare_provider_environment<
-    H: HostEnvironment + RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn prepare_provider_environment<H: HostEnvironment + RunLifecycle + ?Sized>(
     input: ProviderEnvironmentInput<'_, H>,
 ) -> Result<PreparedProviderEnvironment, DispatchError> {
     let ProviderEnvironmentInput {
@@ -171,6 +171,9 @@ pub(super) fn prepare_provider_environment<
         agent_model: model.as_deref(),
         agent_task_id: task_id,
     });
+    if let Some(crew) = &spec.crew_name {
+        dispatch_env.push((env_vars::ORBIT_AGENT_CREW.into(), crew.clone()));
+    }
     dispatch_env.push((
         env_vars::ORBIT_TASK_ACTOR_KIND.to_string(),
         "agent".to_string(),
@@ -267,22 +270,13 @@ pub(super) fn prepare_provider_environment<
     }
     // Canonical before the provider starts, so the Linux post-run guard's
     // scratch exemption cannot be redirected by the child.
-    let scratch_dir = match subprocess_cwd.as_ref() {
-        Some(cwd) => {
-            let scratch =
-                orbit_common::fs::path::ensure_orbit_scratch_dir(cwd).map_err(|error| {
-                    DispatchError::CliInvocationPermanent(format!(
-                        "failed to create worker scratch dir: {error}"
-                    ))
-                })?;
-            dispatch_env.push((
-                orbit_common::fs::path::ORBIT_SCRATCH_DIR_ENV.to_string(),
-                scratch.display().to_string(),
-            ));
-            Some(scratch)
-        }
-        None => None,
-    };
+    let scratch_dir = subprocess_cwd.as_ref().map(|_| {
+        dispatch_env.push((
+            orbit_common::fs::path::ORBIT_SCRATCH_DIR_ENV.to_string(),
+            scratch.display().to_string(),
+        ));
+        scratch.to_path_buf()
+    });
     // [ORB-21352] A write-granting sandboxed agent gets a per-run writable
     // cargo-deny advisory database under its scratch dir; `dispatch_env` is
     // appended to the child environment last, so this value overrides any
@@ -296,7 +290,11 @@ pub(super) fn prepare_provider_environment<
             advisory_db_dir.display().to_string(),
         ));
     }
-    require_crew_env(&host.process_env(), &spec.crew_env, child_env)?;
+    require_crew_env(
+        &host.run_settings().execution.provider,
+        &spec.crew_env,
+        child_env,
+    )?;
     require_claude_worker_credential(host, provider, child_env)?;
     if inspection.is_some() {
         // This invocation has no job-run authority. An outer managed process
@@ -330,7 +328,7 @@ pub(super) fn prepare_provider_environment<
     child_env.extend(dispatch_env);
     default_python_cache_prefix(child_env, python_cache_directory.path());
     add_browser_kit_env(child_env);
-    if host.worker_invocation().is_some() {
+    if host.worker_claim().is_some() {
         child_env.push((env_vars::ORBIT_WORKER_CONTEXT_REQUIRED.into(), "1".into()));
     }
     Ok(PreparedProviderEnvironment {

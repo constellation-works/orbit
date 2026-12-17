@@ -1,9 +1,11 @@
+mod adoption_conflict;
 mod conflict;
 mod handoff;
 mod ownership;
 mod preserve;
 mod review_gate;
 
+pub use adoption_conflict::paths_have_unresolved_adoption_conflicts;
 pub(in crate::executor::automation) use handoff::pr_failure_handoff;
 
 const CONFLICT_BLOCKED_EVENT: &str = "pr_conflict_blocked";

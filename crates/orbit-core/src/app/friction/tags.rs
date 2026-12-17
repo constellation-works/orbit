@@ -3,9 +3,9 @@
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
-pub(super) fn tags(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
+pub(super) fn tags(runtime: &Stored) -> Result<Value, OrbitError> {
     Ok(json!(
         crate::runtime::stored::friction::store_for(runtime)?.tags()?
     ))
@@ -14,7 +14,7 @@ pub(super) fn tags(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
 /// Keep configured taxonomy spellings, including custom workspace-prefixed
 /// names. Only unclaimed names in that namespace become applicability tags.
 pub(crate) fn split_applicability(
-    runtime: &crate::runtime::RuntimeKernel,
+    runtime: &crate::runtime::Stored,
     tags: Vec<String>,
     taxonomy: &[String],
     current_targets: &[String],

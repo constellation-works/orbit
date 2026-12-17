@@ -14,7 +14,7 @@ struct OutputGuards {
 pub(super) fn recovery_validation_continuations(
     job: &JobV2,
     resume: Option<&orbit_types::workflow::PipelineState>,
-    worker: Option<&orbit_types::tool::WorkerInvocation>,
+    worker: Option<&crate::context::WorkerClaim>,
     run_id: &str,
 ) -> HashSet<String> {
     let mut proven = HashSet::new();
@@ -87,7 +87,7 @@ pub(super) fn recovery_validation_continuations(
                 // Claim identity/run authority comes from the worker binding.
                 // The publication-pinning and no-diff skip invocations do not
                 // execute commands and cannot own conflict recovery's gates.
-                worker.is_some_and(|worker| worker.bound_run_id == run_id)
+                worker.is_some_and(|worker| worker.run_id == run_id)
                     && ["prevalidated", "pull_request", "skipped_no_diff_expected"]
                     .iter()
                     .all(|key| validation_input.get(key).is_none())

@@ -4,7 +4,8 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_types::workflow::{CiErrorOperation, CiErrorStage};
-use serde_json::{Value, json};
+use orbit_types::workflow::{CiEvidenceError, CiEvidenceHead};
+use serde_json::Value;
 
 use super::collect::{Bounds, push_retryable_error};
 use super::optional_input_string;
@@ -63,7 +64,7 @@ pub(super) fn derive_refs<Q: CiQueries + ?Sized>(
     default_branch: Option<&str>,
     bounds: &Bounds,
     notes: &mut Vec<String>,
-    retryable_errors: &mut Vec<Value>,
+    retryable_errors: &mut Vec<CiEvidenceError>,
 ) -> Result<Vec<ScannedRef>, OrbitError> {
     let integration = optional_input_string(input, "integration_branch")
         .or_else(|| optional_input_string(input, "base_branch"))
@@ -432,12 +433,18 @@ fn probe_slots(candidates: usize, budget: usize, cursor: u64) -> std::collection
     slots
 }
 
-pub(super) fn head_json(scanned: &ScannedRef) -> Value {
-    json!({
-        "kind": scanned.kind.as_str(),
-        "branch": scanned.branch,
-        "current_head_sha": scanned.head_sha,
-        "pr_number": scanned.pr_number,
-        "pr_url": scanned.pr_url,
-    })
+pub(super) fn evidence_head(scanned: &ScannedRef) -> CiEvidenceHead {
+    CiEvidenceHead {
+        kind: Some(scanned.kind.as_str().into()),
+        branch: Some(scanned.branch.clone()),
+        current_head_sha: scanned.head_sha.clone().into(),
+        pr_number: scanned.pr_number.as_ref().and_then(Value::as_u64).into(),
+        pr_url: scanned
+            .pr_url
+            .as_ref()
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .into(),
+        ..Default::default()
+    }
 }

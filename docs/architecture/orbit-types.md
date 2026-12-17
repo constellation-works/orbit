@@ -1,8 +1,9 @@
 ---
 type: context
 summary: "Architecture map for orbit-types: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-29
+last_validated: 2026-12-09
 tags: [architecture, orbit-types]
+created_date: 2026-11-08
 ---
 
 # orbit-types
@@ -20,7 +21,7 @@ Shared serde contracts, pure constructors and narrow domain errors. It does no I
 - Depends on (internal, production): —.
 - Depended on by (internal, production): `orbit-agent`, `orbit-auth`, `orbit-automation`, `orbit-cli`, `orbit-cmd`, `orbit-common`, `orbit-config`, `orbit-core`, `orbit-engine`, `orbit-exec`, `orbit-mcp`, `orbit-policy`, `orbit-registry`, `orbit-runtime`, `orbit-search`, `orbit-store`, `orbit-tools`, `orbit-web`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 
@@ -36,7 +37,7 @@ The domain modules are `desktop`, `identity`, `plugin`, `policy`, `record`, `res
 
 - `desktop`: Guarded desktop task contracts where caller JSON never supplies actor authority; imports `task` within `orbit-types` and `serde` only (I/O-free).
 - `identity`: Stable identity contracts (`OrbitId`, `ActorIdentity`, machine/workspace/agent/human crew identifiers); imports `task` and `workflow` within `orbit-types` only (I/O-free).
-- `plugin`: Plugin standard contracts (`plugin.yaml` v2 manifest, `.orbit/plugins.yaml` pin file, install record, and namespace rules); imports no sibling modules (I/O-free).
+- `plugin`: Plugin standard contracts (`plugin.yaml` v2 manifest, `.orbit/plugins.yaml` pin file, install record, and namespace rules); imports `identity` within `orbit-types` only (I/O-free).
 - `policy`: Filesystem policy profile, glob matching, role, and policy-definition contracts; imports `resource` and `timestamp` within `orbit-types` only (I/O-free).
 - `record`: Durable record contracts (`OrbitEvent`, `Audit`, friction, notice, and crew discovery); imports `identity`, `telemetry`, and `workflow` within `orbit-types` only (I/O-free).
 - `resource`: Generic resource envelope, header, and executor/policy resource contracts; imports `policy`, `task`, `timestamp`, and `workflow` within `orbit-types` only (I/O-free).

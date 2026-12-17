@@ -19,14 +19,14 @@ use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 
-use super::super::brokered::RunDispatch;
-use super::super::execute::ToolEntryPoint;
-use crate::OrbitRuntime;
+use crate::adapter::command::dispatch::brokered::RunDispatch;
+use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 use crate::app::plugin::{
     PluginAddOptions, PluginEnableOptions, enable_plugin, install_plugin, set_plugin_secret,
 };
 use crate::app::resident;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::plugin::broker::{
     BROKERED_RESIDENT_SHIP_TOOL, BrokerDispatch, BrokerRequest, PeerAnchor, PluginBroker,
 };
@@ -75,18 +75,19 @@ trait FamilyDispatch {
         &self,
         operation: &str,
         input: Value,
-    ) -> Result<super::super::execute::ToolDispatchOutcome, OrbitError>;
+    ) -> Result<crate::adapter::command::dispatch::execute::ToolDispatchOutcome, OrbitError>;
 }
 
-impl FamilyDispatch for OrbitRuntime {
+impl FamilyDispatch for Run {
     fn execute_family_dispatch(
         &self,
         operation: &str,
         input: Value,
-    ) -> Result<super::super::execute::ToolDispatchOutcome, OrbitError> {
+    ) -> Result<crate::adapter::command::dispatch::execute::ToolDispatchOutcome, OrbitError> {
         let (tool, input) = orbit_types::tool::tool_family_call(operation, input);
         let env = orbit_common::Env::capture();
-        self.execute_tool_command_dispatch_with_session_context_and_env(
+        crate::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+            self,
             &env,
             crate::adapter::command::ToolCommandCall {
                 name: &tool,
@@ -180,8 +181,8 @@ impl Fixture {
         }
     }
 
-    fn runtime(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global_root, &self.workspace_root).expect("runtime")
+    fn runtime(&self) -> Run {
+        crate::composition::from_roots(&self.global_root, &self.workspace_root).expect("runtime")
     }
 
     /// Install and enable a one-tool exec plugin `<name>.hello`.
@@ -216,12 +217,13 @@ impl Fixture {
         .expect("write manifest");
         let runtime = self.runtime();
         install_plugin(
-            &runtime,
+            runtime.host(),
             root.to_str().expect("utf8 source"),
             &PluginAddOptions::default(),
         )
         .expect("install plugin");
-        enable_plugin(&runtime, name, &PluginEnableOptions::default()).expect("enable plugin");
+        enable_plugin(runtime.host(), name, &PluginEnableOptions::default())
+            .expect("enable plugin");
     }
 
     /// The record the step runner builds for a sandboxed run whose activity
@@ -258,7 +260,7 @@ impl Fixture {
 /// A broker serving `run` for this process, and the runtime its calls audit to.
 struct Serving {
     broker: PluginBroker,
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl Serving {
@@ -283,7 +285,7 @@ impl Serving {
 
     fn rows(&self, tool: &str) -> Vec<AuditEvent> {
         crate::app::audit::list_audit_events(
-            &self.runtime,
+            self.runtime.stored(),
             None,
             Some(tool.to_string()),
             None,
@@ -370,7 +372,7 @@ fn request(tool: &str, input: Value, cwd: &Path) -> Value {
 
 #[test]
 fn a_request_outside_the_run_is_refused_before_the_backend_runs() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_request_outside_the_run_is_refused_before_the_backend_runs,
     )) {
         return;
@@ -379,9 +381,20 @@ fn a_request_outside_the_run_is_refused_before_the_backend_runs() {
     fixture.plugin("demo", ECHO_BACKEND, None);
     let serving = serve(&fixture, fixture.run(&["demo.hello"]));
     let outside = fixture.global_root.clone();
+    let escape = fixture.worktree.join("escape");
+    std::os::unix::fs::symlink(&outside, &escape).expect("symlink out of the worktree");
+    let missing = fixture.worktree.join("no-such-dir");
 
     for (case, mut request) in [
         ("cwd", request("demo.hello", json!({}), &outside)),
+        (
+            "a symlink resolving outside the worktree",
+            request("demo.hello", json!({}), &escape),
+        ),
+        (
+            "a nonexistent cwd",
+            request("demo.hello", json!({}), &missing),
+        ),
         (
             "workspace",
             request("demo.hello", json!({}), &fixture.worktree),
@@ -405,7 +418,7 @@ fn a_request_outside_the_run_is_refused_before_the_backend_runs() {
         );
     }
     let rows = serving.rows("demo.hello");
-    assert_eq!(rows.len(), 3, "each refusal is audited");
+    assert_eq!(rows.len(), 5, "each refusal is audited");
     assert!(
         rows.iter()
             .all(|row| row.status == AuditEventStatus::Denied && row.brokered)
@@ -416,7 +429,7 @@ fn a_request_outside_the_run_is_refused_before_the_backend_runs() {
 /// one, and a runtime bound to the first whose task-partition id differs from
 /// its logical id, as for any checkout bound before `workspace init` supplied
 /// an id. Returns the runtime and that partition id.
-fn bound_runtime(fixture: &Fixture) -> (OrbitRuntime, String) {
+fn bound_runtime(fixture: &Fixture) -> (Run, String) {
     use orbit_registry::workspace_registry;
     use orbit_types::workspace::{Workspace, WorkspaceStatus};
 
@@ -440,9 +453,13 @@ fn bound_runtime(fixture: &Fixture) -> (OrbitRuntime, String) {
     workspace_registry::register_workspace(&mut registry, workspace("ws_run_other", "elsewhere"))
         .expect("register other workspace");
     workspace_registry::save_registry_to(&registry, &registry_path).expect("save registry");
-    let partition = fixture.runtime().workspace_id().expect("partition id");
+    let partition = fixture
+        .runtime()
+        .base()
+        .workspace_id()
+        .expect("partition id");
     assert_ne!(partition, "ws_run_own");
-    let runtime = OrbitRuntime::from_roots_with_binding(
+    let runtime = crate::composition::from_roots_with_binding(
         &fixture.global_root,
         &fixture.workspace_root,
         crate::runtime::WorkspaceRuntimeBinding {
@@ -465,7 +482,7 @@ fn bound_runtime(fixture: &Fixture) -> (OrbitRuntime, String) {
 /// refuse anything else.
 #[test]
 fn the_broker_admits_every_spelling_of_the_runs_own_workspace_and_nothing_else() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &the_broker_admits_every_spelling_of_the_runs_own_workspace_and_nothing_else,
     )) {
         return;
@@ -528,10 +545,16 @@ fn the_broker_admits_every_spelling_of_the_runs_own_workspace_and_nothing_else()
             "{case}: {response}"
         );
     }
-    refused(
+    let response = refused(
         &serving,
         "a cwd outside the worktree",
         with("demo.hello", &outside, Some("orbit"), false),
+    );
+    let message = response["error"]["message"].to_string();
+    assert!(
+        message.contains(&fixture.worktree.display().to_string())
+            && message.contains(&outside.display().to_string()),
+        "the refusal names the worktree and the rejected cwd: {response}"
     );
     refused(
         &serving,
@@ -558,7 +581,7 @@ fn the_broker_admits_every_spelling_of_the_runs_own_workspace_and_nothing_else()
 
 #[test]
 fn a_brokered_rotation_is_stored_by_compare_and_swap_and_never_returned() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_brokered_rotation_is_stored_by_compare_and_swap_and_never_returned,
     )) {
         return;
@@ -576,7 +599,7 @@ fn a_brokered_rotation_is_stored_by_compare_and_swap_and_never_returned() {
         Some("    - name: refresh_token\n      rotatable: true\n"),
     );
     set_plugin_secret(
-        &fixture.runtime(),
+        fixture.runtime().stored(),
         "demo",
         "refresh_token",
         &PluginSecretValue::new("first-token-2a9".to_string()).expect("secret value"),
@@ -623,7 +646,7 @@ fn a_brokered_rotation_is_stored_by_compare_and_swap_and_never_returned() {
 /// built-in is still answered only by the nested `orbit`.
 #[test]
 fn the_broker_runs_the_github_reads_and_refuses_every_other_builtin() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &the_broker_runs_the_github_reads_and_refuses_every_other_builtin,
     )) {
         return;
@@ -631,9 +654,36 @@ fn the_broker_runs_the_github_reads_and_refuses_every_other_builtin() {
     let fixture = Fixture::new();
     let serving = serve(
         &fixture,
-        fixture.run(&["github.run.list", "orbit.task.update", "orbit.task.show"]),
+        fixture.run(&[
+            "github.run.list",
+            "github.tag.list",
+            "github.pr.state",
+            "github.pr.delivery",
+            "github.ref.checks",
+            "orbit.task.update",
+            "orbit.task.show",
+        ]),
     );
     let worktree = fixture.worktree.display().to_string();
+
+    // A tag, a pull request's draft flag and delivery evidence and a branch's
+    // required checks are read the same way, so a resident cycle sees them
+    // without a login of its own [ORB-34696]. The stub fails without the
+    // host's `gh` config.
+    for (tool, input) in [
+        ("github.tag.list", json!({"name": "v0.4.0"})),
+        ("github.pr.state", json!({"number": 1044})),
+        ("github.pr.delivery", json!({"number": 1044})),
+        ("github.ref.checks", json!({"branch": "agent-main"})),
+    ] {
+        let response = serving.call(request(tool, input, &fixture.worktree));
+        assert_eq!(response["ok"], true, "{tool}: {response}");
+        let rows = serving.rows(tool);
+        assert!(
+            rows.len() == 1 && rows[0].brokered && rows[0].status == AuditEventStatus::Success,
+            "{tool}: {rows:?}"
+        );
+    }
 
     for entry_point in ["cli", "mcp"] {
         let mut call = request("github.run.list", json!({}), &fixture.worktree);
@@ -684,7 +734,7 @@ fn the_broker_runs_the_github_reads_and_refuses_every_other_builtin() {
 /// keeps the broker's row as its only one.
 #[test]
 fn a_backend_answering_with_a_listener_code_is_audited_once_by_the_broker() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_backend_answering_with_a_listener_code_is_audited_once_by_the_broker,
     )) {
         return;
@@ -701,10 +751,15 @@ fn a_backend_answering_with_a_listener_code_is_audited_once_by_the_broker() {
     // lock until it drops, and restores this variable when it does.
     unsafe { std::env::set_var("ORBIT_PLUGIN_BROKER", serving.broker.socket_path()) };
 
-    let error = fixture
-        .runtime()
-        .execute_tool_command_dispatch("demo.hello", json!({}), None, None, ToolEntryPoint::Cli)
-        .expect_err("the backend failed");
+    let error = crate::adapter::command::execute_tool_command_dispatch(
+        &fixture.runtime(),
+        "demo.hello",
+        json!({}),
+        None,
+        None,
+        ToolEntryPoint::Cli,
+    )
+    .expect_err("the backend failed");
 
     let rows = serving.rows("demo.hello");
     assert_eq!(rows.len(), 1, "one audit row for the call: {rows:?}");
@@ -719,11 +774,7 @@ fn a_backend_answering_with_a_listener_code_is_audited_once_by_the_broker() {
 /// A cycle's `dispatch` grant on `fixture`'s workspace, as a served run record
 /// whose worktree is this process's cwd (a nested caller sends it). The run is
 /// a live `resident_cycle_pipeline` run holding `rights`.
-fn resident_cycle_run(
-    fixture: &Fixture,
-    runtime: &OrbitRuntime,
-    rights: &[&str],
-) -> PluginBrokerRun {
+fn resident_cycle_run(fixture: &Fixture, runtime: &Run, rights: &[&str]) -> PluginBrokerRun {
     use crate::app::task::{TaskAddParams, TaskUpdateParams};
     use orbit_types::task::TaskArtifact;
     use orbit_types::tool::{McpCapability, ToolSessionContext};
@@ -739,7 +790,7 @@ fn resident_cycle_run(
     .expect("assignment")
     .id
     .to_string();
-    let workspace = runtime.workspace_id().expect("workspace id");
+    let workspace = runtime.base().workspace_id().expect("workspace id");
     let body = json!({
         "schema": "resident.mandate/v1",
         "goal": "Ship the leaf",
@@ -762,20 +813,21 @@ fn resident_cycle_run(
         "human:daniel".into(),
     )
     .expect("mandate");
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            "orbit.resident.grant",
-            json!({"task_id": mandate, "add": rights, "workspaces": [workspace]}),
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            ToolSessionContext {
-                effective_capabilities: [McpCapability::Operator].into(),
-                ..Default::default()
-            },
-        )
-        .expect("grant");
-    let jobs = orbit_runtime::JobRuns::shared(runtime.sqlite_store().expect("store"), workspace);
+    crate::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        "orbit.resident.grant",
+        json!({"task_id": mandate, "add": rights, "workspaces": [workspace]}),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        },
+    )
+    .expect("grant");
+    let jobs =
+        orbit_runtime::JobRuns::shared(runtime.stored().sqlite_store().expect("store"), workspace);
     let orbit_store::contract::KeyedJobRunAdmission::Admitted(job_run) = jobs
         .insert_automation_job_run(
             "resident_cycle_pipeline",
@@ -798,13 +850,122 @@ fn resident_cycle_run(
     run
 }
 
+#[test]
+fn brokered_resident_store_gc_holds_explicit_input_and_refuses_default_input() {
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &brokered_resident_store_gc_holds_explicit_input_and_refuses_default_input,
+    )) {
+        return;
+    }
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.workspace_root.join("config.toml"),
+        "[consensus]\nshadow = false\n",
+    )
+    .expect("consensus config");
+    let jobs_dir = fixture.global_root.join("resources/jobs");
+    std::fs::create_dir_all(&jobs_dir).expect("job catalog");
+    std::fs::write(
+        jobs_dir.join("store_gc_pipeline.yaml"),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/jobs/store_gc_pipeline.yaml"
+        )),
+    )
+    .expect("store gc job");
+    let runtime = fixture.runtime();
+    let workspace = runtime.base().workspace_id().expect("workspace");
+    let mut cycle = resident_cycle_run(&fixture, &runtime, &["jobs"]);
+    cycle.workspace = Some(workspace.clone());
+    cycle.allowed_tools = Vec::new();
+    cycle.tool_deny_policy = Some(orbit_types::workflow::ActivityToolDenyPolicy {
+        activity: "resident_cycle".to_string(),
+        disallow_list: vec!["orbit.command.exec".to_string()],
+    });
+    let serving = serve(&fixture, cycle);
+    let cwd = std::env::current_dir()
+        .and_then(std::fs::canonicalize)
+        .expect("cwd");
+    let consensus = json!({
+        "reason": "Reclaim store space",
+        "evidence": ["store usage"],
+        "undo": "Restore from backup"
+    });
+    let call = |input: Value| serving.call(request("orbit.pipeline.invoke", input, &cwd));
+    let refused = call(
+        json!({"job_name": "store_gc_pipeline", "workspace": workspace,
+        "default_input": true, "consensus": consensus}),
+    );
+    assert_eq!(
+        refused["error"]["code"], "plugin_broker_refused",
+        "{refused}"
+    );
+    assert!(
+        refused.to_string().contains("orbit.routine.control"),
+        "{refused}"
+    );
+    assert!(refused.to_string().contains("operator"), "{refused}");
+    let held = call(
+        json!({"job_name": "store_gc_pipeline", "workspace": workspace,
+        "input": {}, "consensus": consensus}),
+    );
+    assert!(held.to_string().contains("consensus_held"), "{held}");
+    let requests = task::list_decision_requests(
+        &serving.runtime,
+        Some(orbit_types::task::DecisionGate::ConsensusCall),
+        None,
+        false,
+    )
+    .expect("decision requests");
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    let record = requests[0].consensus_call.as_deref().expect("held call");
+    assert_eq!(record.operation, "orbit.pipeline.invoke");
+    assert_eq!(record.input["input"], json!({}));
+    assert_eq!(
+        record.route.list,
+        orbit_types::workflow::ConsensusList::LeaderApproval
+    );
+
+    for job in ["resident_cycle_pipeline", "workspace_auto_pipeline"] {
+        let denied = call(json!({"job_name": job, "workspace": workspace, "input": {}}));
+        assert!(
+            denied.to_string().contains("resident_tool_refused"),
+            "{denied}"
+        );
+    }
+    let outside =
+        call(json!({"job_name": "store_gc_pipeline", "workspace": "outside-grant", "input": {}}));
+    assert_eq!(outside["ok"], false, "{outside}");
+    assert!(!outside.to_string().contains("consensus_held"), "{outside}");
+
+    let mut no_jobs = resident_cycle_run(&fixture, &runtime, &["promote"]);
+    no_jobs.workspace = Some(workspace.clone());
+    no_jobs.allowed_tools = Vec::new();
+    no_jobs.tool_deny_policy = Some(orbit_types::workflow::ActivityToolDenyPolicy {
+        activity: "resident_cycle".to_string(),
+        disallow_list: vec!["orbit.command.exec".to_string()],
+    });
+    let no_jobs = serve(&fixture, no_jobs);
+    let denied = no_jobs.call(request(
+        "orbit.pipeline.invoke",
+        json!({
+            "job_name": "store_gc_pipeline", "workspace": workspace, "input": {}
+        }),
+        &cwd,
+    ));
+    assert!(
+        denied.to_string().contains("resident_right_refused"),
+        "{denied}"
+    );
+}
+
 /// A sandboxed cycle's ship reaches the host through its broker [ORB-21968], so
 /// the leaf's worker starts beside the cycle's read-only sandbox. The broker
 /// serves a cycle's run alone, for the run it was started for, and the cycle
 /// guard still decides the right there.
 #[test]
 fn a_sandboxed_resident_ship_is_decided_by_the_cycle_guard_on_the_host() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_sandboxed_resident_ship_is_decided_by_the_cycle_guard_on_the_host,
     )) {
         return;
@@ -882,7 +1043,7 @@ fn a_sandboxed_resident_ship_is_decided_by_the_cycle_guard_on_the_host() {
 /// guard decides them, and only those task updates are forwarded.
 #[test]
 fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_sandboxed_resident_landing_and_completion_are_decided_on_the_host,
     )) {
         return;
@@ -893,7 +1054,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
     const UPDATE: &str = "orbit.task.update";
     let fixture = Fixture::new();
     let runtime = fixture.runtime();
-    let workspace = runtime.workspace_id().expect("workspace id");
+    let workspace = runtime.base().workspace_id().expect("workspace id");
     let land = json!({"workspace": workspace, "task_id": "ORB-1", "model": "codex"});
 
     // A run that is no cycle gets neither, whatever the request says.
@@ -1000,8 +1161,9 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
         .to_string();
     assert!(error.contains("task_landing_refused"), "{error}");
     let env = orbit_common::Env::capture();
-    let completed = runtime
-        .execute_tool_command_dispatch_with_session_context_and_env(
+    let completed =
+        crate::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+            &runtime,
             &env,
             crate::adapter::command::ToolCommandCall {
                 name: UPDATE,
@@ -1017,7 +1179,9 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
         .value;
     assert!(completed["resident_action_key"].is_string(), "{completed}");
     assert_eq!(
-        task::get_task(&runtime, &delivered).expect("task").status,
+        task::get_task(runtime.stored(), &delivered)
+            .expect("task")
+            .status,
         orbit_types::task::TaskStatus::Done
     );
 }
@@ -1028,7 +1192,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
 /// still judges the target, and files the request under the run's own identity.
 #[test]
 fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_sandboxed_resident_raise_creates_the_request_through_its_broker,
     )) {
         return;
@@ -1062,7 +1226,7 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
     };
     let human_task = raise_on("dk", "Decide the export format");
     let agent_task = raise_on("sol", "Build the export");
-    let workspace = runtime.workspace_id().expect("workspace id");
+    let workspace = runtime.base().workspace_id().expect("workspace id");
     let raise = |task_id: &str| {
         json!({
             "workspace": workspace,
@@ -1168,13 +1332,92 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
     );
 }
 
+/// A pre-approved line whose entry is for residents (`by = "resident"`)
+/// settles at the raise when a resident cycle raises it through its broker:
+/// the broker's ledger key names the cycle's mandate in this workspace.
+/// Unit-level check of the invariant also covered from the crate-root suites
+/// via `start_test_run_broker` plus `resident::begin_resident_cycle`:
+/// only an authenticated, granted resident call releases such an entry.
+#[test]
+fn a_resident_raise_of_a_pre_approved_line_settles_as_act_allow() {
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &a_resident_raise_of_a_pre_approved_line_settles_as_act_allow,
+    )) {
+        return;
+    }
+    use orbit_types::task::{ACT_ALLOW_ACTOR, DecisionGate, DecisionRequestState};
+
+    const RAISE: &str = "orbit.decision.raise";
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.workspace_root.join("config.toml"),
+        "[crews.dk]\nkind = \"human\"\ndescription = \"Daniel's own work\"\n",
+    )
+    .expect("human crew");
+    let checkout = fixture.worktree.canonicalize().expect("checkout");
+    std::fs::write(
+        fixture.global_root.join("config.toml"),
+        format!(
+            "[[acts.allow]]\nline = \"true\"\ncwd = {:?}\nby = \"resident\"\n",
+            checkout.display().to_string()
+        ),
+    )
+    .expect("allow list");
+    // The settlement starts the act's run; this worker records nothing.
+    crate::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+    let runtime = fixture.runtime();
+    let workspace = runtime.base().workspace_id().expect("workspace id");
+    let raise = json!({
+        "workspace": workspace,
+        "model": "gemini",
+        "question": "Run the pre-approved line?",
+        "options": [{
+            "label": "Run it",
+            "consequence": "The line runs once.",
+            "acts": [{"kind": "free_form", "command": "true", "cwd": checkout,
+                "reason": "Fixture work."}],
+        }],
+    });
+
+    let mut cycle = resident_cycle_run(&fixture, &runtime, &["promote"]);
+    cycle.workspace = Some(workspace.clone());
+    cycle.allowed_tools = Vec::new();
+    cycle.tool_deny_policy = Some(orbit_types::workflow::ActivityToolDenyPolicy {
+        activity: "resident_cycle".to_string(),
+        disallow_list: vec!["orbit.command.exec".to_string()],
+    });
+    let serving = serve(&fixture, cycle);
+    // The cycle calls from its own worktree, as the step runner starts it.
+    let caller_cwd = std::env::current_dir()
+        .and_then(std::fs::canonicalize)
+        .expect("test cwd");
+    let raised = serving.call(request(RAISE, raise, &caller_cwd));
+    let output = &raised["output"];
+    assert!(output["resident_action_key"].is_string(), "{raised}");
+    assert_eq!(output["state"], "answered", "{raised}");
+    assert_eq!(
+        output["resolution"]["answered_by"], ACT_ALLOW_ACTOR,
+        "{raised}"
+    );
+    assert_eq!(
+        output["resolution"]["allowed"]["words"],
+        json!(["true"]),
+        "{raised}"
+    );
+    let requests =
+        task::list_decision_requests(&runtime, Some(DecisionGate::ActRequest), None, true)
+            .expect("decision requests");
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].state, DecisionRequestState::Answered);
+}
+
 /// ORB-25284: a ledgered write refused after admission (`PolicyDenied`)
 /// and one failing with a non-`RemoteTool` error each carry their stored
 /// key in the broker envelope's `action_key`; a pre-admission denial and
 /// a successful reply carry none.
 #[test]
 fn brokered_resident_failed_and_refused_replies_carry_their_action_key() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &brokered_resident_failed_and_refused_replies_carry_their_action_key,
     )) {
         return;
@@ -1207,7 +1450,7 @@ fn brokered_resident_failed_and_refused_replies_carry_their_action_key() {
     };
     let human_task = add("dk", "Decide the export format");
     let agent_task = add("sol", "Build the export");
-    let workspace = runtime.workspace_id().expect("workspace id");
+    let workspace = runtime.base().workspace_id().expect("workspace id");
     let raise = |task_id: &str| {
         json!({
             "workspace": workspace,
@@ -1234,7 +1477,7 @@ fn brokered_resident_failed_and_refused_replies_carry_their_action_key() {
     let serving = serve(&fixture, cycle);
     let ledger_keys = |tool: &str| -> Vec<String> {
         let mut keys: Vec<String> = Vec::new();
-        for row in task::get_task_history(&serving.runtime, &mandate)
+        for row in task::get_task_history(serving.runtime.stored(), &mandate)
             .expect("history")
             .iter()
             .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)

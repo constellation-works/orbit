@@ -12,7 +12,7 @@ use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
 use orbit_tools::ToolContext;
@@ -29,7 +29,7 @@ const FUTURE: &str = "2099-01-01T09:00:00Z";
 const OPERATOR: &str = "operator:fixture";
 
 fn task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     title: &str,
     complexity: TaskComplexity,
     context_files: &[&str],
@@ -38,7 +38,7 @@ fn task(
 ) -> Task {
     for selector in context_files {
         let file = selector.trim_start_matches("file:");
-        std::fs::write(runtime.paths().repo_root.join(file), "fixture\n").unwrap();
+        std::fs::write(runtime.base().paths().repo_root.join(file), "fixture\n").unwrap();
     }
     task::add_task(
         runtime,
@@ -61,7 +61,7 @@ fn task(
     .expect("seed task")
 }
 
-fn deterministic(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
+fn deterministic(runtime: &Run, action: &str, input: Value) -> Value {
     orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(action, &json!({}), &input, ToolContext::default())
         .unwrap_or_else(|error| panic!("{action}: {error}"))
@@ -86,7 +86,7 @@ fn excluded_reason(output: &Value, task: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn ship(runtime: &OrbitRuntime, task: &str, operator_override: bool) -> Result<(), OrbitError> {
+fn ship(runtime: &Run, task: &str, operator_override: bool) -> Result<(), OrbitError> {
     // The fixture's worker cannot start, so an admitted submission persists
     // its run and then reports the failed spawn.
     match orbit_core::app::run::submit_ship_run(
@@ -112,7 +112,7 @@ fn ship(runtime: &OrbitRuntime, task: &str, operator_override: bool) -> Result<(
 }
 
 /// `orbit.workflow.ship` as an operator session calls it.
-fn ship_tool(runtime: &OrbitRuntime, task: &str) -> Result<Value, OrbitError> {
+fn ship_tool(runtime: &Run, task: &str) -> Result<Value, OrbitError> {
     orbit_core::test_support::EngineHost::new(runtime).run_tool_with_context(
         "orbit.workflow.ship",
         json!({"task_ids": [task], "mode": "local"}),
@@ -126,8 +126,8 @@ fn ship_tool(runtime: &OrbitRuntime, task: &str) -> Result<Value, OrbitError> {
     )
 }
 
-fn overrides(runtime: &OrbitRuntime, task: &str) -> Vec<String> {
-    task::get_task_history(runtime, task)
+fn overrides(runtime: &Run, task: &str) -> Vec<String> {
+    task::get_task_history(runtime.stored(), task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "readiness_overridden")
@@ -144,7 +144,7 @@ fn an_operator_ship_overrides_the_drains_readiness_gates() {
     let (_root, runtime) = super::review_run_option::open(ShipMode::Local, CONFIG, true);
     // Keep a pilot enabled so the automatic complexity gate applies.
     super::dispatch_admission::task_pilot_warning::write_pilot(
-        &runtime.paths().repo_root,
+        &runtime.base().paths().repo_root,
         "other-machine",
         true,
     );

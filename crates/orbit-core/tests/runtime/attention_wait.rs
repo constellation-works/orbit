@@ -6,7 +6,7 @@ use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::attention::AttentionWaitStatus;
 use orbit_core::app::attention::wait_with_grant as wait_with_core;
 use orbit_core::composition::core_for_command;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 
@@ -21,25 +21,25 @@ fn session(capabilities: &[McpCapability]) -> ToolSessionContext {
 }
 
 fn attention(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     session: ToolSessionContext,
 ) -> Result<Value, OrbitError> {
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            "orbit.attention",
-            input,
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            session,
-        )
-        .map(|outcome| outcome.value)
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        "orbit.attention",
+        input,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        session,
+    )
+    .map(|outcome| outcome.value)
 }
 
 /// A shell wait for `token`, run the way the command line runs it.
 pub(crate) fn wait_with_grant(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     token: &str,
     input: Value,
     timeout: &str,
@@ -54,14 +54,14 @@ pub(crate) fn wait_with_grant(
     )
 }
 
-fn runtime() -> (tempfile::TempDir, OrbitRuntime) {
+fn runtime() -> (tempfile::TempDir, Run) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let orbit = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
     (root, runtime)
 }
 
@@ -134,9 +134,10 @@ fn minted_grant_waits_for_a_delta_and_stays_inside_its_scope() {
 
     // A new open friction record is a delta.
     use orbit_store::contract::FrictionAddParams;
-    orbit_core::runtime::stored::friction::store_for(&runtime)
+    orbit_core::runtime::stored::friction::store_for(runtime.stored())
         .unwrap()
         .add(FrictionAddParams {
+            actor: None,
             model: "test".into(),
             title: Some("Wait delta".into()),
             body: "Appears after the cursor.".into(),
@@ -174,8 +175,8 @@ fn minted_grant_waits_for_a_delta_and_stays_inside_its_scope() {
     }
 }
 
-fn grant_dir_of(runtime: &OrbitRuntime) -> std::path::PathBuf {
-    runtime.global_root().join("attention-wait-grants")
+fn grant_dir_of(runtime: &Run) -> std::path::PathBuf {
+    runtime.base().global_root().join("attention-wait-grants")
 }
 
 fn grant_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {

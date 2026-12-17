@@ -7,10 +7,10 @@ mod artifact_get {
     use serde_json::{Value, json};
 
     use crate::admission_audit::tool_support::{create_task, run_tool_as_operator, test_runtime};
-    use orbit_core::runtime::OrbitRuntime;
+    use orbit_core::runtime::Run;
 
-    fn attach(runtime: &OrbitRuntime, task_id: &str, path: &str, content: Vec<u8>) {
-        let source = runtime.paths().repo_root.join(format!(
+    fn attach(runtime: &Run, task_id: &str, path: &str, content: Vec<u8>) {
+        let source = runtime.base().paths().repo_root.join(format!(
             "orbit-artifact-fixture-{}-{}",
             std::process::id(),
             path.replace('/', "_"),
@@ -30,7 +30,7 @@ mod artifact_get {
         std::fs::remove_file(&source).ok();
     }
 
-    fn get(runtime: &OrbitRuntime, task_id: &str, path: &str) -> Value {
+    fn get(runtime: &Run, task_id: &str, path: &str) -> Value {
         run_tool_as_operator(
             runtime,
             "orbit.task.artifact.get",
@@ -39,7 +39,7 @@ mod artifact_get {
         .expect("read artifact")
     }
 
-    fn seeded_task(runtime: &OrbitRuntime, repo_root: &std::path::Path) -> String {
+    fn seeded_task(runtime: &Run, repo_root: &std::path::Path) -> String {
         create_task(
             runtime,
             repo_root,
@@ -77,6 +77,36 @@ mod artifact_get {
             .decode(read["content_base64"].as_str().expect("base64 payload"))
             .expect("payload decodes");
         assert_eq!(decoded, svg.to_vec());
+    }
+
+    #[test]
+    fn write_target_fields_are_refused_and_the_plain_read_still_succeeds() {
+        if !crate::admission_audit::isolate(
+            module_path!(),
+            "write_target_fields_are_refused_and_the_plain_read_still_succeeds",
+        ) {
+            return;
+        }
+
+        let (_root, runtime, repo_root) = test_runtime();
+        let id = seeded_task(&runtime, &repo_root);
+        attach(&runtime, &id, "shots/screen.txt", b"screen".to_vec());
+
+        for field in ["dest_path", "output_path"] {
+            let mut input = json!({"id": id, "path": "shots/screen.txt"});
+            input[field] = json!(".orbit/tmp/screen.txt");
+            let error = run_tool_as_operator(&runtime, "orbit.task.artifact.get", input)
+                .expect_err("a write-target field is refused");
+            let message = error.to_string();
+            assert!(
+                message.contains(&format!("unknown field '{field}'"))
+                    && message.contains("--out <file>"),
+                "{field} must name the CLI file route, got {message}"
+            );
+        }
+
+        let read = get(&runtime, &id, "shots/screen.txt");
+        assert_eq!(read["content"], "screen");
     }
 
     #[test]
@@ -127,7 +157,10 @@ fn task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution
     use std::collections::BTreeSet;
 
     let (_root, runtime, repo_root) = test_runtime();
-    let runtime = runtime.with_automation_machine_identity(Some("local-runtime-box".into()));
+    let runtime = orbit_core::runtime::with_automation_machine_identity(
+        runtime,
+        Some("local-runtime-box".into()),
+    );
     let task = create_task(
         &runtime,
         &repo_root,
@@ -220,7 +253,8 @@ fn task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution
         )
         .expect("ssh mcp artifact put");
 
-    let manifest = task::get_task_artifact_manifest(&runtime, &task.id).expect("artifact manifest");
+    let manifest =
+        task::get_task_artifact_manifest(runtime.stored(), &task.id).expect("artifact manifest");
 
     let proc_art = manifest
         .iter()
@@ -342,7 +376,7 @@ fn artifact_put_refuses_malformed_coverage_evidence_with_the_parse_error() {
             );
         }
         assert!(
-            task::get_task_artifact(&runtime, &task.id, "automation-coverage.json")
+            task::get_task_artifact(runtime.stored(), &task.id, "automation-coverage.json")
                 .expect("read artifact")
                 .is_none(),
             "invalid coverage must be refused before attachment: {field}"
@@ -354,7 +388,7 @@ fn artifact_put_refuses_malformed_coverage_evidence_with_the_parse_error() {
     for malformed in [unknown.to_string(), format!("{evidence} {{}}"), "{".into()] {
         put(&malformed).expect_err("strict JSON evidence parsing");
         assert!(
-            task::get_task_artifact(&runtime, &task.id, "automation-coverage.json")
+            task::get_task_artifact(runtime.stored(), &task.id, "automation-coverage.json")
                 .expect("read artifact")
                 .is_none()
         );
@@ -362,7 +396,7 @@ fn artifact_put_refuses_malformed_coverage_evidence_with_the_parse_error() {
     let content = evidence.to_string();
     put(&content).expect("well-formed completed evidence is stored");
     assert_eq!(
-        task::get_task_artifact(&runtime, &task.id, "automation-coverage.json")
+        task::get_task_artifact(runtime.stored(), &task.id, "automation-coverage.json")
             .expect("read artifact")
             .expect("accepted coverage")
             .content,
@@ -381,7 +415,7 @@ fn artifact_put_refuses_malformed_coverage_evidence_with_the_parse_error() {
 }
 
 fn seed_open_delivery_batch_attempt(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     machine_id: &str,
     task_id: &str,
 ) -> orbit_types::workflow::automation::BatchAttempt {
@@ -392,7 +426,7 @@ fn seed_open_delivery_batch_attempt(
     };
 
     let now = Utc::now();
-    let workspace_id = runtime.workspace_id().expect("workspace id");
+    let workspace_id = runtime.base().workspace_id().expect("workspace id");
     let consumer = format!("{machine_id}/{workspace_id}/auto-task/delivery-code-review");
     let revision = SourceRevision {
         commit: "c1".into(),
@@ -427,6 +461,7 @@ fn seed_open_delivery_batch_attempt(
         created_at: now,
         max_attempts: 2,
         retry_until: now + chrono::Duration::hours(4),
+        security: None,
     };
     let attempt = BatchAttempt {
         batch,
@@ -457,6 +492,8 @@ fn seed_open_delivery_batch_attempt(
         unresolved: Default::default(),
         associations: Default::default(),
         lookup_retries: Default::default(),
+        risk_classifications: Default::default(),
+        security_lookahead: None,
         active: None,
         stall: None,
     };
@@ -465,7 +502,7 @@ fn seed_open_delivery_batch_attempt(
     admitted.pending_commits = vec!["c1".into()];
     admitted.pending = vec![delivery];
     admitted.active = Some(attempt.clone());
-    let store = runtime.sqlite_store().expect("automation store");
+    let store = runtime.stored().sqlite_store().expect("automation store");
     assert!(
         store
             .write(|tx| orbit_automation::checkpoint::initialize(tx, &baseline))
@@ -491,7 +528,8 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
 
     let (_root, runtime, repo_root) = test_runtime();
     let machine_id = "local-machine";
-    let runtime = runtime.with_automation_machine_identity(Some(machine_id.into()));
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(machine_id.into()));
     let task = create_task(
         &runtime,
         &repo_root,
@@ -565,7 +603,7 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
         "refusal must name the task's Orbit run and `orbit run ship <task-id>`: {external_msg}"
     );
     assert!(
-        task::get_task_artifact(&runtime, &task.id, COVERAGE_ARTIFACT)
+        task::get_task_artifact(runtime.stored(), &task.id, COVERAGE_ARTIFACT)
             .expect("read artifact")
             .is_none()
     );
@@ -599,7 +637,7 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
         "refusal must name the task's Orbit run and `orbit run ship <task-id>`: {other_msg}"
     );
     assert!(
-        task::get_task_artifact(&runtime, &task.id, COVERAGE_ARTIFACT)
+        task::get_task_artifact(runtime.stored(), &task.id, COVERAGE_ARTIFACT)
             .expect("read artifact")
             .is_none()
     );
@@ -624,12 +662,12 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
         .expect("task's own run can write coverage");
     std::fs::remove_file(&source).ok();
     assert!(
-        task::get_task_artifact(&runtime, &task.id, COVERAGE_ARTIFACT)
+        task::get_task_artifact(runtime.stored(), &task.id, COVERAGE_ARTIFACT)
             .expect("read coverage")
             .is_some()
     );
     assert!(
-        task::get_task_artifact(&runtime, &task.id, EVIDENCE_AUTHORITY_ARTIFACT)
+        task::get_task_artifact(runtime.stored(), &task.id, EVIDENCE_AUTHORITY_ARTIFACT)
             .expect("read authority")
             .is_some()
     );
@@ -640,7 +678,8 @@ fn moving_delivery_coverage_task_to_in_progress_outside_orbit_run_warns() {
 
     let (_root, runtime, repo_root) = test_runtime();
     let machine_id = "local-machine";
-    let runtime = runtime.with_automation_machine_identity(Some(machine_id.into()));
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(machine_id.into()));
     let review_task = create_task(
         &runtime,
         &repo_root,
@@ -659,7 +698,7 @@ fn moving_delivery_coverage_task_to_in_progress_outside_orbit_run_warns() {
     .expect("moving delivery-coverage task to in-progress outside Orbit run succeeds");
     assert_eq!(updated["status"], "in-progress");
     assert_eq!(
-        task::get_task(&runtime, &review_task.id)
+        task::get_task(runtime.stored(), &review_task.id)
             .expect("task")
             .status,
         TaskStatus::InProgress
@@ -725,7 +764,7 @@ fn missing_file_context_records_creation_intent() {
             .any(|w| w.as_str().is_some_and(|w| w.contains("file:src/new.rs")))
     );
     let id = created["id"].as_str().expect("task id");
-    let history = task::get_task_history(&runtime, id).expect("history");
+    let history = task::get_task_history(runtime.stored(), id).expect("history");
     assert!(history.iter().any(|h| {
         h.event == "context_creation_authorized"
             && h.note
@@ -855,7 +894,7 @@ fn selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags() {
         let task = file(selector, false).unwrap_or_else(|e| panic!("`{selector}`: {e}"));
         assert_eq!(task["context_files"], json!([selector]));
         let id = task["id"].as_str().expect("task id");
-        let history = task::get_task_history(&runtime, id).expect("history");
+        let history = task::get_task_history(runtime.stored(), id).expect("history");
         assert!(
             history
                 .iter()
@@ -908,13 +947,15 @@ fn selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags() {
     }
     let id = task["id"].as_str().expect("task id");
     assert!(
-        task::get_task_history(&runtime, id)
+        task::get_task_history(runtime.stored(), id)
             .expect("history")
             .iter()
             .all(|h| { h.event != "context_creation_authorized" })
     );
     assert_eq!(
-        task::get_task(&runtime, id).expect("task").context_files,
+        task::get_task(runtime.stored(), id)
+            .expect("task")
+            .context_files,
         ["dir:crates/new"]
     );
 

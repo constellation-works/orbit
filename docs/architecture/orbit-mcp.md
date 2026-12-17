@@ -3,6 +3,7 @@ type: context
 summary: "Architecture map for orbit-mcp: what it owns, main modules, dependencies and entry points."
 last_validated: 2026-12-05
 tags: [architecture, orbit-mcp]
+created_date: 2026-11-08
 ---
 
 # orbit-mcp
@@ -20,7 +21,7 @@ MCP transport over rmcp: stdio + TCP, tool discovery, per-call traces, SSH stdio
 - Depends on (internal, production): `orbit-common`, `orbit-registry`, `orbit-tools`, `orbit-types`.
 - Depended on by: `orbit-cli`, `orbit-cmd`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

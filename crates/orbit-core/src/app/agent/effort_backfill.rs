@@ -10,7 +10,8 @@ use orbit_store::migrate::dispatch_effort;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 pub use orbit_store::migrate::dispatch_effort::DispatchEffortBackfill;
 
@@ -124,9 +125,7 @@ impl ClaimedEffortBackfill {
 /// that one step contains and that names a provider, and a launch a
 /// dispatch-time record already covers is left as that record. Running it
 /// again changes nothing.
-pub(crate) fn backfill_dispatch_effort(
-    rt: &OrbitRuntime,
-) -> Result<DispatchEffortBackfill, OrbitError> {
+pub(crate) fn backfill_dispatch_effort(rt: &Stored) -> Result<DispatchEffortBackfill, OrbitError> {
     let workspace_id = rt.stores().jobs().workspace_id().to_string();
     dispatch_effort::backfill_dispatch_effort(
         &rt.sqlite_store()?,
@@ -150,9 +149,7 @@ pub(crate) fn backfill_dispatch_effort(
 /// that crew with its model. A leaf this host
 /// holds no matching record of is counted and nothing is sent. Changes
 /// nothing on this host; running it again records nothing new.
-pub fn backfill_claimed_leaf_effort(
-    rt: &OrbitRuntime,
-) -> Result<ClaimedEffortBackfill, OrbitError> {
+pub fn backfill_claimed_leaf_effort(rt: &Run) -> Result<ClaimedEffortBackfill, OrbitError> {
     let transport = rt.drain_owner_transport().cloned().ok_or_else(|| {
         OrbitError::InvalidInput(
             "this runtime has no federated owner route; register the owner with \
@@ -160,7 +157,7 @@ pub fn backfill_claimed_leaf_effort(
                 .into(),
         )
     })?;
-    let jobs = rt.stores().jobs();
+    let jobs = rt.stored().stores().jobs();
     let mut report = ClaimedEffortBackfill {
         workspace: jobs.workspace_id().to_string(),
         ..ClaimedEffortBackfill::default()
@@ -200,7 +197,8 @@ pub fn backfill_claimed_leaf_effort(
             report.push(row);
             continue;
         };
-        let Some((effort, model)) = super::effort::leaf_reported_identity(rt, &leaf) else {
+        let Some((effort, model)) = super::effort::leaf_reported_identity(rt.stored(), &leaf)
+        else {
             row.outcome = ClaimedEffortOutcome::EffortUnknown;
             row.detail = Some(
                 "this host holds no implementing invocation or launch record of the leaf \

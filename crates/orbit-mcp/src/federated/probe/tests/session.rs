@@ -11,8 +11,8 @@ use serde_json::json;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::super::session::DestinationSession;
 use crate::federated::config::Destination;
+use crate::federated::probe::session::DestinationSession;
 
 const OWNER_MACHINE: &str = "hm_owner";
 

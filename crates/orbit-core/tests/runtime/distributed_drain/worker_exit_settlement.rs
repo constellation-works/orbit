@@ -36,18 +36,20 @@ fn mark_old(pair: &Pair, leaf: &str, pid: u32, long_identity: bool) {
         run.pid_start_time = Some("é".repeat(1024));
     }
     pair.follower
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&pair.follower.workspace_id().unwrap(), &run, None)
+                .put(&pair.follower.base().workspace_id().unwrap(), &run, None)
         })
         .unwrap();
 }
 
 fn owner_reason(pair: &Pair, leaf: &str) -> String {
     let settlements =
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
+        orbit_core::unit::distributed::leaf_settlements(pair.wire.owner.stored(), None, false)
+            .unwrap();
     let settlement = settlements
         .iter()
         .find(|settlement| settlement.leaf_run_id.as_deref() == Some(leaf))
@@ -192,9 +194,9 @@ fn an_unobserved_worker_release_carries_available_scope_evidence() {
         assert!(pair.admission(&leaf).settlement.is_none());
         mark_old(&pair, &leaf, pid, false);
         if scope {
-            let unit = format!("orbit-worker-{leaf}-fixture.scope");
+            let unit = format!("orbit-worker-{leaf}-abcdef12.scope");
             orbit_core::app::audit::record_audit_event(
-                &pair.follower,
+                pair.follower.stored(),
                 &orbit_store::contract::AuditEventInsertParams {
                     execution_id: format!("claim-{leaf}"),
                     command: "pipeline".into(),
@@ -220,7 +222,7 @@ fn an_unobserved_worker_release_carries_available_scope_evidence() {
                     host: None,
                     pid: std::process::id(),
                     session_id: None,
-                    workspace_id: Some(pair.follower.workspace_id().unwrap()),
+                    workspace_id: Some(pair.follower.base().workspace_id().unwrap()),
                     caller_machine_id: None,
                     caller_machine_name: None,
                     process_machine_id: None,
@@ -252,7 +254,9 @@ fn an_unobserved_worker_release_carries_available_scope_evidence() {
         );
         if scope {
             assert!(
-                reason.contains(&format!("worker scope 'orbit-worker-{leaf}-fixture.scope'")),
+                reason.contains(&format!(
+                    "worker scope 'orbit-worker-{leaf}-abcdef12.scope'"
+                )),
                 "{reason}"
             );
         } else {

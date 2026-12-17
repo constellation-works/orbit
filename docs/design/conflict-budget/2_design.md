@@ -201,7 +201,7 @@ parallelism that broke nothing.
 0. **Configuration-only baseline (proposed for ws_orbit).** Add `**/mod.rs` and
    `crates/orbit-config/assets/default-config.toml` to `workflow.unlocked_context_paths`, and
    map `crates/orbit-core/assets/auto_tasks/body-history.json` to
-   `python3 scripts/update-auto-task-body-history.py` in `workflow.generated_paths`. This is the
+   `python3 scripts/assets/update-auto-task-body-history.py` in `workflow.generated_paths`. This is the
    baseline the later phases are measured against. The built-in `unlocked_context_paths` default is
    `**/*.md`, so these additions alone leave `body-history.json` locked. The `orbit init` template
    already includes `**/*.json`; a workspace without it must add a matching entry. Two settings do

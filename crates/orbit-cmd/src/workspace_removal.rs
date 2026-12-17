@@ -54,11 +54,7 @@ pub fn remove_workspace(
         let mut registry = workspace_registry::load_registry_from(&registry_path)?;
         let workspace_id =
             workspace_id_for_selector(&registry, selector)?.unwrap_or_else(|| selector.to_string());
-        let checkout = registry
-            .checkouts
-            .iter()
-            .find(|checkout| checkout.workspace_id == workspace_id)
-            .cloned();
+        let checkout = workspace_registry::find_checkout_by_id(&registry, &workspace_id).cloned();
         let slug = workspace_registry::find_workspace_by_id(&registry, &workspace_id)
             .map(|workspace| workspace.name.clone())
             .unwrap_or_else(|| workspace_id.clone());
@@ -242,18 +238,10 @@ fn workspace_id_for_selector(
     registry: &WorkspaceRegistry,
     selector: &str,
 ) -> Result<Option<String>, OrbitError> {
-    if let Some(workspace) = workspace_registry::find_workspace(registry, selector)? {
-        return Ok(Some(workspace.id.clone()));
-    }
-
-    if Path::new(selector).is_absolute() {
-        return Ok(
-            workspace_registry::find_checkout_by_path(registry, Path::new(selector))
-                .map(|checkout| checkout.workspace_id.clone()),
-        );
-    }
-
-    Ok(None)
+    Ok(
+        workspace_registry::find_workspace_for_selector(registry, selector)?
+            .map(|workspace| workspace.id.clone()),
+    )
 }
 
 fn refuse_if_cwd_belongs_to_another_checkout(

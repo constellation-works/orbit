@@ -1,6 +1,8 @@
 //! Fresh provider and Git identity shared by the two publication provenance paths.
 
 use super::*;
+use crate::runtime::Host;
+use crate::runtime::Run;
 
 pub(super) struct PublicationIdentity<'a> {
     pub(super) branch: &'a str,
@@ -16,12 +18,14 @@ pub(super) struct PublicationIdentity<'a> {
     /// The unpublished tip the source's certified chases carried `head` to:
     /// the only other local branch tip binding accepts.
     pub(super) certified_tip: Option<&'a super::certified_rebase::CertifiedRebaseTip>,
+    /// An unpublished local completion-repair commit awaiting re-review.
+    pub(super) completion_repair_tip: Option<&'a super::publication::CompletionRepairTip>,
     /// The preserved non-accept before-landing reviewer commit on a durable ref.
     pub(super) preserved_review_tip: Option<&'a super::publication::PreservedReviewTip>,
 }
 
 pub(super) fn bind_source_publication_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     state: PipelineState,
@@ -38,9 +42,10 @@ pub(super) fn bind_source_publication_with(
         allow_missing_branch,
         allow_base_only_merge,
         certified_tip,
+        completion_repair_tip,
         preserved_review_tip,
     } = identity;
-    let repo = &rt.paths().repo_root;
+    let repo = &rt.base().paths().repo_root;
     for sha in [head, base_sha] {
         if !observation::is_exact_sha(sha) || !observation::resolves_to_commit(repo, sha)? {
             return Err(refuse("candidate/base object unavailable or inexact"));
@@ -60,23 +65,36 @@ pub(super) fn bind_source_publication_with(
         .filter(|tip| *tip != head)
         .filter(|tip| same_tree(repo, tip, head))
         .is_some_and(|tip| {
-            held_commit_explains_tip_with(rt, &task.id, &source.run_id, tip, observational)
+            held_commit_explains_tip_with(rt.host(), &task.id, &source.run_id, tip, observational)
                 .unwrap_or(false)
         });
+    let adoption_conflict_tip = !held_same_tree_tip
+        && raw_tip
+            .as_deref()
+            .filter(|tip| *tip != head)
+            .is_some_and(|tip| {
+                super::adoption_conflict::adoption_conflict_explains_tip_with(
+                    rt.host(),
+                    &task,
+                    &source,
+                    branch,
+                    head,
+                    tip,
+                )
+                .unwrap_or(false)
+            });
+    let remote_read_failure = if observational {
+        observation::RemoteReadFailure::Operational
+    } else {
+        observation::RemoteReadFailure::Refusal
+    };
     let read_remote_head = || -> Result<Option<String>, OrbitError> {
-        Ok(observation::read_git_observation(
-            repo,
-            &[
-                "ls-remote",
-                "--exit-code",
-                "origin",
-                &format!("refs/heads/{branch}"),
-            ],
-            false,
-        )?
-        .split_whitespace()
-        .next()
-        .map(str::to_string))
+        Ok(
+            observation::read_remote_branch_head(repo, branch, remote_read_failure)?
+                .split_whitespace()
+                .next()
+                .map(str::to_string),
+        )
     };
     // [ORB-24993] A footprint-held resume recommits the published patch on
     // its adopted branch: the retained tip may be a different commit with
@@ -85,60 +103,81 @@ pub(super) fn bind_source_publication_with(
     // source proves the tip with its own `commit` checkpoint; the remote
     // and PR stay bound to P below. Anything else keeps the refusal, so an
     // empty or divergent commit still refuses.
-    let (candidate_head, preserved_review, pre_authenticated_merge) = if held_same_tree_tip {
-        (None, None, None)
-    } else {
-        match &local_lookup {
-            Ok(Some(oid)) if oid.to_string() == head => (None, preserved_review_tip, None),
-            // The published head P stays the remote and PR identity below;
-            // the local tip T is adopted only as the end of the source's
-            // certified chase chain from P, and only while it still contains
-            // the base the last chase landed it on.
-            Ok(Some(oid)) if certified_tip.is_some_and(|tip| oid.to_string() == tip.head) => {
-                (certified_tip, None, None)
-            }
-            Ok(Some(oid))
-                if preserved_review_tip.is_some_and(|tip| oid.to_string() == tip.head) =>
-            {
-                (None, preserved_review_tip, None)
-            }
-            Err(error) if allow_missing_branch && error.code() == git2::ErrorCode::NotFound => {
-                (None, preserved_review_tip, None)
-            }
-            Ok(Some(oid))
-                if allow_base_only_merge
-                    && certified_tip.is_none()
-                    && preserved_review_tip.is_none() =>
-            {
-                let local_sha = oid.to_string();
-                let remote_head = read_remote_head().ok().flatten();
-                if remote_head.as_deref() == Some(local_sha.as_str()) {
-                    let history = crate::app::task::get_task_history(rt, &task.id)?;
-                    let proof = base_only_merge::authenticate_base_only_merge(
-                        repo,
-                        &source,
-                        &task,
-                        &state,
-                        &history,
-                        &base_only_merge::BaseOnlyMergeCandidate {
-                            branch,
-                            published_head: head,
-                            base_sha,
-                            base_branch,
-                            remote_head: &local_sha,
-                        },
-                    )?;
-                    (None, None, Some((local_sha, proof)))
-                } else {
-                    return Err(refuse_operator_decision("retained local branch moved"));
+    // A `blocked_adoption_conflict` successor likewise moved the local branch
+    // onto its immutable worktree base and left conflict markers uncommitted
+    // without advancing `origin` or the open PR.
+    let (candidate_head, completion_repair, preserved_review, pre_authenticated_merge) =
+        if held_same_tree_tip || adoption_conflict_tip {
+            (None, None, None, None)
+        } else {
+            match &local_lookup {
+                Ok(Some(oid)) if oid.to_string() == head => {
+                    (None, None, preserved_review_tip, None)
                 }
+                // The published head P stays the remote and PR identity below;
+                // the local tip T is adopted only as the end of the source's
+                // certified chase chain from P, and only while it still contains
+                // the base the last chase landed it on.
+                Ok(Some(oid)) if certified_tip.is_some_and(|tip| oid.to_string() == tip.head) => {
+                    (certified_tip, None, None, None)
+                }
+                // An unpublished local completion repair (auto-fix check repair
+                // or conflict rebase) validated before re-review left the local
+                // branch on its attested repair commit while origin and PR stay at P.
+                Ok(Some(oid))
+                    if completion_repair_tip.is_some_and(|tip| oid.to_string() == tip.head) =>
+                {
+                    (None, completion_repair_tip, None, None)
+                }
+                Ok(Some(oid))
+                    if preserved_review_tip.is_some_and(|tip| oid.to_string() == tip.head) =>
+                {
+                    (None, None, preserved_review_tip, None)
+                }
+                Err(error) if allow_missing_branch && error.code() == git2::ErrorCode::NotFound => {
+                    (None, None, preserved_review_tip, None)
+                }
+                Ok(Some(oid))
+                    if allow_base_only_merge
+                        && certified_tip.is_none()
+                        && completion_repair_tip.is_none()
+                        && preserved_review_tip.is_none() =>
+                {
+                    let local_sha = oid.to_string();
+                    let remote_head = read_remote_head().ok().flatten();
+                    if remote_head.as_deref() == Some(local_sha.as_str()) {
+                        let history = crate::app::task::get_task_history(rt.stored(), &task.id)?;
+                        let proof = base_only_merge::authenticate_base_only_merge(
+                            repo,
+                            &source,
+                            &task,
+                            &state,
+                            &history,
+                            &base_only_merge::BaseOnlyMergeCandidate {
+                                branch,
+                                published_head: head,
+                                base_sha,
+                                base_branch,
+                                remote_head: &local_sha,
+                            },
+                        )?;
+                        (None, None, None, Some((local_sha, proof)))
+                    } else {
+                        return Err(refuse_operator_decision("retained local branch moved"));
+                    }
+                }
+                _ => return Err(refuse_operator_decision("retained local branch moved")),
             }
-            _ => return Err(refuse_operator_decision("retained local branch moved")),
-        }
-    };
+        };
     if let Some(tip) = candidate_head
         && (!observation::resolves_to_commit(repo, &tip.head)?
             || !observation::is_git_ancestor(repo, &tip.target_base, &tip.head)?)
+    {
+        return Err(refuse_operator_decision("retained local branch moved"));
+    }
+    if let Some(tip) = completion_repair
+        && (!observation::resolves_to_commit(repo, &tip.head)?
+            || !observation::is_git_ancestor(repo, &tip.ancestor, &tip.head)?)
     {
         return Err(refuse_operator_decision("retained local branch moved"));
     }
@@ -156,10 +195,11 @@ pub(super) fn bind_source_publication_with(
                 (head.to_string(), None)
             } else if allow_base_only_merge
                 && candidate_head.is_none()
+                && completion_repair.is_none()
                 && preserved_review.is_none()
                 && let Some(remote_head) = remote_head
             {
-                let history = crate::app::task::get_task_history(rt, &task.id)?;
+                let history = crate::app::task::get_task_history(rt.stored(), &task.id)?;
                 let proof = base_only_merge::authenticate_base_only_merge(
                     repo,
                     &source,
@@ -191,7 +231,25 @@ pub(super) fn bind_source_publication_with(
         .to_string();
     let url = format!("https://github.com/{repository}/pull/{number}");
     task_pr_association(&task, number, &url)?;
-    let status = crate::app::task::read_pull_request_status(rt, number)?;
+    let status = if observational {
+        // A verdict-bound read: a provider that could not answer is not an
+        // answer about the candidate.
+        crate::app::task::observe_pull_request_status(rt, number).map_err(|error| {
+            // A typed read throttle (a local quota refusal, a provider
+            // rate limit) is an answer about the host's budget, not about the
+            // pull request: it keeps its retry evidence.
+            if error.private_vcs_failure().is_some_and(|failure| {
+                failure.class == orbit_common::PrivateVcsFailureClass::Other
+                    && failure.read_throttle.is_none()
+            }) {
+                crate::app::task::pull_request_unreadable(number, &error)
+            } else {
+                error
+            }
+        })?
+    } else {
+        crate::app::task::read_pull_request_status(rt, number)?
+    };
     if status.url.as_deref() != Some(&url)
         || status.number.map(|n| n.to_string()).as_deref() != Some(number)
         || status.state.as_deref() != Some("OPEN")
@@ -212,14 +270,16 @@ pub(super) fn bind_source_publication_with(
     } else {
         candidate_head
             .map(|tip| tip.head.clone())
+            .or_else(|| completion_repair.map(|tip| tip.head.clone()))
             .or_else(|| preserved_review.map(|tip| tip.head.clone()))
     };
     let binding = SourceRepairBinding {
         schema_version: 1,
-        workspace_id: rt.workspace_id()?,
+        workspace_id: rt.base().workspace_id()?,
         task_id: task.id.clone(),
         source_run_id: source.run_id.clone(),
         machine_id: rt
+            .stored()
             .automation_machine_identity()
             .ok_or_else(|| refuse("local identity missing"))?
             .into(),
@@ -249,26 +309,25 @@ pub(super) fn bind_source_publication_with(
 /// content. Anything else (an empty or divergent manual commit, another
 /// run's work) answers `false` and keeps the ordinary refusal.
 fn held_commit_explains_tip_with(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task_id: &str,
     source_id: &str,
     tip: &str,
     observational: bool,
 ) -> Result<bool, OrbitError> {
-    let runs = rt
-        .stores()
-        .jobs()
-        .list_job_runs_filtered(&orbit_store::contract::JobRunQuery {
+    let runs = rt.stored().stores().jobs().list_job_runs_filtered(
+        &orbit_store::contract::JobRunQuery {
             job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
             task_id: Some(task_id.into()),
             limit: Some(super::successor::SUCCESSOR_CHAIN_WINDOW),
             include_steps: false,
             ..Default::default()
-        })?;
+        },
+    )?;
     for listed in runs {
         // The filtered list omits steps; `footprint_held` judges them, so
         // reload the full run exactly as `predecessor()` does.
-        let Some(run) = crate::app::run::get_job_run_backend(rt, &listed.run_id)? else {
+        let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), &listed.run_id)? else {
             continue;
         };
         if !super::published_owner::footprint_held(&run) {
@@ -279,7 +338,7 @@ fn held_commit_explains_tip_with(
         {
             continue;
         }
-        let Ok(Some(state)) = crate::app::run::read_run_state(rt, &run.run_id) else {
+        let Ok(Some(state)) = crate::app::run::read_run_state(rt.stored(), &run.run_id) else {
             continue;
         };
         if state

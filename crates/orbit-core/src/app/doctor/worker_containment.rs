@@ -1,13 +1,13 @@
 use orbit_config::{ConfigRoots, ResolvedConfig, WorkerContainmentSettings};
 
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Report the `machine.worker_*` limits detached workers launch under, so an
 /// operator sees whether a runaway leaf is bounded in memory and CPU.
-pub(super) fn worker_containment_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn worker_containment_row(runtime: &Base) -> WorkspaceDoctorResult {
     let settings = ResolvedConfig::load(
-        &crate::composition::composition_env(),
+        runtime.env(),
         &ConfigRoots::new(runtime.global_root(), runtime.shared_root()),
     )
     .map(|config| config.snapshot.worker_containment());
@@ -92,6 +92,7 @@ fn worker_containment_row_for(
         status,
         message,
         remediation,
+        call: None,
         duration_ms: 0,
     }
 }

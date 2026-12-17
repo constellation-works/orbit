@@ -39,7 +39,7 @@ fn stale_lock_cleanup_preserves_mutual_exclusion_for_queued_openers() {
 
     use crate::app::doctor::task::remove_stale_lock_file_after_acquire;
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &stale_lock_cleanup_preserves_mutual_exclusion_for_queued_openers,
     )) {
         return;
@@ -106,17 +106,17 @@ fn stale_lock_cleanup_preserves_mutual_exclusion_for_queued_openers() {
 /// nothing in flight.
 #[test]
 fn blocked_task_checks_wait_for_a_held_bundle_and_answer_unchanged() {
-    use crate::OrbitRuntime;
     use crate::app::doctor::task::{
         doctor_check_blocked_task_recovery, doctor_check_infra_blocked_tasks,
     };
     use crate::app::task::{self, TaskAddParams, TaskUpdateParams};
+    use crate::runtime::Run;
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     use orbit_types::task::TaskStatus;
     use std::sync::mpsc;
     use std::time::Duration;
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &blocked_task_checks_wait_for_a_held_bundle_and_answer_unchanged,
     )) {
         return;
@@ -143,7 +143,7 @@ backend = "cli"
 "#,
     )
     .expect("config");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("runtime");
+    let runtime = crate::composition::from_roots(&global, &workspace).expect("runtime");
     let added = task::add_task(
         &runtime,
         TaskAddParams {
@@ -165,7 +165,7 @@ backend = "cli"
     )
     .expect("block task");
 
-    let answer = |runtime: &OrbitRuntime| {
+    let answer = |runtime: &Run| {
         let shape = |result: crate::app::doctor::WorkspaceDoctorResult| {
             (
                 result.check_name,
@@ -175,18 +175,21 @@ backend = "cli"
             )
         };
         (
-            shape(doctor_check_infra_blocked_tasks(runtime)),
-            shape(doctor_check_blocked_task_recovery(runtime)),
+            shape(doctor_check_infra_blocked_tasks(runtime.stored())),
+            shape(doctor_check_blocked_task_recovery(runtime.stored())),
         )
     };
     let expected = answer(&runtime);
     // A reader that has never read the bundle: a settled bundle it already
     // remembers is served without taking the bundle's lock.
-    let cold = OrbitRuntime::from_roots(&global, &workspace).expect("second runtime");
+    let cold = crate::composition::from_roots(&global, &workspace).expect("second runtime");
 
-    let bundle = TaskRegistryStore::open(&task_registry_path(&runtime.global_root()))
+    let bundle = TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root()))
         .expect("registry")
-        .canonical_task_bundle_path(&runtime.workspace_id().expect("workspace"), &added.id)
+        .canonical_task_bundle_path(
+            &runtime.base().workspace_id().expect("workspace"),
+            &added.id,
+        )
         .expect("bundle");
     let (held_tx, held) = mpsc::sync_channel(1);
     let (release_tx, release) = mpsc::sync_channel::<()>(1);

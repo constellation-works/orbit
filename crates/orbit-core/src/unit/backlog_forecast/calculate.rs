@@ -5,10 +5,10 @@ use serde_json::{Value, json};
 use super::correction::CorrectionInputs;
 use super::options::Options;
 use super::{assembly, cohorts, correction, history, persistence, projection, rework, simulation};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 pub(super) fn calculate_backlog_forecast(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     options: &Options,
     now: DateTime<Utc>,
 ) -> Result<Value, OrbitError> {
@@ -27,10 +27,10 @@ pub(super) fn calculate_backlog_forecast(
         items: &prepared.items,
         now,
     });
-    let env = runtime.execution_env_policy().process_env();
-    let compute_budget = simulation::arrivals_compute_budget(env);
+    let settings = runtime.base().environment();
+    let compute_budget = simulation::arrivals_compute_budget(settings.forecast_compute_budget);
     let bounds = simulation::SimulationBounds {
-        max_generated: rework::max_generated(env),
+        max_generated: rework::max_generated(settings.forecast_max_generated),
         compute_budget,
         deadline: preparation_started + compute_budget,
     };
@@ -72,7 +72,7 @@ pub(super) fn calculate_backlog_forecast(
     }
     let stored = std::mem::take(&mut loaded.stored);
     let context = projection::ForecastProjection {
-        runtime,
+        runtime: runtime.host(),
         options,
         loaded: &loaded,
         cohorts: &cohorts,

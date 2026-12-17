@@ -1,11 +1,86 @@
 //! Caller capability resolution from the signals a chokepoint observed.
 
+use orbit_common::Env;
 use orbit_common::governance::authorization::{
-    CallerCapabilities, CallerEnvelope, CallerProvenance, ToolGrantability, authorize,
-    classify_agent_tool_grant, governed_command, governed_tool,
+    CallerCapabilities, CallerEnvelope, CallerProvenance, OPERATOR_OVERRIDE_ENV, ToolGrantability,
+    authorize, classify_agent_tool_grant, governed_command, governed_tool,
+    operator_override_active,
+};
+use orbit_common::governance::consensus_policy::{
+    act_floor_reason, consensus_operation, floor_reason,
 };
 use orbit_types::tool::McpCapability;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// `resident-mandates.md` says a headless CLI process with no agent declaration
+/// and no session grants gets no capability when `ORBIT_OPERATOR` is unset or
+/// set to a non-truthy value, so `resident control` refuses it either way.
+#[test]
+fn headless_cli_gets_no_capability_without_a_truthy_override() {
+    let control =
+        governed_tool("orbit.resident.control").expect("resident control has a governed row");
+    let truthy = Env::from_vars([(OPERATOR_OVERRIDE_ENV, "1")]);
+    assert!(operator_override_active(&truthy), "guard: 1 is truthy");
+    let non_truthy = ["0", "false", "no", "off", ""]
+        .map(|value| Env::from_vars([(OPERATOR_OVERRIDE_ENV, value)]));
+    for env in std::iter::once(Env::default()).chain(non_truthy) {
+        let envelope = CallerEnvelope {
+            operator_override: operator_override_active(&env),
+            local_cli: true,
+            ..CallerEnvelope::default()
+        };
+        assert!(!envelope.operator_override);
+        let caller = CallerCapabilities::resolve(&envelope);
+        assert_eq!(caller.provenance(), CallerProvenance::LocalCli);
+        assert!(caller.grants().is_empty());
+        assert!(
+            authorize(control, &caller).is_err(),
+            "a headless CLI without a truthy override must be refused control"
+        );
+    }
+}
+
+/// On a terminal, a truthy override is the audited provenance of the `operator`
+/// capability. Asserted session grants and agent declarations still outrank it.
+#[test]
+fn truthy_override_on_a_terminal_is_audited_and_below_session_and_agent() {
+    let env = Env::from_vars([(OPERATOR_OVERRIDE_ENV, "1")]);
+    let terminal = CallerEnvelope {
+        operator_override: operator_override_active(&env),
+        interactive_terminal: true,
+        local_cli: true,
+        ..CallerEnvelope::default()
+    };
+    let caller = CallerCapabilities::resolve(&terminal);
+    assert_eq!(caller.provenance(), CallerProvenance::OperatorOverride);
+    assert!(caller.is_override());
+    assert_eq!(caller.grants(), &BTreeSet::from([McpCapability::Operator]));
+
+    let plain = CallerEnvelope {
+        operator_override: false,
+        ..terminal.clone()
+    };
+    assert_eq!(
+        CallerCapabilities::resolve(&plain).provenance(),
+        CallerProvenance::InteractiveTerminal
+    );
+
+    let session = CallerEnvelope {
+        session_capabilities: BTreeSet::from([McpCapability::Agent]),
+        ..terminal.clone()
+    };
+    let caller = CallerCapabilities::resolve(&session);
+    assert_eq!(caller.provenance(), CallerProvenance::Session);
+    assert_eq!(caller.grants(), &BTreeSet::from([McpCapability::Agent]));
+
+    let agent = CallerEnvelope {
+        agent_declared: true,
+        ..terminal
+    };
+    let caller = CallerCapabilities::resolve(&agent);
+    assert_eq!(caller.provenance(), CallerProvenance::AgentEnvelope);
+    assert_eq!(caller.grants(), &BTreeSet::from([McpCapability::Agent]));
+}
 
 #[test]
 fn agent_envelope_outranks_a_terminal() {
@@ -81,5 +156,184 @@ fn script_grant_and_revoke_are_operator_only_for_agents_and_the_cli() {
         let row = governed_command("script", subcommand)
             .unwrap_or_else(|| panic!("script {subcommand} has a governed row"));
         assert_eq!(row.allowed, &[McpCapability::Operator]);
+    }
+}
+
+/// Canonical call inputs from name and value pairs.
+fn call(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+        .collect()
+}
+
+/// Operator acts §5 rule 1: calls that make authority are on the floor, by
+/// the ids the governed catalogue gives them.
+#[test]
+fn authority_making_calls_are_on_the_floor_and_named_in_the_catalogue() {
+    for operation in [
+        "orbit.script.grant",
+        "script grant",
+        "script.grant",
+        "orbit.decision.apply_tool_allow",
+        "orbit.decision.apply_tool_revoke",
+        "orbit.decision.channel_register",
+        "plugin.enable",
+    ] {
+        assert!(
+            consensus_operation(operation).is_some(),
+            "{operation} is a catalogued operation"
+        );
+        assert!(
+            floor_reason(operation, &call(&[])).is_some(),
+            "{operation} is on the floor"
+        );
+    }
+    // Revoking a script grant and disabling a plugin give no authority.
+    assert!(floor_reason("orbit.script.revoke", &call(&[])).is_none());
+    assert!(floor_reason("plugin.disable", &call(&[])).is_none());
+}
+
+/// An act that sets a consensus, acts, resident or credential key stays the
+/// operator's; other settings and tools are left to the table.
+#[test]
+fn an_act_on_a_setting_keeps_the_resident_and_credential_keys_on_the_floor() {
+    for key in [
+        "acts.machine_approval",
+        "acts.allow",
+        "consensus.quorum",
+        "resident.shift_start",
+        "resident.seats",
+        "execution.env.login_auth",
+        "github.api_key",
+    ] {
+        for operation in ["orbit.config.set", "config.set"] {
+            assert!(
+                act_floor_reason(operation, &call(&[("key", key)])).is_some(),
+                "{operation} key={key} is on the act floor"
+            );
+        }
+    }
+    assert!(act_floor_reason("orbit.config.set", &call(&[("key", "review.timing")])).is_none());
+    assert!(act_floor_reason("orbit.task.update", &call(&[("key", "resident.seats")])).is_none());
+    assert!(act_floor_reason("orbit.script.grant", &call(&[])).is_some());
+}
+
+#[test]
+fn operator_only_governed_refusals_name_the_act_raise_in_one_line() {
+    let agent_cli = CallerEnvelope {
+        agent_declared: true,
+        local_cli: true,
+        ..CallerEnvelope::default()
+    };
+    let agent_mcp = CallerEnvelope {
+        resolution: orbit_common::governance::authorization::CapabilityResolution::SessionOnly,
+        session_capabilities: BTreeSet::from([McpCapability::Agent]),
+        ..CallerEnvelope::default()
+    };
+
+    let actable_cases = [
+        (
+            governed_tool("orbit.task.requeue").unwrap(),
+            "`orbit.task.recover` (`action: \"requeue\"`)",
+            "`orbit` act",
+        ),
+        (
+            governed_tool("orbit.config.set").unwrap(),
+            "`orbit.config.set`",
+            "`orbit` act",
+        ),
+        (
+            governed_tool("orbit.workflow.ship").unwrap(),
+            "`orbit.workflow` (`action: \"ship\"`)",
+            "`orbit` act",
+        ),
+        (
+            governed_tool("orbit.experiment.create").unwrap(),
+            "`orbit.experiment.create`",
+            "`orbit` act",
+        ),
+        (
+            governed_tool("orbit.task.reject").unwrap(),
+            "`orbit.task.update` (with `status: \"rejected\"`)",
+            "`orbit` act",
+        ),
+        (
+            governed_tool(orbit_common::governance::authorization::TASK_GRANT_TOOLS_OPERATION_ID)
+                .unwrap(),
+            "`orbit.task.update`",
+            "`orbit` act",
+        ),
+        (
+            &orbit_common::governance::authorization::PLUGIN_TOOL_MUTATING,
+            "refused plugin tool",
+            "`orbit` act",
+        ),
+        (
+            governed_command("routine", "enable").unwrap(),
+            "`orbit.routine.control`",
+            "`orbit` act",
+        ),
+        (
+            governed_command("script", "grant").unwrap(),
+            "`script` act",
+            "Grant and run",
+        ),
+    ];
+
+    for (row, expected_tool, expected_kind) in actable_cases {
+        for (label, envelope) in [("agent_cli", &agent_cli), ("agent_mcp", &agent_mcp)] {
+            let caller = CallerCapabilities::resolve_for_operation(envelope, row);
+            let denial = authorize(row, &caller)
+                .expect_err(&format!("{label}: {} must refuse agent", row.id));
+            let message = denial.to_string();
+            assert!(
+                !message.contains('\n'),
+                "{label} refusal for {} must stay one line: {message}",
+                row.id
+            );
+            assert!(
+                message.contains("orbit.decision") && message.contains("`action: \"raise\"`"),
+                "{label} refusal for {} must name `orbit.decision` raise: {message}",
+                row.id
+            );
+            assert!(
+                message.contains(expected_tool) && message.contains(expected_kind),
+                "{label} refusal for {} must name {expected_tool} and {expected_kind}: {message}",
+                row.id
+            );
+            assert!(
+                !message.contains("re-run it with ORBIT_OPERATOR=1"),
+                "{label} refusal for {} must not advise ORBIT_OPERATOR=1: {message}",
+                row.id
+            );
+            if label == "agent_mcp" {
+                assert!(
+                    message.contains("orbit mcp serve --operator"),
+                    "MCP refusal for {} keeps operator-server guidance: {message}",
+                    row.id
+                );
+            }
+        }
+    }
+
+    // Reads, `decision answer` and CLI-only commands without an active write tool never advise
+    // an act raise.
+    for row in [
+        governed_tool("orbit.workflow.run.list").unwrap(),
+        governed_tool("orbit.drain.claims").unwrap(),
+        governed_command("decision", "answer").unwrap(),
+        governed_command("workspace", "teardown").unwrap(),
+    ] {
+        for envelope in [&agent_cli, &agent_mcp] {
+            let caller = CallerCapabilities::resolve_for_operation(envelope, row);
+            let message = authorize(row, &caller).unwrap_err().to_string();
+            assert!(!message.contains('\n'), "{message}");
+            assert!(
+                !message.contains("orbit.decision"),
+                "non-actable operation {} must not advise raising an act: {message}",
+                row.id
+            );
+        }
     }
 }

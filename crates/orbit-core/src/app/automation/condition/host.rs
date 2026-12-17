@@ -20,10 +20,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::facts::{self, FactInputs, natural_id_order};
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::runtime::Run;
 
 /// Longest rendering of one `{{subject.*}}` placeholder value.
 const PLACEHOLDER_LIMIT: usize = 200;
@@ -53,7 +53,7 @@ impl Target<'_> {
 }
 
 pub(crate) struct Host<'a> {
-    pub(crate) runtime: &'a OrbitRuntime,
+    pub(crate) runtime: &'a Run,
     pub(crate) checked: &'a CheckedCondition,
     pub(crate) condition: &'a ConditionTrigger,
     pub(crate) target: Target<'a>,
@@ -83,7 +83,11 @@ impl Host<'_> {
             self_facts: {
                 let facts = self_facts(state, now);
                 if self.checked.reads.self_last_succeeded {
-                    facts::with_accepted_history(self.runtime, self.target.auto_task(), facts)
+                    facts::with_accepted_history(
+                        self.runtime.host(),
+                        self.target.auto_task(),
+                        facts,
+                    )
                 } else {
                     facts
                 }
@@ -173,10 +177,10 @@ impl Host<'_> {
         let mut subjects = Vec::new();
         for task in lap.into_iter().chain(tracked) {
             let (task_facts, mut history) =
-                facts::task_facts(self.runtime, task, &self.checked.reads)?;
+                facts::task_facts(self.runtime.stored(), task, &self.checked.reads)?;
             let when = evaluator.truth(&self.checked.when, Some(&task_facts));
             if when == Truth::True && history.is_none() {
-                history = Some(facts::history_facts(self.runtime, task)?);
+                history = Some(facts::history_facts(self.runtime.stored(), task)?);
             }
             let revision = history
                 .as_ref()
@@ -227,12 +231,12 @@ impl Host<'_> {
 
     /// Stamp the minted task with the fire that created it, once.
     fn stamp_origin(&self, task_id: &str, fire: &ConditionFire) -> Result<(), OrbitError> {
-        let history = task::get_task_history(self.runtime, task_id)?;
+        let history = task::get_task_history(self.runtime.stored(), task_id)?;
         if facts::origin_of(&history).is_some_and(|origin| origin.fire_id == fire.fire_id) {
             return Ok(());
         }
         task::append_system_history(
-            self.runtime,
+            self.runtime.stored(),
             task_id,
             vec![condition_entry(self.origin(fire).to_note())],
         )
@@ -251,7 +255,7 @@ impl Host<'_> {
             "revision": fire.revision,
         })
         .to_string();
-        let marked = task::get_task_history(self.runtime, &fire.subject)
+        let marked = task::get_task_history(self.runtime.stored(), &fire.subject)
             .map(|history| {
                 history.iter().any(|entry| {
                     entry.event == CONDITION_FIRED_EVENT
@@ -265,9 +269,11 @@ impl Host<'_> {
         if marked {
             return;
         }
-        if let Err(error) =
-            task::append_system_history(self.runtime, &fire.subject, vec![condition_entry(note)])
-        {
+        if let Err(error) = task::append_system_history(
+            self.runtime.stored(),
+            &fire.subject,
+            vec![condition_entry(note)],
+        ) {
             tracing::warn!(
                 subject = %fire.subject,
                 fire_id = %fire.fire_id,
@@ -282,7 +288,7 @@ impl Host<'_> {
         definition: &AutoTaskDefinition,
         fire: &ConditionFire,
     ) -> Result<String, OrbitError> {
-        let mut params = crate::app::port::AutomationAutoTask(self.runtime)
+        let mut params = crate::app::port::AutomationAutoTask(self.runtime.host())
             .auto_task_mint_task_params(definition)?;
         params.title = render_placeholders(&params.title, Some(fire));
         params.description = render_placeholders(&params.description, Some(fire));
@@ -324,6 +330,7 @@ impl ConditionHost for Host<'_> {
             Target::Mint(_) => {
                 let Some(task) = self
                     .runtime
+                    .stored()
                     .stores()
                     .tasks()
                     .automation_task_for_key(&fire.action_key)?
@@ -338,6 +345,7 @@ impl ConditionHost for Host<'_> {
             }
             Target::Job(_) => Ok(self
                 .runtime
+                .stored()
                 .stores()
                 .jobs()
                 .automation_job_for_key(&fire.action_key)?),
@@ -349,13 +357,13 @@ impl ConditionHost for Host<'_> {
             // Wait without spending an admission attempt. A failed fire would
             // not retry after the body is reconciled; mint refuses again if a
             // pass reaches it anyway.
-            if let Err(error) = crate::app::port::AutomationAutoTask(self.runtime)
+            if let Err(error) = crate::app::port::AutomationAutoTask(self.runtime.host())
                 .auto_task_stale_contract_hold(definition)
             {
                 return Ok(Some(error.to_string()));
             }
             if definition.dedupe == DedupePolicy::SkipIfOpen
-                && let Some(open) = crate::app::port::AutomationAutoTask(self.runtime)
+                && let Some(open) = crate::app::port::AutomationAutoTask(self.runtime.host())
                     .open_auto_task_instance_id(definition)?
             {
                 return Ok(Some(format!("open_instance {open}")));
@@ -365,7 +373,9 @@ impl ConditionHost for Host<'_> {
     }
 
     fn admit(&self, fire: &ConditionFire) -> Result<String, AutomationError> {
-        self.runtime.ensure_coordination_task_write_permitted()?;
+        self.runtime
+            .stored()
+            .ensure_coordination_task_write_permitted()?;
         let id = match self.target {
             Target::Mint(definition) => self.mint(definition, fire)?,
             Target::Job(definition) => {
@@ -380,7 +390,7 @@ impl ConditionHost for Host<'_> {
                     },
                 });
                 input[crate::app::run::ROUTINE_DISPATCH_ORBIT_DIR_FIELD] =
-                    json!(self.runtime.shared_root().to_string_lossy());
+                    json!(self.runtime.base().shared_root().to_string_lossy());
                 crate::app::run::submit_automation_pipeline_run(
                     self.runtime,
                     definition.target.job_name(),

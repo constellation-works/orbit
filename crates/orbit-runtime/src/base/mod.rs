@@ -9,27 +9,35 @@ mod accessors;
 pub mod actor;
 pub mod binding;
 pub mod config;
+mod environment;
 pub mod event;
 mod identity;
 pub mod managed_env;
 mod mutation;
+mod open;
 pub mod path;
 pub mod policy;
 pub mod role;
-#[cfg(test)]
-mod tests;
+mod validation_warning;
 
 use orbit_config::{CodexExecutionPolicy, ExecutionEnvPolicy, PersistenceConfig};
 use orbit_policy::PolicyEngine;
+use orbit_types::tool::AgentSessionMetadata;
 use orbit_types::workspace::WorkspacePaths;
 use std::any::Any;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use self::actor::ActorIdentity;
 use self::binding::WorkspaceRuntimeBinding;
 use self::config::OrbitRuntimeSettings;
 use self::policy::OrbitPolicyContext;
+
+pub use environment::BaseEnvironment;
+pub use open::OrbitRuntimeRoots;
+
+#[cfg(test)]
+mod tests;
 
 /// Configuration reload supplied by the composition root. Runtime policy
 /// refreshes may call it after config files change, but runtime never opens
@@ -44,6 +52,10 @@ pub struct Base {
     pub(crate) policy: OrbitPolicyContext,
     /// The admitted settings, which carry the actor.
     pub(crate) settings: OrbitRuntimeSettings,
+    env: orbit_common::Env,
+    environment: Arc<BaseEnvironment>,
+    pub(crate) plugins: Arc<std::collections::BTreeMap<String, serde_json::Value>>,
+    pub(crate) plugin_enablement: Arc<std::collections::BTreeMap<String, bool>>,
     pub(crate) config_loader: RuntimeConfigLoader,
     pub(crate) event_log: event::EventLog,
     /// The operating system admission matches a task's `os:` tags against.
@@ -72,6 +84,9 @@ pub struct Base {
     /// open. The outer `None` means the open carried no registry; the inner
     /// `None` is a recorded miss (an unregistered checkout).
     pub(crate) opened_registered_workspace: Option<Option<(String, String)>>,
+    pub(crate) unregistered_write_owner: Option<String>,
+    /// Native CLI session identifier and attribution supplied by composition.
+    pub(crate) native_record_session: Option<Arc<(String, AgentSessionMetadata)>>,
     /// Warning text when this runtime was opened via a retired workspace name
     /// that forwarded to the workspace's current name.
     pub(crate) workspace_forward_warning: Option<String>,
@@ -82,41 +97,35 @@ pub struct Base {
     /// The observation clock for deterministic CI-failure filing. `None` is
     /// the current UTC time.
     pub(crate) ci_failure_time: Option<chrono::DateTime<chrono::Utc>>,
+    /// The repository this checkout delivers to, or why it could not be
+    /// read, remembered after the first read. Clones of one runtime share it.
+    delivery_repository: Arc<std::sync::OnceLock<Result<String, String>>>,
     /// Keeps an in-memory runtime's roots alive. Declared last so every path
     /// above is dropped before the directory is removed.
     _temp_dir: Option<Arc<tempfile::TempDir>>,
 }
 
 impl Base {
-    /// A base as a runtime opens it: this binary's host OS, an empty event
-    /// log and nothing yet supplied by composition.
-    pub(crate) fn new(
-        paths: WorkspacePaths,
-        policy: OrbitPolicyContext,
-        settings: OrbitRuntimeSettings,
-        config_loader: RuntimeConfigLoader,
-        workspace_binding: Option<Arc<WorkspaceRuntimeBinding>>,
-        worker_invocation: Option<Arc<orbit_types::tool::WorkerInvocation>>,
-        temp_dir: Option<Arc<tempfile::TempDir>>,
-    ) -> Self {
-        let role = role::Role::resolve(workspace_binding.as_deref(), worker_invocation);
-        Self {
-            paths,
-            policy,
-            settings,
-            config_loader,
-            event_log: event::EventLog::default(),
-            host_os: orbit_types::task::HostOs::current(),
-            registered_host_oses: Vec::new(),
-            workspace_binding,
-            role,
-            workspace_explicitly_selected: false,
-            opened_registered_workspace: None,
-            workspace_forward_warning: None,
-            composition_snapshot: None,
-            ci_failure_time: None,
-            _temp_dir: temp_dir,
-        }
+    pub fn with_coordination_write_owner(mut self, owner: Option<String>) -> Self {
+        self.role = self
+            .role
+            .with_replica_owner_override(self.workspace_binding.as_deref(), owner);
+        self
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_ci_failure_time(mut self, now: chrono::DateTime<chrono::Utc>) -> Self {
+        self.ci_failure_time = Some(now);
+        self
+    }
+
+    /// The repository this checkout delivers to, read with `read` the first
+    /// time and remembered, failure included.
+    pub fn delivery_repository(
+        &self,
+        read: impl FnOnce() -> Result<String, String>,
+    ) -> Result<String, String> {
+        self.delivery_repository.get_or_init(read).clone()
     }
 
     /// The process's role, resolved once when this base was built.
@@ -124,24 +133,19 @@ impl Base {
         &self.role
     }
 
-    /// Replace the role a kernel builder re-resolved. Reached only through
-    /// the stores layer, which chooses its task route again for the new role.
-    pub(crate) fn set_role(&mut self, role: role::Role) {
-        self.role = role;
+    /// The shared `.orbit/` data directory.
+    pub fn shared_root(&self) -> PathBuf {
+        self.paths.orbit_dir.clone()
     }
 
-    /// Returns the shared .orbit/ data directory.
-    pub(crate) fn shared_root(&self) -> &Path {
-        &self.paths.orbit_dir
+    /// The worktree-local `.orbit/` data directory.
+    pub fn local_root(&self) -> PathBuf {
+        self.paths.local_dir.clone()
     }
 
-    /// Returns the worktree-local .orbit/ data directory.
-    pub(crate) fn local_root(&self) -> &Path {
-        &self.paths.local_dir
-    }
-
-    pub(crate) fn global_root(&self) -> &Path {
-        &self.paths.global_dir
+    /// The global `~/.orbit/` directory.
+    pub fn global_root(&self) -> PathBuf {
+        self.paths.global_dir.clone()
     }
 
     /// The resolved workspace paths.
@@ -149,12 +153,44 @@ impl Base {
         &self.paths
     }
 
+    pub fn execution_env_policy(&self) -> &ExecutionEnvPolicy {
+        &self.policy.execution_env_policy
+    }
+
+    pub fn codex_execution_policy(&self) -> &CodexExecutionPolicy {
+        &self.policy.codex_execution_policy
+    }
+
+    /// Where this workspace's state is persisted.
+    pub fn persistence(&self) -> &PersistenceConfig {
+        &self.settings.persistence
+    }
+
+    pub fn actor(&self) -> &ActorIdentity {
+        &self.settings.actor
+    }
+
+    /// The admitted settings.
+    pub fn settings(&self) -> &OrbitRuntimeSettings {
+        &self.settings
+    }
+
+    /// The shared `.orbit/` data directory, borrowed.
+    pub(crate) fn shared_root_path(&self) -> &Path {
+        &self.paths.orbit_dir
+    }
+
+    /// The global `~/.orbit/` directory, borrowed.
+    pub(crate) fn global_root_path(&self) -> &Path {
+        &self.paths.global_dir
+    }
+
     pub(crate) fn policy(&self) -> &PolicyEngine {
         &self.policy.policy
     }
 
-    pub(crate) fn execution_env_policy(&self) -> &ExecutionEnvPolicy {
-        &self.policy.execution_env_policy
+    pub(crate) fn set_role(&mut self, role: role::Role) {
+        self.role = role;
     }
 
     pub(crate) fn apply_child_env_defaults(&mut self, defaults: &[(String, String)]) {
@@ -165,25 +201,18 @@ impl Base {
             .with_defaults(defaults);
     }
 
-    pub(crate) fn codex_execution_policy(&self) -> &CodexExecutionPolicy {
-        &self.policy.codex_execution_policy
-    }
-
-    /// Where this workspace's state is persisted.
-    pub fn persistence(&self) -> &PersistenceConfig {
-        &self.settings.persistence
-    }
-
-    pub(crate) fn actor(&self) -> &ActorIdentity {
-        &self.settings.actor
+    /// Replace the child-environment policy. The process environment is unchanged.
+    pub fn install_execution_env_policy(&mut self, policy: ExecutionEnvPolicy) {
+        self.policy.execution_env_policy = policy;
     }
 
     pub(crate) fn set_actor(&mut self, actor: ActorIdentity) {
         self.settings.actor = actor;
     }
 
-    /// The admitted settings.
-    pub fn settings(&self) -> &OrbitRuntimeSettings {
-        &self.settings
+    /// Resolve the owner role before opening the task route.
+    pub fn without_worker_routing(mut self) -> Self {
+        self.role = role::Role::resolve(self.workspace_binding.as_deref(), None);
+        self
     }
 }

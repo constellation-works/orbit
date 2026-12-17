@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
 
-use super::super::router;
 use super::test_support::{body_json, enter_isolated_child};
+use crate::api::router;
 use crate::state::DashboardState;
 
 #[tokio::test]
@@ -27,10 +27,10 @@ async fn successful_clock_change_with_failed_follow_up_read_is_audited_and_unkno
         ("ORBIT_AGENT_NAME", Some("orbit-web-test")),
         ("ORBIT_AGENT_MODEL", Some("orbit-web-test")),
     ]);
-    let runtime = Arc::new(FixtureRuntime::in_memory().expect("build runtime"));
+    let runtime = Arc::new(orbit_core::composition::in_memory().expect("build runtime"));
     orbit_registry::ensure_machine_identity(
         &orbit_common::Env::capture(),
-        &runtime.global_root(),
+        &runtime.base().global_root(),
         || {
             Ok(orbit_registry::NewMachineIdentity {
                 name: "clock-fixture".to_string(),
@@ -41,6 +41,14 @@ async fn successful_clock_change_with_failed_follow_up_read_is_audited_and_unkno
     .expect("ensure machine identity");
     let state = DashboardState::single(Arc::new(fixture_core(&runtime)));
     state.set_operator_session(true);
+    // An operator dashboard takes a write only from an enrolled browser.
+    let press = tempfile::tempdir().expect("press key directory");
+    let key = crate::press_binding::PressKey::load_or_create(press.path()).expect("press key");
+    let press_token = key
+        .trade(press.path(), &key.ticket().expect("ticket"))
+        .expect("trade the ticket")
+        .expect("a press token");
+    state.set_press_dir(press.path().to_path_buf());
     let status_reads = Arc::new(AtomicUsize::new(0));
     let reads = status_reads.clone();
     state.set_clock_status_hook(Arc::new(move || {
@@ -64,14 +72,18 @@ async fn successful_clock_change_with_failed_follow_up_read_is_audited_and_unkno
         }
     }));
     state.set_clock_mutation_hook(Arc::new(|| Ok(())));
-    let machine_name = orbit_cmd::registry_routines::routine_statuses(&runtime.global_root())
-        .expect("routine status")
-        .machine_name;
+    let machine_name = orbit_cmd::registry_routines::routine_statuses(
+        runtime.base().env(),
+        &runtime.base().global_root(),
+    )
+    .expect("routine status")
+    .machine_name;
     let request = Request::builder()
         .method(Method::POST)
         .uri("/routines/clock?workspace=default")
         .header(header::HOST, "localhost:7878")
         .header(header::ORIGIN, "http://localhost:7878")
+        .header(crate::press_binding::PRESS_TOKEN_HEADER, press_token)
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -102,7 +114,7 @@ async fn successful_clock_change_with_failed_follow_up_read_is_audited_and_unkno
     assert!(result["changed"].is_null());
 
     let clock_audits =
-        orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 20)
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 20)
             .expect("list audit events")
             .into_iter()
             .filter(|event| {
@@ -124,10 +136,10 @@ async fn routine_health_clock_token_for_each_status_combination() {
     ) {
         return;
     }
-    let runtime = Arc::new(FixtureRuntime::in_memory().expect("build runtime"));
+    let runtime = Arc::new(orbit_core::composition::in_memory().expect("build runtime"));
     orbit_registry::ensure_machine_identity(
         &orbit_common::Env::capture(),
-        &runtime.global_root(),
+        &runtime.base().global_root(),
         || {
             Ok(orbit_registry::NewMachineIdentity {
                 name: "clock-fixture".to_string(),
@@ -202,10 +214,10 @@ async fn routine_health_clock_token_for_each_status_combination() {
 /// `POST /routines/clock` needs, served with `--operator` as given.
 #[cfg(unix)]
 fn clock_fixture(operator: bool) -> (Arc<FixtureRuntime>, DashboardState, String) {
-    let runtime = Arc::new(FixtureRuntime::in_memory().expect("build runtime"));
+    let runtime = Arc::new(orbit_core::composition::in_memory().expect("build runtime"));
     orbit_registry::ensure_machine_identity(
         &orbit_common::Env::capture(),
-        &runtime.global_root(),
+        &runtime.base().global_root(),
         || {
             Ok(orbit_registry::NewMachineIdentity {
                 name: "clock-fixture".to_string(),
@@ -231,9 +243,12 @@ fn clock_fixture(operator: bool) -> (Arc<FixtureRuntime>, DashboardState, String
         })
     }));
     state.set_clock_mutation_hook(Arc::new(|| Ok(())));
-    let machine_name = orbit_cmd::registry_routines::routine_statuses(&runtime.global_root())
-        .expect("routine status")
-        .machine_name;
+    let machine_name = orbit_cmd::registry_routines::routine_statuses(
+        runtime.base().env(),
+        &runtime.base().global_root(),
+    )
+    .expect("routine status")
+    .machine_name;
     (runtime, state, machine_name)
 }
 
@@ -261,7 +276,7 @@ fn forged_clock_disable(machine_name: &str) -> Request<Body> {
 
 #[cfg(unix)]
 fn clock_audit_rows(runtime: &FixtureRuntime) -> Vec<orbit_types::telemetry::AuditEvent> {
-    orbit_core::app::audit::list_audit_events(runtime, None, None, None, None, 20)
+    orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 20)
         .expect("list audit events")
         .into_iter()
         .filter(|event| {

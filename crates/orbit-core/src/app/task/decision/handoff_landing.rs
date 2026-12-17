@@ -13,11 +13,11 @@ use super::answering::{
     DerivedAnswer, admit_derived_answer, decision_comment, with_derived_answer,
 };
 use super::query::{DecisionInputs, local_task_decision_requests};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::{HandoffLandingReview, PullRequestMergeAttribution, audited_forge_merge};
 use crate::app::task::{TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort};
+use crate::runtime::Run;
 use crate::runtime::task_pr_forge::PullRequestMergeOutcome;
 
 /// The audit step an operator's handoff landing decision names; its row's run
@@ -29,7 +29,7 @@ const HANDOFF_DECISION_MERGE_STEP: &str = "decision.handoff_land";
 /// yet; [`AdmittedHandoffLanding::land_handoff_decision`] merges it with no
 /// lock held.
 pub(super) struct AdmittedHandoffLanding<'rt> {
-    rt: &'rt OrbitRuntime,
+    rt: &'rt Run,
     request: DecisionRequest,
     answer_id: String,
     task: Task,
@@ -71,8 +71,8 @@ impl AdmittedHandoffLanding<'_> {
             run_id,
             inputs,
         } = self;
-        let repo = &rt.paths().repo_root;
-        let forge = rt.task_pr_forge();
+        let repo = &rt.base().paths().repo_root;
+        let forge = rt.host().task_pr_forge();
         let pull = forge
             .handoff_landing_pull_request(repo, number)
             .map_err(handoff_answer_refused)?
@@ -110,8 +110,8 @@ impl AdmittedHandoffLanding<'_> {
             .failure_handoff_preservation(&task)
             .map_err(handoff_answer_refused)?;
         let hold = orbit_engine::candidate_completion_hold(
-            rt.env(),
-            rt.completion_hold_rules(),
+            rt.base().env(),
+            rt.base().completion_hold_rules(),
             &task,
             repo,
             &pull.base_branch,
@@ -119,10 +119,10 @@ impl AdmittedHandoffLanding<'_> {
             &run_id,
         )?;
         let message = orbit_engine::compose_squash_merge_message(
-            rt.env(),
+            rt.base().env(),
             repo,
             std::slice::from_ref(&task),
-            rt.pr_config(),
+            crate::runtime::pr_config(rt.base()),
             Some(&pull.base_branch),
             &head_sha,
             number,
@@ -135,11 +135,12 @@ impl AdmittedHandoffLanding<'_> {
         // the receipt head, certificate identity and digest still the ones
         // just judged. Nothing is written, and the lock is released before
         // the forge call.
-        let reviewed = task::get_task(rt, &request.task_id)?;
+        let reviewed = task::get_task(rt.stored(), &request.task_id)?;
         let reviewed_head = task::handoff_receipt(rt, &reviewed)?.map(|receipt| receipt.head_sha);
         let review = crate::app::port::TaskReview(rt)
             .prepare_handoff_landing_review(&reviewed, reviewed_head.as_deref())?;
-        rt.stores()
+        rt.stored()
+            .stores()
             .tasks()
             .with_task_write_lock(&request.task_id, &mut || {
                 let local = local_task_decision_requests(rt, &request.task_id)?;
@@ -178,7 +179,7 @@ impl AdmittedHandoffLanding<'_> {
                 Ok(())
             })?;
         let merge_commit = match audited_forge_merge(
-            rt,
+            rt.stored(),
             forge,
             repo,
             number,
@@ -191,7 +192,8 @@ impl AdmittedHandoffLanding<'_> {
             },
         )? {
             PullRequestMergeOutcome::Merged { merge_commit } => merge_commit,
-            PullRequestMergeOutcome::Refused { reason } => {
+            PullRequestMergeOutcome::Refused { reason }
+            | PullRequestMergeOutcome::NotSent { reason } => {
                 return Err(handoff_answer_refused(reason));
             }
         };
@@ -200,100 +202,109 @@ impl AdmittedHandoffLanding<'_> {
             "settled from pull request #{number}, merged into {base_branch} as {merge_commit} by owner decision"
         );
         let mut completed = None;
-        let written = rt.stores().tasks().with_task_write_lock(&task.id, &mut || {
-            // A fresh local read: the request still open and offering the
-            // landing answer the merge applied, and the task still blocked.
-            // Otherwise nothing is written here and the merge settles below.
-            let Some(local) = local_task_decision_requests(rt, &request.task_id)?
-                .requests
-                .into_iter()
-                .find(|candidate| candidate.id == request.id)
-                .filter(|current| current.state == DecisionRequestState::Open)
-            else {
-                return Ok(());
-            };
-            let request = match landing_answers(&request, &answer_id) {
-                Ok((answer, _)) => with_derived_answer(local, answer, &request),
-                Err(_) => local,
-            };
-            let current = task::get_task(rt, &request.task_id)?;
-            if current.status != TaskStatus::Blocked {
-                return Ok(());
-            }
-            let (resolution, answered) = compose();
-            let Ok((answer, approval)) = landing_answers(&request, &resolution.answer_id) else {
-                return Ok(());
-            };
-            let actor = &resolution.answered_by;
-            let mut history = vec![answered];
-            if let Some(hold) = hold.clone() {
-                history.push(
-                    TaskHistoryEntry::new(
-                        resolution.answered_at,
-                        actor.clone(),
-                        COMPLETION_HELD_EVENT,
-                    )
-                    .with_note(Some(format!(
-                        "{}; approved by the answering operator",
-                        hold.summary()
-                    )))
-                    .with_operation_id(Some(request.id.clone()))
-                    .with_decision(Some(TaskDecision::CompletionHeld(hold))),
+        let written = rt
+            .stored()
+            .stores()
+            .tasks()
+            .with_task_write_lock(&task.id, &mut || {
+                // A fresh local read: the request still open and offering the
+                // landing answer the merge applied, and the task still blocked.
+                // Otherwise nothing is written here and the merge settles below.
+                let Some(local) = local_task_decision_requests(rt, &request.task_id)?
+                    .requests
+                    .into_iter()
+                    .find(|candidate| candidate.id == request.id)
+                    .filter(|current| current.state == DecisionRequestState::Open)
+                else {
+                    return Ok(());
+                };
+                let request = match landing_answers(&request, &answer_id) {
+                    Ok((answer, _)) => with_derived_answer(local, answer, &request),
+                    Err(_) => local,
+                };
+                let current = task::get_task(rt.stored(), &request.task_id)?;
+                if current.status != TaskStatus::Blocked {
+                    return Ok(());
+                }
+                let (resolution, answered) = compose();
+                let Ok((answer, approval)) = landing_answers(&request, &resolution.answer_id)
+                else {
+                    return Ok(());
+                };
+                let actor = &resolution.answered_by;
+                let mut history = vec![answered];
+                if let Some(hold) = hold.clone() {
+                    history.push(
+                        TaskHistoryEntry::new(
+                            resolution.answered_at,
+                            actor.clone(),
+                            COMPLETION_HELD_EVENT,
+                        )
+                        .with_note(Some(format!(
+                            "{}; approved by the answering operator",
+                            hold.summary()
+                        )))
+                        .with_operation_id(Some(request.id.clone()))
+                        .with_decision(Some(TaskDecision::CompletionHeld(hold))),
+                    );
+                }
+                let comment = decision_comment(
+                    &request,
+                    &answer.id,
+                    &answer.label,
+                    resolution
+                        .provenance
+                        .as_deref()
+                        .unwrap_or("operator surface"),
+                    resolution.note.as_deref(),
+                    &format!(
+                        "{}\nOriginal approval: {}\nOriginal approval consequence: {}\n{note}.",
+                        answer.consequence, approval.label, approval.consequence
+                    ),
                 );
-            }
-            let comment = decision_comment(
-                &request,
-                &answer.id,
-                &answer.label,
-                resolution
-                    .provenance
-                    .as_deref()
-                    .unwrap_or("operator surface"),
-                resolution.note.as_deref(),
-                &format!(
-                    "{}\nOriginal approval: {}\nOriginal approval consequence: {}\n{note}.",
-                    answer.consequence, approval.label, approval.consequence
-                ),
-            );
-            let mut refs = current.external_refs.clone();
-            push_external_ref_if_missing(&mut refs, ExternalRef::github_pr(number.to_string())?);
-            let updated = rt.stores().task_records().update(
-                &current.id,
-                TaskRecordUpdateParams {
-                    actor: actor.clone(),
-                    execution_summary: current
-                        .execution_summary
-                        .trim()
-                        .is_empty()
-                        .then(|| format!("Delivered by {actor}: {note}.")),
-                    status: Some(TaskStatus::Done),
-                    external_refs: Some(refs),
-                    status_event: Some(EXTERNAL_MERGE_SETTLED_EVENT.into()),
-                    status_note: Some(note.clone()),
-                    status_decision: Some(TaskDecision::ExternalMergeSettled(
-                        ExternalMergeSettlementEvidence {
-                            pr_number: number,
-                            base_branch: base_branch.clone(),
-                            merge_commit: merge_commit.clone(),
-                        },
-                    )),
-                    append_history: history,
-                    append_comments: vec![TaskComment {
-                        at: resolution.answered_at,
-                        by: actor.clone(),
-                        message: comment,
-                        operation_id: Some(request.id.clone()),
-                    }],
-                    expected_status: Some(vec![TaskStatus::Blocked]),
-                    ..Default::default()
-                },
-            )?;
-            completed = Some((current.status, updated));
-            Ok(())
-        });
+                let mut refs = current.external_refs.clone();
+                push_external_ref_if_missing(
+                    &mut refs,
+                    ExternalRef::github_pr(number.to_string())?,
+                );
+                let updated = rt.stored().stores().task_records().update(
+                    &current.id,
+                    TaskRecordUpdateParams {
+                        actor: actor.clone(),
+                        execution_summary: current
+                            .execution_summary
+                            .trim()
+                            .is_empty()
+                            .then(|| format!("Delivered by {actor}: {note}.")),
+                        status: Some(TaskStatus::Done),
+                        external_refs: Some(refs),
+                        status_event: Some(EXTERNAL_MERGE_SETTLED_EVENT.into()),
+                        status_note: Some(note.clone()),
+                        status_decision: Some(TaskDecision::ExternalMergeSettled(
+                            ExternalMergeSettlementEvidence {
+                                pr_number: number,
+                                base_branch: base_branch.clone(),
+                                merge_commit: merge_commit.clone(),
+                            },
+                        )),
+                        append_history: history,
+                        append_comments: vec![TaskComment {
+                            actor: None,
+                            at: resolution.answered_at,
+                            by: actor.clone(),
+                            message: comment,
+                            operation_id: Some(request.id.clone()),
+                        }],
+                        expected_status: Some(vec![TaskStatus::Blocked]),
+                        ..Default::default()
+                    },
+                )?;
+                completed = Some((current.status, updated));
+                Ok(())
+            });
         if let (Ok(()), Some((previous, updated))) = (&written, &completed) {
             task::record_resolves_side_effects(rt, *previous, updated);
-            task::close_task_prs_after_transition(rt, *previous, updated, Some(&note));
+            task::close_task_prs_after_transition(rt.host(), *previous, updated, Some(&note));
             return Ok(());
         }
         // The merge happened; a concurrent change refused the answer's own
@@ -308,7 +319,7 @@ impl AdmittedHandoffLanding<'_> {
         );
         let actor = compose().0.answered_by;
         Err(
-            match task::settle_externally_merged_task_as(rt, &task.id, Some(&actor)) {
+            match task::settle_externally_merged_task_as(rt, &task.id, Some(&actor), None) {
                 Ok(settled) => OrbitError::Execution(format!(
                     "{merged}; task {} settled from that merge as an external merge and decision request `{}` was not answered",
                     settled.task_id, request.id
@@ -341,7 +352,7 @@ pub(in crate::app::task) fn strip_stored_landing_answers(requests: &mut [Decisio
 /// Derive the answer without changing old stored requests. Eligibility is
 /// rechecked under the task lock when the human applies it.
 pub(in crate::app::task) fn add_handoff_landing_answers_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     requests: &mut [DecisionRequest],
     manifest: Option<&[ArtifactManifestFileV2]>,
@@ -404,6 +415,7 @@ pub(in crate::app::task) fn add_handoff_landing_answers_with(
                 rewrite: None,
                 action: Some(DecisionAction::Land),
             }),
+            acts: Vec::new(),
         });
         request.risk_tier = request.risk_tier.max(DecisionRiskTier::Irreversible);
     }
@@ -417,7 +429,7 @@ pub(in crate::app::task) fn add_handoff_landing_answers_with(
 /// identity and digest still match it. This performs no git fetch and no
 /// other remote read.
 pub(super) fn admit_handoff_landing<'rt>(
-    rt: &'rt OrbitRuntime,
+    rt: &'rt Run,
     request: &DecisionRequest,
     answer_id: &str,
     inputs: DecisionInputs,
@@ -427,14 +439,16 @@ pub(super) fn admit_handoff_landing<'rt>(
     // The probe module exists only in a test-support build.
     #[cfg(feature = "test-support")]
     let _landing_lock_probe = super::answer_checkpoint::enter_handoff_landing_lock_probe();
-    if rt.actor().kind != crate::runtime::context::ActorKind::Human || rt.role().is_worker() {
+    if rt.base().actor().kind != crate::runtime::context::ActorKind::Human
+        || rt.base().role().is_worker()
+    {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::CallerNotAllowed,
             "only the operator may land a failure handoff; agent sessions cannot apply this answer",
         ));
     }
     landing_answers(request, answer_id)?;
-    let task = task::get_task(rt, &request.task_id)?;
+    let task = task::get_task(rt.stored(), &request.task_id)?;
     if request.gate != DecisionGate::BlockTriage || task.status != TaskStatus::Blocked {
         return Err(handoff_answer_refused(
             "the task is not blocked on a block decision",
@@ -450,9 +464,13 @@ pub(super) fn admit_handoff_landing<'rt>(
             "the task specification changed after publication",
         ));
     }
-    if task::get_task_history(rt, &task.id)?.iter().any(|entry| {
-        entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT && entry.at >= request.raised_at
-    }) {
+    if task::get_task_history(rt.stored(), &task.id)?
+        .iter()
+        .any(|entry| {
+            entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT
+                && entry.at >= request.raised_at
+        })
+    {
         return Err(handoff_answer_refused("the candidate was discarded"));
     }
     if !crate::app::port::TaskReview(rt).confirm_handoff_landing_review(

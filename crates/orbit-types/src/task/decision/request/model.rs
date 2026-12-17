@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::act_council::ActCouncil;
 use super::binding::DecisionBinding;
 use super::gates::{DecisionGate, MODEL_ANSWER_CONFIRM, MODEL_ANSWER_VETO};
 use super::options::{DecisionAction, DecisionAnswer, DecisionRiskTier};
@@ -234,6 +235,8 @@ pub enum ConsensusResolutionSource {
 /// What an applied answer recorded on a [`DecisionRequest`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DecisionResolution {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Box<crate::identity::RecordActor>>,
     /// Request the answer applies to. Redundant inside the request's own
     /// `resolution`, but a `decision_answered` entry carries only this
     /// record, so it names its request here: appended history entries do
@@ -272,6 +275,16 @@ pub struct DecisionResolution {
     /// read from a later [`DECISION_APPLIED_EVENT`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apply: Option<DecisionApplyRecord>,
+    /// The calls a [`DecisionGate::ActRequest`] approval started: one row
+    /// per act of the chosen option, written `pending` with the answer.
+    /// Their outcomes are derived on read from a later
+    /// [`DECISION_APPLIED_EVENT`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act_apply: Option<super::act::DecisionActApply>,
+    /// Set only when `answered_by` is [`super::act_allow::ACT_ALLOW_ACTOR`]:
+    /// the `[[acts.allow]]` entry and the words it matched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<super::act_allow::ActAllowCitation>,
 }
 
 impl DecisionResolution {
@@ -411,6 +424,100 @@ pub struct DecisionApplied {
     pub summary: Option<String>,
     /// When the call returned.
     pub finished_at: chrono::DateTime<chrono::Utc>,
+    /// One row per act of an approved act request, in the order they ran.
+    /// Empty on a plugin request's outcome.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<super::act::DecisionActRow>,
+}
+
+impl DecisionApplied {
+    /// The outcome of an act request's approval with `rows`: `failed` with
+    /// the first failed act's code when one failed, `applied` when every act
+    /// applied, otherwise `unknown` (a script act's run has not recorded its
+    /// outcome yet, or an act cannot say whether it ran).
+    pub fn of_act_rows(
+        request_id: String,
+        finished_at: chrono::DateTime<chrono::Utc>,
+        acts: Vec<super::act::DecisionActRow>,
+    ) -> Self {
+        let mut applied = Self {
+            request_id,
+            outcome: DecisionApplyOutcome::Unknown,
+            code: None,
+            summary: None,
+            finished_at,
+            acts,
+        };
+        applied.derive_act_outcome();
+        applied
+    }
+
+    /// Fold a later outcome of the same request into this one: each act row
+    /// still `pending` here takes the later row written for the same act,
+    /// and the outcome is derived again from the rows. A settled row never
+    /// changes, so an act runs, and is recorded, once. A plugin request's
+    /// outcome has no act rows and is never changed.
+    pub fn settle_pending_acts(&mut self, later: DecisionApplied) {
+        let mut settled = false;
+        for (row, recorded) in self.acts.iter_mut().zip(later.acts) {
+            if row.state == super::act::DecisionActState::Pending
+                && row.digest == recorded.digest
+                && recorded.state != super::act::DecisionActState::Pending
+            {
+                *row = recorded;
+                settled = true;
+            }
+        }
+        if settled {
+            self.finished_at = self.finished_at.max(later.finished_at);
+            self.derive_act_outcome();
+        }
+    }
+
+    fn derive_act_outcome(&mut self) {
+        use super::act::DecisionActState;
+        let total = self.acts.len();
+        let applied = self
+            .acts
+            .iter()
+            .filter(|row| row.state == DecisionActState::Applied)
+            .count();
+        let failed = self
+            .acts
+            .iter()
+            .position(|row| row.state == DecisionActState::Failed);
+        let running = self
+            .acts
+            .iter()
+            .position(|row| row.state == DecisionActState::Pending && row.run_id.is_some());
+        let mut summary = format!("{applied} of {total} acts applied");
+        if let Some(index) = failed {
+            let row = &self.acts[index];
+            self.outcome = DecisionApplyOutcome::Failed;
+            self.code = row.code.clone();
+            summary.push_str(&format!(
+                "; act {} (`{}`) failed and the acts after it were not run",
+                index + 1,
+                row.tool
+            ));
+        } else if applied == total {
+            self.outcome = DecisionApplyOutcome::Applied;
+            self.code = None;
+        } else {
+            self.outcome = DecisionApplyOutcome::Unknown;
+            self.code = None;
+            if let Some(index) = running {
+                let row = &self.acts[index];
+                summary.push_str(&format!(
+                    "; act {} (`{}`) runs as run {}",
+                    index + 1,
+                    row.tool,
+                    row.run_id.as_deref().unwrap_or_default()
+                ));
+            }
+        }
+        self.summary = Some(summary);
+    }
 }
 
 /// Immutable apply metadata recorded when a plugin raises a decision.
@@ -441,6 +548,8 @@ pub struct PluginApply {
 /// expiry are derived on read, so they need no write.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DecisionRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Box<crate::identity::RecordActor>>,
     /// Opaque request id (`dr-<random>`); the token binds to it.
     pub id: String,
     /// The held task.
@@ -462,12 +571,18 @@ pub struct DecisionRequest {
     /// Id of the answer the raiser recommends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended: Option<String>,
-    /// The exact action outside Orbit that unblocks the task, when no option
+    /// The exact act that unblocks the task, when no option
     /// can: the request then carries one "Done — requeue" answer, or only a
     /// `dismiss` answer when a requeue cannot apply (a run held on a forge
     /// observation, which the action resumes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_action: Option<String>,
+    /// The authority needed for the act named by final recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act: Option<crate::workflow::FinalRecoveryAct>,
+    /// Recent conditions and reasons carried by an exhausted recovery wait.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wait_history: Vec<String>,
     /// Structured topic (or corpus rule id) an agent-raised request carries,
     /// so a later reader matches it by exact value, never by wording.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -476,6 +591,10 @@ pub struct DecisionRequest {
     /// per-filer cap counts open requests by it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filer: Option<String>,
+    /// MCP session id of the caller that raised the request, when raised over
+    /// an MCP session; the per-session cap counts open requests by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filer_session: Option<String>,
     /// Stale-guard binding the request was raised against.
     pub binding: DecisionBinding,
     /// Mechanism that raised it (`block_triage`, `task_pilot`, `digest`,
@@ -512,6 +631,11 @@ pub struct DecisionRequest {
     /// Seats directly addressed by this request, independent of its gate.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub addressed_seats: Vec<String>,
+    /// The council seated on a [`DecisionGate::ActRequest`], with its
+    /// ballots and state. Derived: folded from history, never stored on
+    /// the raise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act_council: Option<Box<ActCouncil>>,
 }
 
 impl DecisionRequest {
@@ -552,6 +676,10 @@ impl DecisionRequest {
                     None => DecisionRiskTier::Unknown,
                 },
                 DecisionGate::AgentRequest | DecisionGate::ConsensusDecision => answer.risk_tier,
+                // A call made on approval is the operator's authority,
+                // whatever the raiser declared.
+                DecisionGate::ActRequest if !answer.acts.is_empty() => DecisionRiskTier::Authority,
+                DecisionGate::ActRequest => answer.risk_tier,
                 DecisionGate::ModelAnswerReview => match answer.id.as_str() {
                     MODEL_ANSWER_CONFIRM => DecisionRiskTier::Routine,
                     MODEL_ANSWER_VETO => DecisionRiskTier::Reversible,
@@ -564,7 +692,7 @@ impl DecisionRequest {
                 | DecisionGate::ConsensusCall => DecisionRiskTier::Authority,
             };
         }
-        let risk_tier = if gate == DecisionGate::PluginRequest {
+        let risk_tier = if matches!(gate, DecisionGate::PluginRequest | DecisionGate::ActRequest) {
             DecisionRiskTier::Authority
         } else {
             answers
@@ -574,6 +702,7 @@ impl DecisionRequest {
                 .unwrap_or_default()
         };
         Self {
+            actor: None,
             id,
             task_id,
             gate,
@@ -583,8 +712,11 @@ impl DecisionRequest {
             summary: None,
             recommended: None,
             human_action: None,
+            act: None,
+            wait_history: Vec::new(),
             topic: None,
             filer: None,
+            filer_session: None,
             binding,
             raised_by,
             raised_at,
@@ -597,6 +729,7 @@ impl DecisionRequest {
             consensus_call: None,
             consensus_decision: None,
             addressed_seats: Vec::new(),
+            act_council: None,
         }
     }
 
@@ -652,6 +785,12 @@ impl DecisionRequest {
     pub fn with_topic_and_filer(mut self, topic: Option<String>, filer: String) -> Self {
         self.topic = topic;
         self.filer = Some(filer);
+        self
+    }
+
+    /// Record the MCP session id of the caller that raised this request.
+    pub fn with_filer_session(mut self, session: Option<String>) -> Self {
+        self.filer_session = session;
         self
     }
 
@@ -754,7 +893,8 @@ impl DecisionRequest {
             return None;
         }
         let note = entry.note.as_deref()?;
-        let request: Self = serde_json::from_str(note).ok()?;
+        let mut request: Self = serde_json::from_str(note).ok()?;
+        request.actor.clone_from(&entry.actor);
         if let Some(operation_id) = entry.operation_id.as_deref()
             && operation_id != request.id
         {
@@ -766,6 +906,34 @@ impl DecisionRequest {
     /// The apply step of an answered plugin request, as last derived.
     pub fn apply(&self) -> Option<&DecisionApplyRecord> {
         self.resolution.as_ref()?.apply.as_ref()
+    }
+
+    /// Whether an answered act request still has a row awaiting its outcome.
+    /// Such a row reads `unknown` once its writer or script run is gone, with
+    /// no bundle write, so a stored read of it cannot stand in for a fresh one.
+    pub fn has_pending_act(&self) -> bool {
+        self.resolution
+            .as_ref()
+            .and_then(|resolution| resolution.act_apply.as_ref())
+            .is_some_and(super::act::DecisionActApply::is_pending)
+    }
+
+    /// Whether a pre-approved line settled this act request with no press
+    /// and its run failed or ended with no outcome: the operator learns of
+    /// it only from attention.
+    pub fn allowed_run_failed(&self) -> bool {
+        self.resolution.as_ref().is_some_and(|resolution| {
+            resolution.answered_by == super::act_allow::ACT_ALLOW_ACTOR
+                && resolution.act_apply.as_ref().is_some_and(|apply| {
+                    apply.rows.iter().any(|row| {
+                        matches!(
+                            row.state,
+                            super::act::DecisionActState::Failed
+                                | super::act::DecisionActState::Unknown
+                        )
+                    })
+                })
+        })
     }
 
     /// Whether `answer_id` is one of this request's allowed answers.

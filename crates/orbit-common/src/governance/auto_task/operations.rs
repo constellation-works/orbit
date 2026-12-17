@@ -57,7 +57,12 @@ const TOGGLE_STATE_VALUES: &[EnumValue] = &[
     EnumValue::helped("off", "Disable the definition (preserved, not deleted)"),
 ];
 
-const DELIVERIES_LANDED_HELP: &str = "Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage; optional owner_machine (defaults to this workspace's registered owner machine), max_items, retries";
+const DELIVERIES_LANDED_HELP: &str = concat!(
+    "Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage (landed_code_review_v1|scoped_security_review_v1)\n\n",
+    "Optional: owner_machine (defaults to this workspace's registered owner machine), ",
+    "max_items, retries, security_policy (boundaries and low_risk_paths globs extending the built-in path rules; ",
+    "accepted with either coverage, and with landed_code_review_v1 each batch also needs security evidence)"
+);
 
 /// `--granted-tools`: repeatable or comma-separated, as `orbit task` spells it.
 const GRANTED_TOOLS_FLAG: CliArgKind = CliArgKind::Flag {
@@ -110,7 +115,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
         required(mcp_only(
             "schedule",
             ParamType::Object,
-            "One of {cron}, {every_minutes}, {deliveries_landed: {branch, threshold, max_wait_minutes, coverage, owner_machine?, max_items?, retries?}}, or {condition}; optional `when` guards cron, every_minutes and deliveries_landed, and a condition takes no guard; `guard_miss` (`wait`|`skip`) requires `when` and applies to cron and every_minutes only.",
+            "One of {cron}, {every_minutes}, {deliveries_landed: {branch, threshold, max_wait_minutes, coverage, owner_machine?, max_items?, retries?, security_policy?}}, or {condition}; coverage is landed_code_review_v1 or scoped_security_review_v1, and security_policy is accepted with either; optional `when` guards cron, every_minutes and deliveries_landed, and a condition takes no guard; `guard_miss` (`wait`|`skip`) requires `when` and applies to cron and every_minutes only.",
         )),
         cli_only(
             "cron",
@@ -234,7 +239,8 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     // Managed workers can ask the owning host to edit its live definitions.
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
@@ -273,7 +279,7 @@ const LIST: AutoTaskOperation = AutoTaskOperation {
                 value_name: None,
                 multiple: false,
             },
-            "Also list definitions seeded by a plugin that is switched off in this workspace or on the host, marked inactive with the reason",
+            "Also list definitions seeded by a plugin that is switched off\n\nCovers a plugin switched off in this workspace or on the host; each is marked inactive with the reason",
         ),
         mcp_only(
             "view",
@@ -285,7 +291,8 @@ const LIST: AutoTaskOperation = AutoTaskOperation {
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -310,7 +317,8 @@ const SHOW: AutoTaskOperation = AutoTaskOperation {
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     // `list` already returns full definitions to agents.
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
@@ -505,7 +513,8 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -532,12 +541,13 @@ const TOGGLE: AutoTaskOperation = AutoTaskOperation {
             ParamType::Switch,
             "With `on` for a condition definition: list the subjects enabling would baseline or fire, and whether `max_matches` refuses it, without enabling anything.",
             CliArgKind::flag("dry-run"),
-            "With `on` for a condition definition: show what enabling would baseline or fire, and whether max_matches refuses it, without enabling anything",
+            "With `on` for a condition definition: show what enabling would do, without enabling it\n\nShows what it would baseline or fire, and whether max_matches refuses it",
         ),
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     // Agents enable or disable through `orbit.auto_task.update`'s `enabled`.
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
@@ -548,8 +558,13 @@ const DELETE: AutoTaskOperation = AutoTaskOperation {
     cli_path: &["delete"],
     tool_name: "orbit.auto_task.delete",
     tool_description: "Delete an auto-task definition with its scheduler cursor and delivery consumer state; a deleted shipped default stays out of later reseeds. Refused while a minted task is open unless `force` is true.",
-    cli_about: "Delete a definition with its scheduler cursor and delivery consumer state; a deleted shipped default stays out of later reseeds",
-    cli_help: CliHelp::NONE,
+    cli_about: "Delete a definition with its scheduler cursor and delivery consumer state",
+    cli_help: CliHelp {
+        long_about: Some(
+            "Delete a definition with its scheduler cursor and delivery consumer state; a deleted shipped default stays out of later reseeds",
+        ),
+        ..CliHelp::NONE
+    },
     effect: Effect::Write,
     params: &[&[
         NAME_PARAM,
@@ -570,7 +585,8 @@ const DELETE: AutoTaskOperation = AutoTaskOperation {
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     // Destructive administration stays off MCP.
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
@@ -593,7 +609,8 @@ const RESTORE: AutoTaskOperation = AutoTaskOperation {
     ))]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -621,7 +638,8 @@ const MINT: AutoTaskOperation = AutoTaskOperation {
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -641,33 +659,34 @@ const RECOVER: AutoTaskOperation = AutoTaskOperation {
             ParamType::Switch,
             "Adopt the definition's current settings, retaining every pending, unresolved and accepted fact.",
             CliArgKind::flag("adopt-settings"),
-            "Adopt the definition's current settings, retaining every pending, unresolved and accepted fact. Refused when the repository, branch, owner or coverage class changed, or while an action is executing",
+            "Adopt the definition's current settings, retaining every pending, unresolved and accepted fact\n\nRefused when the repository, branch, owner, coverage class or security policy changed, or while an action is executing",
         ),
         both(
             "reissue_action",
             ParamType::Switch,
             "Reissue the settled action that closed without accepted evidence, as a new task over its existing frozen obligations.",
             CliArgKind::flag("reissue-action"),
-            "Reissue the settled action that closed without accepted evidence, as a new task over its existing frozen obligations. The closed task is left exactly as it settled",
+            "Reissue the settled action that closed without accepted evidence, as a new task\n\nThe new task covers the existing frozen obligations. The closed task is left exactly as it settled",
         ),
         both(
             "replay_history",
             ParamType::Switch,
             "Prove and reconcile a content-preserving branch rebase. Cannot be combined with `adopt_settings` or `reissue_action`.",
             CliArgKind::flag("replay-history"),
-            "Prove and reconcile a content-preserving branch rebase. Without `--reason` this only previews the mapping and added obligations",
+            "Prove and reconcile a content-preserving branch rebase\n\nWithout `--reason` this only previews the mapping and added obligations",
         ),
         both(
             "reason",
             ParamType::String,
             "Operator explanation, retained in the recovery audit record. Required to apply.",
             CliArgKind::flag("reason"),
-            "Operator explanation, retained in the recovery audit record. Required for settings adoption, action reissue, or history-replay apply",
+            "Operator explanation, retained in the recovery audit record\n\nRequired for settings adoption, action reissue, or history-replay apply",
         ),
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -687,7 +706,7 @@ const RESET: AutoTaskOperation = AutoTaskOperation {
             ParamType::String,
             "Operator explanation, retained in the audit record. Required to apply.",
             CliArgKind::flag("reason"),
-            "Operator explanation, retained in the audit record. Required to apply; without it the command previews and writes nothing",
+            "Operator explanation, retained in the audit record\n\nRequired to apply; without it the command previews and writes nothing",
         ),
         both(
             "force",
@@ -699,7 +718,8 @@ const RESET: AutoTaskOperation = AutoTaskOperation {
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };

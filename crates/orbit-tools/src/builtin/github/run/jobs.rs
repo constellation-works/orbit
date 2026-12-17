@@ -17,10 +17,10 @@ const JOBS_PAGE_SIZE: u32 = 100;
 
 /// `gh api repos/{owner}/{repo}/actions/runs/<run>/jobs`, newest attempt.
 pub fn build_exec_request(input: &Value) -> Result<ExecRequest, OrbitError> {
-    let run = super::super::require_numeric_id(input, "run")?;
+    let run = crate::builtin::github::require_numeric_id(input, "run")?;
     let endpoint = format!(
         "repos/{}/actions/runs/{run}/jobs",
-        super::super::repository_path(input)?
+        crate::builtin::github::repository_path(input)?
     );
     let args = vec![
         "api".to_string(),
@@ -30,7 +30,7 @@ pub fn build_exec_request(input: &Value) -> Result<ExecRequest, OrbitError> {
         "-F".to_string(),
         format!("per_page={JOBS_PAGE_SIZE}"),
     ];
-    Ok(super::super::gh_exec_request(
+    Ok(crate::builtin::github::gh_exec_request(
         args,
         None,
         TIMEOUT_DEFAULT_MS,

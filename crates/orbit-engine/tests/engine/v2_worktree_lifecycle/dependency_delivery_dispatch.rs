@@ -88,10 +88,6 @@ impl_test_host! { impl Recovery for DispatchHost {} }
 
 impl_test_host! { impl ReviewGate for DispatchHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for DispatchHost {}
-}
-
 /// A shipped job and the catalog entries its first `steps` steps name.
 fn shipped_job(name: &str, activities: &[&str], steps: usize) -> JobV2 {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../orbit-core/assets");

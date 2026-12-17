@@ -43,6 +43,7 @@ pub(super) struct RoutedSessionKey {
     pub(super) origin_session_id: Option<String>,
     pub(super) origin_client_name: Option<String>,
     pub(super) self_reported_actor: Option<String>,
+    pub(super) agent_session: Option<orbit_types::tool::AgentSessionMetadata>,
     pub(super) write_surface: Option<orbit_types::task::TaskWriteSurface>,
     pub(super) write_caller: Option<String>,
     pub(super) line_cap: Option<u64>,
@@ -71,31 +72,6 @@ impl RoutedSessionKey {
 #[derive(Clone, Default)]
 pub struct RoutedSessionPool {
     shared: Arc<PoolShared>,
-}
-
-#[derive(Default)]
-struct PoolShared {
-    state: Mutex<PoolState>,
-}
-
-#[derive(Default)]
-struct PoolState {
-    idle: Vec<IdleSession>,
-    reaper_running: bool,
-}
-
-struct IdleSession {
-    key: RoutedSessionKey,
-    session: DestinationSession,
-    parked_at: Instant,
-}
-
-impl std::fmt::Debug for RoutedSessionPool {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("RoutedSessionPool")
-            .finish_non_exhaustive()
-    }
 }
 
 impl RoutedSessionPool {
@@ -160,6 +136,31 @@ impl RoutedSessionPool {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+impl std::fmt::Debug for RoutedSessionPool {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RoutedSessionPool")
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Default)]
+struct PoolShared {
+    state: Mutex<PoolState>,
+}
+
+#[derive(Default)]
+struct PoolState {
+    idle: Vec<IdleSession>,
+    reaper_running: bool,
+}
+
+struct IdleSession {
+    key: RoutedSessionKey,
+    session: DestinationSession,
+    parked_at: Instant,
 }
 
 fn expired(idle: &IdleSession, now: Instant) -> bool {

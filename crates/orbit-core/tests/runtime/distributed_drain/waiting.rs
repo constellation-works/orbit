@@ -39,30 +39,30 @@ fn an_idle_pull_drain_records_what_its_owner_kept_off_this_host() {
     ) {
         return;
     }
-    let mut pair = Pair::with_crews(&[Some("gemini-flash"), None, None, None, None, None]);
+    let mut pair = Pair::with_crews(&[Some("neon"), None, None, None, None, None]);
     pair.follower_cli("antigravity", "orbit-test-no-such-provider-cli");
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Linux));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Linux));
     let [crewless, other_os, dependent, footprint, held, holder] =
         pair.tasks.clone().try_into().unwrap();
     let owner = &pair.wire.owner;
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": other_os, "tags": ["os:macos"], "model": "codex"}),
-        )
-        .expect("tag the macos task");
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": holder, "status": "in-progress", "model": "codex"}),
-        )
-        .expect("the holder is in progress");
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": dependent, "dependencies": [holder], "model": "codex"}),
-        )
-        .expect("depend on the unfinished task");
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({"id": other_os, "tags": ["os:macos"], "model": "codex"}),
+    )
+    .expect("tag the macos task");
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({"id": holder, "status": "in-progress", "model": "codex"}),
+    )
+    .expect("the holder is in progress");
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({"id": dependent, "dependencies": [holder], "model": "codex"}),
+    )
+    .expect("depend on the unfinished task");
     task::update_task_as_human(
         owner,
         &footprint,
@@ -88,7 +88,7 @@ fn an_idle_pull_drain_records_what_its_owner_kept_off_this_host() {
         .filter(|record| record.phase == LocalPullPhase::Idle)
         .find_map(|record| record.receipt)
         .expect("the owner answered idle");
-    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let recorded = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -165,7 +165,7 @@ fn an_idle_pull_drain_records_what_its_owner_kept_off_this_host() {
     assert!(!error_of(&outage).is_empty(), "{outage}");
     *pair.wire.unreachable.lock().unwrap() = false;
     assert_eq!(pair.wire.calls("orbit.task.pull").len(), pulls);
-    let kept = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let kept = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -185,7 +185,7 @@ fn an_idle_pull_drain_records_what_its_owner_kept_off_this_host() {
     pair.pass(&drain);
     let third = pair.pass(&drain);
     assert_eq!(third["admitted"], 0, "{third}");
-    let counted = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let counted = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain

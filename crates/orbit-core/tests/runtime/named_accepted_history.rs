@@ -10,7 +10,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::auto_task::AutoTaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
 use orbit_types::workflow::{
     AUTO_TASK_ACCEPTED_HISTORY_SCHEMA_VERSION, AutoTaskAcceptedHistoryFile,
@@ -24,7 +24,7 @@ use crate::task_params_test_support::task_create_params;
 const GUARD: &str = "!has(auto_tasks['TARGET'].last_succeeded_at) || \
                      now - auto_tasks['TARGET'].last_succeeded_at > duration('24h')";
 
-fn add_auto_task(runtime: &OrbitRuntime, name: &str, contract: bool) {
+fn add_auto_task(runtime: &Run, name: &str, contract: bool) {
     orbit_core::app::auto_task::auto_task_add(
         runtime,
         AutoTaskAddParams {
@@ -51,7 +51,7 @@ fn add_auto_task(runtime: &OrbitRuntime, name: &str, contract: bool) {
     if !contract {
         return;
     }
-    let mut definition = orbit_core::app::auto_task::auto_task_show(runtime, name)
+    let mut definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), name)
         .unwrap()
         .unwrap();
     definition.completion = Some(AutoTaskCompletionContract {
@@ -63,14 +63,16 @@ fn add_auto_task(runtime: &OrbitRuntime, name: &str, contract: bool) {
         read_task_tags: Vec::new(),
         evidence_instructions: None,
     });
-    let path =
-        orbit_automation::auto_tasks::loader::definition_path(&runtime.paths().local_dir, name);
+    let path = orbit_automation::auto_tasks::loader::definition_path(
+        &runtime.base().paths().local_dir,
+        name,
+    );
     std::fs::write(path, serde_yaml::to_string(&definition).unwrap()).unwrap();
 }
 
 /// A disabled workspace-scope routine whose condition reads `target`.
-fn add_guard_routine(runtime: &OrbitRuntime, name: &str, target: &str) {
-    let dir = runtime.shared_root().join("routines");
+fn add_guard_routine(runtime: &Run, name: &str, target: &str) {
+    let dir = runtime.base().shared_root().join("routines");
     std::fs::create_dir_all(&dir).unwrap();
     let when = GUARD.replace("TARGET", target);
     std::fs::write(
@@ -84,14 +86,15 @@ fn add_guard_routine(runtime: &OrbitRuntime, name: &str, target: &str) {
     .unwrap();
 }
 
-fn history_path(runtime: &OrbitRuntime) -> std::path::PathBuf {
+fn history_path(runtime: &Run) -> std::path::PathBuf {
     runtime
+        .base()
         .paths()
         .state_dir
         .join("auto-task-accepted-results.json")
 }
 
-fn record_accepted(runtime: &OrbitRuntime, name: &str, accepted_at: DateTime<Utc>) {
+fn record_accepted(runtime: &Run, name: &str, accepted_at: DateTime<Utc>) {
     let mut history = AutoTaskAcceptedHistoryFile {
         schema_version: AUTO_TASK_ACCEPTED_HISTORY_SCHEMA_VERSION,
         ..AutoTaskAcceptedHistoryFile::default()
@@ -101,7 +104,7 @@ fn record_accepted(runtime: &OrbitRuntime, name: &str, accepted_at: DateTime<Utc
         AutoTaskCompletionReceipt {
             contract: "release-readiness/v1".into(),
             status: AutoTaskResultStatus::Passed,
-            workspace_id: runtime.workspace_id().unwrap(),
+            workspace_id: runtime.base().workspace_id().unwrap(),
             definition: name.into(),
             definition_digest: "digest".into(),
             task_id: "ORB-1".into(),
@@ -121,7 +124,7 @@ fn record_accepted(runtime: &OrbitRuntime, name: &str, accepted_at: DateTime<Utc
 
 /// The routine's explain as JSON: matched/missed/unknown counts, the
 /// unavailable notes and the tracking (status) block.
-fn explain(runtime: &OrbitRuntime, routine: &str) -> Value {
+fn explain(runtime: &Run, routine: &str) -> Value {
     serde_json::to_value(
         orbit_core::app::automation::explain_automation(
             runtime,
@@ -149,9 +152,10 @@ fn verdict(report: &Value) -> &'static str {
 }
 
 fn readable_history_drives_the_named_24_hour_guard() {
-    let runtime = OrbitRuntime::in_memory()
-        .unwrap()
-        .with_automation_machine_identity(Some("hm_fixture".into()));
+    let runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::in_memory().unwrap(),
+        Some("hm_fixture".into()),
+    );
     add_auto_task(&runtime, "release-prep", true);
     add_guard_routine(&runtime, "release-guard", "release-prep");
 
@@ -173,7 +177,12 @@ fn readable_history_drives_the_named_24_hour_guard() {
         TaskStatus::Done,
     );
     params.tags = vec![auto_task_tag("release-prep")];
-    runtime.stores().tasks().create_task(params).unwrap();
+    runtime
+        .stored()
+        .stores()
+        .tasks()
+        .create_task(params)
+        .unwrap();
     assert_eq!(verdict(&explain(&runtime, "release-guard")), "true");
 
     // A receipt accepted an hour ago holds the guard; the status agrees.
@@ -191,9 +200,10 @@ fn readable_history_drives_the_named_24_hour_guard() {
 }
 
 fn unavailable_named_history_fails_closed_even_under_has() {
-    let runtime = OrbitRuntime::in_memory()
-        .unwrap()
-        .with_automation_machine_identity(Some("hm_fixture".into()));
+    let runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::in_memory().unwrap(),
+        Some("hm_fixture".into()),
+    );
     add_auto_task(&runtime, "release-prep", true);
     add_auto_task(&runtime, "plain-chore", false);
     add_guard_routine(&runtime, "corrupt-guard", "release-prep");

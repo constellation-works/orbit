@@ -138,9 +138,11 @@ Readings stay per host.
 
 ## Concerns and honest limitations
 
-- **Readings lag.** A window is read only after a run of that account. A drain that admits 15
-  Claude tasks in one pass draws all of them against the same reading. The existing limit gate
-  bounds the overshoot, and the next reading corrects it.
+- **Readings lag.** Claude, Codex and Muse report usage only after a run of that account;
+  Antigravity (`/usage`) and Grok (its billing API) are also read directly by the sweep clock
+  at most once every five minutes while the host has an enabled crew on them. A drain that
+  admits 15 Claude tasks in one pass still draws all of them against the same reading. The
+  existing limit gate bounds the overshoot, and the next reading corrects it.
 - **Herding is intended but blunt.** A high-pressure account takes most draws until the limit
   gate removes it. Then the draw falls back to the pool's other members, as today. Under heavy
   load this alternates rather than spreading smoothly.

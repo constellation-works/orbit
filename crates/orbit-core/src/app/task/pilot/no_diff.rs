@@ -51,10 +51,11 @@ use orbit_types::task::{
 use orbit_types::workflow::{AUTO_TASK_TAG_PREFIX, LandingObservationStatus};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task::PILOT_WARNING_TRIAGED_EVENT;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::{self, SourceGit, TaskAutomationPort, TaskRunReadPort, review_filed};
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// The hold reason, and the admission classification, for a proposed task
 /// whose latest pilot assessment is `verified_no_diff`.
@@ -62,7 +63,9 @@ pub(crate) const PILOT_VERIFIED_NO_DIFF: &str = "pilot_verified_no_diff";
 
 /// Tags only Orbit automation stamps on the tasks it files.
 const AUTO_MINTED_TAGS: [&str; 2] = ["ci-failure-sweep", "delivery-code-review"];
+
 const VERIFIED_NO_DIFF: &str = "verified_no_diff";
+
 const EVIDENCE_SUMMARY_CHARS: usize = 240;
 
 /// A `verified_no_diff` assessment, reduced to what a hold reports and what
@@ -156,6 +159,17 @@ impl VerifiedNoDiff {
                 .all(|field| assessment.get(field).is_none_or(Value::is_null))
     }
 
+    /// The cited commits git proves are on `base` and relate to `task`'s
+    /// finding, or why there is no proof. Every citation must resolve to a
+    /// commit, and at least one must be an ancestor of the local or `origin`
+    /// branch, differ from every commit the finding names, descend from all of
+    /// them, and touch the task's context paths. Nothing is fetched.
+    pub(crate) fn covering_proof(&self, runtime: &Run, task: &Task) -> Result<Vec<String>, String> {
+        let mut paths = task.context_files.clone();
+        paths.extend(self.context_files_before.iter().cloned());
+        self.covering_proof_for(runtime, task, &paths, None)
+    }
+
     /// Whether any parsed citation may name a commit: empty citations do not;
     /// without a source reader, every citation fails closed; with one, known
     /// non-commit objects (such as blobs or trees) are excluded while commits
@@ -200,26 +214,11 @@ impl VerifiedNoDiff {
         })
     }
 
-    /// The cited commits git proves are on `base` and relate to `task`'s
-    /// finding, or why there is no proof. Every citation must resolve to a
-    /// commit, and at least one must be an ancestor of the local or `origin`
-    /// branch, differ from every commit the finding names, descend from all of
-    /// them, and touch the task's context paths. Nothing is fetched.
-    pub(crate) fn covering_proof(
-        &self,
-        runtime: &OrbitRuntime,
-        task: &Task,
-    ) -> Result<Vec<String>, String> {
-        let mut paths = task.context_files.clone();
-        paths.extend(self.context_files_before.iter().cloned());
-        self.covering_proof_for(runtime, task, &paths, None)
-    }
-
     /// Creation intent needs every retained scope path covered at the pinned
     /// revision, rather than a later base commit touching just one task path.
     pub(super) fn creation_covering_proof(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         task: &Task,
         paths: &[String],
         pinned_revision: &str,
@@ -229,7 +228,7 @@ impl VerifiedNoDiff {
 
     fn covering_proof_for(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         task: &Task,
         paths: &[String],
         pinned_revision: Option<&str>,
@@ -240,7 +239,7 @@ impl VerifiedNoDiff {
         let automation = crate::app::port::TaskAutomation(runtime);
         let source = automation.bounded_source();
         let source = source.as_ref();
-        let base = runtime.workspace_base_branch();
+        let base = runtime.base().workspace_base_branch();
         let base_refs = [
             format!("refs/heads/{base}"),
             format!("refs/remotes/origin/{base}"),
@@ -327,7 +326,7 @@ pub(crate) enum NoDiffClosure {
 /// whose audited assessment has that disposition. An edit after the
 /// assessment supersedes it.
 pub(crate) fn verified_no_diff(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     status: TaskStatus,
     tags: &[String],
@@ -395,16 +394,16 @@ pub(crate) fn verified_no_diff(
 /// covering commits and the assessment. `None` when the task has no such
 /// finding. The decision and the transition run under the task lock.
 pub(crate) fn close_verified_no_diff(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
 ) -> Result<Option<NoDiffClosure>, OrbitError> {
     let mut closure = None;
-    rt.stores()
+    rt.stored().stores()
         .tasks()
         .with_task_write_lock(task_id, &mut || {
-            let task = task::get_task(rt, task_id)?;
+            let task = task::get_task(rt.stored(), task_id)?;
             let Some((operation_id, finding)) =
-                verified_no_diff(rt, task_id, task.status, &task.tags)?
+                verified_no_diff(rt.stored(), task_id, task.status, &task.tags)?
             else {
                 return Ok(());
             };
@@ -414,7 +413,7 @@ pub(crate) fn close_verified_no_diff(
             };
             closure = Some(if !auto_minted(&task.tags) {
                 held(finding, "not filed by Orbit automation; a person decides")
-            } else if !task::context_creation_state(rt, &task)?.selectors().is_empty() {
+            } else if !task::context_creation_state(rt.stored(), &task)?.selectors().is_empty() {
                 held(
                     finding,
                     "operator-authorized creation targets require operator reconciliation",
@@ -427,7 +426,7 @@ pub(crate) fn close_verified_no_diff(
                     Ok(covering_commits) => {
                         let comment = format!(
                             "Archived automatically: task-pilot verified this finding is already fixed (verified_no_diff, assessment operation_id={operation_id}). Covering commit(s) on {}: {}.\nPilot evidence: {}",
-                            rt.workspace_base_branch(),
+                            rt.base().workspace_base_branch(),
                             covering_commits.join(", "),
                             finding.evidence,
                         );
@@ -514,7 +513,7 @@ fn hex_tokens<'a>(
 /// whose commit is missing or does not resolve refuses the proof, since a
 /// missed culprit would let a proof citing it close the finding.
 fn named_commits(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     source: &dyn SourceGit,
     task: &Task,
 ) -> Result<Vec<String>, String> {

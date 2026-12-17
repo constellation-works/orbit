@@ -10,7 +10,11 @@
 use std::path::{Path, PathBuf};
 
 use super::preparation::{FootprintPilots, PreparationRoutine};
-use crate::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Stored;
+
+/// How many catalog failures one warning names. The rest are counted.
+const CATALOG_PROBLEMS_SHOWN: usize = 8;
 
 /// Why no task pilot prepares tasks on this machine.
 enum PilotGap {
@@ -25,17 +29,55 @@ enum PilotGap {
 }
 
 /// The warning a local drain reports while no enabled, unpaused task-pilot
-/// routine of this workspace is owned by this machine; `None` when one is,
-/// or when this runtime carries no machine identity to judge ownership by.
-pub(crate) fn task_pilot_warning(rt: &OrbitRuntime, pilots: &FootprintPilots) -> Option<String> {
+/// routine of this workspace is owned by this machine, or while the
+/// preparation catalog could not be loaded.
+///
+/// A catalog that cannot be read or parsed is reported even when this
+/// runtime carries no machine identity: the failure is what withholds the
+/// pilot-off waiver. The ownership gaps are `None` without a machine
+/// identity, and when a pilot here is enabled and unpaused.
+pub(crate) fn task_pilot_warning(rt: &Stored, pilots: &FootprintPilots) -> Option<String> {
+    if let Some(warning) = catalog_problem_warning(rt, pilots) {
+        return Some(warning);
+    }
     let machine_id = rt.automation_machine_identity()?;
     let gap = pilot_gap(&pilots.routines, || paused_routines(rt))?;
     Some(describe_pilot_gap(rt, machine_id, gap))
 }
 
+fn catalog_problem_warning(rt: &Stored, pilots: &FootprintPilots) -> Option<String> {
+    let problems = pilots.catalog_problems();
+    if problems.is_empty() {
+        return None;
+    }
+    let mut details = problems
+        .iter()
+        .take(CATALOG_PROBLEMS_SHOWN)
+        .map(|problem| {
+            format!(
+                "{}: {}",
+                workspace_relative(rt.base(), &problem.path).display(),
+                problem.message
+            )
+        })
+        .collect::<Vec<_>>();
+    if problems.len() > CATALOG_PROBLEMS_SHOWN {
+        details.push(format!(
+            "and {} more",
+            problems.len() - CATALOG_PROBLEMS_SHOWN
+        ));
+    }
+    Some(format!(
+        "Preparation routines for workspace '{}' could not be loaded, so automatic admission \
+         keeps the footprint and complexity guards and does not treat the task pilot as off. {}",
+        rt.base().workspace_label(),
+        details.join("; ")
+    ))
+}
+
 /// Routine names paused on this host. An unreadable store reports none:
 /// the warning is advisory and must not invent a pause.
-fn paused_routines(rt: &OrbitRuntime) -> Vec<String> {
+fn paused_routines(rt: &Stored) -> Vec<String> {
     let read = || {
         let store = rt.sqlite_store()?;
         Ok::<_, orbit_common::OrbitError>(store.read()?.routine().pauses()?.into_keys().collect())
@@ -46,7 +88,7 @@ fn paused_routines(rt: &OrbitRuntime) -> Vec<String> {
     })
 }
 
-fn describe_pilot_gap(rt: &OrbitRuntime, machine_id: &str, gap: PilotGap) -> String {
+fn describe_pilot_gap(rt: &Stored, machine_id: &str, gap: PilotGap) -> String {
     let machine = rt
         .automation_execution_location()
         .and_then(|location| location.machine_name.as_deref())
@@ -70,7 +112,7 @@ fn describe_pilot_gap(rt: &OrbitRuntime, machine_id: &str, gap: PilotGap) -> Str
             format!(
                 "Set `enabled: true` in `{}`, or turn `{name}` on under Operations › \
                  Routines.",
-                workspace_relative(rt, &path).display()
+                workspace_relative(rt.base(), &path).display()
             ),
         ),
         PilotGap::Paused(name) => (
@@ -81,11 +123,11 @@ fn describe_pilot_gap(rt: &OrbitRuntime, machine_id: &str, gap: PilotGap) -> Str
     format!(
         "Task pilot is not enabled for workspace '{}' on machine '{machine}': {cause}, so \
          tasks that need a pilot assessment wait and are never prepared. {fix}",
-        rt.workspace_label()
+        rt.base().workspace_label()
     )
 }
 
-fn workspace_relative<'a>(rt: &OrbitRuntime, path: &'a Path) -> &'a Path {
+fn workspace_relative<'a>(rt: &Base, path: &'a Path) -> &'a Path {
     path.strip_prefix(&rt.paths().repo_root).unwrap_or(path)
 }
 

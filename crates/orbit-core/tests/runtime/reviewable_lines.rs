@@ -2,7 +2,6 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::ReviewableLines;
@@ -64,7 +63,7 @@ fn two_task_landing_counts_only_that_tasks_reviewable_lines() {
     git(&repo, &["commit", "-m", "base"]);
     let before = head(&repo);
 
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = |title: &str| {
         task::add_task(
             &runtime,
@@ -116,7 +115,7 @@ fn two_task_landing_counts_only_that_tasks_reviewable_lines() {
     )
     .unwrap();
 
-    let rows = orbit_core::app::codebase::landed_diff_stats(&runtime, None).unwrap();
+    let rows = orbit_core::app::codebase::landed_diff_stats(runtime.stored(), None).unwrap();
     let reviewable = |id: &str| {
         rows.iter()
             .find(|row| row.task_id == id)
@@ -159,7 +158,7 @@ fn single_commit_landing_reviewable(message: fn(&str, &str) -> String) -> Option
     git(&repo, &["add", "old.txt"]);
     git(&repo, &["commit", "-m", "base"]);
 
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = |title: &str| {
         task::add_task(
             &runtime,
@@ -205,7 +204,7 @@ fn single_commit_landing_reviewable(message: fn(&str, &str) -> String) -> Option
         })
         .unwrap();
 
-    let rows = orbit_core::app::codebase::landed_diff_stats(&runtime, None).unwrap();
+    let rows = orbit_core::app::codebase::landed_diff_stats(runtime.stored(), None).unwrap();
     rows.iter()
         .find(|row| row.task_id == owner)
         .unwrap_or_else(|| panic!("no landed row for {owner}; rows={rows:?}"))

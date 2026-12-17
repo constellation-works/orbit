@@ -34,7 +34,7 @@ For task dispatch, the first applicable tier wins:
    redraws stale automatic assignments per [crew selection](configuration-crews.md#crew-selection-and-actual-execution).
 3. `workflow.default_crew` (workspace config over global config).
 4. `CONSTELLATION_DEFAULT_PROVIDER`: a provider ID or alias; `claude` selects
-   `opus`, `codex` selects `sol`, `antigravity` selects `gemini-flash` and
+   `opus`, `codex` selects `sol`, `antigravity` selects `neon` and
    `muse` selects `muse-spark` when defined, other IDs a same-named crew. Applies
    even without config files; unset/blank leaves the built-in default.
 5. Built-in default: `opus`.
@@ -150,16 +150,25 @@ activities, so it cannot silently use another account.
 Verify the actual launcher, not just an SSH login shell: run
 `orbit config get execution.env.pass`, `orbit config get crews.sol.env`
 (substitute the intended crew) and `orbit doctor --check env-pass --json`.
-Doctor's `env-pass` row counts a `pass` name supplied by a non-empty `clock.env`
-value as held, so its `ok` for that name covers timer-started runs, not a manual
-drain from this shell.
+Doctor's `env-pass` row checks this process and counts a `pass` name supplied
+by a non-empty `clock.env` value as held. It does not add values to the shell
+running `orbit doctor` or inspect a particular job's resolved environment.
 
-Dashboard runs inherit the web service; clock runs can read admitted names and
-crew sources from owner-only `~/.orbit/clock.env`, which doesn't supply the web
-service. A service started with `bash -lc` reads login exports at startup; a
-running process doesn't receive later profile edits. Inspect its effective unit
-and start time, then restart the affected service when authorized before
-starting a new drain.
+CLI-launched owner jobs, including a manual drain, and dashboard or
+MCP-triggered owner jobs fill admitted names and crew sources missing or empty
+in their launching process from owner-only `~/.orbit/clock.env`. A non-empty
+process value wins. These are child-environment defaults; they do not change
+the shell, web service or MCP server process.
+
+The doctor's web-service process check still looks at that process alone, so
+it can warn about a crew source a job will receive from the file. A service
+started with `bash -lc` reads login exports at startup; a running process does
+not receive later profile edits.
+
+The file is read when the workspace runtime opens. A later edit applies to the
+next CLI-launched job; a service or MCP job sees it after its runtime reopens,
+usually when that service or MCP server restarts. Inspect the unit and its
+start time, then restart that service when authorized.
 
 Check credential presence by name only in the live launcher or worker; never
 print environment values. Codex's `login status` describes the stored login and
@@ -214,8 +223,12 @@ Muse, [`/models`](https://dev.meta.ai/docs/muse-code/configuration) lists choice
 catalog ID.
 
 These details vary by CLI version (Orbit's headless contract was checked with
-Muse 1.4.10). Preserve customized `XDG_CONFIG_HOME` and
-`XDG_DATA_HOME` in `pass`: writes cover their `muse` subdirectories (defaults
+Muse 1.4.10). Muse receives `XDG_CONFIG_HOME` and `XDG_DATA_HOME` as provider
+inputs whenever they are exported in the launch environment, so a customized
+pair needs no `execution.env.pass` entry; `pass` would admit those names to
+every provider lane.
+
+Writes cover the `muse` subdirectories of those two roots (defaults
 `~/.config/muse`, `~/.local/share/muse`), plus macOS
 `~/Library/Application Support/Muse`; macOS reads `~/Library/Keychains`.
 `missing meta credentials`: check login/key availability and keychain access.

@@ -11,10 +11,10 @@ use super::render::{crews_json, effort_split, not_scored, round, row_json};
 use super::sample::{DRAWS, Record};
 use super::season::{DEFINITION_VERSION, RankSeasons, Season, SeasonScale};
 use super::{board, sample};
-use crate::OrbitRuntime;
 use crate::app::agent::score::REVIEW_MIN_SUPPORT;
 use crate::app::agent::{AgentFacts, MODEL_UNKNOWN, WindowBounds, role};
-use crate::application::statistics;
+use crate::runtime::Run;
+use crate::unit::statistics;
 
 /// The scales a board divides by, and where they came from.
 pub(super) struct Scales {
@@ -26,8 +26,8 @@ pub(super) struct Scales {
 
 /// Scan, then rank implementer models for `query` with the workspace's
 /// current season, with a cache period of zero.
-pub fn rank(rt: &OrbitRuntime, query: &RankQuery) -> Result<Value, OrbitError> {
-    let seasons = super::season::agent_rank_seasons(rt)?;
+pub fn rank(rt: &Run, query: &RankQuery) -> Result<Value, OrbitError> {
+    let seasons = super::season::agent_rank_seasons(rt.base())?;
     Ok(agent_rank(
         &crate::app::agent::api::agent_scan(rt)?,
         query,
@@ -39,15 +39,15 @@ pub fn rank(rt: &OrbitRuntime, query: &RankQuery) -> Result<Value, OrbitError> {
 /// Calibrate a new season's noise scales on the settled window of
 /// `query` and store it after the seasons on file. Returns the season.
 pub(in crate::app::agent) fn agent_rank_calibrate(
-    rt: &OrbitRuntime,
+    rt: &Run,
     query: &RankQuery,
 ) -> Result<Value, OrbitError> {
     let seasons = agent_rank_calibration(
         &crate::app::agent::api::agent_scan(rt)?,
         query,
-        &super::season::agent_rank_seasons(rt)?,
+        &super::season::agent_rank_seasons(rt.base())?,
     )?;
-    super::season::write_agent_rank_seasons(rt, &seasons)?;
+    super::season::write_agent_rank_seasons(rt.base(), &seasons)?;
     Ok(json!({
         "season": seasons.newest().map(Season::json),
         "seasons_on_file": seasons.len(),

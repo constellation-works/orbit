@@ -9,7 +9,7 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_store::contract::InvocationInsertParams;
 use orbit_types::task::{TaskComplexity, TaskStatus};
@@ -34,7 +34,7 @@ fn config(workflow_extra: &str) -> String {
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl Fixture {
@@ -44,21 +44,23 @@ impl Fixture {
         std::fs::create_dir_all(root.path().join("repo/.orbit")).unwrap();
         std::fs::write(root.path().join("repo/.orbit/config.toml"), config).unwrap();
         let repo = root.path().join("repo");
-        let runtime = OrbitRuntime::from_roots_with_binding(
-            &root.path().join("global"),
-            &repo.join(".orbit"),
-            WorkspaceRuntimeBinding {
-                logical_workspace_id: "ws_provider_budget".into(),
-                task_partition_id: "ws_provider_budget".into(),
-                owner_machine_id: None,
-                checkout_role: None,
-                repo_root: repo,
-                ship_mode: ShipMode::Local,
-                base_branch: Some("main".into()),
-            },
-        )
-        .unwrap()
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm());
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots_with_binding(
+                &root.path().join("global"),
+                &repo.join(".orbit"),
+                WorkspaceRuntimeBinding {
+                    logical_workspace_id: "ws_provider_budget".into(),
+                    task_partition_id: "ws_provider_budget".into(),
+                    owner_machine_id: None,
+                    checkout_role: None,
+                    repo_root: repo,
+                    ship_mode: ShipMode::Local,
+                    base_branch: Some("main".into()),
+                },
+            )
+            .unwrap(),
+            super::dispatch_admission::PressureProbe::calm(),
+        );
         Self {
             _root: root,
             runtime,
@@ -75,6 +77,7 @@ impl Fixture {
         age: Duration,
     ) -> DateTime<Utc> {
         self.runtime
+            .stored()
             .insert_invocation_trace_record(&InvocationInsertParams {
                 agent_execution_id: None,
                 job_run_id: "fixture-run".into(),
@@ -96,7 +99,7 @@ impl Fixture {
             })
             .unwrap();
         let at = Utc::now() - age;
-        rusqlite::Connection::open(self.runtime.global_root().join("orbit.db"))
+        rusqlite::Connection::open(self.runtime.base().global_root().join("orbit.db"))
             .unwrap()
             .execute(
                 "UPDATE invocations SET ts = ?1 WHERE id = (SELECT MAX(id) FROM invocations)",
@@ -112,7 +115,7 @@ impl Fixture {
 
     /// The live readings of `provider` in the shared view.
     fn readings(&self, provider: &str) -> Vec<orbit_core::app::task::ProviderLimitReading> {
-        task::provider_limits_view(&self.runtime, Utc::now())
+        task::provider_limits_view(self.runtime.host(), Utc::now())
             .provider_readings(provider, None)
             .cloned()
             .collect()
@@ -174,8 +177,9 @@ impl Fixture {
         resets_at: DateTime<Utc>,
         observed_at: DateTime<Utc>,
     ) {
-        self.runtime
-            .record_provider_limit(&ProviderLimitObservation {
+        orbit_core::runtime::record_provider_limit(
+            self.runtime.stored(),
+            &ProviderLimitObservation {
                 provider: "grok".into(),
                 account: None,
                 model: None,
@@ -191,8 +195,9 @@ impl Fixture {
                 run_id: None,
                 crew: None,
                 detail: String::new(),
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
 }
 
@@ -264,7 +269,7 @@ fn a_monthly_ledger_gate_uses_its_spend_expiry_across_snapshots() {
         "readiness must expose the spend expiry {reset}: {entry}"
     );
 
-    let view = task::provider_limits_view(&fx.runtime, intermediate);
+    let view = task::provider_limits_view(fx.runtime.host(), intermediate);
     let [reading] = view
         .provider_readings("grok", None)
         .collect::<Vec<_>>()
@@ -291,7 +296,7 @@ fn stored_readings_keep_the_refresh_cap_and_exhausted_lifetime() {
         observed_at,
     );
     let now = Utc::now();
-    let view = task::provider_limits_view(&stored.runtime, now);
+    let view = task::provider_limits_view(stored.runtime.host(), now);
     let [reading] = view
         .provider_readings("grok", None)
         .collect::<Vec<_>>()
@@ -300,7 +305,7 @@ fn stored_readings_keep_the_refresh_cap_and_exhausted_lifetime() {
     assert!(reading.gated, "{reading:?}");
     assert_eq!(reading.until, reading.observed_at + Duration::hours(6));
 
-    let later = task::provider_limits_view(&stored.runtime, intermediate);
+    let later = task::provider_limits_view(stored.runtime.host(), intermediate);
     let [reading] = later
         .provider_readings("grok", None)
         .collect::<Vec<_>>()
@@ -322,7 +327,7 @@ fn stored_readings_keep_the_refresh_cap_and_exhausted_lifetime() {
         exhausted_observed_at,
     );
     let later = task::provider_limits_view(
-        &exhausted.runtime,
+        exhausted.runtime.host(),
         exhausted_observed_at + Duration::hours(7),
     );
     let [reading] = later

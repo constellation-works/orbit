@@ -226,6 +226,7 @@ export function startDashboardPolling(refresh) {
   let refreshInFlight = false;
   let refreshQueued = false;
   let backgroundInFlight = false;
+  let backgroundQueued = false;
 
   const clearScheduled = () => {
     if (timer !== null) {
@@ -292,12 +293,24 @@ export function startDashboardPolling(refresh) {
 
   const runBackground = () => {
     timer = null;
-    if (!document.hidden || backgroundInFlight) return;
+    if (!document.hidden) return;
+    if (backgroundInFlight) {
+      backgroundQueued = true;
+      return;
+    }
     backgroundInFlight = true;
     checkBackground()
       .catch((error) => console.error(error))
       .finally(() => {
         backgroundInFlight = false;
+        if (backgroundQueued) {
+          backgroundQueued = false;
+          if (document.hidden) {
+            clearScheduled();
+            runBackground();
+            return;
+          }
+        }
         scheduleBackground();
       });
   };
@@ -310,6 +323,7 @@ export function startDashboardPolling(refresh) {
       runBackground();
       return;
     }
+    backgroundQueued = false;
     acknowledgeBackground();
     syncNotifyButton();
     runRefresh();

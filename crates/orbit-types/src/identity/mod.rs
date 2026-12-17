@@ -11,6 +11,7 @@ mod error;
 mod human_crew;
 mod id;
 mod machine;
+mod provenance;
 mod workspace;
 
 pub use actor::{
@@ -22,7 +23,8 @@ pub use agent_pair::{
     AgentModelPair, CREW_EFFORT_SEPARATOR, Crew, CrewAssignment, ReasoningEffort,
     agent_family_from_cli, all_agent_families, crew_reference_base, find_crew,
     infer_agent_family_from_model, normalize_agent_family_for_model,
-    require_canonical_agent_family, resolve_crew, same_crew_family, validate_antigravity_model,
+    require_canonical_agent_family, resolve_crew, retired_builtin_crew_message,
+    retired_builtin_crew_replacement, same_crew_family, validate_antigravity_model,
 };
 pub use artifact_ids::{is_valid_adr_id, is_valid_friction_id, validate_friction_id};
 pub use auto_effort::{
@@ -41,6 +43,7 @@ pub use machine::{
     REGISTRY_IDENTIFIER_MAX_BYTES, validate_machine_id, validate_machine_name,
     validate_new_task_prefix, validate_registry_identifier, validate_stored_task_prefix,
 };
+pub use provenance::{RecordActor, RecordActorKind};
 pub use workspace::{
     WORKSPACE_ID_PREFIX, canonicalize_workspace_id, validate_workspace_id,
     validate_workspace_partition_id,

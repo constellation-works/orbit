@@ -2,7 +2,7 @@
 title: Operations as Data — Decisions
 owner: claude
 created_date: 2026-07-26
-updated_date: 2026-11-28
+updated_date: 2026-12-10
 last_validated: 2026-11-04
 status: Accepted
 feature: operations-as-data
@@ -10,7 +10,7 @@ doc_role: decisions
 type: design
 summary: Decision log for the operations-as-data registry — the split spec/handler table, what stays hand-written, capability governance, and the kernel v2 rules and planned migration.
 tags: [operations-as-data, architecture, adr-0209]
-paths: ["crates/orbit-common/src/governance/operation/**", "crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs", "crates/orbit-common/src/protocol/tool_input.rs", "crates/orbit-common/src/governance/authorization/mod.rs", "crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-common/src/governance/authorization/catalog/**", "crates/orbit-cli/src/command/auto_task/**", "crates/orbit-common/tests/common/mechanisms/governance.rs", "crates/orbit-cli/tests/tool/tool_list.rs", "crates/orbit-tools/src/mcp/rules.rs", "crates/orbit-cli/src/command/operation/spec.rs", "crates/orbit-cli/src/command/host_route.rs", "crates/orbit-common/src/governance/workflow.rs", "crates/orbit-tools/src/builtin/orbit/workflow.rs"]
+paths: ["crates/orbit-common/src/governance/operation/**", "crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs", "crates/orbit-common/src/protocol/tool_input.rs", "crates/orbit-common/src/governance/authorization/mod.rs", "crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-common/src/governance/authorization/catalog/**", "crates/orbit-cli/src/command/auto_task/**", "crates/orbit-common/tests/common/mechanisms/governance.rs", "crates/orbit-cli/tests/tool/tool_list.rs", "crates/orbit-tools/src/mcp/rules.rs", "crates/orbit-cli/src/command/operation/spec.rs", "crates/orbit-cli/src/command/host_route/**", "crates/orbit-common/src/governance/workflow.rs", "crates/orbit-tools/src/builtin/orbit/workflow.rs"]
 related_features: [operations-as-data]
 related_artifacts: [ORB-10358, ORB-10453, ORB-10478, ORB-12563, ORB-12582, ORB-15932, ORB-15933, ORB-15935, ORB-15937, ORB-15938, ORB-15940, ORB-15941]
 ---
@@ -182,7 +182,7 @@ This is an **accident guard, not a security boundary**. Agents on a development 
 
 4. **The run's sanction travels with the run, not with the environment.** The distinction drawn is out-of-scope destruction versus destruction the run exists to perform. `run_deterministic` stamps `McpCapability::Runner` onto the tool context it dispatches with, so `release_locks` keeps working while the agent hosted inside the same run — which builds its own context and never reaches that code — does not inherit the grant. The pipeline's git path (worktree force-removal, `branch -D`, `git clean -fd`, `checkout -B`, `merge --ff-only`, PR merge) is deliberately absent from the registry: it is sanctioned destruction, and gating it would break every ship.
 
-5. **Ambiguity fails closed, with one explicit escape hatch.** Caller capabilities resolve in strict precedence: session grants (a validated MCP session, or a run-stamped context) > `ORBIT_OPERATOR` override > agent envelope (`ORBIT_AGENT_NAME` / `ORBIT_AGENT_MODEL` / `ORBIT_TASK_ACTOR_KIND=agent` / `ORBIT_MANAGED_RUN_CONTEXT`) > interactive terminal > nothing. An unidentified caller holds no capability and every governed operation denies. An interactive TTY on both stdin and stderr is the one positive human signal available without a credential, which is what keeps `orbit workspace teardown` frictionless for a person while refusing it to a headless agent. `ORBIT_OPERATOR=1` is the documented escape hatch — trivial to set on purpose, because it is not defending against a determined caller, it is making a deliberate act look deliberate. Every use records a `tracing::debug!` event (target `orbit.authorization`) and a success-status `authorization` audit row; it stays off stderr at the default level.
+5. **Ambiguity fails closed, with one explicit escape hatch.** Caller capabilities resolve in strict precedence: session grants (a validated MCP session, or a run-stamped context) > `ORBIT_OPERATOR` override > agent envelope (`ORBIT_AGENT_NAME` / `ORBIT_AGENT_MODEL` / `ORBIT_TASK_ACTOR_KIND=agent` / `ORBIT_MANAGED_RUN_CONTEXT`) > interactive terminal > nothing. An unidentified caller holds no capability and every governed operation denies. An interactive TTY on both stdin and stderr is the one positive human signal available without a credential, which is what keeps `orbit workspace teardown` frictionless for a person while refusing it to a headless agent. `ORBIT_OPERATOR=1` is the documented escape hatch — trivial to set on purpose, because it is not defending against a determined caller, it is making a deliberate act look deliberate. Every use records a `tracing::debug!` event (target `orbit.authorization`) and a success-status `authorization` audit row; it stays off stderr at the default level. *Superseded in part: an agent or managed-run declaration now outranks `ORBIT_OPERATOR`, so the order is session grants > agent declaration > `ORBIT_OPERATOR` > interactive terminal > nothing; the current rule is `CallerCapabilities::resolve_grants` in `crates/orbit-common/src/governance/authorization/caller.rs` (ORB-33914).*
 
 6. **A denial is a distinct, recorded outcome.** `OrbitError::CapabilityDenied` is separate from `OrbitError::PolicyDenied` (`orbit-policy`'s path-scoping refusal): this one is about who is asking, not which path was touched. Both map to `AuditEventStatus::Denied` at every audit boundary, and the decision writes its own `command = 'authorization'` row so a denial is queryable with one predicate across every entry point, including surfaces that do not otherwise audit. The message names the required capability, why the operation is governed, what the caller was resolved as, and the escape hatch.
 
@@ -231,27 +231,30 @@ The gap the earlier entry named has therefore closed by deletion, not by a fix: 
 
 4. **An advertised governed tool must not list `agent` among its allowed capabilities.** Governing an operation the ordinary MCP caller already holds the capability for buys nothing and dilutes the entries that do refuse. A second assertion enforces it.
 
-Current surface addition (2026-10-14): `orbit.task.retry_handoff` is advertised for
+Historical surface addition (2026-10-14): `orbit.task.retry_handoff` was advertised for
 operator discovery and governed by the operator capability. The dashboard's
 `handoff.retry` action uses the same operator floor. Managed agents are refused;
 advertisement grants no execution authority. The retry reserves a durable receipt
 for the existing handoff and uses normal owner landing, as specified in
 [owner handoff retry](../distributed-drain/specs/task-pull.md#owner-retry-of-an-authorized-handoff).
 
-Current surface addition (2026-11-01): `orbit.task.repilot` is advertised for
+Historical surface addition (2026-11-01): `orbit.task.repilot` was advertised for
 operator discovery and governed by the operator capability. The `repilot` field
 on `orbit.task.update` has the same operator floor. This explicitly authorizes
 one new pilot; ordinary edits never authorize another assessment. Managed workers
 cannot request it. Answering an already authorized decision option still uses
 the canonical decision-answer path and its existing binding and caller checks.
 
-Current surface addition (2026-10-16): `orbit.task.requeue` is advertised for
+Historical surface addition (2026-10-16): `orbit.task.requeue` was advertised for
 operator discovery and governed by the operator capability, like
 `review_reset`. Managed agents are refused at the tool entry as well.
 Requeuing a blocked task supersedes its recorded escalation and preserves the
 publication its failure handoff made; the next run still re-authenticates that
 publication before adopting it, as described in
-[stuck job runs](../../runbooks/RB-18-stuck-job-runs.md#requeue-a-failure-handoff-task-onto-its-published-candidate).
+[stuck job runs](../../runbooks/RB-27-requeue-published-candidate.md#requeue-a-failure-handoff-task-onto-its-published-candidate).
+
+Today these recovery operations are advertised as actions of `orbit.task.recover`,
+not as the older dotted operation keys.
 
 Current surface addition (2026-11-22): `orbit.task.resume_delivery` is
 advertised through `orbit.task.recover` in the task-repair toolset. Its
@@ -369,6 +372,7 @@ The MCP surface is a different case and is not reopened here: `orbit mcp serve -
 - A remote dashboard opened with `orbit web connect` has Operations controls enabled without an on-box detour.
 - A caller that wants a read-only remote must say so (`--no-operator`).
 - A pre-existing `orbit web serve` without `--operator` stays read-only until it is restarted; connect says so instead of leaving the user to discover disabled buttons.
+- Since [ORB-34960], connect also fetches a ticket from the remote host (`orbit web open --no-open` over SSH) and opens the dashboard with it, so the browser it opens is enrolled under the [press binding spec](../operator-act/specs/press-binding.md).
 - Local `orbit web serve` needs `--operator` for governed controls; the new default applies to `connect`, not to a local serve (see [The dashboard takes operator authority from its session only](#the-dashboard-takes-operator-authority-from-its-session-only)).
 
 ## The dashboard takes operator authority from its session only
@@ -385,7 +389,7 @@ The dashboard chokepoint (`authorized_caller`) resolved its caller with `CallerE
 1. **`--operator` is the dashboard's only operator grant.** The chokepoint builds its envelope with `CallerEnvelope::dashboard_session`, which reads the session grants `--operator` stamps at startup and nothing else: the server's terminal, `ORBIT_OPERATOR` and the agent envelope are ignored, as on MCP ([MCP advertisement is placement; the capability chokepoint is permission](#mcp-advertisement-is-placement-the-capability-chokepoint-is-permission)). A server without the flag resolves every caller as `unknown` and refuses governed writes.
 2. **A granted dashboard write is attributed to the session.** Its `dashboard.operations` audit row records provenance `session`, never `interactive-terminal`, so the trail says the server's `--operator` grant authorized it rather than claiming a person was present.
 3. **The denial names the dashboard's own remedy.** `CapabilityResolution::DashboardSession` carries into the denial, which points at `orbit web serve --operator` (or `orbit web connect`) instead of the inert `ORBIT_OPERATOR` override.
-4. **No per-launch request credential.** The chosen fix for forged loopback requests is the distinct audit provenance above, not a request secret. The browser-session credential that could have carried one was removed in [ORB-22808], and the accident-guard framing of [Capability chokepoint for destructive operations outside MCP](#capability-chokepoint-for-destructive-operations-outside-mcp) still applies: an `--operator` dashboard serves its authority to any local process that reaches the loopback port, as [Web remains loopback-only](../remote-access/4_decisions.md#web-remains-loopback-only) states.
+4. **No per-launch request credential.** The chosen fix for forged loopback requests is the distinct audit provenance above, not a request secret. The browser-session credential that could have carried one was removed in [ORB-22808], and the accident-guard framing of [Capability chokepoint for destructive operations outside MCP](#capability-chokepoint-for-destructive-operations-outside-mcp) still applies: an `--operator` dashboard serves its authority to any local process that reaches the loopback port, as [Web remains loopback-only](../remote-access/4_decisions.md#web-remains-loopback-only) states. *Replaced by the [press binding spec](../operator-act/specs/press-binding.md), which the operator approved on 2026-12-10 ([ORB-34922]): a write to an `--operator` dashboard needs a press token that an enrolled browser holds. This point was made when a forged press reached nothing outside the sandbox, and an act the operator presses now can. Points 1 to 3 stand. Stage 1 ([ORB-34960]) built the press key, the ticket, the token and a gate that checked every write and refused none. Stage 3 ([ORB-34964]) switched the gate on, so a local process without the press key no longer writes through the dashboard.*
 
 ### Consequences
 
@@ -406,7 +410,7 @@ That read is only correct on one surface. An MCP session's capabilities are stam
 
 ### Decision
 
-1. **The requirement is a governed row like every other.** Both tools list `allowed: [Agent, Operator]` in `GOVERNED_OPERATIONS`, and the application functions perform no capability check of their own. The chokepoint already knows how to resolve a caller on every surface — session grants, then `ORBIT_OPERATOR`, then agent envelope, then interactive terminal, then nothing — so routing the decision through it is what makes the CLI and MCP answers identical, which is the property the surface was documented to have.
+1. **The requirement is a governed row like every other.** Both tools list `allowed: [Agent, Operator]` in `GOVERNED_OPERATIONS`, and the application functions perform no capability check of their own. The chokepoint already knows how to resolve a caller on every surface — session grants, then `ORBIT_OPERATOR`, then agent envelope, then interactive terminal, then nothing — so routing the decision through it is what makes the CLI and MCP answers identical, which is the property the surface was documented to have. *Superseded in part: the resolution order is now session grants, agent or managed-run declaration, `ORBIT_OPERATOR`, interactive terminal, nothing, so a declaring agent is admitted as `agent` and the override does not outrank it; the current rule is `CallerCapabilities::resolve_grants` in `crates/orbit-common/src/governance/authorization/caller.rs` (ORB-33914).*
 
 2. **A row that lists `agent` is a floor, and is declared as one.** It says every caller this process can identify may perform the operation and a caller it cannot may not. That is a third reason to appear in the registry, beside out-of-scope destruction and the `Runner` carve-out, and it is written into the registry's own documentation. The pairing rule from decision 4 of the previous entry stands for every other advertised governed tool; the exception is enumerated in `AGENT_FLOOR_GOVERNED_TOOLS` in the guardrail test, which now asserts both directions — an undeclared advertised tool may not list `agent`, and a declared one must.
 
@@ -481,7 +485,7 @@ including ones nobody has met yet: ask which surfaces need it, then place it.
 ## Declare effect, aliases, and redaction in the spec, and validate input once at the tool entry
 
 **Recorded:** 2026-10-12 · accepted from the 2026-10-12 design review; `effect` and `redact` built on friction by [ORB-15932], input validation by [ORB-15933]
-**Paths:** `crates/orbit-common/src/governance/operation/mod.rs`, `crates/orbit-core/src/adapter/tool_host/friction_tools.rs`, `crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs`, `crates/orbit-tools/src/builtin/orbit/operation.rs`, `crates/orbit-common/src/protocol/tool_input.rs`
+**Paths (historical; friction handlers now live in `crates/orbit-core/src/app/friction/mod.rs`):** `crates/orbit-common/src/governance/operation/mod.rs`, `crates/orbit-core/src/adapter/tool_host/friction_tools.rs`, `crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs`, `crates/orbit-tools/src/builtin/orbit/operation.rs`, `crates/orbit-common/src/protocol/tool_input.rs`
 
 ### Context
 
@@ -814,9 +818,9 @@ all reviewed:
   right type still get the drain control's own messages.
 - **Null is absent.** `run.show` with `view: null` reads the full record and
   `run.list` with `include_catalog: null` lists, where both were refused.
-- **Unknown fields.** Ship, run show, list and resume warn about and audit an
+- **Unknown fields (migration capture, 2026-10-13; current workflow operations refuse unknown fields).** Ship, run show, list and resume warned about and audited an
   unknown field ("ignored unknown input field"), adding one `unknown_field`
-  audit row per call; the field still has no effect. `workflow.auto` refuses
+  audit row per call; the field had no effect. `workflow.auto` refused
   them as before, and its bounded and status modes keep their allowlists.
 
 **Review and lifecycle outcome ([ORB-15940]).** `orbit task review-reset`
@@ -859,7 +863,7 @@ The generic adapter trims optional strings and list entries and drops blank
 list entries before dispatch, as for the earlier migrated CLIs. The tool keeps
 its legacy string booleans and scalar-tag semantics. Supplying a canonical
 field together with its alias is now refused by the shared parser instead of
-silently choosing one, and unknown fields at the generic entry warn and audit.
+silently choosing one, and unknown fields at the generic entry then warned and audited. Current search operations refuse them.
 The ordinary tool transport's existing schema admission still runs first.
 The tool's u32 limit bound now also applies to the query CLI. These parser
 rules are shared kernel behavior; the representative capture does not claim
@@ -882,10 +886,11 @@ of an unrelated feature. Neither happened.
 
 Migrate the remaining nouns in a planned order, one Orbit task per phase (tagged
 `operations-as-data`), as in [2_design.md §9](./2_design.md#9-migration-plan).
-Progress is two counts the weekly code-health sweep reports: hand-written
+Migration progress was measured with two counts: hand-written
 `impl Tool for` under `crates/orbit-tools/src/builtin/orbit/`, and
 `OrbitBuiltinAction` variants that are not the `Desktop*` actions or a noun's
-single variant. This amends the adoption model of bearing 1 of
+single variant. The tracked code-health sweep is disabled by default, runs every
+4,320 minutes when enabled, and does not collect these counts. This amends the adoption model of bearing 1 of
 [North-star architecture bearing: operations as data behind an operation registry](../orbit-core/4_decisions.md#north-star-architecture-bearing-operations-as-data-behind-an-operation-registry)
 only; the migration is still incremental, one noun at a time.
 
@@ -915,7 +920,7 @@ only; the migration is still incremental, one noun at a time.
 > [`mcp/rules.rs`](../../../crates/orbit-tools/src/mcp/rules.rs).
 
 **Recorded:** 2026-10-13 · [ORB-15937]
-**Historical code anchors:** `crates/orbit-cli/src/command/operation/spec.rs::task_operation`, `crates/orbit-cli/src/command/host_route.rs::routed_command_id`, former `ID_ROUTED_TASK_TOOLS` name list
+**Historical code anchors:** `crates/orbit-cli/src/command/operation/spec.rs::task_operation`, `crates/orbit-cli/src/command/host_route/preflight.rs::routed_command_id`, former `ID_ROUTED_TASK_TOOLS` name list
 
 ### Context
 
@@ -970,10 +975,10 @@ a `routing` field could replace them without leaving a second home behind.
 
 ### Context
 
-`orbit.workflow.auto` and `orbit.routine.control` multiplex several actions
-behind one required `action` field. Each action accepts its own fields and
-may reach a different host action: auto's `status` is a desktop read that
-accepts only `workspace`, while `start`, `stop` and `resize` reach the drain
+`orbit.workflow` action `auto` and `orbit.routine.control` multiplex several modes
+behind selectors. Each mode accepts its own fields and may reach a different
+host action: auto's `status` is a desktop read accepting `workspace`, `task`,
+`concurrency`, `limit` and `allow_crew`, while `start`, `stop` and `resize` reach the drain
 control, which refuses a field from another action by name ("`force` is a
 stop setting; start does not accept it"). Routine control's `list` and
 `toggle` differ in the same way. The kernel declares one flat parameter list
@@ -1092,6 +1097,9 @@ different contracts; a future equivalent surface can use this shape.
   `orbit.visual.accept_dispute` row.
 - [ORB-22808] — deprecated unused config keys and simplified the config surface
 - [ORB-23047] — took dashboard governed-write authority from session state only
+- [ORB-34922] — the press binding spec, which replaces "no per-launch request credential"
+- [ORB-34960] — built stage 1 of the press binding: key, ticket, token, `orbit web open` and a gate that refuses nothing yet
+- [ORB-34964] — switched the press gate on: a write to an `--operator` dashboard needs an enrolled browser or the forward socket
 - [ORB-24115] — added `orbit.drain.claim.effort` for a follower's late effort report on the governed floor
 - [ORB-26835] — placed the brokered resident recovery action in the task-repair toolset.
 

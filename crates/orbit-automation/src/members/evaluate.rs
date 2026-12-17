@@ -3,12 +3,14 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_store::Store;
 use orbit_types::workflow::automation;
-use orbit_types::workflow::automation::{members::*, *};
+use orbit_types::workflow::automation::members::*;
+use orbit_types::workflow::automation::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::admission::admit;
 use super::observe::{
-    CAPACITY, HostMemo, absorb, compact_failed, observed, retire_superseded, retire_unobserved,
+    CAPACITY, HostMemo, absorb, compact_failed, observed, retire_closed_failures,
+    retire_superseded, retire_unobserved,
 };
 use super::reconcile::reconcile;
 use super::{MemberAdmission, MemberEvaluation, MemberHost};
@@ -107,6 +109,8 @@ pub fn evaluate(
                 unresolved: BTreeMap::new(),
                 associations: BTreeMap::new(),
                 lookup_retries: Default::default(),
+                risk_classifications: Default::default(),
+                security_lookahead: None,
                 active: None,
                 stall: None,
             };
@@ -168,6 +172,10 @@ pub fn evaluate(
         || members.failed.len() + batch_size > CAPACITY
     {
         retire_unobserved(host, members, observed(&page))?;
+    } else {
+        // Below capacity, a closed holder's exhausted failure still retires,
+        // so it stops holding the consumer in `needs_attention`.
+        retire_closed_failures(host, members, observed(&page))?;
     }
     let absorbed = absorb(host, members, &page, &mut memo)?;
     retire_superseded(members, &BTreeSet::new());

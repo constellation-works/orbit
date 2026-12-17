@@ -36,17 +36,19 @@ use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
 use crate::app::plugin::plugin_seeded_definitions;
 use crate::app::routine::checkout_edit_report;
 use crate::app::routine::set_routine_enabled;
 use crate::app::run::DEFAULT_JOB_FILES;
-use crate::application::store_opener::StoreOpener;
+use crate::runtime::Run;
+use crate::unit::store_opener::StoreOpener;
 
 /// Largest preset file Orbit reads.
 const MAX_PRESET_BYTES: u64 = 256 * 1024;
+
 /// Where the applied preset is recorded, under the workspace `.orbit` root.
 const APPLIED_PRESET_FILE: &str = "state/workspace-preset.json";
+
 const APPLIED_PRESET_SCHEMA_VERSION: u32 = 1;
 
 /// Top-level keys a preset might use to ask for plugin consent. Each is
@@ -294,6 +296,7 @@ impl WorkspacePreset {
     /// `orbit config set --seed-from-global` would.
     pub fn apply_config(
         &self,
+        env: &Env,
         global_root: &Path,
         workspace_orbit_root: &Path,
     ) -> Result<(), OrbitError> {
@@ -302,12 +305,8 @@ impl WorkspacePreset {
         }
         let path = workspace_orbit_root.join("config.toml");
         ConfigStore::with_write_lock(&path, || {
-            let mut store = self.staged_store(
-                &orbit_common::Env::capture(),
-                global_root,
-                &path,
-                WorkspaceInitMode::SeedFromGlobal,
-            )?;
+            let mut store =
+                self.staged_store(env, global_root, &path, WorkspaceInitMode::SeedFromGlobal)?;
             store.save()
         })
     }
@@ -517,10 +516,10 @@ pub struct AppliedWorkspacePreset {
 /// operator act. Each must still be one a plugin seeded into this
 /// workspace. Returns the names whose state changed.
 pub(super) fn enable_preset_definitions(
-    rt: &OrbitRuntime,
+    rt: &Run,
     preset: &WorkspacePreset,
 ) -> Result<Vec<String>, OrbitError> {
-    preset.require_plugin_seeded(&rt.shared_root())?;
+    preset.require_plugin_seeded(&rt.base().shared_root())?;
     // Resolve every routine before enabling anything: the status report
     // is where the runtime catalog and plugin skips apply, so a routine
     // that does not load there must not leave an auto-task from the
@@ -547,7 +546,7 @@ pub(super) fn enable_preset_definitions(
     }
     let mut changed = Vec::new();
     for name in &preset.enable_auto_tasks {
-        let before = crate::app::auto_task::auto_task_show(rt, name)?
+        let before = crate::app::auto_task::auto_task_show(rt.base(), name)?
             .is_some_and(|definition| definition.enabled);
         crate::app::auto_task::auto_task_toggle(rt, name, true)?;
         if !before {

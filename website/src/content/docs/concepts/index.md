@@ -85,6 +85,7 @@ day; drains, auto-tasks and plugins switch on when you want them.
   backlog. See [Set up a distributed drain](/how-to/distributed-drain/).
 - **Residents.** A standing orchestrator works under a mandate you set, and
   `orbit attention` lists what waits on you. See
+  [Run a resident](/how-to/run-a-resident/) and
   [Resident mandates](/reference/resident-mandates/).
 
 ### Observe and extend

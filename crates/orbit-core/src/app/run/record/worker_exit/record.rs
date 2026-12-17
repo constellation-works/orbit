@@ -15,10 +15,12 @@ use crate::app::run::WorkerScopeCgroup;
 
 /// The audit row a supervisor writes when it reaps its worker.
 pub(crate) const WORKER_EXIT_AUDIT: &str = "pipeline.worker.exited";
+
 /// Kernel `comm` of the user or system manager. `systemctl stop` and an
 /// operator shutdown deliver the signal through that process. A direct
 /// `kill` or `systemctl` comm, and `systemd-oomd`, are not this sender.
 const HOST_MANAGER_SENDER: &str = "systemd";
+
 /// The audit row a supervisor writes when its worker claims the run; it
 /// carries the worker's scope.
 pub(crate) const WORKER_CLAIM_AUDIT: &str = "pipeline.worker.claimed";
@@ -50,6 +52,65 @@ pub(crate) struct WorkerExit {
     #[serde(default)]
     pub(crate) signal_sender: Option<SignalSender>,
     pub(crate) observed_at: DateTime<Utc>,
+}
+
+impl WorkerExit {
+    /// Who sent a terminating signal, or that nobody is known to have:
+    /// `None` for an exit no signal ended.
+    pub(crate) fn sender_clause(&self) -> Option<String> {
+        self.signal?;
+        Some(match &self.signal_sender {
+            Some(sender) => format!("sent by {}", sender.describe()),
+            None => "sender unknown: the worker captured none".to_string(),
+        })
+    }
+
+    /// The operator-facing account of this exit.
+    pub(crate) fn describe(&self) -> String {
+        let how = match (self.signal, self.exit_code) {
+            (Some(signal), _) => format!(
+                "killed by signal {signal} ({}){}, {}",
+                self.signal_name.as_deref().unwrap_or("unknown"),
+                if self.core_dumped {
+                    ", core dumped"
+                } else {
+                    ""
+                },
+                self.sender_clause().unwrap_or_default(),
+            ),
+            (None, Some(code)) => format!("exited with code {code}"),
+            (None, None) => format!("exited with {}", self.exit_status),
+        };
+        let mut text = format!(
+            "its supervisor reaped pid {} at {}: {how}",
+            self.worker_pid,
+            self.observed_at.to_rfc3339(),
+        );
+        if let Some(scope) = &self.scope {
+            text.push_str("; ");
+            text.push_str(&scope.describe());
+        }
+        text
+    }
+
+    /// True when a terminating signal was sent by the host manager.
+    ///
+    /// `systemd` is the kernel comm of the user or system manager, including
+    /// an operator shutdown, a service stop, and a scope stop. A missing or
+    /// unreadable sender, any other command (including `orbit`), an exit no
+    /// signal ended, and a recorded memory or task-limit breach are not
+    /// host-manager stops.
+    pub(crate) fn stopped_by_host_manager(&self) -> bool {
+        if self.signal.is_none() {
+            return false;
+        }
+        if self.scope.as_ref().is_some_and(ScopeEvidence::breached) {
+            return false;
+        }
+        self.signal_sender
+            .as_ref()
+            .is_some_and(SignalSender::is_host_manager)
+    }
 }
 
 /// The process another process's terminating signal came from, as the
@@ -178,65 +239,6 @@ impl ScopeEvidence {
     }
 }
 
-impl WorkerExit {
-    /// Who sent a terminating signal, or that nobody is known to have:
-    /// `None` for an exit no signal ended.
-    pub(crate) fn sender_clause(&self) -> Option<String> {
-        self.signal?;
-        Some(match &self.signal_sender {
-            Some(sender) => format!("sent by {}", sender.describe()),
-            None => "sender unknown: the worker captured none".to_string(),
-        })
-    }
-
-    /// The operator-facing account of this exit.
-    pub(crate) fn describe(&self) -> String {
-        let how = match (self.signal, self.exit_code) {
-            (Some(signal), _) => format!(
-                "killed by signal {signal} ({}){}, {}",
-                self.signal_name.as_deref().unwrap_or("unknown"),
-                if self.core_dumped {
-                    ", core dumped"
-                } else {
-                    ""
-                },
-                self.sender_clause().unwrap_or_default(),
-            ),
-            (None, Some(code)) => format!("exited with code {code}"),
-            (None, None) => format!("exited with {}", self.exit_status),
-        };
-        let mut text = format!(
-            "its supervisor reaped pid {} at {}: {how}",
-            self.worker_pid,
-            self.observed_at.to_rfc3339(),
-        );
-        if let Some(scope) = &self.scope {
-            text.push_str("; ");
-            text.push_str(&scope.describe());
-        }
-        text
-    }
-
-    /// True when a terminating signal was sent by the host manager.
-    ///
-    /// `systemd` is the kernel comm of the user or system manager, including
-    /// an operator shutdown, a service stop, and a scope stop. A missing or
-    /// unreadable sender, any other command (including `orbit`), an exit no
-    /// signal ended, and a recorded memory or task-limit breach are not
-    /// host-manager stops.
-    pub(crate) fn stopped_by_host_manager(&self) -> bool {
-        if self.signal.is_none() {
-            return false;
-        }
-        if self.scope.as_ref().is_some_and(ScopeEvidence::breached) {
-            return false;
-        }
-        self.signal_sender
-            .as_ref()
-            .is_some_and(SignalSender::is_host_manager)
-    }
-}
-
 /// Whether `run`'s recorded exit is a host-manager stop.
 ///
 /// A supervisor's exit row, when one exists, decides alone. Without one, the
@@ -285,6 +287,7 @@ pub(super) fn recorded_worker_scope(
             let unit = arguments.get("scope_unit")?.as_str()?;
             let directory = arguments.get("scope_cgroup")?.as_str()?;
             WorkerScopeCgroup::from_recorded(unit, directory)
+                .filter(|scope| scope.belongs_to_run(run_id))
         }))
 }
 
@@ -312,6 +315,48 @@ pub(crate) fn reconciled_worker_exit_clause(
     store: &Store,
     run: &JobRun,
     logs_dir: &Path,
+) -> Option<String> {
+    reconciled_worker_exit_clause_at_boot(store, run, logs_dir, current_boot_time())
+}
+
+#[cfg(all(target_os = "linux", test))]
+thread_local! {
+    static TEST_BOOT_TIME: std::cell::Cell<Option<chrono::DateTime<chrono::Utc>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(all(target_os = "linux", test))]
+pub(crate) fn set_test_boot_time(boot: chrono::DateTime<chrono::Utc>) {
+    TEST_BOOT_TIME.set(Some(boot));
+}
+
+fn current_boot_time() -> Option<chrono::DateTime<chrono::Utc>> {
+    #[cfg(all(target_os = "linux", test))]
+    if let Some(boot) = TEST_BOOT_TIME.get() {
+        return Some(boot);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string("/proc/stat").ok()?;
+        let seconds = stat
+            .lines()
+            .find_map(|line| line.strip_prefix("btime "))?
+            .trim()
+            .parse()
+            .ok()?;
+        chrono::DateTime::from_timestamp(seconds, 0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+fn reconciled_worker_exit_clause_at_boot(
+    store: &Store,
+    run: &JobRun,
+    logs_dir: &Path,
+    boot_time: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Option<String> {
     let pid = run.pid?;
     let provenance = lifecycle::worker_log_provenance(logs_dir, run);
@@ -348,6 +393,14 @@ pub(crate) fn reconciled_worker_exit_clause(
             )
         }
         Err(error) => format!("{NO_EXIT_OBSERVED}: exit records unreadable: {error}"),
+    };
+    let clause = if provenance
+        .as_ref()
+        .is_some_and(|record| boot_time.is_some_and(|boot| record.entered_at < boot))
+    {
+        format!("{clause}; host rebooted after the worker started")
+    } else {
+        clause
     };
     Some(match provenance {
         Some(mut record) => {

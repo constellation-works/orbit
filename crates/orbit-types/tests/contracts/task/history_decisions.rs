@@ -10,8 +10,9 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{
     AgentBlocker, BaselineRedFailures, CANDIDATE_HELD_EVENT, FLAKY_VALIDATION_EVENT,
-    FlakyValidation, HeldCandidate, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation,
-    TASK_BLOCKED_BY_AGENT_EVENT, TASK_BLOCKED_BY_AGENT_MARKER,
+    FlakyValidation, HeldCandidate, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation, OwedCriterion,
+    POST_DEPLOY_OWED_EVENT, POST_DEPLOY_RECORDED_EVENT, PostDeployOutcome, PostDeployOwed,
+    PostDeployResult, TASK_BLOCKED_BY_AGENT_EVENT, TASK_BLOCKED_BY_AGENT_MARKER,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -64,6 +65,7 @@ impl<T: PartialEq + std::fmt::Debug> Shapes<T> {
 
 fn entry(event: &str, note: String, decision: Option<TaskDecision>) -> TaskHistoryEntry {
     TaskHistoryEntry {
+        actor: None,
         at: Utc::now(),
         by: "system".into(),
         event: event.into(),
@@ -182,6 +184,45 @@ fn each_history_record_is_read_from_its_decision_or_a_legacy_note() {
         note,
         decision,
         read: FlakyValidation::from_entry,
+    }
+    .check();
+
+    let record = PostDeployOwed {
+        run_id: "jrun-post-deploy".into(),
+        criteria: vec![OwedCriterion {
+            criterion: 2,
+            host: "deploy-host".into(),
+            command: "measure-p95".into(),
+            target: "p95 <= 150 ms".into(),
+            candidate_evidence: "local unit check passed".into(),
+        }],
+    };
+    let note = serde_json::to_string(&record).unwrap();
+    let decision = TaskDecision::PostDeployOwed(record.clone());
+    Shapes {
+        event: POST_DEPLOY_OWED_EVENT,
+        kind: "post_deploy_owed",
+        record,
+        note,
+        decision,
+        read: PostDeployOwed::from_entry,
+    }
+    .check();
+
+    let record = PostDeployResult {
+        criterion: 2,
+        outcome: PostDeployOutcome::Met,
+        evidence: "p95 was 121 ms on deploy-host".into(),
+    };
+    let note = serde_json::to_string(&record).unwrap();
+    let decision = TaskDecision::PostDeployResult(record.clone());
+    Shapes {
+        event: POST_DEPLOY_RECORDED_EVENT,
+        kind: "post_deploy_result",
+        record,
+        note,
+        decision,
+        read: PostDeployResult::from_entry,
     }
     .check();
 }
@@ -375,6 +416,7 @@ fn invalidated_decision_bindings_preserve_answers_and_current_expiry() {
         DecisionRequestState::Superseded
     );
     let resolution = DecisionResolution {
+        actor: None,
         request_id: request.id.clone(),
         answer_id: "clear".into(),
         answered_by: "human:fixture".into(),
@@ -386,6 +428,8 @@ fn invalidated_decision_bindings_preserve_answers_and_current_expiry() {
         model: None,
         confirmation: None,
         apply: None,
+        act_apply: None,
+        allowed: None,
     };
     history.push(entry(
         DECISION_ANSWERED_EVENT,
@@ -716,6 +760,7 @@ fn a_plugin_answer_derives_its_apply_state_from_history() {
         now,
     );
     let resolution = DecisionResolution {
+        actor: None,
         request_id: request.id.clone(),
         answer_id: "accept".into(),
         answered_by: "daniel".into(),
@@ -737,6 +782,8 @@ fn a_plugin_answer_derives_its_apply_state_from_history() {
             summary: None,
             finished_at: None,
         }),
+        act_apply: None,
+        allowed: None,
     };
     let answered_history = vec![
         request.history_entry("plugin:demo"),
@@ -774,6 +821,7 @@ fn a_plugin_answer_derives_its_apply_state_from_history() {
                 code: code.map(str::to_string),
                 summary: Some("stale revision".into()),
                 finished_at: now,
+                acts: Vec::new(),
             })
             .unwrap(),
             None,
@@ -845,6 +893,7 @@ fn external_merge_settlement_evidence_reads_typed_decision_and_legacy_notes() {
     assert_eq!(restored, typed);
 
     let typed_without_note = TaskHistoryEntry {
+        actor: None,
         note: None,
         ..typed.clone()
     };
@@ -913,6 +962,7 @@ fn external_merge_settlement_evidence_reads_typed_decision_and_legacy_notes() {
         ),
     ] {
         let wrong_typed = TaskHistoryEntry {
+            actor: None,
             event: event.into(),
             to_status,
             ..typed.clone()
@@ -1225,6 +1275,7 @@ fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
 
     // Non-consensus resolution omits `consensus_source` on serialization.
     let operator = DecisionResolution {
+        actor: None,
         request_id: "dr-op".into(),
         answer_id: "approve".into(),
         answered_by: "human:daniel".into(),
@@ -1236,6 +1287,8 @@ fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
         model: None,
         confirmation: None,
         apply: None,
+        act_apply: None,
+        allowed: None,
     };
     let encoded_op = serde_json::to_value(&operator).unwrap();
     assert!(encoded_op.get("consensus_source").is_none());
@@ -1280,6 +1333,8 @@ fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
     let typed_override = DecisionResolution {
         provenance: Some("seat stale".into()),
         consensus_source: Some(ConsensusResolutionSource::QuorumPanel),
+        act_apply: None,
+        allowed: None,
         ..operator
     };
     assert_eq!(
@@ -1353,4 +1408,142 @@ fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
         kept.consensus_resolution_source(),
         Some(ConsensusResolutionSource::ElectionIncumbentKept)
     );
+}
+
+/// An act request's outcome: a `script` act's row stays `pending` with its
+/// run until the run records it, and the run's outcome settles that row
+/// whether it is written before or after the press's own outcome. A row
+/// once settled never changes.
+#[test]
+fn a_script_act_row_is_settled_by_its_run_in_either_write_order() {
+    use orbit_types::task::{
+        DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DecisionActApply, DecisionActRow,
+        DecisionActState, DecisionApplied, DecisionApplyOutcome, DecisionBinding, DecisionGate,
+        DecisionRequest, DecisionResolution, decision_requests_from_history,
+    };
+    let now = Utc::now();
+    let task: orbit_types::task::Task = serde_json::from_value(json!({
+        "id": "ORB-1", "title": "Holds an act request", "description": "Fixture.",
+        "context_files": [], "status": "backlog", "priority": "medium",
+        "task_type": "chore", "created_at": now, "updated_at": now,
+    }))
+    .unwrap();
+    let request = DecisionRequest::new(
+        "ORB-1".into(),
+        DecisionGate::ActRequest,
+        vec![],
+        DecisionBinding::BlockEpisode {
+            episode: "fixture".into(),
+        },
+        "agent".into(),
+        now,
+    );
+    let row = |tool: &str, digest: &str| DecisionActRow {
+        tool: tool.into(),
+        digest: digest.into(),
+        state: DecisionActState::Pending,
+        code: None,
+        message: None,
+        finished_at: None,
+        run_id: None,
+        output: None,
+    };
+    let pending = vec![
+        row("orbit.task.update", "sha256:v2:call"),
+        row("script:greet", "sha256:v2:script"),
+    ];
+    let resolution = DecisionResolution {
+        actor: None,
+        request_id: request.id.clone(),
+        answer_id: "1".into(),
+        answered_by: "human:operator".into(),
+        provenance: Some("cli".into()),
+        consensus_source: None,
+        note: None,
+        answered_at: now,
+        precedent: None,
+        model: None,
+        confirmation: None,
+        apply: None,
+        act_apply: Some(DecisionActApply {
+            writer_pid: None,
+            rows: pending.clone(),
+        }),
+        allowed: None,
+    };
+    let applied = |rows: Vec<DecisionActRow>| {
+        entry(
+            DECISION_APPLIED_EVENT,
+            serde_json::to_string(&DecisionApplied::of_act_rows(request.id.clone(), now, rows))
+                .unwrap(),
+            None,
+        )
+    };
+    // The press: the call applied and the script's run started.
+    let mut pressed = pending.clone();
+    pressed[0].state = DecisionActState::Applied;
+    pressed[1].run_id = Some("jrun-act".into());
+    // The run: its own row settled, the others left pending.
+    let mut ran = pending.clone();
+    ran[1].state = DecisionActState::Applied;
+    ran[1].run_id = Some("jrun-act".into());
+    ran[1].output = Some(json!({"greeted": "ada"}));
+
+    let read = |entries: Vec<TaskHistoryEntry>| {
+        let mut history = vec![
+            request.history_entry("agent"),
+            entry(
+                DECISION_ANSWERED_EVENT,
+                serde_json::to_string(&resolution).unwrap(),
+                None,
+            ),
+        ];
+        history.extend(entries);
+        decision_requests_from_history(&task, &history, None, now)
+            .remove(0)
+            .resolution
+            .unwrap()
+            .act_apply
+            .unwrap()
+            .rows
+    };
+
+    let started = read(vec![applied(pressed.clone())]);
+    assert_eq!(started[0].state, DecisionActState::Applied);
+    assert_eq!(started[1].state, DecisionActState::Pending);
+    assert_eq!(started[1].run_id.as_deref(), Some("jrun-act"));
+    let outcome = DecisionApplied::of_act_rows(request.id.clone(), now, pressed.clone());
+    assert_eq!(outcome.outcome, DecisionApplyOutcome::Unknown);
+    assert!(
+        outcome
+            .summary
+            .as_deref()
+            .is_some_and(|summary| summary.contains("runs as run jrun-act")),
+        "{outcome:?}"
+    );
+
+    for (case, order) in [
+        (
+            "press first",
+            vec![applied(pressed.clone()), applied(ran.clone())],
+        ),
+        (
+            "run first",
+            vec![applied(ran.clone()), applied(pressed.clone())],
+        ),
+    ] {
+        let rows = read(order);
+        assert_eq!(rows[0].state, DecisionActState::Applied, "{case}");
+        assert_eq!(rows[1].state, DecisionActState::Applied, "{case}");
+        assert_eq!(rows[1].run_id.as_deref(), Some("jrun-act"), "{case}");
+        assert_eq!(rows[1].output, Some(json!({"greeted": "ada"})), "{case}");
+    }
+
+    // A settled row never changes: a later outcome for it is ignored.
+    let mut failed = ran.clone();
+    failed[1].state = DecisionActState::Failed;
+    failed[1].code = Some("script_exited".into());
+    let rows = read(vec![applied(pressed), applied(ran), applied(failed)]);
+    assert_eq!(rows[1].state, DecisionActState::Applied);
+    assert!(rows[1].code.is_none());
 }

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::PluginPermissionChange;
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::plugin::config::plugin_config_section;
 use crate::runtime::plugin::paths::{plugin_install_path, plugin_state_dir};
 
@@ -92,15 +92,15 @@ pub(super) fn permission_diff(
 }
 
 pub(super) fn fs_compare_layout(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     global_root: &Path,
     name: &str,
     version: &str,
 ) -> Result<FsCompareLayout, OrbitError> {
-    let config = orbit_config::ResolvedConfig::load(
-        runtime.execution_env_policy().process_env(),
-        &orbit_config::ConfigRoots::global_only(global_root),
-    )?;
+    let config = runtime
+        .environment()
+        .config()
+        .resolve_layers(&orbit_config::ConfigRoots::global_only(global_root))?;
     let repo_root = &runtime.paths().repo_root;
     let workspace = repo_root
         .canonicalize()

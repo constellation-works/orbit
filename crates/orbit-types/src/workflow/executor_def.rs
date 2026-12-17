@@ -195,6 +195,12 @@ pub struct ExecutorDef {
     pub updated_at: Option<UtcTimestamp>,
 }
 
+impl ExecutorDef {
+    pub fn model_pair_override(&self) -> Option<&ModelPairOverride> {
+        self.model_pair_override.as_ref()
+    }
+}
+
 /// Legacy override for an agent family's strong/weak `AgentModelPair`.
 ///
 /// Controls how Orbit canonicalizes the agent's model for audit trail,
@@ -209,12 +215,6 @@ pub struct ExecutorDef {
 pub struct ModelPairOverride {
     pub strong: String,
     pub weak: String,
-}
-
-impl ExecutorDef {
-    pub fn model_pair_override(&self) -> Option<&ModelPairOverride> {
-        self.model_pair_override.as_ref()
-    }
 }
 
 /// A bounded authentication recovery call using the executor's launcher.

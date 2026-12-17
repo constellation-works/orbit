@@ -3,27 +3,30 @@ use orbit_types::task::{
     GITHUB_PR_EXTERNAL_REF_SYSTEM, SECURITY_STATE_REVIEW_TAG, TaskStatus,
     requires_security_state_review,
 };
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::workflow::{DeliveryRefusal, RunCompletion, run_completion};
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::super::input::{
+use super::attribution::ship_done_attribution;
+use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
+use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
-use super::super::commit::squash_merge_fields;
-use super::super::completion_hold::{
+use crate::executor::automation::vcs::commit::squash_merge_fields;
+use crate::executor::automation::vcs::completion_hold::{
     evaluate_completion_hold, pull_request_changed_paths, record_completion_hold,
 };
-use super::super::freshness::ensure_branch_fresh_against_base;
-use super::super::git::{base_sync_mode_from_input, git_command_success, git_output};
-use super::super::operations;
-use super::attribution::ship_done_attribution;
-use crate::context::{
-    HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+use crate::executor::automation::vcs::freshness::ensure_branch_fresh_against_base;
+use crate::executor::automation::vcs::git::{
+    base_sync_mode_from_input, git_command_success, git_output,
 };
-use crate::executor::automation::vcs::pr_answers::answers::MergeCapabilities;
+use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr_answers::answer::{
+    MergeCapabilities, ReviewedMergeOutcome, read_pr_status,
+};
+use crate::executor::automation::vcs::pr_answers::{DeliveryPin, PrMergeState, classify_pr_state};
 use crate::executor::automation::vcs::unmet_criteria::{
-    record_unmet_criteria_hold, unmet_criteria_hold,
+    record_met_by_pipeline, record_unmet_criteria_hold, unmet_criteria_settlement,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +34,16 @@ pub(in crate::executor::automation::vcs) enum MergeStrategy {
     Squash,
     Rebase,
     Merge,
+}
+
+impl MergeStrategy {
+    pub(in crate::executor::automation::vcs) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Squash => "squash",
+            Self::Rebase => "rebase",
+            Self::Merge => "merge",
+        }
+    }
 }
 
 /// The merge method this run may request, with the provider's own name for
@@ -42,16 +55,6 @@ pub(in crate::executor::automation::vcs) struct PermittedMerge {
     /// `owner/name` as the provider reports it. The owner landing consumer
     /// compares this to the repository the handoff claims [ORB-12499].
     pub(in crate::executor::automation::vcs) repository: String,
-}
-
-impl MergeStrategy {
-    pub(in crate::executor::automation::vcs) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Squash => "squash",
-            Self::Rebase => "rebase",
-            Self::Merge => "merge",
-        }
-    }
 }
 
 pub(super) fn resolve_merge_strategy<H: HostEnvironment + ?Sized>(
@@ -117,7 +120,7 @@ pub(in crate::executor::automation::vcs) fn resolve_permitted_merge<H: HostEnvir
 }
 
 pub(in crate::executor::automation) fn git_merge<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + Sync + ?Sized,
+    H: RunLifecycle + HostEnvironment + Sync + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -175,15 +178,13 @@ pub(in crate::executor::automation::vcs) fn tagged_candidate_requires_pr_review(
 /// whose candidate diff or tasks match a `completion.hold` rule, or `None`
 /// when the merge may proceed. Only a run whose input carries
 /// `completion: done` is held; a run without it already ends in review.
-fn local_completion_hold<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn local_completion_hold<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     batch_id: &str,
     batch_tasks: &[orbit_types::task::Task],
 ) -> Result<Option<Value>, OrbitError> {
-    if input.get("completion").and_then(Value::as_str) != Some("done") {
+    if run_completion(input) != Some(RunCompletion::Done) {
         return Ok(None);
     }
     let rules = &host.run_settings().completion_hold_rules;
@@ -202,9 +203,13 @@ fn local_completion_hold<
         return Ok(None);
     }
     let workspace_path = resolve_batch_workspace_path(host, input, batch_id)?;
-    let head = git_output(&host.process_env(), &workspace_path, &["rev-parse", "HEAD"])?;
+    let head = git_output(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &["rev-parse", "HEAD"],
+    )?;
     let changed = pull_request_changed_paths(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         input_string_field(input, "base").as_deref(),
         input_string_field(input, "base_sync").as_deref() == Some("local"),
@@ -227,9 +232,7 @@ fn local_completion_hold<
     })))
 }
 
-pub(super) fn merge_batch_pr<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -265,15 +268,18 @@ pub(super) fn merge_batch_pr<
 
     // Get the current branch from the workspace
     let head = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?;
     let head = head.trim().to_string();
     // The full commit the checks below judge. The provider merges only this
     // head, so a push that lands before the merge request is refused.
-    let reviewed_head_sha =
-        git_output(&host.process_env(), &workspace_path, &["rev-parse", "HEAD"])?;
+    let reviewed_head_sha = git_output(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &["rev-parse", "HEAD"],
+    )?;
     let reviewed_head_sha = reviewed_head_sha.trim().to_string();
     let base = input_string_field(input, "base").unwrap_or_else(|| "main".to_string());
     let base_sync_mode = base_sync_mode_from_input(input)?;
@@ -281,7 +287,8 @@ pub(super) fn merge_batch_pr<
     // Check that ALL tasks have APPROVED pr_status
     for task in &batch_tasks {
         let pr_status_raw = task.pr_status.as_deref().unwrap_or("none");
-        let review_decision = super::super::super::review::normalize_review_decision(pr_status_raw);
+        let review_decision =
+            crate::executor::automation::review::normalize_review_decision(pr_status_raw);
         if review_decision != "APPROVED" {
             return Err(OrbitError::Execution(format!(
                 "task '{}' is not approved (pr_status={pr_status_raw})",
@@ -301,7 +308,7 @@ pub(super) fn merge_batch_pr<
     }
 
     ensure_branch_fresh_against_base(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &head,
         &base,
@@ -310,12 +317,25 @@ pub(super) fn merge_batch_pr<
 
     let merge_strategy =
         resolve_merge_strategy(host, &workspace_path.to_string_lossy(), &pr_number)?;
+    let task_ids = batch_tasks
+        .iter()
+        .map(|task| task.id.clone())
+        .collect::<Vec<_>>();
+    let bubblewrap =
+        crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_merge(
+            host,
+            &workspace_path,
+            &pr_number,
+            Some(&reviewed_head_sha),
+            &task_ids,
+        )?;
     let mut request = json!({
         "pr": pr_number,
         "strategy": merge_strategy.as_str(),
         "reviewed_head_sha": reviewed_head_sha,
         "workspace_path": workspace_path,
-        (super::super::PR_MERGE_ATTRIBUTION_FIELD): super::super::pr_merge_attribution(input),
+        (crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD):
+            crate::executor::automation::vcs::pr_merge_attribution(input),
     });
     if let Value::Object(request) = &mut request {
         request.extend(squash_merge_fields(
@@ -327,13 +347,22 @@ pub(super) fn merge_batch_pr<
             &pr_number,
         )?);
     }
-    host.run_private_vcs_operation(operations::PR_MERGE, request)?;
+    let response = host.run_private_vcs_operation(operations::PR_MERGE, request)?;
+    confirm_batch_merge(
+        host,
+        &response,
+        &workspace_path,
+        &pr_number,
+        &head,
+        &base,
+        &reviewed_head_sha,
+    )?;
 
     // Best-effort remote branch cleanup.  Some repos have GitHub's
     // "Automatically delete head branches" enabled, so the remote ref may
     // already be gone — ignore errors.
     let _ = git_command_success(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &["push", "origin", "--delete", &head],
     );
@@ -343,12 +372,32 @@ pub(super) fn merge_batch_pr<
     // fallback (see `ship_done_attribution`).
     // Unresolved post-deploy criteria survive candidate reuse by a fresh run,
     // and an implementer's unmet-criteria report keeps the task in review.
+    // The merge request succeeded at the reviewed head, or a read confirmed
+    // the in-flight merge landed it: a partial owed to the merge is met.
+    let mut observed = vec![orbit_types::workflow::ObservedEvidence::new(
+        orbit_types::workflow::PostHandoffEvidence::Merged,
+        format!("pull request #{pr_number} merged head {reviewed_head_sha}"),
+    )];
+    if let Some(coverage) = bubblewrap {
+        observed.push(orbit_types::workflow::ObservedEvidence::new(
+            orbit_types::workflow::PostHandoffEvidence::RequiredChecks,
+            format!("pull request #{pr_number} required checks passed on head {reviewed_head_sha}"),
+        ));
+        observed.push(coverage);
+    }
     for task in &batch_tasks {
         let mut completes = task.status == TaskStatus::Review
             && host.outstanding_owed_criteria(&task.id, None)?.is_empty();
-        if completes && let Some(reason) = unmet_criteria_hold(host, &task.id)? {
-            record_unmet_criteria_hold(host, &task.id, batch_id, &reason)?;
-            completes = false;
+        // A task still owing a post-deploy criterion records the hold too.
+        if task.status == TaskStatus::Review {
+            let settlement = unmet_criteria_settlement(host, &task.id, &observed)?;
+            if let Some(met) = &settlement.met {
+                record_met_by_pipeline(host, &task.id, met)?;
+            }
+            if let Some(reason) = settlement.hold {
+                record_unmet_criteria_hold(host, &task.id, batch_id, &reason)?;
+                completes = false;
+            }
         }
         host.apply_task_automation_update(
             &task.id,
@@ -367,7 +416,53 @@ pub(super) fn merge_batch_pr<
     }))
 }
 
-fn resolve_batch_workspace_path<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+/// Settle what the `pr.merge` reply means before any merge evidence exists.
+///
+/// An accepted reply stands as before. GitHub's "merge already in progress"
+/// refusal proves nothing landed, so one read-only status observation must
+/// show the pull request merged at the reviewed head; no second merge request
+/// is sent. Anything else holds the batch with its tasks still in review.
+fn confirm_batch_merge<H: HostEnvironment + ?Sized>(
+    host: &H,
+    response: &Value,
+    workspace_path: &Path,
+    pr_number: &str,
+    head: &str,
+    base: &str,
+    reviewed_head_sha: &str,
+) -> Result<(), OrbitError> {
+    match ReviewedMergeOutcome::from_response(response) {
+        ReviewedMergeOutcome::Accepted { .. } => Ok(()),
+        ReviewedMergeOutcome::InProgress { diagnostic } => {
+            let status = read_pr_status(host, workspace_path, pr_number)?;
+            let delivered = matches!(classify_pr_state(&status), PrMergeState::Merged)
+                && DeliveryPin::pinned(head, base, reviewed_head_sha)
+                    .ensure_delivered(&status, pr_number)
+                    .is_ok();
+            if delivered {
+                return Ok(());
+            }
+            Err(OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::MergeInProgress,
+                message: format!(
+                    "merge_batch_pr: pull request #{pr_number} merge is already in progress \
+                     ({diagnostic}); a read-only observation did not show head \
+                     {reviewed_head_sha} merged, so no merge evidence is recorded and the \
+                     tasks stay in review"
+                ),
+            })
+        }
+        ReviewedMergeOutcome::BaseModified { diagnostic }
+        | ReviewedMergeOutcome::Conflict { diagnostic }
+        | ReviewedMergeOutcome::Throttled { diagnostic }
+        | ReviewedMergeOutcome::Ambiguous { diagnostic } => Err(OrbitError::Execution(format!(
+            "merge_batch_pr: pull request #{pr_number} merge was not accepted ({diagnostic}); \
+             the tasks stay in review"
+        ))),
+    }
+}
+
+fn resolve_batch_workspace_path<H: HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     batch_id: &str,
@@ -376,8 +471,8 @@ fn resolve_batch_workspace_path<H: HostEnvironment + RuntimeHostProcessEnvironme
         Some(path) => canonicalize_existing_dir(&path, "workspace_path"),
         None => {
             let repo_root = host.run_settings().repo_root()?.to_owned();
-            super::super::worktree::resolve_shared_worktree_path(
-                &host.process_env(),
+            crate::executor::automation::vcs::worktree::resolve_shared_worktree_path(
+                &host.run_settings().execution.delivery,
                 Path::new(&repo_root),
                 batch_id,
             )

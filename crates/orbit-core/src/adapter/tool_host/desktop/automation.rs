@@ -1,17 +1,19 @@
 //! Bounded Automation projections and operator actions. Definition discovery,
 //! schedule interpretation, atomic edits and dispatch belong to their domain owners.
+
 use chrono::Utc;
-use orbit_common::{OrbitError, protocol::tool_input::required_string};
+use orbit_common::OrbitError;
+use orbit_common::protocol::tool_input::required_string;
 use orbit_types::workflow::{JobRunTrigger, RoutineTrigger};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::auto_task::AutoTaskToggleProfile;
 use crate::app::routine::{
     FireField, RoutineField, checkout_routine_statuses, edit_checkout_routine_trigger,
     toggle_checkout_routine,
 };
-use crate::app::run::JobCatalogFilter;
+use crate::app::run::{JobCatalogFilter, PipelineSubmissionProfile};
+use crate::runtime::Run;
 use crate::runtime::audit::run_logs::bounded_redacted_text;
 
 /// A routine list item's status columns; `description` is bounded on render.
@@ -52,7 +54,7 @@ fn text(value: &str) -> String {
 }
 
 pub(super) fn read(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     scope: &str,
     offset: usize,
     limit: usize,
@@ -64,6 +66,7 @@ pub(super) fn read(
     // Auto-task and job controls keep the general coordination guard, so a
     // replica projects them unavailable with the owner named.
     let coordination_refusal = runtime
+        .stored()
         .ensure_coordination_task_write_permitted()
         .err()
         .map(|error| text(&error.to_string()));
@@ -96,7 +99,8 @@ pub(super) fn read(
             load_errors=Some((listing.errors,listing.error_total));
             listing.rows
         }
-        "jobs"=>crate::app::run::list_job_catalog_with_last_run(runtime,true,JobCatalogFilter::All)?
+        "jobs"=>crate::app::run::list_job_catalog_with_last_run(
+            runtime.host(),true,JobCatalogFilter::All)?
             .iter().map(|(j,last)|{
             let runnable=j.supports_no_input_submission();
             let run_reason=match (&coordination_refusal,runnable) {
@@ -136,11 +140,11 @@ pub(super) fn read(
 
 /// The shared listing's rows and bounded diagnostics.
 fn auto_task_rows(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     coordination_refusal: Option<&str>,
 ) -> Result<AutoTaskProjection, OrbitError> {
     use crate::app::auto_task::AutoTaskListingProfile;
-    let listing = crate::app::auto_task::auto_task_listing_state(runtime, true, Utc::now())?;
+    let listing = crate::app::auto_task::auto_task_listing_state(runtime.host(), true, Utc::now())?;
     let rows = listing
         .rows
         .iter()
@@ -175,6 +179,7 @@ fn auto_task_rows(
 fn invalid(message: &str) -> OrbitError {
     OrbitError::InvalidInput(message.into())
 }
+
 fn boolean(input: &Value, key: &str) -> Result<bool, OrbitError> {
     input[key]
         .as_bool()
@@ -190,7 +195,7 @@ fn trigger_field(input: &Value, key: &str) -> Result<RoutineTrigger, OrbitError>
 }
 
 pub(in crate::adapter::tool_host) fn control(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     trigger: JobRunTrigger,
 ) -> Result<Value, OrbitError> {
@@ -200,7 +205,9 @@ pub(in crate::adapter::tool_host) fn control(
     // A routine edit carries its own checkout-role authority; every other
     // control is a coordination write.
     if kind != "routine" {
-        runtime.ensure_coordination_task_write_permitted()?;
+        runtime
+            .stored()
+            .ensure_coordination_task_write_permitted()?;
     }
     let allowed = match (kind.as_str(), action.as_str()) {
         ("routine", "toggle") => vec!["expected_enabled", "enabled", "target"],
@@ -252,7 +259,7 @@ pub(in crate::adapter::tool_host) fn control(
             )?
             .into_definition(&name)?;
             json!({"enabled":d.enabled,
-                "effective_enabled":crate::app::automation::auto_task_enabled(runtime, &d)})
+                "effective_enabled":crate::app::automation::auto_task_enabled(runtime.base(), &d)})
         }
         ("job", "run") => {
             let r = crate::app::run::submit_no_input_catalog_job_run(
@@ -261,7 +268,7 @@ pub(in crate::adapter::tool_host) fn control(
                 Some("desktop"),
                 trigger,
             )?;
-            json!({"run_id":r.run_id,"state":if r.queued{"queued"}else{"submitted"}})
+            Value::Object(r.receipt(PipelineSubmissionProfile::Compact).fields())
         }
         _ => unreachable!(),
     };

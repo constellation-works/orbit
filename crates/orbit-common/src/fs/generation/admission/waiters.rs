@@ -22,13 +22,6 @@ pub(super) struct ExclusiveWaiter {
     path: PathBuf,
 }
 
-impl Drop for ExclusiveWaiter {
-    fn drop(&mut self) {
-        let _ = FileExt::unlock(&self.file);
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
-
 impl ExclusiveWaiter {
     /// Publish intent before waiting for exclusive admission. A participant
     /// that cannot write under the root retains the lock-only protocol.
@@ -99,6 +92,13 @@ impl ExclusiveWaiter {
         })?;
         waiter.path = path;
         Ok(Some(waiter))
+    }
+}
+
+impl Drop for ExclusiveWaiter {
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(&self.file);
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 

@@ -1,5 +1,5 @@
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use serde_json::{Value, json};
@@ -44,7 +44,7 @@ pub(super) fn expanded_snapshot(
     })
 }
 
-pub(super) fn file(runtime: &OrbitRuntime, snapshot: Value, extra: Value) -> Value {
+pub(super) fn file(runtime: &Run, snapshot: Value, extra: Value) -> Value {
     let mut input = json!({"dependabot_snapshot": snapshot});
     if let (Some(target), Some(source)) = (input.as_object_mut(), extra.as_object()) {
         target.extend(source.clone());
@@ -89,7 +89,7 @@ fn sentinel_credential_never_reaches_snapshot_output_or_persisted_task_fields() 
             .contains(SENTINEL)
     );
     let task_id = output["filed"][0]["task_id"].as_str().expect("task id");
-    let task = task::get_task(&runtime, task_id).expect("task");
+    let task = task::get_task(runtime.stored(), task_id).expect("task");
     let persisted = json!({
         "title": task.title,
         "description": task.description,

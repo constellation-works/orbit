@@ -11,7 +11,9 @@ use orbit_types::identity::Crew;
 use orbit_types::task::{HostOs, Task, TaskOsRequirement};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 
 /// Whether `crew`'s executor can run on a host whose OS is `os`.
 ///
@@ -34,13 +36,13 @@ pub(crate) fn crew_runs_on_os(
 /// unknown or outside the set. `declared` is the map from the kernel's
 /// `declared_executor_host_os`.
 pub(crate) fn crew_runs_on_host(
-    rt: &OrbitRuntime,
+    rt: &Base,
     crew: &Crew,
     declared: &BTreeMap<String, BTreeSet<HostOs>>,
 ) -> bool {
     match executor_host_os(&crew.assignment.provider, declared) {
         None => true,
-        Some(hosts) => rt.host_os().is_some_and(|host| hosts.contains(&host)),
+        Some(hosts) => crate::runtime::host_os(rt).is_some_and(|host| hosts.contains(&host)),
     }
 }
 
@@ -52,17 +54,17 @@ pub(crate) fn crew_runs_on_host(
 /// ordinary effective-OS intersection. Admission keeps
 /// [`crew_runs_on_host`].
 pub(crate) fn crew_runs_on_serving_host(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     crew: &Crew,
     declared: &BTreeMap<String, BTreeSet<HostOs>>,
 ) -> bool {
-    crew_runs_on_hosts(rt, crew, declared, &rt.serving_host_oses())
+    crew_runs_on_hosts(rt.base(), crew, declared, &rt.serving_host_oses())
 }
 
 /// Whether `crew`'s executor can run on any OS in `hosts`, for a caller
 /// that resolved the serving set once for several candidates.
 pub(crate) fn crew_runs_on_hosts(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     crew: &Crew,
     declared: &BTreeMap<String, BTreeSet<HostOs>>,
     hosts: &BTreeSet<HostOs>,
@@ -78,20 +80,20 @@ pub(crate) fn crew_runs_on_hosts(
 /// names a host-OS wait (see `host_os_fleet_note`). `None` when that
 /// requirement names no OS, as for a wait only the default crew's
 /// executor imposes, or when it cannot be resolved.
-pub fn task_host_fleet_note(rt: &OrbitRuntime, task: &Task) -> Option<String> {
+pub fn task_host_fleet_note(rt: &Host, task: &Task) -> Option<String> {
     let limits = rt.executor_host_os_limits().ok()?;
     let requirement =
         TaskOsRequirement::for_crew(&task.tags, task.crew.as_deref(), &limits).ok()?;
     if !requirement.invalid.is_empty() {
         return None;
     }
-    rt.host_os_fleet_note(&requirement.any_of)
+    rt.stored().host_os_fleet_note(&requirement.any_of)
 }
 
 /// Refuse a crew assignment whose executor `host_os` shares no host with
 /// the task's `os:` tags. The task is not written.
 pub(crate) fn refuse_unsatisfiable_os_crew(
-    rt: &OrbitRuntime,
+    rt: &Host,
     tags: &[String],
     crew: &str,
 ) -> Result<(), OrbitError> {

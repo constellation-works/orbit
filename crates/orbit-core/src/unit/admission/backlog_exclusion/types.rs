@@ -3,10 +3,10 @@ use orbit_types::task::{Task, TaskReferenceIndex, TaskStatus};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::unknown_footprint::FootprintWait;
 use super::shared_base_repair::SharedBaseRepairWait;
 use crate::app::run::PublishedResume;
 use crate::runtime::stored::locks::TaskLockOverlap;
+use crate::unit::admission::unknown_footprint::FootprintWait;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct BacklogTaskExclusion {
@@ -159,6 +159,8 @@ pub(crate) enum BacklogTaskExclusionReason {
     /// ship records a `schedule_overridden` event for that time, which lifts
     /// it early.
     Scheduled,
+    /// A conditional final-recovery requeue is waiting.
+    FinalRecoveryWait,
     /// Every crew the task may run as belongs to a provider whose latest usage
     /// reading on this host is exhausted, or at or above the configured
     /// threshold, and the reading is still live [ORB-14697]. A crew left

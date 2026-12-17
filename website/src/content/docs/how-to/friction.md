@@ -1,6 +1,8 @@
 ---
 title: Report and triage friction
 description: "Record what made work harder than it should have been, then find, triage, resolve and rehome the record."
+reader: "an operator or agent recording, searching, triaging, or measuring friction"
+question: "how do I report, find, triage, measure, and rehome friction records?"
 ---
 
 A friction record says what made the work harder than it should have been: a
@@ -10,7 +12,7 @@ cause be found, counted and fixed.
 
 Your agent records friction when it hits it. The commands below do the same
 from a terminal, and the dashboard's
-[Knowledge view](/how-to/dashboard/#knowledge--frictions) shows the same ledger.
+[Knowledge view](/how-to/dashboard/automation/#knowledge--frictions) shows the same ledger.
 
 ## Record it
 
@@ -32,8 +34,8 @@ orbit friction add \
 | `--during-task <TASK>` | The task you were working on. An ID that names no task is refused. |
 
 The record starts as `open`. The command prints its workspace ID, in the form
-`FYYYY-MM-NNN`, and its `canonical_id`, in the form `FR-0001`. `show`,
-`update`, `resolve` and `rehome` take either; see
+`FYYYY-MM-NNN`. Add `--json` for its `canonical_id`, in the form `FR-0001`.
+`show`, `update`, `resolve` and `rehome` take either; see
 [Refer to a record](#refer-to-a-record).
 
 The record lands in the active workspace. Select another with the global
@@ -193,14 +195,18 @@ orbit search "reservation limit" --kind friction --scope shared
 orbit friction stats --scope shared --month 2026-12
 ```
 
-Two filters answer different questions. **Origin** (`--origin`) is where the
-report was filed; it is set when the record is created and never changes.
-**Applicability** (`--applies-to`) is where the problem applies: add
-`--tag workspace:orbit` when a report is specific to another workspace. Use
-origin to see what one repository's agents hit, and applicability to see what
-affects one repository, whoever reported it. The tag follows that workspace when
-its name changes. Editing or clearing the tag leaves the original report
-and its origin in place. Existing taxonomy tags remain available.
+Two filters answer different questions:
+
+- **Origin** (`--origin`) is where the report was filed; it is set when the
+  record is created and never changes. Use origin to see what one repository's
+  agents hit.
+- **Applicability** (`--applies-to`) is where the problem applies: add
+  `--tag workspace:orbit` when a report is specific to another workspace. Use
+  applicability to see what affects one repository, whoever reported it.
+
+The applicability tag follows that workspace when its name changes. Editing or
+clearing the tag leaves the original report and its origin in place. Existing
+taxonomy tags remain available.
 
 Each filing is its own report: a second agent hitting the same problem files a
 second record, and the shared view lists both. Shared output carries each
@@ -297,6 +303,6 @@ orbit friction update <friction-id> --rehome-to ""
 
 ## Related
 
-- [Use the dashboard](/how-to/dashboard/#knowledge--frictions): search, triage
+- [Use the dashboard](/how-to/dashboard/automation/#knowledge--frictions): search, triage
   and resolve the same records in the browser.
 - [CLI commands](/reference/cli/): every `orbit friction` verb.

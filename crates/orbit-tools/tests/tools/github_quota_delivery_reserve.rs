@@ -1,0 +1,236 @@
+//! The default 2% delivery reserve is a Core-only threshold: ordinary delivery
+//! reads on Core stop at it, and Core agent/background reads with nonzero own
+//! reserves also observe it as a floor. GraphQL has no delivery reserve, so its
+//! agent and background reads use their independent reserves. A reserve is a
+//! caller threshold; a primary rate-limit exhaustion hold is separate and still
+//! refuses every class, including delivery mutations.
+
+use orbit_common::ProviderReadThrottle;
+use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode};
+use orbit_tools::github_quota::GithubCaller::{Agent, Background, Delivery, DeliveryMutation};
+use orbit_tools::github_quota::{
+    self, FixtureGh, GithubCaller, GithubQuotaPolicy, GithubQuotaStore, ObservedQuota,
+    QuotaRefusalReason, RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnswer,
+};
+use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tempfile::TempDir;
+
+const ACCOUNT: &str = "github.com-delivery-reserve";
+
+struct Fixture {
+    _records: TempDir,
+    store: GithubQuotaStore,
+    policy: GithubQuotaPolicy,
+}
+
+impl Fixture {
+    fn seeded(remaining: u64, reset: u64) -> Self {
+        let records = TempDir::new().unwrap();
+        let store = GithubQuotaStore::new(records.path().to_path_buf());
+        let policy = GithubQuotaPolicy::default();
+        store.refresh_if_due(&policy, ACCOUNT, now(), &|| known(remaining, reset));
+        Self {
+            _records: records,
+            store,
+            policy,
+        }
+    }
+
+    fn admit(&self, caller: GithubCaller, resource: &str) -> bool {
+        self.store
+            .admit(&self.policy, ACCOUNT, caller, resource, now(), &not_due)
+            .is_ok()
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+fn known(remaining: u64, reset: u64) -> RateLimitAnswer {
+    let observed = [RESOURCE_CORE, RESOURCE_GRAPHQL].map(|resource| {
+        (
+            resource.to_string(),
+            ObservedQuota {
+                limit: 5000,
+                remaining,
+                reset_epoch_seconds: reset,
+            },
+        )
+    });
+    RateLimitAnswer::Known(BTreeMap::from(observed))
+}
+
+fn not_due() -> RateLimitAnswer {
+    RateLimitAnswer::Unknown("not due".into())
+}
+
+fn request(gh: &FixtureGh, args: &[&str]) -> ExecRequest {
+    ExecRequest {
+        program: gh.program(),
+        args: args.iter().map(ToString::to_string).collect(),
+        current_dir: None,
+        timeout_ms: Some(10_000),
+        stdin_mode: StdinMode::Null,
+        environment_mode: EnvironmentMode::ClearAndSet(vec![
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+            ("GH_TOKEN".to_string(), "fixture-token".to_string()),
+        ]),
+        debug: false,
+    }
+}
+
+#[test]
+fn the_default_reserve_is_100_calls_of_a_5000_call_bucket() {
+    let policy = GithubQuotaPolicy::default();
+    let core = RESOURCE_CORE;
+    assert_eq!(policy.reserve_calls(Delivery, core, 5000), 100);
+    assert_eq!(policy.reserve_calls(DeliveryMutation, core, 5000), 0);
+    // Scaled by the limit, and never below the class's own larger reserve.
+    assert_eq!(policy.reserve_calls(Delivery, core, 15_000), 300);
+    assert_eq!(policy.reserve_calls(Background, core, 5000), 500);
+    assert_eq!(policy.reserve_calls(Agent, core, 5000), 1000);
+    let off = GithubQuotaPolicy {
+        delivery_reserve_percent: 0,
+        ..policy
+    };
+    assert_eq!(off.reserve_calls(Delivery, core, 5000), 0);
+    assert_eq!(off.reserve_calls(Agent, core, 5000), 1000);
+}
+
+/// The GraphQL bucket keeps its prior policy: delivery reads keep no reserve
+/// and agent and background reads keep only their own, however large the
+/// delivery reserve is.
+#[test]
+fn the_graphql_bucket_has_no_delivery_reserve() {
+    let policy = GithubQuotaPolicy::default();
+    let graphql = RESOURCE_GRAPHQL;
+    assert_eq!(policy.reserve_calls(Delivery, graphql, 5000), 0);
+    assert_eq!(policy.reserve_calls(DeliveryMutation, graphql, 5000), 0);
+    assert_eq!(policy.reserve_calls(Background, graphql, 5000), 500);
+    assert_eq!(policy.reserve_calls(Agent, graphql, 5000), 1000);
+    let wide = GithubQuotaPolicy {
+        delivery_reserve_percent: 50,
+        ..policy
+    };
+    assert_eq!(wide.reserve_calls(Delivery, graphql, 5000), 0);
+    assert_eq!(wide.reserve_calls(Agent, graphql, 5000), 1000);
+}
+
+/// At the core reserve boundary only the mutation class is admitted; one call
+/// above it, polling is admitted again. The GraphQL bucket at the same balance
+/// still admits delivery's reads, so completion's status read reaches dispatch.
+#[test]
+fn core_reads_stop_at_the_reserve_and_the_mutation_class_spends_it() {
+    let reset = now() + 1800;
+    let at_reserve = Fixture::seeded(100, reset);
+    for caller in [Delivery, Background, Agent] {
+        assert!(!at_reserve.admit(caller, RESOURCE_CORE), "{caller:?}");
+    }
+    assert!(at_reserve.admit(DeliveryMutation, RESOURCE_CORE));
+
+    assert!(at_reserve.admit(Delivery, RESOURCE_GRAPHQL));
+    assert!(at_reserve.admit(DeliveryMutation, RESOURCE_GRAPHQL));
+    // Background and agent keep their own, larger GraphQL reserves.
+    assert!(!at_reserve.admit(Background, RESOURCE_GRAPHQL));
+    assert!(!at_reserve.admit(Agent, RESOURCE_GRAPHQL));
+
+    let above = Fixture::seeded(101, reset);
+    assert!(above.admit(Delivery, RESOURCE_CORE));
+    assert!(above.admit(DeliveryMutation, RESOURCE_CORE));
+}
+
+/// The refusal is the existing typed one: it names the resource, the reset and
+/// the reserve.
+#[test]
+fn a_delivery_read_at_the_reserve_is_refused_with_the_reset() {
+    let reset = now() + 1800;
+    let f = Fixture::seeded(100, reset);
+    let refusal = f
+        .store
+        .admit(&f.policy, ACCOUNT, Delivery, RESOURCE_CORE, now(), &not_due)
+        .expect_err("refused");
+    assert_eq!(refusal.reason, QuotaRefusalReason::Reserve);
+    assert_eq!(refusal.resume_epoch_seconds, reset);
+    assert_eq!((refusal.reserve, refusal.remaining), (100, Some(100)));
+}
+
+/// An authenticated exhausted hold refuses the mutation class too.
+#[test]
+fn an_exhausted_hold_still_refuses_the_mutation_class() {
+    let reset = now() + 1800;
+    let f = Fixture::seeded(4000, reset);
+    let throttle = ProviderReadThrottle {
+        retry_after_seconds: None,
+        reset_epoch_seconds: Some(reset),
+        resource: Some(RESOURCE_CORE.to_string()),
+        principal: None,
+        request_id: None,
+        local_core_hold: None,
+    };
+    f.store
+        .record_throttle(&f.policy, ACCOUNT, RESOURCE_CORE, &throttle, now());
+    let refusal = f
+        .store
+        .admit(
+            &f.policy,
+            ACCOUNT,
+            DeliveryMutation,
+            RESOURCE_CORE,
+            now(),
+            &not_due,
+        )
+        .expect_err("held");
+    assert_eq!(refusal.reason, QuotaRefusalReason::Exhausted);
+    assert!(
+        f.admit(DeliveryMutation, RESOURCE_GRAPHQL),
+        "separate bucket"
+    );
+
+    let empty = Fixture::seeded(0, reset);
+    assert!(!empty.admit(DeliveryMutation, RESOURCE_CORE));
+}
+
+/// End to end through `run_gh_request`: with the bucket at the reserve an
+/// actions jobs listing is refused before `gh` runs and a merge PUT runs.
+#[test]
+fn a_jobs_listing_is_refused_and_a_merge_put_runs_at_the_reserve() {
+    let (bin, records) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let gh = FixtureGh::create(bin.path(), false).unwrap();
+    let store = GithubQuotaStore::new(records.path().to_path_buf());
+    let policy = GithubQuotaPolicy::default();
+    let env = orbit_common::Env::capture();
+    let jobs = request(&gh, &["api", "repos/{owner}/{repo}/actions/runs/9/jobs"]);
+    let merge = request(
+        &gh,
+        &[
+            "api",
+            "repos/{owner}/{repo}/pulls/7/merge",
+            "--method",
+            "PUT",
+        ],
+    );
+    let account = github_quota::request_account_key(&env, &jobs);
+    store.refresh_if_due(&policy, &account, now(), &|| known(100, now() + 1800));
+
+    github_quota::with_scoped_guard(store.clone(), policy, || {
+        let refused = github_quota::run_gh_request(&env, Delivery, &jobs).expect_err("refused");
+        assert!(refused.to_string().contains("refused locally"), "{refused}");
+        let sent = github_quota::run_gh_request(&env, DeliveryMutation, &merge).unwrap();
+        assert!(sent.success, "{}", sent.stderr);
+    });
+    assert_eq!(gh.calls().len(), 1, "{:?}", gh.calls());
+    let core = store
+        .status(&policy, &account, now())
+        .resources
+        .into_iter()
+        .find(|resource| resource.resource == RESOURCE_CORE)
+        .unwrap();
+    assert_eq!(core.refused.delivery, 1);
+    assert_eq!(core.calls.delivery_mutation, 1);
+    assert!(core.delivery_reads_refused && !core.delivery_mutations_refused);
+}

@@ -1,23 +1,24 @@
 //! One unchanged-head retry when the owner cannot read a required job's log.
 
 use orbit_common::OrbitError;
-use orbit_types::{
-    task::TaskHistoryEntry,
-    workflow::{CI_UNREADABLE_LOG_CLASSIFICATION, CiRerunAdmission, CiRerunPlan, CiRerunRoot},
+use orbit_types::task::TaskHistoryEntry;
+use orbit_types::workflow::{
+    CI_UNREADABLE_LOG_CLASSIFICATION, CiRerunAdmission, CiRerunPlan, CiRerunRoot,
 };
-use std::{collections::BTreeSet, path::Path};
+use std::collections::BTreeSet;
+use std::path::Path;
 
-use super::super::super::operations::CiCommitJobEvidence;
-use super::super::{
-    jobs::{answers, concluded_stopped, job_label, unsuccessful},
-    log::job_log,
-};
 use super::send::send_reserved_rerun;
 use super::step::CiRerunStep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+use crate::executor::automation::vcs::checks::jobs::{
+    answers, concluded_stopped, job_label, unsuccessful,
+};
+use crate::executor::automation::vcs::checks::log::job_log;
 use crate::executor::automation::vcs::checks::rerun_request::{
     PlanError, RerunPlanRequest, authenticated_plan,
 };
+use crate::executor::automation::vcs::operations::CiCommitJobEvidence;
 
 pub(super) const UNREADABLE_LOG_RERUN_PENDING: &str =
     "CI retry was reserved for the unreadable failed-job log; observing without resending";
@@ -136,7 +137,7 @@ pub(super) fn retry_unreadable_log<H: RunLifecycle + ReviewGate + HostEnvironmen
     if plan.run_attempt != run_attempt {
         return Ok(None);
     }
-    let now_ms = super::super::super::completion_deadline::now_ms()?;
+    let now_ms = crate::executor::automation::vcs::completion_deadline::now_ms()?;
     match host.admit_ci_rerun(tasks, None, &plan, now_ms)? {
         CiRerunAdmission::Reserved
             if send_reserved_rerun(host, workspace, tasks, None, pr, &plan, deadline_ms)? =>

@@ -4,7 +4,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::gc::test_support as gc;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 #[cfg(unix)]
 use orbit_engine::RunLifecycle;
 use orbit_store::Store;
@@ -67,7 +67,7 @@ fn with_concurrent_writer<T>(
     result.expect("GC must retry a concurrent writer's lock timeout")
 }
 
-fn gc_runtime() -> (tempfile::TempDir, OrbitRuntime) {
+fn gc_runtime() -> (tempfile::TempDir, Run) {
     crate::scenarios::require_isolated_mutable_fixture("gc_runtime");
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
@@ -79,14 +79,14 @@ fn gc_runtime() -> (tempfile::TempDir, OrbitRuntime) {
             .unwrap()
             .success
     );
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     (root, runtime)
 }
 
 fn retention_retries_busy_batches_and_keeps_live_rows() {
     let (_root, runtime) = gc_runtime();
-    let store = runtime.sqlite_store().unwrap();
-    let workspace = runtime.workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
+    let workspace = runtime.base().workspace_id().unwrap();
     let connection = store.connection();
     {
         let conn = connection.lock().unwrap();
@@ -111,13 +111,13 @@ fn retention_retries_busy_batches_and_keeps_live_rows() {
         )
         .unwrap();
     }
-    let audit = with_concurrent_writer(&store, || gc::gc_audit(&runtime, true, Some(30)));
+    let audit = with_concurrent_writer(&store, || gc::gc_audit(runtime.stored(), true, Some(30)));
     assert_eq!(audit.tables[0].rows_removed, 2001);
     assert_eq!(
         audit.writes.batches, 3,
         "each audit batch removes at most 1,000 rows"
     );
-    let runs = with_concurrent_writer(&store, || gc::gc_runs(&runtime, true, Some(30)));
+    let runs = with_concurrent_writer(&store, || gc::gc_runs(runtime.stored(), true, Some(30)));
     assert_eq!(runs.runs_archived, 1);
     assert_eq!(
         runs.resource_minutes
@@ -146,14 +146,16 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
             .insert_job_run("store_gc_pipeline", 1, started, None, None)
             .unwrap();
         runtime
+            .stored()
             .stores()
             .jobs()
             .mark_job_run_running(&run.run_id, started, owner.pid())
             .unwrap();
         let last_audit = started + chrono::Duration::milliseconds(45);
         runtime
+            .stored()
             .insert_v2_audit_event(&V2AuditEventInsertParams {
-                workspace_id: runtime.workspace_id().unwrap(),
+                workspace_id: runtime.base().workspace_id().unwrap(),
                 event_id: "started".into(),
                 source: "v2_envelope".into(),
                 schema_version: 1,
@@ -177,7 +179,7 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
         drop(owner);
         let observed_at = Utc::now() - chrono::Duration::seconds(1);
         if exit_observed {
-            runtime.sqlite_store().unwrap().connection().lock().unwrap().execute(
+            runtime.stored().sqlite_store().unwrap().connection().lock().unwrap().execute(
                 "INSERT INTO audit_events (execution_id, timestamp, command, role, status,
                     exit_code, duration_ms, working_directory, pid, tool_name, job_run_id, arguments_json)
                  VALUES ('exit', ?1, 'pipeline', 'test', 'success', 0, 1, '.', 1,
@@ -207,6 +209,73 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
 crate::scenario_table!(
     retention_retries_busy_batches_scenarios,
     retention_retries_busy_batches_and_keeps_live_rows,
+);
+
+/// `gc runs` reports old backlog forecasts without deleting them, then
+/// prunes them with `--apply`, keeping each workspace's newest rows so
+/// scoring reads keep working.
+fn backlog_forecast_retention_reports_then_prunes_old_snapshots() {
+    let (_root, runtime) = gc_runtime();
+    let store = runtime.stored().sqlite_store().unwrap();
+    let workspace = runtime.base().workspace_id().unwrap();
+    let now = chrono::Utc::now();
+    for i in 0..65 {
+        let at = now - chrono::Duration::days(100) + chrono::Duration::hours(i);
+        store
+            .write(|tx| {
+                tx.backlog_forecast()
+                    .put(&orbit_store::contract::StoredBacklogForecast {
+                        workspace_id: workspace.clone(),
+                        forecast_at: at,
+                        model_version: 25,
+                        inputs_json: "{}".to_string(),
+                        result_json: "{}".to_string(),
+                        tasks_json: "[]".to_string(),
+                    })
+            })
+            .unwrap();
+    }
+
+    let plan = gc::gc_runs(runtime.stored(), false, Some(30)).unwrap();
+    assert_eq!(
+        plan.backlog_forecasts.table, "backlog_forecasts",
+        "gc runs reports the backlog forecast horizon"
+    );
+    assert_eq!(plan.backlog_forecasts.retention_days, 90);
+    assert_eq!(plan.backlog_forecasts.kept_newest, 60);
+    assert_eq!(plan.backlog_forecasts.rows, 5);
+    assert_eq!(plan.backlog_forecasts.rows_removed, 0);
+    assert_eq!(
+        store
+            .connection()
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM backlog_forecasts", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        65,
+        "a plan deletes nothing"
+    );
+
+    let applied = gc::gc_runs(runtime.stored(), true, Some(30)).unwrap();
+    assert_eq!(applied.backlog_forecasts.rows_removed, 5);
+    let kept = store
+        .read()
+        .unwrap()
+        .backlog_forecast()
+        .list(&workspace, 100)
+        .unwrap();
+    assert_eq!(kept.len(), 60, "the newest rows stay for scoring reads");
+    assert!(
+        kept.iter()
+            .all(|row| row.forecast_at > now - chrono::Duration::days(100)),
+        "the pruned rows are the oldest ones"
+    );
+}
+
+crate::scenario_table!(
+    backlog_forecast_retention_scenarios,
+    backlog_forecast_retention_reports_then_prunes_old_snapshots,
 );
 
 #[cfg(unix)]

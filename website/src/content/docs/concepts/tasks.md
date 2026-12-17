@@ -1,6 +1,8 @@
 ---
 title: Tasks
 description: "How a task moves from filed to done: statuses, the two approval gates, dependencies, tool grants, file reservations, artifacts and review layers."
+reader: "an engineer who wants to predict when a task starts"
+question: "when does a task start, what holds it back, and which steps need me?"
 ---
 
 A task is a durable unit of work that an agent executes and you review. Use
@@ -97,32 +99,37 @@ stay owed after delivery. The task then waits in `review`, even with
 `--complete`, until an operator records each one as met.
 
 A refused transition is an `invalid_input` error that names both statuses and
-the missing precondition. As a human you can override the table with
-`orbit task update <id> --status <status> --force`, or with the
-**force (off-table)** group in the dashboard's status menu. Both record a
-`forced` event in the task's history. The `orbit.task.update` tool refuses
-`force`, so agents stay on the table.
+the missing precondition. As a human you can override the table from the CLI
+with `orbit task update <id> --status <status> --force`; this CLI behavior is
+unchanged. The dashboard's **force (off-table)** group does not include
+`done`; choose **Done** to close a task there. The `orbit.task.update` tool
+refuses `force`, so agents stay on the table.
 
 ### Human-crew tasks
 
 A task assigned to a [human crew](/reference/config/#human-crews) is work an
-operator does outside the pipeline. An operator's move to any status skips the
-table and its plan, review, evidence and verdict gates, so `--status done` from
-`proposed` works without `--force`. The dashboard's status control offers every
-status directly, with no off-table group and no forced confirmation. Moving to
-`blocked`, `archived`, or `rejected` still asks for confirmation before the
-change is applied. Orbit records the
-move as a `forced` history event whose note names the human-crew bypass.
+operator does outside the pipeline. On the CLI, an operator's move to any
+status skips the table and its plan, review, evidence and verdict gates, so
+`--status done` from `proposed` works without `--force`.
 
-Two limits stay in force. Leaving `done` or `archived` still needs `--force`,
-and agents and MCP callers keep the transition rules on these tasks. Only an
-operator can set `done` on one. For a target other than `done`, a non-terminal
-local run that owns the task can refuse the ordinary move; an operator can
-retry it with `--force`. In the dashboard, accepting the force confirmation
-retries that move and records a normal `forced` event, without the human-crew
-bypass note. Completion to `done` has a separate guard: even with `--force`,
-Orbit refuses while a linked run or recorded child has a verified live owner.
-Stop that owner before completing.
+In the dashboard, **Done** uses the normal completion gates for human-crew
+tasks too. When the task has active runs of its own, one confirmation lists
+them and lets you cancel them; Orbit applies the closure after they settle.
+Closing a task does not merge a pull request.
+
+Two limits stay in force:
+
+- On the CLI, leaving `done` or `archived` still needs `--force`. Agents and
+  MCP callers keep the transition rules on these tasks; only an operator can
+  set `done` on one.
+- For a target other than `done`, a non-terminal local run that owns the task
+  can refuse the ordinary move; an operator can retry it with `--force`. In the
+  dashboard, accepting the force confirmation retries that move and records a
+  normal `forced` event, without the human-crew bypass note.
+
+Completion to `done` has a separate guard: even with `--force`, Orbit refuses
+while a linked run or recorded child has a verified live owner. Stop that owner
+before completing.
 
 ## Dependencies and relations
 
@@ -137,19 +144,32 @@ orbit task show "$TASK_ID" --fields dependencies,resolved_dependencies
 
 On `orbit task update`, `--dependencies` replaces the whole list, and an
 empty string clears it. Orbit refuses a self-dependency and a cycle.
-Dependencies resolve inside the workspace: an ID from another workspace
-counts as missing.
+Dependencies resolve across workspaces registered on this machine. A
+prerequisite in another registered workspace satisfies the dependency when
+it reaches `done`.
+
+A missing prerequisite falls into one of two cases. A **verifiable**
+missing ID — one whose host prefix is yours or is otherwise represented in
+this machine's registry, but which names no task here — resolves as
+`missing` and holds automatic dispatch: it is a dead end, reported as
+`task.dependencies.unsatisfiable`. An ID whose host prefix is absent from
+this machine's registry is **`not verifiable here`**: it is marked
+`not verifiable here` in `resolved_dependencies` and does **not** hold
+automatic dispatch — dispatch lets the task through, and the edge appears
+in neither the unmet list nor the dead-end list.
 
 ### When a task starts
 
-Dispatch starts a task only when every dependency is `done`. Until then it
-waits in the backlog, and `orbit run readiness <task-id>` says what it is
-waiting for.
+Dispatch starts a task only when every verifiable dependency is `done`. A
+`not verifiable here` edge never holds dispatch. Until the verifiable
+edges are satisfied the task waits in the backlog, and
+`orbit run readiness <task-id>` says what it is waiting for.
 
-A dependency that can never reach `done` (a missing task, a rejected one, or
-one archived before it completed) is reported as
+A dependency that can never reach `done` (a verifiably missing task, a
+rejected one, or one archived before it completed) is reported as
 `task.dependencies.unsatisfiable`. Restore or reopen the target, or remove it
-from `--dependencies`.
+from `--dependencies`. A prerequisite that reached `done` before it was
+archived keeps satisfying the edge: its status is projected as `done`.
 
 Three more things affect a start:
 
@@ -223,7 +243,7 @@ A task has two tool lists:
 
 - `required_tools` adds Orbit tools to the activity's allowlist. It is fixed
   at creation and can't override a deny list. See
-  [Agent tool lists](/reference/activity-job-yaml/#agent-tool-lists).
+  [Agent tool lists](/reference/activity-yaml/#agent-tool-lists).
 - `granted_tools` lets an operator grant the implementer a tool its deny
   list excludes. Use it for one reviewed operation, not to give an agent
   operator authority.
@@ -268,23 +288,25 @@ names the tool, the exact input and a rationale:
 
 Orbit accepts the proposal only if the task grants that tool and an agent
 session could make that exact call. The review gate shows the proposal next
-to the diff. After approval the
-pipeline applies the reviewed input once and writes a
-`mutation-receipts/<key>.json` receipt. Changed input needs a new review. A
-failed or unreviewed proposal stops delivery, and a task can't complete with
-an unapplied proposal. If the agent needs the change during its run, have an
-operator make it first.
+to the diff. After approval the pipeline applies the reviewed input once and
+writes a `mutation-receipts/<key>.json` receipt.
+
+Changed input needs a new review. A failed or unreviewed proposal stops
+delivery, and a task can't complete with an unapplied proposal. If the agent
+needs the change during its run, have an operator make it first.
 
 ## File reservations
 
 Orbit locks files for you: a task holds the files its context selectors cover
 while it is `in-progress` or `review`. An overlapping task waits for admission.
+
 An operator can start a named task past that wait with `orbit run ship <id>`.
 The task's history then records the lock holders it overrode, and once the task
-is `in-progress` its own locks hold back later overlapping work. The override
-clears only this local lock wait. It does not bypass the live execution-claim
-guard, so a task that a live run or claim is already executing is not shipped
-beside itself. See the [CLI reference](/reference/cli/#workflows).
+is `in-progress` its own locks hold back later overlapping work.
+
+The override clears only this local lock wait. It does not bypass the live
+execution-claim guard, so a task that a live run or claim is already executing
+is not shipped beside itself. See the [CLI reference](/reference/cli/#workflows).
 
 Reserve a surface yourself when work outside the pipeline needs the same
 protection, such as an editor session or a manual migration:
@@ -373,7 +395,7 @@ optional `path`) or `get` (`id`, `path`), under the same rules. Text comes
 back in `content`, anything else as base64 in `content_base64`.
 
 The dashboard previews and downloads artifacts on the task's **Artifacts**
-tab. See [Use the Dashboard](/how-to/dashboard/#tasks).
+tab. See [Use the Dashboard](/how-to/dashboard/tasks/#tasks).
 
 ## Review layers
 

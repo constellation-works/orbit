@@ -309,6 +309,9 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
     if !context_files.is_empty() {
         let _ = writeln!(out, "{} {}", bold("Context:"), context_files.join(", "));
     }
+    let creator = task
+        .get("actor")
+        .and_then(crate::output::common::record_actor::read_actor);
     for (label, key) in [
         ("Created By:", "created_by"),
         ("Created By Model:", "created_by_model"),
@@ -319,6 +322,15 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
         ("Orchestrator Model:", "orchestrator_model"),
         ("Origin:", "origin"),
     ] {
+        if let Some(actor) = &creator {
+            if key == "created_by" {
+                let _ = writeln!(out, "{} {actor}", bold(label));
+                continue;
+            }
+            if key == "created_by_model" && actor.model.as_deref() == field(key) {
+                continue;
+            }
+        }
         let Some(value) = field(key) else { continue };
         match field("orchestrator_model_source").filter(|_| key == "orchestrator_model") {
             Some(source) => {
@@ -614,7 +626,7 @@ fn readiness_text(readiness: &Value) -> Option<String> {
     Some(text)
 }
 
-/// An artifact's path, media type and size. The full record names the size
+/// An artifact's path, media type, size and recorded writer. The full record names the size
 /// `size_bytes`; the `artifacts` projection names it `size`.
 fn artifact_label(artifact: &Value) -> String {
     let part = |key: &str| {
@@ -628,7 +640,14 @@ fn artifact_label(artifact: &Value) -> String {
         .or_else(|| artifact.get("size"))
         .and_then(Value::as_u64)
         .unwrap_or_default();
-    format!("{} ({}, {size} bytes)", part("path"), part("media_type"))
+    let mut label = format!("{} ({}, {size} bytes)", part("path"), part("media_type"));
+    if let Some(actor) = artifact
+        .get("actor")
+        .and_then(crate::output::common::record_actor::read_actor)
+    {
+        let _ = write!(label, " · {actor}");
+    }
+    label
 }
 
 /// The `Pilot notes:` block under the pilot's summary: one label and its text
@@ -664,10 +683,14 @@ fn pilot_notes_block(notes: Option<&Value>) -> String {
 }
 
 fn comment_line(comment: &TaskComment) -> String {
+    let writer = comment
+        .actor
+        .as_deref()
+        .map_or_else(|| comment.by.clone(), ToString::to_string);
     format!(
         "{} {}: {}",
         dimmed(&format!("[{}]", short_utc(comment.at))),
-        comment.by,
+        writer,
         super::pilot_comment::comment_presentation(comment)
     )
 }
@@ -680,18 +703,22 @@ fn history_line(entry: &TaskHistoryEntry) -> String {
         (None, Some(caller)) => format!(" [{caller}]"),
         (None, None) => String::new(),
     };
+    let writer = entry
+        .actor
+        .as_deref()
+        .map_or_else(|| entry.by.clone(), ToString::to_string);
     match &entry.note {
         Some(note) => {
             let summary = history_note_summary(note);
             format!(
                 "{stamp} {}{provenance}: {} ({summary})",
-                entry.by,
+                writer,
                 format_task_history_event(entry)
             )
         }
         None => format!(
             "{stamp} {}{provenance}: {}",
-            entry.by,
+            writer,
             format_task_history_event(entry)
         ),
     }

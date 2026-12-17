@@ -24,10 +24,11 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+use crate::Core;
 use crate::app::exec::{DashboardOrigin, Operation};
-use crate::application::contracts::ToolInvocationPort;
+use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Run;
 use crate::runtime::plugin::grants;
-use crate::{Core, OrbitRuntime};
 
 /// An active page's files, held in the plugin load that hashed them, so the
 /// bytes a caller writes out are the bytes that were hashed.
@@ -96,7 +97,7 @@ impl PageSource {
 /// One checked page call. Nothing has run yet: the dashboard runs it on a
 /// miss of its in-flight sharing, so identical calls share one execution.
 pub struct PageCall {
-    runtime: OrbitRuntime,
+    runtime: Run,
     tool: String,
     input: Value,
 }
@@ -196,7 +197,7 @@ pub(super) fn resolve_page(
     namespace: &str,
     page_id: &str,
 ) -> Result<PageSource, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.host()?;
     let not_found = |message: String| OrbitError::not_found(NotFoundKind::Tool, message);
     let load = runtime.plugin_load();
     if load.is_disabled_in_workspace(namespace) {
@@ -255,7 +256,7 @@ pub(super) fn check_page_call(
     }
     check_input(namespace, verb, resolved, &input)?;
     Ok(PageCall {
-        runtime: core.runtime().clone(),
+        runtime: core.run()?.clone(),
         tool: source.plugin.tool_name(verb, source.first_party()),
         input,
     })
@@ -291,14 +292,14 @@ pub(super) fn check_page_action(
              under the page's `actions`"
         )));
     }
-    let runtime = core.runtime();
+    let runtime = core.stored()?;
     let installed = runtime
         .stores()
         .host_store()
         .read()
         .and_then(|snapshot| snapshot.plugin().get(namespace))?;
     if !installed.as_ref().is_some_and(|installed| {
-        grants::witnessed_page_actions(&runtime.global_root(), installed).allows_action(
+        grants::witnessed_page_actions(&runtime.base().global_root(), installed).allows_action(
             installed,
             &source.plugin,
             source.page(),
@@ -342,7 +343,7 @@ pub(super) fn run_page_action(core: &Core, run: PageActionRun) -> Result<Value, 
         ));
     };
     let action = check_page_action(core, &namespace, &page, &tool, input)?;
-    core.runtime().run_tool_command_with_session(
+    core.run()?.run_tool_command_with_session(
         &action.tool,
         action.input,
         None,

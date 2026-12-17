@@ -83,6 +83,29 @@ impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoord
             ));
         }
         let origin = effects.execution_origin.as_ref();
+        let record_actor = effects.claimed_submission.as_ref().map(|(_, run)| {
+            use orbit_types::identity::{
+                RecordActor, RecordActorKind, agent_from_model, provider_for_agent_family,
+            };
+
+            let mut record = RecordActor::new(RecordActorKind::JobRun, actor);
+            record.job_run_id = Some(run.run_id.clone());
+            record.task_id = Some(intent.task_id.clone());
+            record.crew.clone_from(&evidence.crew);
+            record.model.clone_from(&evidence.crew_model);
+            record.provider = record
+                .model
+                .as_deref()
+                .and_then(agent_from_model)
+                .and_then(provider_for_agent_family)
+                .map(ToOwned::to_owned);
+            Box::new(record)
+        });
+        for event in &mut intent.events {
+            if event.by == actor && event.actor.is_none() {
+                event.actor.clone_from(&record_actor);
+            }
+        }
         if let Some(update) = &effects.worker_update {
             intent.evidence.plan = update.plan.clone();
             if let Some(context) = &update.context_files {
@@ -137,6 +160,11 @@ impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoord
             let next = crate::repository::task_bundle::next_sequence(&bundle.comments, "C-");
             for (offset, (by, message)) in comments.into_iter().enumerate() {
                 let comment = TaskCommentRowV2 {
+                    actor: if offset == 0 && evidence.comment.is_some() {
+                        record_actor.clone()
+                    } else {
+                        None
+                    },
                     schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
                     comment_id: format!("C-{:04}", next + offset),
                     at: Utc::now(),
@@ -154,6 +182,7 @@ impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoord
                         crate::repository::task_bundle::next_sequence(&bundle.events, "EV-")
                             + intent.events.len();
                     intent.events.push(orbit_types::task::TaskEventRowV2 {
+                        actor: None,
                         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
                         event_id: format!("EV-{next_event:04}"),
                         at: entry.at,
@@ -249,6 +278,7 @@ impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoord
                 files.insert(
                     path.clone(),
                     ArtifactManifestFileV2 {
+                        actor: record_actor.clone(),
                         path: path.clone(),
                         blob: format!("files/{path}"),
                         sha256: digest,
@@ -426,38 +456,7 @@ pub(crate) fn review_report_history(
             let content = fs::read(&path).map_err(|err| OrbitError::Io(err.to_string()))?;
             ReviewReportHistory::parse(&content)?
         }
-        None => {
-            // A report written before revision retention was introduced is
-            // still an obligation source. Import the held report before
-            // replacing it, in this same locked manifest rewrite. Otherwise
-            // the first new-version put can erase a required failure before
-            // settlement ever has a chance to observe it.
-            let mut history = ReviewReportHistory::default();
-            if let Some(file) = held.get(REVIEW_REPORT_ARTIFACT) {
-                let path = resolve_v2_artifact_file_path(bundle_dir, &file.blob)?.ok_or_else(|| {
-                    OrbitError::Store(format!(
-                        "legacy {REVIEW_REPORT_ARTIFACT} blob {} is missing; refusing to replace evidence whose obligations cannot be established",
-                        file.blob
-                    ))
-                })?;
-                let content = fs::read(&path).map_err(|err| OrbitError::Io(err.to_string()))?;
-                let legacy = ReviewReport::parse(&content).map_err(|error| {
-                    OrbitError::Store(format!(
-                        "legacy {REVIEW_REPORT_ARTIFACT} is unreadable; refusing to replace evidence whose obligations cannot be established: {error}"
-                    ))
-                })?;
-                history.record(ReviewReportRevision {
-                    attempt_id: legacy.attempt_id,
-                    sha256: sha256_hex(&content),
-                    observed_at: file.created_at,
-                    recorded_by: file.created_by.clone(),
-                    verdict: legacy.verdict,
-                    validation: legacy.validation,
-                    record_id_contract_checked: None,
-                })?;
-            }
-            history
-        }
+        None => ReviewReportHistory::default(),
     };
     // Name the dropped record while the reviewer can still correct it; at
     // settlement nobody could.

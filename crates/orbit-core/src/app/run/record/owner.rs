@@ -22,6 +22,7 @@ pub(super) use orbit_common::process::identity::process_is_alive;
 
 #[cfg(unix)]
 pub(super) const RUN_OWNER_TERMINATION_GRACE: Duration = Duration::from_secs(2);
+
 #[cfg(unix)]
 pub(super) const RUN_OWNER_TERMINATION_POLL: Duration = Duration::from_millis(50);
 
@@ -152,6 +153,7 @@ impl TeardownTarget for BoundTarget {
         self.pgid = pgid;
         Ok(())
     }
+
     fn pgid(&self) -> Option<libc::pid_t> {
         self.pgid
     }

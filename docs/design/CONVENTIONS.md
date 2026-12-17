@@ -1,9 +1,12 @@
 ---
 title: Design Doc Conventions
+type: context
+summary: "How feature design docs are laid out, named, staged and kept current under docs/design/."
 owner: daniel
-updated_date: 2026-11-28
+updated_date: 2026-12-09
 last_validated: 2026-11-28
 status: Accepted
+created_date: 2026-04-21
 ---
 
 # Design Doc Conventions
@@ -83,7 +86,7 @@ Every numbered design doc starts with the YAML frontmatter carried by the [`_tem
 
 `paths` and the `related_*` fields are optional; add them only when they help.
 
-The generated feature board in [`docs/design/FEATURES.md`](./FEATURES.md) reads `title`, `owner`, `stage` and `next` from each Git-visible active feature's `1_overview.md` and groups features by `stage`; archived folders keep the entry doc they were archived with. `scripts/generate-doc-indexes.sh` derives a missing title from the document and defaults a missing owner. It fails when a Git-visible active feature folder has no `1_overview.md`, or when a `1_overview.md` that Git sees has a `stage` that is missing or unknown (§11 lists the checks and the Git-visibility rule that scopes them); it does not otherwise validate a design-frontmatter schema. Run `make docs-index` and `scripts/generate-doc-indexes.sh --check` after changing board inputs. The other fields are descriptive metadata that the board does not query. When using `related_artifacts`, follow the reference forms below as a writing convention, not an enforced schema. Decisions are addressed by their titles and links, not artifact IDs, so they do not need artifact references.
+The generated feature board in [`docs/design/FEATURES.md`](./FEATURES.md) reads `title`, `owner`, `stage` and `next` from each Git-visible active feature's `1_overview.md` and groups features by `stage`; archived folders keep the entry doc they were archived with. `scripts/docs/generate-doc-indexes.sh` derives a missing title from the document and defaults a missing owner. It fails when a Git-visible active feature folder has no `1_overview.md`, or when a `1_overview.md` that Git sees has a `stage` that is missing or unknown (§11 lists the checks and the Git-visibility rule that scopes them); it does not otherwise validate a design-frontmatter schema. Run `make docs-index` and `scripts/docs/generate-doc-indexes.sh --check` after changing board inputs. The other fields are descriptive metadata that the board does not query. When using `related_artifacts`, follow the reference forms below as a writing convention, not an enforced schema. Decisions are addressed by their titles and links, not artifact IDs, so they do not need artifact references.
 
 ---
 
@@ -227,7 +230,7 @@ A feature that is gone for good (nothing worth keeping as reference) may still b
 
 Two kinds of rule apply. The generator gate is mechanical. Everything else is review-only: reviewers check it against this doc and [STD-06@5](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md) when a change touches it.
 
-**Generator gate.** `make ci-guards` runs `scripts/generate-doc-indexes.sh --check`, and `make docs-index` regenerates the same output. Git visibility scopes the gate. Git sees a file when it is tracked, or untracked and not Git-ignored, and sees a folder when at least one file in it is. The generator fails when:
+**Generator gate.** `make ci-guards` runs `scripts/docs/generate-doc-indexes.sh --check`, and `make docs-index` regenerates the same output. Git visibility scopes the gate. Git sees a file when it is tracked, or untracked and not Git-ignored, and sees a folder when at least one file in it is. The generator fails when:
 
 - a folder directly under `docs/design/`, other than `_templates/` and `_archived/`, that Git sees has no `1_overview.md` (STD-06 §R2). This is the discovery rule. A folder Git does not see is local-only and exempt: every file in it is Git-ignored, or it holds no file. The generator skips it, so it needs no overview and never reaches the board. A Git-visible folder whose `1_overview.md` is Git-ignored but present passes this check, and the stage check below skips it.
 - a `1_overview.md` that Git sees (tracked, or untracked and not ignored) has a `stage` that is missing or not one of `idea`, `designing`, `building`, `shipped` or `parked` (STD-06 §R5). This overview stage check is separate from the discovery rule above. It runs only on overviews Git sees, so Git-ignored overviews skip it.
@@ -258,72 +261,3 @@ Check 4 also gives a maintenance signal worth acting on: a Door 1 entry whose pa
 
 Until those exist, cross-review and author judgment are the quality mechanism. When one agent reviews the other's docs, the reviewer treats this doc as a checklist and gives feedback on deviations; the author decides whether the deviation is justified for that folder. A justified departure from an STD-06 rule is recorded as a decision in the feature's design docs, citing `STD-06@5 §Rn`.
 
----
-
-## 12. Ownership
-
-The `Lead` value mirrors each feature folder's frontmatter `owner:` field and
-uses the canonical agent family (`codex`, `claude`, `gemini`, or `grok`).
-Retired features are removed from this table along with their folder.
-
-| Feature | Folder | Lead |
-|---------|--------|------|
-| Activity / Job | [docs/design/activity-job/](./activity-job/) | codex |
-| Application Approvals (archived) | [docs/design/_archived/application-approvals/](./_archived/application-approvals/) | claude |
-| Agent Families | [docs/design/agent-families/](./agent-families/) | grok |
-| Agent Scorecards | [docs/design/agent-scorecards/](./agent-scorecards/) | claude |
-| Auditability | [docs/design/auditability/](./auditability/) | codex |
-| Auto-concurrency | [docs/design/auto-concurrency/](./auto-concurrency/) | claude |
-| Auto-tasks | [docs/design/auto-tasks/](./auto-tasks/) | claude |
-| Automation Triggers | [docs/design/automation-triggers/](./automation-triggers/) | codex |
-| Cloud Dispatch | [docs/design/cloud-dispatch/](./cloud-dispatch/) | claude |
-| Crew Credentials | [docs/design/crew-credentials/](./crew-credentials/) | claude |
-| Distributed Drain | [docs/design/distributed-drain/](./distributed-drain/) | claude |
-| Experiments | [docs/design/experiments/](./experiments/) | claude |
-| Eval Harness | [docs/design/eval-harness/](./eval-harness/) | claude |
-| Executors | [docs/design/executors/](./executors/) | claude |
-| Federated MCP | [docs/design/federated-mcp/](./federated-mcp/) | grok |
-| Fleet Notices | [docs/design/fleet-notices/](./fleet-notices/) | claude |
-| Hidden Acceptance (archived) | [docs/design/_archived/hidden-acceptance/](./_archived/hidden-acceptance/) | claude |
-| Host Registry | [docs/design/host-registry/](./host-registry/) | codex |
-| MCP Bridge | [docs/design/mcp-bridge/](./mcp-bridge/) | codex |
-| MCP Session Context | [docs/design/mcp-session-context/](./mcp-session-context/) | codex |
-| Operations as Data | [docs/design/operations-as-data/](./operations-as-data/) | claude |
-| Orbit Core | [docs/design/orbit-core/](./orbit-core/) | codex |
-| Orbit Search | [docs/design/orbit-search/](./orbit-search/) | codex |
-| Path Leases | [docs/design/path-leases/](./path-leases/) | claude |
-| Policy & Sandboxing | [docs/design/policy-sandbox/](./policy-sandbox/) | claude |
-| Process Inventory | [docs/design/process-inventory/](./process-inventory/) | claude |
-| Process Supervision | [docs/design/process-supervision/](./process-supervision/) | claude |
-| Project Learnings (archived) | [docs/design/_archived/project-learnings/](./_archived/project-learnings/) | claude |
-| Remote Access | [docs/design/remote-access/](./remote-access/) | codex |
-| Resident Orchestrator | [docs/design/resident-orchestrator/](./resident-orchestrator/) | claude |
-| Review Gate | [docs/design/review-gate/](./review-gate/) | codex |
-| Routines | [docs/design/routines/](./routines/) | claude |
-| Signal Acknowledgement | [docs/design/signal-acknowledgement/](./signal-acknowledgement/) | claude |
-| State Compatibility | [docs/design/state-compatibility/](./state-compatibility/) | claude |
-| Symbol Risk Index | [docs/design/symbol-risk-index/](./symbol-risk-index/) | claude |
-| Task Artifacts | [docs/design/task-artifacts/](./task-artifacts/) | codex |
-| Task Migration | [docs/design/task-migration/](./task-migration/) | claude |
-| Task Publication | [docs/design/task-publication/](./task-publication/) | codex |
-| Terminal Interface | [docs/design/terminal-interface/](./terminal-interface/) | claude |
-| Usage Pressure | [docs/design/usage-pressure/](./usage-pressure/) | claude |
-| User Interface | [docs/design/user-interface/](./user-interface/) | gemini |
-| Backlog Forecast | [docs/design/backlog-forecast/](./backlog-forecast/) | claude |
-| Condition Triggers | [docs/design/condition-triggers/](./condition-triggers/) | claude |
-| Context Index | [docs/design/context-index/](./context-index/) | claude |
-| Conflict Budget | [docs/design/conflict-budget/](./conflict-budget/) | claude |
-| Distributions | [docs/design/distributions/](./distributions/) | claude |
-| Granted Tools | [docs/design/granted-tools/](./granted-tools/) | claude |
-| Human Decision Channel | [docs/design/human-decision-channel/](./human-decision-channel/) | claude |
-| Mid-Run Steering | [docs/design/mid-run-steering/](./mid-run-steering/) | codex |
-| Operator Attention | [docs/design/operator-attention/](./operator-attention/) | claude |
-| Owner Failover | [docs/design/owner-failover/](./owner-failover/) | claude |
-| Plugins | [docs/design/plugins/](./plugins/) | claude |
-| Scheduled Tasks | [docs/design/scheduled-tasks/](./scheduled-tasks/) | claude |
-| Script Steps | [docs/design/script-steps/](./script-steps/) | claude |
-| Task Risk | [docs/design/task-risk/](./task-risk/) | codex |
-| Standing Residents | [docs/design/standing-residents/](./standing-residents/) | claude |
-| Resident Consensus | [docs/design/resident-consensus/](./resident-consensus/) | claude |
-
-Ownership means: the lead is accountable for keeping the folder's docs in sync with implementation, for recording task provenance when decisions change, and for responding to cross-review comments. Ownership does not preclude other agents from editing — it names who's on the hook when things drift.

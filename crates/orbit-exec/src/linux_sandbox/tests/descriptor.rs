@@ -12,13 +12,17 @@ fn descriptor_inheritance_preserves_the_command_exec_error_pipe() {
     };
 
     const ISOLATED_CHILD: &str = "ORBIT_DESCRIPTOR_EXEC_ERROR_CHILD";
+    const CHILD_OUTPUT_LIMIT: usize = 64 * 1024;
     if std::env::var_os(ISOLATED_CHILD).is_none() {
         const TEST: &str = "linux_sandbox::tests::descriptor::descriptor_inheritance_preserves_the_command_exec_error_pipe";
-        let output = Command::new(std::env::current_exe().expect("current test executable"))
-            .args(["--exact", TEST])
-            .env(ISOLATED_CHILD, "1")
-            .output()
-            .expect("spawn isolated descriptor test");
+        let mut command = Command::new(std::env::current_exe().expect("current test executable"));
+        command.args(["--exact", TEST]).env(ISOLATED_CHILD, "1");
+        let output = orbit_common::process::run_bounded_capped(
+            &mut command,
+            orbit_common::test_env::CHILD_TEST_DEADLINE,
+            CHILD_OUTPUT_LIMIT,
+        )
+        .expect("bounded isolated descriptor test");
         orbit_common::test_env::assert_child_test_passed(
             TEST,
             output.status,

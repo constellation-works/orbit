@@ -24,7 +24,8 @@
 //! boolean followed by an unrelated positional parses both instead of the
 //! positional being swallowed as the flag's value.
 
-use clap::{Arg, ArgAction, ArgMatches, builder::PossibleValuesParser};
+use clap::builder::PossibleValuesParser;
+use clap::{Arg, ArgAction, ArgMatches};
 use orbit_common::OrbitError;
 use orbit_types::plugin::derive_plugin_cli_flag;
 use serde_json::{Map, Value};

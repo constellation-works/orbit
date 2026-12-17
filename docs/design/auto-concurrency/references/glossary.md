@@ -2,6 +2,7 @@
 type: design
 summary: "Glossary: Auto-concurrency"
 last_validated: 2026-11-07
+created_date: 2026-10-11
 ---
 
 # Glossary: Auto-concurrency

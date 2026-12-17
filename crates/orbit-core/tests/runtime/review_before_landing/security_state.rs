@@ -40,11 +40,9 @@ impl TaskPrForge for SecurityReviewForge {
             pull: self.pull.clone(),
             head_sha: self.head.clone(),
             conflicting: false,
-            failed_required_checks: Vec::new(),
-            pending_required_checks: Vec::new(),
             passed_required_checks: vec!["fixture check".into()],
-            unreported_required_checks: Vec::new(),
             requires_status_checks: Some(true),
+            ..PullRequestBlockers::default()
         }))
     }
 
@@ -194,7 +192,8 @@ pub(super) fn security_state_review_is_required_at_the_captured_delivery_layer()
                 .unwrap();
             host.finalize_job_run(run_id, JobRunState::Success, Utc::now(), None)
                 .unwrap();
-            fixture.runtime = fixture.runtime.clone().with_task_pr_forge(forge.clone());
+            fixture.runtime =
+                orbit_core::runtime::with_task_pr_forge(fixture.runtime.clone(), forge.clone());
             let refused = task::land_task_pull_request(&fixture.runtime, &fixture.task_id, None)
                 .unwrap_err()
                 .to_string();
@@ -237,7 +236,7 @@ pub(super) fn security_state_review_is_required_at_the_captured_delivery_layer()
         assert_eq!(gate(&fixture, &other_layer).unwrap()["applies"], false);
         assert_eq!(candidate_reviewed(&fixture).0.attempts.len(), 1);
         let host = orbit_core::test_support::EngineHost::new(&fixture.runtime);
-        let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
+        let task = task::get_task(fixture.runtime.stored(), &fixture.task_id).unwrap();
         assert!(host.security_state_review_ready(&task, &head).unwrap());
         let base = git(&fixture.repo, &["rev-parse", "main"]);
         assert!(!host.security_state_review_ready(&task, &base).unwrap());

@@ -8,17 +8,71 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use super::super::loader;
 use super::{RoutineDispatch, RunOwnerLiveness};
-use crate::OrbitRuntime;
 use crate::app::automation::SourceCache;
+use crate::app::routine::loader;
 use crate::app::run::run_owner_liveness;
+use crate::runtime::Run;
 
 /// Production dispatch over the per-workspace runtimes discovered this pass.
 pub(super) struct RuntimeDispatch<'a> {
-    pub(super) runtimes: BTreeMap<PathBuf, &'a OrbitRuntime>,
+    pub(super) runtimes: BTreeMap<PathBuf, &'a Run>,
     pub(super) shown_runs: RefCell<HashMap<(PathBuf, String), JobRun>>,
     pub(super) source_cache: SourceCache,
+}
+
+impl RuntimeDispatch<'_> {
+    fn shown_job_run(&self, source_orbit_dir: &Path, run_id: &str) -> Option<JobRun> {
+        let key = (source_orbit_dir.to_path_buf(), run_id.to_string());
+        if let Some(run) = self.shown_runs.borrow().get(&key) {
+            return Some(run.clone());
+        }
+        let run = self
+            .runtimes
+            .get(source_orbit_dir)
+            .and_then(|runtime| crate::app::run::show_job_run(runtime, run_id).ok())?;
+        self.shown_runs.borrow_mut().insert(key, run.clone());
+        Some(run)
+    }
+
+    /// Submit a routine fire, naming `binding` in its input when the routine
+    /// asks for one; admission issues it only when the owner config lists
+    /// this routine among the binding's dispatchers.
+    fn submit_with_binding(
+        &self,
+        source_orbit_dir: &Path,
+        job_name: &str,
+        actor: &str,
+        slot: &str,
+        binding: Option<&str>,
+    ) -> Result<String, OrbitError> {
+        let runtime = self.runtimes.get(source_orbit_dir).ok_or_else(|| {
+            OrbitError::WorkspaceError(format!(
+                "no runtime for source workspace '{}'",
+                source_orbit_dir.display()
+            ))
+        })?;
+        // [ORB-11998] Carry the owning workspace's `.orbit` directory into the
+        // run explicitly, so the detached worker that ends up executing it can
+        // verify its own resolved workspace matches this one — instead of the
+        // run silently trusting whatever the worker's cwd/env resolved to.
+        let mut input = json!({});
+        input[crate::app::run::ROUTINE_DISPATCH_ORBIT_DIR_FIELD] =
+            json!(source_orbit_dir.to_string_lossy());
+        if let Some(binding) = binding {
+            input[orbit_types::workflow::RUN_BINDING_INPUT_KEY] = json!(binding);
+        }
+        let routine = actor.strip_prefix("routine/").unwrap_or(actor);
+        crate::app::run::submit_pipeline_run_with_trigger(
+            runtime,
+            job_name,
+            input,
+            None,
+            Some(actor),
+            orbit_types::workflow::JobRunTrigger::routine(routine, slot),
+        )
+        .map(|invoke| invoke.run_id)
+    }
 }
 
 impl RoutineDispatch for RuntimeDispatch<'_> {
@@ -86,29 +140,18 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
         actor: &str,
         slot: &str,
     ) -> Result<String, OrbitError> {
-        let runtime = self.runtimes.get(source_orbit_dir).ok_or_else(|| {
-            OrbitError::WorkspaceError(format!(
-                "no runtime for source workspace '{}'",
-                source_orbit_dir.display()
-            ))
-        })?;
-        // [ORB-11998] Carry the owning workspace's `.orbit` directory into the
-        // run explicitly, so the detached worker that ends up executing it can
-        // verify its own resolved workspace matches this one — instead of the
-        // run silently trusting whatever the worker's cwd/env resolved to.
-        let mut input = json!({});
-        input[crate::app::run::ROUTINE_DISPATCH_ORBIT_DIR_FIELD] =
-            json!(source_orbit_dir.to_string_lossy());
-        let routine = actor.strip_prefix("routine/").unwrap_or(actor);
-        crate::app::run::submit_pipeline_run_with_trigger(
-            runtime,
-            job_name,
-            input,
-            None,
-            Some(actor),
-            orbit_types::workflow::JobRunTrigger::routine(routine, slot),
-        )
-        .map(|invoke| invoke.run_id)
+        self.submit_with_binding(source_orbit_dir, job_name, actor, slot, None)
+    }
+
+    fn submit_bound(
+        &self,
+        source_orbit_dir: &Path,
+        job_name: &str,
+        actor: &str,
+        slot: &str,
+        binding: &str,
+    ) -> Result<String, OrbitError> {
+        self.submit_with_binding(source_orbit_dir, job_name, actor, slot, Some(binding))
     }
 
     fn run_state(&self, source_orbit_dir: &Path, run_id: &str) -> Option<JobRunState> {
@@ -137,6 +180,7 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
             return Ok(Vec::new());
         };
         let runs = runtime
+            .stored()
             .stores()
             .jobs()
             .list_job_runs_filtered(&JobRunQuery {
@@ -170,6 +214,7 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
         let run = self
             .runtimes
             .get(source_orbit_dir)?
+            .stored()
             .stores()
             .jobs()
             .get_job_run(run_id)
@@ -190,20 +235,5 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
             Some(commit) => format!("{}+{commit}", build.version),
             None => build.version,
         })
-    }
-}
-
-impl RuntimeDispatch<'_> {
-    fn shown_job_run(&self, source_orbit_dir: &Path, run_id: &str) -> Option<JobRun> {
-        let key = (source_orbit_dir.to_path_buf(), run_id.to_string());
-        if let Some(run) = self.shown_runs.borrow().get(&key) {
-            return Some(run.clone());
-        }
-        let run = self
-            .runtimes
-            .get(source_orbit_dir)
-            .and_then(|runtime| crate::app::run::show_job_run(runtime, run_id).ok())?;
-        self.shown_runs.borrow_mut().insert(key, run.clone());
-        Some(run)
     }
 }

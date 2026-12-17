@@ -9,10 +9,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 type HeadKey = (PathBuf, String, String);
+
 type LookupKey = (String, String, String);
+
 type InspectionKey = (PathBuf, String, bool);
+
 /// `None` records that libgit2 cannot open the checkout, so Git commands run.
 type InspectionHead = Option<(String, SourceRevision)>;
+
 type Cached<T> = Result<T, DeferredReason>;
 
 /// A fetched head belongs to one Git object store; local inspection heads are

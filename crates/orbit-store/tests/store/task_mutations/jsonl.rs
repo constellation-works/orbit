@@ -108,6 +108,7 @@ fn torn_utf8_comment_tail_is_ignored_on_read_and_removed_before_append() {
             TaskHistoryUpdateParams {
                 actor: "test".into(),
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: second.at,
                     by: second.by.clone(),
                     message: second.body.clone(),
@@ -147,6 +148,7 @@ fn torn_utf8_comment_tail_is_ignored_on_read_and_removed_before_append() {
 
 fn comment(comment_id: &str, body: &str) -> TaskCommentRowV2 {
     TaskCommentRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         comment_id: comment_id.to_string(),
         at: Utc::now(),
@@ -180,6 +182,7 @@ fn symlinked_bundle_files_and_directory_are_refused_without_touching_targets() {
     let comment_update = || TaskHistoryUpdateParams {
         actor: "test".into(),
         append_comments: vec![TaskComment {
+            actor: None,
             at: Utc::now(),
             by: "test".into(),
             message: "should fail".into(),
@@ -306,6 +309,7 @@ fn symlinked_store_ancestor_keeps_bundle_reads_and_writes_working() {
             TaskHistoryUpdateParams {
                 actor: "test".into(),
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: Utc::now(),
                     by: "test".into(),
                     message: "comment through symlinked ancestor".into(),
@@ -476,6 +480,7 @@ fn corrupt_pending_journal_is_refused_before_recovery_or_reads_change_anything()
                 TaskHistoryUpdateParams {
                     actor: "test".into(),
                     append_comments: vec![TaskComment {
+                        actor: None,
                         at: Utc::now(),
                         by: "test".into(),
                         message: message.into(),
@@ -623,6 +628,7 @@ fn interrupted_history_write_that_repaired_a_torn_tail_reads_and_recovers_cleanl
             TaskHistoryUpdateParams {
                 actor: "test".into(),
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: Utc::now(),
                     by: "test".into(),
                     message: "existing".into(),
@@ -676,6 +682,7 @@ fn interrupted_history_write_that_repaired_a_torn_tail_reads_and_recovers_cleanl
                     actor: "test".into(),
                     status: Some(TaskStatus::Proposed),
                     append_comments: vec![TaskComment {
+                        actor: None,
                         at: Utc::now(),
                         by: "test".into(),
                         message: "uncommitted replacement".into(),
@@ -723,6 +730,7 @@ fn interrupted_history_write_that_repaired_a_torn_tail_reads_and_recovers_cleanl
                 TaskHistoryUpdateParams {
                     actor: "test".into(),
                     append_comments: vec![TaskComment {
+                        actor: None,
                         at: Utc::now(),
                         by: "test".into(),
                         message: recovered_msg.clone(),
@@ -805,6 +813,7 @@ fn interrupted_history_write_that_repaired_a_torn_tail_reads_and_recovers_cleanl
                 TaskHistoryUpdateParams {
                     actor: "test".into(),
                     append_comments: vec![TaskComment {
+                        actor: None,
                         at: Utc::now(),
                         by: "test".into(),
                         message: after_msg.clone(),
@@ -840,6 +849,7 @@ fn interrupted_history_write_that_repaired_a_torn_tail_reads_and_recovers_cleanl
             TaskHistoryUpdateParams {
                 actor: "test".into(),
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: Utc::now(),
                     by: "test".into(),
                     message: "unwound replacement".into(),

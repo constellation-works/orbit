@@ -44,9 +44,11 @@ impl PullPeer for FencedPeer<'_> {
     fn prepare(&self, request: &AdmissionRequest) -> Result<bool, OrbitError> {
         self.inner.prepare(request)
     }
+
     fn capacity(&self, admission: &LocalPullAdmission) -> Result<bool, OrbitError> {
         self.inner.capacity(admission)
     }
+
     fn discard(&self, request: &AdmissionRequest) -> Result<(), OrbitError> {
         self.inner.discard(request)
     }
@@ -58,6 +60,7 @@ impl PullPeer for FencedPeer<'_> {
     ) -> Result<AdmissionReceipt, OrbitError> {
         self.call(|| self.inner.request(destination, request))
     }
+
     fn bind(&self, admission: &LocalPullAdmission) -> Result<(), OrbitError> {
         self.call(|| self.inner.bind(admission))
     }
@@ -68,6 +71,7 @@ impl PullPeer for FencedPeer<'_> {
     ) -> Result<Option<orbit_store::contract::ExecutionClaimPhase>, OrbitError> {
         self.call(|| self.inner.settle(admission))
     }
+
     fn lookup(
         &self,
         destination: &PullDestination,

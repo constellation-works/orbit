@@ -6,12 +6,10 @@ use orbit_common::process::supervisor::{
     Outcome, Periodic, ProcessStopCause, Stdin, Stream, SupervisedChild, Supervision, Termination,
 };
 use orbit_common::{Env, OrbitError};
-use std::{
-    io::{BufRead, Read, Seek, SeekFrom, Write},
-    path::Path,
-    process::{Command, Stdio},
-    time::Duration,
-};
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 #[cfg(test)]
 use super::revision::source_deadline_forced;
@@ -24,9 +22,11 @@ const COMMAND_BUDGET: Duration = Duration::from_secs(2);
 
 /// Largest stdout one command's evidence may carry.
 pub(crate) const OUTPUT_LIMIT: u64 = 1_048_576;
+
 /// How often supervision checks that stdout file. The previous poll slept this
 /// long between size and deadline checks.
 const OUTPUT_LIMIT_POLL: Duration = Duration::from_millis(10);
+
 /// Largest listing [`Source::git_matching_paths`] streams through a filter.
 /// Only the kept paths are held in memory, so this bounds disk, not evidence.
 pub(crate) const LISTING_LIMIT: u64 = 256 * 1_048_576;
@@ -154,6 +154,24 @@ impl<'a> Source<'a> {
         budget: Duration,
         limit: u64,
     ) -> Result<std::fs::File, AutomationError> {
+        self.capture_attempt(program, args, env, input, (budget, limit), true)
+    }
+
+    fn capture_attempt(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+        input: Option<&[u8]>,
+        (budget, limit): (Duration, u64),
+        retry: bool,
+    ) -> Result<std::fs::File, AutomationError> {
+        let started = self.elapsed();
+        if program == "git" {
+            orbit_common::fs::git::require_network_auth(&self.env, args).map_err(|e| {
+                AutomationError::Deferred(DeferredReason::EvidenceUnavailable(e.to_string()))
+            })?;
+        }
         // Test seam for ORB-14356: the next `diff-tree` fails as a deadline
         // once, so a swallowed canonical signature is distinguishable from a
         // propagated one. Production builds do not include the seam.
@@ -178,12 +196,14 @@ impl<'a> Source<'a> {
         let frozen_clock = false;
 
         // A provider read spends the host's GitHub quota as background work:
-        // a read the guard refuses defers this pass and runs nothing. Bound any
-        // rate-limit probe to what remains of this command and source budget,
-        // and re-check both before spawning the provider command.
-        let mut quota_request = gh_quota_request(&self.env, program, args, env, self.root);
-        // The instant the request's finite budget runs out, so a throttle the
-        // child reports after the wait is recorded inside that budget.
+        // a read the guard refuses defers this pass and runs nothing. Bound
+        // token acquisition, any rate-limit probe and any 401 refresh to what
+        // remains of this command and source budget, and re-check both before
+        // spawning the provider command.
+        let mut quota_request = gh_quota_request(program, args, self.root);
+        // The instant the request's finite budget runs out, so token
+        // acquisition, quota admission, post-child throttle recording and any
+        // 401 refresh stay inside that budget.
         let mut quota_deadline = None;
         let effective_budget = if let Some(request) = quota_request.as_mut() {
             if !frozen_clock {
@@ -195,21 +215,35 @@ impl<'a> Source<'a> {
             }
             let command_started = super::budget_now();
             let wall_started = std::time::Instant::now();
-            quota_deadline = orbit_tools::github_quota::gh_request_deadline(request, wall_started);
-            let admitted = orbit_tools::github_quota::admit_gh_request(
+            quota_deadline = orbit_tools::github_quota::gh_request_deadline_now(request);
+            let admitted = orbit_tools::github_auth::bind_gh_environment_by_deadline(
                 &self.env,
-                orbit_tools::github_quota::GithubCaller::Background,
                 request,
-            );
+                quota_deadline,
+            )
+            .and_then(|mut bound| {
+                apply_source_gh_env(&self.env, &mut bound, env);
+                orbit_tools::github_quota::admit_gh_request_by_deadline(
+                    &self.env,
+                    orbit_tools::github_quota::GithubCaller::Background,
+                    &bound,
+                    quota_deadline,
+                )?;
+                Ok(bound)
+            });
             let wall_elapsed = wall_started.elapsed();
             let command_elapsed = super::budget_now()
                 .saturating_duration_since(command_started)
                 .max(wall_elapsed);
             // A refusal the guard counted is delivered as decided, whatever
-            // the clocks read now; a refusal that met a spent budget came back
-            // uncounted as the typed timeout, so the deferral is that budget's.
+            // the clocks read now; binding or a refusal that met a spent
+            // budget came back uncounted as the typed timeout, so the deferral
+            // is that budget's.
             let timed_out = match admitted {
-                Ok(()) => false,
+                Ok(bound) => {
+                    *request = bound;
+                    false
+                }
                 Err(OrbitError::ProcessTimeout { .. }) => true,
                 Err(error) => {
                     return Err(AutomationError::Deferred(
@@ -283,8 +317,23 @@ impl<'a> Source<'a> {
         for arg in args {
             command.arg(arg);
         }
-        for (key, value) in env {
-            command.env(key, value);
+        match quota_request
+            .as_ref()
+            .map(|request| &request.environment_mode)
+        {
+            // A `gh` child gets only its bound environment, never this
+            // process's.
+            Some(orbit_exec::EnvironmentMode::ClearAndSet(pairs)) => {
+                command.env_clear();
+                for (key, value) in pairs {
+                    command.env(key, value);
+                }
+            }
+            _ => {
+                for (key, value) in env {
+                    command.env(key, value);
+                }
+            }
         }
 
         #[cfg(unix)]
@@ -352,6 +401,67 @@ impl<'a> Source<'a> {
                     &failure,
                     quota_deadline,
                 );
+                if !retry {
+                    orbit_tools::github_auth::invalidate_diagnostic_by_deadline(
+                        &self.env,
+                        request,
+                        &failure,
+                        quota_deadline,
+                    )
+                    .map_err(|e| {
+                        AutomationError::Deferred(DeferredReason::EvidenceUnavailable(
+                            e.to_string(),
+                        ))
+                    })?;
+                }
+                if retry {
+                    match orbit_tools::github_auth::retry_diagnostic_by_deadline(
+                        &self.env,
+                        request,
+                        &failure,
+                        quota_deadline,
+                    ) {
+                        Ok(Some(_)) => {
+                            if self.elapsed() >= SOURCE_DEADLINE {
+                                return Err(AutomationError::Deferred(
+                                    DeferredReason::SourceDeadline,
+                                ));
+                            }
+                            let left =
+                                budget.saturating_sub(self.elapsed().saturating_sub(started));
+                            if left.is_zero() {
+                                return Err(AutomationError::Deferred(
+                                    DeferredReason::SourceBudget,
+                                ));
+                            }
+                            return self.capture_attempt(
+                                program,
+                                args,
+                                env,
+                                input,
+                                (left, limit),
+                                false,
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(OrbitError::ProcessTimeout { .. }) => {
+                            return Err(AutomationError::Deferred(
+                                if self.elapsed() >= SOURCE_DEADLINE
+                                    || (!frozen_clock && remaining_source_before <= budget)
+                                {
+                                    DeferredReason::SourceDeadline
+                                } else {
+                                    DeferredReason::SourceBudget
+                                },
+                            ));
+                        }
+                        Err(e) => {
+                            return Err(AutomationError::Deferred(
+                                DeferredReason::EvidenceUnavailable(e.to_string()),
+                            ));
+                        }
+                    }
+                }
             }
             return Err(AutomationError::Deferred(
                 DeferredReason::EvidenceUnavailable(format!(
@@ -477,43 +587,39 @@ impl<'a> Source<'a> {
     }
 }
 
-/// The request the host's GitHub quota guard reads for a `gh` command: the
-/// child inherits this process's environment plus `env`, in `root`. `None`
-/// for any other program.
-fn gh_quota_request(
-    process_env: &Env,
-    program: &str,
-    args: &[&str],
-    env: &[(&str, &str)],
-    root: &Path,
-) -> Option<orbit_exec::ExecRequest> {
+/// The unbound `gh` request a source command starts from; `capture_attempt`
+/// sets its finite budget, binds its cleared environment inside that budget,
+/// and applies any caller-supplied non-allowlisted `env` pairs before
+/// admission. `None` for any other program.
+fn gh_quota_request(program: &str, args: &[&str], root: &Path) -> Option<orbit_exec::ExecRequest> {
     if program != "gh" {
         return None;
     }
-    let environment_mode = if env.is_empty() {
-        orbit_exec::EnvironmentMode::Inherit
-    } else {
-        let mut merged = process_env
-            .vars()
-            .filter_map(|(name, value)| {
-                Some((name.to_str()?.to_owned(), value.to_str()?.to_owned()))
-            })
-            .collect::<Vec<_>>();
+    let mut request = orbit_tools::github_cli::gh_exec_request(
+        args.iter().map(|arg| (*arg).to_string()).collect(),
+        Some(root.to_string_lossy().into_owned()),
+        0,
+    );
+    request.timeout_ms = None;
+    Some(request)
+}
+
+fn apply_source_gh_env(
+    process_env: &Env,
+    request: &mut orbit_exec::ExecRequest,
+    env: &[(&str, &str)],
+) {
+    if let orbit_exec::EnvironmentMode::ClearAndSet(pairs) = &mut request.environment_mode {
         for (key, value) in env {
-            merged.retain(|(name, _)| name != key);
-            merged.push(((*key).to_string(), (*value).to_string()));
+            if process_env.github_app().is_some()
+                && orbit_tools::github_auth::GH_ALLOWLIST.contains(key)
+            {
+                continue;
+            }
+            pairs.retain(|(name, _)| name != key);
+            pairs.push(((*key).to_string(), (*value).to_string()));
         }
-        orbit_exec::EnvironmentMode::ClearAndSet(merged)
-    };
-    Some(orbit_exec::ExecRequest {
-        program: program.to_string(),
-        args: args.iter().map(|arg| (*arg).to_string()).collect(),
-        current_dir: Some(root.to_string_lossy().into_owned()),
-        timeout_ms: None,
-        stdin_mode: orbit_exec::StdinMode::Null,
-        environment_mode,
-        debug: false,
-    })
+    }
 }
 
 fn command_line(program: &str, args: &[&str]) -> String {

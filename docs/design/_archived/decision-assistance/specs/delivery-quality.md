@@ -1,7 +1,6 @@
 ---
 title: "Proposal: delivery-quality grader"
 owner: codex
-last_updated: 2026-11-01
 last_validated: 2026-11-01
 status: Deprecated
 feature: decision-assistance
@@ -9,6 +8,7 @@ doc_role: spec
 type: design
 summary: "Proposed advisory grading of delivered code across six evidence-backed dimensions, with independent calibration before use."
 tags: [decision-assistance, agent-scorecards]
+created_date: 2026-10-29
 ---
 
 # Proposal: delivery-quality grader

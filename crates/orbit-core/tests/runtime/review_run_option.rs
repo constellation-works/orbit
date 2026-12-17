@@ -12,7 +12,7 @@ use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
@@ -44,11 +44,7 @@ fn git(cwd: &Path, args: &[&str]) {
 /// `shipped_jobs` deploys the catalog and a worker that cannot start, so an
 /// admitted submission persists its run and then fails at startup without
 /// launching anything.
-pub(super) fn open(
-    ship_mode: ShipMode,
-    config: &str,
-    shipped_jobs: bool,
-) -> (TempDir, OrbitRuntime) {
+pub(super) fn open(ship_mode: ShipMode, config: &str, shipped_jobs: bool) -> (TempDir, Run) {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let repo = root.path().join("repo");
@@ -64,6 +60,7 @@ pub(super) fn open(
     std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
     if shipped_jobs {
         orbit_core::bootstrap::init::init_workspace_at_root(
+            &orbit_common::Env::capture(),
             &global,
             orbit_core::bootstrap::init::InitOptions {
                 global_only: true,
@@ -86,14 +83,16 @@ pub(super) fn open(
         ship_mode,
         base_branch: Some("main".to_string()),
     };
-    let runtime = OrbitRuntime::from_roots_with_binding(&global, &repo.join(".orbit"), binding)
-        .unwrap()
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots_with_binding(&global, &repo.join(".orbit"), binding)
+            .unwrap(),
+        super::dispatch_admission::PressureProbe::calm(),
+    );
     (root, runtime)
 }
 
 fn ship(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     mode: ShipMode,
     review: Option<ReviewLayer>,
 ) -> Result<orbit_core::app::run::PipelineInvokeResult, OrbitError> {
@@ -117,7 +116,7 @@ fn ship(
 }
 
 fn drain(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     review: Option<ReviewLayer>,
 ) -> Result<orbit_core::app::run::PipelineInvokeResult, OrbitError> {
     orbit_core::app::run::submit_workspace_auto_run(
@@ -149,7 +148,7 @@ fn refusal(result: Result<orbit_core::app::run::PipelineInvokeResult, OrbitError
 
 /// The newest run of `job`: an admitted submission whose worker could not
 /// start still persisted it.
-fn submitted(runtime: &OrbitRuntime, job: &str) -> String {
+fn submitted(runtime: &Run, job: &str) -> String {
     orbit_core::app::run::list_job_runs(
         runtime,
         JobRunListParams {
@@ -165,21 +164,21 @@ fn submitted(runtime: &OrbitRuntime, job: &str) -> String {
     .run_id
 }
 
-fn layer(runtime: &OrbitRuntime, run_id: &str) -> Value {
-    orbit_core::app::review::run_review_layer(runtime, run_id).unwrap()
+fn layer(runtime: &Run, run_id: &str) -> Value {
+    orbit_core::app::review::run_review_layer(runtime.stored(), run_id).unwrap()
 }
 
-fn runs(runtime: &OrbitRuntime) -> usize {
+fn runs(runtime: &Run) -> usize {
     orbit_core::app::run::list_job_runs(runtime, JobRunListParams::default())
         .unwrap()
         .len()
 }
 
 /// A running drain carrying `input`, as a live window's coordinator does.
-fn running_drain(runtime: &OrbitRuntime, input: Value) -> String {
+fn running_drain(runtime: &Run, input: Value) -> String {
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(

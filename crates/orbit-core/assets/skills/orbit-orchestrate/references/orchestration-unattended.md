@@ -18,10 +18,15 @@ To split work across machines so task IDs and schedules never collide, see
 ## Unattended shipping
 
 An `orbit run auto` drain ships without a human watching: it admits the ready
-backlog for its window, one workspace per drain, and never grants `--complete`
-unless the operator passed it. No routine ships work; the retired `ship-sweep`
-routine and command are gone, and a workspace still holding the routine loads it,
-warns, and never runs it. Before leaving a drain unattended:
+backlog for its window, one workspace per drain. A manual drain requires the
+operator to pass `--complete` for completion.
+
+An enabled standing-drain keeper
+can separately submit drains with `workflow.standing_drain.complete`,
+`approve_proposed` and `auto_fix` (each default false); enabling it does not
+authorize an operator action. The retired `ship-sweep` routine and command are
+gone; a workspace still holding the routine loads it, warns, and never runs it.
+Before leaving a drain unattended:
 
 - Confirm the registered workspace base branch (else `workflow.base_branch`) points where PRs should land.
 - Enable worktree GC first; unattended shipping fills a disk with abandoned

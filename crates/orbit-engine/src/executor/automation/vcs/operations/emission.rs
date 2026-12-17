@@ -7,19 +7,18 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::super::completion_deadline::Deadline;
+use super::MAX_WORKFLOW_SOURCE_BYTES;
+use super::input::{number, required_string, same, text};
 use super::prerequisite::{
     PullRequestSelector, api, complete_list, gate_passed, gate_present, poll_interval_ms, snapshot,
     unreadable,
 };
 use super::workflow_dependency::job_names;
-use super::{
-    MAX_WORKFLOW_SOURCE_BYTES,
-    input::{number, required_string, same, text},
-};
+use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::completion_deadline::Deadline;
 
 fn git(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     args: &[&str],
@@ -143,7 +142,7 @@ fn emitted(source: &str, branch: &str) -> Result<Vec<String>, OrbitError> {
 }
 
 fn sources(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     commit: &str,
@@ -216,7 +215,7 @@ fn sources(
 /// Derive evidence exclusively from authenticated provider reads and freshly
 /// fetched Git. The operation is private to deterministic owner automation.
 pub(super) fn evidence(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
@@ -305,7 +304,7 @@ pub(super) fn evidence(
     if lease.split_whitespace().next() != Some(head) {
         return Err(unreadable("emission remote head lease"));
     }
-    super::super::git::fetch_remote_base(process_env, workspace, base)?;
+    crate::executor::automation::vcs::git::fetch_remote_base(process_env, workspace, base)?;
     let base_sha = git(
         process_env,
         deadline,
@@ -517,7 +516,10 @@ pub(super) fn evidence(
 
 /// All exact current-policy contexts must actually succeed on the new head.
 /// This is observation, never permission to repeat a provider mutation.
-pub(super) fn observe(process_env: &orbit_common::Env, input: &Value) -> Result<Value, OrbitError> {
+pub(super) fn observe(
+    process_env: &dyn VcsEnvironment,
+    input: &Value,
+) -> Result<Value, OrbitError> {
     let proof = &input["evidence"];
     let workspace = Path::new(required_string(input, "workspace_path")?);
     let deadline = Deadline::from_input(input)?;
@@ -621,7 +623,7 @@ pub(super) fn observe(process_env: &orbit_common::Env, input: &Value) -> Result<
 
 /// Identity and revision of each active policy source, not just its names.
 fn policy_revisions(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     policy: &Value,
@@ -663,7 +665,7 @@ fn policy_revisions(
 /// A verified base-only head still owes today's exact effective policy gates.
 /// This read also covers externally requested updates without our reservation.
 pub(super) fn current_gates(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);

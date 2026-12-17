@@ -17,11 +17,11 @@
 //! or the legacy `refs/orbit/automation/<attempt id>` pins earlier releases
 //! wrote into one shared namespace, which no owner can prove are its own.
 
-use orbit_automation::{
-    AutomationError, DeferredReason, automation_error_to_orbit, delivery::digest,
-};
+use orbit_automation::delivery::digest;
+use orbit_automation::{AutomationError, DeferredReason, automation_error_to_orbit};
 use orbit_common::OrbitError;
-use orbit_types::workflow::automation::{AutomationState, members::MemberAttempt};
+use orbit_types::workflow::automation::AutomationState;
+use orbit_types::workflow::automation::members::MemberAttempt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -29,14 +29,17 @@ use std::ops::ControlFlow;
 use std::path::Path;
 
 use super::consumer_states;
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::runtime::Stored;
 use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
 
 /// The shared namespace releases before owner scoping pinned attempts in.
 /// Counted and retained by cleanup; never written or deleted here.
+// compat-until: 2026-11-04 (910c417453d2, ORB-14164)
 const LEGACY_NAMESPACE: &str = "refs/orbit/automation/";
+
 const OWNED_NAMESPACE: &str = "refs/orbit/pins/v1/";
+
 const OWNER_RECORDS: &str = "refs/orbit/pin-owners/v1/";
 
 /// Unreferenced pins deleted per `update-ref --stdin` transaction: about
@@ -63,12 +66,13 @@ pub(crate) struct Owner {
 impl Owner {
     /// This runtime's owner. Any identity that cannot be resolved refuses
     /// rather than falling back to a namespace another owner could share.
-    pub(crate) fn of(runtime: &OrbitRuntime, source: &Source) -> Result<Self, AutomationError> {
+    pub(crate) fn of(runtime: &Stored, source: &Source) -> Result<Self, AutomationError> {
         let machine = runtime
             .automation_machine_identity()
             .ok_or_else(|| unproven("no registered machine identity"))?;
-        let workspace = runtime.workspace_id().map_err(unproven)?;
+        let workspace = runtime.base().workspace_id().map_err(unproven)?;
         let root = runtime
+            .base()
             .global_root()
             .canonicalize()
             .map_err(|error| unproven(format!("the Orbit root does not resolve: {error}")))?;
@@ -160,7 +164,7 @@ struct Inventory {
 impl Inventory {
     /// Every consumer this owner's evaluations write, read in bounded pages to
     /// exhaustion, and every pending or running pilot run of its workspace.
-    fn read(runtime: &OrbitRuntime, owner: &Owner) -> Result<Self, OrbitError> {
+    fn read(runtime: &Stored, owner: &Owner) -> Result<Self, OrbitError> {
         let mut inventory = Self::default();
         let store = runtime.sqlite_store()?;
         let prefix = owner.consumers();
@@ -182,8 +186,8 @@ impl Inventory {
         for job in [
             "task_pilot_pipeline",
             "task_triage_pipeline",
-            crate::application::contracts::FINDING_VERIFICATION_JOB,
-            crate::application::contracts::ESCALATION_TRIAGE_JOB,
+            crate::app::task::FINDING_VERIFICATION_JOB,
+            crate::app::task::ESCALATION_TRIAGE_JOB,
         ] {
             for run in runtime
                 .stores()
@@ -374,13 +378,10 @@ pub(crate) fn release(
 #[cfg(feature = "test-support")]
 /// Pin `attempt`'s frozen source in this runtime's own namespace, exactly as
 /// admission does, and return the ref.
-pub fn pin_attempt_source(
-    runtime: &OrbitRuntime,
-    attempt: &MemberAttempt,
-) -> Result<String, OrbitError> {
+pub fn pin_attempt_source(runtime: &Stored, attempt: &MemberAttempt) -> Result<String, OrbitError> {
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().environment().delivery_environment(),
     );
     Owner::of(runtime, &source)
         .and_then(|owner| pin(&source, &owner, attempt))
@@ -400,19 +401,20 @@ pub fn pin_attempt_source(
 /// lock keeps this root's own evaluations out meanwhile. Any inventory
 /// failure deletes nothing.
 pub fn release_unreferenced_attempt_pins(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
 ) -> Result<AttemptPinCleanup, OrbitError> {
-    let Some(_lock) = try_acquire_routine_sweep_lock(&runtime.global_root().join("state"))? else {
+    let Some(_lock) = try_acquire_routine_sweep_lock(&runtime.base().global_root().join("state"))?
+    else {
         return Err(OrbitError::InvalidInput(
             "the routine sweep lock is busy; retry --fix-automation-pins when it is available"
                 .into(),
         ));
     };
 
-    let root = &runtime.paths().repo_root;
+    let root = &runtime.base().paths().repo_root;
     let owner = Owner::of(
         runtime,
-        &Source::new(root, runtime.execution_env_policy().process_env()),
+        &Source::new(root, runtime.base().environment().delivery_environment()),
     )
     .map_err(automation_error_to_orbit)?;
     let namespace = owner.namespace().map_err(automation_error_to_orbit)?;
@@ -424,7 +426,7 @@ pub fn release_unreferenced_attempt_pins(
     for (refname, _) in top_level_refs(
         root,
         LEGACY_NAMESPACE,
-        runtime.execution_env_policy().process_env(),
+        runtime.base().environment().delivery_environment(),
     )? {
         match refname.strip_prefix(LEGACY_NAMESPACE) {
             Some(id) if orbit_types::identity::is_lower_sha256_hex(id) => {
@@ -434,7 +436,7 @@ pub fn release_unreferenced_attempt_pins(
         }
     }
     let own_record = owner.record_ref().map_err(automation_error_to_orbit)?;
-    cleanup.foreign_owners = Source::new(root, runtime.execution_env_policy().process_env())
+    cleanup.foreign_owners = Source::new(root, runtime.base().environment().delivery_environment())
         .git(&["for-each-ref", "--format=%(refname)", OWNER_RECORDS])
         .map_err(automation_error_to_orbit)?
         .lines()
@@ -445,7 +447,7 @@ pub fn release_unreferenced_attempt_pins(
     for (refname, object) in top_level_refs(
         root,
         &namespace,
-        runtime.execution_env_policy().process_env(),
+        runtime.base().environment().delivery_environment(),
     )? {
         match refname.strip_prefix(namespace.as_str()) {
             Some(id) if orbit_types::identity::is_lower_sha256_hex(id) => {
@@ -456,7 +458,7 @@ pub fn release_unreferenced_attempt_pins(
     }
 
     if let Err(error) = proved(
-        &Source::new(root, runtime.execution_env_policy().process_env()),
+        &Source::new(root, runtime.base().environment().delivery_environment()),
         &owner,
     ) {
         cleanup.refused = Some(error.to_string());
@@ -486,7 +488,7 @@ pub fn release_unreferenced_attempt_pins(
         // One transaction: either every pin in the chunk still named its
         // listed commit and is gone, or none was deleted and each is retried
         // alone so one moved ref cannot keep the rest.
-        if Source::new(root, runtime.execution_env_policy().process_env())
+        if Source::new(root, runtime.base().environment().delivery_environment())
             .git_with_input(&["update-ref", "--stdin"], instructions.as_bytes())
             .is_ok()
         {
@@ -497,7 +499,7 @@ pub fn release_unreferenced_attempt_pins(
         }
         for (refname, object) in chunk {
             match delete(
-                &Source::new(root, runtime.execution_env_policy().process_env()),
+                &Source::new(root, runtime.base().environment().delivery_environment()),
                 refname,
                 object,
             ) {

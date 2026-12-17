@@ -1,7 +1,7 @@
 use orbit_common::OrbitError;
 use std::sync::Mutex;
 
-use super::super::manager::{ClockCommandRunner, ManagerCommand, ManagerCommandOutput};
+use crate::manager::{ClockCommandRunner, ManagerCommand, ManagerCommandOutput};
 
 pub(super) struct MockRunner {
     results: Mutex<Vec<Result<bool, OrbitError>>>,

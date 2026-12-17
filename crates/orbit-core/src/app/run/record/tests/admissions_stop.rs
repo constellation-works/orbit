@@ -12,7 +12,7 @@ use super::run::{
 use crate::app::run::DrainAdmissionsStopOutcome;
 use crate::app::run::DrainAdmissionsStopRequest;
 use crate::app::run::record::state_write::set_run_state_write_hook;
-use crate::application::run_isolated_test;
+use crate::runtime::run_isolated_test;
 
 fn request() -> DrainAdmissionsStopRequest<'static> {
     DrainAdmissionsStopRequest {
@@ -43,13 +43,14 @@ fn admissions_stop_initialization_preserves_worker_checkpoint_and_merges_control
         set_run_state_write_hook(move || {
             assert!(!observed.replace(true), "NoState seam must run once");
             assert!(
-                crate::app::run::read_run_state(&worker, &run_id)
+                crate::app::run::read_run_state(worker.stored(), &run_id)
                     .unwrap()
                     .is_none()
             );
             if let Some(state) = progress {
                 assert!(
                     worker
+                        .stored()
                         .stores()
                         .jobs()
                         .initialize_run_state(&run_id, &state)
@@ -62,7 +63,7 @@ fn admissions_stop_initialization_preserves_worker_checkpoint_and_merges_control
         assert!(reached.get(), "force the NoState initialization window");
         assert_eq!(result.outcome, DrainAdmissionsStopOutcome::Stopped);
         assert_eq!(result.coordinators.len(), 1);
-        let state = crate::app::run::read_run_state(&runtime, &run.run_id)
+        let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
             .unwrap()
             .unwrap();
         let stop = state.pull_drain.drain_admissions_stop.as_ref().unwrap();
@@ -83,7 +84,7 @@ fn admissions_stop_initialization_preserves_worker_checkpoint_and_merges_control
             DrainAdmissionsStopOutcome::Unchanged
         );
         assert_eq!(
-            crate::app::run::read_run_state(&runtime, &run.run_id)
+            crate::app::run::read_run_state(runtime.stored(), &run.run_id)
                 .unwrap()
                 .unwrap(),
             state
@@ -108,13 +109,14 @@ fn admissions_stop_initialization_refuses_concurrent_terminalization() {
             let progress = checkpoint.clone();
             set_run_state_write_hook(move || {
                 assert!(
-                    crate::app::run::read_run_state(&worker, &run_id)
+                    crate::app::run::read_run_state(worker.stored(), &run_id)
                         .unwrap()
                         .is_none()
                 );
                 if let Some(state) = progress {
                     assert!(
                         worker
+                            .stored()
                             .stores()
                             .jobs()
                             .initialize_run_state(&run_id, &state)
@@ -123,6 +125,7 @@ fn admissions_stop_initialization_refuses_concurrent_terminalization() {
                 }
                 assert!(
                     worker
+                        .stored()
                         .stores()
                         .jobs()
                         .finalize_job_run(&run_id, terminal, Utc::now(), None)
@@ -137,13 +140,13 @@ fn admissions_stop_initialization_refuses_concurrent_terminalization() {
                 "fresh terminal state must refuse admissions stop: {error}"
             );
             assert_eq!(
-                crate::app::run::get_job_run_backend(&runtime, &run.run_id)
+                crate::app::run::get_job_run_backend(runtime.stored(), &run.run_id)
                     .unwrap()
                     .unwrap()
                     .state,
                 terminal
             );
-            let state = crate::app::run::read_run_state(&runtime, &run.run_id)
+            let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
                 .unwrap()
                 .unwrap();
             assert!(

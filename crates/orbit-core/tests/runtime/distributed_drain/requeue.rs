@@ -26,13 +26,14 @@ fn requeue_ignores_a_colliding_owner_run_for_a_settled_follower() {
     assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
     let owner = &pair.wire.owner;
     let jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
     let unrelated = jobs
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
         .unwrap();
     owner
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -41,7 +42,7 @@ fn requeue_ignores_a_colliding_owner_run_for_a_settled_follower() {
                     "UPDATE job_runs SET run_id = ?1 WHERE workspace_id = ?2 AND run_id = ?3",
                     [
                         leaf.as_str(),
-                        owner.workspace_id().unwrap().as_str(),
+                        owner.base().workspace_id().unwrap().as_str(),
                         unrelated.run_id.as_str(),
                     ],
                 )
@@ -70,7 +71,7 @@ fn requeue_ignores_a_colliding_owner_run_for_a_settled_follower() {
                         }),
                     });
             }
-            orbit_core::app::run::write_run_state(owner, &leaf, &state).unwrap();
+            orbit_core::app::run::write_run_state(owner.stored(), &leaf, &state).unwrap();
         }
         let requeued = requeue(owner, &task_id).unwrap_or_else(|error| panic!(
             "ORB-16822: {publication} owner run must never stand in for a settled follower leaf: {error}"
@@ -78,7 +79,7 @@ fn requeue_ignores_a_colliding_owner_run_for_a_settled_follower() {
         assert_eq!(pair.owner_status(&task_id), "backlog");
         assert_eq!(requeued["resumes"], Value::Null, "{requeued}");
         assert_eq!(
-            task::get_task(owner, &task_id)
+            task::get_task(owner.stored(), &task_id)
                 .unwrap()
                 .job_run_machine
                 .unwrap()
@@ -106,7 +107,7 @@ fn requeue_ignores_a_colliding_owner_run_for_a_settled_follower() {
     }
 }
 
-fn requeue(owner: &OrbitRuntime, task: &str) -> Result<Value, OrbitError> {
+fn requeue(owner: &Run, task: &str) -> Result<Value, OrbitError> {
     orbit_core::test_support::EngineHost::new(owner).run_tool_with_context(
         "orbit.task.requeue",
         json!({"id": task, "reason": "retry after the delivery stops"}),
@@ -134,8 +135,8 @@ fn requeue_names_the_live_run_or_pr_pipeline() {
     let owner = &pair.wire.owner;
     pair.leaf_fails_with(&leaf, "candidate implementation failed");
     let refused = |check: &str, run: &str| {
-        let before = task::get_task(owner, &task).unwrap();
-        let history = task::get_task_history(owner, &task).unwrap();
+        let before = task::get_task(owner.stored(), &task).unwrap();
+        let history = task::get_task_history(owner.stored(), &task).unwrap();
         let error = requeue(owner, &task)
             .expect_err("delivery must stop first")
             .to_string();
@@ -144,10 +145,13 @@ fn requeue_names_the_live_run_or_pr_pipeline() {
             "ORB-16822: the refusal must identify the {check} and its run {run}: {error}"
         );
         assert_eq!(
-            task::get_task(owner, &task).unwrap().updated_at,
+            task::get_task(owner.stored(), &task).unwrap().updated_at,
             before.updated_at
         );
-        assert_eq!(task::get_task_history(owner, &task).unwrap(), history);
+        assert_eq!(
+            task::get_task_history(owner.stored(), &task).unwrap(),
+            history
+        );
         assert_eq!(pair.owner_status(&task), "blocked");
     };
     pair.pass(&drain);
@@ -162,8 +166,8 @@ fn requeue_names_the_live_run_or_pr_pipeline() {
         None,
     ] {
         let jobs = orbit_core::runtime::JobRuns::shared(
-            owner.sqlite_store().unwrap(),
-            owner.workspace_id().unwrap(),
+            owner.stored().sqlite_store().unwrap(),
+            owner.base().workspace_id().unwrap(),
         )
         .with_execution_location(location.clone());
         let local = jobs
@@ -187,7 +191,9 @@ fn requeue_names_the_live_run_or_pr_pipeline() {
             )
             .unwrap();
         assert_eq!(
-            task::get_task(owner, &task).unwrap().job_run_machine,
+            task::get_task(owner.stored(), &task)
+                .unwrap()
+                .job_run_machine,
             location
         );
         refused("its run", &local.run_id);

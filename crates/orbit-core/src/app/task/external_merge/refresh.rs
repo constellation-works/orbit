@@ -20,9 +20,10 @@ use std::collections::HashMap;
 use super::candidate::refresh_candidate;
 use super::land::open_delivery_pull_request;
 use super::land::{OpenDelivery, TASK_LANDING_REFUSED, ensure_delivery_target_branch};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
+use crate::runtime::Host;
+use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -39,6 +40,10 @@ const REFRESH_TOOL_STEP: &str = "workflow.refresh";
 
 /// The audit step the delivery pipeline's base-inherited refresh names.
 const PIPELINE_REFRESH_STEP: &str = "pipeline.base_inherited_refresh";
+
+/// The audit step an `--auto-fix` drain's refresh of a stopped delivery
+/// names, once the base failure its head inherited has cleared.
+const DRAIN_INHERITED_REFRESH_STEP: &str = "drain.inherited_refresh";
 
 /// Outcome of refreshing a task's open delivery pull request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -84,7 +89,7 @@ pub(crate) struct OpenDeliveryHead<'a> {
 /// head, in newest-first order. Completion independently checks each edge
 /// against Git before using it as delivery evidence.
 pub(crate) fn audited_delivery_refreshes(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     pr_number: &str,
     head_branch: &str,
@@ -95,7 +100,7 @@ pub(crate) fn audited_delivery_refreshes(
     let mut filter = AuditEventFilter {
         target_type: Some("pull_request".into()),
         target_id: Some(pr_number.into()),
-        workspace_id: Some(rt.workspace_id()?),
+        workspace_id: Some(rt.base().workspace_id()?),
         role: Some("system".into()),
         status: Some(AuditEventStatus::Success),
         limit: 100,
@@ -167,12 +172,12 @@ pub(crate) fn audited_delivery_refreshes(
 /// conflicting paths, or forge refusal) is an [`OrbitError::PolicyDenied`]
 /// starting with `TASK_REFRESH_REFUSED` and leaves the branch unchanged.
 pub fn refresh_task_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Host,
     id: &str,
     actor: Option<&str>,
 ) -> Result<TaskPullRequestRefresh, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
-    let task = task::get_task(rt, id)?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let task = task::get_task(rt.stored(), id)?;
     if !matches!(task.status, TaskStatus::Review | TaskStatus::Blocked) {
         return Err(refresh_refused(
             id,
@@ -182,9 +187,9 @@ pub fn refresh_task_pull_request(
             ),
         ));
     }
-    let carried = crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?;
-    let candidate =
-        refresh_candidate(rt, task, &carried).map_err(|reason| refresh_refused(id, reason))?;
+    let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
+    let candidate = refresh_candidate(rt.stored(), task, &carried)
+        .map_err(|reason| refresh_refused(id, reason))?;
 
     let (number, expected_base) = match open_delivery_pull_request(rt, &candidate)
         .map_err(|error| remap_landing_refusal(id, error))?
@@ -207,7 +212,7 @@ pub fn refresh_task_pull_request(
         }
     };
 
-    let repo_root = rt.paths().repo_root.clone();
+    let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.task_pr_forge();
     let Some(blockers) = forge.pull_request_required_checks(&repo_root, number)? else {
         return Err(refresh_refused(
@@ -291,11 +296,37 @@ pub fn refresh_task_pull_request(
 /// write itself is [`refresh_open_delivery_head`], the operation
 /// behind `orbit.workflow` action `refresh`.
 pub(crate) fn refresh_run_delivery_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Host,
     request: &DeliveryRefreshRequest,
 ) -> Result<PullRequestRefreshOutcome, OrbitError> {
+    refresh_pinned_delivery_pull_request(rt, request, PIPELINE_REFRESH_STEP)
+}
+
+/// [ORB-36562] Refresh the open delivery pull request of a stopped delivery
+/// whose head failed only as its base did, once an `--auto-fix` drain has
+/// seen that base turn green. `request.run_id` is the drain run.
+///
+/// The same authority gate as [`refresh_run_delivery_pull_request`]: the
+/// owning host, a non-terminal task, and the open pull request at exactly
+/// the pinned head, head branch and base branch. The audit rows name the
+/// drain's step, so a later completion can adopt the refreshed head as an
+/// Orbit-audited clean refresh.
+pub(crate) fn refresh_held_delivery_pull_request(
+    rt: &Host,
+    request: &DeliveryRefreshRequest,
+) -> Result<PullRequestRefreshOutcome, OrbitError> {
+    refresh_pinned_delivery_pull_request(rt, request, DRAIN_INHERITED_REFRESH_STEP)
+}
+
+/// The gate both pinned refreshes share; every refusal is a
+/// [`PullRequestRefreshOutcome::Refused`] and changes nothing.
+fn refresh_pinned_delivery_pull_request(
+    rt: &Host,
+    request: &DeliveryRefreshRequest,
+    step: &str,
+) -> Result<PullRequestRefreshOutcome, OrbitError> {
     let refused = |reason: String| Ok(PullRequestRefreshOutcome::Refused { reason });
-    if rt.role().is_worker() {
+    if rt.base().role().is_worker() {
         return refused(
             "a claimed worker cannot refresh a delivery pull request; the owning host does"
                 .to_string(),
@@ -304,12 +335,12 @@ pub(crate) fn refresh_run_delivery_pull_request(
     let Some(primary) = request.task_ids.iter().min() else {
         return refused("the request names no task".to_string());
     };
-    let task = task::get_task(rt, primary)?;
+    let task = task::get_task(rt.stored(), primary)?;
     if task.status.is_terminal() {
         return refused(format!("task '{primary}' is '{}'", task.status));
     }
     let number = request.pr_number;
-    let repo_root = rt.paths().repo_root.clone();
+    let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.task_pr_forge();
     let Some(blockers) = forge.pull_request_required_checks(&repo_root, number)? else {
         return refused(format!("pull request #{number} is not open"));
@@ -344,18 +375,19 @@ pub(crate) fn refresh_run_delivery_pull_request(
             previous_head: &request.expected_head_sha,
         },
         Some(&request.run_id),
-        PIPELINE_REFRESH_STEP,
+        step,
     )
 }
 
-/// The one refresh operation behind `orbit.workflow` action `refresh`
-/// and the delivery pipeline's base-inherited refresh [ORB-26860]: merge
+/// The one refresh operation behind `orbit.workflow` action `refresh`,
+/// the delivery pipeline's base-inherited refresh [ORB-26860] and a drain's
+/// refresh of a stopped delivery whose inherited failure cleared: merge
 /// the tip of `base_branch` into pull request `number`'s head
 /// (`previous_head` on `head_branch`) as one conflict-free merge commit,
 /// recording `pr_refresh` audit rows before and after. Callers own the
 /// authority gate.
 pub(crate) fn refresh_open_delivery_head(
-    rt: &OrbitRuntime,
+    rt: &Host,
     id: &str,
     head: OpenDeliveryHead<'_>,
     actor: Option<&str>,
@@ -367,7 +399,7 @@ pub(crate) fn refresh_open_delivery_head(
         base_branch,
         previous_head,
     } = head;
-    let repo_root = rt.paths().repo_root.clone();
+    let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.task_pr_forge();
     let pull_request = number.to_string();
     let request_detail = json!({
@@ -380,7 +412,7 @@ pub(crate) fn refresh_open_delivery_head(
         "head_sha": previous_head,
     });
     record_refresh_audit(
-        rt,
+        rt.stored(),
         id,
         &pull_request,
         "requested",
@@ -426,7 +458,7 @@ pub(crate) fn refresh_open_delivery_head(
         ),
     };
     record_refresh_outcome(
-        rt,
+        rt.stored(),
         id,
         &pull_request,
         phase,
@@ -440,7 +472,7 @@ pub(crate) fn refresh_open_delivery_head(
 /// validation ran. Their publication edge is the proof completion
 /// subsequently accepted the exact merge.
 fn pipeline_refresh_has_delivery_evidence(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     pr_number: &str,
     detail: &Value,
@@ -492,7 +524,7 @@ fn merged_fields(mut request: Value, detail: Value) -> Value {
 }
 
 fn record_refresh_outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     pull_request: &str,
     phase: &str,
@@ -512,14 +544,14 @@ fn record_refresh_outcome(
 }
 
 fn record_refresh_audit(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     pull_request: &str,
     phase: &str,
     status: AuditEventStatus,
     detail: Value,
 ) -> Result<(), OrbitError> {
-    let workspace_id = runtime.workspace_id().ok();
+    let workspace_id = runtime.base().workspace_id().ok();
     record_system_audit_event(
         runtime,
         SystemAuditEvent {

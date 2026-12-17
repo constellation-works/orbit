@@ -2,7 +2,6 @@
 //! refuses to open it, while `orbit_cmd::migrate_dry_run_at` still inspects it.
 //! A build that is not the installed orbit cannot migrate the layout past it.
 
-use orbit_core::runtime::OrbitRuntime;
 use std::fs;
 
 #[test]
@@ -27,7 +26,7 @@ fn workspace_layout_newer_than_binary_refuses_to_open() {
     )
     .expect("write writer record");
 
-    let Err(error) = OrbitRuntime::from_roots(&global_root, &workspace_root) else {
+    let Err(error) = orbit_core::composition::from_roots(&global_root, &workspace_root) else {
         panic!("open must refuse a newer layout");
     };
     let message = error.to_string();
@@ -40,7 +39,8 @@ fn workspace_layout_newer_than_binary_refuses_to_open() {
 
     // The dry-run surface still inspects it and flags the mismatch.
     let status =
-        orbit_cmd::migrate_dry_run_at(&global_root, &workspace_root).expect("dry run status");
+        orbit_cmd::migrate_dry_run_at(&orbit_common::Env::capture(), &global_root, &workspace_root)
+            .expect("dry run status");
     assert_eq!(status.layout_version, 99);
     assert!(status.newer_than_binary());
     assert!(status.pending_layout.is_empty());

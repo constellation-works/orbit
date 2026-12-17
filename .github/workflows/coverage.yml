@@ -146,6 +146,13 @@ jobs:
       # apply. Under libtest, a binary's tests shared one process: a sibling's
       # fork could hold a freshly written executable open (ETXTBSY).
       - name: Collect workspace coverage
+        env:
+          # [ORB-35364] Override cargo-llvm-cov's default `orbit-%p-%Nm.profraw`
+          # template so nextest's per-test processes pool into at most 8 files
+          # per instrumented binary instead of thousands of per-PID files.
+          # Preserves `target/llvm-cov-target/` and the `orbit-` prefix so
+          # `cargo llvm-cov report` and `[ORB-24096]` recovery work unchanged.
+          LLVM_PROFILE_FILE_NAME: orbit-%8m.profraw
         run: |
           echo "Disk before coverage collection:"
           df -h /
@@ -155,8 +162,18 @@ jobs:
       - name: Report disk after coverage collection
         if: always()
         run: |
+          set -euo pipefail
           echo "Disk after coverage collection:"
           df -h /
+          if [ -d target/llvm-cov-target ]; then
+            du -sh target/llvm-cov-target
+            profraw_count="$(find target/llvm-cov-target -name '*.profraw' -type f | wc -l)"
+            profraw_bytes="$(find target/llvm-cov-target -name '*.profraw' -type f -printf '%s\n' | awk '{sum += $1} END {printf "%.0f", sum + 0}')"
+            profraw_human="$(numfmt --to=iec-i --suffix=B "$profraw_bytes" 2>/dev/null || echo "${profraw_bytes} B")"
+            echo "profraw files: count=${profraw_count} size=${profraw_human} (${profraw_bytes} bytes)"
+          else
+            echo "target/llvm-cov-target: not present"
+          fi
 
       # [ORB-24096] When a `.profraw` is left truncated (for example, a test
       # process killed while LLVM writes its profile at exit), `llvm-profdata

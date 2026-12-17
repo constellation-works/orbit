@@ -92,7 +92,9 @@ fn clock_records_canonical_forecasts_without_endpoint_reads() {
             completed(&fixture, now - Duration::days(1));
             forecast_tick(&fixture, now, false);
             assert!(
-                backlog_forecasts(&fixture.runtime, 10).unwrap().is_empty(),
+                backlog_forecasts(fixture.runtime.stored(), 10)
+                    .unwrap()
+                    .is_empty(),
                 "empty backlog"
             );
 
@@ -107,11 +109,13 @@ fn clock_records_canonical_forecasts_without_endpoint_reads() {
             .unwrap();
             forecast_tick(&fixture, now, true);
             assert!(
-                backlog_forecasts(&fixture.runtime, 10).unwrap().is_empty(),
+                backlog_forecasts(fixture.runtime.stored(), 10)
+                    .unwrap()
+                    .is_empty(),
                 "dry run"
             );
             forecast_tick(&fixture, now, false);
-            let rows = backlog_forecasts(&fixture.runtime, 10).unwrap();
+            let rows = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
             assert_eq!(
                 rows.len(),
                 1,
@@ -170,9 +174,14 @@ fn clock_records_canonical_forecasts_without_endpoint_reads() {
                 predictions[0]["predicted_start_hours"]
             );
             forecast_tick(&fixture, now + Duration::minutes(59), false);
-            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap().len(), 1);
+            assert_eq!(
+                backlog_forecasts(fixture.runtime.stored(), 10)
+                    .unwrap()
+                    .len(),
+                1
+            );
             forecast_tick(&fixture, now + Duration::minutes(60), false);
-            let rows = backlog_forecasts(&fixture.runtime, 10).unwrap();
+            let rows = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
             assert_eq!(rows.len(), 2);
             assert_eq!(
                 rows[0].forecast_at.timestamp_micros(),
@@ -200,7 +209,9 @@ fn clock_forecast_skips_replica_and_missing_history_and_contains_write_failure()
             .unwrap();
             forecast_tick(&fixture, now, false);
             assert!(
-                backlog_forecasts(&fixture.runtime, 10).unwrap().is_empty(),
+                backlog_forecasts(fixture.runtime.stored(), 10)
+                    .unwrap()
+                    .is_empty(),
                 "no delivery history"
             );
             completed(&fixture, now - Duration::days(1));
@@ -215,6 +226,7 @@ fn clock_forecast_skips_replica_and_missing_history_and_contains_write_failure()
             let _subscriber = tracing::subscriber::set_default(subscriber);
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .with_transaction(|tx| {
@@ -228,7 +240,11 @@ fn clock_forecast_skips_replica_and_missing_history_and_contains_write_failure()
                 })
                 .unwrap();
             forecast_tick(&fixture, now, false);
-            assert!(backlog_forecasts(&fixture.runtime, 10).unwrap().is_empty());
+            assert!(
+                backlog_forecasts(fixture.runtime.stored(), 10)
+                    .unwrap()
+                    .is_empty()
+            );
             let log = std::fs::read_to_string(&log_path).unwrap();
             assert!(
                 log.contains("fixture forecast write refused"),
@@ -236,6 +252,7 @@ fn clock_forecast_skips_replica_and_missing_history_and_contains_write_failure()
             );
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .with_transaction(|tx| {
@@ -250,12 +267,19 @@ fn clock_forecast_skips_replica_and_missing_history_and_contains_write_failure()
             let server = fixture.server(false);
             assert_eq!(json_ok(server.get(ENDPOINT))["stored"]["recorded"], true);
             forecast_tick(&fixture, Utc::now(), false);
-            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap().len(), 1);
+            assert_eq!(
+                backlog_forecasts(fixture.runtime.stored(), 10)
+                    .unwrap()
+                    .len(),
+                1
+            );
             drop(server);
             let fixture = fixture.into_replica("hm_forecast_owner");
             forecast_tick(&fixture, now + Duration::hours(2), false);
             assert_eq!(
-                backlog_forecasts(&fixture.runtime, 10).unwrap().len(),
+                backlog_forecasts(fixture.runtime.stored(), 10)
+                    .unwrap()
+                    .len(),
                 1,
                 "replica cannot fill a free slot"
             );
@@ -273,7 +297,9 @@ fn clock_records_blocked_only_cohort_without_endpoint_reads() {
             one_hour_history(&fixture);
             forecast_tick(&fixture, now, false);
             assert!(
-                backlog_forecasts(&fixture.runtime, 10).unwrap().is_empty(),
+                backlog_forecasts(fixture.runtime.stored(), 10)
+                    .unwrap()
+                    .is_empty(),
                 "no forecastable work yet"
             );
 
@@ -288,11 +314,13 @@ fn clock_records_blocked_only_cohort_without_endpoint_reads() {
             .unwrap();
             forecast_tick(&fixture, now, true);
             assert!(
-                backlog_forecasts(&fixture.runtime, 10).unwrap().is_empty(),
+                backlog_forecasts(fixture.runtime.stored(), 10)
+                    .unwrap()
+                    .is_empty(),
                 "dry run"
             );
             forecast_tick(&fixture, now, false);
-            let rows = backlog_forecasts(&fixture.runtime, 10).unwrap();
+            let rows = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
             assert_eq!(
                 rows.len(),
                 1,
@@ -309,14 +337,26 @@ fn clock_records_blocked_only_cohort_without_endpoint_reads() {
             drop(server);
 
             forecast_tick(&fixture, now + Duration::minutes(59), false);
-            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap().len(), 1);
+            assert_eq!(
+                backlog_forecasts(fixture.runtime.stored(), 10)
+                    .unwrap()
+                    .len(),
+                1
+            );
             forecast_tick(&fixture, now + Duration::minutes(60), false);
-            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap().len(), 2);
+            assert_eq!(
+                backlog_forecasts(fixture.runtime.stored(), 10)
+                    .unwrap()
+                    .len(),
+                2
+            );
 
             let fixture = fixture.into_replica("hm_forecast_owner");
             forecast_tick(&fixture, now + Duration::hours(2), false);
             assert_eq!(
-                backlog_forecasts(&fixture.runtime, 10).unwrap().len(),
+                backlog_forecasts(fixture.runtime.stored(), 10)
+                    .unwrap()
+                    .len(),
                 2,
                 "replica cannot fill a free slot"
             );
@@ -350,7 +390,7 @@ fn default_read_serves_the_fresh_snapshot_and_other_reads_compute_live() {
             let first = json_ok(server.get(ENDPOINT));
             assert_eq!(first["served_from"], "live");
             assert_eq!(first["stored"]["recorded"], true);
-            let rows = backlog_forecasts(&fixture.runtime, 10).unwrap();
+            let rows = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
             assert_eq!(rows.len(), 1);
 
             let served = json_ok(server.get(ENDPOINT));
@@ -373,7 +413,10 @@ fn default_read_serves_the_fresh_snapshot_and_other_reads_compute_live() {
             // Refresh keeps the hourly throttle and never replaces the row.
             let refreshed = json_ok(server.get(&format!("{ENDPOINT}&refresh=1")));
             assert_eq!(refreshed["stored"]["recorded"], false);
-            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap(), rows);
+            assert_eq!(
+                backlog_forecasts(fixture.runtime.stored(), 10).unwrap(),
+                rows
+            );
             assert_eq!(
                 server.get(&format!("{ENDPOINT}&refresh=yes")).status(),
                 axum::http::StatusCode::BAD_REQUEST
@@ -412,7 +455,7 @@ fn stale_and_legacy_rows_compute_live_and_stay_readable() {
             forecast_tick(&fixture, Utc::now() - Duration::minutes(5), false);
             fixture
                 .runtime
-                .sqlite_store()
+                .stored().sqlite_store()
                 .unwrap()
                 .with_transaction(|tx| {
                     tx.connection()
@@ -431,7 +474,12 @@ fn stale_and_legacy_rows_compute_live_and_stay_readable() {
                 legacy["calibration"]["forecasts"].as_array().unwrap().len(),
                 1
             );
-            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap().len(), 1);
+            assert_eq!(
+                backlog_forecasts(fixture.runtime.stored(), 10)
+                    .unwrap()
+                    .len(),
+                1
+            );
         },
     );
 }
@@ -439,14 +487,14 @@ fn stale_and_legacy_rows_compute_live_and_stay_readable() {
 pub(super) fn history(fixture: &Fixture) -> fixture_store::TaskHistoryRepository {
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
+            &fixture.runtime.base().global_root(),
         ),
     )
     .unwrap();
     fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
-        fixture.runtime.workspace_id().unwrap(),
-        fixture.runtime.sqlite_store().unwrap(),
+        fixture.runtime.base().workspace_id().unwrap(),
+        fixture.runtime.stored().sqlite_store().unwrap(),
     )
     .unwrap()
     .task
@@ -474,9 +522,22 @@ fn completed_delivery(
     usd: Option<f64>,
     hours: u64,
 ) -> String {
+    completed_delivery_with_tokens(fixture, at, complexity, model, usd, hours, 100)
+}
+
+fn completed_delivery_with_tokens(
+    fixture: &Fixture,
+    at: DateTime<Utc>,
+    complexity: TaskComplexity,
+    model: &str,
+    usd: Option<f64>,
+    hours: u64,
+    tokens: u64,
+) -> String {
     let id = dated_done_task(fixture, at, complexity, &[], &[]);
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: format!("delivery-{id}"),
@@ -489,7 +550,7 @@ fn completed_delivery(
             trace: InvocationTrace {
                 duration_ms: hours * 3_600_000,
                 usage: TokenUsage {
-                    input: 100,
+                    input: tokens,
                     ..Default::default()
                 },
                 provider_cost_usd: usd,
@@ -499,6 +560,7 @@ fn completed_delivery(
         .unwrap();
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -536,7 +598,7 @@ fn dated_done_task(
     .to_string();
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
+            &fixture.runtime.base().global_root(),
         ),
     )
     .unwrap();
@@ -607,6 +669,7 @@ pub(super) fn comment_on_task(fixture: &Fixture, id: &str) {
             TaskHistoryUpdateParams {
                 actor: "fixture".into(),
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: Utc::now(),
                     by: "fixture".into(),
                     message: "Delivery evidence recorded after completion".into(),
@@ -621,7 +684,7 @@ pub(super) fn comment_on_task(fixture: &Fixture, id: &str) {
 fn remove_history(fixture: &Fixture, id: &str) {
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
+            &fixture.runtime.base().global_root(),
         ),
     )
     .unwrap();
@@ -694,7 +757,7 @@ fn calibration_explains_done_tasks_without_measured_usage() {
                     .collect();
                 assert!(
                     record_backlog_forecast(
-                        &fixture.runtime,
+                        fixture.runtime.stored(),
                         StoredBacklogForecast {
                             workspace_id: String::new(),
                             forecast_at: at,
@@ -775,7 +838,7 @@ fn terminal_comments_preserve_completion_history_and_calibration() {
             let quantiles = json!({"p50": 1.0, "p90": 2.0});
             assert!(
                 record_backlog_forecast(
-                    &fixture.runtime,
+                    fixture.runtime.stored(),
                     StoredBacklogForecast {
                         workspace_id: String::new(),
                         forecast_at: done_at - Duration::hours(1),
@@ -835,7 +898,8 @@ fn terminal_comments_preserve_completion_history_and_calibration() {
             for id in [&recent, &old] {
                 comment_on_task(&fixture, id);
                 // The old helper keeps its documented updated_at semantics.
-                let rows = task::task_terminal_transitions(&fixture.runtime, Some(now)).unwrap();
+                let rows =
+                    task::task_terminal_transitions(fixture.runtime.stored(), Some(now)).unwrap();
                 assert!(rows.iter().any(|row| row.task_id == *id && row.at >= now));
                 let after = json_ok(server.get(ENDPOINT));
                 assert_eq!(
@@ -1044,7 +1108,7 @@ fn thin_metric_support_is_disclosed_and_counted() {
             assert_eq!(forecast["coverage"]["uncosted"], 0);
             assert_eq!(forecast["coverage"]["uncovered_model"], 0);
             assert_eq!(forecast["inputs"]["min_metric_samples"], 5);
-            let stored = backlog_forecasts(&fixture.runtime, 10).unwrap();
+            let stored = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
             assert_eq!(stored.len(), 1);
             let stored_tasks: Value = serde_json::from_str(&stored[0].tasks_json).unwrap();
             let stored_row = stored_tasks
@@ -1187,6 +1251,7 @@ fn arrivals_past_the_generation_bound_report_the_cut_and_withhold_totals() {
                 "usd",
                 "effective_parallelism",
                 "critical_path_hours",
+                "critical_path_without_filing_hours",
             ] {
                 assert_eq!(forecast[metric], unknown, "{metric}");
             }
@@ -1504,6 +1569,80 @@ fn arrivals_on_with_no_recorded_arrivals_keeps_the_no_arrivals_forecast() {
     );
 }
 
+#[test]
+fn arrivals_without_regression_followups_preserve_timestamps_in_both_critical_paths() {
+    isolated(
+        "backlog_forecast::arrivals_without_regression_followups_preserve_timestamps_in_both_critical_paths",
+        || {
+            let fixture = Fixture::new();
+            let history_at = Utc::now() - Duration::days(10);
+            for _ in 0..5 {
+                let donor = completed_work(&fixture, history_at, TaskComplexity::Medium, 4);
+                super::backlog_rework::edit_task(&fixture, &donor, |task| {
+                    task.tags.push("no-diff-expected".into());
+                });
+            }
+            for _ in 0..42 {
+                task::add_task(
+                    &fixture.runtime,
+                    TaskAddParams {
+                        title: "Recent filing".into(),
+                        status: Some(TaskStatus::Done),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            }
+            let first = backlog_task(&fixture, "Chain A", &[], &["no-diff-expected"], &[]);
+            let _second = backlog_task(&fixture, "Chain B", &[], &["no-diff-expected"], &[&first]);
+
+            let server = fixture.server(false);
+            let off = json_ok(server.get(&format!("{ENDPOINT}&concurrency=4&refresh=1")));
+            let on = json_ok(server.get(&format!("{ENDPOINT}&concurrency=4&arrivals=on")));
+
+            assert_eq!(
+                off["forecast"]["critical_path_hours"],
+                json!({"p50": 8.0, "p90": 8.0})
+            );
+            assert_eq!(
+                off["forecast"]["critical_path_without_filing_hours"],
+                json!({"p50": 8.0, "p90": 8.0})
+            );
+
+            let forecast = &on["forecast"];
+            assert_eq!(
+                forecast["wait_hours"]["regression_detection"],
+                json!({"p50": null, "p90": null}),
+                "{forecast}"
+            );
+            for rank in ["p50", "p90"] {
+                let path = forecast["critical_path_hours"][rank].as_f64().unwrap();
+                let unfiled = forecast["critical_path_without_filing_hours"][rank]
+                    .as_f64()
+                    .unwrap();
+                assert!(
+                    path > 8.0,
+                    "ordinary arrival timestamps must extend critical path past initial 8h at {rank}: {forecast}"
+                );
+                assert_eq!(
+                    unfiled, path,
+                    "ordinary arrival timestamps must stay in critical_path_without_filing_hours at {rank}: {forecast}"
+                );
+            }
+            let baseline = &forecast["pre_regression_baseline"];
+            assert_eq!(
+                baseline["critical_path_without_filing_hours"], baseline["critical_path_hours"],
+                "{baseline}"
+            );
+            assert_eq!(
+                baseline["wait_hours"]["regression_detection"],
+                json!({"p50": null, "p90": null}),
+                "{baseline}"
+            );
+        },
+    );
+}
+
 /// A completed delivery of `hours` with provider cost equal to those hours.
 pub(super) fn completed_work(
     fixture: &Fixture,
@@ -1511,13 +1650,25 @@ pub(super) fn completed_work(
     complexity: TaskComplexity,
     hours: u64,
 ) -> String {
-    completed_delivery(
+    completed_work_tokens(fixture, at, complexity, hours, 100)
+}
+
+/// A completed delivery of `hours` and `tokens` input tokens.
+pub(super) fn completed_work_tokens(
+    fixture: &Fixture,
+    at: DateTime<Utc>,
+    complexity: TaskComplexity,
+    hours: u64,
+    tokens: u64,
+) -> String {
+    completed_delivery_with_tokens(
         fixture,
         at,
         complexity,
         "gpt-6.1-sol",
         Some(hours as f64),
         hours,
+        tokens,
     )
 }
 
@@ -1525,6 +1676,7 @@ pub(super) fn completed_work(
 pub(super) fn retimestamp_invocation(fixture: &Fixture, id: &str, at: DateTime<Utc>) {
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {

@@ -6,7 +6,9 @@ use std::path::Path;
 /// Directories that hold dependencies, build output or Orbit state rather
 /// than the repository's own pages.
 const SKIPPED_DIRS: [&str; 5] = ["node_modules", "target", "vendor", "dist", "build"];
+
 const MAX_DEPTH: usize = 4;
+
 /// Entries examined before giving up, so a huge tree stays cheap.
 const MAX_ENTRIES: usize = 20_000;
 

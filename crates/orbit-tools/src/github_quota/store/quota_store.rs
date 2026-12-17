@@ -5,7 +5,9 @@ use std::time::Instant;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::clock::refusal_clock;
-use super::{clock::*, record::*, types::*};
+use super::clock::*;
+use super::record::*;
+use super::types::*;
 
 /// Directory under the Orbit data root.
 const STORE_DIRECTORY: [&str; 2] = ["state", "github-quota"];
@@ -542,6 +544,7 @@ impl GithubQuotaStore {
                     agent_reads_refused: refused(GithubCaller::Agent),
                     background_reads_refused: refused(GithubCaller::Background),
                     delivery_reads_refused: refused(GithubCaller::Delivery),
+                    delivery_mutations_refused: refused(GithubCaller::DeliveryMutation),
                     calls: entry.calls,
                     refused: entry.refused,
                     consumers: ranked_consumers(&entry.consumers),
@@ -565,6 +568,7 @@ impl GithubQuotaStore {
             refresh_error: load_error.or(record.refresh_error),
             agent_reserve_percent: policy.agent_reserve_percent,
             background_reserve_percent: policy.background_reserve_percent,
+            delivery_reserve_percent: policy.delivery_reserve_percent,
             resources,
         }
     }

@@ -8,10 +8,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::admit_agent_artifact;
+use crate::runtime::Run;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,7 +36,7 @@ fn refused(message: impl Into<String>) -> OrbitError {
 }
 
 pub(super) fn persist_final_recovery_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     task_id: &str,
     workspace: &Path,
@@ -45,29 +45,30 @@ pub(super) fn persist_final_recovery_evidence(
     let run = super::claims::get_job_run(runtime, run_id)?
         .ok_or_else(|| refused("the run does not exist"))?;
     let running = run.state == JobRunState::Running;
-    let admitted = crate::app::run::read_run_state(runtime, run_id)?.is_some_and(|state| {
-        state.final_recovery.is_some_and(|checkpoint| {
-            checkpoint.key.run_id == run_id
-                && checkpoint.task_id == task_id
-                && checkpoint.decision.is_none()
-                && checkpoint.outcome.is_none()
-        })
-    });
+    let admitted =
+        crate::app::run::read_run_state(runtime.stored(), run_id)?.is_some_and(|state| {
+            state.final_recovery.is_some_and(|checkpoint| {
+                checkpoint.key.run_id == run_id
+                    && checkpoint.task_id == task_id
+                    && checkpoint.decision.is_none()
+                    && checkpoint.outcome.is_none()
+            })
+        });
     if !running || !admitted {
         return Err(refused(
             "the run has no undecided final recovery for this task",
         ));
     }
-    if runtime.role().is_worker() {
+    if runtime.base().role().is_worker() {
         let leaf = crate::app::run::claimed_leaf_in_final_recovery(runtime, run_id)?;
         if leaf.claim.task_id != task_id {
             return Err(refused("the task is not the claimed task"));
         }
     } else {
-        let task = task::get_task(runtime, task_id)?;
+        let task = task::get_task(runtime.stored(), task_id)?;
         let owns_task = match task.job_run_id.as_deref() {
             Some(owner) => {
-                crate::app::run::recovery_run_descends_from(runtime, run.clone(), owner)?
+                crate::app::run::recovery_run_descends_from(runtime.stored(), run.clone(), owner)?
             }
             None => false,
         };
@@ -121,7 +122,7 @@ pub(super) fn persist_final_recovery_evidence(
         admit_agent_artifact(&mut artifact)?;
         artifacts.push(artifact);
     }
-    if let Some(owner) = runtime.run().claim_owner() {
+    if let Some(owner) = runtime.claim_owner() {
         // Only the trusted host path can carry a worker update. It sends bytes,
         // never executor-local paths; the owner's claim fence rechecks task ID.
         if !artifacts.is_empty() {
@@ -152,14 +153,17 @@ pub(super) fn persist_final_recovery_evidence(
             ..Default::default()
         });
         runtime
+            .stored()
             .stores()
             .tasks()
             .with_task_write_lock(task_id, &mut || {
-                let task = task::get_task(runtime, task_id)?;
+                let task = task::get_task(runtime.stored(), task_id)?;
                 let owns_task = match task.job_run_id.as_deref() {
-                    Some(owner) => {
-                        crate::app::run::recovery_run_descends_from(runtime, run.clone(), owner)?
-                    }
+                    Some(owner) => crate::app::run::recovery_run_descends_from(
+                        runtime.stored(),
+                        run.clone(),
+                        owner,
+                    )?,
                     None => false,
                 };
                 if task.status.is_terminal() || !owns_task {

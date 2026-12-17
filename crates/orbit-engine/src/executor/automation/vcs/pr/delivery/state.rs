@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     CheckState, PullRequestStatus, RequiredChecks, StatusCheck,
 };
 use crate::executor::automation::vcs::pr_answers::current_gate::{
@@ -15,7 +15,7 @@ use crate::executor::automation::vcs::pr_answers::merge_state::{
     BlockedCheckRefusal, blocked_checks, has_failed_pr_check,
 };
 use crate::executor::automation::vcs::pr_answers::{
-    diagnostics, {PrMergeState, classify_pr_state},
+    PendingCheckTarget, PrMergeState, classify_pr_state, diagnostics,
 };
 
 /// Polls a `BLOCKED` head with no failed and no running check is waited on
@@ -55,6 +55,9 @@ enum UnreportedWait {
     /// still reports BLOCKED: its merge state may lag the checks that just
     /// passed, so a bounded grace re-polls it.
     LaggingMergeState,
+    /// [ORB-34907] The provider reports the head mergeable, but a hosted
+    /// check the review owed it has not reported an explicit success.
+    OwedHosted(Vec<String>),
 }
 
 /// Required checks a freshly published head has not reported yet, tracked
@@ -127,6 +130,114 @@ impl UnreportedChecks {
         matches!(self.last, UnreportedWait::Missing(_))
     }
 
+    /// The head SHA and required/owed check-run names a pending-wait loop can
+    /// re-poll with one `ci.commit_check_runs` read instead of full PR status
+    /// and jobs listings. Returns `None` unless the current rollup shows at
+    /// least one required (or owed) `CheckRun` still pending on the same head
+    /// and no required check has failed.
+    pub(in crate::executor::automation::vcs) fn pending_check_target(
+        &self,
+        status: &PullRequestStatus,
+        owed: &[String],
+    ) -> Option<PendingCheckTarget> {
+        let head_sha = status.head_sha.as_deref()?;
+        let checks = status.status_checks.as_deref()?;
+        if let Some(cached) = self.cached_required_checks.as_ref().filter(|cached| {
+            cached.head_sha == head_sha
+                && cached.reported_head_sha.as_deref() == Some(head_sha)
+                && !cached.checks.is_empty()
+        }) {
+            if cached
+                .checks
+                .iter()
+                .any(|check| check.state == Some(CheckState::Failed))
+            {
+                return None;
+            }
+            let required_names: Vec<String> = cached
+                .checks
+                .iter()
+                .filter(|check| check.is_check_run)
+                .filter_map(|check| check.name.clone())
+                .collect();
+            let pending_required_check_run = checks.iter().any(|check| {
+                check.is_check_run
+                    && check.state == Some(CheckState::Pending)
+                    && check
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| cached.requires(check.workflow_name.as_deref(), name))
+            });
+            let pending_owed_check_run = checks.iter().any(|check| {
+                check.is_check_run
+                    && check.owed_state == Some(CheckState::Pending)
+                    && owed.iter().any(|name| check.matches_name(name))
+            });
+            if (!required_names.is_empty() && pending_required_check_run) || pending_owed_check_run
+            {
+                return Some(PendingCheckTarget {
+                    head_sha: head_sha.to_string(),
+                    required_names,
+                    owed_names: owed.to_vec(),
+                    names_are_pending_snapshot: false,
+                });
+            }
+            return None;
+        }
+        if status
+            .merge_state_status
+            .as_deref()
+            .is_some_and(|merge_state| merge_state.eq_ignore_ascii_case("PENDING"))
+        {
+            if checks
+                .iter()
+                .any(|check| check.state == Some(CheckState::Failed))
+            {
+                return None;
+            }
+            let pending_check_runs: Vec<String> = checks
+                .iter()
+                .filter(|check| check.is_check_run && check.state == Some(CheckState::Pending))
+                .filter_map(|check| check.name.clone())
+                .collect();
+            if !pending_check_runs.is_empty() {
+                return Some(PendingCheckTarget {
+                    head_sha: head_sha.to_string(),
+                    required_names: pending_check_runs,
+                    owed_names: owed.to_vec(),
+                    names_are_pending_snapshot: true,
+                });
+            }
+        }
+        None
+    }
+
+    /// Base tip from the last required-checks read, when that read reported one.
+    /// A cheap check-runs poll does not fetch a new tip.
+    pub(in crate::executor::automation::vcs) fn observed_base_tip(&self) -> Option<&str> {
+        self.cached_required_checks
+            .as_ref()
+            .and_then(|checks| checks.base_sha.as_deref())
+            .filter(|sha| !sha.is_empty())
+    }
+
+    /// Required-check name, status and conclusion from the last full read.
+    /// Empty when that read has not been cached.
+    pub(in crate::executor::automation::vcs) fn cached_required_poll_identities(
+        &self,
+    ) -> Vec<(String, String, String)> {
+        self.cached_required_checks
+            .as_ref()
+            .map(|checks| {
+                checks
+                    .checks
+                    .iter()
+                    .filter_map(StatusCheck::poll_identity)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// The existing branch-policy refinement, if it ran. This retains only
     /// what this wait already parsed; it is not a policy payload or emission proof.
     pub(in crate::executor::automation::vcs) fn diagnostic(&self) -> Value {
@@ -155,6 +266,11 @@ impl UnreportedChecks {
             UnreportedWait::LaggingMergeState => " (the provider still reports the pull \
                  request BLOCKED although no required check is missing or pending)"
                 .to_string(),
+            UnreportedWait::OwedHosted(names) => format!(
+                " (hosted checks the review owed the pull request, without an explicit \
+                 success: {})",
+                names.join(", ")
+            ),
         }
     }
 }
@@ -444,7 +560,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
     {
         unreported.failed_workflow_runs = assessment.failed_workflow_runs.clone();
         return Ok(PrMergeState::Blocked(
-            super::super::workflow_failure::failed_workflow_diagnosis(
+            crate::executor::automation::vcs::pr::workflow_failure::failed_workflow_diagnosis(
                 &assessment.failed_workflow_runs[0],
             )
             .into(),
@@ -563,6 +679,32 @@ fn unreported_required_checks<H: HostEnvironment + ?Sized>(
         }),
     )?
     .into_policy()
+}
+
+/// [ORB-34907] Hold a head the provider reports mergeable until every hosted
+/// check the before-landing review owed the pull request reports an explicit
+/// success. Branch protection counts a skipped or neutral required check as
+/// satisfied, but the review left that job to run, not to be skipped, so the
+/// head keeps waiting within the caller's budget instead of merging. A failed
+/// or unreadable owed check blocks. Any state other than mergeable, and an
+/// empty `owed`, pass through.
+pub(in crate::executor::automation::vcs) fn hold_for_owed_hosted_checks(
+    status: &PullRequestStatus,
+    state: PrMergeState,
+    owed: &[String],
+    unreported: &mut UnreportedChecks,
+) -> PrMergeState {
+    if !matches!(state, PrMergeState::Mergeable) {
+        return state;
+    }
+    match owed_hosted_checks(status, owed) {
+        OwedHostedChecks::Passed => state,
+        OwedHostedChecks::Waiting(names) => {
+            unreported.last = UnreportedWait::OwedHosted(names);
+            PrMergeState::Pending
+        }
+        OwedHostedChecks::Failed(reason) => PrMergeState::Blocked(reason.into()),
+    }
 }
 
 /// Judge the hosted checks `names` against the pull request's status rollup.

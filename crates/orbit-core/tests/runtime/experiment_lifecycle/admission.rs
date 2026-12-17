@@ -8,7 +8,7 @@ use super::*;
 
 struct Fixture {
     _root: tempfile::TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     job: std::path::PathBuf,
     experiment: String,
     task: String,
@@ -39,9 +39,9 @@ enabled = true
         )
         .unwrap();
         let job = capture_job(root.path());
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let experiment = experiment::create_experiment(
-            &runtime,
+            runtime.stored(),
             "admission-authority",
             ExperimentDefinitionInput {
                 mode: Some("live".into()),
@@ -105,7 +105,8 @@ enabled = true
             Some("fixture"),
         )
         .unwrap();
-        orbit_core::app::run::show_job_run_observed(&self.runtime, &submitted.run_id).unwrap()
+        orbit_core::app::run::show_job_run_observed(self.runtime.stored(), &submitted.run_id)
+            .unwrap()
     }
 
     fn pin(&self) {
@@ -131,7 +132,7 @@ fn actor() -> ExperimentActor {
 
 #[test]
 fn ended_treatments_do_not_authorize_fresh_admission() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "experiment_lifecycle::admission::ended_treatments_do_not_authorize_fresh_admission",
     ) {
         return;
@@ -144,12 +145,13 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
         let first = f.admit(None);
         let frozen = first.input.as_ref().unwrap();
         assert_eq!(frozen["crew_selection"]["crew"], "treated");
-        let rows = experiment::task_experiments(&f.runtime, &f.task).unwrap();
+        let rows = experiment::task_experiments(f.runtime.stored(), &f.task).unwrap();
         experiment::change_experiment(&f.runtime, &f.experiment, end, actor()).unwrap();
-        let events =
-            serde_json::to_value(experiment::experiment_view(&f.runtime, &f.experiment).unwrap())
-                .unwrap()["events"]
-                .clone();
+        let events = serde_json::to_value(
+            experiment::experiment_view(f.runtime.stored(), &f.experiment).unwrap(),
+        )
+        .unwrap()["events"]
+            .clone();
         let next = f.admit(None);
         let input = next.input.unwrap();
         assert_eq!(
@@ -159,16 +161,18 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
         assert_eq!(input["experiment_capture"]["assignments"][0]["live"], false);
         assert!(input["crew_selection"]["experiment_overlay_digest"].is_null());
         assert_eq!(
-            experiment::task_experiments(&f.runtime, &f.task).unwrap(),
+            experiment::task_experiments(f.runtime.stored(), &f.task).unwrap(),
             rows
         );
         assert_eq!(
-            serde_json::to_value(experiment::experiment_view(&f.runtime, &f.experiment).unwrap())
-                .unwrap()["events"],
+            serde_json::to_value(
+                experiment::experiment_view(f.runtime.stored(), &f.experiment).unwrap()
+            )
+            .unwrap()["events"],
             events
         );
         assert_eq!(
-            orbit_core::app::run::show_job_run_observed(&f.runtime, &first.run_id)
+            orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &first.run_id)
                 .unwrap()
                 .input
                 .as_ref(),
@@ -179,11 +183,12 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
         failed.state = JobRunState::Failed;
         failed.finished_at = Some(chrono::Utc::now());
         f.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&f.runtime.workspace_id().unwrap(), &failed, None)
+                    .put(&f.runtime.base().workspace_id().unwrap(), &failed, None)
             })
             .unwrap();
         let resumed = orbit_core::app::run::submit_resume_run(
@@ -201,10 +206,11 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
             Some("fixture"),
         )
         .unwrap();
-        let resumed = orbit_core::app::run::show_job_run_observed(&f.runtime, &resumed.run_id)
-            .unwrap()
-            .input
-            .unwrap();
+        let resumed =
+            orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &resumed.run_id)
+                .unwrap()
+                .input
+                .unwrap();
         assert_eq!(resumed["experiment_capture"], frozen["experiment_capture"]);
         assert_eq!(resumed["crew_selection"], frozen["crew_selection"]);
         f.pin();
@@ -221,27 +227,27 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
 
 #[test]
 fn later_operator_crew_wins_over_running_enrollment_and_force() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "experiment_lifecycle::admission::later_operator_crew_wins_over_running_enrollment_and_force",
     ) {
         return;
     }
     let f = Fixture::new();
     f.admit(None);
-    let rows = experiment::task_experiments(&f.runtime, &f.task).unwrap();
+    let rows = experiment::task_experiments(f.runtime.stored(), &f.task).unwrap();
     f.pin();
     let fresh = f.admit(None).input.unwrap();
     assert_eq!(fresh["crew_selection"]["crew"], "normal");
     assert_eq!(fresh["crew_selection"]["source"], "task.crew");
     assert_eq!(fresh["experiment_capture"]["assignments"][0]["live"], false);
     assert_eq!(
-        experiment::task_experiments(&f.runtime, &f.task).unwrap(),
+        experiment::task_experiments(f.runtime.stored(), &f.task).unwrap(),
         rows
     );
     assert!(fresh["crew_selection"]["experiment_suppressions"].is_array());
     let f = Fixture::new();
     f.pin();
-    experiment::force_experiment_assignment(&f.runtime, &f.experiment, &f.task, "treatment")
+    experiment::force_experiment_assignment(f.runtime.host(), &f.experiment, &f.task, "treatment")
         .unwrap();
     assert_eq!(
         f.admit(None).input.unwrap()["crew_selection"]["crew"],
@@ -255,12 +261,12 @@ fn later_operator_crew_wins_over_running_enrollment_and_force() {
         f.admit(None).input.unwrap()["crew_selection"]["crew"],
         "normal"
     );
-    assert!(experiment::task_experiments(&f.runtime, &f.task).unwrap()[0].forced);
+    assert!(experiment::task_experiments(f.runtime.stored(), &f.task).unwrap()[0].forced);
 }
 
 #[test]
 fn explicit_same_crew_does_not_count_as_experiment_treatment() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "experiment_lifecycle::admission::explicit_same_crew_does_not_count_as_experiment_treatment",
     ) {
         return;
@@ -268,12 +274,13 @@ fn explicit_same_crew_does_not_count_as_experiment_treatment() {
     let f = Fixture::new();
     // Fix the enrolled arm to isolate readout behavior from hash allocation.
     f.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             orbit_core::app::experiment::assign_experiments(
                 tx,
-                &f.runtime.workspace_id().unwrap(),
+                &f.runtime.base().workspace_id().unwrap(),
                 &f.task,
                 orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
                 &|records, _, _| {
@@ -301,7 +308,7 @@ fn explicit_same_crew_does_not_count_as_experiment_treatment() {
         })
         .unwrap();
     f.admit(None);
-    let before = experiment::experiment_readout(&f.runtime, &f.experiment, None).unwrap();
+    let before = experiment::experiment_readout(f.runtime.stored(), &f.experiment, None).unwrap();
     let treatment = before
         .arms
         .iter()
@@ -311,7 +318,7 @@ fn explicit_same_crew_does_not_count_as_experiment_treatment() {
     let explicit = f.admit(Some("treated")).input.unwrap();
     assert_eq!(explicit["crew_selection"]["source"], "explicit");
     assert!(explicit["crew_selection"]["experiment_overlay_digest"].is_null());
-    let after = experiment::experiment_readout(&f.runtime, &f.experiment, None).unwrap();
+    let after = experiment::experiment_readout(f.runtime.stored(), &f.experiment, None).unwrap();
     let treatment = after
         .arms
         .iter()

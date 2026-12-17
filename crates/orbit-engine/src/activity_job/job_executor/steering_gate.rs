@@ -284,6 +284,7 @@ fn hold_unconsumed(
             status_event: Some(STEERING_UNCONSUMED_EVENT.to_string()),
             status_note: Some(note.clone()),
             append_comments: vec![TaskComment {
+                actor: None,
                 at: chrono::Utc::now(),
                 by: "system".to_string(),
                 message: format!(

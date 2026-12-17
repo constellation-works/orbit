@@ -8,14 +8,14 @@ use orbit_common::OrbitError;
 use orbit_types::task::TaskComplexity;
 use serde_json::{Value, json};
 
-use super::super::PostDeployRequirement;
-use super::super::persist::{
-    source_superseded, superseded_with_current, task_operation_id, task_outcome,
-};
-use super::super::recheck::{complete_recheck, mark_full};
 use super::admission::{PreparedTaskSnapshot, PromotionAuthority, ValidatedTask};
 use super::{Applied, ApplyContext, assess, scope, write};
 use crate::app::task;
+use crate::app::task::pilot::PostDeployRequirement;
+use crate::app::task::pilot::persist::{
+    source_superseded, superseded_with_current, task_operation_id, task_outcome,
+};
+use crate::app::task::pilot::recheck::{complete_recheck, mark_full};
 use crate::app::task::pilot::{MachineRequirement, NativeOsRequirement};
 
 /// A task's outcome: `Ok` once its assessment is applied, `Err` with any
@@ -68,7 +68,7 @@ pub(super) fn settle_task(
     // One pre-lock read covers the superseded, scope and assess checks below.
     // The locked write re-reads under the task locks, so sharing here changes
     // no decision, only work performed.
-    let pre_current = match task::get_task(context.runtime, task_id) {
+    let pre_current = match task::get_task(context.runtime.stored(), task_id) {
         Ok(task) => Some(task),
         Err(OrbitError::NotFound { .. }) => None,
         Err(error) => {
@@ -80,7 +80,7 @@ pub(super) fn settle_task(
         }
     };
     let pre_history = if pre_current.is_some() {
-        task::get_task_history(context.runtime, task_id)
+        task::get_task_history(context.runtime.stored(), task_id)
             .map_err(refused(task_id, "apply_failed"))?
     } else {
         Vec::new()
@@ -172,7 +172,7 @@ fn escalation(
     snapshot: &PreparedTaskSnapshot,
     assessed: &Assessed,
 ) -> Option<Value> {
-    if context.round != super::super::auto_effort::FIRST_ROUND {
+    if context.round != crate::app::task::pilot::auto_effort::FIRST_ROUND {
         return None;
     }
     let choice = context
@@ -180,7 +180,7 @@ fn escalation(
         .get(&partition_index)?
         .auto_effort
         .as_ref()?;
-    let settings = context.runtime.settings();
+    let settings = context.runtime.base().settings();
     let crew = settings
         .crews()
         .get(orbit_types::identity::auto_effort_base(&choice.requested)?)?;
@@ -203,7 +203,7 @@ fn escalation(
             crew.name,
         )),
     );
-    outcome[super::super::auto_effort::AUTO_EFFORT_ESCALATION] = json!({
+    outcome[crate::app::task::pilot::auto_effort::AUTO_EFFORT_ESCALATION] = json!({
         "effort": effort,
         "from": choice.resolved,
     });

@@ -504,15 +504,12 @@ fn partition_claims(global_root: &Path) -> Result<PartitionClaims, OrbitError> {
     let registry_path = workspace_registry::registry_path_for(global_root);
     if registry_path.exists() {
         let registry = workspace_registry::load_registry_from(&registry_path)?;
-        for workspace in registry.workspaces {
-            let Some(checkout) = registry
-                .checkouts
-                .iter()
-                .find(|checkout| checkout.workspace_id == workspace.id)
+        for workspace in &registry.workspaces {
+            let Some(checkout) = workspace_registry::find_checkout_by_id(&registry, &workspace.id)
             else {
                 // A checkoutless catalog entry is an imported logical
                 // workspace. Its partition remains recoverable task state.
-                claims.claimed.insert(workspace.id);
+                claims.claimed.insert(workspace.id.clone());
                 continue;
             };
 

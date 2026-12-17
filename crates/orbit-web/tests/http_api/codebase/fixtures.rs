@@ -20,8 +20,8 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use super::super::support::{Fixture, Server, json_ok};
 use super::WS;
+use crate::support::{Fixture, Server, json_ok};
 
 /// Failure evidence used by the blocked-cause HTTP scenario.
 pub(super) const WORK_FAILURES: &[&str] = &[
@@ -122,17 +122,17 @@ pub(super) const INFRA_FAILURES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-pub(in super::super) struct TaskEventFixture<'a> {
-    pub(in super::super) task_id: &'a str,
-    pub(in super::super) at: DateTime<Utc>,
-    pub(in super::super) by: &'a str,
-    pub(in super::super) event: &'a str,
-    pub(in super::super) note: Option<String>,
-    pub(in super::super) to_status: Option<TaskStatus>,
-    pub(in super::super) decision: Option<TaskDecision>,
+pub(crate) struct TaskEventFixture<'a> {
+    pub(crate) task_id: &'a str,
+    pub(crate) at: DateTime<Utc>,
+    pub(crate) by: &'a str,
+    pub(crate) event: &'a str,
+    pub(crate) note: Option<String>,
+    pub(crate) to_status: Option<TaskStatus>,
+    pub(crate) decision: Option<TaskDecision>,
 }
 
-pub(in super::super) fn add(
+pub(crate) fn add(
     fixture: &Fixture,
     title: &str,
     files: &[&str],
@@ -141,7 +141,7 @@ pub(in super::super) fn add(
     add_with_status(fixture, title, files, relations, TaskStatus::Backlog)
 }
 
-pub(in super::super) fn add_with_status(
+pub(crate) fn add_with_status(
     fixture: &Fixture,
     title: &str,
     files: &[&str],
@@ -184,7 +184,7 @@ pub(super) fn related(server: &Server, query: &str) -> Value {
 
 pub(super) fn denied_events(fixture: &Fixture) -> Vec<orbit_types::telemetry::AuditEvent> {
     orbit_core::app::audit::list_audit_events(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         Some("orbit.task.locks.reserve".into()),
         Some(AuditEventStatus::Denied),
@@ -224,7 +224,7 @@ pub(super) fn sited_link(target: &str, sites: &[&str]) -> Vec<TaskRelation> {
     )
 }
 
-pub(in super::super) fn bundle_dir(root: &Path, task_id: &str) -> Option<PathBuf> {
+pub(crate) fn bundle_dir(root: &Path, task_id: &str) -> Option<PathBuf> {
     for entry in fs::read_dir(root).ok()? {
         let path = entry.ok()?.path();
         if !path.is_dir() {
@@ -245,7 +245,7 @@ pub(in super::super) fn bundle_dir(root: &Path, task_id: &str) -> Option<PathBuf
 /// Append one history row to a disposable fixture task, as a lifecycle writer
 /// would: the analytics read history, and the transitions they classify
 /// (run failures, widening) have no public operator entry point.
-pub(in super::super) fn append_event(
+pub(crate) fn append_event(
     fixture: &Fixture,
     task_id: &str,
     at: DateTime<Utc>,
@@ -281,7 +281,7 @@ pub(super) fn append_decided_event(
 }
 
 /// [`append_decided_event`] by the actor `by`.
-pub(in super::super) fn append_row(fixture: &Fixture, event: TaskEventFixture<'_>) {
+pub(crate) fn append_row(fixture: &Fixture, event: TaskEventFixture<'_>) {
     let TaskEventFixture {
         task_id,
         at,
@@ -295,6 +295,7 @@ pub(in super::super) fn append_row(fixture: &Fixture, event: TaskEventFixture<'_
     let path = dir.join(TASK_EVENTS_FILE_NAME);
     let rows = fs::read_to_string(&path).unwrap().lines().count();
     let row = TaskEventRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         event_id: format!("EV-{:04}", rows + 1),
         at,
@@ -399,7 +400,7 @@ pub(super) fn git(repo: &Path, args: &[&str]) -> String {
 }
 
 /// A Git repository at the fixture's checkout with one seed commit.
-pub(in super::super) fn init_repo(fixture: &Fixture) -> PathBuf {
+pub(crate) fn init_repo(fixture: &Fixture) -> PathBuf {
     let repo = fixture.work.parent().unwrap().to_path_buf();
     git(&repo, &["init", "-q"]);
     fs::write(repo.join("seed"), "seed").unwrap();
@@ -410,13 +411,7 @@ pub(in super::super) fn init_repo(fixture: &Fixture) -> PathBuf {
 
 /// Commit `files` as `task`'s landed diff and record its owner landing at
 /// `at`, as the landing evidence the landed-diff facts read.
-pub(in super::super) fn land(
-    fixture: &Fixture,
-    repo: &Path,
-    task: &str,
-    files: &[&str],
-    at: DateTime<Utc>,
-) {
+pub(crate) fn land(fixture: &Fixture, repo: &Path, task: &str, files: &[&str], at: DateTime<Utc>) {
     let commit = commit_files(repo, task, files);
     append_event(
         fixture,
@@ -439,17 +434,11 @@ pub(super) fn commit_files(repo: &Path, task: &str, files: &[&str]) -> String {
     git(repo, &["rev-parse", "HEAD"])
 }
 
-pub(in super::super) fn reserve(
-    fixture: &Fixture,
-    id: &str,
-    task: &str,
-    files: &[&str],
-    at: DateTime<Utc>,
-) {
+pub(crate) fn reserve(fixture: &Fixture, id: &str, task: &str, files: &[&str], at: DateTime<Utc>) {
     reserve_request(fixture, id, &[task], None, files, at);
 }
 
-pub(in super::super) fn reserve_request(
+pub(crate) fn reserve_request(
     fixture: &Fixture,
     id: &str,
     tasks: &[&str],
@@ -460,7 +449,13 @@ pub(in super::super) fn reserve_request(
     let files: Vec<String> = files.iter().map(|file| format!("file:{file}")).collect();
     let row = [
         id.to_string(),
-        fixture.runtime.paths().orbit_dir.display().to_string(),
+        fixture
+            .runtime
+            .base()
+            .paths()
+            .orbit_dir
+            .display()
+            .to_string(),
         json!(tasks).to_string(),
         json!(files).to_string(),
         at.to_rfc3339(),
@@ -468,7 +463,7 @@ pub(in super::super) fn reserve_request(
     ];
     fixture
         .runtime
-        .sqlite_store()
+        .stored().sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
             tx.connection()
@@ -511,7 +506,7 @@ pub(super) fn lock_denial_in_workspace(
         "owner_run_id": run,
     });
     orbit_core::app::audit::record_audit_event(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         &AuditEventInsertParams {
             execution_id: format!("lock-denial-{index}"),
             command: "task.locks.reserve.denied".into(),
@@ -665,7 +660,7 @@ pub(super) fn slice_rows(section: &Value, slice: &str) -> Vec<(String, u64, u64)
 
 /// A task-pilot run of `crew` and `model`, active from `started` to
 /// `finished`, with its frozen activity draw, before invocation evidence.
-pub(in super::super) fn pilot_run(
+pub(crate) fn pilot_run(
     fixture: &Fixture,
     run_id: &str,
     crew: &str,
@@ -694,9 +689,10 @@ pub(in super::super) fn pilot_run(
         steps: Vec::new(),
         executed_on: None,
     };
-    let workspace_id = fixture.runtime.workspace_id().unwrap();
+    let workspace_id = fixture.runtime.base().workspace_id().unwrap();
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| tx.job_run().put(&workspace_id, &run, None))
@@ -713,11 +709,11 @@ pub(in super::super) fn pilot_run(
             auto_effort: None,
         },
     );
-    orbit_core::app::run::write_run_state(&fixture.runtime, run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), run_id, &state).unwrap();
 }
 
 /// A pilot run with invocation evidence under its actual worker step id.
-pub(in super::super) fn seed_pilot_run(
+pub(crate) fn seed_pilot_run(
     fixture: &Fixture,
     run_id: &str,
     crew: &str,
@@ -728,6 +724,7 @@ pub(in super::super) fn seed_pilot_run(
     pilot_run(fixture, run_id, crew, model, started, finished);
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(
             &orbit_core::test_support::fixture_store::InvocationInsertParams {
                 agent_execution_id: None,
@@ -747,7 +744,7 @@ pub(in super::super) fn seed_pilot_run(
 /// Append a task-pilot receipt comment in the shape the pilot's atomic apply
 /// writes: the audit body sealed under its operation id, naming its pilot run
 /// unless `run_id` is `None` (a receipt written before that field).
-pub(in super::super) fn pilot_receipt(
+pub(crate) fn pilot_receipt(
     fixture: &Fixture,
     task_id: &str,
     at: DateTime<Utc>,
@@ -760,7 +757,7 @@ pub(in super::super) fn pilot_receipt(
 
 /// [`pilot_receipt`] whose assessment also carries `findings`, such as
 /// `{"utility_warnings": [...]}`.
-pub(in super::super) fn pilot_receipt_with(
+pub(crate) fn pilot_receipt_with(
     fixture: &Fixture,
     task_id: &str,
     at: DateTime<Utc>,
@@ -796,7 +793,10 @@ pub(in super::super) fn pilot_receipt_with(
     // future histories: keep them inline so an attachment's current-time task
     // update cannot interfere with that timeline. Graded tasks use artifacts.
     if run_id.is_some()
-        && task::get_task(&fixture.runtime, task_id).unwrap().status != TaskStatus::Proposed
+        && task::get_task(fixture.runtime.stored(), task_id)
+            .unwrap()
+            .status
+            != TaskStatus::Proposed
     {
         let path = format!("fixture-pilot/assessment-{operation_id}.json");
         let content = serde_json::to_vec(&body).unwrap();
@@ -820,6 +820,7 @@ pub(in super::super) fn pilot_receipt_with(
             "assessment_sha256": digest, "operation_id": operation_id});
     }
     let row = TaskCommentRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         comment_id: format!("C-{:04}", rows + 1),
         at,

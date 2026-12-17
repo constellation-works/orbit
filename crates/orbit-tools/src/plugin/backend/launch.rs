@@ -28,6 +28,13 @@ impl PreparedPluginLaunch {
     /// The child is owned before `bind_pid` runs, so a failed bind kills it
     /// rather than leaking it.
     pub(crate) fn spawn_bound(&mut self) -> Result<OwnedChild, OrbitError> {
+        // Landlock and seatbelt bind the inodes present at spawn. Pin first,
+        // while this process is still unconfined, so a missing WAL sidecar is
+        // created here and stays linked until the session drops with the child.
+        if !self.sandbox.unsandboxed {
+            self.callback
+                .pin_granted_sqlite_stores(&self.sandbox.write_files)?;
+        }
         let child = OwnedChild::from_spawned(self.sandbox.spawn(&self.request)?);
         self.callback.bind_pid(child.pid())?;
         Ok(child)
@@ -83,8 +90,23 @@ impl PluginBackendSpec {
             None => self.sandbox_profile(&ctx.env, ctx.workspace_root.as_deref())?,
         };
         callback.bind_spawn_context(ctx, profile.unsandboxed)?;
-        // The decision-channel callbacks read a store no plugin child may
-        // read, so the child reaches them through the spawning host.
+        if let Some(invocation) = ctx
+            .run_binding_invocation
+            .as_ref()
+            .filter(|invocation| invocation.plugin == self.provenance.name)
+        {
+            match tool_name {
+                Some(operation) if invocation.operation == operation => {
+                    callback.enable_bound_host_route(Some(invocation.clone()));
+                }
+                None => {
+                    callback.enable_bound_host_route(None);
+                }
+                Some(_) => {}
+            }
+        }
+        // Decision-channel callbacks and pre-commit run-binding rechecks run
+        // on the spawning host over the authenticated host route.
         callback.open_host_route(ctx.orbit_host.as_ref())?;
         let sandbox = profile.with_callback_session(&callback);
         let request = ExecRequest {

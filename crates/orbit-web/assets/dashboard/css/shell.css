@@ -1138,6 +1138,10 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
     padding: 0 var(--space-4);
   }
   .phone-nav #rail-count-routine-failures { inset-inline: var(--space-4) auto; }
+  /* An alert normally shares the count grid area, so pin it to the icon row
+     only while a volume count is also visible. This keeps both values clear
+     without moving badges on their own. */
+  .phone-nav .tab:has(> .rail-count.alert:not([hidden]):not(:empty)):has(> .rail-count:not(.alert):not(:empty)) > .rail-count.alert { grid-area: icon; }
   .phone-nav .rail-drain-state { color: var(--state-running); gap: 0; max-width: 100%; overflow: hidden; display: block; text-overflow: ellipsis; }
   .phone-nav .rail-drain-state[hidden], .phone-nav .drain-dot { display: none; }
   .phone-nav .rail-drain-state[data-drain-state="winding_down"], .phone-nav .rail-drain-state.held { color: var(--warn-fg); }

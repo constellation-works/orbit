@@ -4,6 +4,7 @@
 //! `--json` paths so the wire format stays in lockstep with the CLI.
 
 mod agents;
+mod attention;
 mod audit;
 mod auto_tasks;
 mod automation;
@@ -29,10 +30,10 @@ pub(crate) mod leases;
 mod log;
 mod metrics;
 mod notices;
-
 mod origin;
 mod pagination;
 mod plugins;
+mod press_gate;
 mod reliability;
 mod remote_access;
 mod residents;
@@ -56,5 +57,7 @@ pub(super) use route::{request_shutdown, router};
 #[cfg(unix)]
 pub(crate) use write_caller::AuthenticatedForward;
 
+#[cfg(test)]
+mod bounded_child;
 #[cfg(test)]
 pub(crate) mod tests;

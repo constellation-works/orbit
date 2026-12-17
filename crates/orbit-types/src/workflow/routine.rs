@@ -16,11 +16,13 @@ pub const ROUTINE_SCHEMA_VERSION: u32 = 1;
 
 /// Prefix for job catalog target references (`job:<name>`).
 pub const ROUTINE_JOB_TARGET_PREFIX: &str = "job:";
+
 /// Prefix reserved for activity references. Not dispatchable in v1: run
 /// dispatch is job-shaped (`submit_pipeline_run` resolves jobs by name),
 /// so activities are fired by wrapping them in a one-step job in the same
 /// source workspace.
 pub const ROUTINE_ACTIVITY_TARGET_PREFIX: &str = "activity:";
+
 /// Prefix reserved for script references. A routine never names a script
 /// directly: the script runs as a step of a job the routine targets, so
 /// the scheduler gains no execution surface of its own.
@@ -45,14 +47,6 @@ pub struct RoutineDefinition {
     /// Versioned global kill-switch. Absent means enabled.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Retired host pin [ORB-12236]. Definitions carry no host field: every
-    /// registered owner checkout is an independent schedule. The key is still
-    /// accepted here — and ignored — so a checkout that has not dropped it
-    /// keeps loading instead of failing `deny_unknown_fields`; the loader
-    /// warns and names the file. Delete this field and its warning in the
-    /// release after 2026-12-01, after which `hosts:` is an unknown key.
-    #[serde(default, rename = "hosts", skip_serializing)]
-    pub legacy_hosts: Option<Vec<String>>,
     /// When the routine is due.
     pub trigger: RoutineTrigger,
     /// What fires: a catalog reference (`job:<name>`).
@@ -60,6 +54,93 @@ pub struct RoutineDefinition {
     /// Timeout, retry, and overlap handling applied by the dispatcher.
     #[serde(default)]
     pub policy: RoutinePolicy,
+    /// An owner-declared run binding each fire asks to issue its run. The
+    /// owner's global `[run_bindings.<name>]` must list `routine:<this name>`
+    /// among its dispatchers, or the fire is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<String>,
+}
+
+impl RoutineDefinition {
+    /// Semantic checks beyond serde shape: name charset, non-empty cron,
+    /// positive timeout. Full cron parsing happens in the scheduler
+    /// (orbit-core), which owns the cron dependency.
+    pub fn validate(&self) -> Result<(), WorkflowError> {
+        if !is_valid_routine_name(&self.name) {
+            return Err(WorkflowError::Invalid(format!(
+                "routine name '{}' must be non-empty, lowercase alphanumeric \
+                 with '-' or '_' separators, and start alphanumeric",
+                self.name
+            )));
+        }
+        if let Some(condition) = &self.trigger.condition {
+            condition.validate("trigger.condition")?;
+            if !self.trigger.cron.is_empty()
+                || self.trigger.deliveries_landed.is_some()
+                || self.trigger.state.is_some()
+            {
+                return Err(WorkflowError::Invalid(
+                    "trigger.condition: a condition routine takes exactly one trigger".into(),
+                ));
+            }
+            if !self.trigger.guard().is_empty() {
+                return Err(WorkflowError::Invalid(
+                    "trigger.when: a condition takes no guard; its own `when` is the expression"
+                        .into(),
+                ));
+            }
+        }
+        self.trigger
+            .guard()
+            .validate("trigger", self.trigger.is_cron())?;
+        if let Some(state) = &self.trigger.state {
+            state.validate()?;
+            if !self.trigger.cron.is_empty()
+                || self.trigger.deliveries_landed.is_some()
+                || self.policy.overlap != OverlapPolicy::Forbid
+                || self.target.job_name() != state.job_name()
+            {
+                return Err(WorkflowError::Invalid("state routines require their trigger kind's target job, overlap forbid and exactly one trigger".into()));
+            }
+        }
+        if let Some(delivery) = &self.trigger.deliveries_landed {
+            delivery.validate()?;
+            if !self.trigger.cron.is_empty() || self.policy.overlap != OverlapPolicy::Forbid {
+                return Err(WorkflowError::Invalid(
+                    "delivery routines require overlap forbid and exactly one trigger".into(),
+                ));
+            }
+        }
+        if self.trigger.cron.trim().is_empty() && self.trigger.is_cron() {
+            return Err(WorkflowError::Invalid(format!(
+                "routine '{}' trigger.cron must not be empty",
+                self.name
+            )));
+        }
+        if self.policy.timeout_minutes == 0 || self.policy.timeout_minutes > MAX_DURATION_MINUTES {
+            return Err(WorkflowError::Invalid(format!(
+                "routine '{}' policy.timeout_minutes must be between 1 and {MAX_DURATION_MINUTES}",
+                self.name
+            )));
+        }
+        if let Some(binding) = &self.binding {
+            super::validate_run_binding_id(binding)
+                .map_err(|error| WorkflowError::Invalid(format!("binding: {error}")))?;
+            if !self.trigger.is_cron() {
+                return Err(WorkflowError::Invalid(format!(
+                    "routine '{}' names a run binding, which only a cron routine may issue",
+                    self.name
+                )));
+            }
+        }
+        if self.policy.retries.backoff_minutes > MAX_DURATION_MINUTES {
+            return Err(WorkflowError::Invalid(format!(
+                "routine '{}' policy.retries.backoff_minutes must not exceed {MAX_DURATION_MINUTES}",
+                self.name
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// Cron trigger plus the policy for fires missed while the host was asleep
@@ -129,20 +210,6 @@ pub enum RoutineTarget {
 }
 
 impl RoutineTarget {
-    /// The catalog job name this target dispatches.
-    pub fn job_name(&self) -> &str {
-        match self {
-            Self::Job(name) => name,
-        }
-    }
-
-    /// Canonical string form (`job:<name>`).
-    pub fn as_ref_string(&self) -> String {
-        match self {
-            Self::Job(name) => format!("{ROUTINE_JOB_TARGET_PREFIX}{name}"),
-        }
-    }
-
     fn parse(raw: &str) -> Result<Self, String> {
         let value = raw.trim();
         if let Some(name) = value.strip_prefix(ROUTINE_JOB_TARGET_PREFIX) {
@@ -173,6 +240,20 @@ impl RoutineTarget {
             "target '{value}' must be a catalog reference of the form 'job:<name>'; \
              inline commands are not supported"
         ))
+    }
+
+    /// The catalog job name this target dispatches.
+    pub fn job_name(&self) -> &str {
+        match self {
+            Self::Job(name) => name,
+        }
+    }
+
+    /// Canonical string form (`job:<name>`).
+    pub fn as_ref_string(&self) -> String {
+        match self {
+            Self::Job(name) => format!("{ROUTINE_JOB_TARGET_PREFIX}{name}"),
+        }
     }
 }
 
@@ -248,83 +329,6 @@ pub enum OverlapPolicy {
     Forbid,
     /// Dispatch anyway.
     Allow,
-}
-
-impl RoutineDefinition {
-    /// Semantic checks beyond serde shape: name charset, non-empty cron,
-    /// positive timeout. Full cron parsing happens in the scheduler
-    /// (orbit-core), which owns the cron dependency.
-    pub fn validate(&self) -> Result<(), WorkflowError> {
-        if !is_valid_routine_name(&self.name) {
-            return Err(WorkflowError::Invalid(format!(
-                "routine name '{}' must be non-empty, lowercase alphanumeric \
-                 with '-' or '_' separators, and start alphanumeric",
-                self.name
-            )));
-        }
-        if let Some(condition) = &self.trigger.condition {
-            condition.validate("trigger.condition")?;
-            if !self.trigger.cron.is_empty()
-                || self.trigger.deliveries_landed.is_some()
-                || self.trigger.state.is_some()
-            {
-                return Err(WorkflowError::Invalid(
-                    "trigger.condition: a condition routine takes exactly one trigger".into(),
-                ));
-            }
-            if !self.trigger.guard().is_empty() {
-                return Err(WorkflowError::Invalid(
-                    "trigger.when: a condition takes no guard; its own `when` is the expression"
-                        .into(),
-                ));
-            }
-        }
-        self.trigger
-            .guard()
-            .validate("trigger", self.trigger.is_cron())?;
-        if let Some(state) = &self.trigger.state {
-            state.validate()?;
-            if !self.trigger.cron.is_empty()
-                || self.trigger.deliveries_landed.is_some()
-                || self.policy.overlap != OverlapPolicy::Forbid
-                || self.target.job_name() != state.job_name()
-            {
-                return Err(WorkflowError::Invalid("state routines require their trigger kind's target job, overlap forbid and exactly one trigger".into()));
-            }
-        }
-        if let Some(delivery) = &self.trigger.deliveries_landed {
-            delivery.validate()?;
-            if !self.trigger.cron.is_empty() || self.policy.overlap != OverlapPolicy::Forbid {
-                return Err(WorkflowError::Invalid(
-                    "delivery routines require overlap forbid and exactly one trigger".into(),
-                ));
-            }
-        }
-        if self.trigger.cron.trim().is_empty() && self.trigger.is_cron() {
-            return Err(WorkflowError::Invalid(format!(
-                "routine '{}' trigger.cron must not be empty",
-                self.name
-            )));
-        }
-        if self.policy.timeout_minutes == 0 || self.policy.timeout_minutes > MAX_DURATION_MINUTES {
-            return Err(WorkflowError::Invalid(format!(
-                "routine '{}' policy.timeout_minutes must be between 1 and {MAX_DURATION_MINUTES}",
-                self.name
-            )));
-        }
-        if self.policy.retries.backoff_minutes > MAX_DURATION_MINUTES {
-            return Err(WorkflowError::Invalid(format!(
-                "routine '{}' policy.retries.backoff_minutes must not exceed {MAX_DURATION_MINUTES}",
-                self.name
-            )));
-        }
-        Ok(())
-    }
-
-    /// Whether this definition still carries the retired `hosts:` key.
-    pub fn has_legacy_host_pin(&self) -> bool {
-        self.legacy_hosts.is_some()
-    }
 }
 
 const fn default_true() -> bool {

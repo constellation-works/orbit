@@ -7,7 +7,7 @@ last_validated: 2026-12-06
 
 # L09. A rule that keeps being broken needs a gate
 
-When the crews' own notes on what went wrong were sorted ([ORB-33319]), the most repeated lesson was that prose which states a behaviour must match the code it names. Ten crews had written it down, across 93 tasks. It was already a MUST in the testing standard ([STD-04](../../../../standards/STD-04-testing-and-verification/STD-04.md) §R13). The second most repeated, a fix that reached one path and missed its sibling, had 67 tasks behind it and was already a MUST too ([STD-02](../../../../standards/STD-02-rust-architecture-and-errors/STD-02.md) §R24).
+When the crews' own notes on what went wrong were sorted ([ORB-33319]), the most repeated lesson was that prose which states a behaviour must match the code it names. Ten crews had written it down, across 93 tasks. It was already a MUST in the testing standard ([STD-04](../../../../standards/STD-04-testing-and-verification/STD-04.md) §R13). The second most repeated, a fix that reached one path and missed its sibling, had 67 tasks behind it and was already a MUST too ([STD-02](../../../../standards/STD-02-architecture-and-errors/STD-02.md) §R24).
 
 Both rules had been in Orbit's vendored standards since 2026-11-08, and the crews wrote these notes in the two weeks that followed. Not every task was checked against that date, so some of the mistakes may be older than the rule. For the rest, the agents had the rule and broke it anyway, because nothing stopped the change that broke it. Writing either rule again would have changed nothing.
 

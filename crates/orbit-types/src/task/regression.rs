@@ -105,46 +105,6 @@ pub struct RegressionClassification {
     pub sites: Vec<String>,
 }
 
-/// The `regression` payload as written, before the severity defaults apply.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RegressionClassificationWire {
-    nature: RegressionNature,
-    escape: RegressionEscape,
-    #[serde(default)]
-    severity: Option<DefectSeverity>,
-    #[serde(default)]
-    severity_source: Option<SeveritySource>,
-    #[serde(default)]
-    sites: Vec<String>,
-}
-
-impl TryFrom<RegressionClassificationWire> for RegressionClassification {
-    type Error = String;
-
-    fn try_from(wire: RegressionClassificationWire) -> Result<Self, Self::Error> {
-        let (severity, severity_source) = match (wire.severity, wire.severity_source) {
-            (None, None | Some(SeveritySource::Default)) => {
-                (DefectSeverity::Medium, SeveritySource::Default)
-            }
-            (None, Some(source)) => {
-                return Err(format!(
-                    "`regression.severity_source` {} needs a `regression.severity`",
-                    source.as_str()
-                ));
-            }
-            (Some(severity), source) => (severity, source.unwrap_or(SeveritySource::Filer)),
-        };
-        Ok(Self {
-            nature: wire.nature,
-            escape: wire.escape,
-            severity,
-            severity_source,
-            sites: wire.sites,
-        })
-    }
-}
-
 impl RegressionClassification {
     /// Whether nobody rated this link's severity: it reads as `medium` only
     /// by default.
@@ -178,6 +138,46 @@ impl RegressionClassification {
         }
         Ok(())
     }
+}
+
+impl TryFrom<RegressionClassificationWire> for RegressionClassification {
+    type Error = String;
+
+    fn try_from(wire: RegressionClassificationWire) -> Result<Self, Self::Error> {
+        let (severity, severity_source) = match (wire.severity, wire.severity_source) {
+            (None, None | Some(SeveritySource::Default)) => {
+                (DefectSeverity::Medium, SeveritySource::Default)
+            }
+            (None, Some(source)) => {
+                return Err(format!(
+                    "`regression.severity_source` {} needs a `regression.severity`",
+                    source.as_str()
+                ));
+            }
+            (Some(severity), source) => (severity, source.unwrap_or(SeveritySource::Filer)),
+        };
+        Ok(Self {
+            nature: wire.nature,
+            escape: wire.escape,
+            severity,
+            severity_source,
+            sites: wire.sites,
+        })
+    }
+}
+
+/// The `regression` payload as written, before the severity defaults apply.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegressionClassificationWire {
+    nature: RegressionNature,
+    escape: RegressionEscape,
+    #[serde(default)]
+    severity: Option<DefectSeverity>,
+    #[serde(default)]
+    severity_source: Option<SeveritySource>,
+    #[serde(default)]
+    sites: Vec<String>,
 }
 
 /// The decision of one [`REGRESSION_RISK_MARKED_EVENT`] history entry: the

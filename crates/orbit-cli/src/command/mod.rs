@@ -1,5 +1,6 @@
 //! Top-level CLI subcommand argument definitions and dispatch handlers; imports `output`, `parse`, `plugin_cli`, and workspace domain/composition crates.
 
+pub mod act;
 pub mod agents;
 pub mod attention;
 pub mod audit;
@@ -9,9 +10,7 @@ pub mod browser_kit;
 pub mod clock;
 pub mod codebase;
 pub mod config;
-
 pub(crate) mod confirmation;
-
 pub mod consensus_policy;
 pub mod decision;
 pub mod doctor;
@@ -135,6 +134,7 @@ pub enum Commands {
     Web(web::WebCommand),
 
     // ── Advanced ──
+    Act(act::ActCommand),
     Consensus(consensus_policy::ConsensusCommand),
     Decision(decision::DecisionCommand),
     Experiment(experiment::ExperimentCommand),
@@ -153,10 +153,6 @@ pub enum Commands {
     // ── hidden compatibility commands ──
     #[command(hide = true)]
     Skill(skill::SkillCommand),
-    // Deprecated path of `orbit config browser-kit`, kept for the compatibility
-    // window; each use warns on stderr.
-    #[command(name = "browser-kit", hide = true)]
-    BrowserKit(browser_kit::BrowserKitCommand),
     // Compatibility spelling of `orbit clock tick`.
     #[command(hide = true)]
     Sweep(sweep::SweepCommand),

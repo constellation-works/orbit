@@ -1,6 +1,8 @@
 use super::*;
 use crate::app::task;
 use crate::app::task::EpisodeDisposition;
+use crate::runtime::Base;
+use crate::runtime::Stored;
 
 pub(super) struct UnpublishedBundleScan {
     stubs: Vec<PathBuf>,
@@ -29,7 +31,7 @@ pub(super) struct UnpublishedBundleScan {
 /// intact behind an unmounted volume or an unreadable parent directory, and
 /// the recovery is to restore access [ORB-12143].
 pub(super) fn doctor_check_orphan_task_stores(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     host: &dyn Host,
 ) -> WorkspaceDoctorResult {
     let global_root = runtime.global_root();
@@ -142,13 +144,13 @@ pub(super) fn doctor_check_orphan_task_stores(
 /// installed since leaves the task stranded; this row says which blocks no
 /// longer reproduce and names the command that requeues them. Blocks caused
 /// by the task's own work are not listed.
-pub(super) fn doctor_check_infra_blocked_tasks(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_infra_blocked_tasks(runtime: &Stored) -> WorkspaceDoctorResult {
     // A diagnostic read: it settles an interrupted commit, then reads outside
     // the task commit boundary instead of holding it for the whole scan.
-    let infra_blocked = match runtime.stored().task().observe_blocked_rows() {
-        Ok(rows) => {
-            task::infra_blocked_in_rows(&rows, &|program| runtime.locate_provider_launcher(program))
-        }
+    let infra_blocked = match runtime.task().observe_blocked_rows() {
+        Ok(rows) => task::infra_blocked_in_rows(&rows, &|program| {
+            runtime.base().locate_provider_launcher(program)
+        }),
         Err(error) => {
             return check(
                 "infra-blocked-tasks",
@@ -222,12 +224,12 @@ pub(super) fn doctor_check_infra_blocked_tasks(runtime: &OrbitRuntime) -> Worksp
 
 /// The final-recovery backstop for blocked tasks: whether it runs here, which
 /// blocked tasks it escalated to a human, and which it has yet to look at.
-pub(super) fn doctor_check_blocked_task_recovery(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_blocked_task_recovery(runtime: &Stored) -> WorkspaceDoctorResult {
     const NAME: &str = "blocked-task-recovery";
-    if let Some(reason) = task::blocked_task_recovery_disabled_reason(runtime) {
+    if let Some(reason) = task::blocked_task_recovery_disabled_reason(runtime.base()) {
         return check(NAME, WorkspaceDoctorStatus::Skipped, reason);
     }
-    let views = match runtime.stored().task().observe_blocked_rows() {
+    let views = match runtime.task().observe_blocked_rows() {
         Ok(rows) => task::blocked_recovery_views(&rows, chrono::Utc::now()),
         Err(error) => {
             return check(
@@ -323,9 +325,7 @@ pub(super) fn describe_partitions(partitions: &[TaskStorePartition]) -> String {
 /// Directories named for a valid task id that never published `task.yaml`.
 /// Split by the store's `is_unpublished_stub` predicate: empty / lock-only
 /// residue is reapable; any other entry is retained unresolved task data.
-pub(super) fn doctor_check_unpublished_bundle_dirs(
-    runtime: &OrbitRuntime,
-) -> [WorkspaceDoctorResult; 2] {
+pub(super) fn doctor_check_unpublished_bundle_dirs(runtime: &Base) -> [WorkspaceDoctorResult; 2] {
     match collect_unpublished_bundle_dirs(&runtime.global_root()) {
         Ok(scan) => [
             unpublished_stub_row(scan.stubs),

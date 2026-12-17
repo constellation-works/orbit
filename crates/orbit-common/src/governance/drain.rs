@@ -6,8 +6,8 @@
 use orbit_types::tool::McpIdRouteDeclaration;
 
 use crate::governance::operation::{
-    CliHelp, Description, Effect, NounSpec, OperationSpec, ParamSpec, ParamType, Redaction,
-    ToolOnlyRegistration, UnknownFields, mcp_only, operation_registry, required,
+    CliHelp, Description, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
+    Redaction, ToolOnlyRegistration, UnknownFields, mcp_only, operation_registry, required,
 };
 
 /// The tool-only drain noun.
@@ -73,6 +73,7 @@ const PROBE: OperationSpec<DrainVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -109,6 +110,7 @@ const RECEIPT_LOOKUP: OperationSpec<DrainVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -195,6 +197,7 @@ const PULL: OperationSpec<DrainVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: false,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -231,6 +234,7 @@ const CLAIM_BIND: OperationSpec<DrainVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -298,6 +302,7 @@ const CLAIM_SETTLE: OperationSpec<DrainVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -308,16 +313,32 @@ const CLAIMS: OperationSpec<DrainVerb> = OperationSpec {
     tool_name: "orbit.drain.claims",
     tool_description: concat!(
         "List this workspace's execution claims read-only for inspection and recovery ",
-        "diagnostics. Fields and recovery rules: the orbit skill's ",
+        "diagnostics; `task_id` and `state` select. Fields and recovery rules: the orbit skill's ",
         "tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
     ),
     cli_about: "",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
-    params: &[&[]],
+    params: &[&[
+        mcp_only(
+            "task_id",
+            ParamType::String,
+            "Optional. Only this task's claims.",
+        ),
+        mcp_only(
+            "state",
+            ParamType::Enum(&[
+                EnumValue::plain("active"),
+                EnumValue::plain("settled"),
+                EnumValue::plain("all"),
+            ]),
+            "Optional. `active` for unsettled claims, `settled` for settled ones, `all` (the default) for both. Recovery reads should pass `active` or a `task_id`.",
+        ),
+    ]],
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -364,6 +385,7 @@ const CLAIM_EFFORT: OperationSpec<DrainVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };

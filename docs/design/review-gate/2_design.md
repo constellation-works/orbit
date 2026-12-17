@@ -2,7 +2,7 @@
 title: Review Gate — Design
 owner: codex
 created_date: 2026-09-21
-updated_date: 2026-11-27
+updated_date: 2026-12-13
 last_validated: 2026-11-27
 status: Implemented
 feature: review-gate
@@ -12,7 +12,7 @@ summary: Shipped review contract (before_pr deprecated but honoured; off/before_
 tags: [review-gate, review-policy, automation, delivery, operations]
 paths: ["crates/orbit-config/src/operation/**", "crates/orbit-core/src/app/review/**", "crates/orbit-core/src/app/automation/after_landing.rs", "crates/orbit-store/src/repository/review/**", "crates/orbit-automation/src/review/**", "crates/orbit-engine/src/executor/automation/vcs/review_gate.rs", "crates/orbit-store/src/task/artifacts.rs", "crates/orbit-store/src/claim/lifecycle/**", "crates/orbit-config/src/completion_hold.rs", "crates/orbit-engine/src/executor/automation/vcs/completion_hold.rs"]
 related_features: [automation-triggers, activity-job, auditability]
-related_artifacts: [ORB-11333, ORB-11528, ORB-11545, ORB-13890, ORB-13896, ORB-13989, ORB-13992, ORB-14192, ORB-14849, ORB-20087, ORB-20099, ORB-22808, ORB-23322]
+related_artifacts: [ORB-11333, ORB-11528, ORB-11545, ORB-13890, ORB-13896, ORB-13989, ORB-13992, ORB-14192, ORB-14849, ORB-20087, ORB-20099, ORB-22808, ORB-23322, ORB-34688, ORB-34907]
 ---
 
 # Review Gate — Design [ORB-11333]
@@ -30,7 +30,8 @@ honoured) and before-landing review are the two values of the `config.toml`
 key `review.timing` besides `off`; after-landing review is the
 `delivery-code-review` auto-task's own `enabled` flag. Config preferences
 resolve **built-in → global → workspace**, each with its winning layer
-recorded. Unknown keys and out-of-range values fail config load.
+recorded. An unknown key warns and is ignored; an out-of-range or otherwise
+invalid value for a known key fails config load.
 
 | Key | Values (default) |
 | --- | --- |
@@ -44,9 +45,11 @@ recorded. Unknown keys and out-of-range values fail config load.
 `before_landing` opens the PR first and reviews it while hosted CI
 runs, so a clean review costs about max(review, CI) of wall time instead of
 review + CI; the PR lands only at the head that review settled (§3.2). Both
-need an explicit `review_crew`, and admission escalates
-`review_crew_unconfigured` until one is set; both share `review.minutes`, and
-each candidate gets one review (§5).
+need a configured reviewer: `workflow.purpose_crews.pre_landing_review`, which
+resolves on its own, else `workflow.purpose_crews.review` when that key is
+unset or `[]`. Admission escalates `review_crew_unconfigured` until one of
+them names a crew. Both timings share `review.minutes`, and each candidate
+gets one review (§5).
 
 There is one review layer before landing, so `review.timing` selects at most
 one of them. A file still carrying the deprecated `review.before_pr` and
@@ -341,11 +344,13 @@ separate recoverable write: replay fills a missing artifact or settlement
 without duplicating comments or replacing a later attempt's certificate.
 No existing task records are rewritten.
 
-The reviewer is a fresh invocation, a crew separate from the implementer's,
-with its own instruction, tool allowlist, and a wall clock set to the
-deadline the candidate's `review.minutes` allows this invocation (§5); the
-activity's 60-minute `wall_clock_timeout_seconds` applies only when the host
-does not bound reviews. It runs under the same
+The reviewer is a fresh invocation, with its own instruction, tool allowlist,
+and a wall clock set to the deadline the candidate's `review.minutes` allows
+this invocation (§5); the activity's 60-minute `wall_clock_timeout_seconds`
+applies only when the host does not bound reviews. Its crew comes from the
+configured reviewer (§1). A pool prefers a member that did not implement the
+work when one is eligible; an explicitly configured single crew is used as
+named, even when it is the implementation crew. It runs under the same
 sandbox as the implementer, with write access to the worktree. It reads the
 manifest, verifies claims against code, fixes concrete defects directly in
 the worktree — any path a fix requires, each listed on the finding it fixes
@@ -363,12 +368,18 @@ while it still runs [ORB-13890]. It also refuses an `expected_failure` record
 whose outcome is not `failed`, naming the record's index and command, since
 settlement would decide that same contradiction from the record alone
 [ORB-26788]. Both the validator and settlement read
-through `ReviewReport::parse`, which accepts benign shape drift that leaves
-the meaning unambiguous — a bare-string `disposition`, enum labels in another
-case or with `-`/space separators, `pass`/`fail`/`skipped` outcomes, a single
-path string, a numeric finding id or string `schema_version`, a missing
-`schema_version`, `summary`, or finding `severity`, and `null` lists — and
-refuses anything else.
+through `ReviewReport::parse`, which normalizes benign shape drift that leaves
+the meaning unambiguous before it decodes the report. The accepted shapes are
+representative, not a closed list. They include a bare-string `disposition`,
+enum labels in another case or with `-`/space separators, outcome synonyms
+(`pass`, `success`, `fail`, `failure`, `skipped`), a single path string where
+a list is expected, a numeric finding or validation `id`, a string
+`schema_version`, a missing `schema_version`, `summary` or finding `severity`
+(a finding's `title` stands in for an absent `summary`), and `null` for an
+optional field or list. A report that still does not match the contract is
+refused with the offending field's path named. The attachment check refuses
+more: a `schema_version` other than the current contract version, an empty
+`attempt_id`, and an `expected_failure` record that did not fail.
 
 The shared review contract reserves the canonical `review-*` artifact
 namespace, ignoring ASCII case, for the gate. Core's task update path checks names
@@ -472,6 +483,14 @@ each failed diagnostic and its sources, so the PR never reads as a claim that
 the whole workspace passed. `pr_open` appends these sections to the PR body,
 generated or supplied, before bounding it.
 
+A before-landing review sets `reviewer_fixed` whenever the reviewed head
+differs from the head the pull request publishes (the `push` step's recorded
+head), whichever attempt committed the change: a second review that only
+accepts the commit an earlier, incomplete attempt left still has it validated
+and pushed. `implementation_head_sha` is then the published head, so the
+ownership check measures from it. The push lease and completion's exact-head
+checks are unchanged.
+
 `review_validate` (`candidate_validate`) runs only when `reviewer_fixed` is
 true. It first attributes every path changed between
 `implementation_head_sha` and the new head to the delivered tasks.
@@ -557,6 +576,54 @@ promoted, an evidence-only `incomplete` first replays its admitted
 missing, it is not held in progress: it ends like any other `incomplete`. Final
 recovery still gets one look, as for a failed re-review.
 
+**Required hosted CI still queued [ORB-34688].** Hosted CI can outlast the
+review. A macOS job can wait for a runner well past `review.minutes`. A
+reviewer that found nothing else names such a job `hosted_ci` evidence. In an
+owner run, settlement reads the pull request before it ends the review
+`incomplete`. It defers the job when all of these hold:
+
+- the reviewer committed no repair;
+- the review has no open finding and no owner question;
+- every named gap is `hosted_ci`;
+- the review gates landing and covers a single owner task with a pull request;
+  a claimed leaf and a multi-task review never defer;
+- the forge reports the reviewed head as the pull request's head;
+- no required check failed on that head;
+- each named job is a required check there, pending or passed;
+- each named job has a matching unavailable record: a `required` validation
+  record whose command equals the job's command, with outcome `denied` or
+  `not_run`.
+
+A job matches a required check by its explicit `hosted_check`, trimmed and
+compared with the check's name ignoring ASCII case. Without a `hosted_check`,
+the job's name must contain the check's full name as a standalone word: the
+name may not continue the check as part of a longer word, or before a matrix
+suffix or job, so `ci` answers neither `ci (macos-latest)` nor `ci / build`.
+When several checks match, the longest wins. Deferral also needs the remaining
+records, with the job's unavailable records excluded, to establish the
+candidate. A record no deferred job covers, such as an unrun record on another
+OS, stays required and keeps the review `incomplete`.
+
+A deferred job becomes owner-owed evidence. Its check is named in the
+certificate's `owner_owed_evidence`, and its unavailable records are excluded
+with a note naming the check. The review then settles as an accept on its
+other records, with no second attempt.
+
+`complete_pr` merges only that head, and only once every required check has
+passed. Each owed job must report an explicit success: branch protection
+accepts a skipped or neutral required check, but the review left that job to
+run, so such a result keeps `complete_pr` and the owner's landing pass waiting
+on the head even when the forge calls it mergeable. A skipped or neutral check
+no review owed keeps branch protection's meaning. If the wait budget ends
+first, the run holds with `delivery_completion_budget_expired`. The owner's
+landing pass then waits on the same head and merges it when the checks pass. A
+failed required check records `required_checks_failed` and merges nothing.
+Nothing rebases unless the pull request conflicts. [ORB-34907]
+
+A forge that cannot be read, a moved head, a failed check or a job that is not
+required keeps the `incomplete` verdict. A claimed leaf keeps its evidence
+hold.
+
 **Claimed leaves: the review runs on the leaf.** A claim from an owner with
 `review.timing = "before_landing"`, or a caller matching
 `review.before_landing_hosts`, captures `before_landing` and the owner's
@@ -592,8 +659,8 @@ settlement blocks the task on the owner.
 > off, was never enabled, and was removed on 2026-11-08. No candidate is
 > selected by risk or path; review before landing with `review.timing =
 > "before_landing"` or `review.before_landing_hosts`. The four
-> `review.selective_before_landing.*` keys load with a deprecation warning and
-> are ignored until 2026-12-08. The wire and persisted fields stay as ignored
+> `review.selective_before_landing.*` keys were deprecated and ignored until
+> 2026-12-08 and are now ordinary unknown settings. The wire and persisted fields stay as ignored
 > legacy fields that are never produced: `ReviewAdmission.selective_before_landing`,
 > `HandoffReview.selective_receipt`, the gate certificates' `selective_receipt`,
 > and the executor's `selective_review` capability (always `false`). The
@@ -918,7 +985,7 @@ capable host: a host without user namespaces can never fulfil the hold, and the
 candidate does not reach the test, so the review releases it without relying on
 a later pull request run. CI scope decides whether such a run executes the test
 [ORB-25143] (`scripts/ci-change-scope.sh`, via
-`scripts/ci-test-affected.py pull_request_scope`: a docs-only pull request
+`scripts/ci/ci-test-affected.py pull_request_scope`: a docs-only pull request
 runs no test job; one confined to `crates/` normally runs tests for the
 affected and always-run crates, but runs every test for a member manifest
 (`crates/<crate>/Cargo.toml`), a `crates/` path no member owns, or a
@@ -935,7 +1002,12 @@ requirement covers a notice only when its command is admitted as
 `cargo test -p <crate> --test <target> <test>`, with the broader run's one
 package and one target and a filter equal to the test the notice names
 (`<prefix> <test>: <detail>`, for a Bubblewrap, Seatbelt or ps-denied
-notice). This is the strict `covers_deferral` rule for general host evidence
+notice). A multi-package integration run, such as
+`cargo test -p <a> -p <b> --test <target> <module>`, also qualifies when the
+candidate's workspace layout proves that exactly one selected package owns
+that integration target, and the requirement names that package, the target
+and a filter equal to the test exactly. Unreadable layouts, missing or
+duplicate package selections and ambiguous ownership leave it uncovered. This is the strict `covers_deferral` rule for general host evidence
 reconciliation (`evidence.rs`): unlike the synthesis-time adoption above, it
 does not accept a qualified filter ending in `::<test>`. A requirement
 without a filter, a module filter, another package or
@@ -946,8 +1018,7 @@ selector on this integration record (`--lib`, `--bins`, `--all-targets`,
 `--workspace` and the like) or a build option (`--release`, `--features`,
 `--profile`, `--target`) leaves its notices uncovered. A single-package
 `--lib` record is a separate supported shape, below; combining `--lib` with
-`--test` remains uncovered. A `--lib` requirement is also a separate shape,
-below. When every notice on the record is covered, the
+`--test` remains uncovered. When every notice on the record is covered, the
 review counts as evidence-only, so it holds or
 a claimed host replays the requirements. Each passing result clears only the
 notice it covers and notes its result and log on the broader record, which
@@ -981,7 +1052,7 @@ integration scenarios) routes to `unreconciled_scenario_deferral`
 with its `qa-scenario-pass: <row>` marker when the row has one home in the
 candidate, or the uncovered command with a fresh-review route when it has
 none. See the scenario-row escalation in the
-[review-gate runbook](../../runbooks/RB-16-review-gate.md#host-sandbox-tests).
+[review-gate runbook](../../runbooks/RB-16-review-gate.md#consolidated-scenario-rows).
 When a required library or package-wide record's remaining (non-row) deferral
 cannot be safely matched to named evidence, the `unreconciled_library_deferral`
 diagnostic identifies the record and uncovered tests and gives a runnable
@@ -1407,7 +1478,9 @@ holds everywhere evidence is read: hold release, the admission manifest's
 settlement. An agent that re-puts an accepted result replaces its writer, so
 the result stops counting.
 
-Evidence identity is kind, exact command and candidate tree. Attempt, commit,
+Evidence identity is kind, exact command and candidate tree, plus the host OS
+when the requirement names one: the result must then name that same OS, and a
+result with no OS or another one does not count. Attempt, commit,
 display name and artifact path are provenance or locators, so a new commit on
 the same tree does not expire a passing result. Evidence for another tree,
 an unrelated check, a failed result or a missing/empty log does not count.
@@ -1438,7 +1511,7 @@ A hold whose every requirement is `codeql` or a `linux` `host_sandbox_test`
 is fulfilled by a Linux owner whose host can create Bubblewrap namespaces
 (`review_evidence_fulfilment_pipeline`, one run at a time). The tick stands
 down on another platform, a follower or worker, or a host without namespaces.
-The run first admits every command against its kind's allowlist:
+For a current hold, the run admits every command against its kind's allowlist, once the path and ownership guards pass (order below):
 
 - `codeql`: only `scripts/codeql-rust-local.sh` with its own options and one
   query selector;
@@ -1456,16 +1529,28 @@ records as `not_run`, so a broader run's covered deferrals hold for the owner
 and the received owed evidence can settle the held review. Failed required
 checks and open findings still block.
 
-One command outside its allowlist refuses the whole hold with a typed reason
-(`command_not_allowed`, `shell_metacharacter`, `argument_not_allowed`) before
-any host gate, so nothing runs and only the refusal's log is attached. The run
-then re-checks that the hold is current, gates on free disk, and runs each
-command without a shell at the fetched held commit. CodeQL runs in a
-standalone shallow checkout holding its own Git metadata, confined by
-Bubblewrap. A sandbox test runs in a detached worktree with the validation
-environment and a run-local build target, both removed afterwards, outside any
-sandbox: the namespaces it tests cannot nest inside another Bubblewrap
-sandbox. It is judged as a claimed leaf's run is (below). A complete CodeQL
+The run first re-checks that the hold is current (`fulfil_evidence` compares
+the run's `hold_key` against the task's current hold before `fulfil_hold`
+runs): a stale queued key refuses as `hold_not_current` even with a disallowed
+command and attaches nothing. For a current hold, path and ownership guards
+precede admission, then one command outside its allowlist refuses the whole
+hold with a typed reason (`command_not_allowed`, `shell_metacharacter`,
+`argument_not_allowed`) before any host gate, so nothing runs and only the
+refusal's log is attached. The run then gates on host (Linux platform and
+Bubblewrap namespaces) and free disk, and runs each command at the fetched
+held commit. CodeQL runs its script directly, without
+a shell, in a standalone shallow checkout holding its own Git metadata,
+confined by Bubblewrap. A sandbox test runs through `/bin/sh -c`, which
+admission keeps to plain words, in a detached worktree with the validation
+environment, outside any sandbox: the namespaces it tests cannot nest inside
+another Bubblewrap sandbox. The detached worktree is removed afterwards. With
+`workflow.validation_env.build_output_env` configured, the build output
+goes to a host target keyed by the detached source path. The run leases it
+while it runs, and the output stays after the worktree is gone until managed
+worktree GC reclaims it ([compiler cache](../../runbooks/RB-05-compiler-cache.md#where-host-validation-builds),
+[worktree reclaim](../../runbooks/RB-24-worktree-reclaim.md#host-validation-output)).
+Without bindings the run injects no output path, so Cargo builds under the
+detached worktree and the target goes with it. It is judged as a claimed leaf's run is (below). A complete CodeQL
 run with an empty SARIF, or a sandbox test that executed and passed, attaches
 the results above as `system`, with `os` for a test; anything else attaches
 only the log, and the hold stays with a typed reason (`self_skipped`,
@@ -1520,8 +1605,11 @@ reason (`shell_metacharacter`, `command_not_allowed`, `argument_not_allowed`,
 `os_mismatch`) and never runs. An admitted command first has its candidate
 checked against the held tree (`candidate_changed`). It then runs in a fresh
 detached worktree of the final candidate with the validation environment,
-sharing the checkout's target directory, and with `ORBIT_REQUIRE_SANDBOX_EXEC=1`
-on macOS.
+and with `ORBIT_REQUIRE_SANDBOX_EXEC=1` on macOS. Its build output follows the
+same contract as the owner fulfilment run above: a leased host target keyed by
+the detached source path when bindings are configured, reclaimed by managed
+GC, and no injected output path otherwise. It does not share the caller
+checkout's target.
 
 Its log is always attached. A run counts only if it exits successfully, prints
 no sandbox-unavailable diagnostic, prints no skip notice (`SKIP:`, `DEFERRED:`,
@@ -1820,8 +1908,9 @@ branch locally through the pinned `git_rebase` (a real conflict still reaches
 `pr_conflict_recovery`), publishes nothing, completes no task, and returns
 `re_review_required` with the rebase checkpoint. The pipeline then reviews the
 rebased head as a new review in the same lineage (`re_review_gate_admit`,
-`re_review`, `re_review_gate_settle`, and `re_review_validate` when that
-reviewer committed fixes), republishes the reviewed final candidate under a
+`re_review`, `re_review_gate_settle`, and `re_review_validate`, which runs the
+post-sync build check on a rewritten head and the required list on a reviewer
+commit), republishes the reviewed final candidate under a
 lease on the old published head (`re_push`), and completes it
 (`complete_reviewed_pr`). The base can move again under that re-review
 [ORB-14332], so `complete_reviewed_pr` also runs with `re_review_on_conflict`

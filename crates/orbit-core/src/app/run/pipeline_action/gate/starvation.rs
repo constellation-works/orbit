@@ -16,9 +16,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::reservation::{context_conflict_check, dependency_admission_for_input};
-use crate::OrbitRuntime;
 use crate::app::run::JobAdmissionPort;
-use crate::application::contracts::ToolInvocationPort;
+use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -105,12 +106,6 @@ enum TemplateReserved {
     Other(Value),
 }
 
-impl Default for TemplateReserved {
-    fn default() -> Self {
-        Self::Other(Value::Null)
-    }
-}
-
 impl TemplateReserved {
     fn granted(&self) -> bool {
         match self {
@@ -121,12 +116,18 @@ impl TemplateReserved {
     }
 }
 
+impl Default for TemplateReserved {
+    fn default() -> Self {
+        Self::Other(Value::Null)
+    }
+}
+
 /// The gate's post-wait step [ORB-15514]. A gate that never polled observes
 /// its blockers here without acquiring a late reservation; an expired window
 /// whose late poll was granted releases that grant through the audited
 /// `orbit.task.locks.release` tool before deferring.
 pub(crate) fn gate_starvation_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     tool_context: ToolContext,
@@ -137,7 +138,7 @@ pub(crate) fn gate_starvation_step(
         GateReservationInput::Unpolled => {
             // A zero/expired budget observes blockers without ever
             // acquiring a late reservation.
-            let admission = dependency_admission_for_input(runtime, input)
+            let admission = dependency_admission_for_input(runtime.stored(), input)
                 .map_err(|err| DispatchError::action_failed(action, err.to_string()))?;
             if !admission.unsatisfiable.is_empty() {
                 return Err(DispatchError::action_failed(
@@ -199,7 +200,7 @@ pub(crate) fn gate_starvation_step(
 /// audited as `gate.starvation` and returned as the deferral `invoke_and_wait`
 /// stops on.
 fn gate_starvation_defer(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &GateStarvationInput,
 ) -> Result<Value, DispatchError> {
@@ -228,7 +229,7 @@ fn gate_starvation_defer(
         .filter(|dependency| !dependency.is_empty())
         .map(ToOwned::to_owned)
         .collect::<Vec<_>>();
-    let mut blocking_task_ids = blocking_lock_holders(runtime, action, conflicts)?;
+    let mut blocking_task_ids = blocking_lock_holders(runtime.stored(), action, conflicts)?;
     blocking_task_ids.extend(waiting_on_deps.iter().cloned());
     for task_id in task_ids {
         blocking_task_ids.remove(task_id);
@@ -269,7 +270,7 @@ fn gate_starvation_defer(
         "detail": detail,
     });
     record_starvation(
-        runtime,
+        runtime.stored(),
         action,
         input.run_id.as_deref(),
         task_ids,
@@ -295,7 +296,7 @@ fn string_list<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>
 /// reservation the tasks it was taken for. A reservation released since the
 /// last poll names nobody, and so does a lease, which no task holds.
 fn blocking_lock_holders(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     conflicts: &[TaskLockConflict],
 ) -> Result<BTreeSet<String>, DispatchError> {
@@ -315,7 +316,7 @@ fn blocking_lock_holders(
     if reservations.is_empty() {
         return Ok(blocking);
     }
-    let workspace_id = workspace_task_reservation_id(runtime).map_err(|err| {
+    let workspace_id = workspace_task_reservation_id(runtime.base()).map_err(|err| {
         DispatchError::action_failed(action, format!("resolve reservation workspace: {err}"))
     })?;
     for reservation_id in reservations {
@@ -323,7 +324,7 @@ fn blocking_lock_holders(
             .stores()
             .task_reservations()
             .inspect_active_task_reservation(
-                &workspace_orbit_dir(runtime),
+                &workspace_orbit_dir(runtime.base()),
                 workspace_id.as_deref(),
                 &reservation_id,
             )
@@ -343,7 +344,7 @@ fn blocking_lock_holders(
 /// A deferral is the gate working as designed, so it audits as a success
 /// whose payload says why nothing ran.
 fn record_starvation(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     run_id: Option<&str>,
     task_ids: &[String],

@@ -4,6 +4,7 @@ summary: "Operator admission: agents propose work and the operator controls its 
 last_validated: 2026-11-27
 tags: [principle, admission, authority]
 related_features: [auto-tasks, granted-tools, review-gate]
+created_date: 2026-11-27
 ---
 
 # Operator Admission
@@ -26,11 +27,11 @@ delegated within boundaries they choose.
   [optimistic merging](03-optimistic-merging.md#where-the-operator-stays-in-control) explain
   its place in delivery. The [auto-tasks design](../design/auto-tasks/2_design.md) describes
   the exceptions for configured initial statuses and no-diff tasks. The operator can opt
-  into a [drain that approves qualifying pilot-assessed proposals](../config/03-workflow.md#workflowstanding_drain--the-opt-in-drain-keeper),
+  into a [drain that approves qualifying pilot-assessed proposals](../config/22-workflow-concurrency.md#let-the-clock-start-drains),
   subject to holds and opt-outs; this is delegated admission, not self-approval. The config
   layer does not enforce operator-only settings, so that boundary also depends on workspace rules.
 - Forced lifecycle transitions belong to the operator; the agent tool surface has no force
-  override. See the [lifecycle configuration](../config/06-crews.md#human-crews) for the distinct
+  override. See the [lifecycle configuration](../config/18-human-crews.md#human-crews) for the distinct
   human-crew path and its limits.
 - The [granted-tools design](../design/granted-tools/2_design.md) reserves grants to the
   operator. A grant does not confer operator capability; current mutating grants use reviewed

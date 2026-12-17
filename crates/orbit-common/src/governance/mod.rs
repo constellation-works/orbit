@@ -1,6 +1,7 @@
 //! Shared operation registries, capability authorization, tool schemas, and governance specs; imports `error`, `protocol`, and `orbit-types`.
 
 pub mod agents;
+pub mod attention;
 pub mod authorization;
 pub mod auto_task;
 pub mod automation;
@@ -18,5 +19,3 @@ pub mod task;
 pub mod tool_schema;
 pub mod workflow;
 pub mod workspace_claim;
-
-pub mod attention;

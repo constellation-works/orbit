@@ -1,10 +1,10 @@
 use orbit_common::OrbitError;
-use orbit_common::fs::git::git_common_dir;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 use super::fingerprint::git_output_raw;
 use super::{DeclaredWorktreePair, DispatchError, canonicalize_dir};
+use crate::context::VcsEnvironment;
 
 /// The dispatch a worktree-boundary refusal names: its input, task
 /// snapshot, run and provider.
@@ -61,7 +61,7 @@ impl WorktreeDispatch<'_> {
 /// registered repository. Every failure is the same typed, non-retryable
 /// boundary error used for a post-spawn escape.
 pub(crate) fn validate_declared_worktree_pair(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     task_ctx: Option<&Value>,
     run_id: &str,
@@ -234,7 +234,7 @@ pub(super) fn exact_canonical_dir(path: &Path, label: &str) -> Result<PathBuf, S
 }
 
 fn required_git_top_level(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     path: &Path,
     label: &str,
 ) -> Result<PathBuf, String> {
@@ -244,7 +244,7 @@ fn required_git_top_level(
 }
 
 fn required_git_common_dir(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     path: &Path,
     label: &str,
 ) -> Result<PathBuf, String> {
@@ -280,7 +280,7 @@ pub(super) fn task_id(input: &Value, task_ctx: Option<&Value>) -> String {
 }
 
 pub(super) fn git_top_level(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     path: &Path,
 ) -> Result<Option<PathBuf>, DispatchError> {
     let output = git_output_raw(process_env, path, &["rev-parse", "--show-toplevel"])?;
@@ -297,10 +297,10 @@ pub(super) fn git_top_level(
 /// The canonical Git common dir of `path`. A timeout stays
 /// [`DispatchError::GitTimeout`]; any other failure is permanent.
 pub(super) fn canonical_git_common_dir(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     path: &Path,
 ) -> Result<PathBuf, DispatchError> {
-    match git_common_dir(process_env, path) {
+    match process_env.git_common_dir(path) {
         Ok(common) => Ok(canonicalize_dir(&common)),
         Err(OrbitError::ProcessTimeout { timeout_ms, detail }) => Err(DispatchError::GitTimeout {
             operation: "rev-parse --path-format=absolute --git-common-dir".to_string(),

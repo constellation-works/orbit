@@ -48,12 +48,6 @@ pub struct JobActivityRoles {
 }
 
 impl JobActivityRoles {
-    /// Folds another job's roles into this one, for catalog-wide discovery.
-    pub fn merge(&mut self, other: &JobActivityRoles) {
-        self.step.extend(other.step.iter().cloned());
-        self.recovery.extend(other.recovery.iter().cloned());
-    }
-
     /// Activities that are only ever reached as a recovery hook.
     ///
     /// An activity that is also a step target is excluded: its invocations
@@ -65,6 +59,12 @@ impl JobActivityRoles {
     /// Activities that are only ever reached as a step target.
     pub fn step_only(&self) -> BTreeSet<String> {
         self.step.difference(&self.recovery).cloned().collect()
+    }
+
+    /// Folds another job's roles into this one, for catalog-wide discovery.
+    pub fn merge(&mut self, other: &JobActivityRoles) {
+        self.step.extend(other.step.iter().cloned());
+        self.recovery.extend(other.recovery.iter().cloned());
     }
 }
 
@@ -115,8 +115,9 @@ fn insert_activity(set: &mut BTreeSet<String>, raw: Option<&str>) {
         return;
     };
     // A script step dispatches no activity, so its `script:<name>` target
-    // never enters the activity role set (the step id already does).
-    if raw.starts_with(SCRIPT_REF_PREFIX) {
+    // never enters the activity role set (the step id already does), and
+    // neither does a `decision-act:` step, which runs a script too.
+    if raw.starts_with(SCRIPT_REF_PREFIX) || raw.starts_with(super::DECISION_ACT_REF_PREFIX) {
         return;
     }
     let name = raw.strip_prefix(ACTIVITY_REF_PREFIX).unwrap_or(raw).trim();

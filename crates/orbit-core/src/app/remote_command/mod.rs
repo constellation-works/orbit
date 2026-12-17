@@ -44,7 +44,9 @@ struct RemoteCommandApp;
 
 impl App for RemoteCommandApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {
@@ -59,7 +61,7 @@ impl App for RemoteCommandApp {
                 input,
                 agent,
                 model,
-            } => flow::exec(core.runtime(), input, agent, model).map(Outcome::Value),
+            } => flow::exec(core.stored()?, input, agent, model).map(Outcome::Value),
         }
     }
 }

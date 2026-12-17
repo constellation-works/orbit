@@ -86,8 +86,8 @@ impl MigrateStatus {
 }
 
 pub(super) fn apply(core: &Core) -> Result<MigrateStatus, OrbitError> {
-    let runtime = core.runtime();
-    let orbit_dir = runtime.shared_root();
+    let runtime = core.stored()?;
+    let orbit_dir = runtime.base().shared_root();
     let store = runtime.sqlite_store()?;
     backfill_friction_identities(&store)?;
     let schema_version = store.schema_version()?;

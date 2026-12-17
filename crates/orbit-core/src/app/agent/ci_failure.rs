@@ -13,8 +13,8 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{CiFailureClass, CiFailureLedgerEntry, ci_failure_ledger};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 const DEFAULT_WINDOW: &str = "30d";
 
@@ -98,10 +98,7 @@ impl CiFailureQuery {
 /// with per-class counts over the window and task (before the class
 /// filter). A task whose history cannot be read is skipped
 /// and named in `unreadable_tasks`.
-pub(super) fn ci_failure_records(
-    rt: &OrbitRuntime,
-    query: &CiFailureQuery,
-) -> Result<Value, OrbitError> {
+pub(super) fn ci_failure_records(rt: &Stored, query: &CiFailureQuery) -> Result<Value, OrbitError> {
     let tasks = match &query.task {
         Some(task) => {
             task::get_task(rt, task)?;

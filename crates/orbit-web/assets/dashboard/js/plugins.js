@@ -29,6 +29,7 @@ let lastPlugins = [];
 let lastPluginsRevision = null;
 const pendingChanges = new Set();
 const changeErrors = new Map();
+const pendingChangeKey = (name, revision = getWorkspaceRevision()) => `${revision}\0${name}`;
 let onTabsChange = () => {};
 let lastTabsSignature = null;
 let pluginTabLayoutKey = '';
@@ -423,7 +424,10 @@ function ensurePluginTabMenuCloser() {
     const menu = bar?.querySelector('.plugin-tab-menu');
     if (!menu || menu.hidden) return;
     const target = event.target;
-    if (target instanceof Node && target.closest('.plugin-tab-more, .plugin-tab-menu')) return;
+    const elem = typeof target?.closest === 'function'
+      ? target
+      : target instanceof Node ? target.parentElement : null;
+    if (elem?.closest('.plugin-tab-more, .plugin-tab-menu')) return;
     closePluginTabMenu(bar, { focusMore: false });
   });
   document.addEventListener('keydown', (event) => {
@@ -597,7 +601,7 @@ function pluginCard(plugin) {
   // A card renders the listing's metadata, not just version and enablement.
   // Pins, sandbox status, tool activation and manifest labels may change while
   // the version stays the same; retaining that card would display stale state.
-  card.dataset.hash = JSON.stringify([plugin, pendingChanges.has(plugin.name), changeErrors.get(plugin.name)]);
+  card.dataset.hash = JSON.stringify([plugin, pendingChanges.has(pendingChangeKey(plugin.name)), changeErrors.get(plugin.name)]);
   card.appendChild(el('div', { class: 'plugin-head' }, [
     el('span', { class: 'plugin-name', text: plugin.name }),
     el('span', { class: 'plugin-version', text: `v${plugin.version || '—'}` }),
@@ -763,7 +767,7 @@ function pluginEnablement(plugin) {
     if (plugin.capabilities?.[action]?.authorized === true && !hostWriteRefusal()) {
       const button = el('button', { class: 'plugin-toggle', text: `${action === 'enable' ? 'Enable' : 'Disable'} ${scope}` });
       button.type = 'button';
-      button.disabled = pendingChanges.has(plugin.name);
+      button.disabled = pendingChanges.has(pendingChangeKey(plugin.name));
       button.addEventListener('click', () => changePlugin(plugin, scope, action, section));
       row.appendChild(button);
     }
@@ -774,10 +778,12 @@ function pluginEnablement(plugin) {
 }
 
 async function changePlugin(plugin, scope, action, section) {
-  if (pendingChanges.has(plugin.name)) return;
-  if (scope === 'host' && action === 'disable' && !window.confirm(`Disable ${plugin.name} on this host? It will be unavailable in every workspace on this host.`)) return;
   const revision = getWorkspaceRevision();
-  pendingChanges.add(plugin.name);
+  const key = pendingChangeKey(plugin.name, revision);
+  if (pendingChanges.has(key)) return;
+  if (scope === 'host' && action === 'disable' && !window.confirm(`Disable ${plugin.name} on this host? It will be unavailable in every workspace on this host.`)) return;
+  if (revision !== getWorkspaceRevision()) return;
+  pendingChanges.add(key);
   changeErrors.delete(plugin.name);
   const buttons = Array.from(section.children).flatMap(row => Array.from(row.children)).filter(node => node.tagName === 'BUTTON');
   for (const button of buttons) button.disabled = true;
@@ -788,18 +794,21 @@ async function changePlugin(plugin, scope, action, section) {
       if (revision === getWorkspaceRevision()) changeErrors.set(plugin.name, error.message || String(error));
       return;
     }
+    if (revision !== getWorkspaceRevision()) return;
     try {
       await fetchAndRenderPlugins();
     } catch (_) {
       // requestPanel reports a failed refresh as stale panel data.
     }
   } finally {
-    pendingChanges.delete(plugin.name);
-    for (const button of buttons) button.disabled = false;
-    // The mutation may settle after a scope change. Only repaint a listing
-    // read for this visit; an aggregate placeholder or a pending new workspace
-    // must not be replaced by the previous workspace's retained cards.
-    if (!isAggregateView() && lastPluginsRevision === getWorkspaceRevision()) render(lastPlugins);
+    pendingChanges.delete(key);
+    if (revision === getWorkspaceRevision()) {
+      for (const button of buttons) button.disabled = false;
+      // The mutation may settle after a scope change. Only repaint a listing
+      // read for this visit; an aggregate placeholder or a pending new workspace
+      // must not be replaced by the previous workspace's retained cards.
+      if (!isAggregateView() && lastPluginsRevision === revision) render(lastPlugins);
+    }
   }
 }
 

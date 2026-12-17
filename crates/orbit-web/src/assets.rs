@@ -5,7 +5,8 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use flate2::{Compression, write::GzEncoder};
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use orbit_common::OrbitError;
 use std::io::Write;
 use std::sync::Arc;
@@ -114,6 +115,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         "/static/js/common.js",
         JS,
         include_bytes!("../assets/dashboard/js/common.js"),
+    ),
+    (
+        "/static/js/record-actor.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/record-actor.js"),
     ),
     (
         "/static/js/progress-strip.js",
@@ -229,6 +235,16 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         "/static/js/task-evidence.js",
         JS,
         include_bytes!("../assets/dashboard/js/task-evidence.js"),
+    ),
+    (
+        "/static/js/decision-act.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/decision-act.js"),
+    ),
+    (
+        "/static/js/act-press.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/act-press.js"),
     ),
     (
         "/static/js/task-decision.js",
@@ -454,6 +470,16 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         "/static/js/doctor.js",
         JS,
         include_bytes!("../assets/dashboard/js/doctor.js"),
+    ),
+    (
+        "/static/js/attention.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/attention.js"),
+    ),
+    (
+        "/static/js/attention-actions.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/attention-actions.js"),
     ),
     (
         "/static/js/log-tail.js",

@@ -24,7 +24,7 @@
 //! run is not a pass, and the pull request's CI run is the evidence.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::plugin::sandbox_mask::prepare_plugin_mask;
 use orbit_core::test_support::EngineHost;
 use orbit_core::test_support::fixture_engine::test_support::impl_test_host;
@@ -113,7 +113,7 @@ impl PluginBrokerHandle for ObservedBroker {
 /// fixture's. `bind_broker` is false for the control launch, whose broker
 /// does not bind.
 struct LaunchHost {
-    runtime: OrbitRuntime,
+    runtime: Run,
     command: PathBuf,
     worktree: PathBuf,
     sandbox: ResolvedSandbox,
@@ -202,8 +202,8 @@ impl_test_host! {
             EngineHost::new(&self.runtime).register_worker_process(pid)
         }
 
-        fn worker_invocation(&self) -> Option<WorkerInvocation> {
-            EngineHost::new(&self.runtime).worker_invocation()
+        fn worker_claim(&self) -> Option<orbit_core::test_support::fixture_engine::WorkerClaim> {
+            EngineHost::new(&self.runtime).worker_claim()
         }
     }
 }
@@ -236,8 +236,6 @@ impl_test_host! {
 }
 
 impl_test_host! { impl ReviewGate for LaunchHost {} }
-
-impl_test_host! { impl RuntimeHostProcessEnvironment for LaunchHost {} }
 
 /// What one launch left behind.
 struct Launch {
@@ -365,7 +363,7 @@ fn provider_script(results: &Path) -> String {
 /// does, and read back what it recorded. `bind_broker` false is a host whose
 /// broker did not bind.
 fn launch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     kind: ExecutorSandboxKind,
     root: &Path,
     work: &Path,
@@ -493,25 +491,27 @@ fn sandbox_fixture() {
     .expect("machine identity")
     .process_machine_id;
     let owner = Arc::new(RecordingOwner::default());
-    let runtime = OrbitRuntime::from_roots(&global, &work.join(".orbit"))
-        .expect("follower runtime")
-        .with_automation_machine_identity(Some(machine.clone()))
-        .with_worker_invocation(
-            WorkerInvocation {
-                owner_machine_id: OWNER.into(),
-                owner_workspace_id: "ws_owner".into(),
-                owner_destination: format!("{OWNER}/ws_owner"),
-                task_id: TASK.into(),
-                claim_id: "claim-1".into(),
-                execution: ExecutionLocation {
-                    machine_id: machine,
-                    machine_name: None,
-                },
-                bound_run_id: LEAF.into(),
+    let runtime = orbit_core::runtime::with_worker_invocation(
+        orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::composition::from_roots(&global, &work.join(".orbit"))
+                .expect("follower runtime"),
+            Some(machine.clone()),
+        ),
+        WorkerInvocation {
+            owner_machine_id: OWNER.into(),
+            owner_workspace_id: "ws_owner".into(),
+            owner_destination: format!("{OWNER}/ws_owner"),
+            task_id: TASK.into(),
+            claim_id: "claim-1".into(),
+            execution: ExecutionLocation {
+                machine_id: machine,
+                machine_name: None,
             },
-            owner.clone(),
-        )
-        .expect("bind the leaf to its claim");
+            bound_run_id: LEAF.into(),
+        },
+        owner.clone(),
+    )
+    .expect("bind the leaf to its claim");
 
     let bound = launch(&runtime, kind, &base, &work, "bound", true);
     assert_eq!(

@@ -16,7 +16,7 @@ use orbit_types::tool::ToolSessionContext;
 use serde::Serialize;
 
 use super::refusal;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::unit::distributed::ensure_distributed_mutation_available;
 
 /// The longest model or crew name a late report may carry.
@@ -43,7 +43,7 @@ pub struct LateEffortReportResult {
     allow(dead_code, reason = "used by test-support callers")
 )]
 pub fn serve_claim_effort(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     session: &ToolSessionContext,
     claim_id: &str,
     run_id: &str,
@@ -61,7 +61,7 @@ pub fn serve_claim_effort(
 /// neither. Attribution only: no claim, task, run or settlement outcome
 /// changes.
 pub fn serve_claim_effort_with_crew(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     session: &ToolSessionContext,
     claim_id: &str,
     run_id: &str,
@@ -71,7 +71,7 @@ pub fn serve_claim_effort_with_crew(
 ) -> Result<LateEffortReportResult, OrbitError> {
     ensure_distributed_mutation_available("orbit.drain.claim.effort")?;
     crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt)?;
-    let machine = super::identity::session_caller_machine(rt, session)?;
+    let machine = super::identity::session_caller_machine(rt.base(), session)?;
     if let Some(name) = effort.as_deref()
         && name
             .parse::<orbit_types::identity::ReasoningEffort>()

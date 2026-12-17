@@ -32,15 +32,12 @@ impl_test_host! {
     impl RuntimeHostRunSettings for ShellHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 repo_root: Some(self.root.to_string_lossy().into_owned()),
                 ..orbit_engine::RunSettings::default()
             })
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ShellHost {}
 }
 
 fn run(host: &ShellHost, config: Value) -> Result<Value, OrbitError> {

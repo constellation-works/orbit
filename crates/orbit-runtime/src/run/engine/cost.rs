@@ -1,12 +1,12 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 
-use crate::RuntimeKernel;
 use crate::run::cost::{
     ManagedExecutionCost, MetricsWindow, ORCHESTRATION_SCHEMA_VERSION, OrchestrationSummary,
 };
+use crate::stored::Stored;
 
-impl RuntimeKernel {
+impl Stored {
     /// Managed-execution cost and token usage for `window`, ending now.
     ///
     /// A finite window also reports the normalized token total of the

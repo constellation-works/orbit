@@ -19,8 +19,8 @@ template:
     or the product's live data root. A writable temporary location may be too
     small for build output; choose the build cache location for capacity.
 
-    Setting `HOME` alone does not isolate an `orbit` binary's state, because
-    Orbit does not read `ORBIT_HOME`. A managed child inherits
+    When the product is the `orbit` CLI, setting `HOME` alone does not isolate
+    an `orbit` binary's state, because Orbit does not read `ORBIT_HOME`. A managed child inherits
     `ORBIT_REGISTRY_ROOT`, `ORBIT_MANAGED_RUN_CONTEXT` and `ORBIT_WORKSPACE`,
     which select the live registry whatever `HOME` says. For every built `orbit`
     run on scratch data, pass the scratch data root with `--root <scratch>/.orbit`

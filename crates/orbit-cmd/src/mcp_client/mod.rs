@@ -21,7 +21,7 @@ pub use self::dispatch::{
     McpAction, McpActionContext, ProviderSelection, init_auto_for_workspace, run_action,
 };
 pub use self::providers::ServerLaunch;
-pub use self::workspace::{WorkspaceLayout, env_home_dir, resolve_workspace_layout};
+pub use self::workspace::{WorkspaceLayout, resolve_workspace_layout};
 
 /// The server name Orbit registers under in every client's config.
 pub(crate) const ORBIT_MCP_SERVER_ID: &str = "orbit";

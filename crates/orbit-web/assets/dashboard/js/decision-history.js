@@ -5,6 +5,7 @@
 // request: an open one is answered on its task, so only closed ones are
 // listed, and an earlier answer is shown as evidence with no authority.
 
+import { recordActorValue } from './record-actor.js';
 import {
   el, enableRovingRows, fetchJson, formatAge, formatDateTime, getWorkspaceRevision, isAggregateView,
   isPanelPoll, makeCopyButton, makeRowDisclosure, onWorkspaceChange,
@@ -22,7 +23,7 @@ const MAX_API_PAGES = 25;
 const ACCORDION_QUERY = "(max-width: 1000px)";
 
 // A question with its own options, or a right the operator granted.
-const QUESTION_GATES = ["agent_request", "plugin_request", "resident_authority", "script_grant"];
+const QUESTION_GATES = ["agent_request", "plugin_request", "resident_authority", "script_grant", "act_request", "consensus_call", "consensus_decision"];
 // What to do with one held task.
 const HANDLING_GATES = ["block_triage", "pilot_admission", "proposed_approval", "review_approval", "model_answer_review"];
 const KIND_GATES = { questions: QUESTION_GATES, handling: HANDLING_GATES, all: [] };
@@ -36,6 +37,9 @@ const GATE_LABEL = {
   plugin_request: "Plugin request",
   resident_authority: "Resident grant",
   script_grant: "Script grant",
+  act_request: "Act request",
+  consensus_call: "Consensus call",
+  consensus_decision: "Consensus decision",
   block_triage: "Block triage",
   pilot_admission: "Pilot admission",
   proposed_approval: "Proposed approval",
@@ -617,14 +621,10 @@ function metaRow(kind, label, value) {
   ]);
 }
 
-function textValue(text) {
-  return el("span", { class: "value", text });
-}
-
-function answeredText(resolution) {
-  const by = resolution.answered_by || "unknown";
-  const via = resolution.provenance ? ` through ${resolution.provenance}` : "";
-  return `${by}${via} · ${formatDateTime(resolution.answered_at)}`;
+function answeredValue(resolution) {
+  const context = [resolution.provenance, formatDateTime(resolution.answered_at)]
+    .filter(Boolean).join(" · ");
+  return recordActorValue(resolution.actor, resolution.answered_by || "unknown", context);
 }
 
 function buildOptions(request) {
@@ -716,9 +716,11 @@ function paintRequest(container, detail) {
 
   const rows = [
     metaRow("task relation", "Task", el("span", { class: "value task-delivery-relations" }, [taskLink(request.task_id)])),
-    metaRow("raised", "Raised", textValue(`${request.filer || request.raised_by || "unknown"} · ${formatDateTime(request.raised_at)}`)),
+    metaRow("raised", "Raised", recordActorValue(
+      request.actor, request.filer || request.raised_by || "unknown", formatDateTime(request.raised_at),
+    )),
   ];
-  if (resolution) rows.push(metaRow("answered", "Answered", textValue(answeredText(resolution))));
+  if (resolution) rows.push(metaRow("answered", "Answered", answeredValue(resolution)));
 
   const content = el("div", { class: "row-detail task-detail decision-content" });
   if (request.state === "open") {

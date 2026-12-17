@@ -165,8 +165,8 @@ pub(super) fn insert_on_connection(
             actor_alias_version, self_reported_actor,
             plugin_name, plugin_version, plugin_manifest_digest, plugin_grants,
             plugin_secrets, plugin_secret_updates, brokered, peer_pid,
-            session_model, decision_json
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47, ?48, ?49, ?50, ?51, ?52)"#,
+            session_model, decision_json, plugin_binding
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47, ?48, ?49, ?50, ?51, ?52, ?53)"#,
         rusqlite::params![
             params.execution_id,
             now_string(),
@@ -226,6 +226,11 @@ pub(super) fn insert_on_connection(
                 .map(serde_json::to_string)
                 .transpose()
                 .map_err(|_| OrbitError::Store("serialize decision audit provenance".into()))?,
+            invocation
+                .plugin_binding
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|_| OrbitError::Store("serialize plugin call binding".into()))?,
         ],
     )
         .map_err(sqlite_store_error)?;

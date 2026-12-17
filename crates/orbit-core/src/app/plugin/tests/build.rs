@@ -8,6 +8,7 @@ use super::fixture::PluginFixture;
 use crate::runtime::plugin::build_witness::record_build_witness;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
 fn commit_source() -> String {
     format!("git+https://example.test/demo.git#{COMMIT}")
 }
@@ -38,6 +39,7 @@ pub(super) fn build_record(outputs: Vec<PluginBuildOutputRecord>) -> PluginBuild
 pub(super) fn attach_build(fixture: &PluginFixture, build: &PluginBuildRecord) {
     let mut installed = fixture
         .runtime
+        .stored()
         .stores()
         .host_store()
         .read()
@@ -48,6 +50,7 @@ pub(super) fn attach_build(fixture: &PluginFixture, build: &PluginBuildRecord) {
     record_build_witness(&fixture.global_root, "demo", Some(build)).expect("write the witness");
     fixture
         .runtime
+        .stored()
         .stores()
         .host_store()
         .write(|tx| tx.plugin().put(&installed))

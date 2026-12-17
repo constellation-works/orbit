@@ -6,17 +6,19 @@ use orbit_store::contract::{
     ADMISSION_RECEIPT_LOOKUP_SCHEMA, AdmissionLookup, AdmissionShipContract,
     DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
 };
+use orbit_types::task::is_valid_orb_task_id;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde::Serialize;
 
 use super::contract::{
     DeclaredCallerContract, is_remote, owner_binary_version, session_machine_id, trusted_identity,
 };
-use crate::OrbitRuntime;
 use crate::app::review::{
-    ClaimInspectionProfile, OwnerClaimRead, ReviewSwitches, inspect_owner_claims, raw_claim_json,
-    review_switches,
+    ClaimInspectionProfile, DistributedClaimState, OwnerClaimRead, ReviewSwitches,
+    inspect_owner_claims, raw_claim_json, review_switches,
 };
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
 
 /// What the owner reports about itself before a follower enables pull.
@@ -131,10 +133,56 @@ pub struct AdmissionReceiptLookup {
     pub guidance: String,
 }
 
+/// Which owner claims `orbit.drain.claims` lists: an optional task and a
+/// lifecycle state. The default selects every claim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimSelection {
+    task_id: Option<String>,
+    state: DistributedClaimState,
+}
+
+impl ClaimSelection {
+    /// Parse the tool's optional `task_id` and `state` inputs. A malformed
+    /// task id or an unknown state is invalid input; neither widens the
+    /// selection to every claim.
+    pub fn parse(task_id: Option<&str>, state: Option<&str>) -> Result<Self, OrbitError> {
+        let task_id = match task_id {
+            None => None,
+            Some(id) if is_valid_orb_task_id(id) => Some(id.to_owned()),
+            Some(_) => {
+                return Err(OrbitError::InvalidInput(
+                    "`task_id` must be a task id: an uppercase-letter prefix, `-`, then digits"
+                        .into(),
+                ));
+            }
+        };
+        let state = match state {
+            None | Some("all") => DistributedClaimState::All,
+            Some("active") => DistributedClaimState::Active,
+            Some("settled") => DistributedClaimState::Settled,
+            Some(_) => {
+                return Err(OrbitError::InvalidInput(
+                    "`state` must be one of `active`, `settled` or `all`".into(),
+                ));
+            }
+        };
+        Ok(Self { task_id, state })
+    }
+}
+
+impl Default for ClaimSelection {
+    fn default() -> Self {
+        Self {
+            task_id: None,
+            state: DistributedClaimState::All,
+        }
+    }
+}
+
 /// Inspect owner admission receipt storage without compacting or recovering
 /// interrupted task commits. Claim-mutation receipt usage is separate.
 pub fn inspect_admission_receipt_storage(
-    rt: &OrbitRuntime,
+    rt: &Stored,
 ) -> Result<orbit_store::contract::AdmissionReceiptStorage, OrbitError> {
     super::contract::ensure_distributed_owner_workspace(rt)?;
     rt.stores().tasks().inspect_admission_receipt_storage()
@@ -150,11 +198,11 @@ pub fn inspect_admission_receipt_storage(
 /// raising, because observing a mismatch before admission is the whole
 /// point of a preflight.
 pub fn drain_probe(
-    rt: &OrbitRuntime,
+    rt: &Run,
     session: &ToolSessionContext,
     declared: &DeclaredCallerContract,
 ) -> Result<DrainProbeReport, OrbitError> {
-    super::contract::ensure_distributed_owner_workspace(rt)?;
+    super::contract::ensure_distributed_owner_workspace(rt.stored())?;
     let fingerprint = orbit_store::contract::distributed_drain_protocol_fingerprint();
     if let Some(caller) = declared.caller_fingerprint.as_deref()
         && caller != fingerprint
@@ -163,17 +211,23 @@ pub fn drain_probe(
             "caller fingerprint {caller}; owner fingerprint {fingerprint}; deploy matching builds on both endpoints and restart their long-lived processes"
         )));
     }
-    let ship = super::contract::owner_ship_contract_for(rt, session_machine_id(session).as_deref());
+    let ship =
+        super::contract::owner_ship_contract_for(rt.host(), session_machine_id(session).as_deref());
     let mut diagnostics = Vec::new();
-    let refusal =
-        super::contract::declared_contract_refusal(rt, session, declared, &ship, &mut diagnostics)?;
+    let refusal = super::contract::declared_contract_refusal(
+        rt.base(),
+        session,
+        declared,
+        &ship,
+        &mut diagnostics,
+    )?;
     let protocol_fingerprint = fingerprint.to_string();
     let binary_version = owner_binary_version().to_string();
-    let workspace_id = rt.workspace_id()?;
-    let owner_machine_id = super::contract::distributed_owner_machine_id(rt);
-    let session = probe_session(rt.env(), session);
+    let workspace_id = rt.base().workspace_id()?;
+    let owner_machine_id = super::contract::distributed_owner_machine_id(rt.stored());
+    let session = probe_session(rt.base().env(), session);
     let review = review_switches(rt, Utc::now())?;
-    let validation_gates = super::contract::owner_validation_gates(rt);
+    let validation_gates = super::contract::owner_validation_gates(rt.base());
 
     Ok(DrainProbeReport {
         schema_version: DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
@@ -203,7 +257,7 @@ pub fn drain_probe(
 /// a revival of the retired cross-caller ACL, because it is decided by the
 /// capability the destination serves this session.
 pub fn lookup_admission_receipt(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     session: &ToolSessionContext,
     request_id: &str,
     requested_machine: Option<&str>,
@@ -237,7 +291,8 @@ pub fn lookup_admission_receipt(
             // Input-dependent, so it cannot be a tool-name-keyed governed
             // row; it asks the shared resolution instead of the session so
             // the answer matches the chokepoint's on every surface.
-            if !resolved_caller_capabilities(rt.env(), session).contains(&McpCapability::Operator)
+            if !resolved_caller_capabilities(rt.base().env(), session)
+                .contains(&McpCapability::Operator)
                 && session_machine.as_deref() != Some(requested)
             {
                 return Err(OrbitError::CapabilityRefused(
@@ -285,16 +340,27 @@ pub fn lookup_admission_receipt(
 }
 
 /// Owner-side claim listing for inspection and deliberate recovery: the raw
-/// owner-inspection profile of the shared owner claim read.
+/// owner-inspection profile of the shared owner claim read, narrowed by
+/// `selection`. Each claim keeps its raw rendering.
 ///
 /// Age, reservation expiry, and an absent local run are diagnostics, not
 /// proof of death: nothing here reclaims, rebinds, or repairs.
-pub fn inspect_distributed_claims(rt: &OrbitRuntime) -> Result<Vec<serde_json::Value>, OrbitError> {
-    match inspect_owner_claims(rt, ClaimInspectionProfile::RawOwnerInspection)? {
+pub fn inspect_distributed_claims(
+    rt: &Stored,
+    selection: &ClaimSelection,
+) -> Result<Vec<serde_json::Value>, OrbitError> {
+    let profile = ClaimInspectionProfile::RawOwnerInspection {
+        task_id: selection.task_id.as_deref(),
+        state: selection.state,
+    };
+    match inspect_owner_claims(rt, profile)? {
         OwnerClaimRead::Owner(claims) => claims.iter().map(raw_claim_json).collect(),
-        OwnerClaimRead::Replica(error) => Err(
-            super::contract::distributed_owner_workspace_refusal(rt.role().replica_owner(), error),
-        ),
+        OwnerClaimRead::Replica(error) => {
+            Err(super::contract::distributed_owner_workspace_refusal(
+                rt.base().role().replica_owner(),
+                error,
+            ))
+        }
     }
 }
 

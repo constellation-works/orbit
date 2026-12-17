@@ -3,13 +3,13 @@ use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::handoff::{AcceptedHandoff, HandoffCandidate, HandoffDelivery};
 use std::path::Path;
 
-use super::super::pr_answers::{
+use super::input::refused;
+use crate::context::{HostEnvironment, VcsEnvironment};
+use crate::executor::automation::vcs::git::{git_output, git_success, slug};
+use crate::executor::automation::vcs::pr_answers::{
     DeliveryPin, PrMergeState, PullRequestStatus, classify_pr_state, read_pr_status,
 };
-use super::super::review_gate::revision;
-use super::input::refused;
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
-use crate::executor::automation::vcs::git::{git_output, git_success, slug};
+use crate::executor::automation::vcs::review_gate::revision;
 
 /// Resolve one accepted revision in the *owner's* checkout, fetching it first
 /// when the object only exists on the remote [ORB-12500].
@@ -20,7 +20,7 @@ use crate::executor::automation::vcs::git::{git_output, git_success, slug};
 /// Both owner-side consumers — handoff acceptance here and the landing
 /// attempt — resolve accepted revisions through this one rule.
 pub(in crate::executor::automation::vcs) fn observe_accepted_revision(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     accepted: &SourceRevision,
     label: &str,
@@ -76,7 +76,7 @@ pub(in crate::executor::automation::vcs) fn observe_accepted_revision(
 /// `landing_branch` is the one field carried from the submitted candidate: it
 /// is owner-resolved ship configuration captured at admission, not anything a
 /// pull request reports.
-pub fn observe_published_candidate<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn observe_published_candidate<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     submitted: &HandoffCandidate,
@@ -88,9 +88,7 @@ pub fn observe_published_candidate<H: HostEnvironment + RuntimeHostProcessEnviro
 /// The runtime supplies its immutable stored acceptance, never tool input.
 /// A different head requires the same fresh clean-base proof landing uses;
 /// the returned observation and every certificate remain on the accepted SHA.
-pub fn observe_accepted_published_handoff<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub fn observe_accepted_published_handoff<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     accepted: &AcceptedHandoff,
@@ -102,12 +100,17 @@ pub fn observe_accepted_published_handoff<
 /// immutable accepted candidate. Clean first-parent base updates are allowed;
 /// source edits, a stale landing ref and unreadable objects refuse settlement.
 pub fn verify_handoff_pull_request_head(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     candidate: &HandoffCandidate,
     status: &PullRequestStatus,
 ) -> Result<(), OrbitError> {
-    super::super::checks::verify_published_base_update(process_env, workspace, candidate, status)?;
+    crate::executor::automation::vcs::checks::verify_published_base_update(
+        process_env,
+        workspace,
+        candidate,
+        status,
+    )?;
     observe_accepted_revision(
         process_env,
         workspace,
@@ -125,7 +128,7 @@ pub fn verify_handoff_pull_request_head(
     Ok(())
 }
 
-fn observe_published<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn observe_published<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     submitted: &HandoffCandidate,
@@ -169,8 +172,8 @@ fn observe_published<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized
         &submitted.candidate.commit,
     );
     if accepted && status.head_sha.as_deref() != Some(&submitted.candidate.commit) {
-        super::super::checks::verify_published_base_update(
-            &host.process_env(),
+        crate::executor::automation::vcs::checks::verify_published_base_update(
+            &host.run_settings().execution.delivery,
             workspace_path,
             submitted,
             &status,
@@ -185,7 +188,7 @@ fn observe_published<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized
     // remote whose slug is comparable: that catches a handoff pointing at a
     // fork's pull request.
     let origin_url = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         &["remote", "get-url", "origin"],
     )
@@ -208,21 +211,21 @@ fn observe_published<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized
 
     let context = format!("handoff acceptance for pull request #{pr_number}");
     let candidate = observe_accepted_revision(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         &submitted.candidate,
         "candidate",
         &context,
     )?;
     let base = observe_accepted_revision(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         &submitted.base,
         "base",
         &context,
     )?;
     if !crate::executor::automation::vcs::git::is_ancestor(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         &base.commit,
         &candidate.commit,

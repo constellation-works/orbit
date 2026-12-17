@@ -99,7 +99,30 @@ impl TaskHistoryRepository {
         status_event: Option<&str>,
         context_files: Option<&[String]>,
     ) -> Result<(), OrbitError> {
-        self.store
-            .check_ordinary_work_start_footprint(id, status, status_event, context_files)
+        self.check_ordinary_work_start_footprint_with_tags(
+            id,
+            status,
+            status_event,
+            context_files,
+            None,
+        )
+    }
+
+    /// Check a combined update using the tags it will write, when supplied.
+    pub fn check_ordinary_work_start_footprint_with_tags(
+        &self,
+        id: &str,
+        status: Option<orbit_types::task::TaskStatus>,
+        status_event: Option<&str>,
+        context_files: Option<&[String]>,
+        tags: Option<&[String]>,
+    ) -> Result<(), OrbitError> {
+        self.store.check_ordinary_work_start_footprint(
+            id,
+            status,
+            status_event,
+            context_files,
+            tags,
+        )
     }
 }

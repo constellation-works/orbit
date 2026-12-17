@@ -5,7 +5,7 @@
 //! naming it, and nothing runs.
 #![cfg(unix)]
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::ScriptStepEnd;
 use orbit_engine::ScriptStepRequest;
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 struct Fixture {
     _root: tempfile::TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo: PathBuf,
     library: PathBuf,
     /// Written by the entry when it runs; must stay absent after a refusal.
@@ -83,8 +83,9 @@ printf '{{"brief":"%s","page":"%s","nested":"%s","ref":"%s","file_write":"%s","d
         ),
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     runtime
+        .stored()
         .grant_script(
             "check",
             &orbit_core::runtime::scripts::ScriptGrantOptions {

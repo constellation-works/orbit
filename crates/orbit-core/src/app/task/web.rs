@@ -11,14 +11,16 @@ use super::{
     DashboardAction, DashboardWrite, Outcome, PageRead, PageSelection, Read, RowRead, RowsRead,
     ScreenedWrite, TaskPageRunReads, TaskPages, TaskRunReadPort,
 };
-use crate::OrbitRuntime;
+use crate::app::exec::{Caller, Session};
 use crate::app::task;
+use crate::app::task::ProposalCaptureCaller;
 use crate::app::task::TaskRiskinessEstimator;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::{
     DashboardPageReads, ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteResponsePolicy,
     TaskWriteScreen, screened_task_write_response_json, with_task_write_provenance,
 };
+use crate::runtime::Run;
 
 /// What one dashboard write produced, before its answer is rendered.
 enum Applied {
@@ -35,16 +37,29 @@ struct PageRender<'a> {
 }
 
 /// Apply one dashboard write as the dashboard's own, attributed to the
-/// forwarding caller when there is one.
-pub(super) fn write(runtime: &OrbitRuntime, write: DashboardWrite) -> Result<Outcome, OrbitError> {
+/// forwarding caller when there is one. `caller` carries the `Core`'s session
+/// grants, which guarded proposal capture and act-request approval read.
+pub(super) fn write(
+    runtime: &Run,
+    write: DashboardWrite,
+    caller: Caller,
+) -> Result<Outcome, OrbitError> {
     let DashboardWrite {
-        caller,
+        caller: forwarded_caller,
         model,
         action,
         ..
     } = write;
-    let provenance = TaskWriteProvenance::new(Some(TaskWriteSurface::Web), caller);
-    let applied = with_task_write_provenance(provenance, || apply(runtime, action, model))?;
+    let mut provenance = TaskWriteProvenance::new(Some(TaskWriteSurface::Web), forwarded_caller);
+    if !matches!(&action, DashboardAction::Propose(_)) {
+        provenance.actor = Some(Box::new(runtime.host().local_record_actor()));
+    }
+    let actor = provenance
+        .caller
+        .clone()
+        .unwrap_or_else(|| "dashboard".into());
+    let applied =
+        with_task_write_provenance(provenance, || apply(runtime, action, model, caller, &actor))?;
     Ok(match applied {
         Applied::Outcome(outcome) => outcome,
         Applied::Screened(written) => {
@@ -58,7 +73,11 @@ pub(super) fn write(runtime: &OrbitRuntime, write: DashboardWrite) -> Result<Out
                 .as_ref()
                 .ok()
                 .and_then(Value::as_object)
-                .and_then(|task| runtime.human_crew(task.get("crew").and_then(Value::as_str)));
+                .and_then(|task| {
+                    runtime
+                        .host()
+                        .human_crew(task.get("crew").and_then(Value::as_str))
+                });
             Outcome::Screened(Box::new(ScreenedWrite {
                 written: *written,
                 document,
@@ -69,15 +88,22 @@ pub(super) fn write(runtime: &OrbitRuntime, write: DashboardWrite) -> Result<Out
 }
 
 fn apply(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: DashboardAction,
     model: Option<String>,
+    caller: Caller,
+    actor: &str,
 ) -> Result<Applied, OrbitError> {
+    let operator_session = caller.is_dashboard_operator();
     let screened = |written: Result<ScreenedTaskWrite, OrbitError>| {
         written.map(|written| Applied::Screened(Box::new(written)))
     };
     let outcome = |outcome: Outcome| Applied::Outcome(outcome);
     match action {
+        DashboardAction::Close { id, request } => {
+            super::transition::close_from_dashboard(runtime, &id, request, actor)
+                .map(|answer| outcome(Outcome::Answer(answer)))
+        }
         DashboardAction::Add {
             input,
             ignored_legacy_comment,
@@ -101,19 +127,24 @@ fn apply(
         ),
         DashboardAction::Update {
             id,
-            params,
+            input,
             allow_missing_context,
-            authority,
             status_note,
-        } => screened(task::update_task_screened_with_note(
-            runtime,
-            &id,
-            *params,
-            &TaskWriteScreen::unbound(allow_missing_context),
-            authority,
-            TaskUpdateIdentity { agent: None, model },
-            status_note,
-        )),
+        } => screened(
+            task::assemble_task_update_params(*input, task::TaskUpdateCaller::Web).and_then(
+                |assembled| {
+                    task::update_task_screened_with_note(
+                        runtime,
+                        &id,
+                        assembled.params,
+                        &TaskWriteScreen::unbound(allow_missing_context),
+                        assembled.authority,
+                        TaskUpdateIdentity { agent: None, model },
+                        status_note,
+                    )
+                },
+            ),
+        ),
         DashboardAction::Comment {
             id,
             message,
@@ -133,9 +164,9 @@ fn apply(
         DashboardAction::Approve { id, note, comment } => screened(
             task::approve_task_dashboard_screened(runtime, &id, note, comment, None, None),
         ),
-        DashboardAction::Reject { id, note, comment } => {
-            screened(task::reject_task(runtime, &id, note, comment).map(ScreenedTaskWrite::from))
-        }
+        DashboardAction::Reject { id, note, comment } => screened(
+            task::reject_task(runtime.host(), &id, note, comment).map(ScreenedTaskWrite::from),
+        ),
         DashboardAction::Requeue {
             id,
             reason,
@@ -154,20 +185,22 @@ fn apply(
             answer,
             note,
             author,
-        } => super::answer_decision_request_as_human(
-            runtime,
-            &id,
-            &answer,
-            note,
-            author,
-            Some("dashboard".to_string()),
-        )
+        } => super::decision::as_dashboard_press(operator_session, || {
+            super::answer_decision_request_as_human(
+                runtime,
+                &id,
+                &answer,
+                note,
+                author,
+                Some("dashboard".to_string()),
+            )
+        })
         .map(|request| outcome(Outcome::DecisionRequest(Box::new(request)))),
         DashboardAction::Archive { id, force } => {
             task::archive_task_as_operator(runtime, &id, force).map(|()| outcome(Outcome::Done))
         }
         DashboardAction::SettleMerged { id, actor } => {
-            super::settle_externally_merged_task_as(runtime, &id, Some(actor))
+            super::settle_externally_merged_task_as(runtime, &id, Some(actor), None)
                 .map(|settlement| outcome(Outcome::Settled(vec![settlement])))
         }
         DashboardAction::PilotAdmission { id, record, actor } => {
@@ -184,13 +217,36 @@ fn apply(
                 .map(|task| outcome(Outcome::Task(Box::new(task))))
         }
         DashboardAction::Propose(input) => {
-            task::create_proposed_task(runtime, *input).map(|id| outcome(Outcome::Created(id)))
+            let session = match caller {
+                Caller::Session(session) => session,
+                Caller::CommandLine | Caller::Tool => Session::new(false),
+            };
+            task::create_proposed_task(runtime, ProposalCaptureCaller::Dashboard(session), *input)
+                .map(|id| outcome(Outcome::Created(id)))
+        }
+        DashboardAction::RunNextStep {
+            id,
+            step,
+            tool,
+            input,
+            values,
+        } => {
+            let row = task::get_task_row(runtime.stored(), &id)?;
+            let next = task::blocked_next_step(runtime, &row.task, &row.history);
+            let press = task::NextStepPress {
+                step: &step,
+                tool: &tool,
+                input: &input,
+                values,
+            };
+            task::run_next_step(runtime.host(), runtime, &row.task, next, press)
+                .map(|answer| outcome(Outcome::Answer(answer)))
         }
     }
 }
 
 /// One read model of the dashboard.
-pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitError> {
+pub(super) fn read(runtime: &Run, read: Read) -> Result<Outcome, OrbitError> {
     match read {
         Read::Pages {
             select,
@@ -198,7 +254,7 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
             riskiness,
             detail_candidate,
         } => {
-            let workspace_id = runtime.workspace_id()?;
+            let workspace_id = runtime.base().workspace_id()?;
             let selection = (select.0)(&workspace_id)?;
             let render = PageRender {
                 detail: detail.as_deref(),
@@ -213,12 +269,13 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
         Read::Row { id } => {
             // Display reads answer from the settled snapshot, outside the
             // task-commit boundary, so a held task writer never stalls them.
-            let row = task::observe_task_row(runtime, &id)?;
+            let row = task::observe_task_row(runtime.stored(), &id)?;
             // The coordination registry's global status index, not a
             // workspace-scoped list: a dependency on another registered
             // workspace's task labels with its real status. Archived
             // dependencies that reached `done` first label as `done`.
-            let dependency_statuses = task::observe_dependency_status_index(runtime, [&row.task]);
+            let dependency_statuses =
+                task::observe_dependency_status_index(runtime.stored(), [&row.task]);
             Ok(Outcome::Row(Box::new(RowRead {
                 row,
                 dependency_statuses,
@@ -256,16 +313,21 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
                     Default::default()
                 } else {
                     runtime
+                        .stored()
                         .stores()
                         .tasks()
-                        .observe_task_status_index_for(&runtime.workspace_id()?, &targets)?
+                        .observe_task_status_index_for(&runtime.base().workspace_id()?, &targets)?
                 };
-            task::satisfy_completed_archived_dependencies(runtime, &mut dependency_statuses, tasks);
+            task::satisfy_completed_archived_dependencies(
+                runtime.stored(),
+                &mut dependency_statuses,
+                tasks,
+            );
             let TaskPageRunReads {
                 delivery_attention,
                 run_branches,
             } = crate::app::port::TaskJob(runtime).task_page_run_reads(&rows)?;
-            let projection = TaskListProjection::new(runtime)
+            let projection = TaskListProjection::new(runtime.host())
                 .with_delivery_attention(delivery_attention)
                 .with_run_branches(run_branches)
                 .with_riskiness(riskiness);
@@ -274,25 +336,31 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
                 .collect::<Result<Vec<_>, _>>()
                 .map(Outcome::Rows)
         }
-        Read::Locks => runtime.task_locks_snapshot().map(Outcome::Answer),
+        Read::Locks => runtime.stored().task_locks_snapshot().map(Outcome::Answer),
         Read::CompletionByComplexity => {
-            task::task_completion_by_complexity(runtime).map(Outcome::Completion)
+            task::task_completion_by_complexity(runtime.stored()).map(Outcome::Completion)
+        }
+        Read::NextStep { id, step } => {
+            let row = task::get_task_row(runtime.stored(), &id)?;
+            let next = task::blocked_next_step(runtime, &row.task, &row.history);
+            task::next_step_card(runtime.host(), runtime, &row.task, next, &step)
+                .map(Outcome::Answer)
         }
     }
 }
 
 /// The selected pages, each rendered with what its rows show beside the task.
 fn pages(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     selection: PageSelection,
     render: &PageRender<'_>,
 ) -> Result<Vec<PageRead>, OrbitError> {
     // Display pages answer from the settled snapshot, outside the
     // task-commit boundary (see `observe_task_rows`).
     let pages = match selection {
-        PageSelection::One(query) => vec![task::observe_task_rows(runtime, &query)?],
+        PageSelection::One(query) => vec![task::observe_task_rows(runtime.host(), &query)?],
         PageSelection::Sections { query, sections } => {
-            task::observe_task_row_pages(runtime, &query, &sections)?
+            task::observe_task_row_pages(runtime.host(), &query, &sections)?
         }
     };
     pages
@@ -305,9 +373,9 @@ fn pages(
             let detail_row = render
                 .detail
                 .and_then(|id| page.items.iter().find(|row| row.task.id == id));
-            let detail_statuses =
-                detail_row.map(|row| task::observe_dependency_status_index(runtime, [&row.task]));
-            let projection = TaskListProjection::new(runtime)
+            let detail_statuses = detail_row
+                .map(|row| task::observe_dependency_status_index(runtime.stored(), [&row.task]));
+            let projection = TaskListProjection::new(runtime.host())
                 .with_delivery_attention(delivery_attention)
                 .with_run_branches(run_branches)
                 .with_riskiness(render.riskiness.clone());

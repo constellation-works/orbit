@@ -10,6 +10,7 @@ fn friction(fields: Value) -> Value {
     let mut output = json!({
         "decision": "friction_reported",
         "human_action": "Fix the gate, then requeue the task.",
+        "act": "reversible",
         "fault": "orbit",
         "fault_evidence": "run jrun-1 step validate",
     });
@@ -74,5 +75,53 @@ fn friction_reported_fields_obey_the_decision_text_cap() {
             .unwrap_or_else(|error| panic!("{output} must parse: {error}"));
         assert_eq!(decision.kind(), "friction_reported");
         assert_eq!(fault.fault, RecoveryFault::Orbit);
+    }
+}
+
+#[test]
+fn attributed_escalations_require_act_but_legacy_decisions_do_not() {
+    let mut friction_reported = friction(json!({ "friction_id": "F2026-11-001" }));
+    friction_reported
+        .as_object_mut()
+        .expect("friction output is an object")
+        .remove("act");
+
+    let cases = [
+        (
+            "escalate",
+            json!({
+                "decision": "escalate",
+                "diagnosis": "The recovery requires an operator action.",
+                "human_action": "Approve the requested action.",
+                "fault": "orbit",
+                "fault_evidence": "run jrun-1 step recover",
+            }),
+        ),
+        ("friction_reported", friction_reported),
+    ];
+
+    for (kind, output) in cases {
+        assert_eq!(
+            FinalRecoveryDecision::parse_attributed(&output),
+            Err(FinalRecoveryError::Malformed {
+                reason: "missing field `act`".to_string(),
+            }),
+            "attributed {kind} must require act"
+        );
+
+        let (decision, fault) = FinalRecoveryDecision::from_attributed_output(Some(&output));
+        assert!(matches!(
+            decision,
+            FinalRecoveryDecision::Escalate { diagnosis, .. } if diagnosis.contains("act")
+        ));
+        assert_eq!(fault.fault, RecoveryFault::Unknown);
+
+        let legacy = FinalRecoveryDecision::parse(&output)
+            .unwrap_or_else(|error| panic!("legacy {kind} without act must parse: {error}"));
+        assert!(match legacy {
+            FinalRecoveryDecision::Escalate { act, .. }
+            | FinalRecoveryDecision::FrictionReported { act, .. } => act.is_none(),
+            _ => false,
+        });
     }
 }

@@ -7,7 +7,6 @@
 
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::Dispatch;
 use orbit_types::workflow::{ActivityCrewDraw, JobRunState, PipelineState};
@@ -95,29 +94,35 @@ fn drawn(prepared: &Value, task: &str) -> (String, String, Vec<String>) {
 /// A `proposed` task whose latest task-pilot assessment holds promotion on a
 /// warning, written by the pilot run `author` drew for (`None`: no run).
 pub(super) fn held_pilot_warning(fx: &Fixture, author: Option<&str>) -> String {
-    let created = fx
-        .runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "A task its pilot held on a warning",
-                "description": "Escalation triage crew fixture task.",
-                "acceptance_criteria": ["Triaged."],
-                "complexity": "low",
-                "type": "chore",
-                "workspace": fx.repo.to_string_lossy(),
-                "model": "codex",
-            }),
-        )
-        .unwrap();
+    let created = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.task.add",
+        json!({
+            "title": "A task its pilot held on a warning",
+            "description": "Escalation triage crew fixture task.",
+            "acceptance_criteria": ["Triaged."],
+            "complexity": "low",
+            "type": "chore",
+            "workspace": fx.repo.to_string_lossy(),
+            "model": "codex",
+        }),
+    )
+    .unwrap();
     let task = created["id"].as_str().unwrap().to_string();
-    let mut audit = json!({"assessment": {
-        "surface_warnings": [{"text": "The change reaches an unnamed surface.", "holds_promotion": true}],
-    }});
+    // The task pilot seals the feasibility rules it ran under; a receipt
+    // without the current digest is stale and cannot be approved.
+    let mut audit = json!({
+        "assessment": {
+            "surface_warnings": [
+                {"text": "The change reaches an unnamed surface.", "holds_promotion": true}
+            ],
+        },
+        "pilot_feasibility_rules": orbit_core::test_support::pilot_feasibility_rules_digest(),
+    });
     if let Some(author) = author {
         let jobs = orbit_core::runtime::JobRuns::shared(
-            fx.runtime.sqlite_store().unwrap(),
-            fx.runtime.workspace_id().unwrap(),
+            fx.runtime.stored().sqlite_store().unwrap(),
+            fx.runtime.base().workspace_id().unwrap(),
         );
         let run = jobs
             .insert_job_run("task_pilot_pipeline", 1, Utc::now(), None, None)
@@ -133,22 +138,23 @@ pub(super) fn held_pilot_warning(fx: &Fixture, author: Option<&str>) -> String {
                 auto_effort: None,
             },
         );
-        orbit_core::app::run::write_run_state(&fx.runtime, &run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(fx.runtime.stored(), &run.run_id, &state).unwrap();
         audit["pilot_run_id"] = json!(run.run_id);
     }
     // A comment is a pilot receipt only when the task pilot wrote it.
-    OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit"))
-        .unwrap()
-        .with_actor(ActorIdentity::human("task-pilot"))
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task,
-                "comment": format!("operation_id={}\n{audit}", "b".repeat(64)),
-                "workspace": fx.repo.to_string_lossy(),
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human("task-pilot"),
+        ),
+        "orbit.task.update",
+        json!({
+            "id": task,
+            "comment": format!("operation_id={}\n{audit}", "b".repeat(64)),
+            "workspace": fx.repo.to_string_lossy(),
+        }),
+    )
+    .unwrap();
     task
 }
 
@@ -204,9 +210,23 @@ fn the_retired_block_subject_is_refused_and_points_at_final_recovery() {
 }
 
 fn partitions_stay_crew_homogeneous_with_at_most_five_tasks_each() {
-    let fx = triage_fixture("pilot_warning_triage = [\"pilot_codex\"]");
-    let tasks = (0..7)
-        .map(|_| held_pilot_warning(&fx, None))
+    let fx = triage_fixture("pilot_warning_triage = [\"pilot_codex\", \"pilot_claude\"]");
+    // A draw passes over the assessment's author while the pool has another
+    // crew, so the authors pin each task's triager: six land on `pilot_codex`
+    // (more than one partition's cap) and two on `pilot_claude`.
+    let authors = [
+        "pilot_claude",
+        "pilot_claude",
+        "pilot_claude",
+        "pilot_claude",
+        "pilot_claude",
+        "pilot_claude",
+        "pilot_codex",
+        "pilot_codex",
+    ];
+    let tasks = authors
+        .iter()
+        .map(|author| held_pilot_warning(&fx, Some(author)))
         .collect::<Vec<_>>();
     let prepared = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .run_deterministic(
@@ -217,12 +237,30 @@ fn partitions_stay_crew_homogeneous_with_at_most_five_tasks_each() {
         )
         .unwrap();
     assert_eq!(prepared["task_count"], tasks.len(), "{prepared}");
+    let task_crew = |id: &Value| {
+        prepared["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["task_id"] == *id)
+            .map(|row| row["crew"].clone())
+            .unwrap_or_else(|| panic!("no prepared row for {id}: {prepared}"))
+    };
+    let mut crews = std::collections::BTreeSet::new();
     let sizes = prepared["partitions"]
         .as_array()
         .unwrap()
         .iter()
         .map(|partition| {
-            assert_eq!(partition["crew"], "pilot_codex", "{prepared}");
+            let ids = partition["task_ids"].as_array().unwrap();
+            for id in ids {
+                assert_eq!(
+                    task_crew(id),
+                    partition["crew"],
+                    "partition mixes crews: {prepared}"
+                );
+            }
+            crews.insert(partition["crew"].as_str().unwrap().to_string());
             assert!(
                 partition["draws"]
                     .as_array()
@@ -231,38 +269,46 @@ fn partitions_stay_crew_homogeneous_with_at_most_five_tasks_each() {
                     .all(|draw| draw["source"] == "purpose:pilot_warning_triage"),
                 "{prepared}"
             );
-            partition["task_ids"].as_array().unwrap().len()
+            ids.len()
         })
         .collect::<Vec<_>>();
+    assert_eq!(
+        crews.into_iter().collect::<Vec<_>>(),
+        ["pilot_claude", "pilot_codex"],
+        "the pool must yield both crews: {prepared}"
+    );
     assert_eq!(sizes.iter().sum::<usize>(), tasks.len());
     assert!(sizes.iter().all(|size| *size <= 5), "{sizes:?}");
+    assert!(
+        sizes.len() >= 3,
+        "six same-crew tasks must split across partitions: {sizes:?}"
+    );
 }
 
 fn a_capped_automatic_pass_reports_its_tail_as_unexamined() {
     let fx = triage_fixture("");
     let selected = held_pilot_warning(&fx, None);
     let qualifying_tail = held_pilot_warning(&fx, None);
-    let not_held = fx
-        .runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "A proposed task without a pilot hold",
-                "description": "This task is not a triage candidate.",
-                "acceptance_criteria": ["Not counted as qualifying work."],
-                "complexity": "low",
-                "type": "chore",
-                "workspace": fx.repo.to_string_lossy(),
-            }),
-        )
-        .unwrap()["id"]
+    let not_held = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.task.add",
+        json!({
+            "title": "A proposed task without a pilot hold",
+            "description": "This task is not a triage candidate.",
+            "acceptance_criteria": ["Not counted as qualifying work."],
+            "complexity": "low",
+            "type": "chore",
+            "workspace": fx.repo.to_string_lossy(),
+        }),
+    )
+    .unwrap()["id"]
         .as_str()
         .unwrap()
         .to_string();
     let already_triaging = held_pilot_warning(&fx, None);
     let jobs = orbit_core::runtime::JobRuns::shared(
-        fx.runtime.sqlite_store().unwrap(),
-        fx.runtime.workspace_id().unwrap(),
+        fx.runtime.stored().sqlite_store().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run("escalation_triage_pipeline", 1, Utc::now(), None, None)
@@ -280,7 +326,7 @@ fn a_capped_automatic_pass_reports_its_tail_as_unexamined() {
             "task_ids": [already_triaging], "tasks": [], "partitions": [],
         }),
     );
-    orbit_core::app::run::write_run_state(&fx.runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(fx.runtime.stored(), &run.run_id, &state).unwrap();
 
     let prepare_automatic = |max_tasks| {
         orbit_core::test_support::EngineHost::new(&fx.runtime)
@@ -340,20 +386,21 @@ fn unreadable_pilot_comments_are_not_reported_as_not_held() {
         "assessment_artifact": "pilot/missing-assessment.json",
         "assessment_sha256": "deadbeef",
     });
-    OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit"))
-        .unwrap()
-        .with_actor(ActorIdentity::human("task-pilot"))
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task,
-                "comment": format!("operation_id={}\n{audit}", "c".repeat(64)),
-                "workspace": fx.repo.to_string_lossy(),
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human("task-pilot"),
+        ),
+        "orbit.task.update",
+        json!({
+            "id": task,
+            "comment": format!("operation_id={}\n{audit}", "c".repeat(64)),
+            "workspace": fx.repo.to_string_lossy(),
+        }),
+    )
+    .unwrap();
 
-    let row = task::get_task_row(&fx.runtime, &task).unwrap();
+    let row = task::get_task_row(fx.runtime.stored(), &task).unwrap();
     let eligibility = orbit_core::app::run::escalation_triage_eligibility_json(&fx.runtime, &row)
         .unwrap()
         .expect("the detail readout stays up");
@@ -372,7 +419,7 @@ fn unreadable_pilot_comments_are_not_reported_as_not_held() {
     );
 
     let plain = proposed_task(&fx, "A proposed task with no pilot warning");
-    let plain_row = task::get_task_row(&fx.runtime, &plain).unwrap();
+    let plain_row = task::get_task_row(fx.runtime.stored(), &plain).unwrap();
     assert!(
         orbit_core::app::run::escalation_triage_eligibility_json(&fx.runtime, &plain_row)
             .unwrap()
@@ -394,20 +441,20 @@ fn unreadable_pilot_comments_are_not_reported_as_not_held() {
 }
 
 fn proposed_task(fx: &Fixture, title: &str) -> String {
-    fx.runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": title,
-                "description": "Escalation triage comment-read fixture.",
-                "acceptance_criteria": ["Diagnosed."],
-                "complexity": "low",
-                "type": "chore",
-                "workspace": fx.repo.to_string_lossy(),
-                "model": "codex",
-            }),
-        )
-        .unwrap()["id"]
+    orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.task.add",
+        json!({
+            "title": title,
+            "description": "Escalation triage comment-read fixture.",
+            "acceptance_criteria": ["Diagnosed."],
+            "complexity": "low",
+            "type": "chore",
+            "workspace": fx.repo.to_string_lossy(),
+            "model": "codex",
+        }),
+    )
+    .unwrap()["id"]
         .as_str()
         .unwrap()
         .to_string()
@@ -421,6 +468,55 @@ fn a_pilot_warning_draws_its_author_when_the_pool_offers_no_other_member() {
     assert_eq!(source, "purpose:pilot_warning_triage");
 }
 
+/// With no crew that can inspect source, the real job run fails at prepare,
+/// and the persisted failed step carries the typed `inspection_crew_unavailable`
+/// code beside its human-readable reason.
+fn a_triage_without_an_inspection_capable_crew_records_the_typed_step_code() {
+    let fx = fixture_with_config(
+        "[workflow]\ndefault_crew = \"pilot_gemini\"\nhard_complexity_crews = [\"pilot_gemini\"]\n\
+         [crews.pilot_gemini]\nprovider = \"gemini\"\nmodel = \"fixture-pilot-gemini\"\n",
+    );
+    let task = held_pilot_warning(&fx, None);
+    for (dir, name) in [
+        ("activities", "prepare_escalation_triage"),
+        ("activities", "triage_escalation"),
+    ] {
+        let target = fx.global.join("resources").join(dir);
+        orbit_common::fs::io::create_private_dir_all(&target).unwrap();
+        let file = format!("{name}.yaml");
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join(dir)
+                .join(&file),
+            target.join(&file),
+        )
+        .unwrap();
+    }
+    let job = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets/jobs/escalation_triage_pipeline.yaml");
+    let outcome = orbit_core::app::run::run_job_v2_from_yaml(
+        &fx.runtime,
+        &job,
+        json!({
+            "subject": "pilot_warning", "task_ids": [task],
+            "workspace_path": fx.repo, "base_branch": "main",
+        }),
+    )
+    .unwrap();
+    assert!(!outcome.success, "no crew can triage: {outcome:?}");
+    let stored = orbit_core::app::run::show_job_run(&fx.runtime, &outcome.run_id).unwrap();
+    assert_eq!(stored.state, JobRunState::Failed, "{:?}", stored.steps);
+    let step = stored.steps.last().expect("a failure step");
+    assert_eq!(
+        step.error_code.as_deref(),
+        Some("inspection_crew_unavailable"),
+        "{step:?}"
+    );
+    let message = step.error_message.as_deref().unwrap();
+    assert!(message.contains("inspection_crew_unavailable"), "{message}");
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     a_pilot_warning_draws_from_its_purpose_pool_and_records_it_as_the_source,
@@ -431,6 +527,7 @@ crate::scenario_table!(
     a_capped_automatic_pass_reports_its_tail_as_unexamined,
     a_pilot_warning_passes_over_the_assessments_author_while_the_pool_has_another,
     a_pilot_warning_draws_its_author_when_the_pool_offers_no_other_member,
+    a_triage_without_an_inspection_capable_crew_records_the_typed_step_code,
 );
 
 crate::scenario_table!(

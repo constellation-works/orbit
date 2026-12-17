@@ -3,7 +3,6 @@
 //! control; no agent-facing tool can set this state.
 
 mod lifecycle;
-
 #[cfg(feature = "test-support")]
 mod test_support;
 

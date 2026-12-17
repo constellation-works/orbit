@@ -20,13 +20,14 @@ pub use auto_task::{
 };
 pub use claim::{
     ClaimExecutionContext, HandoffLandingContext, HandoffLandingStep, HandoffLandingUpdate,
+    WorkerClaim,
 };
 pub use config::{CrewConfig, PrConfig};
 pub use plugin_broker::{PLUGIN_BROKER_ENV, PluginBrokerHandle, PluginBrokerRun};
 pub use recovery::{
-    CompletionObservationAdmission, CompletionOwnerLiveness, FinalRecoveryAdmission,
-    FinalRecoveryAdmissionRequest, FinalRecoveryApplication, FinalRecoveryApplied,
-    PrAutoFixAdmission, PrAutoFixRequest, PublishedCompletionObservation,
+    CompletionObservationAdmission, CompletionOwnerLiveness, CompletionPollWait,
+    FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
+    FinalRecoveryApplied, PrAutoFixAdmission, PrAutoFixRequest, PublishedCompletionObservation,
     RebaseRecoveryAttemptScope, STEP_RECOVERY_DECISION_SCHEMA_VERSION, StepRecoveryDecisionRead,
     StepRecoveryDecisionRequest, StepRecoveryDecisionSlot, StepRecoveryVerdict,
     admit_published_completion_observation,
@@ -38,11 +39,12 @@ pub use review::{
 };
 pub use runtime_host::{
     Dispatch, HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHost,
-    RuntimeHostProcessEnvironment, RuntimeHostRunSettings,
+    RuntimeHostRunSettings,
 };
 pub use scratch_gc::{ScratchGcEntry, ScratchGcReport};
 pub use script_step::{
-    ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun,
+    ScriptActEnd, ScriptActLoaded, ScriptActRefusal, ScriptStepEnd, ScriptStepLine,
+    ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun,
 };
 pub use steering::{SteeringGateReading, SteeringRoundAdmission};
 pub use task_update::{ResolvedActivityTools, TaskActivityUpdate, TaskAutomationUpdate};

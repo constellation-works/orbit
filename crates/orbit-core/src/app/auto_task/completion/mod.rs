@@ -18,10 +18,9 @@ mod adapter;
 mod binding;
 mod contract;
 mod history;
-mod trust;
-
 #[cfg(feature = "test-support")]
 pub(crate) mod test_support;
+mod trust;
 
 pub(super) use binding::{bind_completion_result, evidence_binding_note};
 pub(super) use contract::{ProofDepth, contract_admission_hold, prior_proof_hold, reused_result};

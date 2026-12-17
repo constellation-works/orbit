@@ -112,10 +112,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for CheckpointHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for CheckpointHost {}
-}
-
 /// How the waiting auto-task branch answers on the next parked replay.
 #[derive(Clone, Copy)]
 enum CompoundReplayPhase {
@@ -322,10 +318,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for CompoundReplayHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for CompoundReplayHost {}
-}
-
 /// Host that keeps the run's `PipelineState` the way the production host
 /// writes it (an executed step's output, or a `when:`-skipped step's null and
 /// skip marker), and snapshots it after every checkpoint, so a test can
@@ -429,10 +421,6 @@ impl_test_host! {
 }
 
 impl_test_host! { impl ReviewGate for StateHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for StateHost {}
-}
 
 fn resume_state_with_completed_steps(steps: &[(u32, &str, Value)]) -> PipelineState {
     let mut state = PipelineState::new(

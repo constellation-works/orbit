@@ -33,18 +33,6 @@ pub enum TaskListResultProfile<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskListResultPolicy(ListShape);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ListShape {
-    /// Not an `orbit.task.list` call; this policy leaves its result alone.
-    NotTaskList,
-    /// Return the operation's output as is.
-    Unchanged,
-    /// Keep the default [`MINIMAL_TASK_FIELDS`] in each row.
-    Compact,
-    /// Keep these fields in each row.
-    Fields(Vec<String>),
-}
-
 impl TaskListResultPolicy {
     /// The policy for calling `tool_name` with `input` under `profile`.
     pub fn for_call(tool_name: &str, input: &Value, profile: TaskListResultProfile<'_>) -> Self {
@@ -109,6 +97,18 @@ impl TaskListResultPolicy {
             ListShape::Fields(fields) => project_task_list_output(output, fields),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ListShape {
+    /// Not an `orbit.task.list` call; this policy leaves its result alone.
+    NotTaskList,
+    /// Return the operation's output as is.
+    Unchanged,
+    /// Keep the default [`MINIMAL_TASK_FIELDS`] in each row.
+    Compact,
+    /// Keep these fields in each row.
+    Fields(Vec<String>),
 }
 
 /// `fields`, its `field` alias, or `view` present and non-null means the

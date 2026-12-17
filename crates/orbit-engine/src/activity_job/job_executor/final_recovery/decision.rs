@@ -2,8 +2,8 @@ use orbit_types::workflow::{
     FinalRecoveryCheckpointOutcome, FinalRecoveryDecision, JobRunState, PipelineState,
 };
 
-use super::super::*;
 use super::types;
+use crate::activity_job::job_executor::*;
 use crate::executor::automation::vcs::PUBLISHED_REPLAY_STEPS;
 use crate::executor::automation::vcs::git::git_output;
 
@@ -173,6 +173,7 @@ pub(super) fn admit_resume_step(
             let failed = &job.steps[failed_index].id;
             (
                 FinalRecoveryDecision::Escalate {
+                    act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
                     diagnosis: format!(
                         "final recovery asked to resume from `{step_id}`, which is neither the \
                          failed step `{failed}` nor an earlier step of its phase"
@@ -296,14 +297,14 @@ pub(super) fn preserved_publication_steps(
         return Vec::new();
     };
     let Ok(head) = git_output(
-        &ctx.host.process_env(),
+        &ctx.host.run_settings().execution.delivery,
         root,
         &["rev-parse", "--verify", "HEAD^{commit}"],
     ) else {
         return Vec::new();
     };
     if !published_candidate_matches(
-        &ctx.host.process_env(),
+        &ctx.host.run_settings().execution.delivery,
         &state,
         &ctx.run_id,
         task,

@@ -5,7 +5,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::task_pr_forge::{
     CheckRerunOutcome, ForgePullRequest, PullRequestBlockers, TaskPrForge,
@@ -23,71 +23,35 @@ pub(super) struct Fixture {
     _git_ceiling: orbit_common::test_env::ScopedEnv,
     pub(super) global: PathBuf,
     pub(super) repo: PathBuf,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     runs: std::cell::Cell<u32>,
-}
-
-pub(super) fn fixture() -> Fixture {
-    fixture_with_config("")
-}
-
-pub(super) fn fixture_with_config(config: &str) -> Fixture {
-    crate::scenarios::require_isolated_mutable_fixture("recovery_fixture::fixture");
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    // Git walks past a plain directory when looking for a repository, so a
-    // fixture rooted under a checkout (a managed run's nested TMPDIR) would
-    // discover the enclosing checkout's `.git` and lock/fetch it. Stop lookup
-    // at the fixture root. The canonical spelling matches what `getcwd`
-    // reports, including the macOS `/var` to `/private/var` link.
-    let ceiling = std::fs::canonicalize(root.path())
-        .unwrap_or_else(|_| root.path().to_path_buf())
-        .to_string_lossy()
-        .into_owned();
-    let git_ceiling =
-        orbit_common::test_env::scoped([("GIT_CEILING_DIRECTORIES", Some(ceiling.as_str()))]);
-    let global = root.path().join("global");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit/auto_tasks")).unwrap();
-    if !config.is_empty() {
-        std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
-    }
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    Fixture {
-        _root: root,
-        _git_ceiling: git_ceiling,
-        global,
-        repo,
-        runtime,
-        runs: std::cell::Cell::new(0),
-    }
 }
 
 impl Fixture {
     /// A runtime acting for a named human, over the same roots.
-    pub(super) fn human(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-            .unwrap()
-            .with_actor(ActorIdentity::human("human:operator"))
+    pub(super) fn human(&self) -> Run {
+        orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human("human:operator"),
+        )
     }
 
     pub(super) fn task(&self, tags: &[&str]) -> String {
-        let task = self
-            .runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "title": "Recover an escalated block",
-                    "description": "Blocked-task triage fixture task.",
-                    "acceptance_criteria": ["Recovered."],
-                    "complexity": "low",
-                    "type": "chore",
-                    "tags": tags,
-                    "workspace": self.repo.to_string_lossy(),
-                    "model": "codex"
-                }),
-            )
-            .unwrap();
+        let task = orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.add",
+            json!({
+                "title": "Recover an escalated block",
+                "description": "Blocked-task triage fixture task.",
+                "acceptance_criteria": ["Recovered."],
+                "complexity": "low",
+                "type": "chore",
+                "tags": tags,
+                "workspace": self.repo.to_string_lossy(),
+                "model": "codex"
+            }),
+        )
+        .unwrap();
         let id = task["id"].as_str().unwrap().to_string();
         self.update(json!({"id": id, "plan": "1. Do it."}));
         self.update(json!({"id": id, "status": "backlog"}));
@@ -96,7 +60,8 @@ impl Fixture {
 
     pub(super) fn update(&self, mut input: Value) {
         input["model"] = json!("codex");
-        self.runtime.run_tool("orbit.task.update", input).unwrap();
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
+            .unwrap();
     }
 
     pub(super) fn next_run(&self) -> String {
@@ -112,8 +77,8 @@ impl Fixture {
     /// Final recovery's `decision` on run `run_id` of the in-progress `task`.
     pub(super) fn final_recovery_of(&self, task: &str, run_id: &str, decision: Value) {
         let observed = task::final_recovery_revision(
-            &self.runtime,
-            &task::get_task(&self.runtime, task).unwrap(),
+            self.runtime.stored(),
+            &task::get_task(self.runtime.stored(), task).unwrap(),
         )
         .unwrap();
         task::apply_final_recovery(
@@ -152,9 +117,12 @@ impl Fixture {
     }
 
     pub(super) fn show(&self, task: &str) -> Value {
-        self.runtime
-            .run_tool("orbit.task.show", json!({ "id": task }))
-            .unwrap()
+        orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.show",
+            json!({ "id": task }),
+        )
+        .unwrap()
     }
 }
 
@@ -170,6 +138,42 @@ impl Fixture {
             },
         )
         .unwrap();
+    }
+}
+
+pub(super) fn fixture() -> Fixture {
+    fixture_with_config("")
+}
+
+pub(super) fn fixture_with_config(config: &str) -> Fixture {
+    crate::scenarios::require_isolated_mutable_fixture("recovery_fixture::fixture");
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    // Git walks past a plain directory when looking for a repository, so a
+    // fixture rooted under a checkout (a managed run's nested TMPDIR) would
+    // discover the enclosing checkout's `.git` and lock/fetch it. Stop lookup
+    // at the fixture root. The canonical spelling matches what `getcwd`
+    // reports, including the macOS `/var` to `/private/var` link.
+    let ceiling = std::fs::canonicalize(root.path())
+        .unwrap_or_else(|_| root.path().to_path_buf())
+        .to_string_lossy()
+        .into_owned();
+    let git_ceiling =
+        orbit_common::test_env::scoped([("GIT_CEILING_DIRECTORIES", Some(ceiling.as_str()))]);
+    let global = root.path().join("global");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit/auto_tasks")).unwrap();
+    if !config.is_empty() {
+        std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
+    }
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    Fixture {
+        _root: root,
+        _git_ceiling: git_ceiling,
+        global,
+        repo,
+        runtime,
+        runs: std::cell::Cell::new(0),
     }
 }
 
@@ -199,10 +203,7 @@ impl RerunForge {
                 head_sha: head.into(),
                 conflicting: false,
                 failed_required_checks: failed.iter().map(|name| name.to_string()).collect(),
-                pending_required_checks: Vec::new(),
-                passed_required_checks: Vec::new(),
-                unreported_required_checks: Vec::new(),
-                requires_status_checks: None,
+                ..PullRequestBlockers::default()
             })),
             reruns: Arc::default(),
             mergeability_unknown: false,
@@ -287,9 +288,7 @@ impl TaskPrForge for RerunForge {
 /// The fixture with `forge` installed.
 pub(super) fn fixture_with_forge(forge: &RerunForge) -> Fixture {
     let mut fx = fixture();
-    fx.runtime = fx
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()));
+    fx.runtime =
+        orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), Arc::new(forge.clone()));
     fx
 }

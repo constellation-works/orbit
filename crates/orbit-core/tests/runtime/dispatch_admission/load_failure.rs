@@ -3,7 +3,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_store::V2AuditEventInsertParams;
 use orbit_store::contract::JobRunStepParams;
 use orbit_types::workflow::{ChildDispatch, JobRunState, JobTargetType, PipelineState};
@@ -15,10 +15,10 @@ use super::{
 
 const LOAD_ERROR: &str = "invalid input: script manifest .orbit/resources/scripts/fixture.yaml: entry 'scripts/missing.mjs' does not resolve to a regular file inside the workspace";
 
-fn jobs(runtime: &OrbitRuntime) -> std::sync::Arc<JobRuns> {
+fn jobs(runtime: &Run) -> std::sync::Arc<JobRuns> {
     orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     )
 }
 
@@ -29,7 +29,7 @@ fn jobs(runtime: &OrbitRuntime) -> std::sync::Arc<JobRuns> {
 /// leaf also records the `step_started` event a real activity emits before
 /// it runs, and the diagnostic covers a long run, which is the shape of a
 /// post-step failure.
-fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool) -> String {
+fn failed_leaf(runtime: &Run, drain: &str, task_id: &str, at_load: bool) -> String {
     let jobs = jobs(runtime);
     let run = jobs
         .insert_job_run(
@@ -41,7 +41,7 @@ fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({})),
     )
@@ -81,7 +81,7 @@ fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool
     if !at_load {
         record_started_step(runtime, &run.run_id, "commit");
     }
-    let mut state = orbit_core::app::run::read_run_state(runtime, drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), drain)
         .unwrap()
         .unwrap();
     state.record_child_dispatch(ChildDispatch::submitted(
@@ -92,12 +92,12 @@ fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool
         false,
         now,
     ));
-    orbit_core::app::run::write_run_state(runtime, drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), drain, &state).unwrap();
     run.run_id.to_string()
 }
 
 /// The audit event the executor emits before an activity runs.
-fn record_started_step(runtime: &OrbitRuntime, run_id: &str, step_id: &str) {
+fn record_started_step(runtime: &Run, run_id: &str, step_id: &str) {
     let event_id = format!("step-started-{run_id}");
     let payload = json!({
         "event_id": event_id,
@@ -107,8 +107,9 @@ fn record_started_step(runtime: &OrbitRuntime, run_id: &str, step_id: &str) {
         "body_kind": "step_started",
     });
     runtime
+        .stored()
         .insert_v2_audit_event(&V2AuditEventInsertParams {
-            workspace_id: runtime.workspace_id().unwrap(),
+            workspace_id: runtime.base().workspace_id().unwrap(),
             event_id,
             source: "v2_envelope".into(),
             schema_version: 1,

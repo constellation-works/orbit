@@ -32,7 +32,8 @@ pub struct MigrateCommand {
     /// Explicitly request the default non-destructive inspection mode
     #[arg(long, conflicts_with_all = ["confirm", "backfill_diff_stats", "backfill_task_crews", "backfill_dispatch_effort", "backfill_claimed_effort"])]
     pub dry_run: bool,
-    /// Apply pending migrations, then record diff stats for done tasks that landed before they were recorded
+    /// Apply pending migrations, then record diff stats for done tasks that landed before they
+    /// were recorded
     #[arg(long)]
     pub backfill_diff_stats: bool,
     /// Most done tasks one diff-stats backfill records (1-5000)
@@ -51,21 +52,14 @@ pub struct MigrateCommand {
     pub backfill_task_crews: bool,
     /// Apply pending migrations, then record the launch effort of agent invocations missing it
     ///
-    /// Reads the reasoning effort each agent invocation without a recorded
-    /// dispatch identity was launched with from its audited launch command, so
-    /// agent scorecards stop showing it as effort unknown. Invocations whose
-    /// launch cannot be matched, or whose matching launches disagree, stay
-    /// unknown; running it again changes nothing
+    /// Recover recorded launch effort. See the installed Orbit skill reference
+    /// `cli-flag-details.md` for details.
     #[arg(long, conflicts_with_all = ["backfill_diff_stats", "backfill_task_crews"])]
     pub backfill_dispatch_effort: bool,
     /// On a pull follower: migrate, then report claimed-leaf effort and model to the owner
     ///
-    /// Reports the reasoning effort and implementing model of each claimed leaf
-    /// this host settled, read from this host's own records, so the owner's
-    /// agent scorecards stop showing those attempts as effort unknown or model
-    /// unknown. Run --backfill-dispatch-effort here first when this host's
-    /// invocations predate dispatch identity. The owner never overwrites an
-    /// effort or model it holds; running it again records nothing new
+    /// Report settled leaf effort and model to the owner. See the installed Orbit skill reference
+    /// `cli-flag-details.md` for details.
     #[arg(long, conflicts_with_all = ["backfill_diff_stats", "backfill_task_crews", "backfill_dispatch_effort"])]
     pub backfill_claimed_effort: bool,
     /// Record the generation authority this command runs under as the workspace's protector
@@ -86,6 +80,7 @@ impl MigrateCommand {
     /// opening a runtime would auto-apply the very migrations being listed.
     pub fn execute_without_runtime(
         self,
+        env: &orbit_common::Env,
         root_override: Option<&std::path::Path>,
         workspace_selector: Option<&str>,
     ) -> CommandOut {
@@ -94,9 +89,12 @@ impl MigrateCommand {
             .filter(|selector| !selector.is_empty())
         {
             Some(selector) => {
-                let global_root = global_root_for(root_override)?;
-                let selected =
-                    RegisteredRuntimeFactory::resolve_workspace_selector(&global_root, selector)?;
+                let global_root = global_root_for(env, root_override)?;
+                let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
+                    env,
+                    &global_root,
+                    selector,
+                )?;
                 // Validate the checkout-local identity without opening a
                 // runtime: missing or malformed identity is a re-homing
                 // boundary, not permission to inspect a different root.
@@ -105,28 +103,35 @@ impl MigrateCommand {
             }
             None => {
                 let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-                let Some(resolved) =
-                    RegisteredRuntimeFactory::try_resolve_initialized_roots(&cwd, root_override)?
+                let Some(resolved) = RegisteredRuntimeFactory::try_resolve_initialized_roots(
+                    env,
+                    &cwd,
+                    root_override,
+                )?
                 else {
                     return Err(OrbitError::WorkspaceError(
                         "no initialized orbit workspace found from the current directory; run `orbit init` first"
                             .to_string(),
                     ));
                 };
-                let global_root =
-                    RegisteredRuntimeFactory::resolve_bootstrap_roots_for_cwd(&cwd, root_override)?
-                        .global_root;
+                let global_root = RegisteredRuntimeFactory::resolve_bootstrap_roots_for_cwd(
+                    env,
+                    &cwd,
+                    root_override,
+                )?
+                .global_root;
                 (global_root, resolved.shared_root)
             }
         };
         if let Some(claimed) = self.adopt_authority.as_deref() {
             return adoption_payload(&RegisteredRuntimeFactory::adopt_workspace_authority(
+                env,
                 &global_root,
                 &orbit_dir,
                 claimed,
             )?);
         }
-        let status = migrate_dry_run_at(&global_root, &orbit_dir)?;
+        let status = migrate_dry_run_at(env, &global_root, &orbit_dir)?;
 
         // `--dry-run` exits nonzero when there is anything pending, and a
         // failing command has no payload — stdout carries records only

@@ -2,7 +2,7 @@
 //! invocation logs read from a fixed metadata budget, however long the run's
 //! audit trail has grown.
 //!
-//! [`RuntimeKernel::collect_run_execution_progress`] is served from this
+//! [`Stored::collect_run_execution_progress`] is served from this
 //! reader; the full CLI-invocation collectors still replay the complete
 //! trail, so their cost grows with every provider event a run has written.
 //! This reader selects metadata by kind store-side instead: a prefix of
@@ -29,7 +29,7 @@ use super::trail::{
     MAX_PROVIDER_PROCESSES, RunAuditEvent, RunAuditStep, RunCliInvocationRecord,
     RunExecutionProgress, STEP_LIFECYCLE_KINDS,
 };
-use crate::RuntimeKernel;
+use crate::stored::Stored;
 
 const SOURCE: &str = "v2_envelope";
 
@@ -141,71 +141,7 @@ pub struct BoundedRunDetail {
     pub row_budget: usize,
 }
 
-impl RuntimeKernel {
-    /// Bounded progress for a run: the progress half of
-    /// [`Self::collect_bounded_run_detail`], with the liveness probe injected
-    /// so pairing and projection can be asserted without real live PIDs.
-    ///
-    /// Loads at most [`BOUNDED_PROGRESS_ROW_BUDGET`] audit rows
-    /// (512 lifecycle + 256 structural + 256 samples + 256 ancestors + 3
-    /// probe rows), however long the trail has grown.
-    pub(crate) fn collect_bounded_run_progress_with<P>(
-        &self,
-        run_id: &str,
-        probe: P,
-    ) -> Result<BoundedRunProgress, OrbitError>
-    where
-        P: Fn(u32, Option<&str>) -> ProcessLiveness,
-    {
-        let workspace_id = self.workspace_id()?;
-        let snapshot = self.stores().host_store().read()?;
-        let v2 = snapshot.v2_audit();
-        let present = v2
-            .run_ids_with_events(&workspace_id, &[run_id.to_string()], Some(SOURCE))?
-            .contains(run_id);
-        if !present {
-            return Ok(BoundedRunProgress {
-                progress: RunExecutionProgress::unavailable(),
-                steps: Vec::new(),
-                steps_complete: true,
-                complete: true,
-                rows_read: 0,
-                live_activity_names: Vec::new(),
-            });
-        }
-        let mut reader = TrailReader {
-            v2,
-            workspace_id,
-            run_id,
-            rows_read: 0,
-        };
-        let windows = Self::read_progress_windows(&mut reader)?;
-        let projection = Self::project_bounded_progress(&mut reader, &windows, &[], run_id, probe)?;
-        Ok(BoundedRunProgress {
-            progress: projection.progress,
-            steps: projection.steps,
-            steps_complete: windows.steps_complete,
-            complete: windows.steps_complete
-                && windows.structural_complete
-                && windows.samples_complete
-                && projection.ancestry_complete,
-            rows_read: reader.rows_read,
-            live_activity_names: projection.live_activity_names,
-        })
-    }
-
-    /// Activity names of provider children that are still running.
-    ///
-    /// Each name is the enclosing `activity.started` event's `activity_name`:
-    /// the pipeline step id for an ordinary step, and the recovery activity's
-    /// own name when recovery dispatches one. A run with no v2 audit evidence
-    /// yields an empty list. A truncated structural window can omit a child.
-    pub fn live_agent_activity_names(&self, run_id: &str) -> Result<Vec<String>, OrbitError> {
-        Ok(self
-            .collect_bounded_run_progress_with(run_id, probe_process_liveness)?
-            .live_activity_names)
-    }
-
+impl Stored {
     /// Read the lifecycle, structural and sample windows for bounded
     /// progress. Each window reads one probe row past its budget to tell
     /// whether it is complete.
@@ -322,6 +258,70 @@ impl RuntimeKernel {
         })
     }
 
+    /// Bounded progress for a run: the progress half of
+    /// [`Self::collect_bounded_run_detail`], with the liveness probe injected
+    /// so pairing and projection can be asserted without real live PIDs.
+    ///
+    /// Loads at most [`BOUNDED_PROGRESS_ROW_BUDGET`] audit rows
+    /// (512 lifecycle + 256 structural + 256 samples + 256 ancestors + 3
+    /// probe rows), however long the trail has grown.
+    pub(crate) fn collect_bounded_run_progress_with<P>(
+        &self,
+        run_id: &str,
+        probe: P,
+    ) -> Result<BoundedRunProgress, OrbitError>
+    where
+        P: Fn(u32, Option<&str>) -> ProcessLiveness,
+    {
+        let workspace_id = self.base().workspace_id()?;
+        let snapshot = self.stores().host_store().read()?;
+        let v2 = snapshot.v2_audit();
+        let present = v2
+            .run_ids_with_events(&workspace_id, &[run_id.to_string()], Some(SOURCE))?
+            .contains(run_id);
+        if !present {
+            return Ok(BoundedRunProgress {
+                progress: RunExecutionProgress::unavailable(),
+                steps: Vec::new(),
+                steps_complete: true,
+                complete: true,
+                rows_read: 0,
+                live_activity_names: Vec::new(),
+            });
+        }
+        let mut reader = TrailReader {
+            v2,
+            workspace_id,
+            run_id,
+            rows_read: 0,
+        };
+        let windows = Self::read_progress_windows(&mut reader)?;
+        let projection = Self::project_bounded_progress(&mut reader, &windows, &[], run_id, probe)?;
+        Ok(BoundedRunProgress {
+            progress: projection.progress,
+            steps: projection.steps,
+            steps_complete: windows.steps_complete,
+            complete: windows.steps_complete
+                && windows.structural_complete
+                && windows.samples_complete
+                && projection.ancestry_complete,
+            rows_read: reader.rows_read,
+            live_activity_names: projection.live_activity_names,
+        })
+    }
+
+    /// Activity names of provider children that are still running.
+    ///
+    /// Each name is the enclosing `activity.started` event's `activity_name`:
+    /// the pipeline step id for an ordinary step, and the recovery activity's
+    /// own name when recovery dispatches one. A run with no v2 audit evidence
+    /// yields an empty list. A truncated structural window can omit a child.
+    pub fn live_agent_activity_names(&self, run_id: &str) -> Result<Vec<String>, OrbitError> {
+        Ok(self
+            .collect_bounded_run_progress_with(run_id, probe_process_liveness)?
+            .live_activity_names)
+    }
+
     /// Progress and one page of CLI invocation logs for a run, reading at most
     /// `BoundedRunDetail::row_budget` audit rows.
     ///
@@ -337,7 +337,7 @@ impl RuntimeKernel {
         blob_preview_max_bytes: usize,
     ) -> Result<BoundedRunDetail, OrbitError> {
         let row_budget = BOUNDED_PROGRESS_ROW_BUDGET + log_limit;
-        let workspace_id = self.workspace_id()?;
+        let workspace_id = self.base().workspace_id()?;
         let snapshot = self.stores().host_store().read()?;
         let v2 = snapshot.v2_audit();
         let present = v2
@@ -388,7 +388,7 @@ impl RuntimeKernel {
             probe_process_liveness,
         )?;
 
-        let blob_store = BlobStore::new(self.v2_audit_blob_root());
+        let blob_store = BlobStore::new(self.base().v2_audit_blob_root());
         let logs = log_rows
             .into_iter()
             .map(|row| run_audit_event(row.event_id, row.row, &projection.known))

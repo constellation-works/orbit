@@ -10,7 +10,7 @@ use super::*;
 const CEILING: usize = 6000;
 
 struct MetadataWire {
-    owner: OrbitRuntime,
+    owner: Run,
     requests: Mutex<Vec<Value>>,
     responses: Mutex<Vec<Value>>,
     limits: Mutex<(usize, usize)>,
@@ -92,12 +92,7 @@ impl OwnerCoordinator for MetadataWire {
     }
 }
 
-fn metadata_fixture() -> (
-    ReviewedLeaf,
-    Arc<MetadataWire>,
-    OrbitRuntime,
-    BTreeSet<String>,
-) {
+fn metadata_fixture() -> (ReviewedLeaf, Arc<MetadataWire>, Run, BTreeSet<String>) {
     let leaf = ReviewedLeaf::admit();
     let owner = &leaf.pair.wire.owner;
     let mut ids = BTreeSet::new();
@@ -124,14 +119,16 @@ fn metadata_fixture() -> (
         limits: Mutex::new((2, CEILING)),
         fault: Mutex::new(None),
     });
-    let bound = leaf
-        .bound
-        .clone()
-        .with_worker_invocation(
-            leaf.bound.worker_invocation().unwrap().clone(),
-            wire.clone(),
-        )
-        .unwrap();
+    let bound = orbit_core::runtime::with_worker_invocation(
+        leaf.bound.clone(),
+        leaf.bound
+            .claim_owner()
+            .map(|owner| owner.binding())
+            .unwrap()
+            .clone(),
+        wire.clone(),
+    )
+    .unwrap();
     (leaf, wire, bound, ids)
 }
 
@@ -139,11 +136,11 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     let (leaf, wire, bound, ids) = metadata_fixture();
     let owner = &leaf.pair.wire.owner;
     // The legacy route cannot fit these modest bodies through the same wire.
-    assert!(task::list_tasks(&bound).is_err());
+    assert!(task::list_tasks(bound.stored()).is_err());
     wire.requests.lock().unwrap().clear();
-    let metadata =
-        task::list_task_metadata(&bound).expect("metadata must fit without forwarding bodies");
-    let expected = task::list_task_metadata(owner).unwrap();
+    let metadata = task::list_task_metadata(bound.stored())
+        .expect("metadata must fit without forwarding bodies");
+    let expected = task::list_task_metadata(owner.stored()).unwrap();
     assert_eq!(
         serde_json::to_value(&metadata).unwrap(),
         serde_json::to_value(expected).unwrap()
@@ -177,7 +174,7 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
         "TSO-99999".into(),
     ]);
     wire.requests.lock().unwrap().clear();
-    let targeted = task::list_task_metadata_for_ids(&bound, &selected).unwrap();
+    let targeted = task::list_task_metadata_for_ids(bound.stored(), &selected).unwrap();
     assert_eq!(targeted.len(), 2);
     assert!(targeted.iter().all(|task| selected.contains(&task.id)));
     assert!(
@@ -187,7 +184,7 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
             .iter()
             .all(|input| input["metadata_page"]["ids"].is_array())
     );
-    let expected_targeted = task::list_task_metadata_for_ids(owner, &selected).unwrap();
+    let expected_targeted = task::list_task_metadata_for_ids(owner.stored(), &selected).unwrap();
     assert_eq!(
         serde_json::to_value(
             targeted
@@ -206,13 +203,13 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     );
     wire.requests.lock().unwrap().clear();
     assert!(
-        task::list_task_metadata_for_ids(&bound, &BTreeSet::new())
+        task::list_task_metadata_for_ids(bound.stored(), &BTreeSet::new())
             .unwrap()
             .is_empty()
     );
     assert!(wire.requests.lock().unwrap().is_empty());
     assert!(
-        task::list_task_metadata_for_ids(&bound, &BTreeSet::from(["TSO-99999".into()]))
+        task::list_task_metadata_for_ids(bound.stored(), &BTreeSet::from(["TSO-99999".into()]))
             .unwrap()
             .is_empty()
     );
@@ -221,7 +218,7 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     many_ids.extend((10000..10260).map(|n| format!("TSO-{n}")));
     wire.requests.lock().unwrap().clear();
     assert_eq!(
-        task::list_task_metadata_for_ids(&bound, &many_ids)
+        task::list_task_metadata_for_ids(bound.stored(), &many_ids)
             .unwrap()
             .len(),
         ids.len()
@@ -238,7 +235,7 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     *wire.limits.lock().unwrap() = (128, 1800);
     wire.responses.lock().unwrap().clear();
     assert_eq!(
-        task::list_task_metadata(&bound).unwrap().len(),
+        task::list_task_metadata(bound.stored()).unwrap().len(),
         metadata.len()
     );
     assert!(
@@ -250,19 +247,19 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     );
 
     // Ordinary full-task reads retain their bodies on the unbounded fixture.
-    let full = task::get_task(&leaf.bound, ids.first().unwrap()).unwrap();
+    let full = task::get_task(leaf.bound.stored(), ids.first().unwrap()).unwrap();
     assert!(
         !full.description.is_empty()
             && !full.plan.is_empty()
             && !full.acceptance_criteria.is_empty()
     );
     assert!(
-        leaf.bound
-            .run_tool(
-                "orbit.task.show",
-                json!({"id": leaf.task, "_worker_read": "task_metadata", "metadata_page": {}})
-            )
-            .is_err()
+        orbit_core::adapter::tool_execution::run_tool(
+            &leaf.bound,
+            "orbit.task.show",
+            json!({"id": leaf.task, "_worker_read": "task_metadata", "metadata_page": {}})
+        )
+        .is_err()
     );
 }
 
@@ -292,7 +289,7 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
         *wire.fault.lock().unwrap() = Some(fault);
         wire.requests.lock().unwrap().clear();
         assert!(
-            task::list_task_metadata(&bound).is_err(),
+            task::list_task_metadata(bound.stored()).is_err(),
             "{fault} cannot return partial metadata"
         );
         assert_eq!(
@@ -301,13 +298,13 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
             "{fault}: no fallback or replay"
         );
         assert!(
-            task::list_task_metadata_for_ids(&bound, &ids).is_err(),
+            task::list_task_metadata_for_ids(bound.stored(), &ids).is_err(),
             "{fault}: targeted metadata fails too"
         );
     }
     *wire.fault.lock().unwrap() = Some("scan-change");
     assert!(
-        task::list_task_metadata(&bound)
+        task::list_task_metadata(bound.stored())
             .unwrap_err()
             .to_string()
             .contains("scan identity changed")
@@ -323,18 +320,26 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
         },
     )
     .unwrap();
-    let error = task::list_task_metadata(&bound).unwrap_err().to_string();
+    let error = task::list_task_metadata(bound.stored())
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("one metadata row"), "{error}");
-    assert!(task::list_task_metadata_for_ids(&bound, &BTreeSet::from([oversized.id])).is_err());
+    assert!(
+        task::list_task_metadata_for_ids(bound.stored(), &BTreeSet::from([oversized.id])).is_err()
+    );
     assert_eq!(
-        task::list_task_metadata_for_ids(&bound, &ids)
+        task::list_task_metadata_for_ids(bound.stored(), &ids)
             .unwrap()
             .len(),
         ids.len(),
         "unrelated oversized rows cannot affect keyed reads"
     );
 
-    let mut binding = bound.worker_invocation().unwrap().clone();
+    let mut binding = bound
+        .claim_owner()
+        .map(|owner| owner.binding())
+        .unwrap()
+        .clone();
     binding.owner_workspace_id = "ws_wrong".into();
     let session = ToolSessionContext {
         worker_invocation: Some(binding),
@@ -343,7 +348,8 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
         ..Default::default()
     };
     assert!(matches!(
-        owner.execute_owner_coordination(
+        orbit_core::adapter::tool_execution::execute_owner_coordination(
+            owner,
             "orbit.task.show",
             json!({"_worker_read": "task_metadata", "metadata_page": {
                 "schema_version": 1, "ids": [ids.first().unwrap()],
@@ -389,8 +395,8 @@ fn worker_metadata_carries_regression_classifications() {
         .unwrap();
     }
     assert_eq!(
-        serde_json::to_value(task::list_task_metadata(&bound).unwrap()).unwrap(),
-        serde_json::to_value(task::list_task_metadata(owner).unwrap()).unwrap(),
+        serde_json::to_value(task::list_task_metadata(bound.stored()).unwrap()).unwrap(),
+        serde_json::to_value(task::list_task_metadata(owner.stored()).unwrap()).unwrap(),
         "all envelope fields, including regression sites and attribution, survive the wire"
     );
 }

@@ -2,7 +2,7 @@
 title: Routines — Design
 owner: claude
 created_date: 2026-07-03
-updated_date: 2026-11-25
+updated_date: 2026-12-11
 last_validated: 2026-11-25
 status: Implemented
 feature: routines
@@ -10,7 +10,7 @@ doc_role: design
 type: design
 summary: Contract for routine definitions, clock-tick dispatch, host-local state, and OS clock integration.
 tags: [routines, scheduler]
-paths: ["crates/orbit-cli/src/command/routine/**", "crates/orbit-core/src/app/routine/**", "crates/orbit-cmd/src/registry/routines.rs", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-registry/src/machine_identity.rs", "crates/orbit-registry/src/workspace_registry/**", "crates/orbit-store/src/repository/routine.rs", "crates/orbit-store/src/repository/routine/**"]
+paths: ["crates/orbit-cli/src/command/routine/**", "crates/orbit-core/src/app/routine/**", "crates/orbit-cmd/src/registry/routines.rs", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-registry/src/machine_identity.rs", "crates/orbit-registry/src/workspace_registry/**", "crates/orbit-store/src/repository/routine/mod.rs", "crates/orbit-store/src/repository/routine/**"]
 related_features: [routines, auto-tasks, activity-job, host-registry]
 related_artifacts: [ORB-10001, ORB-10021, ORB-10207, ORB-10270, ORB-10319, ORB-10800, ORB-10986, ORB-11082, ORB-11315, ORB-12236, ORB-12237, ORB-12745]
 ---
@@ -166,12 +166,16 @@ audit rows and error codes. A trigger edit compares the observed trigger,
 validates the replacement as the loader does, and rewrites only the file's
 `trigger:` block.
 Next evaluation uses schedule display state (`scheduled`, `disabled`, `paused`,
-`waiting`, `never_observed`, `unavailable`) so a disabled or paused routine
-does not look armed; a theoretical next slot is labeled hypothetical. The time
-itself is `due::next_occurrence` — the cron's next scheduled occurrence,
-strictly ahead of now and pinned to its minute — not the sweep's catch-up
-eligibility. A routine holding a missed slot under `catch_up_once` is due for
-that earlier slot while the row still points forward, which is correct.
+`waiting`, `never_observed`, `unavailable`, `tripped`) so a disabled or paused
+routine does not look armed; a theoretical next slot is labeled hypothetical.
+For an ordinary cron evaluation, the time is `due::next_occurrence` — the cron's next
+scheduled occurrence, strictly ahead of now and pinned to its minute — not the
+sweep's catch-up eligibility. For an open breaker, the `tripped` evaluation
+uses `breaker_trial_expected_at` instead: an armed cron trial's expected fire
+instant, or `null` when the trial is not armed or waits for an event (including
+when it is in flight). A routine holding a missed slot under
+`catch_up_once` is due for that earlier slot while the row still points
+forward, which is correct.
 Clock last/next tick are wall-clock times; systemd `NextElapseUSecMonotonic`
 is used only for schedulability, never as a displayed next tick. Cadence is a
 duration. A routine
@@ -257,8 +261,9 @@ Field semantics:
   enabled clock evaluates its cron definitions against its own store;
   delivery/state consumers additionally require their resolved owner machine (§1.1–1.2)
   ([Definitions carry no host pin](./4_decisions.md#definitions-carry-no-host-pin-every-owner-checkout-is-an-independent-schedule)). Effective state also requires no host-local pause (§4).
-  A definition written before [ORB-12236] may still carry `hosts:`; it is ignored with a
-  load warning naming the file for one release, then rejected as an unknown key.
+  Through 0.60.x, the loader accepts and ignores the former top-level `hosts:`
+  key with a warning. Starting in 0.61.0, the loader rejects the key and tells
+  the operator to delete it.
 - **`trigger.cron`** — when the routine is due. `missed_run` governs fires that fall in a
   window when the host was asleep or powered off: `catch_up_once` fires a single make-up run
   on the next sweep (never one per missed slot); `skip` waits for the next natural slot and
@@ -331,6 +336,9 @@ are retired [ORB-22844]: they still parse, observe nothing, and a routine on eit
 retired.
 `resident_due` targets `job:resident_cycle_pipeline`, takes `batch_size: 1` only and uses the
 [resident cycle rule](../resident-orchestrator/2_design.md#51-slice-3-as-implemented).
+`act_requested` ([ORB-34938]) targets `job:act_council_pipeline`, takes `batch_size: 1` only
+and yields one member per open act request a council may approve
+([operator acts](../operator-act/2_design.md#63-the-council)).
 `block_escalated` is retired: [ORB-17744] moved blocked-task triage from an
 auto-task to a state routine, and [ORB-20629] retired that routine because final
 recovery now decides blocked tasks. The loader skips a routine on that trigger
@@ -403,8 +411,8 @@ An enabled definition reports `owned_elsewhere` or `ownership_unresolved` when
 it cannot admit here. This is separate from the retired top-level `hosts:` pin.
 Require `1 <= threshold <= max_items <= 50`, positive `max_wait_minutes`,
 `retries` in 0–5 and `overlap: forbid`. Defaults are 50 items and zero retries;
-the routine policy caps the trigger's retries. Select `landed_code_review_v1`
-for new definitions; `integrated_qa_v1` is retired compatibility data.
+the routine policy caps the trigger's retries. Select `landed_code_review_v1` or
+`scoped_security_review_v1` (with optional `security_policy`) for new definitions; `integrated_qa_v1` is retired compatibility data.
 `missed_run` applies to cron slots, not delivery or state eligibility.
 
 The supported ownership/migration rules are in
@@ -420,7 +428,7 @@ under `schedule.deliveries_landed`, creating tasks instead of submitting jobs.
 ### Seeded defaults and ownership
 
 `orbit workspace init` seeds `ci_failure_sweep.yaml`, `dependabot_alert_sweep.yaml`,
-`task_pilot.yaml`, `resident_cycle.yaml`, `worktree_gc.yaml`, `store_gc.yaml`
+`task_pilot.yaml`, `resident_cycle.yaml`, `act_council.yaml`, `worktree_gc.yaml`, `store_gc.yaml`
 and `task_publication.yaml` with workspace-unique names. Two ship
 `enabled: true`: `task_pilot.yaml` and `worktree_gc.yaml` [ORB-22802].
 The others ship `enabled: false`.
@@ -440,7 +448,7 @@ definitions [ORB-12236]. `task_pilot.yaml` is a `preparation_eligible` state rou
 [ORB-12745]; a state trigger names the one machine that evaluates it, so its
 `owner_machine` renders this host's registered machine id and its `branch` the workspace's
 registered base branch — the only host-dependent bytes a seed writes. `resident_cycle.yaml`
-renders the same owner and branch placeholders. The
+and `act_council.yaml` ([ORB-34938]) render the same owner and branch placeholders. The
 prepare/apply drift contract is `[workflow.task_pilot_freshness]` in `config.toml`
 (default: title, description, criteria, plan and selectors; head moves ignored),
 overridable by the routine's optional `trigger.state.freshness` block [ORB-13638].
@@ -472,14 +480,16 @@ deprecated, or stale, and `orbit doctor --fix-stale-artifacts` performs the reti
 
 The recorded digest alone is too strict across releases [DANI-10392]. A workspace
 seeded by an earlier release and then used as documented — opted in with
-`enabled: true`, or with the retired `hosts:` key deleted as the loader's warning
-instructs — no longer matches that digest, and treating that as a local edit left
+`enabled: true`, or with the retired `hosts:` key deleted as the grace-period
+warning instructed — no longer matches that digest, and treating that as a local edit left
 the upgrade unable to converge: the retired default kept failing to load on every
 tick while `workspace sync` demanded a manual move that changed nothing. So
 provenance is byte-exact first and shape-aware second. A file that differs from a
 template *this or a prior release shipped for that stem* only in fields the
 operator owns — `enabled`, the retired `hosts:` key — or in comments, is still Orbit's. The
-comparison reads the parsed definition's template-owned fields, so comments never reach it. The
+comparison reads the parsed definition's template-owned fields, so comments never reach it.
+Managed-asset reconciliation can read old host pins to recognize those files and
+recover their bindings. Live loading uses the current schema. The
 shipped historical shapes are `assets/routines/retired/` (defaults this Orbit no
 longer ships) and `assets/routines/superseded/` (earlier shapes of defaults it
 still ships); retiring a default or changing a template's fields adds an entry to
@@ -498,7 +508,8 @@ one of them in the same change. The consequences:
   recorded name is kept [ORB-12745].
 - A current-shape default whose only differences are lifecycle settings (`enabled`,
   the retired `hosts:` key) or comments is adopted in place — recorded as Orbit's
-  without being rewritten, so an operator's comment survives.
+  without being rewritten, so an operator's comment survives. Delete any remaining
+  top-level `hosts:` key before loading the adopted file on 0.61.0 or later.
 - A default a prior release wrote without recording it in the manifest is adopted
   the same way when it carries the name this workspace seeds. An operator's own
   routine wearing a bundled filename declares its own name, so it is still
@@ -555,6 +566,10 @@ and `overlap: forbid`. The pipeline runs every GitHub query on the host, files e
 current, non-stale landing failure cluster as a proposed bug task carrying that evidence inline,
 using the actual job checkout: a landing-ref push must test its event commit,
 while a PR or merge-queue checkout must match an observed landing tip.
+Collection writes the shared `CiEvidenceSnapshot` and `CiFailureRow` contracts
+from `orbit-types` in the existing `ci_evidence` step output. Filing and base-job
+resolution decode the snapshot at intake. Sparse stored rows remain readable,
+and branch observation receipts preserve the original row bytes for deduplication.
 Unmerged `orbit/<task>` branch failures are recorded as idempotent evidence artifacts
 on the owning task, with no remediation task or pilot candidate. Retention checks
 for a protecting execution claim inside the same exclusive commit boundary as
@@ -1012,7 +1027,7 @@ diagnostics without persisting state or dispatching work.
 
 All scheduler state lives host-locally in the existing host SQLite database
 `~/.orbit/orbit.db`, gitignored and never synced. Cron scheduling and common
-pause controls use `routine_*` tables (`crates/orbit-store/src/repository/routine.rs`):
+pause controls use `routine_*` tables (`crates/orbit-store/src/repository/routine/mod.rs`):
 
 - **routine_cursors** — per routine: first-observation baseline + last slot consumed.
 - **routine_fires** — one row per fire attempt: `(name, slot, attempt)` idempotency key,
@@ -1088,9 +1103,15 @@ logs every transition to `routine_breaker_events` (`tripped`, `trial`,
   run is executing) and `trial_expected_at` (the expected fire instant for an
   armed cron trial — `next_trial_at` during backoff, `next_due` after
   scheduled admission, or current time for a bypass — and `null` when
-  `trial_phase` is not `armed` or the routine waits for an event). The
-  dashboard Next hour timeline renders breaker trials solely from
-  `trial_phase` and `trial_expected_at` ([ORB-26124]).
+  `trial_phase` is not `armed` or the routine waits for an event).
+  `next_trial_at` holds the backoff expiry during backoff, but the admission
+  time (`updated_at`) while a trial runs or a bypass is pending — not a future
+  trial — and may already be past for an event-driven trial. Readers looking
+  for the upcoming trial use `trial_phase` and `trial_expected_at`. The
+  dashboard Next hour timeline, routine row, history text and details render
+  breaker trials solely from `trial_phase` and `trial_expected_at`
+  ([ORB-26124]): a trial that waits for an event shows no time, and a running
+  trial shows no countdown.
 
 ---
 
@@ -1136,7 +1157,7 @@ copy the manifest never recorded is deprecated too, but its remediation is
 `orbit workspace sync`: the repair flag deletes only bytes a recorded digest proves
 Orbit wrote, and retiring an untracked file keeps a copy instead [DANI-10502].
 
-Until that sync runs, a definition targeting a retired job is *skipped*, not failed: the
+Until that sync runs, a definition that parses and targets a retired job is *skipped*: the
 loader recognises the retired target (`RETIRED_ROUTINE_JOBS`), so `orbit routine list` shows the routine as retired with the
 step that clears it, the dashboard carries it under `retired`, and a clock tick emits
 one non-noteworthy `retired` row instead of a load error on every pass [DANI-10392]. A
@@ -1150,10 +1171,9 @@ manifest — narrows it: a definition the sync would leave exactly where it is c
 therefore always one that changes something.
 
 A legacy `[routines] role` table is an unknown table: it warns, selects nothing and is
-removed by the doctor repair. Routine `hosts:` fields warn during their compatibility
-window but no longer affect eligibility. Every registered owner checkout with an
-enabled host clock evaluates against its own store. Cron schedules are independent
-on each owner; delivery/state admission still requires the consumer's owner machine.
+removed by the doctor repair. Every registered owner checkout with an enabled host
+clock evaluates against its own store. Cron schedules are independent on each
+owner. Delivery and state admission still require the consumer's owner machine.
 
 ---
 
@@ -1250,5 +1270,6 @@ on each owner; delivery/state admission still requires the consumer's owner mach
 - [ORB-27908] kept Residents routine rows in sync with host-wide routine name collisions.
 - [ORB-28162] rejected host routine name collisions during workspace-scoped clock ticks.
 - [ORB-28185] kept workspace-scoped tick peer collision discovery observational and write-free.
+- [ORB-34938] added the `act_requested` state trigger and the seeded, disabled `act_council` routine.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -26,10 +26,11 @@ use super::scheduler::open_auto_task_instances;
 use super::setting::AUTO_TASK_ASSET_KIND as ASSET_KIND;
 use super::state::cursor_state_path;
 use super::{DEFAULT_AUTO_TASK_FILES, render_default_auto_task};
-use crate::OrbitRuntime;
 use crate::app::automation::{
     ConsumerTeardown, consumer_teardown_refusals, tear_down_auto_task_consumer,
 };
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -189,7 +190,7 @@ struct RemovedState {
 /// undone: if releasing a pinned ref fails after it, the reset stays
 /// applied under its own audit record and the next evaluation re-baselines.
 pub fn auto_task_delete(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: AutoTaskDeleteParams,
 ) -> Result<AutoTaskDeleteReport, OrbitError> {
     Ok(auto_task_delete_command(rt, params)?)
@@ -200,19 +201,19 @@ pub fn auto_task_delete(
 /// [`AutoTaskDeleteError::Other`], carrying the error
 /// [`auto_task_delete`] reports for it.
 pub fn auto_task_delete_command(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: AutoTaskDeleteParams,
 ) -> Result<AutoTaskDeleteReport, AutoTaskDeleteError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let name = params.name.as_str();
-    let path = definition_path(&rt.paths().local_dir, name);
+    let path = definition_path(&rt.base().paths().local_dir, name);
     let reason = params
         .reason
         .as_deref()
         .map(str::trim)
         .filter(|reason| !reason.is_empty())
         .map(ToOwned::to_owned);
-    let actor = rt.actor().resolve_write_label(None, None)?;
+    let actor = rt.base().actor().resolve_write_label(None, None)?;
     let now = Utc::now();
 
     // Scheduler admission, including delivery evaluation, and manual mint
@@ -220,14 +221,17 @@ pub fn auto_task_delete_command(
     // Check refusals here so a task minted by a preceding pass or an
     // overlapping manual mint is visible, and finish the delete under it
     // so no pass observes a definition that is half removed.
-    let locked = super::state::cursor_store(&cursor_state_path(&rt.paths().state_dir)).write(|tx| {
+    let locked = super::state::cursor_store(&cursor_state_path(
+        &rt.base().paths().state_dir,
+    ))
+    .write(|tx| {
         let mut session = tx.auto_task()?;
-        let Some(definition) = super::crud::find_validated_auto_task(rt, name)? else {
+        let Some(definition) = super::crud::find_validated_auto_task(rt.base(), name)? else {
             return Ok(LockedDelete::Refused(AutoTaskDeleteRefusal::NotFound {
                 name: name.to_string(),
             }));
         };
-        let open_tasks = open_auto_task_instances(rt, name)?;
+        let open_tasks = open_auto_task_instances(rt.stored(), name)?;
         if !open_tasks.is_empty() && !params.force {
             return Ok(LockedDelete::Refused(
                 AutoTaskDeleteRefusal::OpenMintedTasks {
@@ -267,7 +271,7 @@ pub fn auto_task_delete_command(
             orbit_types::workflow::AutoTaskSchedule::Condition { .. }
         ) {
             crate::app::automation::condition::forget_condition_state(
-                rt,
+                rt.stored(),
                 orbit_automation::condition::ConditionCarrier::AutoTask,
                 name,
             );
@@ -275,7 +279,7 @@ pub fn auto_task_delete_command(
         // The definition is gone; a leftover settings entry would only
         // resurface on a later restore or same-named add, which both
         // drop it again.
-        if let Err(error) = super::setting::drop_auto_task_settings(rt, name) {
+        if let Err(error) = super::setting::drop_auto_task_settings(rt.base(), name) {
             tracing::warn!(
                 target: "orbit.core.auto_tasks",
                 auto_task = name,
@@ -302,7 +306,7 @@ pub fn auto_task_delete_command(
         deleted_at: now.to_rfc3339(),
     };
     record_auto_task_audit(
-        rt,
+        rt.stored(),
         "delete",
         name,
         serde_json::to_value(&report).unwrap_or(Value::Null),
@@ -316,9 +320,9 @@ pub fn auto_task_delete_command(
 /// write and manifest update share the cursor lock with delete and sync.
 /// Settings and manifest updates precede the definition write, so their
 /// failure leaves the name available for retry.
-pub fn auto_task_restore(rt: &OrbitRuntime, name: &str) -> Result<AutoTaskDefinition, OrbitError> {
+pub fn auto_task_restore(rt: &Stored, name: &str) -> Result<AutoTaskDefinition, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let state_path = cursor_state_path(&rt.paths().state_dir);
+    let state_path = cursor_state_path(&rt.base().paths().state_dir);
     // Restore does not consume cursor state; take its sidecar without
     // loading the cursor, as sync and the other definition writers do.
     with_exclusive_file_lock(&state_path, "auto-task cursor", || {
@@ -331,14 +335,20 @@ pub fn auto_task_restore(rt: &OrbitRuntime, name: &str) -> Result<AutoTaskDefini
             ))
         })?;
         // Sync would retire it again on its next pass.
-        if !rt.workspace_seeding_policies()?.auto_tasks.includes(name) {
+        if !orbit_config::load_workspace_seeding_policies(&orbit_config::ConfigRoots::new(
+            rt.base().global_root(),
+            rt.base().shared_root(),
+        ))?
+        .auto_tasks
+        .includes(name)
+        {
             return Err(OrbitError::InvalidInput(format!(
                 "shipped auto-task '{name}' is left out by `seeding.auto_tasks`; add it to \
                  that policy, then run `orbit workspace sync` to seed it"
             )));
         }
-        let path = definition_path(&rt.paths().local_dir, name);
-        let collection = super::crud::validated_auto_tasks(rt, name)?;
+        let path = definition_path(&rt.base().paths().local_dir, name);
+        let collection = super::crud::validated_auto_tasks(rt.base(), name)?;
         if path.exists()
             || collection
                 .definitions
@@ -350,13 +360,13 @@ pub fn auto_task_restore(rt: &OrbitRuntime, name: &str) -> Result<AutoTaskDefini
             )));
         }
 
-        let rendered = render_default_auto_task(embedded, rt.workspace_base_branch());
+        let rendered = render_default_auto_task(embedded, rt.base().workspace_base_branch());
         let definition = parse_auto_task_yaml(&rendered)?;
-        let actor = rt.actor().resolve_write_label(None, None)?;
+        let actor = rt.base().actor().resolve_write_label(None, None)?;
         // Restore means the shipped definition, without earlier settings.
-        super::setting::drop_auto_task_settings(rt, name)?;
+        super::setting::drop_auto_task_settings(rt.base(), name)?;
         restore_managed_asset(
-            &auto_tasks_dir(&rt.paths().local_dir),
+            &auto_tasks_dir(&rt.base().paths().local_dir),
             ASSET_KIND,
             ManagedAssetLayout::YamlStem,
             name,
@@ -386,7 +396,7 @@ pub fn auto_task_restore(rt: &OrbitRuntime, name: &str) -> Result<AutoTaskDefini
 
 /// Persist one definition-lifecycle audit event. The change it records is
 /// already on disk, so a failed audit write is logged, not returned.
-fn record_auto_task_audit(rt: &OrbitRuntime, subcommand: &str, name: &str, payload: Value) {
+fn record_auto_task_audit(rt: &Stored, subcommand: &str, name: &str, payload: Value) {
     let execution_id_prefix = format!("audit-auto-task-{subcommand}");
     let tool_name = format!("orbit.auto_task.{subcommand}");
     let event = SystemAuditEvent {
@@ -453,7 +463,7 @@ fn is_shipped_default(name: &str) -> bool {
 /// later failure puts both back. The audited consumer reset cannot, so it
 /// runs last; only a ref release failing after it leaves that reset applied.
 fn remove_definition_state(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &mut AutoTaskWriteRepository<'_>,
     definition: &AutoTaskDefinition,
     reason: &str,
@@ -463,7 +473,7 @@ fn remove_definition_state(
     let name = definition.name.as_str();
     let opt_out = if is_shipped_default(name) {
         Some(record_managed_asset_opt_out(
-            &auto_tasks_dir(&runtime.paths().local_dir),
+            &auto_tasks_dir(&runtime.base().paths().local_dir),
             ASSET_KIND,
             ManagedAssetLayout::YamlStem,
             name,

@@ -23,18 +23,6 @@ pub struct BrowserKitCommand {
     pub command: BrowserKitSubcommand,
 }
 
-#[derive(Subcommand)]
-pub enum BrowserKitSubcommand {
-    /// Report the kit's version, browser, libraries and what workers receive
-    Status(BrowserKitStatusArgs),
-    /// Install, upgrade or adopt the kit at the pinned Playwright version, then verify it
-    Install(BrowserKitInstallArgs),
-    /// Run the loopback screenshot smoke test and record a pass for workers
-    Verify(BrowserKitVerifyArgs),
-    /// Delete the kit; workers stop receiving its variables
-    Remove(BrowserKitRemoveArgs),
-}
-
 impl BrowserKitCommand {
     pub fn execute_without_runtime(self, env: &Env) -> CommandOut {
         let layout = KitLayout::current_user(env)?;
@@ -45,4 +33,16 @@ impl BrowserKitCommand {
             BrowserKitSubcommand::Remove(args) => args.execute(&layout, env),
         }
     }
+}
+
+#[derive(Subcommand)]
+pub enum BrowserKitSubcommand {
+    /// Report the kit's version, browser, libraries and what workers receive
+    Status(BrowserKitStatusArgs),
+    /// Install, upgrade or adopt the kit at the pinned Playwright version, then verify it
+    Install(BrowserKitInstallArgs),
+    /// Run the loopback screenshot smoke test and record a pass for workers
+    Verify(BrowserKitVerifyArgs),
+    /// Delete the kit; workers stop receiving its variables
+    Remove(BrowserKitRemoveArgs),
 }

@@ -11,13 +11,15 @@
 //! data; the engine's reader decides whether they name source diagnostics.
 
 use orbit_common::OrbitError;
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
 
 use super::DEFAULT_TIMEOUT_MS;
 use super::input::{number, required_string, same, text, valid_expected_remote_sha};
 use super::process::execute_with_transient_retry;
+use crate::context::VcsEnvironment;
 
 /// The provider's annotation page size.
 const PAGE: u64 = 100;
@@ -27,52 +29,52 @@ const MAX_PAGES: u64 = 10;
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(bound(deserialize = "A: DeserializeOwned"))]
-pub(in super::super) struct CiCheckAnnotationsAnswer<A = CiCheckAnnotation> {
+pub(in crate::executor::automation::vcs) struct CiCheckAnnotationsAnswer<A = CiCheckAnnotation> {
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) repository: Option<String>,
+    pub(in crate::executor::automation::vcs) repository: Option<String>,
     #[serde(default)]
-    pub(in super::super) repository_id: Value,
+    pub(in crate::executor::automation::vcs) repository_id: Value,
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) pr: Option<u64>,
+    pub(in crate::executor::automation::vcs) pr: Option<u64>,
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) head_sha: Option<String>,
+    pub(in crate::executor::automation::vcs) head_sha: Option<String>,
     #[serde(default)]
-    pub(in super::super) base_ref: Value,
+    pub(in crate::executor::automation::vcs) base_ref: Value,
     #[serde(default, deserialize_with = "optional_run")]
-    pub(in super::super) check_run: Option<CiCheckAnnotationRun>,
+    pub(in crate::executor::automation::vcs) check_run: Option<CiCheckAnnotationRun>,
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) annotations: Option<Vec<A>>,
+    pub(in crate::executor::automation::vcs) annotations: Option<Vec<A>>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
-pub(in super::super) struct CiCheckAnnotationRun {
+pub(in crate::executor::automation::vcs) struct CiCheckAnnotationRun {
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) id: Option<u64>,
+    pub(in crate::executor::automation::vcs) id: Option<u64>,
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) name: Option<String>,
+    pub(in crate::executor::automation::vcs) name: Option<String>,
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) app_id: Option<u64>,
+    pub(in crate::executor::automation::vcs) app_id: Option<u64>,
     #[serde(default)]
-    pub(in super::super) app_slug: Value,
+    pub(in crate::executor::automation::vcs) app_slug: Value,
     #[serde(default)]
-    pub(in super::super) status: Value,
+    pub(in crate::executor::automation::vcs) status: Value,
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) conclusion: Option<CiCheckConclusion>,
+    pub(in crate::executor::automation::vcs) conclusion: Option<CiCheckConclusion>,
     #[serde(default)]
-    pub(in super::super) completed_at: Value,
+    pub(in crate::executor::automation::vcs) completed_at: Value,
     #[serde(default)]
-    pub(in super::super) check_suite_id: Value,
+    pub(in crate::executor::automation::vcs) check_suite_id: Value,
     #[serde(default)]
-    pub(in super::super) html_url: Value,
+    pub(in crate::executor::automation::vcs) html_url: Value,
     #[serde(default)]
-    pub(in super::super) title: Value,
+    pub(in crate::executor::automation::vcs) title: Value,
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) annotations_count: Option<u64>,
+    pub(in crate::executor::automation::vcs) annotations_count: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
-pub(in super::super) enum CiCheckConclusion {
+pub(in crate::executor::automation::vcs) enum CiCheckConclusion {
     Failure,
     #[serde(other)]
     Other,
@@ -80,7 +82,7 @@ pub(in super::super) enum CiCheckConclusion {
 
 #[derive(Deserialize, Default)]
 #[serde(from = "Value")]
-pub(in super::super) struct CiCheckAnnotation(CiCheckAnnotationFields);
+pub(in crate::executor::automation::vcs) struct CiCheckAnnotation(CiCheckAnnotationFields);
 
 impl From<Value> for CiCheckAnnotation {
     fn from(value: Value) -> Self {
@@ -101,26 +103,26 @@ impl std::ops::Deref for CiCheckAnnotation {
 }
 
 #[derive(Deserialize, Default)]
-pub(in super::super) struct CiCheckAnnotationFields {
+pub(in crate::executor::automation::vcs) struct CiCheckAnnotationFields {
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) annotation_level: Option<CiAnnotationLevel>,
+    pub(in crate::executor::automation::vcs) annotation_level: Option<CiAnnotationLevel>,
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) path: Option<String>,
+    pub(in crate::executor::automation::vcs) path: Option<String>,
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) blob_href: Option<String>,
+    pub(in crate::executor::automation::vcs) blob_href: Option<String>,
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) start_line: Option<u64>,
+    pub(in crate::executor::automation::vcs) start_line: Option<u64>,
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) end_line: Option<u64>,
+    pub(in crate::executor::automation::vcs) end_line: Option<u64>,
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) message: Option<String>,
+    pub(in crate::executor::automation::vcs) message: Option<String>,
     #[serde(default, deserialize_with = "optional_field")]
-    pub(in super::super) title: Option<String>,
+    pub(in crate::executor::automation::vcs) title: Option<String>,
 }
 
 #[derive(Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
-pub(in super::super) enum CiAnnotationLevel {
+pub(in crate::executor::automation::vcs) enum CiAnnotationLevel {
     Failure,
     #[serde(other)]
     Other,
@@ -155,7 +157,7 @@ fn refused(reason: &str) -> OrbitError {
 
 /// Read one required check run's annotations on a pull request's head.
 pub(super) fn ci_check_annotations(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
@@ -173,7 +175,7 @@ pub(super) fn ci_check_annotations(
     let pr_number: u64 = pr.parse().map_err(|_| refused("PR number"))?;
     let deadline = input
         .get("deadline_ms")
-        .map(|_| super::super::completion_deadline::Deadline::from_input(input))
+        .map(|_| crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input))
         .transpose()?;
     let read = |endpoint: String| -> Result<Value, OrbitError> {
         let args = vec!["api".to_string(), endpoint];

@@ -63,6 +63,19 @@ fn ids(rows: &[Value]) -> Vec<&str> {
         .collect()
 }
 
+fn listing_without_updated_at(listing: &Value) -> Value {
+    let mut listing = listing.clone();
+    for row in listing["workspaces"]
+        .as_array_mut()
+        .expect("workspace rows")
+    {
+        row.as_object_mut()
+            .expect("workspace row")
+            .remove("updated_at");
+    }
+    listing
+}
+
 fn keys(row: &Value) -> Vec<&str> {
     let mut keys = row
         .as_object()
@@ -80,6 +93,24 @@ fn assert_registry_unchanged(workspace: &McpWorkspace, before: &[u8], surface: &
         std::fs::read(workspace.home.join(".orbit/workspaces.json")).expect("read registry")
             == before,
         "{surface} must leave workspaces.json byte-for-byte unchanged"
+    );
+}
+
+#[track_caller]
+fn assert_workspace_list_unknown_field(error: &Value, route: &str) {
+    assert_eq!(error["code"], "invalid_input", "{route}: {error}");
+    let message = error["message"].as_str().expect("error message");
+    assert!(
+        message.contains("unknown field 'bogus_field'"),
+        "{route}: {message}"
+    );
+    assert!(
+        message.contains("Valid values: include"),
+        "{route}: {message}"
+    );
+    assert!(
+        !message.contains("Valid values: include, model"),
+        "{route} exposed a wire-only key in schema guidance: {message}"
     );
 }
 
@@ -140,6 +171,14 @@ fn workspace_listing_keeps_row_policies_and_never_writes_the_registry() {
     let before = write_listing_fixture(&workspace, &initial, true);
     let mut direct = workspace.serve();
     let listed = direct.call_tool_ok("orbit_workspace_list", json!({}));
+    let with_model = direct.call_tool_ok("orbit_workspace_list", json!({ "model": "claude" }));
+    assert_eq!(
+        listing_without_updated_at(&listed),
+        listing_without_updated_at(&with_model),
+        "model attribution must not change direct listings"
+    );
+    let error = direct.call_tool_err("orbit_workspace_list", json!({ "bogus_field": 1 }));
+    assert_workspace_list_unknown_field(&error, "direct MCP");
     let rows = array_of(&listed, "workspaces");
     assert_eq!(ids(rows), [owner_id.as_str(), "ws_replica"]);
     assert_eq!(listed["machine_id"], machine_id);
@@ -163,6 +202,14 @@ fn workspace_listing_keeps_row_policies_and_never_writes_the_registry() {
     // the invalid checkout reported through its health.
     let mut federated = federated_client(&workspace);
     let listed = federated.call_tool_ok("orbit_workspace_list", json!({}));
+    let with_model = federated.call_tool_ok("orbit_workspace_list", json!({ "model": "claude" }));
+    assert_eq!(
+        listing_without_updated_at(&listed),
+        listing_without_updated_at(&with_model),
+        "model attribution must not change federated listings"
+    );
+    let error = federated.call_tool_err("orbit_workspace_list", json!({ "bogus_field": 1 }));
+    assert_workspace_list_unknown_field(&error, "federated MCP");
     let rows = array_of(&listed, "workspaces");
     assert_eq!(ids(rows), [owner_id.as_str(), "ws_replica", "ws_gone"]);
     for (row, health) in rows.iter().zip(["active", "active", "invalid"]) {

@@ -64,9 +64,11 @@ async function readDrains(hostName, workspaces) {
   return Promise.all(workspaces.map((workspace) => {
     const id = workspace.id;
     const item = items?.get(id);
-    // An older remote aggregate cannot describe concurrent drain/pull state.
+    // An older remote aggregate cannot describe concurrent drain/pull state, or
+    // an owner admission stop apart from a pull stop (its `holds` merges both).
     // Keep its existing readiness API as the compatibility path for that row.
-    if (item && !item.error && item.phase !== "unavailable" && item.drain_phase === undefined) {
+    if (item && !item.error && item.phase !== "unavailable"
+      && (item.drain_phase === undefined || typeof item.owner_admissions_stopped !== "boolean")) {
       return readLegacyDrain(hostName, workspace);
     }
     // Missing or malformed rows remain unknown, never silently idle.

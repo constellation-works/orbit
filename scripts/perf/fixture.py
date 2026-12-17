@@ -3,7 +3,7 @@
 
     fixture.py snapshot --workspace <ws> --out <snapshot-dir> [--git-metadata <checkout>]
     fixture.py restore  --snapshot <snapshot-dir> --into <dir>
-    fixture.py prepare  --into <dir> --binary <orbit>
+    fixture.py prepare  --into <dir> --binary <orbit> [--snapshot-clock LIBFAKETIME]
     fixture.py clean    --into <dir>
 
 `snapshot` reads the source only: every SQLite source is opened through a
@@ -918,6 +918,7 @@ def cmd_snapshot(args) -> int:
                 "the source store or any service"
             ),
             "snapshot_epoch": int(epoch),
+            "snapshot_completed_epoch": int(time.time()),
             "snapshot_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch)),
             "workspace_keys": sorted(keep),
             "databases": snap.databases,
@@ -1210,6 +1211,7 @@ def _populate_root(snapshot: Path, into: Path, manifest: dict) -> dict:
         "schemaVersion": SCHEMA_VERSION,
         "snapshot": str(snapshot.absolute()),
         "snapshot_epoch": manifest["snapshot_epoch"],
+        "snapshot_completed_epoch": manifest.get("snapshot_completed_epoch"),
         "root": str(into),
         "cwd": str(into / "checkout"),
         "env": env,
@@ -1230,6 +1232,51 @@ def isolated_env(info: dict) -> dict:
            if not k.startswith("ORBIT_") and not k.startswith("GIT_")}
     env.update(info["env"])
     return env
+
+
+def snapshot_clock(library: str | None, capture: dict) -> tuple[dict, dict]:
+    """Freeze wall time in arm children only. Verify the loader actually applied it."""
+    if library is None:
+        return {}, {"mode": "host"}
+    start = capture.get("snapshot_epoch")
+    epoch = capture.get("snapshot_completed_epoch")
+    if type(start) is not int or type(epoch) is not int or not 0 <= start <= epoch:
+        raise common.PerfRefusal("snapshot clock requires a capture with a recorded completion epoch")
+    try:
+        instant = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(epoch))
+    except (ValueError, OverflowError, OSError) as error:
+        raise common.PerfRefusal("snapshot completion epoch is out of range") from error
+    path = Path(library).resolve()
+    if not path.is_file() or any(c.isspace() or c in ":$" for c in str(path)):
+        raise common.PerfRefusal(
+            "--snapshot-clock requires a libfaketime file without whitespace, ':' or '$' in its path")
+    if any(key.startswith("FAKETIME") or key == "LD_PRELOAD" for key in os.environ):
+        raise common.PerfRefusal(
+            "--snapshot-clock requires a harness environment without FAKETIME or LD_PRELOAD settings")
+    settings = {
+        "LD_PRELOAD": str(path),
+        "FAKETIME": instant,
+        "TZ": "UTC",
+        "NO_FAKE_STAT": "1",
+        "FAKETIME_DISABLE_SHM": "1",
+        "FAKETIME_DONT_FAKE_MONOTONIC": "1",
+    }
+    # An unusable preload can produce only a loader warning and a successful exec.
+    probe = """
+import sys, time
+before = time.monotonic_ns()
+wall = time.time_ns()
+time.sleep(0.025)
+sys.exit(0 if time.time_ns() == wall == int(sys.argv[1]) * 10**9
+         and time.monotonic_ns() - before >= 20_000_000 else 1)
+"""
+    try:
+        subprocess.run([sys.executable, "-I", "-S", "-c", probe, str(epoch)],
+                       env=settings, check=True, timeout=5, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise common.PerfRefusal(
+            "snapshot clock failed its frozen wall time and advancing monotonic time check") from error
+    return settings, {"mode": "snapshot", "epoch": epoch, "library_sha256": common.sha256_file(path)}
 
 
 def cmd_restore(args) -> int:
@@ -1262,7 +1309,8 @@ def cmd_prepare(args) -> int:
     common.refuse_protected(into, "prepare")
     info = restored_info(into)
     binary = Path(args.binary).absolute()
-    env = isolated_env(info)
+    clock_env, clock = snapshot_clock(args.snapshot_clock, info)
+    env = isolated_env(info) | clock_env
     ran = []
     for argv in PREPARE_COMMANDS:
         started = time.perf_counter()
@@ -1279,7 +1327,7 @@ def cmd_prepare(args) -> int:
             raise prepare_failure(binary, argv, f"exited {result.returncode}: {' | '.join(tail)}")
         ran.append({"command": " ".join(argv), "exit": 0,
                     "ms": round((time.perf_counter() - started) * 1000, 1)})
-    print(json.dumps({"prepared": str(into), "binary": str(binary), "commands": ran}))
+    print(json.dumps({"prepared": str(into), "binary": str(binary), "commands": ran, "clock": clock}))
     return 0
 
 
@@ -1319,6 +1367,8 @@ def main(argv: list[str] | None = None) -> int:
         "prepare", help="converge a restored root's defaults and envelope proofs with one binary")
     prepare.add_argument("--into", required=True, help="a root `restore` made")
     prepare.add_argument("--binary", required=True, help="the orbit binary that will run there")
+    prepare.add_argument("--snapshot-clock", metavar="LIBFAKETIME",
+                         help="freeze this binary's wall clock at the captured epoch using this host library")
     prepare.add_argument("--timeout", type=float, default=300.0,
                          help="seconds each prepare command may run")
     clean = sub.add_parser("clean", help="remove a restored root")

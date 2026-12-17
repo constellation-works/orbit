@@ -12,8 +12,8 @@ use orbit_common::OrbitError;
 use orbit_common::governance::authorization::DASHBOARD_CONFIG_SET;
 use orbit_core::Core;
 use orbit_core::app::config::{
-    Command, ConfigScope, ConfigWriteInit, DashboardConfigWrite, DashboardConfigWriteKind,
-    DashboardConfigWriteResult, Outcome, exec, parse_config_scope,
+    Command, ConfigKeysProfile, ConfigScope, ConfigWriteInit, DashboardConfigWrite,
+    DashboardConfigWriteKind, DashboardConfigWriteResult, Outcome, exec, parse_config_scope,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -136,7 +136,9 @@ pub(super) async fn get_config_keys(WsCore(core): WsCore) -> Response {
     // too; a `serde_json::Value` tree always serializes, hence the empty
     // fallback is unreachable.
     static BODY: OnceLock<Vec<u8>> = OnceLock::new();
-    let body = BODY.get_or_init(|| serde_json::to_vec(catalog).unwrap_or_default());
+    let body = BODY.get_or_init(|| {
+        serde_json::to_vec(catalog.json(ConfigKeysProfile::Http)).unwrap_or_default()
+    });
     ([(header::CONTENT_TYPE, "application/json")], body.clone()).into_response()
 }
 
@@ -262,9 +264,13 @@ async fn apply_dashboard_write(
                 "new_value": outcome.new_value,
                 "rows": outcome.rows,
             });
+            if !outcome.warnings.is_empty() {
+                body["warnings"] = json!(outcome.warnings);
+            }
             if let Some(request) = &outcome.request {
                 body["outcome"] = json!("requested");
                 body["request_id"] = json!(request.id);
+                body["task_id"] = json!(request.task_id);
                 body["deduplicated"] = json!(outcome.deduplicated);
             }
             Json(body).into_response()

@@ -230,7 +230,7 @@ schema_version = 1
 # Linux (`--share-net`) and allows network access on macOS (`(allow network*)`); the loopback
 # URL below is the server address, not an egress limit.
 # Must print `ORBIT_VISUAL_URL=<loopback URL>` on stdout once ready, after binding port zero.
-setup = ["scripts/visual-fixture-server.sh", "{fixture}"]
+setup = ["scripts/dashboard/visual-fixture-server.sh", "{fixture}"]
 setup_timeout_s = 120
 themes = ["dark"]                     # every theme the app supports; the first is the default
 color_scheme_invariant = true         # single-theme app: both prefers-color-scheme
@@ -291,7 +291,7 @@ a mock names the view whose data is closest. The reviewer is told data values di
 
 Shipped in [ORB-19975]: **crates/orbit-web/visual/views.toml**, with fixtures in
 **crates/orbit-web/visual/fixtures/** and the setup script
-**scripts/visual-fixture-server.sh**; the website's manifest beside `website/`. Orbit's
+**scripts/dashboard/visual-fixture-server.sh**; the website's manifest beside `website/`. Orbit's
 `.orbit/config.toml` sets `visual_review.manifests` to both.
 
 First dashboard entries, chosen to cover the most edited views:

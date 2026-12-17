@@ -17,7 +17,7 @@ fn windowless() -> Value {
 }
 
 fn single_pass_taken(pair: &Pair, drain: &str) -> bool {
-    orbit_core::app::run::read_run_state(&pair.follower, drain)
+    orbit_core::app::run::read_run_state(pair.follower.stored(), drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -36,34 +36,38 @@ fn pull_request_ids(pair: &Pair) -> Vec<String> {
 
 /// `pair`'s follower over the same roots and store, bound to a registered
 /// logical workspace, as `orbit run auto --pull` opens it.
-fn bound_follower(pair: &Pair) -> (OrbitRuntime, String) {
+fn bound_follower(pair: &Pair) -> (Run, String) {
     let logical = "ws_replica".to_string();
     let binding = orbit_core::runtime::WorkspaceRuntimeBinding {
         logical_workspace_id: logical.clone(),
-        task_partition_id: pair.follower.workspace_id().unwrap(),
+        task_partition_id: pair.follower.base().workspace_id().unwrap(),
         owner_machine_id: None,
         checkout_role: None,
         repo_root: pair.follower_repo.clone(),
         ship_mode: orbit_core::app::run::ShipMode::Local,
         base_branch: Some("main".to_string()),
     };
-    let follower = calm_host(
-        OrbitRuntime::from_roots_with_binding(
-            &pair.follower.global_root(),
-            &pair.follower_repo.join(".orbit"),
-            binding,
-        )
-        .expect("bound replica runtime")
-        .with_automation_machine_identity(Some(FOLLOWER.into()))
-        .with_coordination_write_owner(Some(OWNER.into()))
-        .with_drain_owner_transport(pair.wire.clone()),
-    );
+    let follower = calm_host(orbit_core::runtime::with_drain_owner_transport(
+        orbit_core::runtime::with_coordination_write_owner(
+            orbit_core::runtime::with_automation_machine_identity(
+                orbit_core::composition::from_roots_with_binding(
+                    &pair.follower.base().global_root(),
+                    &pair.follower_repo.join(".orbit"),
+                    binding,
+                )
+                .expect("bound replica runtime"),
+                Some(FOLLOWER.into()),
+            ),
+            Some(OWNER.into()),
+        ),
+        pair.wire.clone(),
+    ));
     (follower, format!("{OWNER}/{logical}"))
 }
 
 fn install_pull_job_assets(pair: &Pair) {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let resources = pair.follower.global_root().join("resources");
+    let resources = pair.follower.base().global_root().join("resources");
     for (kind, name) in [
         ("jobs", "workspace_pull_pipeline"),
         ("activities", "drain_window"),
@@ -175,8 +179,8 @@ fn run_single_pass_drain(
     // `max_iterations` (6000) as a success. With no poll sleep, a loaded host
     // ran those passes before a slow leaf worker exited, so the drain ended
     // with a claim unsettled [ORB-27064].
-    let store = pair.follower.sqlite_store().unwrap();
-    let workspace = pair.follower.workspace_id().unwrap();
+    let store = pair.follower.stored().sqlite_store().unwrap();
+    let workspace = pair.follower.base().workspace_id().unwrap();
     store
         .with_transaction(|tx| {
             let changed = tx
@@ -197,7 +201,7 @@ fn run_single_pass_drain(
     let executed = orbit_core::app::run::execute_pipeline_run_worker(&follower, &run_id);
     std::fs::write(root.join(format!("started-{run_id}")), "").unwrap();
     executed.expect("the drain runs to its end");
-    let state = orbit_core::app::run::read_run_state(&pair.follower, &run_id)
+    let state = orbit_core::app::run::read_run_state(pair.follower.stored(), &run_id)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -305,7 +309,7 @@ fn a_windowless_pull_drain_over_an_empty_backlog_asks_once_and_ends() {
         "one idle answer ends the pass"
     );
     assert!(pair.owner_claims().is_empty());
-    let state = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let state = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap();
     assert!(state.pull_drain.pull_single_pass.is_some());
@@ -460,11 +464,11 @@ fn a_retried_or_resumed_single_pass_carries_its_claim_and_requests_nothing_new()
 
     // A resume seeds the new run with the source's run state under its own id.
     let resumed = pair.run_drain();
-    let mut state = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let mut state = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap();
     state.run_id = resumed.clone();
-    orbit_core::app::run::write_run_state(&pair.follower, &resumed, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), &resumed, &state).unwrap();
     let pass = pair.pass_over(&resumed, windowless());
     assert_eq!(pass["admitted"], 0, "{pass}");
     assert_eq!(pass["done"], true, "{pass}");
@@ -515,7 +519,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
 
     // This is the shape of a checkpoint written before pull_single_pass was
     // added: the open-window step has completed, but no pass marker exists.
-    let mut checkpoint = orbit_core::app::run::read_run_state(&follower, &source)
+    let mut checkpoint = orbit_core::app::run::read_run_state(follower.stored(), &source)
         .unwrap()
         .unwrap();
     checkpoint.next_step_index = 1;
@@ -529,7 +533,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
         Utc::now(),
     );
     let counted = checkpoint.pull_drain.drain_pass_counters.clone();
-    orbit_core::app::run::write_run_state(&follower, &source, &checkpoint).unwrap();
+    orbit_core::app::run::write_run_state(follower.stored(), &source, &checkpoint).unwrap();
     pair.follower_jobs
         .mark_job_run_running(&source, Utc::now(), std::process::id())
         .unwrap();
@@ -548,7 +552,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
         .expect("resumed job run");
     assert_eq!(run.retry_source_run_id.as_deref(), Some(source.as_str()));
     assert!(
-        orbit_core::app::run::read_run_state(&follower, &resumed)
+        orbit_core::app::run::read_run_state(follower.stored(), &resumed)
             .unwrap()
             .unwrap()
             .pull_drain
@@ -577,7 +581,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
     assert!(pair.wire.calls("orbit.task.pull").is_empty());
     assert_eq!(pair.owner_status(&pair.tasks[0]), "backlog");
     assert_eq!(
-        orbit_core::app::run::read_run_state(&follower, &resumed)
+        orbit_core::app::run::read_run_state(follower.stored(), &resumed)
             .unwrap()
             .unwrap()
             .pull_drain
@@ -586,7 +590,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
         "the resumed run keeps the source's counters, and its settle-only pass adds none"
     );
     assert!(
-        orbit_core::app::run::read_run_state(&follower, &run.run_id)
+        orbit_core::app::run::read_run_state(follower.stored(), &run.run_id)
             .unwrap()
             .unwrap()
             .pull_drain
@@ -610,7 +614,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &follower,
+        follower.stored(),
         &replay.run_id,
         &PipelineState::new(replay.run_id.clone(), replay.job_id.clone(), replay_input),
     )
@@ -636,7 +640,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
     assert!(pair.wire.calls("orbit.task.pull").is_empty());
     assert_eq!(pair.owner_status(&pair.tasks[0]), "backlog");
     assert!(
-        orbit_core::app::run::read_run_state(&follower, &replayed)
+        orbit_core::app::run::read_run_state(follower.stored(), &replayed)
             .unwrap()
             .unwrap()
             .pull_drain

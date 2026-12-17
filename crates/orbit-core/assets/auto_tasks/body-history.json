@@ -1634,6 +1634,34 @@
     },
     {
       "comments": [
+        "## Attribute each finding to the task that introduced it",
+        "## Build the last-reviewed map and select two modules",
+        "## File confirmed findings",
+        "## Findings that narrow a shared invariant",
+        "## Partition the tree into modules",
+        "## Pin the commit",
+        "## Record the rotation and the cursor",
+        "## Review the two selected modules in full",
+        "## Rules and command surfaces"
+      ],
+      "digest": "d8ed26bfeafc2892f9449cfa72d82f24423df3b823e7b949453edd8774957371",
+      "revision": "d9dbd2b0ae12c79221be4abbb39e81f09f31cc56",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 */6 * * *"
+        },
+        "tags": [
+          "code-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
         "# The portable system lane is seeded per machine and compatibility-aliased",
         "# for configs written before that crew existed.",
         "## Determine the review window",
@@ -5377,6 +5405,32 @@
         "## Pin the commit",
         "## Rules and command surfaces"
       ],
+      "digest": "43ab767d2419f54106107eb37d86f8271e112501bd0943b374bb77d604203747",
+      "revision": "4879b3f67882654cbd0506a0c90a793b7eb89769",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 3 15 * *"
+        },
+        "tags": [
+          "qa-full-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## File one surface-QA task per area",
+        "## File the roll-up",
+        "## Finish",
+        "## Inventory the user-facing surface",
+        "## Partition into bounded areas",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
       "digest": "5d98df98ceae3f610f63648bf3b1fbbc07362fbb4c216e0b1c88a1a07a0d8aa4",
       "revision": "7e170d24c6b8c80d9367a362585d219f686f25fd",
       "settings": {
@@ -5616,6 +5670,32 @@
       ],
       "digest": "a5d588f867788c9462670daf6487afe06b2b6bd99350df568baed8701646d2db",
       "revision": "ef65d1a5682e7352fb809bad89080dd505b0d2d2",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 3 15 * *"
+        },
+        "tags": [
+          "qa-full-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## File one surface-QA task per area",
+        "## File the roll-up",
+        "## Finish",
+        "## Inventory the user-facing surface",
+        "## Partition into bounded areas",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
+      "digest": "cfacb818c65443f0f2de36c9f981e58538be814b93e6f1ed41e7a372ce4816e4",
+      "revision": "7b5cdf5dcd838e1655d85e7888c9e92b7d818f96",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",
@@ -6252,6 +6332,27 @@
       "settings": {
         "complexity": "medium",
         "crew": "system",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "50 * * * *"
+        },
+        "tags": [
+          "qa-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Persist the execution summary",
+        "## Record the cursor"
+      ],
+      "digest": "fbf4b14a60c33050bf38f0ad25aaa6d2b84d94dec9180523bcc66a6ba757c032",
+      "revision": "4879b3f67882654cbd0506a0c90a793b7eb89769",
+      "settings": {
+        "complexity": "medium",
         "dedupe": "skip_if_open",
         "enabled": false,
         "priority": "medium",
@@ -7160,6 +7261,28 @@
       "settings": {
         "complexity": "hard",
         "crew": "system",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 8 * * 1"
+        },
+        "tags": [
+          "security-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Pass",
+        "## Review scope",
+        "## Rules and command surfaces"
+      ],
+      "digest": "256fcefeb6f8b2409e74a17fbbdc123faa64b7666cd6a28dd1376a1beb7ce498",
+      "revision": "0109548a72e4f9e4d1f27138e492d3a541326392",
+      "settings": {
+        "complexity": "hard",
         "dedupe": "skip_if_open",
         "enabled": false,
         "priority": "medium",

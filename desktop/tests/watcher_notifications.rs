@@ -29,18 +29,6 @@ struct Dashboard {
     remote: Option<RemoteHost>,
 }
 
-struct RemoteHost {
-    name: String,
-    /// Every route for this host fails to answer.
-    silent: bool,
-    /// `false` lists the host as unreachable, so the watcher does not poll it.
-    reachable: bool,
-    drains: Vec<Value>,
-    failed: Vec<Value>,
-    failed_total: u64,
-    review: Vec<Value>,
-}
-
 impl Dashboard {
     fn new(count: usize) -> Self {
         Self {
@@ -199,6 +187,18 @@ impl Dashboard {
         );
         (notifications, summary)
     }
+}
+
+struct RemoteHost {
+    name: String,
+    /// Every route for this host fails to answer.
+    silent: bool,
+    /// `false` lists the host as unreachable, so the watcher does not poll it.
+    reachable: bool,
+    drains: Vec<Value>,
+    failed: Vec<Value>,
+    failed_total: u64,
+    review: Vec<Value>,
 }
 
 #[derive(Default)]

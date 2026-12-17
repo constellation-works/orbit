@@ -66,6 +66,7 @@ fn write_metadata_later(fixture: &Fixture, task: &str) {
     comment_on_task(fixture, task);
     fixture
         .runtime
+        .stored()
         .stores()
         .task_artifacts()
         .upsert_task_artifacts(
@@ -81,7 +82,7 @@ fn write_metadata_later(fixture: &Fixture, task: &str) {
 }
 
 fn assert_index_moved_to_now(fixture: &Fixture, tasks: &[&str], now: DateTime<Utc>) {
-    let rows = task::task_terminal_transitions(&fixture.runtime, Some(now)).unwrap();
+    let rows = task::task_terminal_transitions(fixture.runtime.stored(), Some(now)).unwrap();
     for task in tasks {
         assert!(
             rows.iter()
@@ -96,6 +97,7 @@ fn record_delivery(fixture: &Fixture, task: &str, at: DateTime<Utc>) {
     let run = format!("delivery-{task}");
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.clone(),
@@ -122,6 +124,7 @@ fn record_delivery(fixture: &Fixture, task: &str, at: DateTime<Utc>) {
         .unwrap();
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {

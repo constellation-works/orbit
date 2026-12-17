@@ -20,6 +20,7 @@
 //! Only claims whose failure could be this host's count: released claims and
 //! Orbit's refusals of an implementer's handoff do not
 //! ([`orbit_types::workflow::is_contract_refusal`]).
+
 use chrono::{DateTime, Duration, Utc};
 use orbit_store::contract::PullFailureStreak;
 use orbit_types::workflow::PullBreaker;

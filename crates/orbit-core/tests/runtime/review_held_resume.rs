@@ -31,7 +31,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 
 fn artifact<T: serde::de::DeserializeOwned>(fixture: &Fixture, path: &str) -> T {
     serde_json::from_slice(
-        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, path)
+        &task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, path)
             .unwrap()
             .unwrap()
             .content,
@@ -98,7 +98,7 @@ fn evidence_arriving_after_a_checkpoint_resume_requeues_the_original_owners_task
     );
     let hold: ReviewEvidenceHold = artifact(&fixture, REVIEW_EVIDENCE_HOLD_ARTIFACT);
     assert_eq!(hold.run_id, resumed, "the hold names the settling run");
-    let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
+    let task = task::get_task(fixture.runtime.stored(), &fixture.task_id).unwrap();
     assert_eq!(task.status, TaskStatus::InProgress);
     assert_eq!(task.job_run_id.as_deref(), Some(owner.as_str()));
 
@@ -134,7 +134,7 @@ fn evidence_arriving_after_a_checkpoint_resume_requeues_the_original_owners_task
     let log = json!({"output": "passed"});
     attach_as_operator(&fixture, "evidence/native-log.json", &log);
     assert_eq!(
-        task::get_task(&fixture.runtime, &fixture.task_id)
+        task::get_task(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
             .status,
         TaskStatus::InProgress,
@@ -143,18 +143,18 @@ fn evidence_arriving_after_a_checkpoint_resume_requeues_the_original_owners_task
 
     bind(&owner);
     attach_as_operator(&fixture, "evidence/native-log.json", &log);
-    let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
+    let task = task::get_task(fixture.runtime.stored(), &fixture.task_id).unwrap();
     assert_eq!(
         task.status,
         TaskStatus::Backlog,
         "ORB-16407: evidence from a resumed review must requeue its checkpoint owner's task"
     );
     assert_eq!(task.job_run_id.as_deref(), Some(owner.as_str()));
-    let history = task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap();
+    let history = task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap();
     assert_eq!(history.last().unwrap().event, "review_evidence_received");
     attach_as_operator(&fixture, "evidence/native-log.json", &log);
     assert_eq!(
-        task::get_task_history(&fixture.runtime, &fixture.task_id)
+        task::get_task_history(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == "review_evidence_received")
@@ -195,7 +195,7 @@ fn hold_and_receive(fixture: &mut Fixture) -> (ReviewEvidenceHold, Value) {
         &json!({"output": "passed"}),
     );
     assert_eq!(
-        task::get_task(&fixture.runtime, &fixture.task_id)
+        task::get_task(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
             .status,
         TaskStatus::Backlog,
@@ -334,7 +334,7 @@ fn an_evidence_receipt_resumes_the_held_candidate_and_its_review_finds_the_evide
         JobRunState::Success
     );
     assert_eq!(
-        orbit_core::app::run::read_run_state(&fixture.runtime, &next)
+        orbit_core::app::run::read_run_state(fixture.runtime.stored(), &next)
             .unwrap()
             .unwrap()
             .pipeline["review_gate_settle"]["gate"],
@@ -393,14 +393,14 @@ fn evidence_carries_across_a_rebase_only_while_the_patch_is_unchanged() {
     git(&fixture.repo, &["rebase", "--quiet", "main"]);
     let rebased = git(&fixture.repo, &["rev-parse", "HEAD"]);
     assert_ne!(rebased, reviewed);
-    let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &next)
+    let mut state = orbit_core::app::run::read_run_state(fixture.runtime.stored(), &next)
         .unwrap()
         .unwrap();
     state.pipeline["complete_pr"] = json!({
         "re_review_required": true,
         "rebased": {"head_sha": rebased, "base_sha": newer},
     });
-    orbit_core::app::run::write_run_state(&fixture.runtime, &next, &state).unwrap();
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), &next, &state).unwrap();
     let mut rereview = fixture.input.clone();
     rereview["re_review_after"] = json!("complete_pr");
     rereview["completion"] = json!("done");
@@ -436,7 +436,7 @@ fn evidence_carries_across_a_rebase_only_while_the_patch_is_unchanged() {
     );
     let resolved = git(&fixture.repo, &["rev-parse", "HEAD"]);
     state.pipeline["complete_pr"]["rebased"]["head_sha"] = json!(resolved);
-    orbit_core::app::run::write_run_state(&fixture.runtime, &next, &state).unwrap();
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), &next, &state).unwrap();
     let admitted = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic(
             "review_gate_admit",

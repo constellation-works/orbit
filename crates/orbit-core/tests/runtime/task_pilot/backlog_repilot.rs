@@ -40,7 +40,9 @@ fn assessed_backlog_with(workspace: &Workspace, warning: bool) -> Task {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap().status,
+        task::get_task(workspace.runtime.stored(), &task.id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
     task
@@ -53,9 +55,7 @@ fn edit_requirements(workspace: &Workspace, task: &Task, field: &str) {
     } else {
         json!(["Changed acceptance criterion."])
     };
-    workspace
-        .runtime
-        .run_tool("orbit.task.update", input)
+    orbit_core::adapter::tool_execution::run_tool(&workspace.runtime, "orbit.task.update", input)
         .unwrap();
     let selected = workspace.action("list_backlog_tasks", json!({}));
     assert_eq!(selected["task_ids"], json!([]), "{selected}");
@@ -198,16 +198,17 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
                 // Record a creation grant independently of any selector or
                 // requirement edit. The assessed file is absent from the
                 // checkout but is still in the pinned source.
-                let before = task::get_task(&workspace.runtime, &task.id).unwrap();
+                let before = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
                 assert_eq!(before.context_files, ["file:README.md"]);
                 std::fs::remove_file(workspace.repo.join("README.md")).unwrap();
-                let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
+                let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
                 update_as(&workspace, &task, field, json!(before.context_files));
-                let after = task::get_task(&workspace.runtime, &task.id).unwrap();
+                let after = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
                 assert_eq!(after.context_files, before.context_files);
                 assert_eq!(after.acceptance_criteria, before.acceptance_criteria);
                 assert!(
-                    task::get_task_history(&workspace.runtime, &task.id).unwrap()[history.len()..]
+                    task::get_task_history(workspace.runtime.stored(), &task.id).unwrap()
+                        [history.len()..]
                         .iter()
                         .any(|entry| entry.event == "context_creation_authorized")
                 );
@@ -304,7 +305,9 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
                 "{refused}"
             );
             assert_eq!(
-                task::get_task(&workspace.runtime, &task.id).unwrap().status,
+                task::get_task(workspace.runtime.stored(), &task.id)
+                    .unwrap()
+                    .status,
                 TaskStatus::Backlog
             );
         }
@@ -335,11 +338,17 @@ fn hold_execution_claim(workspace: &Workspace, task: &Task) -> rusqlite::Connect
         repair: None,
     };
     let connection =
-        rusqlite::Connection::open(workspace.runtime.global_root().join("orbit.db")).unwrap();
+        rusqlite::Connection::open(workspace.runtime.base().global_root().join("orbit.db"))
+            .unwrap();
     connection.execute(
         "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
          VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
-        rusqlite::params![workspace.runtime.workspace_id().unwrap(), claim.claim_id, serde_json::to_string(&claim).unwrap(), Utc::now().to_rfc3339()],
+        rusqlite::params![
+            workspace.runtime.base().workspace_id().unwrap(),
+             claim.claim_id,
+             serde_json::to_string(&claim).unwrap(),
+             Utc::now().to_rfc3339()
+        ],
     ).unwrap();
     connection
 }
@@ -518,9 +527,7 @@ fn selected_for_repilot(workspace: &Workspace, task: &Task) -> bool {
 fn update_as(workspace: &Workspace, task: &Task, field: &str, value: Value) {
     let mut input = json!({"id": task.id, "model": "codex", "allow_missing_context": true});
     input[field] = value;
-    workspace
-        .runtime
-        .run_tool("orbit.task.update", input)
+    orbit_core::adapter::tool_execution::run_tool(&workspace.runtime, "orbit.task.update", input)
         .unwrap();
 }
 
@@ -535,7 +542,7 @@ fn context_files_edit_repilots_a_held_backlog_task() {
         json!(["file:README.md", "file:Cargo.toml"]),
     );
     assert!(selected_for_repilot(&workspace, &task));
-    let edit = task::get_task_history(&workspace.runtime, &task.id)
+    let edit = task::get_task_history(workspace.runtime.stored(), &task.id)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == "pilot_context_files_edited")
@@ -598,6 +605,7 @@ fn recorded_context_files_edit_reselects_only_the_receipt_it_names() {
             &workspace,
             &task,
             orbit_types::task::TaskHistoryEntry {
+                actor: None,
                 at: Utc::now(),
                 by: "human:fixture".into(),
                 event: event.into(),
@@ -636,7 +644,7 @@ fn only_non_edit_writes_leave_a_held_backlog_task_unselected() {
         )
         .unwrap();
     assert!(
-        task::get_task(&workspace.runtime, &task.id)
+        task::get_task(workspace.runtime.stored(), &task.id)
             .unwrap()
             .context_files
             .contains(&"file:src/widened.rs".to_string())
@@ -649,7 +657,7 @@ fn only_non_edit_writes_leave_a_held_backlog_task_unselected() {
         &task,
         "context_files",
         json!(
-            task::get_task(&workspace.runtime, &task.id)
+            task::get_task(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .context_files
         ),
@@ -671,6 +679,18 @@ fn pilot_hold_attention_names_the_edits_that_clear_it() {
     // A held proposed task: the warning item.
     let warned = workspace.task("warned proposal");
     freshness::apply_explicit_pilot_assessment(&workspace, &warned, true);
+    update_as(
+        &workspace,
+        &warned,
+        "context_files",
+        json!(["file:README.md", "file:Cargo.toml"]),
+    );
+    assert!(
+        task::get_task_history(workspace.runtime.stored(), &warned.id)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.event == "pilot_context_files_edited")
+    );
     // A backlog task whose description changed after its assessment: the
     // stale-assessment hold item.
     let stale = assessed_backlog(&workspace);
@@ -679,9 +699,9 @@ fn pilot_hold_attention_names_the_edits_that_clear_it() {
         effective_capabilities: [orbit_types::tool::McpCapability::Operator].into(),
         ..Default::default()
     };
-    let response = workspace
-        .runtime
-        .execute_tool_command_dispatch_with_session_context(
+    let response =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            &workspace.runtime,
             "orbit.attention",
             json!({"kind": ["pilot_warning", "pilot_hold"]}),
             None,
@@ -700,7 +720,7 @@ fn pilot_hold_attention_names_the_edits_that_clear_it() {
         let summary = item["next"]["summary"].as_str().unwrap();
         assert_eq!(
             summary,
-            "Edit the description, acceptance criteria or context_files to re-pilot automatically; a comment does not. Operator route: `task repilot`",
+            "After editing the description, acceptance criteria or context_files, run `task repilot`; automatic re-pilot depends on the routine. A comment alone does not clear the hold.",
             "{item}"
         );
     }

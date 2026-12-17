@@ -137,11 +137,24 @@ tr.audit-detail-row td {
 }
 .codebase-views a:hover { color: var(--fg); }
 .codebase-views a.on { color: var(--fg); border-bottom-color: var(--accent); }
-.codebase-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-10) var(--space-12); padding-bottom: var(--space-2); }
+.codebase-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-10) var(--space-12); padding-bottom: var(--space-2); container: codebase-toolbar / inline-size; }
 .codebase-controls[hidden] { display: none; }
 .codebase-controls .mx-seg-btn { min-height: 34px; }
 .codebase-locks .mx-seg-btn { min-height: 30px; padding: 0 var(--space-10); font-size: var(--text-sm); }
 .codebase-min { display: inline-flex; align-items: center; gap: var(--space-8); font-size: var(--text-md); color: var(--fg-dim); }
+/* Toolbar: the window and group-by segments, Min. tasks and the path search
+   wrap by their own widths, so a row that fits stays one row at any width,
+   whichever controls the view shows. On a phone (a toolbar of 520px or less,
+   the width of the phone padding below), each takes the full row, Min. tasks
+   sits above its select, and the segments divide the row, so every control
+   shares one left edge and width. */
+@container codebase-toolbar (max-width: 520px) {
+  .codebase-controls > .mx-seg { flex: 1 1 100%; }
+  .codebase-controls .mx-seg-btn { flex: 1 1 0; }
+  .codebase-min { flex: 1 1 100%; flex-direction: column; align-items: stretch; gap: var(--space-4); }
+  .codebase-min .codebase-select { width: 100%; }
+  .codebase-search { flex-basis: 100%; }
+}
 .codebase-select {
   min-height: 34px;
   padding: 0 var(--space-8);
@@ -183,10 +196,18 @@ tr.audit-detail-row td {
 .codebase-body > .data-new { animation: none; }
 .codebase-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--cb-color, var(--fg-mute)); }
 
-/* Regression filters: one select per dimension, with link counts. */
-.codebase-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16); font-size: var(--text-md); color: var(--fg-dim); }
+/* Regression filters: one select per dimension, with link counts. The label
+   and filters wrap by their own widths, so a row that fits stays one row
+   whatever the options. On a phone (a row of 520px or less) each filter stacks
+   with its label above a select at the row's full width, so the selects share
+   one left edge and one width. */
+.codebase-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16); font-size: var(--text-md); color: var(--fg-dim); container: codebase-filters / inline-size; }
 .codebase-filter { display: inline-flex; align-items: center; gap: var(--space-6); }
 .codebase-filter .codebase-select { min-height: 30px; max-width: 220px; background: transparent; }
+@container codebase-filters (max-width: 520px) {
+  .codebase-filter { flex: 1 1 100%; display: flex; flex-direction: column; align-items: stretch; gap: var(--space-4); }
+  .codebase-filter .codebase-select { max-width: none; width: 100%; }
+}
 
 /* Hotspots: one table, a shaded cell per signal. The table scrolls sideways
    inside its box on a narrow screen. */
@@ -352,14 +373,13 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
 @media (max-width: 520px) {
   .codebase-head { padding: var(--space-12) var(--space-12) 0; }
   .panel > .body.codebase-body { padding: var(--space-12); gap: var(--space-12); }
-  .codebase-search { flex-basis: 100%; }
   .codebase-pair-row { flex-direction: column; align-items: stretch; gap: var(--space-8); }
   .codebase-pair-figure { width: auto; align-items: flex-start; }
   .codebase-box-head, .codebase-box-body, .codebase-task, .codebase-pair-row, .codebase-release-row, .codebase-lock-row, .codebase-list-footer { padding-left: var(--space-12); padding-right: var(--space-12); }
 }
 
-/* Reliability > Tools summary: one column of cards. On a wide screen the
-   long tool-call failure card (By tool and By model tabs) keeps the left column
+/* Reliability > Tools summary: one column of cards. On a desktop-width screen,
+   the long tool-call failure card (By tool and By model tabs) keeps the left column
    and the shorter cards (unexpected failures by tool, categories, lifecycle
    diagnostics, durations) form a second column beside it instead of sitting
    below it. */
@@ -371,7 +391,7 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
   overflow-y: auto;
   background: var(--bg);
 }
-@media (min-width: 1500px) {
+@media (min-width: 1280px) {
   /* Rows: status note, one row per side card, then a flexible row that takes
      the rest of the table's height. The table and last present side card
      stretch to the shared bottom; earlier side cards keep their own heights.

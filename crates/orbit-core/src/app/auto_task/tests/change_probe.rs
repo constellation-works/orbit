@@ -4,14 +4,14 @@ use orbit_common::protocol::yaml::parse_auto_task_yaml;
 use orbit_types::task::{TaskArtifact, TaskStatus};
 use orbit_types::workflow::{SWEEP_CURSOR_ARTIFACT, SkipIfUnchanged, SweepCursorSelector};
 
-use crate::OrbitRuntime;
 use crate::app::auto_task::change_probe::newest_completed_sweep;
 use crate::app::auto_task::{DEFAULT_AUTO_TASK_FILES, render_default_auto_task};
 use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
+use crate::runtime::Run;
 
-fn runtime() -> OrbitRuntime {
-    OrbitRuntime::in_memory().expect("build in-memory runtime")
+fn runtime() -> Run {
+    crate::composition::in_memory().expect("build in-memory runtime")
 }
 
 fn precondition(tags: &[&str], legacy_tags: &[&str]) -> SkipIfUnchanged {
@@ -25,7 +25,7 @@ fn precondition(tags: &[&str], legacy_tags: &[&str]) -> SkipIfUnchanged {
 }
 
 /// One completed sweep chore carrying `tags`, with an optional cursor artifact.
-fn completed_sweep(runtime: &OrbitRuntime, tags: &[&str], cursor: Option<&str>) -> String {
+fn completed_sweep(runtime: &Run, tags: &[&str], cursor: Option<&str>) -> String {
     let task = task::add_task(
         runtime,
         TaskAddParams {
@@ -104,7 +104,7 @@ fn a_newer_full_review_chore_never_shadows_an_older_minted_sweep() {
     // Control: without the provenance tag the newest full-review chore wins.
     let unmarked = precondition(&["code-review", "no-diff-expected"], &[]);
     assert_eq!(
-        newest_completed_sweep(&runtime, &unmarked)
+        newest_completed_sweep(runtime.stored(), &unmarked)
             .expect("selection")
             .map(|task| task.id.to_string()),
         Some(full_code_review),
@@ -112,7 +112,7 @@ fn a_newer_full_review_chore_never_shadows_an_older_minted_sweep() {
     );
 
     assert_eq!(
-        newest_completed_sweep(&runtime, &shipped)
+        newest_completed_sweep(runtime.stored(), &shipped)
             .expect("selection")
             .map(|task| task.id.to_string()),
         Some(sweep)

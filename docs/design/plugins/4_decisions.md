@@ -2,7 +2,7 @@
 title: Plugins — Decisions
 owner: claude
 created_date: 2026-11-15
-updated_date: 2026-12-04
+updated_date: 2026-12-12
 last_validated: 2026-11-15
 status: Draft
 feature: plugins
@@ -46,6 +46,7 @@ STD-05 §R9 governs state Orbit loads. The granted workspace file is repository 
 
 **Recorded:** 2026-12 · [ORB-31382]
 **Updated:** 2026-12 · [ORB-31777]
+**Updated:** 2026-12 · [ORB-31776]
 **Updated:** 2026-12 · [ORB-31803]
 **Code anchors:** `crates/orbit-tools/src/plugin/schema.rs::compile_validator`, `crates/orbit-tools/src/plugin/schema.rs::refuse_unresolvable_refs`, `crates/orbit-config/src/plugins.rs::compile_schema`, `crates/orbit-store/src/json_schema.rs::validate_schema_document`
 
@@ -70,7 +71,7 @@ Each compile site detects the draft itself and passes it explicitly: no `$schema
 
 ### Context
 
-[Plugin sandboxing §4.3](2_design.md#43-sandboxing) pins programs to a canonical file and
+[Plugin sandboxing §4.3](./2_design.md#43-sandboxing) pins programs to a canonical file and
 requires re-consent for a changed resolution. An updater can retarget a CLI symlink and
 remove the old executable between runs, leaving unattended jobs unable to use their grant.
 
@@ -97,6 +98,7 @@ the current grant and host link. An MCP session needs a new sandbox when the tar
 - [ORB-25145] — extended the exact-file write grant to a workspace root file that is a symlink inside the worktree, with the spawn-time re-check and conformance file creation.
 - [ORB-31382] — upgraded `jsonschema` to 0.64 and kept Draft 7 for schemas without a known `$schema`.
 - [ORB-31776] — kept Draft 7 for the versionless `json-schema.org/schema` URI the crate maps to its moving default.
+- [ORB-31777] — corrected the decision's 2019-09 and 2020-12 keyword claims.
 - [ORB-31803] — scoped the Draft 2019-09 `prefixItems` no-error claim to keyword validation and recorded that the reference preflight still walks `prefixItems`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

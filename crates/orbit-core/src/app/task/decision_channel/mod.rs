@@ -34,15 +34,13 @@
 //! write nothing.
 
 mod apply_tool;
-
 mod digest;
+pub(super) mod dkim;
 mod model;
 mod registration;
 mod store;
 mod submission;
 mod token;
-
-pub(super) mod dkim;
 
 pub(crate) use apply_tool::ApplyToolAllowlist;
 pub use apply_tool::{DecisionApplyTool, DecisionApplyToolState};
@@ -60,6 +58,8 @@ pub use submission::submit_decision_via_channel;
 pub use model::DecisionDigest;
 #[cfg(feature = "test-support")]
 pub use registration::register_decision_channel;
+#[cfg(feature = "test-support")]
+pub use store::with_decision_channel_store_write_hook;
 #[cfg(feature = "test-support")]
 pub use submission::submit_decision_via_channel_with_resolver;
 #[cfg(feature = "test-support")]

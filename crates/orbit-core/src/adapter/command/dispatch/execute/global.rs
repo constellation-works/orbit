@@ -10,10 +10,6 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use super::super::callback::{
-    enforce_plugin_callback_allowlist_from_root, read_activity_tool_policy_from_env,
-    read_proc_allowed_programs_from_env, read_proc_disallowed_programs_from_env,
-};
 use super::audit_store::{
     AuditedToolCall, ToolDispatchAuditContext, ToolDispatchOutcome,
     execute_tool_dispatch_with_audit_store,
@@ -22,9 +18,13 @@ use super::entry::ToolEntryPoint;
 #[cfg(unix)]
 use super::entry::{broker_entry_point, mark_tool_audit_recorded};
 use crate::adapter::command::dispatch::audit::managed_run_context;
+use crate::adapter::command::dispatch::callback::{
+    enforce_plugin_callback_allowlist_from_root, read_activity_tool_policy_from_env,
+    read_proc_allowed_programs_from_env, read_proc_disallowed_programs_from_env,
+};
 use crate::app::plugin::{FileIdentity, FileStamp};
-use crate::application::store_opener::StoreOpener;
 use crate::runtime::tool_exec::{check_activity_tool_policy, check_tool_active};
+use crate::unit::store_opener::StoreOpener;
 
 /// One writable audit store shared across global dispatches on a long-lived
 /// host. Reopened when the `config.toml` stamp or the database file identity
@@ -34,14 +34,6 @@ use crate::runtime::tool_exec::{check_activity_tool_policy, check_tool_active};
 pub struct GlobalAuditStoreCache {
     opener: StoreOpener,
     cached: Mutex<Option<CachedGlobalAuditStore>>,
-}
-
-struct CachedGlobalAuditStore {
-    global_root: PathBuf,
-    config_stamp: FileStamp,
-    audit_db: PathBuf,
-    database_identity: Option<FileIdentity>,
-    store: Store,
 }
 
 impl GlobalAuditStoreCache {
@@ -105,6 +97,14 @@ impl GlobalAuditStoreCache {
         }
         Ok(host.store.clone())
     }
+}
+
+struct CachedGlobalAuditStore {
+    global_root: PathBuf,
+    config_stamp: FileStamp,
+    audit_db: PathBuf,
+    database_identity: Option<FileIdentity>,
+    store: Store,
 }
 
 /// One tool call with no workspace runtime behind it: the global root and the
@@ -206,7 +206,7 @@ where
 
 /// Execute one host-global plugin tool inside the audited dispatch boundary.
 ///
-/// The workspace-scoped path goes through `OrbitRuntime`; a `mcp_scope:
+/// The workspace-scoped path goes through `Run`; a `mcp_scope:
 /// global` plugin tool has no workspace to open, so its execution context is
 /// this process's cwd and the registry the caller composed from the host's
 /// installed plugins.

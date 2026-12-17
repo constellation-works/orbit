@@ -193,10 +193,11 @@ enum Standing {
 /// Command surfaces call this before their own incidental writes; runtime
 /// composition repeats it before bootstrap and records the authority.
 pub fn verify_workspace_layout_authority(
+    env: &orbit_common::Env,
     global_root: &Path,
     shared_root: &Path,
 ) -> Result<(), OrbitError> {
-    verify_installed_binary_keeps_state(global_root, shared_root)?;
+    verify_installed_binary_keeps_state(env, global_root, shared_root)?;
     layout_authority_standing(&authority_root(global_root)?, shared_root).map(|_| ())
 }
 
@@ -205,12 +206,13 @@ pub fn verify_workspace_layout_authority(
 /// record the creator of a never-stamped workspace and list this authority
 /// before the layout is written.
 pub(crate) fn admit_workspace_layout_authority(
+    env: &orbit_common::Env,
     global_root: &Path,
     shared_root: &Path,
 ) -> Result<LayoutAuthorityAdmission, OrbitError> {
     // A build that is not the installed orbit may not migrate past it, even
     // under the authority protecting the workspace [ORB-20262].
-    verify_installed_binary_keeps_state(global_root, shared_root)?;
+    verify_installed_binary_keeps_state(env, global_root, shared_root)?;
     let process = authority_root(global_root)?;
     let standing = layout_authority_standing(&process, shared_root)?;
     let pending = matches!(standing, Standing::Admitted { pending: true });
@@ -221,7 +223,7 @@ pub(crate) fn admit_workspace_layout_authority(
     // one that has used the workspace must have no live client while the
     // layout changes under it.
     let (others, fenced) = if pending {
-        fence_authorities(shared_root, &process, false, |authority, error| {
+        fence_authorities(env, shared_root, &process, false, |authority, error| {
             refused(
                 shared_root,
                 current_layout_version(shared_root).unwrap_or_default(),
@@ -322,6 +324,7 @@ fn record_created_authority(shared_root: &Path, process: &Path) -> Result<(), Or
 /// authority already is a successful no-op; any other record, readable or
 /// not, is never replaced.
 pub fn adopt_workspace_layout_authority(
+    env: &orbit_common::Env,
     global_root: &Path,
     shared_root: &Path,
     claimed: &Path,
@@ -359,7 +362,7 @@ pub fn adopt_workspace_layout_authority(
         ));
     };
     let (_admissions, fenced) =
-        fence_authorities(shared_root, &process, true, |authority, error| {
+        fence_authorities(env, shared_root, &process, true, |authority, error| {
             adoption_refused(
                 shared_root,
                 format!(
@@ -490,6 +493,7 @@ fn layout_authority_standing(process: &Path, shared_root: &Path) -> Result<Stand
 /// admission files, and nobody can be live under a root that has none.
 /// `unfenced` builds the error naming an authority that could not be fenced.
 fn fence_authorities(
+    env: &orbit_common::Env,
     shared_root: &Path,
     process: &Path,
     including_process: bool,
@@ -499,7 +503,7 @@ fn fence_authorities(
     let admissions = authorities
         .iter()
         .map(|authority| {
-            GenerationUpdate::acquire_fence(&orbit_common::Env::capture(), authority)
+            GenerationUpdate::acquire_fence(env, authority)
                 .map_err(|error| unfenced(authority, error))
         })
         .collect::<Result<_, _>>()?;

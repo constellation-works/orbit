@@ -8,7 +8,7 @@ use orbit_core::app::task;
 use super::*;
 
 fn status(fx: &Fixture, id: &str) -> TaskStatus {
-    task::get_task(&fx.runtime, id).unwrap().status
+    task::get_task(fx.runtime.stored(), id).unwrap().status
 }
 
 fn stop(fx: &Fixture, id: &str) -> Value {
@@ -23,7 +23,7 @@ fn stop(fx: &Fixture, id: &str) -> Value {
 
 #[test]
 fn attaching_a_valid_mandate_activates_a_proposed_assignment() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::assignment_lifecycle::attaching_a_valid_mandate_activates_a_proposed_assignment",
     ) {
         return;
@@ -67,7 +67,7 @@ fn attaching_a_valid_mandate_activates_a_proposed_assignment() {
         "schema": "resident.mandate/v1",
         "goal": "Deliver scribe",
         "exit_criteria": ["Every scribe task is done"],
-        "workspaces": [fx.runtime.workspace_id().unwrap()],
+        "workspaces": [fx.runtime.base().workspace_id().unwrap()],
         "watch": {"tasks": [], "tags": ["scribe"]},
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
@@ -75,21 +75,27 @@ fn attaching_a_valid_mandate_activates_a_proposed_assignment() {
     let written = attach(&valid, &body.to_string());
     assert_eq!(status(&fx, &valid), TaskStatus::InProgress, "{written}");
     assert_eq!(
-        task::get_task(&fx.runtime, &valid).unwrap().crew.as_deref(),
+        task::get_task(fx.runtime.stored(), &valid)
+            .unwrap()
+            .crew
+            .as_deref(),
         Some("sol")
     );
     let mut edited = body.clone();
     edited["crew"] = json!("other");
     attach(&valid, &edited.to_string());
     assert_eq!(
-        task::get_task(&fx.runtime, &valid).unwrap().crew.as_deref(),
+        task::get_task(fx.runtime.stored(), &valid)
+            .unwrap()
+            .crew
+            .as_deref(),
         Some("other")
     );
 }
 
 #[test]
 fn a_cycle_activates_an_assignment_attached_before_core_owned_its_status() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::assignment_lifecycle::a_cycle_activates_an_assignment_attached_before_core_owned_its_status",
     ) {
         return;
@@ -104,7 +110,7 @@ fn a_cycle_activates_an_assignment_attached_before_core_owned_its_status() {
 
 #[test]
 fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::assignment_lifecycle::a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles",
     ) {
         return;
@@ -149,7 +155,7 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
     let finished = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     assert_eq!(finished["handoff"], "review", "{finished}");
     fx.stop_run(&run, JobRunState::Success);
-    let task = task::get_task(&fx.runtime, &mandate).unwrap();
+    let task = task::get_task(fx.runtime.stored(), &mandate).unwrap();
     assert_eq!(task.status, TaskStatus::Review);
     assert!(
         task.execution_summary.contains("Nothing to do yet."),
@@ -203,7 +209,7 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
 
 #[test]
 fn a_handoff_whose_finalize_never_ran_settles_instead_of_starting_a_cycle() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::assignment_lifecycle::a_handoff_whose_finalize_never_ran_settles_instead_of_starting_a_cycle",
     ) {
         return;
@@ -229,7 +235,7 @@ fn a_handoff_whose_finalize_never_ran_settles_instead_of_starting_a_cycle() {
 
 #[test]
 fn a_stop_settles_an_assignment_from_any_open_status() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::assignment_lifecycle::a_stop_settles_an_assignment_from_any_open_status",
     ) {
         return;

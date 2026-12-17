@@ -60,9 +60,10 @@ pub struct InitCommand {
     )]
     pub skip_host_prerequisites: bool,
 
-    /// Skip interactive prompts. config.toml is still seeded from detected
-    /// agent surfaces, but a CI runner that pipes nothing into stdin will not
-    /// hang.
+    /// Skip interactive prompts and never wait on stdin
+    ///
+    /// config.toml is still seeded from detected agent surfaces, but a CI
+    /// runner that pipes nothing into stdin will not hang.
     #[arg(long)]
     pub non_interactive: bool,
 
@@ -74,9 +75,10 @@ pub struct InitCommand {
     #[arg(long)]
     pub machine_name: Option<String>,
 
-    /// Immutable task-id namespace for this machine (2-5 uppercase ASCII
-    /// letters). Required on first init or with --force; reserved artifact
-    /// namespaces cannot be chosen.
+    /// Immutable task-id namespace for this machine (2-5 uppercase ASCII letters)
+    ///
+    /// Required on first init or with --force; reserved artifact namespaces
+    /// cannot be chosen.
     #[arg(long, value_name = "PREFIX")]
     pub task_prefix: Option<String>,
 
@@ -179,6 +181,7 @@ impl InitCommand {
             env,
         )?;
         let result = init_global(
+            env,
             root_override,
             InitOptions {
                 force: self.force,
@@ -211,10 +214,12 @@ impl InitCommand {
         // routine reads that follow find it (STD-01 R31). The store rejects
         // parent-relative paths, so it takes the canonical root.
         let global_root = std::fs::canonicalize(resolve_global_root(root_override, resolved)?)?;
-        orbit_core::app::routine::ensure_routine_store(
-            orbit_core::app::workspace::store_opener(),
-            &global_root,
-        )?;
+        orbit_core::app::routine::RoutineStore {
+            env,
+            opener: orbit_core::app::workspace::store_opener(),
+            global_root: &global_root,
+        }
+        .ensure()?;
         // A release that ships a workspace routine or auto-task must reach
         // every registered workspace here, not only at the next `workspace sync`.
         let registered = seed_registered_workspaces(

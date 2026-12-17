@@ -1,4 +1,6 @@
-Remove deployment directories, executable backups and store backups in the Orbit home beyond the newest of each, always keeping the rollback executable
+Remove older deployment directories, executable backups and store backups
+
+Works in the Orbit home, beyond the newest of each, and always keeps the rollback executable.
 
 Usage: orbit gc deployments [OPTIONS]
 

@@ -1,6 +1,6 @@
 //! Landing-branch source snapshot for task-pilot prepare/apply.
 
-use orbit_common::fs::git::{GIT_REMOTE_TIMEOUT, run_git, try_with_git_fetch_lock};
+use orbit_common::fs::git::{GIT_REMOTE_TIMEOUT, run_git};
 use orbit_engine::DispatchError;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -12,7 +12,7 @@ use super::git::{
     FetchLockError, fetch_origin_branch, git, git_tree_path, has_origin_remote, is_commit_id,
     is_git_work_tree, publish_remote_tracking_ref, rev_parse_commit, tree_of,
 };
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// The prepared-checkpoint key that marks a run admitted under the
 /// observed-revision proof contract. Its results must carry the proof.
@@ -394,7 +394,7 @@ pub(crate) fn inspection_proof_error(
 }
 
 pub(crate) fn resolve_source_snapshot(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     action: &str,
     input: &Value,
     workspace_root: &Path,
@@ -448,11 +448,9 @@ pub(crate) fn resolve_source_snapshot(
         let source_ref = format!("refs/heads/{base_branch}");
         // Preserve the workspace-local lock-path probe without waiting on a
         // fetch that does not affect this local branch read.
-        let revision = match try_with_git_fetch_lock(
-            runtime.execution_env_policy().process_env(),
-            workspace_root,
-            || Ok::<_, FetchLockError>(rev_parse_commit(action, workspace_root, &source_ref)),
-        ) {
+        let revision = match runtime.try_with_repository_fetch_lock(workspace_root, || {
+            Ok::<_, FetchLockError>(rev_parse_commit(action, workspace_root, &source_ref))
+        }) {
             Ok(Some(revision)) => revision?,
             Ok(None) => rev_parse_commit(action, workspace_root, &source_ref)?,
             Err(error) => {
@@ -471,7 +469,7 @@ pub(crate) fn resolve_source_snapshot(
     }))
 }
 
-pub(crate) fn requested_base_branch(runtime: &OrbitRuntime, input: &Value) -> String {
+pub(crate) fn requested_base_branch(runtime: &Base, input: &Value) -> String {
     input
         .get("base_branch")
         .and_then(Value::as_str)

@@ -2,7 +2,7 @@
 
 use orbit_core::app::routine::ClockStatus;
 
-use super::super::command::clock_status_payload;
+use crate::command::clock::command::clock_status_payload;
 use crate::output::common::payload::{Block, View};
 
 #[test]

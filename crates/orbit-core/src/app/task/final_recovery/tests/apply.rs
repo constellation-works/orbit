@@ -11,16 +11,16 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::final_recovery::apply::{apply_final_recovery, final_recovery_revision};
 use crate::app::task::tests::task::{enter_isolated_child, test_runtime};
 use crate::app::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
 };
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
-use crate::application::contracts::EngineHostPort;
 use crate::git_test_support::run as run_git;
+use crate::runtime::Run;
 use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use crate::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
 
@@ -62,11 +62,11 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     let repo = root.path().join("repo");
     let (commit, _) = repository(&repo);
     let forge = Arc::new(RecoveryForge::default());
-    let runtime = runtime.with_task_pr_forge(forge.clone());
+    let runtime = crate::runtime::with_task_pr_forge(runtime, forge.clone());
     let frictions = FrictionStore::open(
-        runtime.sqlite_store().expect("store"),
-        runtime.workspace_id().expect("workspace id"),
-        runtime.data_root().join("frictions"),
+        runtime.stored().sqlite_store().expect("store"),
+        runtime.base().workspace_id().expect("workspace id"),
+        crate::runtime::data_root(runtime.base()).join("frictions"),
     )
     .expect("friction store");
 
@@ -86,6 +86,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     ] {
         let friction = frictions
             .add(FrictionAddParams {
+                actor: None,
                 model: "codex".to_string(),
                 title: None,
                 body: "Final recovery resolves this target".to_string(),
@@ -122,7 +123,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
                 },
             )
             .expect("record PR");
-        let task = task::get_task(&runtime, &task.id).expect("task with PR");
+        let task = task::get_task(runtime.stored(), &task.id).expect("task with PR");
         *forge.open.lock().unwrap() = Some(ForgePullRequest {
             number: 17,
             head_branch: format!("orbit/{}-0123abcd", task.id),
@@ -163,19 +164,20 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
                 FrictionStatus::Open
             }
         );
-        let history = task::get_task_history(&runtime, &task.id).expect("history after recovery");
+        let history =
+            task::get_task_history(runtime.stored(), &task.id).expect("history after recovery");
         if expected_status == TaskStatus::Done {
-            runtime
-                .run_tool(
-                    "orbit.friction.update",
-                    json!({"id": friction, "status": "open"}),
-                )
-                .expect("human reopens target");
+            crate::adapter::tool_execution::run_tool(
+                &runtime,
+                "orbit.friction.update",
+                json!({"id": friction, "status": "open"}),
+            )
+            .expect("human reopens target");
         }
         assert_eq!(apply(&runtime, &request, output), outcome);
         assert_eq!(decision_comment(&runtime, &task.id), comment);
         assert_eq!(
-            task::get_task_history(&runtime, &task.id).unwrap(),
+            task::get_task_history(runtime.stored(), &task.id).unwrap(),
             history,
             "successful effects are not repeated"
         );
@@ -203,14 +205,15 @@ fn replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_
     let repo = root.path().join("repo");
     let (commit, _) = repository(&repo);
     let frictions = FrictionStore::open(
-        runtime.sqlite_store().expect("store"),
-        runtime.workspace_id().expect("workspace id"),
-        runtime.data_root().join("frictions"),
+        runtime.stored().sqlite_store().expect("store"),
+        runtime.base().workspace_id().expect("workspace id"),
+        crate::runtime::data_root(runtime.base()).join("frictions"),
     )
     .expect("friction store");
     let add = || {
         frictions
             .add(FrictionAddParams {
+                actor: None,
                 model: "codex".to_string(),
                 title: None,
                 body: "Original report".to_string(),
@@ -265,9 +268,12 @@ fn replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_
         );
         bodies.push(resolved.body);
     }
-    let history = task::get_task_history(&runtime, &task.id).unwrap();
+    let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
     assert_eq!(apply(&runtime, &request, output), outcome);
-    assert_eq!(task::get_task_history(&runtime, &task.id).unwrap(), history);
+    assert_eq!(
+        task::get_task_history(runtime.stored(), &task.id).unwrap(),
+        history
+    );
     for (target, body) in targets.iter().zip(bodies) {
         assert_eq!(
             frictions.show(&target.id).unwrap().unwrap().record.body,
@@ -307,7 +313,7 @@ fn repository(path: &Path) -> (String, String) {
 }
 
 /// An in-progress task, as a failed run leaves it.
-fn failed_task(runtime: &OrbitRuntime, title: &str) -> Task {
+fn failed_task(runtime: &Run, title: &str) -> Task {
     let task = task::add_task(
         runtime,
         TaskAddParams {
@@ -331,7 +337,7 @@ fn failed_task(runtime: &OrbitRuntime, title: &str) -> Task {
 }
 
 fn request(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     repo: &Path,
     completion: FinalRecoveryCompletion,
@@ -339,7 +345,7 @@ fn request(
     FinalRecoveryRequest {
         task_id: task.id.clone(),
         run_id: RUN_ID.to_string(),
-        observed: final_recovery_revision(runtime, task).expect("observe task"),
+        observed: final_recovery_revision(runtime.stored(), task).expect("observe task"),
         repo_root: repo.to_path_buf(),
         base_ref: "main".to_string(),
         completion,
@@ -347,17 +353,13 @@ fn request(
     }
 }
 
-fn apply(
-    runtime: &OrbitRuntime,
-    request: &FinalRecoveryRequest,
-    output: Value,
-) -> FinalRecoveryOutcome {
+fn apply(runtime: &Run, request: &FinalRecoveryRequest, output: Value) -> FinalRecoveryOutcome {
     apply_final_recovery(runtime, request, Some(&output)).expect("apply decision")
 }
 
 /// The one comment the applier wrote for this run's decision.
-fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
-    let comments = task::get_task_comments(runtime, task_id)
+fn decision_comment(runtime: &Run, task_id: &str) -> String {
+    let comments = task::get_task_comments(runtime.stored(), task_id)
         .expect("read comments")
         .into_iter()
         .filter(|comment| comment.message.contains(&format!("run_id={RUN_ID}")))
@@ -366,6 +368,8 @@ fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
     comments[0].message.clone()
 }
 
-fn status(runtime: &OrbitRuntime, task_id: &str) -> TaskStatus {
-    task::get_task(runtime, task_id).expect("read task").status
+fn status(runtime: &Run, task_id: &str) -> TaskStatus {
+    task::get_task(runtime.stored(), task_id)
+        .expect("read task")
+        .status
 }

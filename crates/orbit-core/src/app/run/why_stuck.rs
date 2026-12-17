@@ -1,4 +1,5 @@
-//! Read-only "Why stuck" facts for a blocked task or a held delivery run.
+//! Read-only "Why stuck" facts for a blocked task or a held delivery run,
+//! and the task's next steps, each with whether the dashboard may run it.
 //!
 //! The card is a detail-only sibling of `delivery_attention`. List rows keep
 //! the attention badge they already have, and this module does not change
@@ -12,29 +13,46 @@ use super::{
     newest_single_task_delivery_run, read_run_state, run_display_steps,
 };
 use crate::app::task::TaskRow;
-use crate::{JobRun, JobRunState, OrbitError, OrbitRuntime, Task, TaskStatus};
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
+use crate::{JobRun, JobRunState, OrbitError, Task, TaskStatus};
 
 /// Attach `why_stuck` when this task is blocked or its latest delivery run is held.
 ///
 /// Other tasks are left unchanged, including their forge: the pull-request
 /// read runs only for a card the page will show.
 pub(super) fn attach_why_stuck(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &TaskRow,
     detail: &mut Map<String, Value>,
 ) -> Result<(), OrbitError> {
-    let run = newest_single_task_delivery_run(runtime, &row.task.id)?;
+    let run = match newest_single_task_delivery_run(runtime.stored(), &row.task.id) {
+        Ok(run) => run,
+        Err(error) => {
+            detail.insert(
+                "why_stuck_error".to_string(),
+                json!({
+                    "task_id": row.task.id, "error": error.to_string(),
+                }),
+            );
+            return Ok(());
+        }
+    };
     if row.task.status != TaskStatus::Blocked && !held(&run) {
         return Ok(());
     }
-    let landing = landing_review(runtime, run.as_ref());
+    let landing = landing_review(runtime.stored(), run.as_ref());
+    let next_steps =
+        crate::app::task::why_stuck_next_steps(runtime.host(), detail.get("next_step"));
     detail.insert(
         "why_stuck".to_string(),
         json!({
             "escalation_note": escalation_note(detail),
             "landing_review": landing,
             "root_cause": root_cause(runtime, run.as_ref(), &landing),
-            "pull_request": pull_request(runtime, &row.task),
+            "pull_request": pull_request(runtime.host(), &row.task),
+            "next_steps": next_steps,
         }),
     );
     Ok(())
@@ -64,7 +82,7 @@ fn escalation_note(detail: &Map<String, Value>) -> Value {
     json!({ "availability": "none" })
 }
 
-fn landing_review(runtime: &OrbitRuntime, run: Option<&JobRun>) -> Value {
+fn landing_review(runtime: &Stored, run: Option<&JobRun>) -> Value {
     let Some(run) = run else {
         return json!({ "availability": "unavailable" });
     };
@@ -102,7 +120,7 @@ fn landing_review(runtime: &OrbitRuntime, run: Option<&JobRun>) -> Value {
     landing_review_gate_facts(output, step_error)
 }
 
-fn root_cause(runtime: &OrbitRuntime, run: Option<&JobRun>, landing: &Value) -> Value {
+fn root_cause(runtime: &Run, run: Option<&JobRun>, landing: &Value) -> Value {
     let Some(run) = run else {
         return json!({ "availability": "unavailable" });
     };
@@ -127,7 +145,7 @@ fn root_cause(runtime: &OrbitRuntime, run: Option<&JobRun>, landing: &Value) -> 
     }
 }
 
-fn pull_request(runtime: &OrbitRuntime, task: &Task) -> Value {
+fn pull_request(runtime: &Host, task: &Task) -> Value {
     let Some(number) = task
         .github_pr_number()
         .and_then(|raw| raw.parse::<u64>().ok())
@@ -136,7 +154,7 @@ fn pull_request(runtime: &OrbitRuntime, task: &Task) -> Value {
     };
     match runtime
         .task_pr_forge()
-        .pull_request_blockers(&runtime.paths().repo_root, number)
+        .pull_request_blockers(&runtime.base().paths().repo_root, number)
     {
         Ok(Some(blockers)) => {
             let mut checks = Vec::new();

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use tempfile::TempDir;
 
-use super::super::RecoveryAuthority;
+use crate::stored::recovery_authority::RecoveryAuthority;
 
 pub(super) const RUN_ID: &str = "jrun-20260910-0001-1";
 

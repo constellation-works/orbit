@@ -11,10 +11,11 @@ use super::dkim::{
 use super::model::{DecisionSubmitCaller, DecisionSubmitParams, MAX_DECISION_RAW_MESSAGE_BYTES};
 use super::registration::ChannelRegistration;
 use super::token;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// Submit a human's answer through a registered channel, applying it
 /// in core as the registered human when — and only when — every
@@ -37,7 +38,7 @@ use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 /// a submission without a raw message as
 /// `dkim_verification_required`. None of these consumes the token.
 pub fn submit_decision_via_channel(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: DecisionSubmitParams,
 ) -> Result<DecisionRequest, OrbitError> {
     submit_decision_via_channel_with_resolver(rt, params, &SystemDkimTxtResolver::default())
@@ -47,7 +48,7 @@ pub fn submit_decision_via_channel(
 /// resolver supplied by the caller, so tests verify against a fixture
 /// key and never touch live DNS.
 pub fn submit_decision_via_channel_with_resolver(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: DecisionSubmitParams,
     dkim_resolver: &dyn DkimTxtResolver,
 ) -> Result<DecisionRequest, OrbitError> {
@@ -60,7 +61,7 @@ pub fn submit_decision_via_channel_with_resolver(
             ));
         }
     }
-    if !rt.decision_channel_enabled() {
+    if !rt.base().decision_channel_enabled() {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::DecisionChannelDisabled,
             "the decision channel is not enabled in this workspace; nothing was applied",
@@ -86,7 +87,7 @@ pub fn submit_decision_via_channel_with_resolver(
                 ),
             ));
         }
-        let preliminary = super::registration::active_registration(rt, &params.channel)?;
+        let preliminary = super::registration::active_registration(rt.base(), &params.channel)?;
         check_transport_evidence(&params, &preliminary)?;
         let sender_domain = params
             .sender
@@ -116,8 +117,8 @@ pub fn submit_decision_via_channel_with_resolver(
     }
     // Keep registration and token checks serialized through the durable
     // answer. Release before post-commit effects can call a slow plugin.
-    let submission = super::store::lock_decision_channel_store(rt)?;
-    let registration = super::registration::active_registration(rt, &params.channel)?;
+    let submission = super::store::lock_decision_channel_store(rt.base())?;
+    let registration = super::registration::active_registration(rt.base(), &params.channel)?;
     check_transport_evidence(&params, &registration)?;
     if registration.require_dkim_verification
         && params
@@ -155,7 +156,7 @@ pub fn submit_decision_via_channel_with_resolver(
             )
             && token::token_matches(&token, key, epoch, &request)?
         {
-            consume_decision_token(rt, &request, &fingerprint, "key_rotated")?;
+            consume_decision_token(rt.stored(), &request, &fingerprint, "key_rotated")?;
             return Err(OrbitError::decision_refused(
                 DecisionRefusalCode::TokenConsumed,
                 format!(
@@ -172,7 +173,7 @@ pub fn submit_decision_via_channel_with_resolver(
             ),
         ));
     }
-    if decision_token_consumed(rt, &request, &fingerprint)? {
+    if decision_token_consumed(rt.stored(), &request, &fingerprint)? {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::TokenConsumed,
             format!(
@@ -205,7 +206,7 @@ pub fn submit_decision_via_channel_with_resolver(
     match request.state {
         DecisionRequestState::Open => {}
         DecisionRequestState::Expired => {
-            consume_decision_token(rt, &request, &fingerprint, "request_expired")?;
+            consume_decision_token(rt.stored(), &request, &fingerprint, "request_expired")?;
             return Err(OrbitError::decision_refused(
                 DecisionRefusalCode::RequestExpired,
                 format!(
@@ -216,7 +217,7 @@ pub fn submit_decision_via_channel_with_resolver(
             ));
         }
         DecisionRequestState::Answered | DecisionRequestState::Superseded => {
-            consume_decision_token(rt, &request, &fingerprint, "request_superseded")?;
+            consume_decision_token(rt.stored(), &request, &fingerprint, "request_superseded")?;
             return Err(OrbitError::decision_refused(
                 DecisionRefusalCode::RequestSuperseded,
                 format!(
@@ -245,7 +246,7 @@ pub fn submit_decision_via_channel_with_resolver(
 /// the applied answer's provenance carries it, or a post-authentication
 /// refusal consumed it.
 fn decision_token_consumed(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     request: &DecisionRequest,
     fingerprint: &str,
 ) -> Result<bool, OrbitError> {
@@ -260,7 +261,7 @@ fn decision_token_consumed(
 }
 
 fn consume_decision_token(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     request: &DecisionRequest,
     fingerprint: &str,
     reason: &str,

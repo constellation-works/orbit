@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use super::super::git::git_output_paths;
+use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::git::git_output_paths;
 
 /// One declared path inspected or deleted by reclamation.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -23,10 +24,32 @@ pub struct WorktreeReclaimReport {
 }
 
 pub(super) fn collect(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     worktree: &Path,
     patterns: &[String],
     delete: bool,
+) -> Result<Vec<WorktreeReclaimReport>, OrbitError> {
+    collect_scoped(process_env, worktree, patterns, delete, false)
+}
+
+/// Like [`collect`], but removes only Git-ignored output: a match holding any
+/// untracked, non-ignored path is retained, so deleting never changes the
+/// candidate a caller has already snapshotted.
+pub(super) fn collect_ignored(
+    process_env: &dyn VcsEnvironment,
+    worktree: &Path,
+    patterns: &[String],
+    delete: bool,
+) -> Result<Vec<WorktreeReclaimReport>, OrbitError> {
+    collect_scoped(process_env, worktree, patterns, delete, true)
+}
+
+fn collect_scoped(
+    process_env: &dyn VcsEnvironment,
+    worktree: &Path,
+    patterns: &[String],
+    delete: bool,
+    ignored_only: bool,
 ) -> Result<Vec<WorktreeReclaimReport>, OrbitError> {
     let root = fs::canonicalize(worktree)?;
     let matches = matching_paths(worktree, patterns, false)?;
@@ -81,8 +104,27 @@ pub(super) fn collect(
                         name,
                     ],
                 )?;
+                let candidate_content = if ignored_only {
+                    git_output_paths(
+                        process_env,
+                        worktree,
+                        &[
+                            "--literal-pathspecs",
+                            "ls-files",
+                            "--others",
+                            "--exclude-standard",
+                            "-z",
+                            "--",
+                            name,
+                        ],
+                    )?
+                } else {
+                    Vec::new()
+                };
                 if !tracked.is_empty() {
                     report.action = "skipped:tracked_content".into();
+                } else if !candidate_content.is_empty() {
+                    report.action = "skipped:untracked_content".into();
                 } else if others.is_empty() {
                     report.action = "skipped:not_ignored_or_untracked".into();
                 } else {

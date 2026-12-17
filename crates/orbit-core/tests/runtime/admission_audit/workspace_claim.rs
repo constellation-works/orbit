@@ -8,14 +8,14 @@
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::json;
 
 use super::tool_support::{run_tool_as_operator, test_runtime, unmanaged_tool_env_guard};
 
 /// Acquire the claim and return its token.
-fn acquire_claim(runtime: &OrbitRuntime, actor: &str) -> String {
+fn acquire_claim(runtime: &Run, actor: &str) -> String {
     let result = run_tool_as_operator(
         runtime,
         "orbit.workspace.claim.acquire",
@@ -29,7 +29,7 @@ fn acquire_claim(runtime: &OrbitRuntime, actor: &str) -> String {
         .to_string()
 }
 
-fn add_backlog_task(runtime: &OrbitRuntime) -> String {
+fn add_backlog_task(runtime: &Run) -> String {
     task::add_task(
         runtime,
         TaskAddParams {
@@ -71,8 +71,9 @@ fn a_refused_dispatch_is_recorded_as_denied_without_the_holders_token() {
         },
     );
 
-    let events = orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 200)
-        .expect("read audit events");
+    let events =
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
+            .expect("read audit events");
     let denial = events
         .iter()
         .find(|event| event.command == "workspace.claim.dispatch.denied")

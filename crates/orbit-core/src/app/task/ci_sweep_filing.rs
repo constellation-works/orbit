@@ -5,7 +5,9 @@
 //! Raw values are retained solely for verbatim serialization and source echoes.
 
 use orbit_engine::DispatchError;
-use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeStruct};
+use orbit_types::workflow::{CiEvidenceId, CiFailureRow};
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Number, Value, json};
 
 /// A fixed filing row. Snapshot details admission does not interpret stay opaque.
@@ -19,7 +21,25 @@ pub(crate) struct CiSweepFilingSource {
 }
 
 impl CiSweepFilingSource {
+    /// Project a fresh collected finding into the durable filing receipt.
+    pub(crate) fn from_failure(row: &CiFailureRow) -> Self {
+        Self {
+            run_id: CiSweepFilingScalar::from_id(row.run.run_id.as_ref()),
+            job_id: CiSweepFilingScalar::from_id(row.job_id.as_ref()),
+            workflow: row
+                .run
+                .workflow
+                .as_ref()
+                .map_or(CiSweepFilingScalar::Opaque(Value::Null), |workflow| {
+                    CiSweepFilingScalar::Text(workflow.clone())
+                }),
+            failed_jobs: serde_json::json!(row.failed_jobs),
+            actual_checkout_shas: serde_json::json!(row.run.actual_checkout_shas),
+        }
+    }
+
     /// Project a legacy run snapshot into its fixed filing row, including nulls.
+    // compat-until: 2026-11-28 (7fde8f7b3e58, ORB-19994)
     pub(crate) fn decode_legacy(run: &Value) -> Self {
         Self {
             run_id: CiSweepFilingScalar::decode_legacy(&run["run_id"]),
@@ -41,6 +61,14 @@ pub(crate) enum CiSweepFilingScalar {
 }
 
 impl CiSweepFilingScalar {
+    fn from_id(id: Option<&CiEvidenceId>) -> Self {
+        match id {
+            Some(CiEvidenceId::Number(number)) => Self::Number(number.clone()),
+            Some(CiEvidenceId::Text(text)) => Self::Text(text.clone()),
+            None => Self::Opaque(Value::Null),
+        }
+    }
+
     fn decode_legacy(value: &Value) -> Self {
         match value {
             Value::String(text) => Self::Text(text.clone()),
@@ -64,6 +92,27 @@ pub(crate) enum CiSweepFilingRunUrlsError {
     NonStringItem,
 }
 
+/// A landed operator cover disproven by a checkout containing the fix.
+#[derive(Clone)]
+pub(crate) struct FailedOperatorCover {
+    pub(crate) task_id: String,
+    pub(crate) cover: String,
+    pub(crate) landed_commit: String,
+    pub(crate) failure_key: String,
+}
+
+impl Serialize for FailedOperatorCover {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut row = serializer.serialize_struct("FailedOperatorCover", 5)?;
+        row.serialize_field("task_id", &self.task_id)?;
+        row.serialize_field("cover", &self.cover)?;
+        row.serialize_field("landed_commit", &self.landed_commit)?;
+        row.serialize_field("reason", "cover_did_not_hold")?;
+        row.serialize_field("failure_key", &self.failure_key)?;
+        row.end()
+    }
+}
+
 /// A filing's identities and source evidence; validation remains admission-owned.
 #[derive(Clone, Default)]
 pub(crate) struct CiSweepFilingEvidence {
@@ -84,7 +133,7 @@ pub(crate) struct CiSweepFilingEvidence {
     pub(crate) head_branches: Value,
     pub(crate) runner_os: Option<Value>,
     pub(crate) os_tags: Option<Vec<String>>,
-    pub(crate) failed_covers: Option<Value>,
+    pub(crate) failed_covers: Option<Vec<FailedOperatorCover>>,
     pub(crate) run_urls_error: Option<CiSweepFilingRunUrlsError>,
     /// Never used for field decisions.
     pub(crate) legacy_echo: Option<Value>,
@@ -182,21 +231,27 @@ impl CiSweepFilingEvidence {
     pub(crate) fn required_task_id(&self, action: &str) -> Result<&str, DispatchError> {
         required_filing_text(&self.task_id, "task_id", action)
     }
+
     pub(crate) fn required_failure_key(&self, action: &str) -> Result<&str, DispatchError> {
         required_filing_text(&self.failure_key, "failure_key", action)
     }
+
     pub(crate) fn required_tested_commit(&self, action: &str) -> Result<&str, DispatchError> {
         required_filing_text(&self.tested_commit, "tested_commit", action)
     }
+
     pub(crate) fn required_workflow(&self, action: &str) -> Result<&str, DispatchError> {
         required_filing_text(&self.workflow, "workflow", action)
     }
+
     pub(crate) fn required_job(&self, action: &str) -> Result<&str, DispatchError> {
         required_filing_text(&self.job, "job", action)
     }
+
     pub(crate) fn required_step(&self, action: &str) -> Result<&str, DispatchError> {
         required_filing_text(&self.step, "step", action)
     }
+
     pub(crate) fn required_run_urls(&self, action: &str) -> Result<&[String], DispatchError> {
         match self.run_urls_error {
             None => Ok(&self.run_urls),

@@ -8,10 +8,10 @@
 use chrono::{DateTime, Utc};
 use orbit_types::workflow::PullBreaker;
 
-use super::super::drain::BreakerGate;
 use super::record::breaker_refusal;
 use crate::runtime::host_signal::ScheduledShutdown;
 use crate::unit::distributed::PullCrewWindow;
+use crate::unit::pull_drain::drain::BreakerGate;
 
 /// Facts a pass has already computed before it chooses a refusal.
 ///

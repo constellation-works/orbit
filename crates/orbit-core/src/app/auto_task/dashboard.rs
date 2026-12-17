@@ -20,15 +20,19 @@ use super::{
 use super::{DashboardWrite, DashboardWritten, Listing, operation};
 use crate::app::exec::{DashboardOrigin, DashboardRow, Operation};
 use crate::app::task;
-use crate::{Core, OrbitRuntime, Task};
+use crate::runtime::Run;
+use crate::{Core, Task};
 
 pub(super) fn listing(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     include_inactive_plugins: bool,
 ) -> Result<Listing, OrbitError> {
     let now = Utc::now();
-    let listing =
-        super::listing::auto_task_listing_state_lenient(runtime, include_inactive_plugins, now);
+    let listing = super::listing::auto_task_listing_state_lenient(
+        runtime.host(),
+        include_inactive_plugins,
+        now,
+    );
     // One freshness pass for the request, with no task-body hydration, that
     // reads only the tasks carrying a listed definition's tag: the rest of
     // the workspace never leaves the index [ORB-21824]. The metadata listing
@@ -41,7 +45,7 @@ pub(super) fn listing(
     let tasks = if tags.is_empty() {
         Ok(Vec::new())
     } else {
-        task::list_task_metadata_with_any_tag(runtime, &tags.keys().cloned().collect())
+        task::list_task_metadata_with_any_tag(runtime.stored(), &tags.keys().cloned().collect())
     };
     let mut instances = tags;
     for task in tasks.as_ref().map_or(&[][..], Vec::as_slice) {
@@ -142,7 +146,7 @@ pub(super) fn operation(origin: &DashboardOrigin, write: &DashboardWrite) -> Ope
 
 /// Run one admitted write.
 pub(super) fn write(core: &Core, write: DashboardWrite) -> Result<DashboardWritten, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     Ok(match write {
         DashboardWrite::Create { fields, enabled } => {
             DashboardWritten::Created(operation::create_from_fields(runtime, fields, enabled))

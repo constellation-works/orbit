@@ -3,19 +3,22 @@
 use chrono::{DateTime, Utc};
 use orbit_automation::{AutomationError, delivery};
 use orbit_common::OrbitError;
+use orbit_types::workflow::automation::{
+    AutomationDiagnostic, AutomationState, BatchState, CoverageClass, DeliveryOwnership,
+    DeliveryTrigger, OwnerAuthority, SecurityRiskLevel,
+};
 use orbit_types::workflow::{
     AutoTaskDefinition, AutoTaskSchedule, DedupePolicy, RoutineDefinition,
-    automation::{
-        AutomationDiagnostic, AutomationState, BatchState, DeliveryOwnership, DeliveryTrigger,
-        OwnerAuthority,
-    },
 };
 
 use super::{SourceCache, ownership};
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::Source;
 use crate::app::task;
+use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// An enabled delivery definition this host owns whose configured branch does
 /// not resolve in the repository. No tick can baseline it, so `orbit doctor`
@@ -138,11 +141,11 @@ struct Inspection<'a> {
 /// too: a branch deleted after baseline stops it just as surely. One whose
 /// seeding plugin is off here never ticks, so it is not reported.
 pub fn unresolvable_delivery_branches(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
 ) -> Result<Vec<UnresolvableBranch>, OrbitError> {
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().environment().delivery_environment(),
     );
     let mut unresolvable = Vec::new();
     for definition in
@@ -155,8 +158,8 @@ pub fn unresolvable_delivery_branches(
         else {
             continue;
         };
-        if !super::auto_task_enabled(runtime, &definition)
-            || !ownership::resolve(runtime, declared.owner_machine.as_deref()).owned_here
+        if !super::auto_task_enabled(runtime.base(), &definition)
+            || !ownership::resolve(runtime.stored(), declared.owner_machine.as_deref()).owned_here
         {
             continue;
         }
@@ -178,7 +181,7 @@ pub fn unresolvable_delivery_branches(
 /// A disabled definition is deliberately quiet: `disabled` already means the
 /// operator turned it off, and saying it is also unadmittable adds nothing.
 pub(crate) fn delivery_ownership_refusal(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     definition: &AutoTaskDefinition,
 ) -> Option<UnadmittableDefinition> {
     let AutoTaskSchedule::Deliveries {
@@ -188,7 +191,7 @@ pub(crate) fn delivery_ownership_refusal(
     else {
         return None;
     };
-    if !super::auto_task_enabled(runtime, definition) {
+    if !super::auto_task_enabled(runtime.base(), definition) {
         return None;
     }
 
@@ -208,33 +211,33 @@ pub(crate) fn delivery_ownership_refusal(
 /// reports each one on its own row. One whose seeding plugin is off here is
 /// already parked for that reason and is not reported twice.
 pub fn unadmittable_delivery_definitions(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
 ) -> Result<Vec<UnadmittableDefinition>, OrbitError> {
     Ok(crate::app::port::AutomationAutoTask(runtime)
         .listed_auto_task_definitions()?
         .iter()
-        .filter_map(|definition| delivery_ownership_refusal(runtime, definition))
+        .filter_map(|definition| delivery_ownership_refusal(runtime.stored(), definition))
         .collect())
 }
 
 /// Every delivery auto-task here holding a stopped claimed or admitted action, in
 /// definition order, by the same rule reset and recovery accept.
 pub fn wedged_delivery_consumers(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     now: DateTime<Utc>,
 ) -> Result<Vec<WedgedConsumer>, OrbitError> {
-    if runtime.automation_machine_identity().is_none() {
+    if runtime.stored().automation_machine_identity().is_none() {
         return Ok(vec![]);
     }
-    let store = runtime.sqlite_store()?;
+    let store = runtime.stored().sqlite_store()?;
     let mut wedged = Vec::new();
     for definition in
-        crate::app::port::AutomationAutoTask(runtime).listed_auto_task_definitions()?
+        crate::app::port::AutomationAutoTask(runtime.host()).listed_auto_task_definitions()?
     {
         if !matches!(definition.schedule, AutoTaskSchedule::Deliveries { .. }) {
             continue;
         }
-        let consumer = super::consumer_key(runtime, "auto-task", &definition.name)?;
+        let consumer = super::consumer_key(runtime.stored(), "auto-task", &definition.name)?;
         let state = store
             .read()
             .and_then(|snapshot| snapshot.automation().state(&consumer))?;
@@ -244,10 +247,12 @@ pub fn wedged_delivery_consumers(
             continue;
         }
         if let Some(active) = state.and_then(|state| state.active) {
-            let Some(action_id) = crate::app::automation::task::action_id(runtime, &active)? else {
+            let Some(action_id) =
+                crate::app::automation::task::action_id(runtime.stored(), &active)?
+            else {
                 continue;
             };
-            let terminal_status = match task::get_task(runtime, &action_id) {
+            let terminal_status = match task::get_task(runtime.stored(), &action_id) {
                 Ok(task) => task.status.to_string(),
                 Err(OrbitError::NotFound {
                     kind: orbit_common::NotFoundKind::Task,
@@ -280,12 +285,12 @@ pub(super) fn branch_unavailable(source: &Source<'_>, branch: &str) -> Option<St
 }
 
 pub(crate) fn inspect_auto_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     now: DateTime<Utc>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
     inspect_auto_task_inner(runtime, definition, now, || {
-        super::auto_task_admission_deferral(runtime, definition).map(|value| value.is_some())
+        super::auto_task_admission_deferral(runtime.host(), definition).map(|value| value.is_some())
     })
 }
 
@@ -293,7 +298,7 @@ pub(crate) fn inspect_auto_task(
 /// computed result. Batch dashboard inspection reuses its request's metadata
 /// listing rather than querying task state again for every definition.
 pub(crate) fn inspect_auto_task_with_open_instance(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     now: DateTime<Utc>,
     has_open_instance: bool,
@@ -302,12 +307,13 @@ pub(crate) fn inspect_auto_task_with_open_instance(
 }
 
 fn inspect_auto_task_inner(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     now: DateTime<Utc>,
     has_open_instance: impl FnOnce() -> Result<bool, OrbitError>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
-    let (ownership, trigger, epoch) = ownership::resolve_delivery_auto_task(runtime, definition)?;
+    let (ownership, trigger, epoch) =
+        ownership::resolve_delivery_auto_task(runtime.stored(), definition)?;
     let admission_deferred = definition.dedupe == DedupePolicy::SkipIfOpen && has_open_instance()?;
 
     inspect(
@@ -318,7 +324,7 @@ fn inspect_auto_task_inner(
             epoch: &epoch,
             trigger: &trigger,
             ownership,
-            enabled: super::auto_task_enabled(runtime, definition),
+            enabled: super::auto_task_enabled(runtime.base(), definition),
             admission_deferred,
             adopts_settings: true,
             definition: Some(definition),
@@ -330,7 +336,7 @@ fn inspect_auto_task_inner(
 
 #[cfg(feature = "test-support")]
 pub fn inspect_routine(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     now: DateTime<Utc>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
@@ -338,7 +344,7 @@ pub fn inspect_routine(
 }
 
 pub(crate) fn inspect_routine_with_cache(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     now: DateTime<Utc>,
     cache: &SourceCache,
@@ -351,7 +357,7 @@ pub(crate) fn inspect_routine_with_cache(
 }
 
 fn inspect_routine_status(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     now: DateTime<Utc>,
     cache: &SourceCache,
@@ -367,7 +373,7 @@ fn inspect_routine_status(
     }
 
     let (ownership, effective_trigger, epoch) =
-        ownership::resolve_delivery_routine(runtime, definition)?;
+        ownership::resolve_delivery_routine(runtime.stored(), definition)?;
 
     inspect(
         runtime,
@@ -388,7 +394,7 @@ fn inspect_routine_status(
 }
 
 fn inspect(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: Inspection<'_>,
     now: DateTime<Utc>,
     cache: Option<&SourceCache>,
@@ -405,8 +411,8 @@ fn inspect(
         definition,
     } = request;
 
-    let consumer = super::consumer_key(runtime, kind, name)?;
-    let store = runtime.sqlite_store()?;
+    let consumer = super::consumer_key(runtime.stored(), kind, name)?;
+    let store = runtime.stored().sqlite_store()?;
     let state = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))?;
@@ -424,7 +430,14 @@ fn inspect(
             let action_terminal = definition.is_some_and(|definition| {
                 super::auto_task_action_liveness(runtime, definition, Some(state), now).terminal
             });
-            adoption_refusals(runtime, &store, state, epoch, trigger, action_terminal)?
+            adoption_refusals(
+                runtime.base(),
+                &store,
+                state,
+                epoch,
+                trigger,
+                action_terminal,
+            )?
         }
         _ => Vec::new(),
     };
@@ -451,13 +464,13 @@ fn inspect(
             None => branch_unavailable(
                 &match cache {
                     Some(cache) => Source::read_only_with_cache(
-                        &runtime.paths().repo_root,
+                        &runtime.base().paths().repo_root,
                         cache,
-                        runtime.execution_env_policy().process_env(),
+                        runtime.base().environment().delivery_environment(),
                     ),
                     None => Source::new(
-                        &runtime.paths().repo_root,
-                        runtime.execution_env_policy().process_env(),
+                        &runtime.base().paths().repo_root,
+                        runtime.base().environment().delivery_environment(),
                     ),
                 },
                 &trigger.branch,
@@ -495,7 +508,7 @@ fn inspect(
 /// reported on its own; judged against the recorded repository, the edit
 /// reads as the tick that resolves the branch again would find it.
 fn adoption_refusals(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     store: &orbit_store::Store,
     state: &AutomationState,
     epoch: &str,
@@ -507,7 +520,7 @@ fn adoption_refusals(
         // fetch. A branch that does not resolve keeps the recorded repository.
         Source::new(
             &runtime.paths().repo_root,
-            runtime.execution_env_policy().process_env(),
+            runtime.environment().delivery_environment(),
         )
         .local_head(&trigger.branch)
         .map(|(repository, _)| repository)
@@ -536,11 +549,29 @@ fn scheduling_reason(
         .active
         .as_ref()
         .filter(|active| active.action_id.is_none() && active.state == BatchState::Claimed);
-    let threshold_reached = state.pending.len() >= trigger.threshold;
-    let oldest_waited_out = state.pending.first().is_some_and(|oldest| {
-        now.signed_duration_since(oldest.landed_at).num_minutes()
-            >= i64::from(trigger.max_wait_minutes)
-    });
+    let security_trigger_risk = if trigger.classifies_security_risk() {
+        state
+            .pending
+            .iter()
+            .map(|delivery| {
+                state
+                    .risk_classifications
+                    .get(&delivery.key)
+                    .map_or(SecurityRiskLevel::Unmapped, |entry| entry.risk)
+            })
+            .max()
+    } else {
+        None
+    };
+    let due_security =
+        security_trigger_risk.is_some_and(SecurityRiskLevel::requires_security_review);
+    let threshold_reached = trigger.coverage != CoverageClass::ScopedSecurityReviewV1
+        && state.pending.len() >= trigger.threshold;
+    let oldest_waited_out = trigger.coverage != CoverageClass::ScopedSecurityReviewV1
+        && state.pending.first().is_some_and(|oldest| {
+            now.signed_duration_since(oldest.landed_at).num_minutes()
+                >= i64::from(trigger.max_wait_minutes)
+        });
 
     if active_is_settled {
         "needs_attention"
@@ -554,14 +585,21 @@ fn scheduling_reason(
         "retry_backoff"
     } else if state.active.is_some() {
         "batch_pending"
-    } else if (threshold_reached || oldest_waited_out) && admission_deferred {
+    } else if (due_security || threshold_reached || oldest_waited_out) && admission_deferred {
         "open_instance"
+    } else if security_trigger_risk == Some(SecurityRiskLevel::TrustBoundary) {
+        "security_boundary_triggered"
+    } else if security_trigger_risk == Some(SecurityRiskLevel::Unmapped) {
+        "unmapped_security_change"
     } else if threshold_reached {
         "threshold_reached"
     } else if oldest_waited_out {
         "max_wait_reached"
     } else if !state.unresolved.is_empty() {
         "evidence_unavailable"
+    } else if trigger.coverage == CoverageClass::ScopedSecurityReviewV1 && !state.pending.is_empty()
+    {
+        "low_risk_only"
     } else {
         "not_due"
     }

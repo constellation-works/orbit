@@ -8,8 +8,9 @@ use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::{ClaimFailureClass, ProviderFailureClass, ProviderFailureHold};
 
 use super::refusal;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::unit::crew_pool;
 use crate::unit::distributed::contract::is_remote;
 use crate::unit::distributed::ensure_distributed_mutation_available;
@@ -21,7 +22,7 @@ use crate::unit::distributed::ensure_distributed_mutation_available;
 /// A failure may carry the leaf's final-recovery decision [ORB-13907]; the
 /// owner applies it to its own task once the claim has failed.
 pub fn serve_claim_settle(
-    rt: &OrbitRuntime,
+    rt: &Run,
     session: &ToolSessionContext,
     claim_id: &str,
     run_id: Option<&str>,
@@ -29,9 +30,9 @@ pub fn serve_claim_settle(
     attribution: ClaimAttribution,
 ) -> Result<ClaimMutationResult, OrbitError> {
     ensure_distributed_mutation_available("orbit.drain.claim.settle")?;
-    crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt)?;
-    let machine = super::identity::session_caller_machine(rt, session)?;
-    let claim = super::identity::current_claim(rt, claim_id)?;
+    crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt.stored())?;
+    let machine = super::identity::session_caller_machine(rt.base(), session)?;
+    let claim = super::identity::current_claim(rt.stored(), claim_id)?;
     let run = run_id
         .map(str::trim)
         .filter(|run| !run.is_empty())
@@ -60,7 +61,7 @@ pub fn serve_claim_settle(
     // identity, so it must not become new mutation authority on replay.
     // Snapshot the task crew before the mutation so a delayed write also
     // cannot overwrite a crew recorded after this snapshot.
-    let recorded_crew = task::get_task(rt, &claim.task_id)
+    let recorded_crew = task::get_task(rt.stored(), &claim.task_id)
         .ok()
         .and_then(|task| task.crew);
     let context = ClaimInvocation::trusted_worker(
@@ -73,24 +74,26 @@ pub fn serve_claim_settle(
     let outcome = match settlement {
         ClaimMutation::Fail(evidence) => {
             crate::unit::distributed::claimed_review::validate_claimed_review_carry(
-                rt,
+                rt.base(),
                 &claim,
                 evidence.claimed_review.as_ref(),
             )?;
             let evidence =
                 crate::unit::distributed::claimed_review::prepare_claimed_review_settlement(
-                    rt, &claim, evidence,
+                    rt.stored(),
+                    &claim,
+                    evidence,
                 );
             let final_recovery = evidence.final_recovery.clone();
             let carry = evidence.claimed_review.clone();
             let outcome = task::mutate_execution_claim_outcome(
-                rt,
+                rt.host(),
                 Some(&context),
                 &fail_mutation_id(&claim.claim_id),
                 &ClaimMutation::Fail(evidence),
             )?;
             crate::unit::distributed::claimed_review::import_claimed_review_ledgers(
-                rt,
+                rt.stored(),
                 carry.as_ref(),
             );
             if let Some(final_recovery) = final_recovery {
@@ -106,23 +109,23 @@ pub fn serve_claim_settle(
         }
         ClaimMutation::Release(evidence) => {
             crate::unit::distributed::claimed_review::validate_claimed_review_carry(
-                rt,
+                rt.base(),
                 &claim,
                 evidence.claimed_review.as_ref(),
             )?;
             let carry = evidence.claimed_review.clone();
-            let context = match refused_release_hold(rt, &claim, run_id, &evidence) {
+            let context = match refused_release_hold(rt.host(), &claim, run_id, &evidence) {
                 Some(hold) => context.with_provider_hold(hold),
                 None => context,
             };
             let outcome = task::mutate_execution_claim_outcome(
-                rt,
+                rt.host(),
                 Some(&context),
                 &release_mutation_id(&claim.claim_id),
                 &ClaimMutation::Release(evidence),
             )?;
             crate::unit::distributed::claimed_review::import_claimed_review_ledgers(
-                rt,
+                rt.stored(),
                 carry.as_ref(),
             );
             Ok(outcome)
@@ -135,6 +138,7 @@ pub fn serve_claim_settle(
             // still reaches the journal, which replays its recorded outcome.
             if !claim.phase.is_unsettled()
                 && rt
+                    .stored()
                     .stores()
                     .tasks()
                     .find_accepted_handoff(&claim.claim_id)?
@@ -144,14 +148,14 @@ pub fn serve_claim_settle(
                     "stale_claim: the owner already ended this claim; its pending handoff is obsolete",
                 ));
             }
-            let deadline = std::time::Instant::now() + rt.claim_known_red_budget();
+            let deadline = std::time::Instant::now() + rt.host().claim_known_red_budget();
             let mut observation =
                 super::handoff::observe_claim_handoff(rt, &handoff, is_remote(session))?;
             let known_red =
                 super::known_red::observe_known_red(rt, &handoff, &observation, deadline)?;
             if !known_red.contradicted.is_empty() {
                 return Err(super::known_red::release_contradicted_known_red(
-                    rt,
+                    rt.host(),
                     &claim,
                     &context,
                     &known_red.contradicted,
@@ -188,7 +192,7 @@ pub fn serve_claim_settle(
 /// it from its own crews and the task's history, never from the payload.
 /// A hold that cannot be built is logged and the task released unheld.
 fn refused_release_hold(
-    rt: &OrbitRuntime,
+    rt: &Host,
     claim: &ExecutionClaim,
     run_id: Option<&str>,
     evidence: &ClaimEvidence,
@@ -198,7 +202,7 @@ fn refused_release_hold(
         .as_ref()
         .filter(|failure| failure.class == ClaimFailureClass::Provider)
         .filter(|failure| failure.provider_refusal)?;
-    let hold = task::get_task(rt, &claim.task_id).and_then(|task| {
+    let hold = task::get_task(rt.stored(), &claim.task_id).and_then(|task| {
         rt.claimed_provider_failure_hold(
             &task,
             run_id.unwrap_or(&claim.claim_id),

@@ -8,7 +8,7 @@
 //! operation, kept only when the probed host is the owner. It never renames
 //! or removes a host entry.
 
-use orbit_common::governance::authorization::{AuthorizationDenial, DASHBOARD_WORKSPACE_REGISTER};
+use orbit_common::governance::authorization::DASHBOARD_WORKSPACE_REGISTER;
 use orbit_common::{Env, HostRegistryCode, OrbitError};
 use orbit_registry::hosts::{HostEntry, load_host_registry};
 use orbit_registry::workspace_registry;
@@ -26,7 +26,7 @@ use super::{
     CheckoutRegistration, conflicting_checkout_identity, detect_git_remote,
     identity_conflict_message, register_checkout, reject_colliding_routine_names,
 };
-use crate::app::exec::{DashboardOrigin, DashboardRow, GlobalDashboardAudit, Session};
+use crate::app::exec::{self, DashboardOrigin, DashboardRow, Operation, Session};
 use crate::app::host::{HostRow, Ports, Probe, ProbedHost, add_host};
 use crate::app::routine::{RoutineSeedIdentity, rename_host_routine_source};
 use crate::app::run::ShipMode;
@@ -259,21 +259,36 @@ impl Probe for OwnerOnly<'_> {
     }
 }
 
-/// Record a session refused before its request was read.
-pub fn record_register_denied(
+/// A dashboard registration whose session holds the operator capability: the
+/// only value [`register_replica`] accepts, so a request cannot reach the
+/// write without [`admit_register_replica`] having decided it.
+pub struct AdmittedRegistration(DashboardRegistration);
+
+/// Authorize `audit.session` against `&DASHBOARD_WORKSPACE_REGISTER` before
+/// the request body is read, recording one denied `dashboard.operations` row
+/// on refusal.
+///
+/// An authorized session records nothing here; [`register_replica`] records
+/// the registration's outcome once it runs.
+pub fn admit_register_replica(
     global_root: &Path,
     env: &Env,
     audit: DashboardRegistration,
-    denial: &AuthorizationDenial,
-) {
-    GlobalDashboardAudit::start(
+) -> Result<AdmittedRegistration, OrbitError> {
+    exec::admit_global_request(
+        Some(global_root),
+        env,
         audit.session,
-        &DASHBOARD_WORKSPACE_REGISTER,
-        "unread".to_string(),
-        json!({"caller": audit.caller}),
-        audit.origin,
-    )
-    .deny(global_root, env, denial);
+        Operation::dashboard_read("workspace", "register-replica")
+            .requires(&DASHBOARD_WORKSPACE_REGISTER)
+            .dashboard_row(
+                &DASHBOARD_WORKSPACE_REGISTER,
+                "unread",
+                json!({"caller": audit.caller}),
+                audit.origin.clone(),
+            ),
+    )?;
+    Ok(AdmittedRegistration(audit))
 }
 
 /// Register `request.root` as a replica, or with `dry_run` report what that
@@ -282,10 +297,11 @@ pub fn register_replica(
     ports: Ports<'_>,
     global_root: &Path,
     env: &Env,
-    audit: DashboardRegistration,
+    admitted: AdmittedRegistration,
     request: ReplicaRegistration,
 ) -> Result<RegisteredReplica, RegisterReplicaError> {
-    let mut arguments = json!({
+    let audit = admitted.0;
+    let arguments = json!({
         "caller": audit.caller,
         "workspace": request.workspace.id,
         "root": request.root,
@@ -298,33 +314,38 @@ pub fn register_replica(
     origin
         .workspace
         .get_or_insert_with(|| request.workspace.id.clone());
-    let row = GlobalDashboardAudit::start(
-        audit.session,
-        &DASHBOARD_WORKSPACE_REGISTER,
-        request.workspace.id.clone(),
-        arguments.clone(),
-        origin,
-    );
-    let mut host_entry_added = false;
-    let result = run(ports, global_root, env, &request, &mut host_entry_added);
-    if let Some(object) = arguments.as_object_mut() {
-        // A request that added the entry and then failed still wrote it.
-        object.insert("host_entry_added".into(), Value::Bool(host_entry_added));
-        if let Ok(registered) = &result {
-            object.insert("root".into(), json!(registered.root));
-            object.insert("outcome".into(), json!(registered.outcome));
-        }
-    }
-    row.finish_with(
+    let operation = Operation::dashboard_read("workspace", "register-replica")
+        .requires(&DASHBOARD_WORKSPACE_REGISTER)
+        .dashboard_row(
+            &DASHBOARD_WORKSPACE_REGISTER,
+            request.workspace.id.clone(),
+            arguments,
+            origin,
+        );
+    exec::run_global(
         global_root,
         env,
-        DashboardRow {
-            failure: result.as_ref().err().map(ToString::to_string),
-            target: None,
-            arguments,
+        audit.session,
+        operation,
+        |mut arguments| {
+            let mut host_entry_added = false;
+            let result = run(ports, global_root, env, &request, &mut host_entry_added);
+            if let Some(object) = arguments.as_object_mut() {
+                // A request that added the entry and then failed still wrote it.
+                object.insert("host_entry_added".into(), Value::Bool(host_entry_added));
+                if let Ok(registered) = &result {
+                    object.insert("root".into(), json!(registered.root));
+                    object.insert("outcome".into(), json!(registered.outcome));
+                }
+            }
+            let row = DashboardRow {
+                failure: result.as_ref().err().map(ToString::to_string),
+                target: None,
+                arguments,
+            };
+            (result, row)
         },
-    );
-    result
+    )
 }
 
 fn run(

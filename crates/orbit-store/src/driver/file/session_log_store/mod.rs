@@ -127,7 +127,7 @@ fn open_log_for_write(path: &Path, options: &mut OpenOptions) -> Result<File, Or
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    crate::driver::file::apply_no_follow_flags(options);
+    orbit_common::fs::io::apply_no_follow_flags(options);
     let file = options
         .open(path)
         .map_err(|error| OrbitError::Io(format!("open {}: {error}", path.display())))?;

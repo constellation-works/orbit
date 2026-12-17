@@ -50,7 +50,7 @@ struct AccuracyBody<'a> {
 }
 
 pub(in crate::api) async fn diagnostics_resource_forecast(Ws(runtime): Ws) -> Response {
-    match super::super::blocking("resource forecast", move || {
+    match crate::api::blocking("resource forecast", move || {
         let workspace_id = run_read(&runtime, RunCommand::workspace_id())?;
         let settings = run_read(&runtime, RunCommand::auto_concurrency_settings())?;
         let report = run_read(

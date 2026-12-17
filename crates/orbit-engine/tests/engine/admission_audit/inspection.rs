@@ -8,10 +8,8 @@ use orbit_types::workflow::activity_job::{
 };
 use serde_json::json;
 use std::fs;
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use tempfile::tempdir;
 
 use super::cli_support::{TestHost, persisted_writer, write_executable};
@@ -64,6 +62,7 @@ fn short_inspection_revision_fails_a_retried_task_pilot_once() {
         schema_version: 2,
         state: JobScheduleState::Enabled,
         owns_task_worktree: false,
+        checkout: None,
         task_delivery: None,
         default_input: None,
         recovery_activity: None,
@@ -317,11 +316,9 @@ printf '{"schemaVersion":1,"status":"success","result":{"head":"%s"},"error":nul
         use orbit_common::test_env::{
             SupervisorSeam, with_supervision_clock, with_supervisor_seam,
         };
-        use std::{
-            cell::Cell,
-            rc::Rc,
-            time::{Duration, Instant},
-        };
+        use std::cell::Cell;
+        use std::rc::Rc;
+        use std::time::{Duration, Instant};
         let origin = Instant::now();
         let now = Rc::new(Cell::new(origin));
         let clock = Rc::clone(&now);

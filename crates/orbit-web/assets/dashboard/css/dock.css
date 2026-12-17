@@ -119,8 +119,11 @@
 .dock-head.dock-tabs-compact .dock-seg { font-size: var(--text-sm); }
 .dock-head.dock-tabs-compact .dock-seg .dock-seg-count:not(:empty) { padding: var(--space-2) var(--space-4); font-size: var(--text-xs); }
 .dock-head.dock-tabs-tight .dock-seg-group { gap: var(--space-6); }
-.dock-head.dock-tabs-tight .dock-seg { overflow: hidden; }
-.dock-head.dock-tabs-tight .dock-log-state { overflow: hidden; text-overflow: ellipsis; max-width: 64px; }
+.dock-head.dock-tabs-tight .dock-seg { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-head.dock-tabs-tight .dock-seg .dock-seg-label { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-head.dock-tabs-tight .dock-seg .dock-seg-count,
+.dock-head.dock-tabs-tight .dock-seg .dock-drain-state { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.dock-head.dock-tabs-tight .dock-log-state { max-width: 64px; }
 .dock-head.dock-tabs-tight .dock-drain-state { display: none; }
 
 /* Residents dock: a toolbar (cycle routine, start), configured seats first

@@ -117,6 +117,7 @@ fn fixture() -> (Owner, Vec<String>, String) {
 
 fn comment(message: &str) -> TaskComment {
     TaskComment {
+        actor: None,
         at: chrono::Utc::now(),
         by: "human:fixture".into(),
         message: message.into(),

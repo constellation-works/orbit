@@ -12,7 +12,6 @@ use orbit_types::workflow::JobRun;
 use serde_json::{Value, json};
 use std::str::FromStr;
 
-use crate::OrbitRuntime;
 use crate::app::run::{
     JobRunProjectionEvidence, JobRunProjectionProfile, RunStepSource,
     add_bounded_display_steps_to_json, bound_bounded_agent_invocation_answer, job_run_query,
@@ -20,16 +19,20 @@ use crate::app::run::{
 };
 use crate::app::run::{RunListFilter, RunListProfile};
 use crate::app::task;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 use crate::runtime::audit::run_logs::{
     BOUNDED_EXCERPT_MAX_BYTES, RunCliInvocationProfile, bounded_redacted_text,
 };
 
 const MAX_PAGE: usize = 50;
+
 const MAX_RUN_PREFIX: usize = 10_000;
+
 const MAX_LOG_PREFIX: usize = 200;
 
 pub(super) fn read(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: Value,
 ) -> Result<Value, OrbitError> {
@@ -43,14 +46,14 @@ pub(super) fn read(
         return Err(invalid("limit must be between 1 and 50"));
     }
     let mut result = match scope.as_str() {
-        "tasks" => tasks(runtime, &input, limit)?,
+        "tasks" => tasks(runtime.stored(), &input, limit)?,
         "task" => task(runtime, session, &input, limit)?,
-        "runs" => runs(runtime, &input, limit)?,
+        "runs" => runs(runtime.stored(), &input, limit)?,
         "drain" => super::drain::readiness(runtime, session, &input, limit)?,
         "routines" | "auto_tasks" | "jobs" => {
             super::automation::read(runtime, &scope, number(&input, "offset", 0)?, limit)?
         }
-        "run" => run(runtime, &input, limit)?,
+        "run" => run(runtime.stored(), &input, limit)?,
         _ => {
             return Err(invalid(
                 "scope must be tasks, task, runs, run, drain, routines, auto_tasks or jobs",
@@ -66,7 +69,7 @@ pub(super) fn read(
     Ok(result)
 }
 
-fn tasks(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, OrbitError> {
+fn tasks(runtime: &Stored, input: &Value, limit: usize) -> Result<Value, OrbitError> {
     let offset = number(input, "offset", 0)?;
     let statuses = match input.get("status") {
         None | Some(Value::Null) => None,
@@ -165,7 +168,7 @@ fn task_list_item(task: &TaskEnvelopeV2, local_machine: Option<&str>) -> Value {
 }
 
 fn task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: &Value,
     limit: usize,
@@ -179,7 +182,7 @@ fn task(
     )?;
     let mut value = serde_json::to_value(snapshot)
         .map_err(crate::app::tool_fields::serialize_error("desktop task"))?;
-    if let Some(url) = runtime.task_permalink_url(&id) {
+    if let Some(url) = crate::runtime::task_permalink_url(runtime.base(), &id) {
         value["url"] = serde_json::Value::String(url);
     }
     for (field, offset) in [
@@ -197,7 +200,7 @@ fn task(
     Ok(value)
 }
 
-fn runs(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, OrbitError> {
+fn runs(runtime: &Stored, input: &Value, limit: usize) -> Result<Value, OrbitError> {
     let offset = number(input, "offset", 0)?;
     prefix_bound(offset, MAX_RUN_PREFIX, "offset")?;
     let states = optional_string(input, "status")?
@@ -241,12 +244,12 @@ fn run_summary(run: &JobRun, url: Option<&str>) -> Value {
     )
 }
 
-fn run(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, OrbitError> {
+fn run(runtime: &Stored, input: &Value, limit: usize) -> Result<Value, OrbitError> {
     let id = required_string(input, &["id"], "id")?;
     let offset = number(input, "log_offset", 0)?;
     prefix_bound(offset, MAX_LOG_PREFIX, "log_offset")?;
     let run = crate::app::run::show_job_run_observed(runtime, &id)?;
-    let url = runtime.run_permalink_url(&run);
+    let url = crate::runtime::run_permalink_url(runtime, &run);
     let mut value = run_summary(&run, url.as_deref());
     let state = crate::app::run::read_run_state(runtime, &id).ok().flatten();
     // Progress and the log page come from one bounded audit read; its total

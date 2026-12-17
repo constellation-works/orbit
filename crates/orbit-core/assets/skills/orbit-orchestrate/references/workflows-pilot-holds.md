@@ -35,7 +35,9 @@ conditions stay in the typed finding.
 An authorized task owner or operator updates the contract or records the real
 prerequisite. Clear a finding only when authoritative evidence shows it satisfied,
 or an authorized rescope removes the condition. Then, if the change did not
-trigger one, an authorized operator requests a fresh assessment:
+trigger one, request a fresh assessment (from an agent session, raise
+`orbit.task.recover` action `repilot` as an `orbit` act via `orbit.decision`
+action `raise` instead of relaying the CLI command; from an operator shell):
 
 ```bash
 orbit task repilot <task-id>

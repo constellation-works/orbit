@@ -22,7 +22,9 @@ use super::definition::{
 use super::experiment_horizon_at;
 use super::record::{delete_experiment as delete_experiment_record, write_experiment};
 use super::view::ExperimentView;
-use crate::OrbitRuntime;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 const DRAFT: &str = "draft";
 
@@ -83,7 +85,7 @@ struct ExperimentRevisionEvent<'a> {
 
 /// Define a new draft experiment named `name`.
 pub fn create_experiment(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     name: &str,
     input: ExperimentDefinitionInput,
     by: ExperimentActor,
@@ -91,7 +93,7 @@ pub fn create_experiment(
     validate_experiment_name(name)?;
     let now = Utc::now();
     let mut experiment = ExperimentRow {
-        workspace_id: rt.workspace_id()?,
+        workspace_id: rt.base().workspace_id()?,
         id: String::new(),
         name: name.to_string(),
         hypothesis: String::new(),
@@ -122,7 +124,7 @@ pub fn create_experiment(
 
 /// Edit a draft experiment's definition.
 pub fn update_experiment(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id_or_name: &str,
     input: ExperimentDefinitionInput,
     by: ExperimentActor,
@@ -159,7 +161,7 @@ pub fn update_experiment(
 
 /// Copy an experiment's definition into a new draft named `name`.
 pub(crate) fn clone_experiment(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id_or_name: &str,
     name: &str,
     by: ExperimentActor,
@@ -205,12 +207,12 @@ pub(crate) fn clone_experiment(
 
 /// Apply one lifecycle event to an experiment.
 pub fn change_experiment(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id_or_name: &str,
     change: ExperimentChange,
     by: ExperimentActor,
 ) -> Result<ExperimentView, OrbitError> {
-    let record = experiment_record(rt, id_or_name)?;
+    let record = experiment_record(rt.stored(), id_or_name)?;
     let current = &record.experiment;
     let mut experiment = current.clone();
     let mut arms = None;
@@ -220,21 +222,21 @@ pub fn change_experiment(
             require_status(current, &[DRAFT], "start")?;
             // Read the live config, as admission does, so a runtime opened
             // before `experiments.enabled` changed agrees with new assignments.
-            if !rt.current_experiments_enabled() {
+            if !rt.host().current_experiments_enabled() {
                 return Err(OrbitError::PolicyDenied(format!(
                     "experiment `{}` cannot start: experiments are disabled in this workspace (`experiments.enabled` is false)",
                     current.name
                 )));
             }
-            let settings = rt.experiment_settings();
+            let settings = rt.base().experiment_settings();
             let overlays = validate_startable(&record, &settings.config_keys)?;
-            super::overlay::validate_experiment_overlays(rt, &current.name, &overlays)?;
-            super::run_policy::validate_experiment_crews(rt, &current.name, &overlays)?;
+            super::overlay::validate_experiment_overlays(rt.host(), &current.name, &overlays)?;
+            super::run_policy::validate_experiment_crews(rt.host(), &current.name, &overlays)?;
             running_limit = Some(super::EXPERIMENTS_MAX_RUNNING);
             experiment.status = RUNNING.into();
             experiment.segment = 1;
             let mut detail = json!({ "segment": 1, "weights": weights(&record.arms) });
-            if let Some(warning) = review_derived_start_warning(rt, current) {
+            if let Some(warning) = review_derived_start_warning(rt.base(), current) {
                 detail["warnings"] = json!([warning]);
             }
             ("started", detail)
@@ -286,7 +288,7 @@ pub fn change_experiment(
             // Snapshot the readout before the status flip, and file any
             // promotion task before the event write. The event is
             // append-only, so a failed write retries onto the same task.
-            let readout = super::experiment_readout(rt, &current.id, None)?;
+            let readout = super::experiment_readout(rt.stored(), &current.id, None)?;
             let readout_json = serde_json::to_value(&readout).map_err(|error| {
                 OrbitError::Execution(format!("experiment readout is not JSON: {error}"))
             })?;
@@ -311,7 +313,7 @@ pub fn change_experiment(
         }
     };
     write_change(
-        rt,
+        rt.stored(),
         &record,
         experiment,
         arms,
@@ -330,7 +332,7 @@ pub fn change_experiment(
 /// Shadow assignments applied nothing. The event log goes with the
 /// experiment, so the deletion itself is logged here.
 pub(crate) fn delete_experiment(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id_or_name: &str,
     by: ExperimentActor,
 ) -> Result<Value, OrbitError> {
@@ -344,7 +346,7 @@ pub(crate) fn delete_experiment(
         )));
     }
     let store = rt.sqlite_store()?;
-    let workspace = rt.workspace_id()?;
+    let workspace = rt.base().workspace_id()?;
     let applied = store
         .read()?
         .experiment_assignment()
@@ -385,13 +387,13 @@ pub(crate) fn delete_experiment(
 }
 
 /// The experiment whose id, or else whose name, is `id_or_name`.
-pub fn experiment_view(rt: &OrbitRuntime, id_or_name: &str) -> Result<ExperimentView, OrbitError> {
+pub fn experiment_view(rt: &Stored, id_or_name: &str) -> Result<ExperimentView, OrbitError> {
     ExperimentView::from_record(experiment_record(rt, id_or_name)?)
 }
 
 /// The workspace's experiments, oldest first.
 pub(crate) fn experiment_views(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     status: Option<&str>,
 ) -> Result<Vec<ExperimentView>, OrbitError> {
     if let Some(status) = status
@@ -404,7 +406,7 @@ pub(crate) fn experiment_views(
     rt.sqlite_store()?
         .read()?
         .experiment()
-        .list(&rt.workspace_id()?, status)?
+        .list(&rt.base().workspace_id()?, status)?
         .into_iter()
         .map(ExperimentView::from_record)
         .collect()
@@ -414,7 +416,7 @@ pub(crate) fn experiment_views(
 /// whose effective review policy runs no review gate. A warning only: a
 /// drain can add a review layer for its window (`run auto --review`), so
 /// the policy at start does not settle whether tasks get settlements.
-fn review_derived_start_warning(rt: &OrbitRuntime, experiment: &ExperimentRow) -> Option<String> {
+fn review_derived_start_warning(rt: &Base, experiment: &ExperimentRow) -> Option<String> {
     let metric = experiment
         .primary_metric
         .as_deref()
@@ -432,18 +434,18 @@ fn review_derived_start_warning(rt: &OrbitRuntime, experiment: &ExperimentRow) -
     ))
 }
 
-fn experiment_record(rt: &OrbitRuntime, id_or_name: &str) -> Result<ExperimentRecord, OrbitError> {
+fn experiment_record(rt: &Stored, id_or_name: &str) -> Result<ExperimentRecord, OrbitError> {
     rt.sqlite_store()?
         .read()?
         .experiment()
-        .get(&rt.workspace_id()?, id_or_name)?
+        .get(&rt.base().workspace_id()?, id_or_name)?
         .ok_or_else(|| {
             OrbitError::InvalidInput(format!("no experiment `{id_or_name}` in this workspace"))
         })
 }
 
 fn insert_experiment(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     mut experiment: ExperimentRow,
     arms: Vec<ExperimentArmRow>,
     kind: &str,
@@ -476,7 +478,7 @@ fn insert_experiment(
 }
 
 fn write_change(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     record: &ExperimentRecord,
     mut experiment: ExperimentRow,
     arms: Option<Vec<ExperimentArmRow>>,

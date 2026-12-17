@@ -7,11 +7,8 @@ mod epic;
 mod error;
 mod fields_updated;
 mod granted_tools;
-
 mod history_note;
-
 mod hold;
-
 mod host_labels;
 mod light_delivery;
 mod model;
@@ -51,35 +48,43 @@ pub use context::{
     MAX_CONTEXT_CREATION_SELECTORS, context_files_sha256,
 };
 pub use decision::{
-    ACCEPT_FINDINGS_ANSWER_ID, AGENT_DECISION_MAX_OPTIONS, AGENT_DECISION_MIN_OPTIONS,
-    AgentDecisionOptionInput, AgentDecisionRequestError, CODE_SCANNING_DISPOSITIONS_ARTIFACT,
-    CODE_SCANNING_DISPOSITIONS_SCHEMA_VERSION, CONSENSUS_CALL_APPROVE, CONSENSUS_CALL_DECLINE,
-    CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT, CiFailureExcerptSignature, CiFailureIdentity,
-    CiFailureIdentityError, CiFailureSource, CodeScanningAlertDisposition,
-    CodeScanningAlertEvidence, CodeScanningAlertEvidenceError, CodeScanningDispositionEntry,
-    CodeScanningDispositionReport, CodeScanningGroupEvidence, CodeScanningGroupEvidenceError,
-    ConsensusResolutionSource, CrewAssignmentCause, CrewAssignmentField, CrewAssignmentState,
+    ACCEPT_FINDINGS_ANSWER_ID, ACT_ALLOW_ACTOR, ACT_COUNCIL_ACTOR, ACT_COUNCIL_APPROVE,
+    ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_DECLINE, ACT_COUNCIL_JOB, ACT_COUNCIL_PASS_UP,
+    ACT_COUNCIL_SEATED_EVENT, ACT_COUNCIL_VERDICTS, AGENT_DECISION_MAX_OPTIONS,
+    AGENT_DECISION_MIN_OPTIONS, ActAllowCitation, ActApproval, ActCouncil, ActCouncilBallot,
+    ActCouncilMember, ActCouncilState, AgentDecisionOptionInput, AgentDecisionRequestError,
+    CODE_SCANNING_DISPOSITIONS_ARTIFACT, CODE_SCANNING_DISPOSITIONS_SCHEMA_VERSION,
+    CONSENSUS_CALL_APPROVE, CONSENSUS_CALL_DECLINE, CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT,
+    CiFailureCheck, CiFailureExcerptSignature, CiFailureIdentity, CiFailureIdentityError,
+    CiFailureSource, CodeScanningAlertDisposition, CodeScanningAlertEvidence,
+    CodeScanningAlertEvidenceError, CodeScanningDispositionEntry, CodeScanningDispositionReport,
+    CodeScanningGroupEvidence, CodeScanningGroupEvidenceError, ConsensusResolutionSource,
+    CouncilRuns, CrewAssignmentCause, CrewAssignmentField, CrewAssignmentState,
     DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DECISION_APPLY_UNKNOWN_GRACE_SECS,
     DECISION_DIGEST_EXPIRY_WINDOW_HOURS, DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT,
     DECISION_REQUESTED_EVENT, DECISION_SUPERSEDED_EVENT, DECISION_TOKEN_CONSUMED_EVENT,
-    DECISION_WITHDRAWN_EVENT, DEFAULT_DECISION_REQUEST_TTL_HOURS, DecisionAction, DecisionAnswer,
-    DecisionApplied, DecisionApplyOutcome, DecisionApplyProvenance, DecisionApplyRecord,
-    DecisionApplyState, DecisionBinding, DecisionGate, DecisionHistoryProjection, DecisionOption,
-    DecisionOptionError, DecisionOptionInput, DecisionRequest, DecisionRequestState,
-    DecisionResolution, DecisionRewrite, DecisionRiskTier, DecisionSummaryAnswer,
-    DecisionSummaryRow, DesktopMutationReceipt, DesktopMutationReceiptError,
-    FINAL_RECOVERY_DECIDED_EVENT, JobStepInvocation, MODEL_ANSWER_ACTOR, MODEL_ANSWER_CONFIRM,
-    MODEL_ANSWER_VETO, ModelAnswerCitation, ModelAnswerConfirmation, ModelAnswerEnablement,
-    ModelCitedPrecedent, PILOT_ADMISSION_DECIDED_EVENT, PRECEDENT_ACTOR,
-    PRECEDENT_BOOKKEEPING_NOTE, PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal,
-    PilotAdmissionVerdict, PluginApply, PrecedentCitation, PrecedentSource,
-    PublicationHistoryError, PublicationProofContainer, PublicationProofValue,
-    PublicationPushCheckpoint, PublicationPushDecision, PublicationPushPerformed,
-    PublicationPushProof, PublicationSettlingDecision, PublicationSettlingObservation,
-    RESIDENT_AUTHORITY_GRANT, RESIDENT_AUTHORITY_REJECT, REVIEW_SETTLED_EVENT,
-    RecordedCrewAssignment, RecordedFinalRecovery, RecordedReviewFinding, RecordedReviewSettlement,
-    ReviewSettlementGate, SCRIPT_GRANT_GRANT, SCRIPT_GRANT_REJECT, TaskDecision,
-    agent_decision_answers, current_candidate_identity, decision_answer_line,
+    DECISION_WITHDRAWN_EVENT, DEFAULT_DECISION_REQUEST_TTL_HOURS, DecisionAct, DecisionActApply,
+    DecisionActBinding, DecisionActInput, DecisionActRow, DecisionActState, DecisionAction,
+    DecisionAnswer, DecisionApplied, DecisionApplyOutcome, DecisionApplyProvenance,
+    DecisionApplyRecord, DecisionApplyState, DecisionBinding, DecisionGate,
+    DecisionHistoryProjection, DecisionOption, DecisionOptionError, DecisionOptionInput,
+    DecisionRequest, DecisionRequestState, DecisionResolution, DecisionRewrite, DecisionRiskTier,
+    DecisionSummaryAnswer, DecisionSummaryRow, DesktopMutationReceipt, DesktopMutationReceiptError,
+    FINAL_RECOVERY_DECIDED_EVENT, FREE_FORM_ACT_KIND, FREE_FORM_COMMAND_MAX_CHARS,
+    FREE_FORM_DEFAULT_TIMEOUT_SECONDS, FREE_FORM_MAX_TIMEOUT_SECONDS, FreeFormAct,
+    JobStepInvocation, MAX_DECISION_ACTS, MODEL_ANSWER_ACTOR, MODEL_ANSWER_CONFIRM,
+    MODEL_ANSWER_VETO, MachineApproval, ModelAnswerCitation, ModelAnswerConfirmation,
+    ModelAnswerEnablement, ModelCitedPrecedent, ORBIT_ACT_KIND, OrbitAct,
+    PILOT_ADMISSION_DECIDED_EVENT, PRECEDENT_ACTOR, PRECEDENT_BOOKKEEPING_NOTE,
+    PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal, PilotAdmissionVerdict, PluginApply,
+    PrecedentCitation, PrecedentSource, PublicationHistoryError, PublicationProofContainer,
+    PublicationProofValue, PublicationPushCheckpoint, PublicationPushDecision,
+    PublicationPushPerformed, PublicationPushProof, PublicationSettlingDecision,
+    PublicationSettlingObservation, RESIDENT_AUTHORITY_GRANT, RESIDENT_AUTHORITY_REJECT,
+    REVIEW_SETTLED_EVENT, RecordedCrewAssignment, RecordedFinalRecovery, RecordedReviewFinding,
+    RecordedReviewSettlement, ReviewSettlementGate, SCRIPT_ACT_KIND, SCRIPT_GRANT_GRANT,
+    SCRIPT_GRANT_REJECT, ScriptAct, TaskDecision, agent_decision_answers,
+    agent_decision_options_in_answer_order, current_candidate_identity, decision_answer_line,
     decision_option_answers, decision_requests_from_history, is_precedent_bookkeeping,
     normalize_agent_decision_topic, recorded_review_settlements,
 };

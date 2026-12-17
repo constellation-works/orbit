@@ -390,3 +390,35 @@ added = { version = 1, date = "2026-11-09" }
 origin = "incident"
 refs = ["ORB-20526", "ORB-20536", "ORB-21637", "ORB-20865"]
 check = "review"
+
+[P1]
+state = "live"
+added = { version = 15, date = "2026-11-21" }
+
+[P2]
+state = "live"
+added = { version = 15, date = "2026-11-21" }
+
+[P3]
+state = "live"
+added = { version = 15, date = "2026-11-21" }
+
+[P4]
+state = "live"
+added = { version = 15, date = "2026-11-21" }
+
+[P5]
+state = "live"
+added = { version = 15, date = "2026-11-21" }
+
+[P6]
+state = "live"
+added = { version = 15, date = "2026-11-21" }
+
+[P7]
+state = "live"
+added = { version = 15, date = "2026-11-21" }
+
+[P8]
+state = "live"
+added = { version = 15, date = "2026-11-21" }

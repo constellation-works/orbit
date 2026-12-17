@@ -93,9 +93,9 @@ fn assert_review_finding_is_rejected(tags: &[&str]) {
         "{applied}"
     );
 
-    let rejected = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let rejected = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     assert_eq!(rejected.status, TaskStatus::Rejected);
-    let verdict = task::finding_verification(&workspace.runtime, &task.id)
+    let verdict = task::finding_verification(workspace.runtime.stored(), &task.id)
         .unwrap()
         .expect("a recorded verdict");
     assert_eq!(verdict.verdict, FindingVerdict::Rejected);
@@ -113,7 +113,7 @@ fn finding_invalid_without_a_review_finding_or_evidence_writes_nothing() {
         let workspace = Workspace::new();
         let task = workspace.finding(tags);
         let prepared = workspace.prepare(&[&task.id]);
-        let history = task::get_task_history(&workspace.runtime, &task.id)
+        let history = task::get_task_history(workspace.runtime.stored(), &task.id)
             .unwrap()
             .len();
         let applied = workspace.judge(&prepared, finding_invalid);
@@ -121,16 +121,19 @@ fn finding_invalid_without_a_review_finding_or_evidence_writes_nothing() {
             applied["task_outcomes"][0]["outcome"], "invalid",
             "{applied}"
         );
-        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
         assert_eq!(
-            task::get_task_history(&workspace.runtime, &task.id)
+            task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+            task
+        );
+        assert_eq!(
+            task::get_task_history(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .len(),
             history,
             "{tags:?}: {applied}"
         );
         assert!(
-            task::finding_verification(&workspace.runtime, &task.id)
+            task::finding_verification(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .is_none()
         );
@@ -159,7 +162,7 @@ fn rejection_comment_quotes_the_first_sentence_with_its_citation() {
             "{applied}"
         );
 
-        let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
+        let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
         let verdict_comment = comments.last().expect("a verdict comment");
         assert!(
             verdict_comment.message.ends_with(&format!(": {summary}")),
@@ -167,7 +170,7 @@ fn rejection_comment_quotes_the_first_sentence_with_its_citation() {
             verdict_comment.message
         );
 
-        let verdict = task::finding_verification(&workspace.runtime, &task.id)
+        let verdict = task::finding_verification(workspace.runtime.stored(), &task.id)
             .unwrap()
             .expect("a recorded verdict");
         assert_eq!(verdict.rejection.unwrap().detail, detail);
@@ -185,11 +188,13 @@ fn null_finding_invalid_applies_as_before() {
     );
     assert!(applied["tasks"][0].get("finding_rejection").is_none());
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap().status,
+        task::get_task(workspace.runtime.stored(), &task.id)
+            .unwrap()
+            .status,
         TaskStatus::Proposed
     );
     assert!(
-        task::finding_verification(&workspace.runtime, &task.id)
+        task::finding_verification(workspace.runtime.stored(), &task.id)
             .unwrap()
             .is_none()
     );
@@ -260,7 +265,7 @@ fn implementer_rejection_binds_the_material_its_prompt_carried() {
         None,
     )
     .unwrap();
-    let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
+    let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
     let error = RunLifecycle::reject_invalid_finding(
         &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &report,
@@ -269,17 +274,19 @@ fn implementer_rejection_binds_the_material_its_prompt_carried() {
     .expect_err("a stale report refuses");
     assert!(error.to_string().contains("material_changed"), "{error}");
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap().status,
+        task::get_task(workspace.runtime.stored(), &task.id)
+            .unwrap()
+            .status,
         TaskStatus::InProgress
     );
     assert_eq!(
-        task::get_task_history(&workspace.runtime, &task.id).unwrap(),
+        task::get_task_history(workspace.runtime.stored(), &task.id).unwrap(),
         history
     );
 
     // A report for the current prompt rejects, and replays without a write.
-    let report =
-        workspace.implementer_report(&task::get_task(&workspace.runtime, &task.id).unwrap());
+    let report = workspace
+        .implementer_report(&task::get_task(workspace.runtime.stored(), &task.id).unwrap());
     RunLifecycle::reject_invalid_finding(
         &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &report,
@@ -287,10 +294,12 @@ fn implementer_rejection_binds_the_material_its_prompt_carried() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap().status,
+        task::get_task(workspace.runtime.stored(), &task.id)
+            .unwrap()
+            .status,
         TaskStatus::Rejected
     );
-    let verdict = task::finding_verification(&workspace.runtime, &task.id)
+    let verdict = task::finding_verification(workspace.runtime.stored(), &task.id)
         .unwrap()
         .unwrap();
     assert_eq!(verdict.source, VerdictSource::Implementer);
@@ -298,7 +307,7 @@ fn implementer_rejection_binds_the_material_its_prompt_carried() {
         verdict.finding_fingerprint.as_deref(),
         Some(report.finding_fingerprint.as_str())
     );
-    let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
+    let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
     RunLifecycle::reject_invalid_finding(
         &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &report,
@@ -306,7 +315,7 @@ fn implementer_rejection_binds_the_material_its_prompt_carried() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task_history(&workspace.runtime, &task.id).unwrap(),
+        task::get_task_history(workspace.runtime.stored(), &task.id).unwrap(),
         history
     );
 }
@@ -318,7 +327,7 @@ fn implementer_rejection_never_reaches_a_task_outside_its_run() {
         workspace.start(&task);
         let report = workspace.implementer_report(&task);
         workspace.set_status(&task.id, status);
-        let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
+        let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
         let error = RunLifecycle::reject_invalid_finding(
             &orbit_core::test_support::EngineHost::new(&workspace.runtime),
             &report,
@@ -330,15 +339,17 @@ fn implementer_rejection_never_reaches_a_task_outside_its_run() {
             "{status}: {error}"
         );
         assert_eq!(
-            task::get_task(&workspace.runtime, &task.id).unwrap().status,
+            task::get_task(workspace.runtime.stored(), &task.id)
+                .unwrap()
+                .status,
             status
         );
         assert_eq!(
-            task::get_task_history(&workspace.runtime, &task.id).unwrap(),
+            task::get_task_history(workspace.runtime.stored(), &task.id).unwrap(),
             history
         );
         assert!(
-            task::finding_verification(&workspace.runtime, &task.id)
+            task::finding_verification(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .is_none()
         );

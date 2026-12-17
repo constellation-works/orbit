@@ -4,15 +4,15 @@ use orbit_types::task::{CANDIDATE_RESUME_EVENT, Task};
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::git::{
-    git_command_success, git_output, git_run, git_success, timeout_recovery_error,
-};
-use super::super::interrupted_review::locate_review_repair;
 use super::{
     COMPLETED_IMPLEMENTATION_STEPS, Candidate, Fresh, MAX_REPAIR_OUTPUT_BYTES, Outcome,
     REVIEW_VERDICT_STEP,
 };
-use crate::context::{RunLifecycle, TaskAutomationUpdate};
+use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
+use crate::executor::automation::vcs::git::{
+    git_command_success, git_output, git_run, git_success, timeout_recovery_error,
+};
+use crate::executor::automation::vcs::interrupted_review::locate_review_repair;
 
 /// What squash-merging a candidate onto a clean base checkout left behind.
 pub(super) enum Applied {
@@ -30,7 +30,7 @@ pub(super) enum Applied {
 /// kept review repair on it — onto the clean checkout of `base_sha`, leaving
 /// the result as plain uncommitted edits — conflict markers included.
 pub(super) fn apply(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     candidate: &Candidate,
     target: &str,
     workspace_path: &Path,
@@ -123,7 +123,7 @@ pub(super) fn apply(
 /// is a candidate a claim's leaf committed, resumed by a claimed leaf or by
 /// the owner's own run [ORB-14603].
 pub(super) fn resume(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     task_id: &str,
     candidate: &Candidate,
     workspace_path: &Path,
@@ -338,7 +338,7 @@ fn implementation_completed(failed_step_id: &str) -> bool {
 /// it to on another host [ORB-14338], else its branch (worktree GC may have
 /// pruned the local branch after the handoff pushed it).
 fn candidate_available(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     candidate: &Candidate,
 ) -> Result<bool, OrbitError> {

@@ -5,8 +5,8 @@ use orbit_types::task::{ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskStatus};
 use orbit_types::workflow::handoff::HandoffDelivery;
 use std::collections::BTreeSet;
 
-use super::super::lifecycle::invalid;
 use super::TaskCoordination;
+use crate::claim::lifecycle::invalid;
 use crate::contract::{
     ClaimCommitEffects, ClaimWorkerUpdate, TaskCoordinationCommitOutcome,
     TaskCoordinationCommitParams,

@@ -22,7 +22,8 @@ use chrono::{
     TimeZone, Timelike, Utc,
 };
 use orbit_types::workflow::ProviderLimitFailure;
-use tz::{TimeZoneRef, datetime::FoundDateTimeKind};
+use tz::TimeZoneRef;
+use tz::datetime::FoundDateTimeKind;
 
 /// Phrases that alone say a usage limit was reached. Lowercase, with
 /// typographic apostrophes folded to `'`.

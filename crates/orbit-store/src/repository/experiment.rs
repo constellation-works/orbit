@@ -439,7 +439,7 @@ fn query_assignments(
                 arm: row.get(2)?,
                 segment: row.get(3)?,
                 digest: row.get(4)?,
-                assigned_at: crate::parse_timestamp(&row.get::<_, String>(5)?)?,
+                assigned_at: crate::parse_timestamp_column(&row.get::<_, String>(5)?, 5)?,
                 forced: row.get(6)?,
                 exclusion_reason: row.get(7)?,
             })
@@ -495,7 +495,7 @@ fn load_events(
                 to_status: row.get(3)?,
                 segment: row.get(4)?,
                 actor: row.get(5)?,
-                at: crate::parse_timestamp(&row.get::<_, String>(6)?)?,
+                at: crate::parse_timestamp_column(&row.get::<_, String>(6)?, 6)?,
                 reason: row.get(7)?,
                 detail_json: row.get(8)?,
             })
@@ -523,8 +523,8 @@ fn hydrate_experiment(row: &Row<'_>) -> rusqlite::Result<ExperimentRow> {
         concluded_arm: row.get(13)?,
         cloned_from: row.get(14)?,
         created_by: row.get(15)?,
-        created_at: crate::parse_timestamp(&row.get::<_, String>(16)?)?,
-        updated_at: crate::parse_timestamp(&row.get::<_, String>(17)?)?,
+        created_at: crate::parse_timestamp_column(&row.get::<_, String>(16)?, 16)?,
+        updated_at: crate::parse_timestamp_column(&row.get::<_, String>(17)?, 17)?,
         revision: row.get(18)?,
     })
 }

@@ -161,7 +161,28 @@ pub(crate) fn activity_provenance_lines(
                         .get("model")
                         .and_then(Value::as_str)
                         .unwrap_or("model unavailable");
-                    format!("{provider}/{model}")
+                    let usage = &invocation["usage"];
+                    if usage.is_null() {
+                        format!("{provider}/{model} (usage unavailable)")
+                    } else {
+                        let cost = invocation["derived_cost_usd"]
+                            .as_f64()
+                            .map_or_else(|| "n/a".to_string(), |cost| cost.to_string());
+                        format!(
+                            concat!(
+                                "{}/{} (input {}, output {}, cache read {}, ",
+                                "cache write {}, cache write 1h {}, cost USD {})"
+                            ),
+                            provider,
+                            model,
+                            usage["input"],
+                            usage["output"],
+                            usage["cache_read"],
+                            usage["cache_create"],
+                            usage["cache_create_1h"],
+                            cost
+                        )
+                    }
                 })
                 .collect::<Vec<_>>();
             if values.is_empty() && !(status == "unavailable" && agent_activity_ids.contains(id)) {

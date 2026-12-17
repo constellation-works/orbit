@@ -4,16 +4,15 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    DecisionAction, DecisionBinding, DecisionGate, DecisionRequest, FINAL_RECOVERY_DECIDED_EVENT,
-    Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
+    DecisionAction, DecisionBinding, DecisionGate, DecisionRequest, DecisionRiskTier,
+    FINAL_RECOVERY_DECIDED_EVENT, Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::workflow::{
-    FaultAttribution, FinalRecoveryDecision, TRANSIENT_INFRA_BLOCKED_EVENT,
+    FaultAttribution, FinalRecoveryAct, FinalRecoveryDecision, TRANSIENT_INFRA_BLOCKED_EVENT,
 };
 
 use super::plan::{Plan, RaisedDecision};
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use crate::app::task::requeue::{
@@ -21,9 +20,10 @@ use crate::app::task::requeue::{
     run_published_through_pipeline,
 };
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskPublicationPort, TaskRecords};
+use crate::runtime::Run;
 
 pub(super) fn write_plan(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     request: &FinalRecoveryRequest,
     decision: &FinalRecoveryDecision,
@@ -31,6 +31,7 @@ pub(super) fn write_plan(
     plan: &Plan,
 ) -> Result<(), OrbitError> {
     let mut comment = TaskComment {
+        actor: None,
         at: Utc::now(),
         by: SYSTEM_ACTOR_LABEL.to_string(),
         message: plan.comment.clone(),
@@ -89,7 +90,7 @@ pub(super) fn write_plan(
         let blocked_at = if transition {
             Some(comment.at)
         } else {
-            task::get_task_history(rt, &task.id)?
+            task::get_task_history(rt.stored(), &task.id)?
                 .into_iter()
                 .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
                 .map(|entry| entry.at)
@@ -113,7 +114,7 @@ pub(super) fn write_plan(
         history.extend(decision_entry);
         None
     };
-    rt.stores().task_records().update(
+    rt.stored().stores().task_records().update(
         &task.id,
         StoreTaskUpdateParams {
             actor: SYSTEM_ACTOR_LABEL.to_string(),
@@ -135,8 +136,8 @@ pub(super) fn write_plan(
 }
 
 /// Prepare the request final recovery raises regardless of digest settings.
-fn prepare_decision_request(
-    rt: &OrbitRuntime,
+pub(super) fn prepare_decision_request(
+    rt: &Run,
     task: &Task,
     raise: &RaisedDecision,
     blocked_at: DateTime<Utc>,
@@ -145,8 +146,8 @@ fn prepare_decision_request(
     let mut answers = raise.answers.clone();
     if handoff_receipt(rt, task)?.is_none()
         && !run_published_through_pipeline(rt, task)?
-        && held_candidate_requeue(rt, task)?.is_none()
-        && kept_claim_requeue(rt, task).is_ok_and(|kept| kept.is_none())
+        && held_candidate_requeue(rt.stored(), task)?.is_none()
+        && kept_claim_requeue(rt.stored(), task).is_ok_and(|kept| kept.is_none())
         && let Err(error) = guard_uncommitted_requeue(rt, task)
     {
         for answer in &mut answers {
@@ -173,9 +174,17 @@ fn prepare_decision_request(
         raised_at,
     )
     .with_summary(raise.summary.clone(), raise.recommended.clone())
-    .with_category(&rt.workspace_id()?);
+    .with_category(&rt.base().workspace_id()?);
     if let Some(action) = &raise.human_action {
         request = request.with_human_action(action.clone());
+    }
+    request.wait_history.clone_from(&raise.wait_history);
+    if let Some(act) = raise.act {
+        request.act = Some(act);
+        request.risk_tier = match act {
+            FinalRecoveryAct::Reversible => DecisionRiskTier::Reversible,
+            FinalRecoveryAct::Authority => DecisionRiskTier::Authority,
+        };
     }
     Ok(request)
 }

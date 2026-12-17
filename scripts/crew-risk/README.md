@@ -1,6 +1,7 @@
 # Crew risk observational report
 
 These scripts are for manual contributor analysis from an Orbit source checkout.
+[`type-discovery/`](type-discovery/README.md) suggests `workflow.task_types` entries from a per-task scorecard export.
 
 `report.py` is the supported entrypoint. It exports facts read-only from an
 explicit registered **owning** workspace, or consumes a frozen JSON/gzip snapshot,

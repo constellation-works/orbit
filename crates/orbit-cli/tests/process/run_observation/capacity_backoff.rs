@@ -15,9 +15,11 @@ fn run_show_names_a_capacity_backoff_and_the_reviewer_hold_it_lifts() {
         return;
     }
     let fixture = Fixture::init();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let drain = "jrun-capacity-drain";
     let leaf = "jrun-capacity-leaf";
     let at = Utc::now().trunc_subsecs(0);
@@ -48,7 +50,7 @@ fn run_show_names_a_capacity_backoff_and_the_reviewer_hold_it_lifts() {
         default_crew: Some("sol".into()),
         excluded: vec![],
     });
-    orbit_core::app::run::write_run_state(&runtime, drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), drain, &state).unwrap();
     // The hold the drain's pass records for an owner whose before-landing
     // review runs as `sol`, read off the window this store derives.
     let reason = orbit_core::unit::distributed::pull_drain_crew_window(&runtime, drain)
@@ -66,7 +68,7 @@ fn run_show_names_a_capacity_backoff_and_the_reviewer_hold_it_lifts() {
         }))
         .unwrap(),
     );
-    orbit_core::app::run::write_run_state(&runtime, drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), drain, &state).unwrap();
 
     let shown = fixture.json(&["run", "show", drain, "--no-reconcile", "--json"]);
     let exclusion = &shown["crew_window"]["excluded"][0];

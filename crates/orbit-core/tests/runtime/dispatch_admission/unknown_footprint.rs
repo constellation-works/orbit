@@ -8,7 +8,7 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{TaskComplexity, TaskPilotState, TaskStatus};
@@ -39,7 +39,7 @@ fn write_pilot(repo: &std::path::Path, owner: &str, enabled: bool) {
     std::fs::write(routines.join("fixture-pilot.yaml"), routine.to_string()).unwrap();
 }
 
-fn empty(runtime: &OrbitRuntime, title: &str) -> String {
+fn empty(runtime: &Run, title: &str) -> String {
     seed(
         runtime,
         Seed {
@@ -51,7 +51,7 @@ fn empty(runtime: &OrbitRuntime, title: &str) -> String {
     .id
 }
 
-fn classify_with(runtime: &OrbitRuntime, drain: &str, slots: u32) -> Value {
+fn classify_with(runtime: &Run, drain: &str, slots: u32) -> Value {
     orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "classify_workspace_auto_tasks",
@@ -71,7 +71,7 @@ fn deferred<'a>(wave: &'a Value, task: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("{task} is not deferred: {wave:#}"))
 }
 
-fn set_context(runtime: &OrbitRuntime, task: &str, selectors: &[&str]) {
+fn set_context(runtime: &Run, task: &str, selectors: &[&str]) {
     task::update_task_as_human(
         runtime,
         task,
@@ -85,16 +85,17 @@ fn set_context(runtime: &OrbitRuntime, task: &str, selectors: &[&str]) {
 }
 
 /// Append the receipt a task-pilot assessment leaves, as the pilot does.
-fn record_pilot_assessment(runtime: &OrbitRuntime, task: &str) {
+fn record_pilot_assessment(runtime: &Run, task: &str) {
+    let feasibility_rules = orbit_core::test_support::pilot_feasibility_rules_digest();
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-        &orbit_store::maintenance::task_registry::task_registry_path(&runtime.global_root()),
+        &orbit_store::maintenance::task_registry::task_registry_path(&runtime.base().global_root()),
     )
     .unwrap();
     let at = chrono::Utc::now();
     orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
-        runtime.workspace_id().unwrap(),
-        runtime.sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
     )
     .unwrap()
     .task
@@ -104,9 +105,15 @@ fn record_pilot_assessment(runtime: &OrbitRuntime, task: &str) {
         orbit_store::contract::TaskHistoryUpdateParams {
             actor: "task-pilot".into(),
             append_comments: vec![orbit_types::task::TaskComment {
+                actor: None,
                 at,
                 by: "task-pilot".into(),
-                message: "operation_id=fixture-pilot\n{\"assessment\":{}}".into(),
+                // The pilot seals the feasibility rules it ran under; a receipt
+                // without the current digest is stale.
+                message: format!(
+                    "operation_id=fixture-pilot\n{}",
+                    json!({"assessment": {}, "pilot_feasibility_rules": feasibility_rules}),
+                ),
                 operation_id: None,
             }],
             ..Default::default()
@@ -123,7 +130,8 @@ fn record_pilot_assessment(runtime: &OrbitRuntime, task: &str) {
 /// only alone.
 fn a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work() {
     let (_root, runtime, repo) = runtime();
-    let runtime = runtime.with_automation_machine_identity(Some(MACHINE.into()));
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(MACHINE.into()));
     write_pilot(&repo, MACHINE, true);
     let first = empty(&runtime, "restyle cards");
     let second = empty(&runtime, "restyle code");
@@ -131,8 +139,11 @@ fn a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work() {
 
     assert!(
         orbit_core::app::routine::pause_routine(
-            orbit_core::composition::store_opener(),
-            &runtime.global_root(),
+            orbit_core::app::routine::RoutineStore {
+                env: runtime.base().env(),
+                opener: orbit_core::composition::store_opener(),
+                global_root: &runtime.base().global_root()
+            },
             PILOT,
             "fixture",
         )
@@ -142,8 +153,11 @@ fn a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work() {
     assert_eq!(deferred(&paused, &first)["reason"], "awaiting_footprint");
     assert!(
         orbit_core::app::routine::resume_routine(
-            orbit_core::composition::store_opener(),
-            &runtime.global_root(),
+            orbit_core::app::routine::RoutineStore {
+                env: runtime.base().env(),
+                opener: orbit_core::composition::store_opener(),
+                global_root: &runtime.base().global_root()
+            },
             PILOT,
         )
         .unwrap()
@@ -254,7 +268,8 @@ fn a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work() {
 /// `no-diff-expected` neither waits nor is held.
 fn an_enabled_pilot_owned_elsewhere_keeps_the_whole_tree_rule() {
     let (_root, runtime, repo) = runtime();
-    let runtime = runtime.with_automation_machine_identity(Some(MACHINE.into()));
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(MACHINE.into()));
     write_pilot(&repo, "other-machine", true);
     let first = empty(&runtime, "restyle cards");
     let second = empty(&runtime, "restyle code");
@@ -339,7 +354,7 @@ fn an_enabled_pilot_owned_elsewhere_keeps_the_whole_tree_rule() {
 /// the instance and disjoint editing work admit together.
 fn comment_hygiene_is_prepared_before_admission() {
     let (_root, runtime, repo) = runtime();
-    let definitions = runtime.paths().local_dir.join("auto_tasks");
+    let definitions = runtime.base().paths().local_dir.join("auto_tasks");
     std::fs::create_dir_all(&definitions).unwrap();
     std::fs::write(
         definitions.join("comment-hygiene.yaml"),
@@ -396,7 +411,7 @@ fn comment_hygiene_is_prepared_before_admission() {
     );
 }
 
-fn set_tags(runtime: &OrbitRuntime, task: &str, tags: &[&str]) {
+fn set_tags(runtime: &Run, task: &str, tags: &[&str]) {
     task::update_task_as_human(
         runtime,
         task,
@@ -410,8 +425,8 @@ fn set_tags(runtime: &OrbitRuntime, task: &str, tags: &[&str]) {
 }
 
 /// The newest history entry `event` recorded on `task`, with its note.
-fn last_event(runtime: &OrbitRuntime, task: &str, event: &str) -> (String, Value) {
-    let entry = task::get_task_history(runtime, task)
+fn last_event(runtime: &Run, task: &str, event: &str) -> (String, Value) {
+    let entry = task::get_task_history(runtime.stored(), task)
         .unwrap()
         .into_iter()
         .rev()
@@ -482,18 +497,18 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
     );
 
     // Neither an agent nor a filing sets the waiver.
-    let refused = runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": empty_task, "model": "codex", "tags": ["readiness-waived"]}),
-        )
-        .unwrap_err();
+    let refused = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": empty_task, "model": "codex", "tags": ["readiness-waived"]}),
+    )
+    .unwrap_err();
     assert!(
         matches!(refused, orbit_common::OrbitError::CapabilityDenied(_)),
         "{refused}"
     );
     assert!(
-        task::get_task(&runtime, &empty_task)
+        task::get_task(runtime.stored(), &empty_task)
             .unwrap()
             .tags
             .is_empty()
@@ -599,8 +614,9 @@ backend = "cli"
 "#,
         &["first.rs", "second.rs"],
     );
-    let runtime = runtime.with_automation_machine_identity(Some(MACHINE.into()));
-    let repo = &runtime.paths().repo_root;
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(MACHINE.into()));
+    let repo = &runtime.base().paths().repo_root;
     write_pilot(repo, MACHINE, false);
     let add = |title: &str, context_files: Vec<String>, crew: Option<String>| {
         task::add_task(
@@ -707,7 +723,7 @@ backend = "cli"
         [bare.clone(), editing.clone()],
         "{discovery:#}"
     );
-    let history = task::get_task_history(&runtime, &bare).unwrap();
+    let history = task::get_task_history(runtime.stored(), &bare).unwrap();
     assert_eq!(
         history
             .iter()
@@ -725,7 +741,12 @@ backend = "cli"
     );
     let (_, note) = last_event(&runtime, &editing, "admitted_unprepared");
     assert_eq!(note["waived"], json!(["unassessed_complexity"]));
-    assert!(task::get_task(&runtime, &bare).unwrap().tags.is_empty());
+    assert!(
+        task::get_task(runtime.stored(), &bare)
+            .unwrap()
+            .tags
+            .is_empty()
+    );
     assert_eq!(reserve_locks(&runtime, &bare)["reserved_files"], json!([]));
 
     running_run(&runtime, "task_auto_pipeline", json!({"task_ids": [bare]}));
@@ -762,12 +783,299 @@ backend = "cli"
     );
 }
 
+fn pilot_path(repo: &std::path::Path) -> std::path::PathBuf {
+    repo.join(".orbit/routines/fixture-pilot.yaml")
+}
+
+/// Write `bytes` at the pilot path, replacing a previous definition.
+fn write_pilot_bytes(repo: &std::path::Path, bytes: &[u8]) {
+    let path = pilot_path(repo);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+}
+
+/// Hide the preparation catalog and return the path and failure fragments the
+/// warning names for it.
+///
+/// Replaces the routines directory with a regular file on every platform, so
+/// both origins fail closed deterministically: `resolve_definition_child`
+/// rejects the non-directory before enumeration, and each `scan_origin`
+/// reports `failed to list routines` for `.orbit/routines` and
+/// `.orbit/routines/local`. Unlike mode 000, this fails the same way for
+/// runners that can read through file permissions (e.g. root with DAC
+/// override).
+fn conceal_catalog(repo: &std::path::Path) -> (&'static str, &'static str) {
+    let routines = repo.join(".orbit/routines");
+    std::fs::remove_dir_all(&routines).unwrap();
+    std::fs::write(&routines, b"not-a-directory").unwrap();
+    (".orbit/routines", "failed to list routines")
+}
+
+/// Undo [`conceal_catalog`] so a later phase can write a definition again.
+fn reveal_catalog(repo: &std::path::Path) {
+    let routines = repo.join(".orbit/routines");
+    if routines.is_file() {
+        std::fs::remove_file(&routines).unwrap();
+    }
+}
+
+/// A multi-slot wave while the catalog cannot prove the pilot is off.
+///
+/// `expected_path` names the failed path the warning must cite (the
+/// definition file for a definition failure, the routines directory for a
+/// non-directory) and `failure` names its failure class.
+fn assert_catalog_keeps_guards(
+    runtime: &Run,
+    drain: &str,
+    bare: &str,
+    editing: &str,
+    unassessed: &str,
+    expected_path: &str,
+    failure: &str,
+) {
+    let wave = classify_with(runtime, drain, 4);
+    assert_eq!(wave["loose_task_ids"], json!([bare]), "{wave:#}");
+    let entry = deferred(&wave, editing);
+    assert_eq!(entry["reason"], "conflict_deferred", "{entry}");
+    assert_eq!(entry["blocking_task_ids"], json!([bare]), "{entry}");
+    assert_eq!(entry["conflicts"][0]["provenance"], "same_wave", "{entry}");
+    let discovery = list_backlog_tasks(runtime, json!({}));
+    assert_eq!(
+        super::excluded_entry(&discovery, unassessed)["reason"],
+        "unassessed_complexity",
+        "{discovery:#}"
+    );
+    assert!(
+        !admitted(&discovery).iter().any(|id| id == unassessed),
+        "{discovery:#}"
+    );
+
+    let bare_shown = as_operator(runtime, "orbit.task.show", json!({"id": bare}));
+    let gap = &bare_shown["readiness"]["gaps"][0];
+    assert_eq!(gap["code"], "missing_context_files", "{gap}");
+    assert!(gap.get("waived").is_none(), "{gap}");
+    let unassessed_shown = as_operator(runtime, "orbit.task.show", json!({"id": unassessed}));
+    let gap = &unassessed_shown["readiness"]["gaps"][0];
+    assert_eq!(gap["code"], "unassessed_complexity", "{gap}");
+    assert_eq!(gap["severity"], "blocking", "{gap}");
+    assert!(gap.get("waived_by").is_none(), "{gap}");
+
+    let pass = as_operator(runtime, "orbit.workflow.run.show", json!({"id": drain}));
+    let warning = pass["drain_last_pass"]["task_pilot_warning"]
+        .as_str()
+        .unwrap_or_else(|| panic!("admission reports no configuration problem: {pass:#}"));
+    assert!(
+        warning.contains("does not treat the task pilot as off"),
+        "{warning}"
+    );
+    assert!(warning.contains(expected_path), "{warning}");
+    assert!(warning.contains(failure), "{warning}");
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, &[], Some(4), 50, &[])
+            .unwrap();
+    assert!(readiness.get("task_pilot").is_none(), "{readiness:#}");
+    assert_eq!(
+        readiness["capacity"]["task_pilot_warning"],
+        json!(warning),
+        "{readiness:#}"
+    );
+    let history = task::get_task_history(runtime.stored(), bare).unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .filter(|entry| entry.event == "admitted_unprepared")
+            .count(),
+        0,
+        "{history:#?}"
+    );
+}
+
+/// An invalid or unreadable preparation definition is not a disabled pilot.
+/// A multi-slot drain keeps the footprint and complexity guards and reports
+/// the configuration problem. A valid `enabled: false` definition still
+/// waives both.
+fn a_bad_preparation_catalog_keeps_the_readiness_guards() {
+    let (_root, runtime, _) = configured_runtime(
+        r#"
+[workflow]
+default_crew = "default-coders"
+[crews.default-coders]
+model = "code-model"
+provider = "codex"
+backend = "cli"
+"#,
+        &["first.rs", "second.rs"],
+    );
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(MACHINE.into()));
+    let repo = runtime.base().paths().repo_root.clone();
+    let add = |title: &str, context_files: Vec<String>, complexity: TaskComplexity| {
+        task::add_task(
+            &runtime,
+            orbit_core::app::task::TaskAddParams {
+                title: title.into(),
+                description: "Fixture delivery.".into(),
+                acceptance_criteria: vec!["Fixture is observable.".into()],
+                plan: "Fixture plan.".into(),
+                context_files,
+                complexity,
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+    };
+    let bare = add("selector-free", vec![], TaskComplexity::Medium);
+    let editing = add(
+        "declared edit",
+        vec!["file:first.rs".into()],
+        TaskComplexity::Medium,
+    );
+    let unassessed = add(
+        "unsized edit",
+        vec!["file:second.rs".into()],
+        TaskComplexity::Unassessed,
+    );
+    let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
+
+    write_pilot_bytes(&repo, b"schemaVersion: [\n");
+    assert_catalog_keeps_guards(
+        &runtime,
+        &drain,
+        &bare,
+        &editing,
+        &unassessed,
+        "fixture-pilot.yaml",
+        "parse failed",
+    );
+
+    let (expected_path, failure) = conceal_catalog(&repo);
+    assert_catalog_keeps_guards(
+        &runtime,
+        &drain,
+        &bare,
+        &editing,
+        &unassessed,
+        expected_path,
+        failure,
+    );
+
+    reveal_catalog(&repo);
+    write_pilot(&repo, MACHINE, false);
+    let wave = classify_with(&runtime, &drain, 4);
+    let mut loose: Vec<String> = serde_json::from_value(wave["loose_task_ids"].clone()).unwrap();
+    loose.sort();
+    let mut expected = vec![bare.clone(), editing.clone(), unassessed.clone()];
+    expected.sort();
+    assert_eq!(loose, expected, "{wave:#}");
+    let shown = as_operator(&runtime, "orbit.task.show", json!({"id": bare}));
+    assert_eq!(
+        shown["readiness"]["gaps"][0]["waived_by"], "pilot_off",
+        "{shown:#}"
+    );
+    let shown = as_operator(&runtime, "orbit.task.show", json!({"id": unassessed}));
+    assert_eq!(
+        shown["readiness"]["gaps"][0]["waived_by"], "pilot_off",
+        "{shown:#}"
+    );
+    assert_eq!(shown["readiness"]["gaps"][0]["severity"], "advisory");
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(4), 50, &[])
+            .unwrap();
+    assert_eq!(readiness["task_pilot"]["state"], "off", "{readiness:#}");
+    let pass = as_operator(&runtime, "orbit.workflow.run.show", json!({"id": drain}));
+    let warning = pass["drain_last_pass"]["task_pilot_warning"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        !warning.contains("does not treat the task pilot as off"),
+        "{warning}"
+    );
+    let history = task::get_task_history(runtime.stored(), &bare).unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .filter(|entry| entry.event == "admitted_unprepared")
+            .count(),
+        1,
+        "{history:#?}"
+    );
+}
+
+/// Nine invalid preparation definitions keep the readiness guards and keep the
+/// drain warning bounded: the warning names the first eight problems in path
+/// order and counts the ninth as `and 1 more`, on the admission pass and on
+/// the readiness copy of it.
+fn a_catalog_with_nine_bad_definitions_names_eight_and_counts_the_rest() {
+    let (_root, runtime, _) = configured_runtime(
+        r#"
+[workflow]
+default_crew = "default-coders"
+[crews.default-coders]
+model = "code-model"
+provider = "codex"
+backend = "cli"
+"#,
+        &["first.rs", "second.rs"],
+    );
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(MACHINE.into()));
+    let repo = runtime.base().paths().repo_root.clone();
+    let routines = repo.join(".orbit/routines");
+    std::fs::create_dir_all(&routines).unwrap();
+    for index in 1..=9 {
+        std::fs::write(
+            routines.join(format!("bad-{index:02}.yaml")),
+            b"schemaVersion: [\n",
+        )
+        .unwrap();
+    }
+    let bare = empty(&runtime, "selector-free");
+    let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
+
+    let wave = classify_with(&runtime, &drain, 4);
+    assert_eq!(wave["loose_task_ids"], json!([bare]), "{wave:#}");
+
+    let pass = as_operator(&runtime, "orbit.workflow.run.show", json!({"id": drain}));
+    let warning = pass["drain_last_pass"]["task_pilot_warning"]
+        .as_str()
+        .unwrap_or_else(|| panic!("admission reports no configuration problem: {pass:#}"));
+    assert!(
+        warning.contains("does not treat the task pilot as off"),
+        "{warning}"
+    );
+    for index in 1..=8 {
+        assert!(
+            warning.contains(&format!("bad-{index:02}.yaml")),
+            "{warning}"
+        );
+    }
+    assert!(warning.contains("and 1 more"), "{warning}");
+    assert!(!warning.contains("bad-09.yaml"), "{warning}");
+    assert_eq!(
+        warning.matches(".yaml").count(),
+        8,
+        "the warning stays bounded at eight named definitions: {warning}"
+    );
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(4), 50, &[])
+            .unwrap();
+    assert_eq!(
+        readiness["capacity"]["task_pilot_warning"],
+        json!(warning),
+        "{readiness:#}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work_scenarios,
     a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work,
     an_enabled_pilot_owned_elsewhere_keeps_the_whole_tree_rule,
     disabling_the_pilot_waives_backlog_readiness,
+    a_bad_preparation_catalog_keeps_the_readiness_guards,
+    a_catalog_with_nine_bad_definitions_names_eight_and_counts_the_rest,
     comment_hygiene_is_prepared_before_admission,
     an_operator_waiver_admits_unprepared_work_like_ready_work
 );

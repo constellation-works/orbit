@@ -43,17 +43,6 @@ pub struct RecoveryAuthorityStore {
     db: AuthorityDb,
 }
 
-/// Active `BEGIN IMMEDIATE` transaction over `authority.db`.
-pub struct RecoveryAuthorityTx<'a> {
-    connection: &'a Connection,
-}
-
-/// Concrete read-only repository for sandboxed worker lookups in `authority.db`.
-#[derive(Debug)]
-pub struct RecoveryAuthorityReadOnly {
-    db: AuthorityDb,
-}
-
 impl RecoveryAuthorityStore {
     /// File name of the isolated recovery authority database.
     pub const FILE_NAME: &'static str = FILE_NAME;
@@ -274,6 +263,11 @@ impl RecoveryAuthorityStore {
     }
 }
 
+/// Active `BEGIN IMMEDIATE` transaction over `authority.db`.
+pub struct RecoveryAuthorityTx<'a> {
+    connection: &'a Connection,
+}
+
 impl RecoveryAuthorityTx<'_> {
     /// Highest reserved attempt number for `run_id` / `step_id`, if any.
     pub fn latest_reservation(
@@ -382,6 +376,12 @@ impl RecoveryAuthorityTx<'_> {
             .map_err(|error| authority_error("record rebase recovery certificate", error))?;
         Ok(())
     }
+}
+
+/// Concrete read-only repository for sandboxed worker lookups in `authority.db`.
+#[derive(Debug)]
+pub struct RecoveryAuthorityReadOnly {
+    db: AuthorityDb,
 }
 
 impl RecoveryAuthorityReadOnly {

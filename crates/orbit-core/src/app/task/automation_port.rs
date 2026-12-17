@@ -17,7 +17,7 @@ use orbit_types::workflow::automation::members::{MemberAttempt, PreparationPolic
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::application::contracts::{PilotFingerprints, PilotTaskReservation};
+use crate::app::task::{PilotFingerprints, PilotTaskReservation};
 
 /// One bounded Git reader pass whose commands share a single time and output
 /// budget, implemented by `automation`'s `Source`.
@@ -126,6 +126,9 @@ pub(crate) trait TaskAutomationPort {
     /// Whether `task_id` owes an open (`Claimed` or `Admitted`) delivery
     /// batch attempt in this workspace.
     fn has_open_delivery_batch_attempt(&self, task_id: &str) -> Result<bool, OrbitError>;
+
+    /// Reason this task is an earlier, superseded delivery attempt, if any.
+    fn superseded_delivery_attempt(&self, task_id: &str) -> Result<Option<String>, OrbitError>;
 
     /// Whether `run_id` is the local Orbit run owning `task` for coverage
     /// evidence attribution.

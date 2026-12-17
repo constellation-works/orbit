@@ -43,7 +43,7 @@ fn release_once(pair: &Pair, task: &str, error: &str, keep_head: bool) -> String
     let leaf = pair.running_leaf(&drain, 1);
     assert_eq!(pair.claimed_task(&leaf), task, "{error}");
     if keep_head {
-        let mut state = orbit_core::app::run::read_run_state(&pair.follower, &leaf)
+        let mut state = orbit_core::app::run::read_run_state(pair.follower.stored(), &leaf)
             .unwrap()
             .unwrap();
         state.pipeline["prepare_branch"] = json!({
@@ -52,7 +52,7 @@ fn release_once(pair: &Pair, task: &str, error: &str, keep_head: bool) -> String
             "base": "main",
             "base_sha": "b0",
         });
-        orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
+        orbit_core::app::run::write_run_state(pair.follower.stored(), &leaf, &state).unwrap();
     }
     let claim = pair
         .admission(&leaf)
@@ -67,7 +67,7 @@ fn release_once(pair: &Pair, task: &str, error: &str, keep_head: bool) -> String
 }
 
 fn history_events(pair: &Pair, task: &str, event: &str) -> usize {
-    task::get_task_history(&pair.wire.owner, task)
+    task::get_task_history(pair.wire.owner.stored(), task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == event)
@@ -97,7 +97,7 @@ fn upgrade_releases_spend_the_owners_readmission_episode() {
         let expected = if release < 3 { "backlog" } else { "blocked" };
         assert_eq!(pair.owner_status(&task), expected, "release {release}");
     }
-    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
+    let history = task::get_task_history(pair.wire.owner.stored(), &task).unwrap();
     let events = |event: &str| history.iter().filter(|entry| entry.event == event).count();
     assert_eq!(events(UPGRADE_PENDING_REQUEUED_EVENT), 2, "{history:#?}");
     assert_eq!(

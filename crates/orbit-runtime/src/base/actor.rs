@@ -115,6 +115,21 @@ impl ActorIdentity {
         Self::unknown()
     }
 
+    /// Name the person behind a generic operator label when the process has
+    /// an OS user. The existing actor label remains the authorization and
+    /// command-audit spelling.
+    pub fn named_human(&self, env: &orbit_common::Env) -> Option<String> {
+        if self.kind != ActorKind::Human {
+            return None;
+        }
+        let label = if matches!(self.label.as_str(), "human" | OPERATOR_ACTOR_LABEL) {
+            os_user_name(env).map(|user| format!("human:{user}"))
+        } else {
+            None
+        };
+        Some(label.unwrap_or_else(|| self.label.clone()))
+    }
+
     /// Audit `role` for this process actor.
     ///
     /// Bare CLI records `human` (or `operator` when the operator override is

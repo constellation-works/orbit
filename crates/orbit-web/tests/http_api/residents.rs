@@ -51,7 +51,7 @@ fn mandate(goal: &str) -> Value {
 }
 
 fn resident_tasks(fixture: &Fixture) -> usize {
-    task::list_task_metadata(&fixture.runtime)
+    task::list_task_metadata(fixture.runtime.stored())
         .unwrap()
         .iter()
         .filter(|task| task.tags.iter().any(|tag| tag == "resident"))
@@ -60,7 +60,7 @@ fn resident_tasks(fixture: &Fixture) -> usize {
 
 fn audits(fixture: &Fixture, operation: &str, status: AuditEventStatus) -> usize {
     orbit_core::app::audit::list_audit_events_with_kind(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         None,
         Some(operation.into()),
@@ -131,15 +131,15 @@ fn resident_reads_report_checkpoint_comment_time_and_keep_empty_state_with_notic
             });
             let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
                 &fixture_store::maintenance::task_registry::task_registry_path(
-                    &fixture.runtime.global_root(),
+                    &fixture.runtime.base().global_root(),
                 ),
             )
             .unwrap();
             let history =
                 fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
                     registry,
-                    fixture.runtime.workspace_id().unwrap(),
-                    fixture.runtime.sqlite_store().unwrap(),
+                    fixture.runtime.base().workspace_id().unwrap(),
+                    fixture.runtime.stored().sqlite_store().unwrap(),
                 )
                 .unwrap()
                 .task
@@ -150,6 +150,7 @@ fn resident_reads_report_checkpoint_comment_time_and_keep_empty_state_with_notic
                     TaskHistoryUpdateParams {
                         actor: "fixture".into(),
                         append_comments: vec![TaskComment {
+                            actor: None,
                             at: checkpoint_at,
                             by: "fixture".into(),
                             message: checkpoint.to_string(),
@@ -241,7 +242,7 @@ fn dashboard_assignment_preserves_mandate_fields() {
                 }),
                 "{created}"
             );
-            let task = task::get_task(&fixture.runtime, id).unwrap();
+            let task = task::get_task(fixture.runtime.stored(), id).unwrap();
             assert_eq!(task.crew.as_deref(), Some("sol"));
             assert_eq!(
                 task.acceptance_criteria,
@@ -548,7 +549,7 @@ fn dashboard_mixed_grant_reports_applied_widening_when_deadline_is_refused() {
                         .is_empty()
                 );
                 let events = orbit_core::app::audit::list_audit_events_with_kind(
-                    &fixture.runtime,
+                    fixture.runtime.stored(),
                     None,
                     None,
                     Some("resident.grant".into()),
@@ -633,7 +634,7 @@ fn dashboard_mixed_grant_with_already_held_widening_reports_unchanged_when_deadl
             }
 
             let events = orbit_core::app::audit::list_audit_events_with_kind(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 None,
                 None,
                 Some("resident.grant".into()),
@@ -774,13 +775,12 @@ fn every_resident_action_is_audited_at_the_dashboard_boundary() {
 
             // A request another caller raised is answered from the view's
             // decision action, which an agent session may not use.
-            let raised = fixture
-                .runtime
-                .run_tool(
-                    "orbit.resident.grant",
-                    json!({"task_id": id, "add": ["merge"], "quote": "Merge reviewed PRs."}),
-                )
-                .unwrap();
+            let raised = orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.resident.grant",
+                json!({"task_id": id, "add": ["merge"], "quote": "Merge reviewed PRs."}),
+            )
+            .unwrap();
             assert_eq!(raised["outcome"], "requested", "{raised}");
             let request = raised["request"]["id"].as_str().unwrap().to_string();
             let shown = json_ok(server.get(&format!("/api/residents/{id}{WS}")));
@@ -810,7 +810,7 @@ fn every_resident_action_is_audited_at_the_dashboard_boundary() {
                 json!(["dispatch", "merge"]),
                 "{shown}"
             );
-            let history = task::get_task_history(&fixture.runtime, &id).unwrap();
+            let history = task::get_task_history(fixture.runtime.stored(), &id).unwrap();
             let controls = history
                 .iter()
                 .filter(|entry| entry.event == "resident_control")
@@ -846,7 +846,7 @@ fn ended_resident_reads_use_the_ending_event() {
                 json!({"action": "wake", "reason": "Earlier wake"}),
             ));
             task::archive_task_as_operator(&fixture.runtime, &archived, false).unwrap();
-            let history = task::get_task_history(&fixture.runtime, &archived).unwrap();
+            let history = task::get_task_history(fixture.runtime.stored(), &archived).unwrap();
             let archive_at = history
                 .iter()
                 .find(|entry| entry.to_status == Some(orbit_types::task::TaskStatus::Archived))
@@ -905,7 +905,7 @@ fn resident_list_routine_ignores_unrelated_registered_workspaces() {
 
             // One workspace holds a distinct valid resident-cycle routine.
             let twin = add_workspace(&fixture, "ws_twin", "twin");
-            let twin_routines = twin.paths().orbit_dir.join("routines");
+            let twin_routines = twin.base().paths().orbit_dir.join("routines");
             fs::create_dir_all(&twin_routines).unwrap();
             fs::write(
                 twin_routines.join("resident_cycle.yaml"),
@@ -916,7 +916,7 @@ fn resident_list_routine_ignores_unrelated_registered_workspaces() {
             // even declaring the same name; neither loads into the host
             // scheduler, so neither may collide with the selected routine.
             let malformed = add_workspace(&fixture, "ws_malformed", "malformed");
-            let malformed_routines = malformed.paths().orbit_dir.join("routines");
+            let malformed_routines = malformed.base().paths().orbit_dir.join("routines");
             fs::create_dir_all(&malformed_routines).unwrap();
             fs::write(malformed_routines.join("broken.yaml"), "not: [valid: yaml").unwrap();
             fs::write(
@@ -929,7 +929,11 @@ fn resident_list_routine_ignores_unrelated_registered_workspaces() {
             .unwrap();
             // Another has a routines directory that cannot be read.
             let broken = add_workspace(&fixture, "ws_broken", "broken");
-            fs::write(broken.paths().orbit_dir.join("routines"), "not a directory").unwrap();
+            fs::write(
+                broken.base().paths().orbit_dir.join("routines"),
+                "not a directory",
+            )
+            .unwrap();
 
             let with_others_all =
                 json_ok(server.get("/api/residents?all=true&workspace=ws_http_fixture"));
@@ -988,7 +992,7 @@ fn resident_list_drops_colliding_routine_in_sync_with_routines_and_toggle() {
             // Register a second active local workspace defining a loadable
             // routine with the exact same name and job (even while disabled).
             let twin = add_workspace(&fixture, "ws_twin", "twin");
-            let twin_routines = twin.paths().orbit_dir.join("routines");
+            let twin_routines = twin.base().paths().orbit_dir.join("routines");
             fs::create_dir_all(&twin_routines).unwrap();
             fs::copy(
                 fixture.work.join("routines/resident_cycle.yaml"),
@@ -1043,6 +1047,7 @@ fn resident_list_drops_colliding_routine_in_sync_with_routines_and_toggle() {
             }
 
             let scoped = orbit_cmd::registry_routines::routine_statuses_for_workspace(
+                &orbit_common::Env::capture(),
                 &fixture.global,
                 "ws_http_fixture",
             )
@@ -1171,7 +1176,7 @@ fn resident_routine_resolves_catalog_id_when_partition_id_differs() {
             let server = fixture.server(true);
 
             let twin = add_workspace(&fixture, "ws_twin", "twin");
-            let twin_routines = twin.paths().orbit_dir.join("routines");
+            let twin_routines = twin.base().paths().orbit_dir.join("routines");
             fs::create_dir_all(&twin_routines).unwrap();
             let template =
                 fs::read_to_string(fixture.work.join("routines/resident_cycle.yaml")).unwrap();

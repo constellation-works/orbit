@@ -17,11 +17,16 @@ without requiring an Orbit source checkout.
 ## MCP schema shape
 
 Property descriptions on `orbit_task_add`, `orbit_task_update` and
-`orbit_task_list` are one sentence. Relation types, `regression_from`
-attribution, status transitions, context-file creation intent, granted and
-required tools, capability labels, OS tags, field projection and the review
-verdict are in [task-fields-projections.md](task-fields-projections.md). Those three tools link that
-reference from their tool description.
+`orbit_task_list` are one sentence. Relation types and `regression_from`
+attribution are in [task-fields-relations.md](task-fields-relations.md#behavior-affecting-optional-fields).
+
+Granted and required tools, capability labels and OS tags are in [task-fields-tools.md](task-fields-tools.md#behavior-affecting-optional-fields-tools-and-grants)
+and [task-fields-placement.md](task-fields-placement.md#behavior-affecting-optional-fields-placement-and-provenance).
+
+Status transitions and context-file creation intent stay in [task-fields-projections.md](task-fields-projections.md);
+field projection is in [task-fields-delivery.md](task-fields-delivery.md#task-projections-and-delivery-evidence) and the
+review verdict in [task-fields-review.md](task-fields-review.md#review-verdict). Those three tools link those
+references from their tool description.
 
 MCP fields that take several strings advertise an array of strings. The CLI
 still accepts a repeated flag or a comma-separated string for the same
@@ -43,7 +48,7 @@ Related operations share one tool and a required `action` field:
 | `orbit_auto_task` | `list`, `add`, `update`, `mint` |
 | `orbit_decision` | `list`, `show`, `raise` |
 | `orbit_codebase` | `show`, `related`, `analytics` |
-| `orbit_friction` | `add`, `update` |
+| `orbit_friction` | `add`, `update`, `stats` |
 | `orbit_task_artifact` | `get`, `put` |
 | `orbit_ui` | `open`, `inspect` |
 
@@ -131,10 +136,11 @@ orbit tool run orbit.task.show --input '{"id":"<task-id>"}'
 orbit tool run orbit.task.update --input '{"id":"<task-id>","comment":"<progress>"}'
 ```
 
-The ID-routed tools are `orbit.task.show`, `update`, `reject`, `delete`,
-`artifact.get`, `artifact.put`, `review_reset`, `reconcile_review` and
-`requeue` (each under `orbit.task.`). Routing applies only where that tool is advertised and
-authorized.
+The ID-routed tools are `orbit.task.show`, `orbit.task.update`,
+`orbit.task.reject` and `orbit.task.delete`, plus `orbit.task.artifact`
+actions `get` and `put` and `orbit.task.recover` actions `repilot`,
+`review_reset`, `reconcile_review`, `requeue` and `resume_delivery`. Routing
+applies only where that tool is advertised and authorized.
 
 `orbit.task.add`, `list`, `eligible`, `lint`, `pull` and `locks*`
 keep workspace selection; search, friction and workflow-run tools do not route
@@ -159,8 +165,8 @@ orbit tool run orbit.task.list --host <name> --workspace <workspace-name-or-ws_i
 that host's live workspace list, matches the name or `ws_*` ID, and copies
 its selector; never build a selector by concatenation. The flag is accepted
 on `orbit tool run` and, with `--workspace`, on `orbit task show`, `update`,
-`artifact put|get`, `review-reset` and `reconcile-review` subcommands. Put it
-after the task subcommand.
+`artifact put|get`, `review-reset`, `reconcile-review`, `repilot` and
+`requeue` subcommands. Put it after the task subcommand.
 
 Agents keep writes on registered tools for
 attribution. Remote creation also uses `orbit tool run orbit.task.add` with

@@ -10,7 +10,7 @@ use orbit_types::task::{ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM};
 use std::cell::OnceCell;
 use std::path::PathBuf;
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Fills missing `github-pr` links for one read. The remote is read at most
 /// once, and only when a ref actually lacks a link.
@@ -20,7 +20,7 @@ pub struct PullRequestLinks {
 }
 
 impl PullRequestLinks {
-    pub fn new(runtime: &OrbitRuntime) -> Self {
+    pub fn new(runtime: &Base) -> Self {
         Self {
             repo_root: runtime.paths().repo_root.clone(),
             repository: OnceCell::new(),
@@ -49,6 +49,14 @@ impl PullRequestLinks {
 
 fn is_pull_request_number(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// The workspace's own GitHub repository as `owner/repo`, read from `origin`
+/// in any form [`github_repository_url`] accepts; `None` for another host, no
+/// `origin`, or an unreadable remote.
+pub(crate) fn origin_repository(repo_root: &std::path::Path) -> Option<String> {
+    let url = origin_repository_url(repo_root)?;
+    url.strip_prefix("https://github.com/").map(str::to_owned)
 }
 
 fn origin_repository_url(repo_root: &std::path::Path) -> Option<String> {

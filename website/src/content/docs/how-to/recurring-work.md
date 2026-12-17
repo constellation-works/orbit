@@ -1,6 +1,8 @@
 ---
 title: Schedule recurring work
 description: "Install the host scheduler clock, turn on routines that start jobs, and define auto-tasks that file tasks on a schedule."
+reader: "an operator scheduling recurring jobs or tasks on a machine"
+question: "how do I install the clock, run routines, and schedule auto-tasks?"
 ---
 
 Install the host scheduler clock, then choose what it runs: **routines** start
@@ -10,7 +12,7 @@ behind them, see [Routines and auto-tasks](/concepts/scheduling/).
 :::tip[Let your agent set it up]
 Ask your agent to **install the Orbit clock and turn on worktree GC**, or to
 **file a dependency audit every Monday**; the `orbit-setup` skill does both.
-After that, the dashboard's [Automation view](/how-to/dashboard/) toggles
+After that, the dashboard's [Automation view](/how-to/dashboard/automation/#automation) toggles
 routines and auto-tasks and controls the clock.
 :::
 
@@ -43,7 +45,7 @@ orbit --workspace <name> clock tick      # only that workspace's schedules
 ```
 
 A dry-run tick dispatches no routine and mints no auto-task, but it is not
-write-free: it still persists the validation status of registered checkouts and
+write-free. It still persists the validation status of registered checkouts and
 opens or migrates the host's scheduler store.
 
 The clock starts runs without your login shell. If scheduled runs need a
@@ -66,11 +68,21 @@ ticks stop while `orbit clock status` can still report the clock as enabled.
 |---|---|---|
 | `worktree-gc` | Enabled | Removes worktrees left by settled tasks. Start here. |
 | `task-pilot` | Enabled | Pilots eligible new tasks. |
-| `store-gc` | Disabled | Daily audit and run-state retention. |
+| `store-gc` | Disabled | Daily audit, run-state and applied journal retention (14-day fixed journal window), plus pruning stored backlog forecasts older than 90 days. See the retention note below. |
 | `ci-failure-sweep` | Disabled | Files failing CI runs as proposed repair tasks. |
-| `dependabot-alert-sweep` | Disabled | Files dependency alerts as tasks. |
-| `resident-cycle` | Disabled | Runs a cycle for each resident that is due. |
+| `dependabot-alert-sweep` | Disabled | Files Dependabot, code-scanning, and secret-scanning alerts as tasks. See [Security alert sweeps](#security-alert-sweeps). |
+| `resident-cycle` | Disabled | Runs a cycle for each [resident](/reference/resident-mandates/) that is due. |
+| `act-council` | Disabled | Seats a council of models on each open act request the host's `[acts]` table lets one approve. It starts nothing while `acts.machine_approval` is `off`. |
 | `task-publication` | Disabled | [Publishes task snapshots](/how-to/task-publication/#scheduled-publication) weekly, Sunday at 04:47 host-local time. Leave it off until you opt into publishing task prose. |
+
+For stored backlog forecasts, `store-gc` keeps each workspace's newest 60
+forecasts and its newest 60 forecasts at least 90 days old per model version 9
+and later.
+
+Seeding appends the workspace name to each routine's name, so the routines of
+a workspace called `my-project` are `worktree-gc-my-project`,
+`task-pilot-my-project` and so on. Use that full name in the commands below;
+`orbit routine list` shows it.
 
 Turn a routine on or off with its switch in **Automation → Routines**, or from
 the CLI as an operator:
@@ -110,8 +122,8 @@ policy:
 
 - `target` must be a job. To schedule one activity, wrap it in a one-step job.
 - Orbit skips an invalid file; it never fires with defaults.
-- `orbit doctor` warns when an enabled routine's last success is older than
-  three times its schedule interval.
+- `orbit doctor` warns when an enabled cron routine's last success is older
+  than three times its schedule interval.
 
 Every field and trigger type is in
 [Scheduling YAML](/reference/scheduling-yaml/).
@@ -127,6 +139,49 @@ orbit routine resume <name>
 ```
 
 Pauses stay on that machine, are never synced, and survive reboots.
+
+### Security alert sweeps
+
+The `dependabot-alert-sweep` routine watches three alert families on your Git
+host — Dependabot, code scanning, and secret scanning — and files one bounded
+set of remediation tasks per run. It ships disabled and fires once a day after
+you enable it. It is separate from the
+[`dependency-freshness`](#built-in-maintenance-sweeps) auto-task, which skips
+dependencies under a security advisory and leaves them to this sweep.
+
+Each run collects up to 100 open alerts per family, then files at most 10
+tasks. Dependabot alerts are grouped by package, and code-scanning alerts that
+share a cause are filed as one group. An alert that an open sweep task already
+covers stays with that task, and the skip names the covering task. Dependabot
+and code-scanning alerts below moderate severity are left out; secret-scanning
+alerts are always filed.
+
+Each family reports collection and capability on its own. A family the host
+cannot read is reported as unavailable coverage, never as a clean bill of
+health. Collection runs on the host, outside worker sandboxes: host
+credentials never reach workers, and secret values are stripped from the
+snapshot before anything is filed.
+
+The seeded routine name carries your workspace name
+(`dependabot-alert-sweep-<workspace>`); `orbit routine list` shows the full
+name. The shortest route from inspection to filed tasks is:
+
+```bash
+orbit routine show <name>   # installed definition, effective state, recent fires
+orbit clock status          # the clock must be installed and enabled (see above)
+orbit routine enable <name>
+orbit clock enable
+```
+
+Scheduled runs need the host's GitHub access, so set it up under
+[Scheduled credentials](#scheduled-credentials) first. Then find what the
+sweep filed:
+
+```bash
+orbit task list --tag security            # every task the sweep files
+orbit task list --tag dependabot-sweep    # or code-scanning-sweep, secret-scanning-sweep
+orbit run history                         # recent runs, including sweep runs
+```
 
 ## 3. Define recurring chores as auto-tasks
 
@@ -161,7 +216,7 @@ Give exactly one trigger:
 |---|---|
 | `--status` | Status of filed tasks. With the default `backlog`, a task is filed as `proposed` unless the definition is tagged `no-diff-expected`. Any other status is used as given. |
 | `--dedupe` | `skip-if-open` (default) skips a fire while the previous task is still open. `always` files regardless. |
-| `--crew` | Crew for filed tasks. |
+| `--crew` | [Crew](/concepts/agents/) for filed tasks. |
 | `--priority` | `low`, `medium` (default), `high` or `critical`. |
 | `--tag` | Extra tag on each filed task, beside the `auto-task:<name>` tag. Repeatable. |
 | `--required-tools` | Exact tool names copied to each filed task. |
@@ -222,6 +277,19 @@ action instead of cancelling it. Deleting the definition runs the same reset,
 so `delete` refuses whenever `reset` would. The trigger's fields are in
 [Scheduling YAML](/reference/scheduling-yaml/).
 
+#### Move to a new security policy
+
+`recover --adopt-settings` never adopts a changed `security_policy`: it
+refuses with `security_policy_changed`, because the new path rules would
+reclassify the retained debt. To move to a new policy without discarding
+old-policy debt, settle the debt first under the recorded definition:
+restore the recorded policy, let the consumer settle every pending landing
+and evidence obligation, then update the file to the new policy and preview
+the new baseline with `orbit auto-task reset <name> --json`. Apply the
+reasoned `orbit auto-task reset <name> --reason "<why>"` only after
+confirming the preview discards no outstanding obligation; the reset starts
+the new consumer at the branch head.
+
 ## 4. Watch it work
 
 A routine fire is an ordinary run, and a filed task is an ordinary task. The
@@ -236,6 +304,72 @@ orbit task list --tag auto-task:weekly-dep-audit
 
 Approve anything filed as `proposed`, then let a
 [delivery window](/how-to/continuous-delivery/) pick it up.
+
+### Check routine health over HTTP
+
+The dashboard reads routine health from `GET /api/routines` on the dashboard
+server. Query it directly when you want the same read in a script or from
+another machine:
+
+```bash
+curl -s http://127.0.0.1:7878/api/routines | python3 -m json.tool
+```
+
+This reaches the dashboard server already running on this host (see
+[Open the dashboard](/how-to/dashboard/)); it starts nothing. The server only
+listens on loopback and refuses non-loopback binds. From another machine,
+connect first with [`orbit web connect`](/how-to/dashboard/access/#open-it-over-ssh)
+or [Tailscale Serve](/how-to/dashboard/access/#open-it-over-tailscale-serve),
+then query the loopback URL that connection prints.
+
+The response is host-scoped: `generated_at` stamps the read (served from a
+memo a few seconds old), `clock` reports the scheduler clock, and `routines`
+holds one row per routine. Each row carries the routine `name`, its display
+`state` (`scheduled`, `disabled`, `paused`, `waiting`, `never_observed`,
+`unavailable`, or `tripped`), whether it is `enabled`, the next scheduled
+slot in `next_due`, and the most recent fire in `last_fire`:
+
+```json
+{
+  "generated_at": "2026-12-14T01:00:00Z",
+  "machine_name": "my-server",
+  "clock": { "health": "healthy" },
+  "routines": [
+    {
+      "name": "worktree-gc-my-project",
+      "state": "scheduled",
+      "enabled": true,
+      "next_due": "2026-12-14T02:00:00+01:00",
+      "last_fire": {
+        "state": "succeeded",
+        "ok": true,
+        "started_at": "2026-12-14T01:00:03+01:00",
+        "finished_at": "2026-12-14T01:00:41+01:00",
+        "duration_ms": 38000
+      }
+    }
+  ]
+}
+```
+
+`last_fire.state` is the fire lifecycle (`intent`, `dispatched`,
+`succeeded`, `skipped`, `failed`, `timed_out`, or `error`); `ok` is `true`
+on success, `false` on failure, and null for anything else. `started_at` is
+when the fire was recorded, `finished_at` is its last update (null while the
+fire is still in flight), and `duration_ms` is its wall-clock duration (null
+while in flight). A routine that has never fired reports `last_fire: null`
+and a cron routine with no computable slot reports `next_due: null`.
+
+A successful HTTP response — or a loaded dashboard, or `ok` from the
+server's liveness probe — proves only that the server answers. It does not
+prove the scheduler is firing. Confirm that instead: `last_fire` timestamps
+advancing on schedule, `next_due` set for cron routines, and `clock.health`
+`healthy`. A stale or missing `last_fire` on a routine that should have
+fired means the scheduler is not firing it — work through
+[If nothing fires](#if-nothing-fires). A `clock.health` of `unknown` means
+the clock itself could not be inspected; the routine rows are still returned
+rather than failing the whole read, so check the clock separately instead of
+treating the rows as proof it runs.
 
 ## Ship unattended
 
@@ -302,8 +436,16 @@ never copied into the unit file.
    orbit doctor              # env-pass row, and claude-worker-token on macOS
    ```
 
-A drain or ship run you start by hand does not read `clock.env`; start it
-from a login shell. A dry-run tick loads nothing. The full loading rules are
+A drain or ship command started from a shell uses that process as its base,
+then fills admitted names and crew sources it lacks or leaves empty from
+`clock.env` when the owner runtime opens. A non-empty process value wins; file
+values are child-environment defaults and are not exported into the shell.
+Dashboard and MCP owner jobs fill the same admitted defaults from their
+service process, and clock-started runs read the file too. The `orbit doctor --check env-pass`
+diagnostic checks the doctor process, counts file values for pass-listed names,
+and checks crew `env` sources against that process; it does not inspect a
+particular job's resolved environment.
+A dry-run tick loads nothing. The full loading rules are
 in the [`clock.env` reference](/reference/config/#scheduled-credentials-clockenv).
 
 ### Claude on macOS
@@ -371,7 +513,7 @@ orbit task list --tag auto-task:dependency-freshness
 ```
 
 Open the assessment task's artifacts and execution summary in the
-[dashboard](/how-to/dashboard/). The assessment checks existing work before it
+[dashboard](/how-to/dashboard/tasks/#tasks). The assessment checks existing work before it
 files, and a run with no findings still succeeds. Review and approve the
 proposed follow-ups yourself; enabling a sweep does not approve them.
 
@@ -385,6 +527,65 @@ proposed follow-ups yourself; enabling a sweep does not approve them.
   reports missing tools as gaps, and without registry access it ends with no
   proposals. It leaves dependencies under a security advisory to security
   work.
+
+## Built-in reviews and hygiene
+
+These shipped auto-tasks cover documentation, code and security review,
+and QA. Every definition below ships disabled. Cron times use the
+owner host's local clock.
+
+- `doc-duties` runs daily at 06:30, checking the oldest documentation batch
+  against current behavior and fixing verified drift. It files a proposed
+  task and attaches `doc-duties-ledger.json`; an accurate batch is a successful
+  no-diff result.
+- `code-review` runs every six hours at minute 40, rotating through the two
+  least recently reviewed modules so it covers the whole tree over time. It
+  files confirmed findings as tasks and attaches `reviewed-modules.json` and
+  `sweep-cursor.json`. `delivery-code-review` becomes due when three eligible
+  pending deliveries are available or when its oldest eligible pending delivery
+  has waited six hours. Other admission gates can defer a due batch; once
+  admitted, it reviews the frozen batch and attaches its coverage record. Both
+  are disabled until enabled.
+- `security-review` runs Mondays at 08:00. It pins the reviewed commit, checks
+  trust boundaries (role and room authorization, secret handling in shipped
+  procedures, update provenance, command rendering, and generated context
+  trust), dependencies, secret handling, configuration, and prior confirmed
+  misses from private owner records, attaching `security-review-evidence.json`
+  and filing a task for each actionable finding. A review with zero findings
+  succeeds as `clean` only when every applicable guarantee and prior-miss guard
+  has evidence; missing evidence records `incomplete` with explicit gaps and
+  follow-up owners.
+- `qa-sweep` runs hourly at minute 50 and hands-on checks recent changes
+  through their real user paths; it records the checked revision in
+  `sweep-cursor.json` and files issues as tasks.
+  `qa-full-sweep` runs on the 15th of each month at 03:00. It coordinates
+  whole-product QA by pinning a revision, inventorying user-facing areas, and
+  filing one task per area plus a roll-up. The area tasks do the hands-on work;
+  the coordinator attaches `qa-full-sweep-inventory.json`.
+
+The clock only files each task; it does not perform or approve the review or
+QA. Each task runs through the normal workflow. For example, `doc-duties`
+creates a proposed task that needs approval. Findings are separate Orbit
+tasks; reports, cursors, inventories, and execution summaries are attached to
+the auto-task instance. Find instances with their `auto-task:<name>` tag.
+
+Inspect and try one definition before scheduling it:
+
+```bash
+orbit auto-task list --disabled
+orbit auto-task show doc-duties
+orbit auto-task mint doc-duties
+orbit task list --tag auto-task:doc-duties
+orbit auto-task toggle doc-duties on
+```
+
+`mint` files one task immediately even while its definition is disabled; it
+does not run the task or advance the schedule. Review that task through the
+normal workflow before enabling recurring fires. The host clock must also be
+enabled (see [Install the clock](#1-install-the-clock)). Clean assessments are
+valid outcomes: when the evidence supports a no-finding or no-drift result,
+record it with the required artifacts rather than editing code or documents
+just to create a diff.
 
 ## Blind regression-label audit
 
@@ -418,7 +619,7 @@ Minting files one pass immediately. It ignores the schedule, the dedupe
 policy and `enabled`, and does not move the next scheduled fire. Turning the
 definition off does not cancel passes already filed. `workspace sync`
 refreshes the shipped instructions and keeps your cadence, enabled state,
-crew, priority and complexity; editing its body or criteria makes it a local
+crew, priority and complexity. Editing its body or criteria makes it a local
 fork that sync no longer refreshes.
 
 The pass stays blind: a different model family re-labels each sampled link
@@ -436,12 +637,12 @@ orbit task list --tag auto-task:regression-label-audit
 ```
 
 Open the pass task's artifacts and execution summary in the
-[dashboard](/how-to/dashboard/). Each pass attaches
-`regression-label-audit.json`, with the sampled links, the second labels,
-the recorded labels, agreement per field, and the three disagreement rates
-for escape, nature and severity, each with its disagreed and judged counts.
-The execution summary reports the sample size, the eligible population and
-the same three rates.
+[dashboard](/how-to/dashboard/tasks/#tasks). Each pass attaches
+`regression-label-audit.json` with the sampled links, the second labels, the
+recorded labels and agreement per field. It also records the three
+disagreement rates for escape, nature and severity, each with its disagreed
+and judged counts. The execution summary reports the sample size, the eligible
+population and the same three rates.
 
 The audit changes nothing it measures: it edits no regression link and no
 scorecard or rank number.
@@ -462,15 +663,13 @@ orbit auto-task update host-health --every-minutes 10080
 ```
 
 The clock files a pass task and an agent runs it like any other task. The
-pass reads:
+pass reads three sources:
 
-- `orbit doctor --json`. Any warning or error qualifies on first sight.
-- The host's user services and their logs (systemd user units on Linux,
-  LaunchAgents on macOS) and Orbit's own logs. A log signature qualifies after
-  three distinct events across two collection windows within 14 days; a single
-  error files nothing.
-- The installed version, available updates and pending workspace migrations.
-  The pass records these and installs nothing.
+| Source | What qualifies |
+|---|---|
+| `orbit doctor --json` | Any error or warning qualifies on first sight, except a `provider-limits:*` warning with a gate deadline (recorded in the report and cursor, filed only if it still warns on a later pass after that deadline, or if it has no deadline). |
+| Host user services and logs (systemd user units on Linux, LaunchAgents on macOS), plus Orbit's own logs | Qualifies after three distinct events across two collection windows within 14 days. A single error files nothing. |
+| Installed version, available updates and pending workspace migrations | Recorded in the pass; installs nothing. |
 
 Orbit takes service names from the host's service manager, so there is nothing
 to configure. Unreadable logs or a failed doctor run are reported as missing
@@ -479,7 +678,7 @@ coverage, never as a healthy pass.
 ### What it files
 
 A pass files at most five tasks. It first searches open tasks, tasks closed
-within 30 days and open frictions; it comments on a covering task instead of
+within 30 days and open frictions. It comments on a covering task instead of
 filing a copy, and does not refile a finding you rejected.
 
 | Finding | Filed as |
@@ -521,9 +720,11 @@ failure, then close the breaker or let one trial through.
 After 3 fires in a row fail with the same error class, the scheduler stops
 firing the routine on this host. It tries one trial fire after a backoff that
 grows each time a trial fails (15 minutes up to 4 hours), or at the first tick
-after Orbit is upgraded. A successful trial closes the breaker and the routine
-fires as scheduled again. Breakers are host-local: other machines keep firing
-their copies, and every trip, trial, reset and bypass is recorded.
+after Orbit is upgraded.
+
+A successful trial closes the breaker, and the routine fires as scheduled
+again. Breakers are host-local: other machines keep firing their copies, and
+every trip, trial, reset and bypass is recorded.
 
 ```bash
 orbit routine list
@@ -547,8 +748,8 @@ orbit routine breaker bypass <name>   # fire once on the next tick as a trial
 
 `reset` closes a tripped routine's breaker now so the scheduler fires it as
 usual. `bypass` lets the scheduler fire a tripped routine once on its next
-tick: a trial that succeeds closes the breaker, and one that fails leaves it
-open with a longer backoff.
+tick. A trial that succeeds closes the breaker; one that fails leaves it open
+with a longer backoff.
 
 A tripped breaker is neither a pause nor a disabled definition.
 `orbit routine pause` and `orbit routine resume` are a deliberate stop you
@@ -570,7 +771,7 @@ Check in this order:
    error class and the next trial; [recover it](#recover-a-tripped-routine).
 
 `orbit clock tick --dry-run --verbose` shows the decision for every routine
-and auto-task without dispatching any of them. It is not write-free: it still
+and auto-task without dispatching any of them. It is not write-free. It still
 persists the validation status of registered checkouts and opens or migrates
 the scheduler store. The [CLI reference](/reference/cli/#scheduler) lists every
 scheduler command.

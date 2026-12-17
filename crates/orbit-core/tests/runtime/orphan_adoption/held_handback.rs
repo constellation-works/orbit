@@ -18,7 +18,7 @@ use super::*;
 const INCONCLUSIVE: &str = "delivery_check_evidence_inconclusive";
 
 fn out_of_run_records(fx: &Fixture, task: &str) -> Vec<Value> {
-    task::get_task_history(&fx.runtime, task)
+    task::get_task_history(fx.runtime.stored(), task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == "pr_auto_fix_out_of_run")
@@ -49,6 +49,7 @@ fn held_delivery_leaves_are_handed_back_to_completion() {
             &completion_held.task,
             TaskAutomationUpdate {
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: COMPLETION_HELD_EVENT.into(),
@@ -107,7 +108,9 @@ fn held_delivery_leaves_are_handed_back_to_completion() {
         assert_eq!(records[0]["hold_code"], *code);
         assert_eq!(records[0]["resumed_run_id"], retries[0].run_id);
         assert_eq!(
-            task::get_task(&fx.runtime, &leaf.task).unwrap().status,
+            task::get_task(fx.runtime.stored(), &leaf.task)
+                .unwrap()
+                .status,
             TaskStatus::Review
         );
     }
@@ -277,7 +280,9 @@ fn a_check_runs_absent_hold_is_handed_back_once_the_head_reports_a_check() {
     assert_eq!(records.len(), 1, "{records:?}");
     assert_eq!(records[0]["hold_code"], code);
     assert_eq!(
-        task::get_task(&fx.runtime, &leaf.task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &leaf.task)
+            .unwrap()
+            .status,
         TaskStatus::Review
     );
     assert_eq!(
@@ -314,6 +319,57 @@ fn a_check_runs_absent_hold_is_handed_back_once_the_head_reports_a_check() {
         "{missing_pass}"
     );
     assert!(fx.retries(&unrecorded.run).is_empty(), "{missing_pass}");
+}
+
+fn base_chase_exhausted_stop_is_never_handed_back() {
+    let fx = fixture();
+    let leaf = fx.delivered_leaf(10679, "done", Shelf::Review, LeafEnd::HeldBaseChaseStop);
+    let drain = fx.drain();
+    fx.step(&drain, 0, "adopt_orphans", JobRunState::Success, None);
+    for state in ["red", "pending", "green"] {
+        match state {
+            "red" => fx.blocked(
+                &leaf,
+                "published-head",
+                "orbit-bot",
+                false,
+                &["Test shard 13"],
+            ),
+            "pending" => fx.report_required_checks(
+                &leaf,
+                "published-head",
+                "orbit-bot",
+                &["Check"],
+                &["Test shard 13"],
+            ),
+            _ => fx.report_required_checks(
+                &leaf,
+                "published-head",
+                "orbit-bot",
+                &["Check", "Test shard 13"],
+                &[],
+            ),
+        }
+        let pass = fx.pass(&drain, "done", true);
+        assert_eq!(
+            repair_skip(&pass, &leaf.task).as_deref(),
+            Some("base_chase_exhausted"),
+            "{pass}"
+        );
+        assert!(started(&pass, &leaf.task).is_none(), "{pass}");
+        assert!(fx.retries(&leaf.run).is_empty(), "{pass}");
+        match orbit_core::app::run::start_task_pr_auto_fix(
+            &fx.runtime,
+            &leaf.task,
+            true,
+            Some("dashboard"),
+        ) {
+            Err(orbit_core::app::run::TaskAutoFixError::Refused(refusal)) => {
+                assert_eq!(refusal.reason(), "base_chase_exhausted")
+            }
+            other => panic!("expected base-chase refusal, got {other:?}"),
+        }
+    }
 }
 
 fn auto_fix_stop_waits_for_green_on_published_head_then_resumes_completion() {
@@ -503,7 +559,7 @@ fn a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red() {
     // eligible: the same identity guard passes when the audit links the head.
     let audited_head = "audited-head";
     orbit_core::app::audit::record_audit_event(
-        &fx.runtime,
+        fx.runtime.stored(),
         &orbit_store::contract::AuditEventInsertParams {
             execution_id: format!("audit-pr-refresh-{}", red.number),
             command: "pr_refresh".to_string(),
@@ -515,7 +571,13 @@ fn a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red() {
             status: orbit_types::telemetry::AuditEventStatus::Success,
             exit_code: 0,
             duration_ms: 0,
-            working_directory: fx.runtime.paths().repo_root.to_string_lossy().into_owned(),
+            working_directory: fx
+                .runtime
+                .base()
+                .paths()
+                .repo_root
+                .to_string_lossy()
+                .into_owned(),
             arguments_json: Some(
                 serde_json::json!({
                     "step": "pr_refresh",
@@ -535,7 +597,7 @@ fn a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red() {
             host: None,
             pid: std::process::id(),
             session_id: None,
-            workspace_id: Some(fx.runtime.workspace_id().unwrap()),
+            workspace_id: Some(fx.runtime.base().workspace_id().unwrap()),
             caller_machine_id: None,
             caller_machine_name: None,
             process_machine_id: None,
@@ -561,6 +623,7 @@ fn a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red() {
 
 crate::scenario_table!(
     held_handback_scenarios,
+    base_chase_exhausted_stop_is_never_handed_back,
     a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red,
     auto_fix_stop_waits_for_green_on_published_head_then_resumes_completion,
     held_delivery_leaves_are_handed_back_to_completion,

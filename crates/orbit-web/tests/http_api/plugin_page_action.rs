@@ -86,7 +86,7 @@ fn write_source(fixture: &Fixture, actions: &str) -> (PathBuf, PathBuf) {
 
 fn add(fixture: &Fixture, source: &Path, force: bool) {
     plugin::add_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().unwrap(),
         &PluginAddOptions {
             force,
@@ -98,7 +98,7 @@ fn add(fixture: &Fixture, source: &Path, force: bool) {
 
 fn enable(fixture: &Fixture) {
     plugin::enable_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         NS,
         &PluginEnableOptions {
             grants: vec!["unsandboxed".into()],
@@ -166,7 +166,7 @@ fn run_count(control: &Path) -> usize {
 /// The action rows, newest first.
 fn action_rows(fixture: &Fixture) -> Vec<AuditEvent> {
     orbit_core::app::audit::list_audit_events_with_kind(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         None,
         Some("plugin.page_action".into()),
@@ -305,7 +305,7 @@ fn an_action_runs_once_only_with_a_confirmation_for_its_exact_input() {
             assert_rows_carry_session_plugin_and_tool(&rows);
             // The tool call itself is audited with the web session too.
             let tool_rows = orbit_core::app::audit::list_audit_events_with_kind(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 None,
                 Some("acts.mutate".into()),
                 None,

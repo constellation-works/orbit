@@ -28,6 +28,7 @@ pub const CANONICAL_HOMEBREW_FORMULA: &str = "constellation-works/tap/orbit";
 /// machine set up before the move has installed — its Cellar keg shares the
 /// canonical formula's short name, so the two conflict rather than
 /// coexisting.
+// compat-until: 2026-10-09 (76e2839ee176, ORB-12013)
 pub const LEGACY_HOMEBREW_FORMULA: &str = "danieljhkim/tap/orbit";
 
 /// `brew list` reads the Cellar; one that takes longer is wedged, and the

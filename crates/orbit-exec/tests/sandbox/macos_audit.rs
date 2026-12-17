@@ -202,6 +202,23 @@ fn compiled_codex_profile_reads_public_ca_material_but_not_private_credentials()
     std::fs::create_dir_all(&ssh).expect("synthetic ssh directory");
     let private_key = ssh.join("id_fixture");
     std::fs::write(&private_key, "private fixture").expect("write synthetic private key");
+    let home = fixture.home.path();
+    let browser_files = [
+        home.join("Library/Application Support/Microsoft Edge"),
+        home.join("Library/Safari"),
+        home.join("Library/Containers/com.apple.Safari"),
+        home.join("Library/Application Support/Arc"),
+        home.join("Library/Application Support/Google/Chrome Beta"),
+        home.join("Library/Application Support/Google/Chrome Canary"),
+    ]
+    .map(|root| {
+        std::fs::create_dir_all(&root).expect("synthetic browser profile");
+        let file = root.join("marker");
+        std::fs::write(&file, "private fixture").expect("write browser marker");
+        file
+    });
+    let sibling = home.join("Library/Application Support/other.conf");
+    std::fs::write(&sibling, "unrelated settings").expect("write sibling settings");
     // `/etc` is an alias of `/private/etc` on macOS. `sandbox-exec` evaluates
     // file predicates against the resolved path, so use the same canonical
     // spelling for the probe and its explicit deny. This direct compiler test
@@ -230,7 +247,14 @@ fn compiled_codex_profile_reads_public_ca_material_but_not_private_credentials()
         can_read_under_profile(&profile_text, &public_ca),
         "Codex must be able to read the public CA file selected by its child environment"
     );
-    for private in [&fixture.credential, &private_key] {
+    assert!(
+        can_read_under_profile(&profile_text, &sibling),
+        "settings beside a browser profile must stay readable"
+    );
+    for private in [&fixture.credential, &private_key]
+        .into_iter()
+        .chain(&browser_files)
+    {
         assert!(
             !can_read_under_profile(&profile_text, private),
             "private credential must stay denied: {}",

@@ -4,7 +4,6 @@
 
 use isolated_cli_fixture::Fixture;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -26,9 +25,10 @@ fn recheck_blocked_cli_previews_and_requeues_only_cleared_launchers_without_exec
     let fixture = Fixture::new();
     let shown = fixture.json(&["workspace", "show", "--format", "json"]);
     let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
-    let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-        .unwrap()
-        .with_actor(ActorIdentity::human("isolated-recheck-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("isolated-recheck-fixture"),
+    );
     let marker = fixture._temp.path().join("launcher-executed");
     let launcher = fixture._temp.path().join("fixture-launcher");
     let escaped_marker = marker.to_string_lossy().replace('\'', "'\"'\"'");
@@ -119,7 +119,7 @@ fn recheck_blocked_cli_previews_and_requeues_only_cleared_launchers_without_exec
         "missing launcher block is untouched"
     );
     assert_eq!(read(&ids[2]), before[2], "task failure is untouched");
-    let history = task::get_task_history(&runtime, &ids[0]).unwrap();
+    let history = task::get_task_history(runtime.stored(), &ids[0]).unwrap();
     let note = history.last().unwrap();
     assert_eq!(note.event, "infra_block_cleared");
     assert!(
@@ -141,7 +141,9 @@ fn recheck_blocked_cli_previews_and_requeues_only_cleared_launchers_without_exec
     );
     assert_eq!(read(&ids[0]), after);
     assert_eq!(
-        task::get_task_history(&runtime, &ids[0]).unwrap().len(),
+        task::get_task_history(runtime.stored(), &ids[0])
+            .unwrap()
+            .len(),
         history.len()
     );
     assert!(

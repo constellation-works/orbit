@@ -6,6 +6,8 @@ use orbit_types::task::{DecisionRequest, DecisionRequestState, TaskStatus};
 use orbit_types::workflow::ResidentWakeItems;
 use std::collections::BTreeMap;
 
+pub(super) const CONDITION_BASELINE_EVENT: &str = "resident_condition_baseline";
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ResidentWakeItemKey {
     Mandate,
@@ -14,6 +16,15 @@ pub(super) enum ResidentWakeItemKey {
     Watch,
     Comments,
     Notices,
+    /// Qualifying attention at the last sweep read. Never a wake item on its
+    /// own: only a sweep coinciding with the heartbeat compares it.
+    Attention,
+    /// One qualifying attention condition (`attention:<kind>:<subject>`) that
+    /// stood for the hold, valued by the item's fingerprint.
+    AttentionCondition {
+        kind: String,
+        subject: String,
+    },
     Notice(OrbitId),
     ShiftAnswers(String),
     AddressedDecisions(String),
@@ -22,7 +33,7 @@ pub(super) enum ResidentWakeItemKey {
 }
 
 impl ResidentWakeItemKey {
-    fn from_legacy(key: String) -> Self {
+    pub(super) fn from_legacy(key: String) -> Self {
         match key.as_str() {
             "mandate" => Self::Mandate,
             "authority" => Self::Authority,
@@ -30,6 +41,7 @@ impl ResidentWakeItemKey {
             "watch" => Self::Watch,
             "comments" => Self::Comments,
             "notices" => Self::Notices,
+            "attention" => Self::Attention,
             _ => {
                 if let Some(id) = key.strip_prefix("task:") {
                     Self::Task(id.to_owned())
@@ -39,6 +51,15 @@ impl ResidentWakeItemKey {
                     Self::ShiftAnswers(seat.to_owned())
                 } else if let Some(seat) = key.strip_prefix("addressed_decisions:") {
                     Self::AddressedDecisions(seat.to_owned())
+                } else if let Some(rest) = key.strip_prefix("attention:")
+                    && let Some((kind, subject)) = rest.split_once(':')
+                    && !kind.is_empty()
+                    && !subject.is_empty()
+                {
+                    Self::AttentionCondition {
+                        kind: kind.to_owned(),
+                        subject: subject.to_owned(),
+                    }
                 } else {
                     Self::Unknown(key)
                 }
@@ -46,7 +67,7 @@ impl ResidentWakeItemKey {
         }
     }
 
-    fn to_legacy(&self) -> String {
+    pub(super) fn to_legacy(&self) -> String {
         match self {
             Self::Mandate => "mandate".into(),
             Self::Authority => "authority".into(),
@@ -54,6 +75,8 @@ impl ResidentWakeItemKey {
             Self::Watch => "watch".into(),
             Self::Comments => "comments".into(),
             Self::Notices => "notices".into(),
+            Self::Attention => "attention".into(),
+            Self::AttentionCondition { kind, subject } => format!("attention:{kind}:{subject}"),
             Self::Notice(id) => format!("notice:{id}"),
             Self::ShiftAnswers(seat) => format!("shift_answers:{seat}"),
             Self::AddressedDecisions(seat) => format!("addressed_decisions:{seat}"),
@@ -173,9 +196,19 @@ enum ResidentWakeItem {
     Opaque(String),
 }
 
+/// Full held-condition snapshot, stored separately from the capped grant.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct ConditionBaseline {
+    pub(super) cycle: String,
+    pub(super) items: BTreeMap<String, String>,
+}
+
 /// What a cycle reacts to, including the retained baseline of earlier cycles.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct ResidentWakeObservation(BTreeMap<ResidentWakeItemKey, ResidentWakeItem>);
+pub(super) struct ResidentWakeObservation(
+    BTreeMap<ResidentWakeItemKey, ResidentWakeItem>,
+    Option<BTreeMap<String, String>>,
+);
 
 impl ResidentWakeObservation {
     pub(super) fn from_legacy(items: ResidentWakeItems) -> Self {
@@ -192,6 +225,7 @@ impl ResidentWakeObservation {
                     (key, item)
                 })
                 .collect(),
+            None,
         )
     }
 
@@ -222,21 +256,124 @@ impl ResidentWakeObservation {
     }
 
     /// Existing item changes always count. Tasks joining or leaving the set
-    /// of subjects count only when a new one is blocked or in review.
+    /// of subjects count only when a new one is blocked or in review. Held
+    /// attention conditions count when they appear or their fingerprint
+    /// changes, not when they clear. The sweep's attention digest is not an
+    /// item: see [`Self::attention`].
     pub(super) fn changed_since(&self, baseline: &Self) -> bool {
-        self.0.iter().any(|(key, item)| match baseline.0.get(key) {
-            Some(before) => before != item,
-            None => match item {
-                ResidentWakeItem::Task(task) => matches!(
-                    task.class,
-                    ResidentTaskWakeClass::Blocked | ResidentTaskWakeClass::Review
-                ),
-                ResidentWakeItem::Opaque(_) => true,
-            },
-        }) || baseline
+        let wake_key = |key: &&ResidentWakeItemKey| **key != ResidentWakeItemKey::Attention;
+        self.0
+            .iter()
+            .filter(|(key, _)| wake_key(key))
+            .any(|(key, item)| match (key, item) {
+                (
+                    ResidentWakeItemKey::AttentionCondition { .. },
+                    ResidentWakeItem::Opaque(fingerprint),
+                ) => baseline.condition_fingerprint(key) != Some(fingerprint.as_str()),
+                _ => match baseline.0.get(key) {
+                    Some(before) => before != item,
+                    None => match item {
+                        ResidentWakeItem::Task(task) => matches!(
+                            task.class,
+                            ResidentTaskWakeClass::Blocked | ResidentTaskWakeClass::Review
+                        ),
+                        ResidentWakeItem::Opaque(_) => true,
+                    },
+                },
+            })
+            || baseline.0.keys().filter(wake_key).any(|key| {
+                !matches!(
+                    key,
+                    ResidentWakeItemKey::Task(_) | ResidentWakeItemKey::AttentionCondition { .. }
+                ) && !self.0.contains_key(key)
+            })
+    }
+
+    /// Whether `other` carries no change from `self` that should keep an
+    /// unchanged heartbeat from skipping: all non-condition wake items match
+    /// exactly, and every condition item present in `other` matches `self`
+    /// (a cleared condition does not force a model cycle). Leaves out the
+    /// sweep's attention digest.
+    pub(super) fn same_items_as(&self, other: &Self) -> bool {
+        let non_condition = |observation: &Self| {
+            observation
+                .0
+                .iter()
+                .filter(|(key, _)| {
+                    !matches!(
+                        key,
+                        ResidentWakeItemKey::Attention
+                            | ResidentWakeItemKey::AttentionCondition { .. }
+                    )
+                })
+                .map(|(key, item)| (key.clone(), item.clone()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        if non_condition(self) != non_condition(other) {
+            return false;
+        }
+        other
             .0
-            .keys()
-            .any(|key| !matches!(key, ResidentWakeItemKey::Task(_)) && !self.0.contains_key(key))
+            .iter()
+            .filter(|(key, _)| matches!(key, ResidentWakeItemKey::AttentionCondition { .. }))
+            .all(|(key, item)| match item {
+                ResidentWakeItem::Opaque(fingerprint) => {
+                    self.condition_fingerprint(key) == Some(fingerprint)
+                }
+                _ => self.0.get(key) == Some(item),
+            })
+    }
+
+    /// The recorded fingerprint of one condition wake item, when present.
+    pub(super) fn condition_fingerprint(&self, key: &ResidentWakeItemKey) -> Option<&str> {
+        if let Some(items) = &self.1 {
+            return items.get(&key.to_legacy()).map(String::as_str);
+        }
+        match self.0.get(key)? {
+            ResidentWakeItem::Opaque(fingerprint) => Some(fingerprint.as_str()),
+            ResidentWakeItem::Task(_) => None,
+        }
+    }
+
+    pub(super) fn condition_baseline(&self) -> Option<&BTreeMap<String, String>> {
+        self.1.as_ref()
+    }
+
+    /// Every held condition this baseline recorded, as `(legacy key,
+    /// fingerprint)`: the full snapshot when one was stored, else the
+    /// condition items of the capped grant.
+    pub(super) fn condition_entries(&self) -> BTreeMap<String, String> {
+        if let Some(items) = &self.1 {
+            return items.clone();
+        }
+        self.0
+            .iter()
+            .filter_map(|(key, item)| match (key, item) {
+                (
+                    ResidentWakeItemKey::AttentionCondition { .. },
+                    ResidentWakeItem::Opaque(fingerprint),
+                ) => Some((key.to_legacy(), fingerprint.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The digest of the qualifying attention the last sweep read saw, when
+    /// one was recorded.
+    pub(super) fn attention(&self) -> Option<&str> {
+        match self.0.get(&ResidentWakeItemKey::Attention)? {
+            ResidentWakeItem::Opaque(digest) => Some(digest),
+            ResidentWakeItem::Task(_) => None,
+        }
+    }
+
+    pub(super) fn set_condition_baseline(&mut self, items: BTreeMap<String, String>) {
+        self.1 = Some(items);
+    }
+
+    /// Record the attention digest a sweep read saw, as the next sweep's baseline.
+    pub(super) fn set_attention(&mut self, digest: String) {
+        self.insert(ResidentWakeItemKey::Attention, digest);
     }
 
     pub(super) fn insert(&mut self, key: ResidentWakeItemKey, value: String) {

@@ -5,9 +5,9 @@ use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use super::super::config::Destination;
 use super::contracts::{DestinationProbe, DestinationSnapshot, RoutedSession};
 use super::discovery::snapshot_from_discovery_content;
+use crate::federated::config::Destination;
 
 /// In-process probe for the accepting machine: list and route through the same
 /// local [`crate::McpHost`] the v1 MCP surface uses, so local selectors never
@@ -127,28 +127,25 @@ impl RoutedSession for InProcessRoutedSession {
     }
 
     fn supports_tool_argument(&mut self, name: &str, argument: &str) -> Result<bool, OrbitError> {
-        if let Some(definitions) = self.inner.dynamic_mcp_tool_definitions()? {
-            return Ok(definitions.iter().any(|definition| {
-                definition.schema.name == name
-                    && definition
-                        .schema
-                        .parameters
-                        .iter()
-                        .any(|parameter| parameter.name == argument)
-            }));
-        }
-        Ok(self
-            .inner
-            .list_mcp_tool_definitions()?
-            .iter()
-            .any(|definition| {
-                definition.schema.name == name
-                    && definition
-                        .schema
-                        .parameters
-                        .iter()
-                        .any(|parameter| parameter.name == argument)
-            }))
+        let definitions = match self.inner.dynamic_mcp_tool_definitions()? {
+            Some(definitions) => definitions,
+            None => Arc::new(self.inner.list_mcp_tool_definitions()?),
+        };
+        let name = mcp_advertised_tool_name(name);
+        Ok(definitions.iter().any(|definition| {
+            mcp_advertised_tool_name(&definition.schema.name) == name
+                && (definition
+                    .schema
+                    .parameters
+                    .iter()
+                    .any(|parameter| parameter.name == argument)
+                    || definition
+                        .input_schema
+                        .as_ref()
+                        .and_then(|schema| schema.get("properties"))
+                        .and_then(|properties| properties.get(argument))
+                        .is_some())
+        }))
     }
 
     fn call_tool(
@@ -174,6 +171,7 @@ impl RoutedSession for InProcessRoutedSession {
         }
         destination_context.trace_id = call_context.trace_id;
         destination_context.self_reported_actor = call_context.self_reported_actor;
+        destination_context.agent_session = call_context.agent_session;
         // In-process hops carry the client name and session identity a remote
         // hop announces at initialize, so local destinations preserve caller
         // provenance and candidate-read gates.

@@ -8,19 +8,21 @@ use orbit_types::tool::{
     ToolSessionContext,
 };
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, HashMap},
-    sync::{Mutex, OnceLock},
-    time::{Duration, Instant},
-};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use super::source::{
     AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
     workspace_degraded,
 };
-use crate::OrbitRuntime;
+use super::stranded_repair::{StrandedRepair, stranded_repair};
 use crate::app::task;
-use crate::application::contracts::ToolInvocationPort;
+use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Base;
+use crate::runtime::Run;
+use crate::runtime::Stored;
+use crate::unit::host_label::fleet_label_hosts;
 
 const CI_BRANCH_RUN_LIMIT: usize = 100;
 
@@ -29,6 +31,50 @@ struct CachedRuns {
     base_branch: String,
     head_sha: String,
     runs: Vec<Value>,
+}
+
+/// An open CI repair task as the `ci_red` item reads it.
+#[derive(Clone)]
+struct RepairTask {
+    id: String,
+    meta: AttentionTask,
+    /// Set when no live host of the task's required OS can start it.
+    stranded: Option<StrandedRepair>,
+}
+
+/// The repair tasks for one query, found by the failing run's id or, when
+/// no task names that run, by its branch and workflow.
+///
+/// A creation identity is immutable and `ci-failure-sweep` folds a recurring
+/// failure into the open task without rewriting it, so a base that keeps
+/// landing fails under run ids the task never recorded. The branch and
+/// workflow its checks recorded still name the failing workflow.
+#[derive(Default)]
+struct RepairLookup {
+    by_run: BTreeMap<String, RepairTask>,
+    by_workflow: BTreeMap<(String, String), RepairTask>,
+}
+
+impl RepairLookup {
+    /// The task whose identity names `run_id`, else the first open task whose
+    /// checks failed `workflow` on `branch` — except that an OS-stranded
+    /// repair for the workflow outranks a non-stranded `run_id` match, so a
+    /// newer non-stranded repair cannot shadow the stranded alert.
+    fn find(&self, run_id: &str, branch: &str, workflow: &str) -> Option<&RepairTask> {
+        let by_run = self.by_run.get(run_id);
+        let by_workflow = self
+            .by_workflow
+            .get(&(branch.to_string(), workflow.to_string()));
+        match (by_run, by_workflow) {
+            (Some(run), Some(workflow))
+                if run.stranded.is_none() && workflow.stranded.is_some() =>
+            {
+                Some(workflow)
+            }
+            (Some(run), _) => Some(run),
+            (None, workflow) => workflow,
+        }
+    }
 }
 
 fn ci_cache() -> &'static Mutex<HashMap<String, CachedRuns>> {
@@ -53,7 +99,7 @@ fn parse_time(value: &Value) -> Option<DateTime<Utc>> {
 
 /// The workspace's git remote, when one is recognisable. A workspace with
 /// no remote (or no repository) contributes no `ci_red` and no degradation.
-fn workspace_remote(runtime: &OrbitRuntime) -> Option<String> {
+fn workspace_remote(runtime: &Base) -> Option<String> {
     let repo = git2::Repository::open(runtime.paths().repo_root.as_path()).ok()?;
     let remote = repo.config().ok()?.get_string("remote.origin.url").ok()?;
     let remote = remote.trim().to_string();
@@ -75,7 +121,7 @@ fn workspace_remote(runtime: &OrbitRuntime) -> Option<String> {
 /// behind it and must not shadow it. Empty when the remote-tracking ref
 /// has not been fetched; the caller degrades explicitly instead of
 /// treating a local or checked-out head as the current base head.
-fn base_head_sha(runtime: &OrbitRuntime, base_branch: &str) -> String {
+fn base_head_sha(runtime: &Base, base_branch: &str) -> String {
     let Ok(repo) = git2::Repository::open(runtime.paths().repo_root.as_path()) else {
         return String::new();
     };
@@ -87,7 +133,7 @@ fn base_head_sha(runtime: &OrbitRuntime, base_branch: &str) -> String {
 }
 
 fn call_provider(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     base_branch: &str,
     head_sha: &str,
@@ -190,19 +236,21 @@ fn call_provider(
     }
 }
 
-/// The repair-task lookup for one query: CI run id → the first open task
-/// (in listing order) whose creation identity names that run. Built once
-/// — one event-log read per open task — and reused for every red
-/// workflow, replacing the former per-workflow scan (R × M history reads).
-/// History reads settle a pending task commit, so the caller never builds
-/// this while one is pending; a shared-listing failure yields an empty
-/// lookup, as the former per-workflow read's failure yielded no repair.
+/// The repair-task lookup for one query, in task listing order: the first
+/// open task wins each key, unless a later OS-stranded repair displaces a
+/// non-stranded one. Built once — one event-log read per open task —
+/// and reused for every red workflow, replacing the former per-workflow scan
+/// (R × M history reads). History reads settle a pending task commit, so the
+/// caller never builds this while one is pending; a shared-listing failure
+/// yields an empty lookup, as the former per-workflow read's failure yielded
+/// no repair.
 fn build_repair_lookup(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     open_tasks: &SharedOpenTasks,
-) -> BTreeMap<String, (String, Option<AttentionTask>)> {
+    now: DateTime<Utc>,
+) -> RepairLookup {
     use orbit_types::task::CiFailureIdentity;
-    let mut lookup = BTreeMap::new();
+    let mut lookup = RepairLookup::default();
     let Ok(tasks) = open_tasks.get(runtime) else {
         return lookup;
     };
@@ -216,10 +264,32 @@ fn build_repair_lookup(
         let Ok(Some(identity)) = CiFailureIdentity::from_history(&history) else {
             continue;
         };
+        let repair = RepairTask {
+            id: task.id.to_string(),
+            meta: attention_task(task),
+            stranded: stranded_repair(task, || fleet_label_hosts(runtime), now),
+        };
+        // One open task wins each key, in listing (newest-first) order —
+        // except that an OS-stranded repair displaces a non-stranded one,
+        // so a newer non-stranded repair cannot shadow the stranded alert.
         for source in &identity.sources {
-            lookup
-                .entry(source.run_id.clone())
-                .or_insert_with(|| (task.id.clone(), Some(attention_task(task))));
+            let displaces = match lookup.by_run.get(&source.run_id) {
+                Some(existing) => existing.stranded.is_none() && repair.stranded.is_some(),
+                None => true,
+            };
+            if displaces {
+                lookup.by_run.insert(source.run_id.clone(), repair.clone());
+            }
+        }
+        for check in &identity.checks {
+            let key = (check.branch.clone(), check.workflow.clone());
+            let displaces = match lookup.by_workflow.get(&key) {
+                Some(existing) => existing.stranded.is_none() && repair.stranded.is_some(),
+                None => true,
+            };
+            if displaces {
+                lookup.by_workflow.insert(key, repair.clone());
+            }
         }
     }
     lookup
@@ -375,11 +445,11 @@ pub(super) fn read_ci_attention(
             .insert("ci_red".into(), started.elapsed().as_micros());
         return;
     }
-    if workspace_remote(runtime).is_none() {
+    if workspace_remote(runtime.base()).is_none() {
         return;
     }
-    let base_branch = runtime.workspace_base_branch().to_string();
-    let head_sha = base_head_sha(runtime, &base_branch);
+    let base_branch = runtime.base().workspace_base_branch().to_string();
+    let head_sha = base_head_sha(runtime.base(), &base_branch);
     if head_sha.is_empty() {
         // No fetched remote-tracking head: freshness is unknown, so no
         // run can be shown to be on the current base head. Degrade
@@ -473,9 +543,9 @@ pub(super) fn read_ci_attention(
     // A pending task commit makes the repair-task association
     // unavailable: history reads would settle it. The CI evidence itself
     // is still safe to report, degraded explicitly below.
-    let pending_commit = super::source::pending_commit_message(runtime);
+    let pending_commit = super::source::pending_commit_message(runtime.stored());
     let mut repair_lookup_degraded = false;
-    let mut repair_lookup: Option<BTreeMap<String, (String, Option<AttentionTask>)>> = None;
+    let mut repair_lookup: Option<RepairLookup> = None;
     for (workflow_key, run) in newest_by_workflow {
         let conclusion = value_string(&run["conclusion"]);
         if conclusion != "failure" && conclusion != "timed_out" {
@@ -513,27 +583,45 @@ pub(super) fn read_ci_attention(
         let repair = if run_id.is_empty() || pending_commit.is_some() {
             None
         } else {
-            let lookup =
-                repair_lookup.get_or_insert_with(|| build_repair_lookup(runtime, open_tasks));
-            lookup.get(&run_id).cloned()
+            let lookup = repair_lookup
+                .get_or_insert_with(|| build_repair_lookup(runtime.stored(), open_tasks, now));
+            lookup.find(&run_id, &base_branch, &workflow).cloned()
         };
-        let (next, refs_task, task_meta) = if let Some((task_id, task_meta)) = &repair {
-            (
-                AttentionNext {
-                    summary: "Inspect the CI repair task".into(),
-                    tool: Some("orbit.task.show".into()),
-                    input: Some(json!({"id": task_id, "workspace": workspace.id})),
-                    command: format!(
-                        "orbit --workspace '{}' task show {}",
-                        workspace.id.replace('\'', "'\\''"),
-                        task_id
+        let stranded = repair.as_ref().and_then(|repair| repair.stranded.clone());
+        let (next, refs_task, task_meta) = if let Some(repair) = &repair {
+            let task_id = &repair.id;
+            let show = AttentionNext {
+                summary: "Inspect the CI repair task".into(),
+                tool: Some("orbit.task.show".into()),
+                input: Some(json!({"id": task_id, "workspace": workspace.id})),
+                command: format!(
+                    "orbit --workspace '{}' task show {}",
+                    workspace.id.replace('\'', "'\\''"),
+                    task_id
+                ),
+                needs: Vec::new(),
+                also: Vec::new(),
+            };
+            let next = match &stranded {
+                Some(stranded) => AttentionNext {
+                    summary: format!(
+                        "Start a drain on a {} host to run the stranded repair task {task_id}, or escalate it",
+                        stranded.required_os_label()
                     ),
+                    tool: Some("orbit.workflow".into()),
+                    input: Some(json!({
+                        "action": "auto",
+                        "mode": "start",
+                        "for_seconds": 86_400,
+                        "workspace": workspace.id,
+                    })),
+                    command: "orbit run auto --for 24h".into(),
                     needs: Vec::new(),
-                    also: Vec::new(),
+                    also: vec![show],
                 },
-                Some(task_id.clone()),
-                task_meta.clone(),
-            )
+                None => show,
+            };
+            (next, Some(task_id.clone()), Some(repair.meta.clone()))
         } else {
             (
                 AttentionNext {
@@ -559,6 +647,13 @@ pub(super) fn read_ci_attention(
             format!("CI workflow {workflow} failed on {base_branch}")
         } else {
             title
+        };
+        let reason = match &stranded {
+            Some(stranded) => format!(
+                "{reason}; repair {} waits for {} and none is serving",
+                stranded.task_id, stranded.waits_for
+            ),
+            None => reason,
         };
         let mut item = AttentionItem {
             id: cursor::attention_item_id(
@@ -590,10 +685,15 @@ pub(super) fn read_ci_attention(
             next,
             fingerprint: String::new(),
         };
-        item.fingerprint = cursor::attention_fingerprint(
-            &item,
-            json!({"workflow": workflow, "run_id": run_id, "conclusion": conclusion}),
-        );
+        let mut fingerprint_state =
+            json!({"workflow": workflow, "run_id": run_id, "conclusion": conclusion});
+        if let Some(stranded) = &stranded {
+            // The task id, not its age: the item re-surfaces when a stranded
+            // repair appears or changes, not on every read as the wait grows.
+            item.detail["os_stranded_repair"] = stranded.detail();
+            fingerprint_state["os_stranded_repair"] = json!(stranded.task_id);
+        }
+        item.fingerprint = cursor::attention_fingerprint(&item, fingerprint_state);
         candidates.items.push(item);
     }
     candidates

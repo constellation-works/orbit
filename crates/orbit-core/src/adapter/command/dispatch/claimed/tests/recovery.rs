@@ -33,18 +33,19 @@ use std::sync::atomic::AtomicBool;
 use tempfile::TempDir;
 
 use super::review::{FOLLOWER, GET, OWNER, Owner, PUT, TASK};
-use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::brokered::RunDispatch;
 use crate::adapter::command::dispatch::claimed::owner::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
 };
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
-use crate::application::test_support::{admission_receipt, admission_request};
+use crate::composition::tests::fixture::{admission_receipt, admission_request};
+use crate::runtime::Run;
 use crate::runtime::plugin::broker::{
     BrokerDispatch, BrokerRequest, EntryPoint, PeerAnchor, PluginBroker,
 };
 
 const SHOW: &str = "orbit.task.show";
+
 const OWNER_WORKSPACE: &str = "ws_owner";
 
 /// The gate's artifacts final recovery reads, with the bytes the owner holds.
@@ -66,9 +67,9 @@ pub(super) struct Leaf {
     worktree: PathBuf,
     pub(super) owner: Arc<Owner>,
     /// The follower's runtime without the claim's binding, for host records.
-    host: OrbitRuntime,
+    host: Run,
     /// The follower's runtime bound to the claim, as its step runner is.
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) binding: WorkerInvocation,
     destination: PullDestination,
     request_id: String,
@@ -94,10 +95,11 @@ impl Leaf {
         std::fs::create_dir_all(&global_root).unwrap();
         std::fs::create_dir_all(worktree.join(".orbit/tmp")).unwrap();
         let worktree = worktree.canonicalize().unwrap();
-        let host = OrbitRuntime::from_roots(&global_root, &worktree.join(".orbit"))
-            .unwrap()
-            .with_automation_machine_identity(Some(FOLLOWER.into()));
-        let jobs = host.stores().jobs();
+        let host = crate::runtime::with_automation_machine_identity(
+            crate::composition::from_roots(&global_root, &worktree.join(".orbit")).unwrap(),
+            Some(FOLLOWER.into()),
+        );
+        let jobs = host.stored().stores().jobs();
         let drain = jobs
             .insert_job_run(
                 "workspace_pull_pipeline",
@@ -108,7 +110,7 @@ impl Leaf {
             )
             .unwrap();
         crate::app::run::write_run_state(
-            &host,
+            host.stored(),
             &drain.run_id,
             &PipelineState::new(drain.run_id.clone(), drain.job_id.clone(), json!({})),
         )
@@ -198,7 +200,7 @@ impl Leaf {
         let leaf = record.leaf_run_id.clone().expect("the leaf run");
         let run = jobs.get_job_run(&leaf).unwrap().expect("the leaf record");
         crate::app::run::write_run_state(
-            &host,
+            host.stored(),
             &leaf,
             &PipelineState::new(leaf.clone(), run.job_id.clone(), json!({})),
         )
@@ -221,10 +223,9 @@ impl Leaf {
         for (path, bytes) in REVIEW_EVIDENCE {
             owner.hold(path, bytes.as_bytes());
         }
-        let runtime = host
-            .clone()
-            .with_worker_invocation(binding.clone(), owner.clone())
-            .unwrap();
+        let runtime =
+            crate::runtime::with_worker_invocation(host.clone(), binding.clone(), owner.clone())
+                .unwrap();
         let fixture = Self {
             _root: root,
             global_root,
@@ -242,11 +243,21 @@ impl Leaf {
         fixture
     }
 
+    pub(super) fn serve_run(&self, runtime: &Run, run: PluginBrokerRun) -> PluginBroker {
+        let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run.clone()));
+        let broker = PluginBroker::start(&self.global_root, &run.run_id, dispatch).unwrap();
+        broker.bind_anchor(PeerAnchor::Ancestor(
+            process_start_key(std::process::id()).unwrap(),
+        ));
+        broker
+    }
+
     /// Record the leaf's final recovery as admitted for its failed step, the
     /// way admission writes it, and decided when `decision` is given.
     fn set_recovery(&self, decision: Option<FinalRecoveryDecision>) {
         let leaf = self.leaf.clone();
         self.host
+            .stored()
             .stores()
             .jobs()
             .update_run_state(&self.leaf, &mut |_, state| {
@@ -273,6 +284,7 @@ impl Leaf {
 
     pub(super) fn advance(&self, mutation: LocalPullMutation) {
         self.host
+            .stored()
             .stores()
             .jobs()
             .mutate_local_pull(&self.destination, &self.request_id, &mutation)
@@ -309,15 +321,6 @@ impl Leaf {
                 proc_disallowed_programs: None,
             },
         }
-    }
-
-    pub(super) fn serve_run(&self, runtime: &OrbitRuntime, run: PluginBrokerRun) -> PluginBroker {
-        let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run.clone()));
-        let broker = PluginBroker::start(&self.global_root, &run.run_id, dispatch).unwrap();
-        broker.bind_anchor(PeerAnchor::Ancestor(
-            process_start_key(std::process::id()).unwrap(),
-        ));
-        broker
     }
 
     pub(super) fn serve(&self, activity: &str) -> PluginBroker {
@@ -524,7 +527,7 @@ fn a_claimed_leafs_final_recovery_reads_its_review_evidence_and_delivery_through
     );
 
     let rows = crate::app::audit::list_audit_events(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         Some(GET.to_string()),
         None,
@@ -659,11 +662,12 @@ fn final_recovery_reads_nothing_of_another_task_or_workspace() {
         owner_destination: format!("{OWNER}/ws_other"),
         ..fixture.binding.clone()
     };
-    let runtime = fixture
-        .host
-        .clone()
-        .with_worker_invocation(foreign.clone(), fixture.owner.clone())
-        .unwrap();
+    let runtime = crate::runtime::with_worker_invocation(
+        fixture.host.clone(),
+        foreign.clone(),
+        fixture.owner.clone(),
+    )
+    .unwrap();
     let broker = fixture.serve_run(&runtime, fixture.run(FINAL_RECOVERY_ACTIVITY));
     for (name, input) in [
         (GET, json!({"id": TASK, "path": REVIEW_REPORT_ARTIFACT})),
@@ -716,6 +720,7 @@ fn final_recovery_reads_only_while_its_leaf_and_recovery_are_live() {
 
     let broker = fixture.serve(FINAL_RECOVERY_ACTIVITY);
     fixture.set_recovery(Some(FinalRecoveryDecision::Escalate {
+        act: None,
         diagnosis: "decided".into(),
         human_action: "look".into(),
         summary: None,
@@ -734,6 +739,7 @@ fn final_recovery_reads_only_while_its_leaf_and_recovery_are_live() {
     read(&fixture, &broker).expect("an undecided recovery reads");
     fixture
         .host
+        .stored()
         .stores()
         .jobs()
         .finalize_job_run(&fixture.leaf, JobRunState::Failed, Utc::now(), None)

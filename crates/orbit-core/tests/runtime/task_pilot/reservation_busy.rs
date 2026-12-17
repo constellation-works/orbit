@@ -85,6 +85,7 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
     );
     let reservation_path = workspace
         .runtime
+        .base()
         .paths()
         .state_dir
         .join("task-pilot-reservations.json");
@@ -111,6 +112,7 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
@@ -209,10 +211,11 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
 
     // A genuine reservation write error still fails. Read access remains
     // available, so this reaches reserve rather than failing discovery.
-    let state_dir = workspace.runtime.paths().state_dir.clone();
+    let state_dir = workspace.runtime.base().paths().state_dir.clone();
     let permissions = std::fs::metadata(&state_dir).unwrap().permissions();
     std::fs::set_permissions(&state_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let failed = orbit_core::test_support::EngineHost::new(&workspace.runtime).run_deterministic(
+    let failed = orbit_core::test_support::EngineHost::new(&workspace.runtime)
+        .run_deterministic(
         "prepare_task_pilot", &json!({}),
         &json!({"task_ids": [free.id], "workspace_path": workspace.repo, "base_branch": "main", "run_id": waiter}),
         ToolContext::default(),
@@ -226,8 +229,14 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
         "{error}"
     );
     assert_eq!(std::fs::read_to_string(&calls).unwrap(), "");
-    assert_eq!(task::get_task(&workspace.runtime, &held.id).unwrap(), held);
-    assert_eq!(task::get_task(&workspace.runtime, &free.id).unwrap(), free);
+    assert_eq!(
+        task::get_task(workspace.runtime.stored(), &held.id).unwrap(),
+        held
+    );
+    assert_eq!(
+        task::get_task(workspace.runtime.stored(), &free.id).unwrap(),
+        free
+    );
 
     // The state scheduler must observe the held member afresh, rather than
     // certifying a missing assessment as a permanent failure at this material.

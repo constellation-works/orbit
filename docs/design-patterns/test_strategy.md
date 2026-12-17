@@ -2,6 +2,7 @@
 type: pattern
 summary: "Boundary-First Testing: integration, golden and e2e by default; unit tests by exception"
 last_validated: 2026-11-15
+created_date: 2026-10-03
 ---
 # Boundary-First Testing
 
@@ -11,9 +12,9 @@ Gate time is a finite budget. Optimize the suite for the critical failures it ca
 
 ## Quality and the 400-second budget
 
-The complete **Check / Clippy / Test** CI job must finish in **at most 400 seconds of elapsed wall time at p90 over PR runs**. Measure from the job's start to completion, including setup, compilation, checks, linting, tests and required capability checks. Report queue wait separately: the wait before the Check job starts, and the part of its elapsed time the awaited jobs spent queued after it started. The workspace tests run in separate jobs (a test build and parallel nextest shards, [development reference](../development/hosted-ci.md#hosted-ci)) that the Check job waits for, so its elapsed time covers them, including their runners' queue wait. Its `ci-await:` lines give each awaited job's start and completion.
+The complete **Check / Clippy / Test** CI job must finish in **at most 400 seconds of elapsed wall time at p90 over PR runs**. Measure from the job's start to completion, including setup, compilation, checks, linting, tests and required capability checks. Report queue wait separately: the wait before the Check job starts, and the part of its elapsed time the awaited jobs spent queued after it started. The workspace tests run in separate jobs (a test build and parallel nextest shards, [development reference](../development/hosted-ci.md#how-a-pull-request-run-splits-across-jobs)) that the Check job waits for, so its elapsed time covers them, including their runners' queue wait. Its `ci-await:` lines give each awaited job's start and completion.
 
-A pull request usually tests only the affected crates and the always-run security and recovery crates, but the classifier selects `full` and tests every crate when affected selection cannot establish coverage, such as for workspace-level or otherwise unclassified paths, an incomplete file listing or a selection error ([PR test selection](../development/hosted-ci.md#pr-test-selection)). After a merge, the `agent-main` push runs the full suite unless it can reuse existing proof: it skips tests only when the pushed tree exactly matches the merged PR head and that head's successful `Check / Clippy / Test` run selected `full`. A Markdown-only delta from a successfully checked `before` commit may separately use the docs-guards mode. An affected-only PR result, a changed merge tree or missing full-coverage evidence makes the post-merge push run the full suite ([change-scope modes](../development/hosted-ci.md#hosted-ci)).
+A pull request usually tests only the affected crates and the always-run security and recovery crates, but the classifier selects `full` and tests every crate when affected selection cannot establish coverage, such as for workspace-level or otherwise unclassified paths, an incomplete file listing or a selection error ([PR test selection](../development/hosted-ci.md#pr-test-selection)). After a merge, the `agent-main` push runs the full suite unless it can reuse existing proof: it skips tests only when the pushed tree exactly matches the merged PR head and that head's successful `Check / Clippy / Test` run selected `full`. A Markdown-only delta from a successfully checked `before` commit may separately use the docs-guards mode. An affected-only PR result, a changed merge tree or missing full-coverage evidence makes the post-merge push run the full suite ([change-scope modes](../development/hosted-ci.md#narrow-a-run-with-change-scope)).
 
 A local filtered run, a smaller test count or a sum of parallel testcase durations does not establish that the hosted job meets this budget. This is an acceptance requirement; documenting it does not claim the current suite already meets it.
 
@@ -66,9 +67,9 @@ Some suite waits are deadlines inside a debug `orbit` or dashboard child, where 
 
 Use timings and failure evidence to find the actual bottleneck: runner setup, compilation, linting, test execution, fixture startup, serial groups or teardown. Compare the same source selection, runner/build settings and cache conditions; retain failed and slow runs as evidence. Measure the full hosted job after changes as well as focused before/after costs. Fix flakes and hangs at their cause. Retries, artificial sleeps, hidden skips, weaker assertions, zero-test selections and omitted required checks cannot satisfy the budget.
 
-The nextest phase (in hosted CI, each shard job) runs on a 4-vCPU runner with every slot busy. Comparing per-test durations on fast and slow runners of that size showed that about a fifth of slot time does not scale with CPU speed: those tests wait on timers, deadlines, or child processes, so a core can sit idle while the slot stays taken. `scripts/cpu-utilisation.sh` reads the aggregate `cpu` line of `/proc/stat` immediately before and after that phase and prints one `cpu-util:` line to the job log. Busy time is user + nice + system + irq + softirq + steal. Idle and iowait are their own percentages of the counter delta, followed by the elapsed seconds and the `cpuN` count. A missing file, a counter that does not move, or a counter that steps backwards prints `unavailable` and leaves the test command's exit status unchanged.
+The nextest phase (in hosted CI, each shard job) runs on a 4-vCPU runner with every slot busy. Comparing per-test durations on fast and slow runners of that size showed that about a fifth of slot time does not scale with CPU speed: those tests wait on timers, deadlines, or child processes, so a core can sit idle while the slot stays taken. `scripts/build/cpu-utilisation.sh` reads the aggregate `cpu` line of `/proc/stat` immediately before and after that phase and prints one `cpu-util:` line to the job log. Busy time is user + nice + system + irq + softirq + steal. Idle and iowait are their own percentages of the counter delta, followed by the elapsed seconds and the `cpuN` count. A missing file, a counter that does not move, or a counter that steps backwards prints `unavailable` and leaves the test command's exit status unchanged.
 
-`.config/nextest.toml` profile `ci` sets `test-threads` to 6 and `retries` to 0. Six is two extra slots on the 4-vCPU runner: enough to overlap that wait-bound fraction, and short of doubling the CPU-bound tests. The profile inherits the default profile, so the group caps stay `stateful-runtime` 1, `task-contracts` 4, and `mcp-contracts` 8. `scripts/ci-guardrails.sh`, the hosted nextest shards and the Linux sandbox gate select it with `--profile ci`. A local run that does not pass `--profile ci` keeps the default profile, whose thread count is the logical CPU count. `NEXTEST_TEST_THREADS`, including the value `scripts/build-budget.py` exports from the host `test-threads` file, still overrides the profile.
+`.config/nextest.toml` profile `ci` sets `test-threads` to 6 and `retries` to 0. Six is two extra slots on the 4-vCPU runner: enough to overlap that wait-bound fraction, and short of doubling the CPU-bound tests. The profile inherits the default profile, so the group caps stay `stateful-runtime` 1, `task-contracts` 4, and `mcp-contracts` 8. `scripts/ci/ci-guardrails.sh`, the hosted nextest shards and the Linux sandbox gate select it with `--profile ci`. A local run that does not pass `--profile ci` keeps the default profile, whose thread count is the logical CPU count. `NEXTEST_TEST_THREADS`, including the value `scripts/build-budget.py` exports from the host `test-threads` file, still overrides the profile.
 
 The CI profile also gives priority 100 to the measured long tests, initially
 six: the `task_delivery::source_repair::published_completion_scenarios*` family (its eight carriers, matched by prefix),
@@ -126,7 +127,7 @@ build flags: no compile saving is attributed to this change. The 64-second
 critical-path goal is not demonstrated, and candidate hosted jobs and the
 latest-20 PR distribution remain outstanding through normal publication.
 
-`scripts/ci-guardrails.sh` arranges the full run around that phase. After formatting, the exclusive self-tests start one at a time at normal priority in their own lane. The repository-guard pool and the workflow test build run beside them in Linux's idle scheduling class, and both the pool and the lane join before any test runs. `test-ci-download-verified.py`, which waits out fixed delays for nearly all of its wall time, starts beside the pool outside its window and joins with it. nextest then runs the binaries listed from the folded test build (`--binaries-metadata`) without invoking Cargo. Production Clippy and documentation run beside it in Linux's idle scheduling class, on CPU time the tests leave idle, and join before the supply-chain gate. Workspace doctests are disabled (`[lib] doctest = false`), so no doctest phase runs; `scripts/check-doctest-fences.sh` instead fails any doc fence that rustdoc would run unless it is tagged `ignore`. Documentation runs under production Clippy's lint environment, so it reuses that pass's check of the workspace and only runs rustdoc. The Check job's dev and test profiles carry no debuginfo (`CARGO_PROFILE_DEV_DEBUG` and `CARGO_PROFILE_TEST_DEBUG` are `0` in `ci.yml`); the Coverage workflow in `coverage.yml` sets both to `0` too, because its source instrumentation embeds the coverage mapping without debug line tables. The `cpu-util:` line samples the whole host, so it includes that idle-class work. Every command that compiles workspace members after the folded build runs through `scripts/with-test-build-lint.sh`. Cargo fingerprints `RUSTC_WORKSPACE_WRAPPER` and `CLIPPY_ARGS`, so a nextest run without them recompiled every workspace member.
+`scripts/ci/ci-guardrails.sh` arranges the full run around that phase. After formatting, the exclusive self-tests start one at a time at normal priority in their own lane. The repository-guard pool and the workflow test build run beside them in Linux's idle scheduling class, and both the pool and the lane join before any test runs. `test-ci-download-verified.py`, which waits out fixed delays for nearly all of its wall time, starts beside the pool outside its window and joins with it. nextest then runs the binaries listed from the folded test build (`--binaries-metadata`) without invoking Cargo. Production Clippy and documentation run beside it in Linux's idle scheduling class, on CPU time the tests leave idle, and join before the supply-chain gate. Workspace doctests are disabled (`[lib] doctest = false`), so no doctest phase runs; `scripts/docs/check-doctest-fences.sh` instead fails any doc fence that rustdoc would run unless it is tagged `ignore`. Documentation runs under production Clippy's lint environment, so it reuses that pass's check of the workspace and only runs rustdoc. The Check job's dev and test profiles carry no debuginfo (`CARGO_PROFILE_DEV_DEBUG` and `CARGO_PROFILE_TEST_DEBUG` are `0` in `ci.yml`); the Coverage workflow in `coverage.yml` sets both to `0` too, because its source instrumentation embeds the coverage mapping without debug line tables. The `cpu-util:` line samples the whole host, so it includes that idle-class work. Every command that compiles workspace members after the folded build runs through `scripts/ci/with-test-build-lint.sh`. Cargo fingerprints `RUSTC_WORKSPACE_WRAPPER` and `CLIPPY_ARGS`, so a nextest run without them recompiled every workspace member.
 
 Timing evidence from 2026-10-17, in wall seconds from the `ci-guardrails-phase:` lines. The hosted column is a slow 4-vCPU runner (run 39042835730; Check job 1261 s, of which guardrails took 1214 s). The local columns ran the guardrails before and after this layout on one host pinned to four cores (`taskset -c 0-3`, `CARGO_INCREMENTAL=0`, after a source change to `orbit-common`), so they compare layouts rather than predict hosted time. The after column gives both samples.
 
@@ -183,7 +184,7 @@ The mean total fell from 387 to 337 s, about 13%. Three more candidate runs that
 
 A fourth pass on 2026-10-18 split the test gate across runners. The base Check job took 770 s on a hosted runner (run 39119665438): setup about 48 s, then guardrails 714 s, of which formatting 8, workflow test build 221 and nextest 480 at 95.5% CPU busy. Production Clippy, doctests and documentation overlapped nextest. The tests were CPU-bound on one runner, so the change runs them on several:
 
-- `Test build` compiles once and archives the test binaries. `Test shard 1/3` to `3/3` each run one nextest count partition from that archive. The Check job runs the checks without the test build and waits for those jobs ([development reference](../development/hosted-ci.md#hosted-ci)). A partition guard in the build job fails unless the three shards together select every test the full list selects, each exactly once. No test was retired, skipped, ignored, retried or weakened, and no time bound changed.
+- `Test build` compiles once and archives the test binaries. `Test shard 1/3` to `3/3` each run one nextest count partition from that archive. The Check job runs the checks without the test build and waits for those jobs ([development reference](../development/hosted-ci.md#how-a-pull-request-run-splits-across-jobs)). A partition guard in the build job fails unless the three shards together select every test the full list selects, each exactly once. No test was retired, skipped, ignored, retried or weakened, and no time bound changed.
 - nextest's count partitioning assigns tests round-robin within each binary, so the shards stay balanced as tests are added: 844, 828 and 817 tests, 433, 484 and 467 summed seconds in the sample below.
 
 The local samples ran on one host pinned to four cores (`taskset -c 0-3`, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, nextest profile `ci`). Other jobs shared the host. The full suite took 216 s of nextest wall time in one process: 2489 tests passed in 1259.6 summed seconds. From the archive, each shard ran alone on the same four cores in 72, 86 and 78 s, and all 2489 tests passed. The archive took 1–2 s after the folded build and the partition guard 12 s. On the same four cores, `ci-guardrails.sh --checks` took 273 s from a cold target. Formatting took 5 s. The guard pool and exclusive lane took 104 s, beside the idle-priority chain of production Clippy (155 s), doctests (103 s) and documentation (10 s). That sandbox could not lock the advisory database, so the supply-chain gate did not run there. Without the folded test build, the doctests compile the workspace libraries themselves. So the Check job's own chain, rather than the build and its shards, may set its elapsed time on some runners. If it does, the doctests are the next phase to move. The hosted after column is owed by the pull request and the following `agent-main` runs. Each shard uploads its JUnit report as `nextest-junit-k`, so the hosted per-test durations can be read from the run.
@@ -236,7 +237,7 @@ The critical path was the test build, then the slowest shard. The build job took
 
 Applied to each baseline run's last shard, these changes project a p90 of 539 s with queue wait and 450 s without, and a p50 of 419 s. The projection is not a measurement. The hosted after column is owed by the pull request and the next 10 PR runs, which must show p90 at most 600 s.
 
-The compiler-object cache contributed nothing on PRs: both jobs restored a 4 KiB weekly snapshot and reported 0 compile requests, because the rust-cache archives already hold the dependencies and sccache does not cache the clippy-driver calls that build the workspace members. It has since been removed, and pull requests restore the rust-cache archives without saving them ([compiler-cache runbook](../runbooks/RB-05-compiler-cache.md#ordinary-linux-ci)). Locally the folded Clippy lint added about 4 s to an 85 s workspace test build, so moving it to the Check job would save little. No test was retired, consolidated, skipped, retried or weakened, and the shard count and job names are unchanged. Count partitioning still leaves shard 1 about 10 s behind the others; rebalancing it from the shards' `nextest-junit-k` per-test durations is the next lever if the hosted sample misses the budget.
+The compiler-object cache contributed nothing on PRs: both jobs restored a 4 KiB weekly snapshot and reported 0 compile requests, because the rust-cache archives already hold the dependencies and sccache does not cache the clippy-driver calls that build the workspace members. It has since been removed, and pull requests restore the rust-cache archives without saving them ([hosted CI build caches](../development/ci-build-caches.md#who-writes-the-caches)). Locally the folded Clippy lint added about 4 s to an 85 s workspace test build, so moving it to the Check job would save little. No test was retired, consolidated, skipped, retried or weakened, and the shard count and job names are unchanged. Count partitioning still leaves shard 1 about 10 s behind the others; rebalancing it from the shards' `nextest-junit-k` per-test durations is the next lever if the hosted sample misses the budget.
 
 A sixth pass on 2026-10-24 repaired a PR p90 of 626 s (16 executed Checks, two over 600 s: 626 s and 642 s). Guardrails (184–244 s) and nextest Summary times (114–216 s) had not grown. Across 8 sampled runs, the time over budget sat between the build's upload and each shard's nextest start. Uploading the 448 MB transfer took about 6 s, but downloading it took one shard 4–18 s on most runners and 33–155 s on others, in the same run (153, 44 and 6 s for the three shards of the 626 s run; 111, 155 and 33 s in the 642 s run). The pack before the upload took 17–33 s, because Ubuntu 24.04's zstd compresses on one thread unless asked. Locally, four threads cut the same level-6, 512 MiB-window encode from 14.2 s to 4.9 s, with identical output size. Two changes shortened that path, with no change to what runs:
 
@@ -245,25 +246,25 @@ A sixth pass on 2026-10-24 repaired a PR p90 of 626 s (16 executed Checks, two o
 
 Applied to the sampled runs, with the pack at the measured 2.9× speed-up, each download at a quarter of its single-stream time and 3 s for the extra upload steps, the slowest Check projects to 516 s (626 → 505 s and 642 → 511 s). If parallel streams only halve the download, it is 550 s. These are projections, not measurements. The after column is owed by the pull request and the next 10 PR runs, which must show p90 at most 600 s. No test was retired, consolidated, skipped, retried or weakened.
 
-A seventh pass on 2026-10-30 repaired a PR p90 of 652 s, re-measured that day over the latest 20 completed PR workflow runs (41030962890 back to 41019614363): 14 executed the Check job and 6 skipped it (docs/skip scope), with no cancellations; the executed Check durations sorted were 488, 501, 524, 535, 538, 540, 555, 569, 600, 607, 609, 649, 652 and 653 s (nearest-rank p90 rank 13 = 652 s, median 562 s). `scripts/ci-p90.py` now reproduces this measurement. A shard job finished last in all 14 executed runs (shard 1 in 9, shard 3 in 5, shard 2 in none); the Test build never finished last. Median job durations were Test build 304 s and shards 552/523/581 s. The awaited jobs started within 1 s of the Check job in every run, so runner queue wait inside the Check elapsed time was about zero in this cohort (the Check job's own queue wait before it started, median 21 s, is outside the budget's start-to-completion measure). The slowest successful run (41023394003, Check 653 s, every job `cache_hit=true` on Rust 1.98.1) decomposes from its step timings as: build setup 21 s, folded build 246 s, archive 8 s, pack 10.8 s (702 MB in, 516 MB out), four uploads about 10 s to the shards' await, shard 1 download 7.3 s, unpack 8.8 s (767 MB restored), nextest 328.4 s at 96.5% CPU busy, JUnit upload and the sandbox gate about 2 s (the gate's two tests took 0.14 s). The post-upload partition guard (24.7 s) and doctests (10.7 s) ended with the Test build at 331 s, and the Check job's own guardrails took 370.9 s ending about 425 s after its start, so neither bound that run: the binding path is build-to-upload, then transfer, then the slowest shard's nextest, and the Test build runner idled for roughly 300 s of it.
+A seventh pass on 2026-10-30 repaired a PR p90 of 652 s, re-measured that day over the latest 20 completed PR workflow runs (41030962890 back to 41019614363): 14 executed the Check job and 6 skipped it (docs/skip scope), with no cancellations; the executed Check durations sorted were 488, 501, 524, 535, 538, 540, 555, 569, 600, 607, 609, 649, 652 and 653 s (nearest-rank p90 rank 13 = 652 s, median 562 s). `scripts/ci/ci-p90.py` now reproduces this measurement. A shard job finished last in all 14 executed runs (shard 1 in 9, shard 3 in 5, shard 2 in none); the Test build never finished last. Median job durations were Test build 304 s and shards 552/523/581 s. The awaited jobs started within 1 s of the Check job in every run, so runner queue wait inside the Check elapsed time was about zero in this cohort (the Check job's own queue wait before it started, median 21 s, is outside the budget's start-to-completion measure). The slowest successful run (41023394003, Check 653 s, every job `cache_hit=true` on Rust 1.98.1) decomposes from its step timings as: build setup 21 s, folded build 246 s, archive 8 s, pack 10.8 s (702 MB in, 516 MB out), four uploads about 10 s to the shards' await, shard 1 download 7.3 s, unpack 8.8 s (767 MB restored), nextest 328.4 s at 96.5% CPU busy, JUnit upload and the sandbox gate about 2 s (the gate's two tests took 0.14 s). The post-upload partition guard (24.7 s) and doctests (10.7 s) ended with the Test build at 331 s, and the Check job's own guardrails took 370.9 s ending about 425 s after its start, so neither bound that run: the binding path is build-to-upload, then transfer, then the slowest shard's nextest, and the Test build runner idled for roughly 300 s of it.
 
 Locally (one real 704 MB archive from `ci-guardrails.sh --test-archive` at the same revision, shards pinned to four cores with `taskset -c 0-3`, profile `ci`, each run alone on a shared 32-CPU host at load average 13–17, so single wall samples carry roughly ±10% noise), the three count partitions' JUnit duration sums were 789.3, 652.9 and 635.9 slot-seconds (3,237 tests; walls 136.0, 122.0 and 116.3 s; each run kept the same bubblewrap-deferred rows and the same fast environment failures, so these are scheduling measurements, not suite passes). Partition 1 is systematically heaviest, which matches shard 1 finishing last most often hosted. Codec tuning is not a lever at this size: pinned to four cores, pack took about 5.3–6.8 s in every arm (`-3`/`-1`, `--long=29`/`27`), unpack 5.0–5.5 s as shipped (`-1`), 4.4–4.7 s re-encoding at `-3 -T0` and no better at `-1 -T0`, against 1.9 s for decode alone, so at most about a second is available there and the shipped options stay. Dropping `--success-output immediate` measured about 5% of a shard locally but was rejected: immediate output is what makes `DEFERRED:`/`SKIP:` notices visible in the shard logs, and hiding them would hide exactly the deferrals the budget rules forbid disguising. Two changes shorten the binding path, with no change to what runs:
 
 - The test list now has `NEXTEST_PARTITIONS` (4) count partitions. The three shard jobs run partitions 1, 3 and 4; the Test build job runs partition 2 from the archive it built, after the upload, with the shards' ripgrep, uv and Bubblewrap preparation installed only then so nothing delays the build or the upload. A failure there fails Test build and so the Check wait, exactly like a shard failure. The partition guard proves the four selections cover the full list exactly once (locally: 830/817/802/788 of 3,237, each test once). Job names and `NEXTEST_SHARDS` are unchanged, so the agent-main ruleset needs no change. In the local duration set the four partitions sum to 600.7, 489.4, 494.5 and 493.6 slot-seconds; the build job takes the lightest (489.4) because its post-upload guard, doctests and tool setup (about 56 s hosted) precede its run, while a shard's download and unpack cost about 16 s.
 - The priority list above now names every test measured at 12 s or longer in this profile (the 2026-10-29 list of six had gone stale: e.g. `pr_landing::ci_rerun::dependency_adapter_refuses_incomplete_or_forged_evidence` measured 35–51 s and finished last in one local partition run). Scheduling only, as before.
 
-Applied to run 41023394003 by scaling its slowest shard's nextest by the local partition-sum ratio (600.7/789.3), the shard chain projects from 647 s to about 570 s and the Check job from 653 s to about 575 s, with the build job's own partition ending earlier still (upload at about 296 s + 56 s of guard, doctests and setup + about 205 s of nextest at the same scale). This is a projection from one duration set, not a measurement: per-test durations came from three sequential local runs on a loaded shared host, individual long tests varied by up to 40% between runs, and a slow test-build runner now also runs its partition slowly, where before it only delayed the upload. Local pinned walls for the four partitions (133.3, 101.1, 110.7, 98.7 s) could not confirm the projection against host noise. The after column is owed by the pull request and the following PR runs: re-run `scripts/ci-p90.py` over the latest 20 completed PR workflow runs and report executed, skipped and cancelled counts with the nearest-rank p90; ten PR runs must show p90 at most 600 s. Do not read a single candidate run, fast or slow, as the restored distribution. No test was retired, consolidated, skipped, retried or weakened, and the shard-1 sandbox gate, the partition guard and digest verification are unchanged.
+Applied to run 41023394003 by scaling its slowest shard's nextest by the local partition-sum ratio (600.7/789.3), the shard chain projects from 647 s to about 570 s and the Check job from 653 s to about 575 s, with the build job's own partition ending earlier still (upload at about 296 s + 56 s of guard, doctests and setup + about 205 s of nextest at the same scale). This is a projection from one duration set, not a measurement: per-test durations came from three sequential local runs on a loaded shared host, individual long tests varied by up to 40% between runs, and a slow test-build runner now also runs its partition slowly, where before it only delayed the upload. Local pinned walls for the four partitions (133.3, 101.1, 110.7, 98.7 s) could not confirm the projection against host noise. The after column is owed by the pull request and the following PR runs: re-run `scripts/ci/ci-p90.py` over the latest 20 completed PR workflow runs and report executed, skipped and cancelled counts with the nearest-rank p90; ten PR runs must show p90 at most 600 s. Do not read a single candidate run, fast or slow, as the restored distribution. No test was retired, consolidated, skipped, retried or weakened, and the shard-1 sandbox gate, the partition guard and digest verification are unchanged.
 
 An eighth pass on 2026-10-31 repaired a PR p90 of 664 s after the seventh pass landed. The latest 20 completed PR workflow runs (41158858782 back to 41140505053) had 18 executed Check jobs (15 succeeded, 3 failed) and 2 skipped, with no cancellations. Sorted, the executed durations were 469, 489, 491, 496, 526, 534, 539, 547, 557, 567, 579, 587, 617, 629, 642, 646, 664 and 693 s (nearest-rank p90 rank 17 = 664 s, median 562 s, six over 600 s). Every job log of those 18 runs was read for step timings. The Check and test jobs started within 10 s of each other. The Test build now finished last in 11 of the 18 runs, and in every cache-hit run over 600 s. The shards did so in 4 runs and the Check job's own guardrails in 3. Medians were: folded build 244 s (142–277 s on a cache hit), upload done at 292 s, then 56 s of non-test work before the build's own partition started (partition guard 32 s, doctests 11 s, ripgrep, uv and Bubblewrap preparation about 11 s), then its nextest at 206 s (119–277 s). After the upload a shard spent 19 s before its nextest (await, a four-stream download and the unpack), and its nextest took a median 201, 205 and 165 s for shards 1, 2 and 3. The build's partition was not heavier than a shard's: it finished last because its runner spent about 37 s more on non-test work after the upload. The partition guard spent 28 of its 32 s extracting the 819 MB archive again for each of its five listings (5.5 s each in run 41144357359). Two runs missed the Rust cache (`cache_hit=false`), 41155880316 (693 s) and 41155508765 (629 s). Both tested heads came right after the 0.40.0 version bump changed the root `Cargo.toml`, and with it the rust-cache `prefix-key`. In those runs the folded build took 354 s and the Check job's guardrails took 576 s respectively. Two changes shorten the binding path, with no change to what runs:
 
 - The partition guard extracts the archive once and lists all six selections from that extraction's `--binaries-metadata` and `--cargo-metadata`, as the shard-1 sandbox gate does. The listings still execute the archive's own test binaries, and a failed extraction fails the guard.
 - `NEXTEST_PARTITIONS` is 5. A new `Test extra partition` job runs the shard steps on a fourth runner with partition 5, so each of the five test runners takes a fifth of the list instead of a quarter. It is not a `Test shard k/N` job, so `NEXTEST_SHARDS`, the shard names and the agent-main ruleset are unchanged. The Check job awaits it like a shard, so its failure fails the required check. The sandbox gate still runs only in shard 1. A PR run uses one more runner, and nothing is added to its critical path except the runner's own queue wait. The test jobs started with the Check job in this cohort.
 
-For each run, the projection replaced the observed binding end with the latest of: each shard's end minus a fifth of its nextest time; the build's end minus the guard saving (32 s down to about 11 s) and a fifth of its nextest time; a fourth runner starting like the slowest shard, with the run's mean shard overhead and 0.8 times the slowest partition's nextest time; and the Check guardrails' end. It projects the cohort's p90 from 664 to 629 s (median 562 to 525 s). Over the 16 cache-hit runs it projects p90 from 646 to 570 s, and the slowest from 664 to 588 s. The two cache-miss runs still bind the cohort (629 s on the Check job's own guardrails, 642 s on a shard), so the next lever is the cold rust-cache after a root `Cargo.toml` change, which this pass does not change ([compiler-cache runbook](../runbooks/RB-05-compiler-cache.md#ordinary-linux-ci)). This is a projection from one cohort's step timings, not a measurement. The after column is owed by the pull request and the following PR runs: `scripts/ci-p90.py` over the latest 20 completed PR workflow runs, with executed, skipped and cancelled counts and the nearest-rank p90. Ten PR runs must show p90 at most 600 s. No test was retired, consolidated, skipped, retried or weakened. The shard-1 sandbox gate, the partition guard's exact-once proof and digest verification are unchanged.
+For each run, the projection replaced the observed binding end with the latest of: each shard's end minus a fifth of its nextest time; the build's end minus the guard saving (32 s down to about 11 s) and a fifth of its nextest time; a fourth runner starting like the slowest shard, with the run's mean shard overhead and 0.8 times the slowest partition's nextest time; and the Check guardrails' end. It projects the cohort's p90 from 664 to 629 s (median 562 to 525 s). Over the 16 cache-hit runs it projects p90 from 646 to 570 s, and the slowest from 664 to 588 s. The two cache-miss runs still bind the cohort (629 s on the Check job's own guardrails, 642 s on a shard), so the next lever is the cold rust-cache after a root `Cargo.toml` change, which this pass does not change ([hosted CI build caches](../development/ci-build-caches.md#which-changes-rebuild-dependencies)). This is a projection from one cohort's step timings, not a measurement. The after column is owed by the pull request and the following PR runs: `scripts/ci/ci-p90.py` over the latest 20 completed PR workflow runs, with executed, skipped and cancelled counts and the nearest-rank p90. Ten PR runs must show p90 at most 600 s. No test was retired, consolidated, skipped, retried or weakened. The shard-1 sandbox gate, the partition guard's exact-once proof and digest verification are unchanged.
 
-A ninth pass on 2026-10-31 (ORB-20394) lowered the budget from 600 to 400 seconds and restructured the gate to reach it, without retiring a test. Before: over the 2553 executed (successful or failed) PR Check jobs from 2026-10-01 to 2026-10-31, p50 was 491 s and nearest-rank p90 814 s. Over the 377 successful ones from 2026-10-28 12:19 to 2026-10-31 04:49 UTC, p50 was 559 s and p90 674 s (push runs: 603 and 669 s). Step timings of six of those runs (41169473523 to 41169784003) located two lanes of equal length. The Check job's `Run CI guardrails` took 371–460 s, set by the guard pool and exclusive lane (374–445 s: `test-qa-full-sweep.py` 191–227 s, `test-check-dependency-direction.py` 80–99 s, `test-ci-download-verified.py` 87–91 s) beside production Clippy (98–123 s) and documentation (32–40 s). The test lane was the folded build (207–271 s), upload, then each partition's nextest (121–209 s). In a 40-run sample of `Change scope`, 18 PRs ran in full only because they touched a path outside `crates/` (9 under `plugin/skills/`, 4 `scripts/qa-full-sweep-inventory.json`), and every `affected:` run still tested its feature anchors (`orbit-core`, `orbit-mcp`, `orbit-web`), so an `orbit-cli`-only PR ran about 72% of the suite's test time. Changes:
+A ninth pass on 2026-10-31 (ORB-20394) lowered the budget from 600 to 400 seconds and restructured the gate to reach it, without retiring a test. Before: over the 2553 executed (successful or failed) PR Check jobs from 2026-10-01 to 2026-10-31, p50 was 491 s and nearest-rank p90 814 s. Over the 377 successful ones from 2026-10-28 12:19 to 2026-10-31 04:49 UTC, p50 was 559 s and p90 674 s (push runs: 603 and 669 s). Step timings of six of those runs (41169473523 to 41169784003) located two lanes of equal length. The Check job's `Run CI guardrails` took 371–460 s, set by the guard pool and exclusive lane (374–445 s: `test-qa-full-sweep.py` 191–227 s, `test-check-dependency-direction.py` 80–99 s, `test-ci-download-verified.py` 87–91 s) beside production Clippy (98–123 s) and documentation (32–40 s). The test lane was the folded build (207–271 s), upload, then each partition's nextest (121–209 s). In a 40-run sample of `Change scope`, 18 PRs ran in full only because they touched a path outside `crates/` (9 under `plugin/skills/`, 4 `scripts/qa/qa-full-sweep-inventory.json`), and every `affected:` run still tested its feature anchors (`orbit-core`, `orbit-mcp`, `orbit-web`), so an `orbit-cli`-only PR ran about 72% of the suite's test time. Changes:
 
-- Guardrails moved to a `CI guardrails` job (`ci-guardrails.sh --guards`) on its own runner beside `Test build`; the Check job runs formatting, production Clippy, documentation and the supply-chain gate, and awaits it with the test jobs. On a pull request the `scripts/test-*` self-tests run only when their inputs changed, by the `make ci-fast` rule; the repository guards and the QA sweep's inventory check always run. Push runs keep every self-test.
+- Guardrails moved to a `CI guardrails` job (`ci-guardrails.sh --guards`) on its own runner beside `Test build`; the Check job runs formatting, production Clippy, documentation and the supply-chain gate, and awaits it with the test jobs. On a pull request the `scripts/*/test-*` self-tests run only when their inputs changed, by the `make ci-fast` rule; the repository guards and the QA sweep's inventory check always run. Push runs keep every self-test.
 - Every PR partition runs only its `affected:` crates' tests (a nextest package filter that the partition guard also lists); feature anchors are built, not run. Every PR adds the always-run set (`ALWAYS_RUN`: `orbit-exec`, `orbit-policy`, `orbit-auth`, `orbit-store`), so shard 1's Linux sandbox gate runs on every PR. In the 30-day failure record, `orbit-store` tests dominate the `agent-main` breakages and every migration failure is in `orbit-store`. The selector was replayed over the 171 PR failures heuristically classed as catches (failing on a branch, later fixed there), using each head's three-dot diff from `agent-main`. 88 came from heads that still run in full, and 79 were in a selected crate. The other 4 were `orbit-mcp`'s `task_route` boundary test on heads whose own diff changed only skill Markdown or `orbit-store`. That test reads only the compiled `orbit-tools` registry, so those failures came from a red base, not the diff, and the push run catches them. A governed tool added to `orbit-tools` or `orbit-common` still selects `orbit-mcp` and `orbit-cli` (`test-pr-state-workflows.py` asserts the `orbit-tools` case).
 - `FILE_READERS` declares repository files read by Cargo tests, including the sweep and npm validator (`orbit-core`), affected-test selector (`orbit-core`), CI await helper and workflow YAML (`orbit-engine`), release-readiness adapter and example (`orbit-engine`), setup skill mirror and auto-task design catalog (`orbit-core`), cross-crate fixtures, and executor/job/activity/auto-task assets. The table also covers the vendored dashboard scripts (`orbit-mcp`), plugin hooks, registry metadata and configuration reference (`orbit-cli`). The sweep inventory has no Cargo reader and is checked by guardrail self-tests. A path outside `crates/` that `FILE_READERS` does not declare still runs the full suite, as does any change to a workspace manifest, the lock file, the toolchain, `.cargo/` or `.config/`.
 
@@ -274,7 +275,7 @@ Required check names are unchanged, and `agent-main` push runs test every crate,
 | 41172338562, leaf-crate PR (one `orbit-cli` line, stacked on this change) | `affected:` `orbit-cli` + always-run | **349 s** | 342 s (build 196 s, own partition 68 s) | 333 s (nextest 61 s) | 106 s (guards 61 s) |
 | 41172682236, this change's own PR (touches `.github/` and `scripts/`) | `full`, every self-test | 445 s | 359 s (build 161 s, own partition 129 s) | 439 s | 333 s (guards 291 s) |
 
-In both runs the Check job's own checks (73–100 s) ended long before its wait, so the test lane binds. A leaf-crate PR now finishes in 349 s, against 520–560 s before (the leaf runs in the before cohort were `affected:` runs that still tested their feature anchors). A full-mode PR, one that changes `.github/`, `scripts/`, an undeclared non-crate path, a manifest or the lock file, still takes about 440 s. The guardrails no longer bind it (333 s beside a 439 s shard), but its full nextest partitions do. So the 400 s p90 holds only while full-mode runs stay under a tenth of PR runs. If they don't, the next lever is the full suite's partition time, not the guardrails. The p90 over the PR population is owed by the following runs: `scripts/ci-p90.py` (now defaulting to 400 s) over the latest 20 completed PR runs. No test was retired, consolidated, skipped, retried or weakened.
+In both runs the Check job's own checks (73–100 s) ended long before its wait, so the test lane binds. A leaf-crate PR now finishes in 349 s, against 520–560 s before (the leaf runs in the before cohort were `affected:` runs that still tested their feature anchors). A full-mode PR, one that changes `.github/`, `scripts/`, an undeclared non-crate path, a manifest or the lock file, still takes about 440 s. The guardrails no longer bind it (333 s beside a 439 s shard), but its full nextest partitions do. So the 400 s p90 holds only while full-mode runs stay under a tenth of PR runs. If they don't, the next lever is the full suite's partition time, not the guardrails. The p90 over the PR population is owed by the following runs: `scripts/ci/ci-p90.py` (now defaulting to 400 s) over the latest 20 completed PR runs. No test was retired, consolidated, skipped, retried or weakened.
 
 A tenth pass (ORB-20920) shortens two parts of the path the 2026-11-01 watch measured at nearest-rank p90 578 s over 16 executed PR Check jobs (budget 400 s). No test was retired, and the hosted p90 after the change is still the operator measurement below.
 
@@ -282,18 +283,18 @@ The guard pool reaped in launch order, so a slow early member kept the slots of 
 
 Some of those full runs were full only because a path outside `crates/` was absent from `FILE_READERS`. Since the ux-rules routine and its filer were removed [ORB-22844], the UX rules are a hand-run QA tool: `scripts/ux-rules/ui/`, `scripts/ux-rules/cli/`, `scripts/ux-rules/tests/`, `scripts/ux-rules/README.md`, `scripts/ux-rules/lib/ui-context.mjs`, `scripts/ux-rules/lib/cli-context.mjs`, `scripts/ux-rules/lib/manifest.mjs` have no Cargo reader. No CI job runs the Node tests under `scripts/ux-rules/tests/`, so those paths select no crate and the PR runs the always-run set. `scripts/ux-rules/run.mjs` stays undeclared, so a change to it runs the full suite. There is no parent `scripts/ux-rules/` prefix, because that would declare `run.mjs` as well.
 
-An `orbit-core` selection is the eight-crate set measured at 545 s on run 41289004379. A full partition on this watch was 560–580 s, with list-build 273–294 s and nextest about 207–222 s on four cores, so archive-ready time plus nextest stays over 400 s for a full run and for that eight-crate set. The always-run-only class is the leaf measured at 341–404 s, and a scripts-only PR still runs the guardrail self-tests. The hosted sample after merge is `scripts/ci-p90.py` over the latest 20 completed `pull_request` `ci.yml` runs at a 400-second budget, with executed, skipped, cancelled, missing, failures and queue wait recorded separately. A local filtered timing does not establish that p90.
+An `orbit-core` selection is the eight-crate set measured at 545 s on run 41289004379. A full partition on this watch was 560–580 s, with list-build 273–294 s and nextest about 207–222 s on four cores, so archive-ready time plus nextest stays over 400 s for a full run and for that eight-crate set. The always-run-only class is the leaf measured at 341–404 s, and a scripts-only PR still runs the guardrail self-tests. The hosted sample after merge is `scripts/ci/ci-p90.py` over the latest 20 completed `pull_request` `ci.yml` runs at a 400-second budget, with executed, skipped, cancelled, missing, failures and queue wait recorded separately. A local filtered timing does not establish that p90.
 
-An eleventh pass (ORB-21420) follows the 2026-11-02 watch: 13 executed PR Check jobs in the latest 20 completed PR runs (7 skipped, none cancelled), nearest-rank p90 627 s, median 532 s, min 403 s, every one over 400 s. The test lane bound them: the folded build's list-build (165–292 s) and then the slowest partition's nextest at 93–97% CPU busy. Nine ran in full, five of those only because they touched `scripts/unit-test-baseline.json` (4) or `plugin/evals/README.md` (1). It makes two changes, with no test retired, skipped, retried or weakened:
+An eleventh pass (ORB-21420) follows the 2026-11-02 watch: 13 executed PR Check jobs in the latest 20 completed PR runs (7 skipped, none cancelled), nearest-rank p90 627 s, median 532 s, min 403 s, every one over 400 s. The test lane bound them: the folded build's list-build (165–292 s) and then the slowest partition's nextest at 93–97% CPU busy. Nine ran in full, five of those only because they touched `scripts/test-guards/unit-test-baseline.json` (4) or `plugin/evals/README.md` (1). It makes two changes, with no test retired, skipped, retried or weakened:
 
 - A sixth count partition runs on its own runner (`Test partition 6`, the shard steps; `NEXTEST_PARTITIONS` 6), and the Check job awaits it. Each partition's summed per-test time divided by profile `ci`'s six threads matched its nextest Summary time within 5 s on the full run 41414742939 (partition 2: 1406 test-seconds, Summary 236 s), and the count model reproduced 3553 of the 3576 test assignments its shard logs show. Replaying those logged durations at six partitions moves the slowest partition from 234 to 164 s on that run, and from 251 to 183 s on full run 41417766911. Seven partitions gain at most 3 s more, because single tests of 130 s or more set the floor. nextest's `slice:` partitioning was replayed too and rejected: it beat `count:` on the first run (197 against 234 s) and lost on the second (267 against 251 s). The binding path after the build's upload is about 70 s shorter on full runs. The build itself is unchanged, so a full run still exceeds 400 s.
-- `FILE_READERS` declares `scripts/unit-test-baseline.json` (read only by the always-run `unit-test-inventory.py --check` guard) and `plugin/evals/` (the `claude plugin eval` suite, read by no Cargo test, guard or CI job) with no Cargo reader. A pull request that changes only these runs the always-run set, and one that also changes crates runs those crates' selection. `scripts/test-pr-state-workflows.py` asserts both.
+- `FILE_READERS` declares `scripts/test-guards/unit-test-baseline.json` (read only by the always-run `unit-test-inventory.py --check` guard) and `plugin/evals/` (the `claude plugin eval` suite, read by no Cargo test, guard or CI job) with no Cargo reader. A pull request that changes only these runs the always-run set, and one that also changes crates runs those crates' selection. `scripts/ci/test-pr-state-workflows.py` asserts both.
 
-Required check names, the always-run set, the partition guard's exact-once proof, the shard-1 sandbox gate and full `agent-main` push runs are unchanged. The sixth runner adds about one runner's time per run, and queueing for it falls inside the Check job's elapsed time. These figures are replays of one cohort's logs, not a hosted measurement. The hosted after column is the operator's `scripts/ci-p90.py` run over the latest 20 completed `pull_request` `ci.yml` runs at 400 s, reporting executed, skipped, cancelled and missing counts, failures and queue wait separately, from runs on this workflow revision.
+Required check names, the always-run set, the partition guard's exact-once proof, the shard-1 sandbox gate and full `agent-main` push runs are unchanged. The sixth runner adds about one runner's time per run, and queueing for it falls inside the Check job's elapsed time. These figures are replays of one cohort's logs, not a hosted measurement. The hosted after column is the operator's `scripts/ci/ci-p90.py` run over the latest 20 completed `pull_request` `ci.yml` runs at 400 s, reporting executed, skipped, cancelled and missing counts, failures and queue wait separately, from runs on this workflow revision.
 
 A twelfth pass (ORB-21846) follows the 2026-11-03 watch: 17 executed PR Check jobs in the latest 20 completed PR runs (3 skipped, none cancelled), nearest-rank p90 581 s, median 498 s, min 405 s, every one over 400 s. `Test partition 2` finished last in 9 of them. Its logs show one test that does not scale with CPU: `orbit-cli::process job_resume_detached::unix::worker_command_contracts_2` took 130.7–131.9 s in every examined run (41618439254, 41611947898, 41604497743, 41610521398, 41605212372), against 8.03 s in the fourth pass's table above. In 41611947898 it was partition 2's last test, so the partition ran at 48.9% CPU busy for a 146.5 s Summary; in 41618439254 and 41605212372 it ended 4–7 s before the Summary. Locally it took 128 s, and a process trace showed 120 s of it in one wait: its row `resume_wait_exits_nonzero_for_a_failed_detached_run` edited the catalog job to an unknown action, but the resumed run re-enters the source run's gate step, so nothing failed until `FIXTURE_STEP_DEADLINE` (120 s) killed the unanswered step. The row now holds the gate and fails it (`WorkflowGate::fail`, a nonzero waiter exit), so the run fails at once. It still asserts that `job resume --wait` returns only after execution, exits nonzero, and reports and stores the run as `failed`. Locally the test takes 7.6 s. No test was retired, skipped, retried or weakened, and the workflow, partitions and required check names are unchanged.
 
-The same watch's build evidence bounds what else this pass could have changed. A local workspace test build at `-j4` (dependencies warm, workspace members cold, no compiler cache) took 145 s under the folded build's clippy-driver and 130 s with plain rustc. Cargo's timings show two causes. `orbit-core`'s unit-test harness (49 s) starts only after the whole `orbit-core` library (47 s), because its self dev-dependency (which enables `test-support`) makes the harness link that library, and up to three cores sit idle meanwhile. Dropping the self dev-dependencies in an experiment, with the same features enabled from the command line, also gave 130 s. Neither change is made here. Moving all-targets Clippy out of the test build needs its own pass in the Check job. Removing a self dev-dependency would lose `test-support` for `cargo test -p <crate>`. A full run's archive-ready time plus its slowest partition therefore still exceeds 400 s. The p90 after merge is the operator's `scripts/ci-p90.py` run over the latest 20 completed `pull_request` `ci.yml` runs at 400 s, from runs on this revision.
+The same watch's build evidence bounds what else this pass could have changed. A local workspace test build at `-j4` (dependencies warm, workspace members cold, no compiler cache) took 145 s under the folded build's clippy-driver and 130 s with plain rustc. Cargo's timings show two causes. `orbit-core`'s unit-test harness (49 s) starts only after the whole `orbit-core` library (47 s), because its self dev-dependency (which enables `test-support`) makes the harness link that library, and up to three cores sit idle meanwhile. Dropping the self dev-dependencies in an experiment, with the same features enabled from the command line, also gave 130 s. Neither change is made here. Moving all-targets Clippy out of the test build needs its own pass in the Check job. Removing a self dev-dependency would lose `test-support` for `cargo test -p <crate>`. A full run's archive-ready time plus its slowest partition therefore still exceeds 400 s. The p90 after merge is the operator's `scripts/ci/ci-p90.py` run over the latest 20 completed `pull_request` `ci.yml` runs at 400 s, from runs on this revision.
 
 A thirteenth pass (ORB-22077) follows the 2026-11-04 watch: 15 executed PR Check jobs (5 skipped, none cancelled), nearest-rank p90 578 s, median 440 s, 10 over 400 s. Every Test build reported `cache_hit=true` on 4 CPUs, on image `ubuntu24/20261026.354.1` or `20261101.360.1`. Slow does not mean full. Six runs selected the changed crates' leaf set (always-run crates plus `orbit-cli`), five that plus `orbit-web`, three named `orbit-core` (8 to 11 crates) and one ran the full suite. The p90 sits in the last two groups, which carry `orbit-core::runtime` and `orbit-engine::engine`. Leaf runs spent 174 to 294 s in list-build and only about 50 to 90 s in the slowest partition's nextest, so their build was binding.
 
@@ -310,7 +311,7 @@ At the same tree the leaf archive lists the same 1047 tests as the old anchored 
 
 Rejected by measurement: moving all-targets Clippy out of the folded build saves about 4 s wall (130.2 s against 125.8 s, also dropping examples), not worth a new Check phase; removing `orbit-core`'s self dev-dependency gains no wall time (twelfth pass); `resolver.feature-unification` would replace the anchors but Cargo 1.98.1 ignores it without a nightly flag.
 
-Applying the replay's ratios to the cohort's logs projects p90 522 s, median 347 s, max 528 s and 4 over 400 s. That is a projection, not a measurement, and **it does not restore the budget**: the core and full runs (27% of the cohort) still take about 520 s, because their build is CPU-saturated on crates they really test. Closing that needs a decision outside this pass, such as a larger runner for `Test build`. The hosted per-unit timings were not read (`test-build-timings` needs an authenticated download), so the same selection's list-build ranging from 174 to 256 s on one image remains unexplained; `Report build inputs` now logs the CPU model to test runner variance. The hosted after column is the operator's `scripts/ci-p90.py` run once the latest 20 completed PR runs all carry this workflow.
+Applying the replay's ratios to the cohort's logs projects p90 522 s, median 347 s, max 528 s and 4 over 400 s. That is a projection, not a measurement, and **it does not restore the budget**: the core and full runs (27% of the cohort) still take about 520 s, because their build is CPU-saturated on crates they really test. Closing that needs a decision outside this pass, such as a larger runner for `Test build`. The hosted per-unit timings were not read (`test-build-timings` needs an authenticated download), so the same selection's list-build ranging from 174 to 256 s on one image remains unexplained; `Report build inputs` now logs the CPU model to test runner variance. The hosted after column is the operator's `scripts/ci/ci-p90.py` run once the latest 20 completed PR runs all carry this workflow.
 
 A fourteenth pass (ORB-22218) follows the 2026-11-05 watch: the latest 20
 completed PR workflows had 12 executed Checks, 7 skipped and 1 cancelled,
@@ -380,7 +381,7 @@ watched `scripts/` directory invalidated reuse.
 
 Operator handoff: after merge, collect the latest **20 completed
 `pull_request` workflows for `ci.yml`** once those runs carry this revision.
-Run `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400` and retain
+Run `python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400` and retain
 run IDs, full head SHAs and raw job/step timestamps. Report executed,
 skipped, cancelled and missing Check counts (classify `other_gaps`), failures
 separately from successful completions, ascending executed durations,
@@ -406,7 +407,7 @@ job identity, runner, guard or production harness behavior changes.
 Conditions for every local figure: base `7d98fa450`, one checkout path, a shared
 32-logical-CPU Linux host pinned with `taskset -c 0-3` (pool width 4), Rust 1.98.1,
 Python 3.14.4, bash 5.3.9, ripgrep 14.1.1, runs in sequence with no synthetic
-load. The lane ran `CI_SELF_TESTS=all scripts/ci-guardrails.sh --guards`, the
+load. The lane ran `CI_SELF_TESTS=all scripts/ci/ci-guardrails.sh --guards`, the
 selection a PR gets when it touches a self-test input. This host is not a hosted
 4-vCPU runner, and setup and transfer are not measured.
 
@@ -464,7 +465,7 @@ partition change has evidence behind it yet.
 Operator handoff: after merge, once runs carry this revision, follow the
 [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff) for the latest
 20 completed `pull_request` `ci.yml` runs with
-`python3 scripts/ci-p90.py --limit 20 --budget-seconds 400`. Retain full SHAs, run
+`python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400`. Retain full SHAs, run
 IDs and raw job and step timestamps; report executed, skipped, cancelled and missing
 Check counts and failures separately; report median, nearest-rank p90 and maximum;
 report pre-Check queue and awaited-job queue within elapsed separately; and keep gaps
@@ -536,7 +537,7 @@ could not be read here (no authenticated artifact download on this lane), so whe
 hosted 220–288 s full list-builds have the same shape is still an inference. The p90 after
 merge is the operator's measurement under the
 [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff): the latest 20
-completed `pull_request` `ci.yml` runs with `python3 scripts/ci-p90.py --limit 20
+completed `pull_request` `ci.yml` runs with `python3 scripts/ci/ci-p90.py --limit 20
 --budget-seconds 400`. Report the full Check job wall time; executed, failed, skipped,
 cancelled and missing runs separately; the queue before Check and the awaited jobs' queue
 within it separately; and cache, scope and CPU strata. This pass claims no change to the
@@ -599,7 +600,7 @@ runner remains an operator decision, not part of this leaf.
 Operator handoff: after merge, once runs carry this revision, measure the latest 20
 completed `pull_request` `ci.yml` runs under the
 [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff) with
-`python3 scripts/ci-p90.py --limit 20 --budget-seconds 400`:
+`python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400`:
 
 - Report the full Check job elapsed time, with the nearest-rank p90 against 400 s, the
   median and the maximum.
@@ -656,7 +657,7 @@ claims the budget is restored.
 Operator handoff: after merge, once runs carry this revision, measure the latest 20
 completed `pull_request` `ci.yml` runs under the
 [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff) with
-`python3 scripts/ci-p90.py --limit 20 --budget-seconds 400`. Report executed, failed,
+`python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400`. Report executed, failed,
 skipped, cancelled and missing runs separately, the nearest-rank p90 against 400 s,
 which runs executed the self-tests, and the cache, scope and CPU strata. That
 measurement is the operator's, not an acceptance gate of this leaf.
@@ -684,7 +685,7 @@ neutered, the concurrent and serial runners report the same 85 failures.
 Local evidence: base `83a476554`, a shared 32-logical-CPU AMD Ryzen AI MAX+ 395 Linux
 host at load average 3–10, Python 3.14.4, arms in sequence with no synthetic load. The
 self-test pinned with `taskset -c 0-3 chrt --idle 0` took **221.8 → 68.8 s** wall (user
-CPU 167.8 → 166.7 s). `CI_SELF_TESTS=all taskset -c 0-3 scripts/ci-guardrails.sh
+CPU 167.8 → 166.7 s). `CI_SELF_TESTS=all taskset -c 0-3 scripts/ci/ci-guardrails.sh
 --guards` took **249 → 171 s** of guard-pool wall. The dependency self-test took 248.5 →
 140.3 s there, and `test-qa-full-sweep.py` (136.5 → 170.8 s, under more contention) is now
 the pool's longest member. The selection was the same 74 entries in both arms. This host
@@ -778,7 +779,7 @@ fixture still runs once across the two routes; local guard modes retain both.
 The dependency suite's concurrent runner and its failure reporting are intact.
 
 The shared Bubblewrap preparation step executes
-`scripts/ci-probe-bubblewrap.sh` from the workflow revision. Its existing
+`scripts/ci/ci-probe-bubblewrap.sh` from the workflow revision. Its existing
 probes, deadlines, diagnostics and failure behavior stay intact. Extracting
 that repeated shell body keeps the workflow small even when YAML aliases are
 expanded by prerequisite readers; the two public landing regressions exercise
@@ -814,7 +815,7 @@ Cargo still checks dependencies, compiler, features and environment. A real
 Cargo fixture proves both reuse and changed-output rebuilding. Folded
 all-targets Clippy, production Clippy, examples, test binaries and doctests
 retain their existing commands. Cache misses use the original build. See
-[the cache runbook](../runbooks/RB-05-compiler-cache.md#ordinary-linux-ci) for
+[the hosted CI build caches](../development/ci-build-caches.md#the-workspace-output-cache) for
 provenance, first-seed behavior, quota and transfer costs.
 
 The 21 published-completion rows retain their bodies, assertions and private
@@ -839,7 +840,7 @@ local phase evidence, not a hosted p90. Cache seeding, source churn, extra
 cache transfer, runner setup and the watch's 455 s archive-download outlier
 remain limits. This leaf does not run the live remeasure or claim the budget
 is restored. After merge the operator runs
-`python3 scripts/ci-p90.py --limit 20 --budget-seconds 400`, retaining the
+`python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400`, retaining the
 executed/gap/failure counts and queue, cache, scope and CPU strata separately.
 
 A 2026-11-14 pass (ORB-24310) follows the ORB-24308 audit (pin `8a8830de9`, runs 43362371670–43377211443: nearest-rank p90 523 s, median 443 s) and the ORB-24333 watch (p90 522 s, median 436 s; its p90 run's guardrails took 515 s with 453 s of self-tests beside a 195 s list-build). Locally at base `a75e7384`, pinned to four cores with `CI_SELF_TESTS=all` (pool width 5 from `build-budget.py`, a shared 32-CPU host, so walls compare layouts rather than predict hosted time), `--guards-core` took 278 s, `--guards-qa` 175 s, the folded list-build 316 s plus a 6 s archive (790 MB), the partition guard 6.7 s proving 3,934 tests exactly once over 12 partitions, and partition 1/12 a 50.9 s nextest Summary (354 passed). The pool's longest member was `test-pr-state-workflows.py` at 202 s, launched near the end: replaying the logged durations as width-5 list scheduling gives 277 s, matching the observed wall, with that member starting at about 75 s and ending last. Standalone it took 189 s, of which one test took 129 s: `test_bubblewrap_apt_failure_reports_elapsed_package_seconds` had no `dpkg` fixture, so `ci-probe-bubblewrap.sh`'s `recover_dpkg` ran the host's real `dpkg --configure -a` through the test's unelevated `sudo` fixture, which exits 2 at once, and retried it until its 60 s deadline — once per apt-failure case, about 120 s measuring nothing. The same fixture shape runs on hosted runners, so the same two deadline loops sit inside the hosted guardrails time whenever the self-tests execute. Two changes, with no check, guard, assertion or runner added or removed:
@@ -847,7 +848,7 @@ A 2026-11-14 pass (ORB-24310) follows the ORB-24308 audit (pin `8a8830de9`, runs
 - That test now writes the same strict `bin/dpkg` fixture shape the dpkg-recovery test uses (`--configure -a` only, exit 0). Its elapsed-package-time assertions still come from the apt fixtures' 2 s sleeps across two attempts per case, and the recovery test keeps covering recovery semantics. A mutation that forced the probe script to report `package_seconds=0` still fails the test. The three bubblewrap tests together now take 8.3 s, and the whole self-test 59.7 s standalone.
 - The guard pool launches `test-pr-state-workflows.py` in its first slots, beside the dependency-direction self-test and the QA sweep, under the existing longest-processing-time-first rule.
 
-Candidate `--guards-core` walls under the same conditions were 143 s and 157 s against the 278 s baseline; the dependency-direction self-test (143–157 s in-pool, 105 s standalone) now sets the pool wall, so it is the next lever, ahead of the QA lane's 175 s. The removed time is two fixed 60 s wall-clock loops plus the late-start tail, so most of the saving transfers to hosted runs whose guardrails execute the self-tests; runs that skip them, and runs bound by the build or the slowest partition, gain nothing. No runner is added, so runner allocation cost is unchanged. This is local phase evidence, not a hosted p90: hosted timings are unavailable before publication, and restored 400-second compliance is claimed only when the operator's post-merge `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400` over completed `pull_request` `ci.yml` runs carrying this revision shows it, with executed, skipped, cancelled and missing counts, failures and queue wait reported separately. No test was retired, skipped, retried or weakened; the partition exact-once proof, the shard-1 sandbox and Landlock gates and the changed-input guard selection are unchanged.
+Candidate `--guards-core` walls under the same conditions were 143 s and 157 s against the 278 s baseline; the dependency-direction self-test (143–157 s in-pool, 105 s standalone) now sets the pool wall, so it is the next lever, ahead of the QA lane's 175 s. The removed time is two fixed 60 s wall-clock loops plus the late-start tail, so most of the saving transfers to hosted runs whose guardrails execute the self-tests; runs that skip them, and runs bound by the build or the slowest partition, gain nothing. No runner is added, so runner allocation cost is unchanged. This is local phase evidence, not a hosted p90: hosted timings are unavailable before publication, and restored 400-second compliance is claimed only when the operator's post-merge `python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400` over completed `pull_request` `ci.yml` runs carrying this revision shows it, with executed, skipped, cancelled and missing counts, failures and queue wait reported separately. No test was retired, skipped, retried or weakened; the partition exact-once proof, the shard-1 sandbox and Landlock gates and the changed-input guard selection are unchanged.
 
 ### Test jobs start after the test build (2026-11-14)
 
@@ -891,7 +892,7 @@ run and the following PR runs.
 ### Test jobs extract the transfer directly (2026-11-15)
 
 ORB-24987 follows the 2026-11-15 watch (ORB-24986). Re-measured with
-`scripts/ci-p90.py` logic over the latest 20 completed PR `ci.yml` runs
+`scripts/ci/ci-p90.py` logic over the latest 20 completed PR `ci.yml` runs
 (43700415794 back to 43673874744): 15 executed the Check job, 5 skipped it and
 none was cancelled. The executed durations were 209, 274, 276, 281, 306, 346,
 360, 394, 419, 454, 456, 463, 478, 494 and 495 s: nearest-rank p90 rank 14/15 =
@@ -940,7 +941,7 @@ jobs' 30–35 s setup with the build again, which ORB-24733 gave up for about
 45 runner-minutes per PR. Count partitions also stay uneven (116–172 s in
 run 43685213958). No test was retired, skipped, retried or weakened; job
 names, `NEXTEST_PARTITIONS`, the partition proof and the ruleset are
-unchanged. The hosted after column is the operator's `scripts/ci-p90.py` run
+unchanged. The hosted after column is the operator's `scripts/ci/ci-p90.py` run
 once the latest 20 completed PR runs carry this workflow.
 
 ### Transfer packing reuses its first staging range (2026-11-16)
@@ -1016,7 +1017,7 @@ cold compilation and the warm shard I/O tail. The already-landed extraction
 repair and ineffective core self-dependency/lint experiments are not repeated.
 Runner class, cost and setup overlap remain unchanged. After publication,
 once the latest 20 completed PR `ci.yml` runs carry this candidate, the
-operator should run `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400`
+operator should run `python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400`
 under the [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff).
 Retain full heads, run IDs and job timestamps; report full-job nearest-rank
 p90, median, maximum, failures and skipped/cancelled/missing Checks, plus
@@ -1081,7 +1082,7 @@ runs, not a hosted measurement or a p90. Partitions 7 and 8 stay load-bound
 test-tail lever is uneven count partitions, and the larger one is still the
 build. **The 400 s budget is not restored by this pass.** After publication,
 once the latest 20 completed PR `ci.yml` runs carry this revision, the
-operator runs `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400`
+operator runs `python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400`
 under the [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff),
 reporting coverage, gaps (skipped, cancelled, missing) and queue time
 separately.
@@ -1167,7 +1168,7 @@ No test was retired, skipped, retried or weakened. **Hosted compliance remains
 open.** The largest measured lever is still the `orbit-core` chain above.
 After publication, once the latest 20 completed PR `ci.yml` runs carry this
 revision, the operator runs
-`python3 scripts/ci-p90.py --limit 20 --budget-seconds 400` under the
+`python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400` under the
 [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff). They
 report executed, failed, skipped, cancelled and missing counts, nearest-rank
 p90, median and maximum, and Check's queue wait and awaited jobs' queue
@@ -1191,7 +1192,7 @@ Conditions for every local figure: base `fc7d3ce4e`, one checkout, a shared
 32-logical-CPU AMD Ryzen AI MAX+ 395 Linux host (load average 8–12 at the start),
 pinned with `taskset -c 0-3`, Rust 1.98.1, Python 3.14.4, bash 5.3.9, ripgrep
 14.1.1, runs in sequence and alternating arms with no synthetic load. The lane
-was `CI_SELF_TESTS=all scripts/ci-guardrails.sh --guards` (a pull request that
+was `CI_SELF_TESTS=all scripts/ci/ci-guardrails.sh --guards` (a pull request that
 touches `scripts/` selects every self-test; build-budget admission sets the pool
 width); the self-test alone ran under `chrt --idle 0` as the hosted pool runs it.
 This host is not a hosted 4-vCPU runner.
@@ -1208,7 +1209,7 @@ port cases (codebase, resident, notice, agent corpus and experiment) each ran th
 direct-path, grouped-tree, `super::` and inherent-call detectors in separate runs.
 
 **The change.** A case now hands its accepted and rejected `check_rows` and
-`check_files` batches to `scripts/dependency_guard_batches.py` instead of running
+`check_files` batches to `scripts/architecture/dependency_guard_batches.py` instead of running
 the guard (the concurrent runner only; named cases or unittest options still run
 every batch at once). One final case, `test_deferred_batches_report_as_expected`,
 runs them in few trees:
@@ -1270,7 +1271,7 @@ partition remain outside this change.
 
 **Hosted compliance remains open.** After publication, once the latest 20 completed
 PR `ci.yml` runs carry this revision, the operator runs
-`python3 scripts/ci-p90.py --limit 20 --budget-seconds 400` under the
+`python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400` under the
 [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff). They
 report executed, failed, skipped, cancelled and missing Check counts, nearest-rank
 p90, median and maximum, the CI guardrails job's elapsed time and the tally of runs
@@ -1347,12 +1348,15 @@ of 0.113 s and 0.236 s; the change adds no step, sleep or transfer.
 **Hosted compliance remains open.** This repairs the post-download stall and the
 stalled-attempt cost; it claims no restored budget. After publication, once the latest 20
 completed PR `ci.yml` runs carry this revision, the operator runs
-`python3 scripts/ci-p90.py --limit 20 --budget-seconds 400` under the
+`python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400` under the
 [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff), and reads each
 shard's first-download step elapsed against the 31.8 s maximum above: a first attempt
 that times out at one minute while healthy would show as repeated attempts.
 
 ### Shard download attempts widened to two minutes (2026-12-07)
+
+The two-minute bound below was widened to four minutes on 2026-12-12; see
+[Shard download attempts widened to four minutes](#shard-download-attempts-widened-to-four-minutes-2026-12-12).
 
 ORB-33572 follows friction F2026-12-127. A `Test partition` job failed before any
 test ran because all three `Download nextest archive` attempts ended at their
@@ -1404,13 +1408,72 @@ is set explicitly on every attempt so no attempt can accept an archive whose dig
 differs, and `test-pr-state-workflows.py` asserts it. The step comment states that the
 log line of that name is the input echoed.
 
-**Not changed.** The download is still four streams of 185 MB per job, so a runner
-at about 1.5 MB/s per stream can still exceed two minutes (185 MB / 120 s is about
-1.54 MB/s before overhead; about 62 s at 3 MB/s, so 3 MB/s passes on its first attempt).
-Such a slow runner would fail all three attempts and the job; shrinking the transfer or a
-progress-based stall guard is a separate change. The hosted check owed: after the
-change lands, a first attempt over 120 s, or any job reaching attempt 3, is read
-against the 50.7 s maximum above.
+**Not changed.** A runner at about 1.5 MB/s per stream can still exceed two minutes
+on one part (185 MB / 120 s is about 1.54 MB/s before overhead; about 62 s at 3 MB/s,
+so 3 MB/s passes on its first attempt). Such a part fails all three of its attempts
+and the job; shrinking the transfer or a progress-based stall guard is a separate
+change. A stall on one part is a different case, and a retry now keeps what already
+arrived (see the next section). The hosted check owed: a first attempt over 120 s, or
+any part reaching attempt 3, is read against the 50.7 s maximum above.
+
+### Shard download retries only the missing parts (2026-12-11)
+
+Friction F2026-12-166. A part-level stall, not the slow runner above, failed six
+`Test partition` jobs between 2026-12-08 and 2026-12-11 (PR #13691 run 48094681783,
+#13847 run 48331753373, #14042 run 48518913103, #14055, #14145 run 48606735685 and
+#14171 run 48707197536). In run 48707197536 (job 149723752920) three whole-archive
+attempts each finished some parts in seconds (each 191 MB, 30 MB/s or more) and
+stalled on others until the two-minute bound, and every part arrived at least once.
+A retry that kept the verified parts would have had all four by attempt 3.
+
+Each part now has its own download step (`name: nextest-archive-N`) with up to three
+attempts. An attempt runs only if every earlier attempt of that part failed, and each
+writes to its own directory. `Gather verified nextest archive parts` moves each part
+from the directory of an attempt that finished successfully (the action's digest
+check passed; `digest-mismatch: error` stays on every attempt) into one directory,
+and fails the job if any part has none, before `Extract nextest archive`. Bytes a
+timed-out attempt left behind are never read, only this run's `nextest-archive-N`
+names are fetched, and `test-pr-state-workflows.py` rejects a variant that downloads
+every part again or reads a failed attempt's directory. The attempts still add up to
+less than the shard timeout: 12 attempts of two minutes, 24 minutes if every attempt
+of every part hung, while a single stall costs 120 s.
+
+**Residual risk.** A part streams alone, where the four parts used to stream
+concurrently, so a healthy first pass is no longer limited by the slowest of four
+parallel streams but adds the parts' times: about 6 s per 191 MB part at 30 MB/s,
+and about 64 s per part on a runner whose single stream runs at 3 MB/s. The hosted
+check owed: read the first-attempt download time of a few jobs against the 5.6 s
+median measured for all four parts together.
+
+### Shard download attempts widened to four minutes (2026-12-12)
+
+Run [48971492765](https://github.com/constellation-works/orbit/actions/runs/48971492765),
+job `Test shard 3/3` (150625044807), head `828e6565`. `actions/download-artifact`
+for `nextest-archive-1` (195191806 bytes) started, then each of the three attempts
+ended at `timeout-minutes: 2` (12:07:30, 12:09:30 and 12:11:30 UTC). Parts 2–4 never
+started, because attempt 3 of part 1 fails the job. Shards 1/3 and 2/3 downloaded
+every part on the first attempt. `Check / Clippy / Test` failed in
+`Await the test build and nextest shards` only because this shard failed.
+
+That is the case left open when the bound moved to two minutes: about 195 MB
+at 1.5 MB/s needs about 130 s, so a two-minute bound fails every fresh attempt
+on that runner. Four minutes admits
+about 0.8 MB/s. A 1.5 MB/s stream finishes in about 130 s, on the first attempt.
+Each of the nine download steps (the parallel attempt and eight per-part retries)
+is `timeout-minutes: 4`. Their sum is 36, under the 45-minute shard timeout. One
+stalled part waits at most 12 minutes. Digest checks, per-part retries, a fresh
+directory per attempt, and a failing last attempt are unchanged. The failing
+command is hosted `actions/download-artifact`; the local contract test locks the
+four-minute floor.
+The required `Check / Clippy / Test` job waits on the build and every shard, so its
+deadline must cover that chain: a 24-minute build, stalled attempts and third-attempt
+successes reach minute 50, past the former 45-minute Check cap. Check has a 95-minute
+cap and an 80-minute wait. With simultaneous Check and build starts and no queue delay,
+the wait covers a 30-minute build and 45-minute shard even if it starts immediately,
+with five minutes to observe success. The job cap allows 10 minutes of checks before the
+wait and time to report expiry; queue delays or longer checks consume those margins.
+`test-pr-state-workflows.py` models the retry path and near-cap jobs, and rejects the
+former 70-minute wait for early entry.
 
 ### Thirteenth count partition (2026-11-20)
 
@@ -1523,14 +1586,14 @@ per run ([development reference](../development/README.md)).
 
 No test, check, assertion or required check name changed, and none was
 retired. The shard-1 sandbox gate, the always-run set, the archive digest
-verification and `scripts/check-nextest-partitions.py` are unchanged.
+verification and `scripts/ci/check-nextest-partitions.py` are unchanged.
 
 **Hosted compliance remains open.** These are local and replayed figures,
 not a hosted measurement or a p90, and the build still binds on broad
 selections. **The 400 s budget is not restored by this pass.** After
 publication, once the latest 20 completed PR `ci.yml` runs carry this
 revision, the operator runs
-`python3 scripts/ci-p90.py --limit 20 --budget-seconds 400` under the
+`python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400` under the
 [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff). They
 report executed, failed, skipped, cancelled and missing Check counts,
 nearest-rank p90, median and maximum, queue wait separately, the tally of
@@ -1555,7 +1618,7 @@ over 400 s): four warm `orbit-core` rebuilds (`rebuilt=20..22`, list-build
 three all-package rebuilds (`45006477880` 521 s, `45007770272` 498 s,
 `45008022369` 736 s; `rebuilt=45..75`, list-build 257–317 s, `Test build`
 366–411 s) plus 146–314 s test jobs. On `45008022369`, `Test partition 13`
-(314 s) spent **132.152 s** in `scripts/ci-repack-nextest.py extract` on 615 MiB
+(314 s) spent **132.152 s** in `scripts/ci/ci-repack-nextest.py extract` on 615 MiB
 / 346 members under runner I/O contention (`31.2%` iowait) before a 143.6 s
 nextest run; across sampled test jobs, 20–32 s setup, 2–22 s download and
 3.3–132.2 s extract preceded 10–159 s of nextest execution.
@@ -1584,7 +1647,7 @@ feeder. Baseline `pack` also piped its single `871,785,408`-byte input through
 Python userspace to `zstd -dc` and copied `485,408,534` bytes through userspace
 in `split_transfer_in_place` (**157,772** traced `read`/`write` syscalls).
 
-**The change (`scripts/ci-repack-nextest.py`).**
+**The change (`scripts/ci/ci-repack-nextest.py`).**
 
 - `extract` keeps stdlib `tarfile.TarFile` header/sparse parsing, the `target/`
   regular-file/directory check and `tarfile.data_filter` (path containment,
@@ -1645,11 +1708,11 @@ bit-for-bit (`7963bf81…`, `b91178fa…`, `9ad46e2a…`, `6eceb6fb…`). Across
 four producer/consumer combinations (`{base,candidate}` parts × `{base,candidate}`
 extract), every extracted tree matches on all 362 relative paths, 3,380,071,198
 bytes, 54 executable files, and tree SHA-256 `d458d2949cce7708…`. The
-candidate extraction passes `scripts/check-nextest-partitions.py --shards 13`
+candidate extraction passes `scripts/ci/check-nextest-partitions.py --shards 13`
 (4,303 tests covered exactly once) and selects shard-1's Linux sandbox/policy
 portable filterset (303 tests), ignored `linux_sandbox::` filterset (2 tests),
-and `linux_landlock::tests::ruleset::` filterset (3 tests). `scripts/test-ci-repack-nextest.py`,
-`scripts/test-pr-state-workflows.py`, `scripts/test-check-nextest-partitions.py`,
+and `linux_landlock::tests::ruleset::` filterset (3 tests). `scripts/ci/test-ci-repack-nextest.py`,
+`scripts/ci/test-pr-state-workflows.py`, `scripts/ci/test-check-nextest-partitions.py`,
 `ALWAYS_RUN` selection, and path/link/set-id/truncation safety checks all pass.
 No test, assertion, workflow job, required check name, runner class or cache
 policy changed.
@@ -1662,7 +1725,7 @@ publication, once the latest 20 completed PR `ci.yml` runs carry this revision,
 the operator runs:
 
 ```bash
-python3 scripts/ci-p90.py --limit 20 --budget-seconds 400
+python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400
 ```
 
 under the [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff),
@@ -1691,9 +1754,9 @@ ORB-27481 read the latest 20 completed `pull_request` `ci.yml` runs (45143640074
 
 Warmups (excluded): baseline 9.26 s, candidate 7.23 s; the control series ran without one. The noise bound is the full range of the ten unchanged-build observations, 6.93–8.05 s (1.12 s). The candidate's median change is −0.64 s against the baseline median and −0.20 s against the control median, both inside that bound, so the timing is **inconclusive**. The expected result: a priority change does not shorten a single run. The host is shared; its one-minute load ran 10.8–19.1 on 32 cores, and no series was interrupted by admission. These local figures cannot establish a hosted change, since they run about 13 times faster than the hosted samples.
 
-**Verification.** `cargo nextest show-config test-groups --profile ci` parses the config (exit 0). `scripts/check-nextest-partitions.py --shards 13 -- cargo nextest list --workspace --locked --profile ci` reports 4,383 tests, each selected exactly once. `cargo nextest run --locked --profile ci -p orbit-cli -p orbit-web -E 'package(=orbit-web) & binary(=http_api) & test(/^agents_implementers::/)'` passes 13 of 13.
+**Verification.** `cargo nextest show-config test-groups --profile ci` parses the config (exit 0). `scripts/ci/check-nextest-partitions.py --shards 13 -- cargo nextest list --workspace --locked --profile ci` reports 4,383 tests, each selected exactly once. `cargo nextest run --locked --profile ci -p orbit-cli -p orbit-web -E 'package(=orbit-web) & binary(=http_api) & test(/^agents_implementers::/)'` passes 13 of 13.
 
-**Hosted compliance is not restored by this change, and is owed after merge.** The operator runs `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400` once the latest 20 completed PR `ci.yml` runs carry this revision, under the [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff), and reports executed, skipped, cancelled and missing counts separately from elapsed time.
+**Hosted compliance is not restored by this change, and is owed after merge.** The operator runs `python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400` once the latest 20 completed PR `ci.yml` runs carry this revision, under the [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff), and reports executed, skipped, cancelled and missing counts separately from elapsed time.
 
 ### Direct fixture lookups and smaller Test build cache (2026-11-24)
 
@@ -1807,10 +1870,10 @@ The native test archive used by the partition proof now uses
 `--zstd-level=-7`. On Linux CPUs 4–7, after warming the workspace through
 `ci-guardrails.sh --test-archive` with CI's strip, debug and incremental
 settings, the same warm target ran
-`scripts/with-test-build-lint.sh cargo nextest archive --locked --workspace --bins --tests --zstd-level=LEVEL --archive-file PATH`
+`scripts/ci/with-test-build-lint.sh cargo nextest archive --locked --workspace --bins --tests --zstd-level=LEVEL --archive-file PATH`
 at levels 0, −7, −7, 0. Each invocation reused all compilation. The next
 command for each archive was
-`python3 scripts/ci-repack-nextest.py pack PATH TRANSFER --parts 4`.
+`python3 scripts/ci/ci-repack-nextest.py pack PATH TRANSFER --parts 4`.
 One-minute loads at invocation start were 2.12, 2.56, 2.76 and 3.42.
 
 | Archive replay | Level 0 | Level −7 |
@@ -1831,7 +1894,7 @@ tests and three Landlock ruleset tests from the extracted metadata.
 
 **Operator handoff after merge.** Once the latest 20 completed
 `pull_request` runs of `ci.yml` carry the merged revision, run
-`python3 scripts/ci-p90.py --limit 20 --budget-seconds 400`. Report executed,
+`python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400`. Report executed,
 skipped, cancelled and missing counts separately along with nearest-rank
 p90 for Check elapsed, which must be at most 400 s. Report queue wait
 separately, Test build cache version and restore time (including v2
@@ -1880,7 +1943,7 @@ needs cargo (nextest install, extraction, the run). The job names, the three
 download attempts and their retry bound, digest verification, the partition
 count and the sandbox gate are unchanged. The `test-build` job and the other
 workflows keep `dtolnay/rust-toolchain`.
-`scripts/test-pr-state-workflows.py` pins the step order, the absence of the
+`scripts/ci/test-pr-state-workflows.py` pins the step order, the absence of the
 action in the shard jobs and the channel, and runs the two steps against a stub
 `rustup`: start returns while the install is still running, finish waits and
 exits 0, a failed install (exit 7) fails the finish step, and a lost status
@@ -1924,7 +1987,7 @@ Once the latest 20 completed `pull_request` runs of `ci.yml` carry the merged
 revision, the operator runs:
 
 ```bash
-python3 scripts/ci-p90.py --limit 20 --budget-seconds 400
+python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400
 ```
 
 under the [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff).
@@ -1948,21 +2011,21 @@ binding critical path was `Test build` (`299–423 s`) plus the slowest
 `Test partition` (`133–169 s`; `Test partition 6` in 6 of 10 runs, `Test
 partition 12` at `151 s` in the p90 run `45788714126`). Baseline-ratchet PRs
 such as `45783111706` (`592 s`, STD-02 §R51 gate) and `45787828869` (`480 s`,
-`orbit-web` parameter-count cleanup touching `scripts/too-many-arguments-baseline.json`)
+`orbit-web` parameter-count cleanup touching `scripts/architecture/too-many-arguments-baseline.json`)
 were forced into `full` 20-crate builds and suites because `FILE_READERS` did
 not declare those guard baselines.
 
 **Changes implemented:**
 
-1. **Declare 8 guard baselines and allowlists with `()` readers (`scripts/ci-test-affected.py`).**
-   Adds `scripts/too-many-arguments-baseline.json`,
-   `scripts/rust-source-order-baseline.tsv`,
-   `scripts/architecture-ratchet-baseline.json`,
-   `scripts/test-child-runner-allowlist.json`,
-   `scripts/test-shell-waits-allowlist.json`,
-   `scripts/dashboard-css-literals-baseline.json`,
-   `scripts/removed-dashboard-labels-allowlist.json`, and
-   `scripts/removed-code-identifiers-allowlist.json` to `FILE_READERS` with
+1. **Declare 8 guard baselines and allowlists with `()` readers (`scripts/ci/ci-test-affected.py`).**
+   Adds `scripts/architecture/too-many-arguments-baseline.json`,
+   `scripts/rust-style/rust-source-order-baseline.tsv`,
+   the architecture ratchet baseline (deleted once its last count retired),
+   `scripts/test-guards/test-child-runner-allowlist.json`,
+   `scripts/test-guards/test-shell-waits-allowlist.json`,
+   `scripts/dashboard/dashboard-css-literals-baseline.json`,
+   `scripts/docs/removed-dashboard-labels-allowlist.json`, and
+   `scripts/docs/removed-code-identifiers-allowlist.json` to `FILE_READERS` with
    empty Cargo test readers. All 8 are verified unread by Cargo tests and
    remain enforced unconditionally by `ci-guardrails.sh --guards-core`.
    `ALWAYS_RUN` security/recovery crates (`orbit-auth`, `orbit-exec`,
@@ -2004,7 +2067,7 @@ An earlier `Pack+Proof` pass that copied the `1.6 GiB` archive inside each
 iteration had a dirty-writeback stall on `ctl_a[0]` (`28.361 s`, median delta
 `4.354 s`, control spread `14.479 s`); staging `$RUNNER_TEMP/nextest-archive.tar.zst`
 once per checkout (matching `Test build`) and syncing between iterations
-removed the copy artifact. `Change scope` (`scripts/ci-test-affected.py --pull-request-scope`)
+removed the copy artifact. `Change scope` (`scripts/ci/ci-test-affected.py --pull-request-scope`)
 itself stayed flat (`0.1771, 0.1780, 0.1769 s` vs `0.1807, 0.1853, 0.1887 s`).
 
 **Alternatives tested and rejected/reverted:**
@@ -2024,8 +2087,80 @@ runs carry the merged revision, the operator measures compliance under the
 [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff) with:
 
 ```bash
-python3 scripts/ci-p90.py --limit 20 --budget-seconds 400
+python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400
 ```
+
+### Pass 20 — Guardrail phase timing and changed-input fixtures
+
+The 2026-12-05 watch measured a nearest-rank Check p90 of 921 s against the
+400 s budget. Seventeen of the latest 20 completed PR runs executed Check,
+and 16 exceeded the budget. CI guardrails finished last in all seven runs
+that selected the self-tests. In those runs the guardrails job took
+608–923 s. Across the full cohort, the test lane alone had a p90 of 588 s.
+
+The retained logs of the three slowest runs left about 300 s without a phase
+attribution. The workers now record their own completion times. The
+repository-guards record reports the whole guard window and the tail added by the waiting
+verified-download fixture after both lanes finish. This separates worker
+completion from the parent joins that previously obscured attribution.
+
+The fast guard fixture classifies its 17 changed-path rows in one Bash
+invocation. It still runs the full guard with representative untracked,
+staged, and committed changes and checks the full self-test inventory.
+
+The local diagnostic ran once per state on the same shared Linux checkout
+with Bash 5.3.9 and the host's default CPU affinity. Both runs used
+`ORBIT_COMPILER_CACHE=0 CI_SELF_TESTS=all scripts/ci/ci-guardrails.sh --guards`,
+Rust and Cargo 1.98.1, ripgrep 16.0.0, and `/usr/bin/python3` 3.14.4. The
+starting revision is `1b01e36751eafb62be9cc5a5f40ee7be18a3d033`.
+
+| Checkout | Whole run | Guard pool | Exclusive self-tests | Repository guards | Repository tail | Fast-guard self-test |
+|---|---:|---:|---:|---:|---:|---:|
+| Starting checkout | 500.511 | 500 | 500 | 500 | Unavailable | 95.025 |
+| Candidate | 387.865 | 371 | 387 | 387 | 0 | 61.503 |
+
+All durations are in seconds. The starting checkout reported the parent's
+join times, so its three phase values cannot distinguish the worker walls.
+Other self-test durations also changed between the samples. This diagnostic
+pair cannot isolate the patch's effect on elapsed wall.
+
+Hosted compliance with the 400 s budget remains unverified. Follow the
+[hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff)
+after merge.
+
+### Pass 21 — Test-lane workspace cache trimming, parallel archive download, background extraction, skill scope narrowing, and long-test scheduling
+
+The 2026-12-11 watch (`ORB-35649`, all 20 completed `pull_request` `ci.yml` runs `48756446048` back to `48747232774`, created `2026-12-11T08:42:20Z–09:41:20Z`) measured **Check / Clippy / Test** at nearest-rank p90 **649 s** against the **<= 400 s** PR budget: 7 executed (5 success, 2 failure), 13 skipped (docs-only N/A), 0 cancelled, 0 missing; ascending executed Check elapsed `247, 438, 481, 503, 565, 582, 649` s (median `503 s`; successes n=5 p90 `582 s`). The **Test lane** (`Test build` + slowest partition) bound 5 of 7 executed runs and exceeded `400 s` on 6 of 7 (`+473..+663 s` relative to Check start).
+
+Profiling the 7 executed hosted runs plus a full CI-profile local build at pre-edit base `48db7fbfc9d0d3245c55e91efb8af6ba5fde7be8` (`rustc`/`cargo 1.98.1`, `zstd`, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `CARGO_PROFILE_DEV_STRIP=symbols`, `CARGO_PROFILE_TEST_STRIP=symbols`, `ORBIT_COMPILER_CACHE=0`; `77` workspace units, `54` binaries, `5,261` tests) identified five deterministic Test-lane reductions:
+
+1. **Trim `Test build` workspace output cache (`v2` -> `v3`):** `v2` packed all of `target/` (`6,216.3 MiB` raw, `3,643` files), including `819.2 MiB` (`3,147` files) of third-party dependency artifacts already restored one step earlier by `Swatinem/rust-cache` and `1,809.2 MiB` of `orbit-cli` artifacts that always rebuild per commit (`crates/orbit-cli/build.rs` embeds `ORBIT_BUILD_SOURCE_COMMIT=HEAD`). `ci-workspace-cache.py pack --exclude-package orbit-cli` packs only `target/.orbit-source-inputs.json` and non-excluded workspace-member outputs (`v3` key with `v2` fallback). Also lowered the background `Start the shard coverage proof` CPU priority (`nice -n 19`) so it yields to `Pack nextest archive for transfer` (`zstd -T0`) while finishing inside the upload window.
+2. **Parallelize shard archive Attempt-1 download while preserving per-part verified retries:** Serializing the 4 `actions/download-artifact` steps raised shard download time to `19.2–31.9 s` (`48751168393` Partition 6: `31.9 s`; `48755026217` Partition 2: `25.5 s`). Attempt 1 now fetches all 4 parts concurrently (`Download nextest archive part 1-4`, `pattern: nextest-archive-*`, `merge-multiple: true`, `digest-mismatch: error`, `timeout-minutes: 4`, `continue-on-error: true`), falling back to the per-part verified retry attempts 2 and 3 only if Attempt 1 fails. The four-minute bound is the 2026-12-12 widening, not this pass. `Gather verified nextest archive parts` still admits only verified output from a succeeded attempt.
+3. **Overlap shard archive extraction with tool setup:** `Start nextest archive extraction` now launches `ci-repack-nextest.py extract` in the background immediately after `Gather verified nextest archive parts` under an exclusive `flock`, overlapping extraction (`6.6–27.0 s` hosted) with `Finish the pinned toolchain install`, the 3 tool-cache restore/install steps (`cargo-nextest`, `ripgrep`, `uv`), and `Prepare and probe Bubblewrap`. `Finish nextest archive extraction` joins on that lock and propagates exit status before `Run nextest shard`.
+4. **Narrow `FILE_READERS` skill escalation:** Only `crates/orbit-types/tests/contracts/workflow/stale_branch_guidance.rs` reads a skill file outside `orbit-core` and its dependents, and it reads only `run-debugging-delivery-holds.md`. Narrowing the `orbit-types` edge to the two `run-debugging-delivery-holds.md` copies (keeping `plugin/skills/` -> `orbit-core`) keeps non-delivery-holds skill PRs (such as hosted `48747676247`) on `affected:8` instead of `full`.
+5. **Prioritize unprioritized `>= 12 s` hosted long tests in `.config/nextest.toml`:** `40` hosted tests taking `12.17–50.07 s` (plus a `10.70 s` Partition 6 tail test) had `priority = 0`, causing up to `18.84 s` idle shard tail gaps (`48747232774` Partition 8: `18.84 s`; `48747676247` Partition 12: `18.79 s`; `48755026217` Partition 12: `16.95 s`; `48751168393` Partition 6: `44.83 s` finishing last). All `41` live test identities now have `priority = 100` under `[profile.ci]`.
+
+| Metric (base `48db7fbfc9d0` vs candidate, matching CI-profile conditions) | Before | After | Delta |
+|---|---:|---:|---:|
+| Workspace cache packed files (`select_workspace_target_files`, excl. manifest) | 3,643 | 427 | -3,216 (-88.3%) |
+| Workspace cache packed raw bytes | 6,518,282,110 B (6,216.3 MiB) | 3,761,489,501 B (3,587.2 MiB) | -2,756,792,609 B (-42.3%) |
+| Workspace cache compressed bytes (`zstd -3 --long=29 -T4`) | 1,233,788,789 B (1,176.6 MiB) | 692,415,144 B (660.3 MiB) | -541,373,645 B (-43.9%) |
+| Workspace cache local pack / unpack wall (`-T4`, diagnostic only) | 8.66 s / 4.814 s | 5.35 s / 2.903 s | -38.2% / -39.7% |
+| Non-delivery-holds skill PR scope (`crates/orbit-core/assets/skills/orbit/SKILL.md`) | `full` (20 crates, 53 binaries, 5,261 tests) | `affected:8` (8 crates, 26 binaries, 3,425 tests; 0 anchors) | -60.0% crates / -50.9% binaries / -34.9% tests |
+| Delivery-holds skill PR scope (`run-debugging-delivery-holds.md`, both copies) | `full` (20 crates) | `full` (20 crates) | Preserved (`orbit-types`) |
+| Shard normal-path serial download steps | 4 sequential part downloads | 1 parallel 4-part download (per-part retries preserved on failure) | -3 serial steps |
+| Shard serial setup steps after `Gather` before extraction starts | 8 serial steps before `Extract` | 0 (overlapped behind `flock` lock) | -8 serial steps |
+| Cohort `>= 12 s` + Partition-6 tail long tests with `profile.ci` `priority = 100` | 0 / 41 | 41 / 41 (verified live in archive) | +41 scheduled first |
+
+No test, assertion, retry (`retries` stays 0), sleep, hidden skip, `ALWAYS_RUN` crate (`orbit-auth`, `orbit-exec`, `orbit-policy`, `orbit-store`), shard-1 capability/sandbox gate, required check name, or exact-once 13-partition coverage proof (`5,261` tests) was dropped or weakened. Note that `v3` workspace cache savings take effect on PRs after the first executed protected-branch `push` `Test build` populates a `v3` entry (PRs fall back to `v2` until then).
+
+Local work counts and timings are diagnostic only and do **not** certify hosted `400 s` p90 compliance. Hosted compliance is **not run, owed after merge** (operator-owned). Once 20 completed `pull_request` `ci.yml` runs carry the merged revision (after an executed protected-branch push populates `v3`), run the [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff):
+
+```bash
+python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400
+```
+
+Report executed, skipped, cancelled, and missing counts, executed failures, and separate runner queue wait without subtracting queue wait from the 400 s Check budget.
 
 ## Why
 
@@ -2071,9 +2206,9 @@ Regression tests follow STD-04 §R1: drive the entry point production callers us
 
 ## Growth ratchet
 
-`scripts/unit-test-inventory.py` inventories the unit-test functions under each `crates/<crate>/src/**`, inline or in a sibling `tests/` directory. [`scripts/unit-test-baseline.json`](../../scripts/unit-test-baseline.json) records sorted admitted identities as `<path relative to src>::<function name>` per crate (schema version 2). Repeated names in separate inline modules in one file retain their multiplicity. `make ci-fast` fails when a present test is not named in the baseline, even when the crate's total count stays the same. The change that adds or renames unit tests must update the baseline too, so each admission appears as a reviewed diff. Concurrent admissions then either merge with both identities recorded or conflict textually and require reconciliation; identical count bumps can no longer silently lose an admission.
+`scripts/test-guards/unit-test-inventory.py` inventories the unit-test functions under each `crates/<crate>/src/**`, inline or in a sibling `tests/` directory. [`scripts/test-guards/unit-test-baseline.json`](../../scripts/test-guards/unit-test-baseline.json) records sorted admitted identities as `<path relative to src>::<function name>` per crate (schema version 2). Repeated names in separate inline modules in one file retain their multiplicity. `make ci-fast` fails when a present test is not named in the baseline, even when the crate's total count stays the same. The change that adds or renames unit tests must update the baseline too, so each admission appears as a reviewed diff. Concurrent admissions then either merge with both identities recorded or conflict textually and require reconciliation; identical count bumps can no longer silently lose an admission.
 
-Removing tests still passes with stale baseline entries; those entries do not admit different tests in their place. Run `scripts/unit-test-inventory.py` for the current counts and identities, and `scripts/unit-test-inventory.py --write-baseline scripts/unit-test-baseline.json` to regenerate the baseline, including removing retired identities. The inventory scans test attributes, including the raw identifier spelling `#[r#test]`, without evaluating `cfg` or expanding macros, as in the original retirement measure. A test attribute counts wherever it sits on a masked source line, so `#[cfg(test)]`, `#[allow(dead_code)]`, or another attribute before `#[test]`, `#[r#test]`, or `#[path::test]` does not hide the test. `#[cfg(test)]` by itself is not a test. The baseline stays the reviewed admission list: a scan that newly sees a real test is a missing admission, and the baseline is not rewritten only to conceal it. Rust strings, character literals and comments (including nested block comments) are excluded, so source fixture data does not consume admissions.
+Removing tests still passes with stale baseline entries; those entries do not admit different tests in their place. Run `scripts/test-guards/unit-test-inventory.py` for the current counts and identities, and `scripts/test-guards/unit-test-inventory.py --write-baseline scripts/test-guards/unit-test-baseline.json` to regenerate the baseline, including removing retired identities. The inventory scans test attributes, including the raw identifier spelling `#[r#test]`, without evaluating `cfg` or expanding macros, as in the original retirement measure. A test attribute counts wherever it sits on a masked source line, so `#[cfg(test)]`, `#[allow(dead_code)]`, or another attribute before `#[test]`, `#[r#test]`, or `#[path::test]` does not hide the test. `#[cfg(test)]` by itself is not a test. The baseline stays the reviewed admission list: a scan that newly sees a real test is a missing admission, and the baseline is not rewritten only to conceal it. Rust strings, character literals and comments (including nested block comments) are excluded, so source fixture data does not consume admissions.
 
 ORB-24325's package-wide library deferral is no longer admitted as a unit test.
 `a_package_wide_deferral_is_covered_by_the_same_lib_filter` called the private
@@ -2244,7 +2379,7 @@ Admitted unit tests:
 
 - `crates/orbit-core/src/app/agent/tests/rank.rs` cases `rank_pools_models_bands_by_bootstrap_orders_by_cost_and_drops_unmeasured_weights`, `rank_expectations_match_the_implementer_scorecard_on_shared_terms` and `calibrated_season_stores_window_and_reference_size_and_drives_the_board` (criterion 1, ranking arithmetic; ORB-23302 acceptance criteria). `rank_keeps_partly_measured_model_out_of_top_band` (criterion 1, band selection; ORB-24203) is the regression for a model whose tasks predate review recording: with no reviewed delivery it is scored on escaped regressions alone, and it must not hold band 1 over a fully measured model. It fails with the top-band gate disabled. They drive the public `agent_rank` and `agent_rank_calibration` over fixture scan facts: crew pooling, the settle lag, eligibility, shrinkage, bootstrap bands, cost order within a band, unmeasured measures leaving the weights, parity of expectations with the public implementer scorecard, and season scales with their window and `n_ref`. Scan facts are opaque outside the crate, and a crate-root workspace fixture would need hundreds of reviewed, regressed and priced job runs for one board.
 
-- `crates/orbit-core/src/application/tests/vision_probe.rs::successful_run_without_the_code_is_image_not_seen_and_a_returned_code_is_seen` (criterion 1, probe-report mapping). A finished image-input probe whose canary check did not see the code is reported `image_not_seen` for that crew, and a returned code is reported seen, including when the probe run itself succeeded. The same table keeps a failed run whose step carries the typed `image_not_seen` code as `image_not_seen`, matches neither the marker text nor an unrelated code, and keeps a failure after a seen check as a failure. `classify` is `pub(super)`, so the engine dispatch test cannot call it. That dispatch test proves the probe step stays successful and a delivery step still fails; it cannot assemble a successful pipeline wait beside a chosen check. The old mapping treated every successful run as seen and ignored the check (ORB-21365).
+- `crates/orbit-core/src/app/agent/tests/vision_probe.rs::successful_run_without_the_code_is_image_not_seen_and_a_returned_code_is_seen` (criterion 1, probe-report mapping). A finished image-input probe whose canary check did not see the code is reported `image_not_seen` for that crew, and a returned code is reported seen, including when the probe run itself succeeded. The same table keeps a failed run whose step carries the typed `image_not_seen` code as `image_not_seen`, matches neither the marker text nor an unrelated code, and keeps a failure after a seen check as a failure. `classify` is `pub(super)`, so the engine dispatch test cannot call it. That dispatch test proves the probe step stays successful and a delivery step still fails; it cannot assemble a successful pipeline wait beside a chosen check. The old mapping treated every successful run as seen and ignored the check (ORB-21365).
 
 - `crates/orbit-core/src/unit/pull_drain/tests/drain.rs::claimed_leaf_settlement_carries_its_review_ledger` and `claimed_review_import_keeps_an_operator_decision` (criterion 3, durable review-state safety). The first exercises the production settlement path and proves an exhausted follower ledger reaches the owner under the claim lineage; the public escalation-and-requeue scenario starts from a prepared settlement and cannot prove that producer path. The second replays exhausted claim evidence after an operator reset and proves it cannot erase the reset decision; the public command scenario covers the escalation's requeue, not a later stale receipt.
 
@@ -2269,7 +2404,7 @@ Admitted unit tests:
   registry cases use exported APIs in the crate-root `tests/registry/main.rs`
   binary, preserving their original behavior and platform guards.
 
-- `crates/orbit-core/src/application/tests/executor.rs::seed_shipped_muse_is_unrestricted_with_platform_sandbox`
+- `crates/orbit-core/src/unit/tests/executor.rs::seed_shipped_muse_is_unrestricted_with_platform_sandbox`
   is a criterion 1 table-driven platform seed check. It drives the production
   shipped-executor seeding path for both Linux and macOS targets, proving that
   Muse remains unrestricted while the declared sandbox marker translates to
@@ -2441,7 +2576,7 @@ Cargo links each top-level `crates/<crate>/tests/<name>.rs` file and each `crate
 - Fixtures that mutate Orbit state still run in an isolated child process ([development reference](../development/qa.md#safe-mutable-cli-fixtures)).
 - Waits and process guards follow STD-03 §R17 to §R20. Size them for a loaded host, not an idle one ([development reference](../development/testing.md#fixtures-on-a-loaded-host)).
 - Shell fixtures must not poll markers by forking `sleep` in `while`/`until` loops. Use a FIFO/pipe handshake or an in-process wait with a deadline. `make ci-fast` scans Rust strings in test paths, including scripts assembled across literals. A necessary bounded exception belongs in `test-shell-waits-allowlist.json` in the scripts directory with its path, exact loop header and a reason; unused exceptions fail the guard.
-- A test that builds a `Command` from `std::env::current_exe()` or `env!("CARGO_BIN_EXE_*")` and waits with `.output()`, `.status()`, `.spawn()`, `.wait()`, or `.wait_with_output()` must use `orbit_common::test_env::run_child_test` (or `run_child_test_within`). `make ci-guards` scans Rust test sources for that raw wait. A necessary exception belongs in `scripts/test-child-runner-allowlist.json` with its path, function, call, ordinal and a reason; unused exceptions fail the guard.
+- A test that builds a `Command` from `std::env::current_exe()` or `env!("CARGO_BIN_EXE_*")` and waits with `.output()`, `.status()`, `.spawn()`, `.wait()`, or `.wait_with_output()` must use `orbit_common::test_env::run_child_test` (or `run_child_test_within`). `make ci-guards` scans Rust test sources for that raw wait. A necessary exception belongs in `scripts/test-guards/test-child-runner-allowlist.json` with its path, function, call, ordinal and a reason; unused exceptions fail the guard.
 - A refusal fixture asserts the exact authorization cause, such as the refusal kind and the tool, grant or ceiling it names. A bare failure lets a bootstrap or sandbox error pass as the policy refusal.
 
 - `orbit-engine`'s `claimed_base_ref_preserves_valid_refs_and_propagates_invalid_modes` (criterion 1, combinatorial pure ref selection) covers explicit modes, defaulting and claim ship-mode fallback together. The public claim action rejects invalid sync input during observation, before the red-base hold path, so it cannot expose the helper's former silent error-to-local fallback.
@@ -2589,7 +2724,7 @@ or run the built CLI where it already sets up the state:
   sparse file larger than every limit instead of one byte past each private
   limit, so it does not pin the limit values.
 - `workspace` (`agent_rules`, `layout_version`, `doctor_runtime`) calls
-  `inject_agent_rules`, `OrbitRuntime::from_roots` with `migrate_dry_run_at`,
+  `inject_agent_rules`, `composition::from_roots` with `migrate_dry_run_at`,
   the `task-relations` probe from `doctor_report_probes`, and the graph and
   stale-lock repair functions in the doctor app.
 - `task` (`task_registry_recovery`) calls `inspect_task_store_partitions` and
@@ -2986,6 +3121,20 @@ fixture suite. The live label guard still runs on every core job, and the owning
 fixture cases in `test-ci-fast-guards.py` still run for that allowlist. Other
 changed self-test inputs retain the all-suite fallback, and the QA and full push
 routes are unchanged. This narrows PR fixture selection; it retires no coverage.
-After merge, the operator must run `python3 scripts/ci-p90.py --limit 20
+After merge, the operator must run `python3 scripts/ci/ci-p90.py --limit 20
 --budget-seconds 400` on the rolling hosted PR cohort. Local replay does not
 establish hosted budget compliance.
+
+### Per-self-test core selection (2026-12-13)
+
+On a pull request, any changed self-test input used to run every core fixture
+suite. A comment-only `.github/workflows/ci.yml` edit and a `plugin/` Markdown
+edit each ran the whole pool and ended `CI guardrails` at 584-587 s. The core
+route now runs only the suites whose `SELF_TEST_INPUTS` declarations match a
+changed input. An unclaimed input, an undeclared suite or an unresolvable base
+still runs every suite. Every suite claims `scripts/*`, and the QA, local and
+push routes are unchanged. This narrows PR fixture selection; it retires no
+coverage. After merge, the operator must report the `CI guardrails` and
+`Check / Clippy / Test` elapsed times of a workflow-comment or `plugin/`
+Markdown PR against that baseline. Local replay does not establish hosted
+budget compliance.

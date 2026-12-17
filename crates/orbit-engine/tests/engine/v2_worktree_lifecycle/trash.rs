@@ -114,7 +114,7 @@ fn gc_preserves_recoverable_or_unverifiable_trash_git_links() {
                 let repo = fixture.repo.clone();
                 let foreign = fixture.root.path().join("foreign");
                 fs::create_dir_all(&foreign).unwrap();
-                super::super::git_fixture::init(&foreign);
+                crate::git_fixture::init(&foreign);
                 let trash = repo
                     .join(".orbit/state/worktrees")
                     .join(format!(".trash-orbit-jrun-{case}-{}-0", std::process::id()));

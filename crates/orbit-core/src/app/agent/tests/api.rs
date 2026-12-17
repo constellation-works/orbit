@@ -4,14 +4,19 @@
 use chrono::{DateTime, Utc};
 use orbit_store::contract::{AgentExecutionRecord, InvocationAccountingFact};
 use orbit_types::identity::ReasoningEffort;
-use orbit_types::task::{TaskComplexity, TaskStatus};
+use orbit_types::task::{
+    DefectSeverity, RegressionClassification, RegressionEscape, RegressionNature, SeveritySource,
+    TaskComplexity, TaskStatus,
+};
 use orbit_types::telemetry::AgentExecutionIdentity;
 use orbit_types::workflow::ReviewVerdict;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use crate::app::agent::fact::{Attempt, Finding, FindingState, RejectOutcome, Review, TaskFacts};
+use crate::app::agent::fact::{
+    Attempt, Finding, FindingState, RegressionLink, RejectOutcome, Review, TaskFacts,
+};
 use crate::app::agent::role::pilots::{Graded, grade_all};
 use crate::app::agent::{
     AgentFacts, AgentQuery, AgentRole, ExecutionMode, agent_scorecard, attribution,
@@ -161,6 +166,7 @@ fn scan_facts(
         tasks,
         charges,
         run_costs: BTreeMap::new(),
+        pilot_run_costs: BTreeMap::new(),
         credits,
         regressions: Vec::new(),
         landed_lines: BTreeMap::new(),
@@ -246,6 +252,7 @@ fn invocation(
         job_run_id: run_id.into(),
         ts: at,
         model: Some(model.into()),
+        provider: None,
         input_tokens: 0,
         cache_read_tokens: 0,
         cache_create_tokens: 0,
@@ -592,6 +599,102 @@ fn reviewer_ranks_are_dense_over_ranked_rows() {
     let small = model_row(&payload, "r-small");
     assert!(small["rank"].is_null(), "below-support rows stay unranked");
     assert_eq!(small["below_support"], json!(true));
+}
+
+#[test]
+fn reviewer_miss_lookback_leaves_settled_reviews_in_a_30d_window() {
+    let now = Utc::now();
+    let settled_at = now - chrono::Duration::days(20);
+    let recent_at = now - chrono::Duration::days(2);
+    let mut settled = minimal_task("settled-review", settled_at);
+    let mut settled_review = review_of("settled-review", None, settled_at, ReviewVerdict::Accept);
+    settled_review.reviewer.crew = Some("review-crew".into());
+    settled_review.reviewer.model = Some("review-model".into());
+    settled.reviews.push(settled_review);
+
+    let mut recent = minimal_task("recent-review", recent_at);
+    let mut recent_review = review_of("recent-review", None, recent_at, ReviewVerdict::Accept);
+    recent_review.reviewer.crew = Some("review-crew".into());
+    recent_review.reviewer.model = Some("review-model".into());
+    recent.reviews.push(recent_review);
+
+    let cutoff = now - chrono::Duration::days(14);
+    let boundary_tasks: Vec<_> = [
+        ("at-cutoff", cutoff),
+        ("before-cutoff", cutoff - chrono::Duration::seconds(1)),
+    ]
+    .into_iter()
+    .map(|(id, at)| {
+        let mut task = minimal_task(id, at);
+        let mut review = review_of(id, None, at, ReviewVerdict::Accept);
+        review.reviewer.crew = Some("review-crew".into());
+        review.reviewer.model = Some("review-model".into());
+        task.reviews.push(review);
+        task
+    })
+    .collect();
+
+    let regression = RegressionLink {
+        culprit: "recent-review".into(),
+        regressing: "reviewer-lookback-regression".into(),
+        at: now - chrono::Duration::hours(12),
+        classification: RegressionClassification {
+            nature: RegressionNature::BrokeExisting,
+            escape: RegressionEscape::ReviewMissed,
+            severity: DefectSeverity::Medium,
+            severity_source: SeveritySource::Filer,
+            sites: Vec::new(),
+        },
+    };
+    let mut tasks = vec![settled, recent];
+    tasks.extend(boundary_tasks);
+    let mut facts = scan_tasks(now, tasks);
+    let (charges, _) = attribution::attribute(&facts.tasks, std::slice::from_ref(&regression), &[]);
+    facts.charges = charges;
+    facts.regressions.push(regression);
+
+    let scorecard_30d = agent_scorecard(
+        &facts,
+        AgentRole::Reviewers,
+        &AgentQuery::parse(Some("30d"), Some(1)).unwrap(),
+        Duration::ZERO,
+    );
+    let mixed = model_row(&scorecard_30d, "review-model");
+    assert_eq!(mixed["units"], json!(4), "{scorecard_30d}");
+    assert_eq!(mixed["provisional"], json!(2), "{scorecard_30d}");
+    let gate = agent_scorecard(
+        &facts,
+        AgentRole::Reviewers,
+        &AgentQuery::parse(Some("30d"), Some(1))
+            .unwrap()
+            .with_reviews(Some("gate"))
+            .unwrap(),
+        Duration::ZERO,
+    );
+    assert_eq!(
+        model_row(&gate, "review-model")["provisional"],
+        json!(2),
+        "{gate}"
+    );
+    assert!(mixed["counts"]["missed_regressions"].as_f64().unwrap() > 0.0);
+    assert!(mixed["per_100"]["missed_regressions"].is_number());
+
+    let scorecard_7d = agent_scorecard(
+        &facts,
+        AgentRole::Reviewers,
+        &AgentQuery::parse(Some("7d"), Some(1)).unwrap(),
+        Duration::ZERO,
+    );
+    let all_provisional = model_row(&scorecard_7d, "review-model");
+    assert_eq!(all_provisional["units"], json!(1), "{scorecard_7d}");
+    assert_eq!(all_provisional["provisional"], json!(1), "{scorecard_7d}");
+    assert!(
+        all_provisional["counts"]["missed_regressions"]
+            .as_f64()
+            .unwrap()
+            > 0.0
+    );
+    assert!(all_provisional["per_100"]["missed_regressions"].is_number());
 }
 
 fn pilot_run(run_id: &str, model: &str, activity_id: &str) -> PilotRun {
@@ -1220,4 +1323,28 @@ fn provider_default_report_survives_stored_facts_reuse() {
         json!({"follower_report": 1}),
         "a named effort stays distinct: {warm_payload}"
     );
+}
+
+#[test]
+fn implementer_cost_coverage_distinguishes_missing_and_unpriced_telemetry() {
+    let now = Utc::now();
+    let start = now - chrono::Duration::hours(1);
+    let tasks = ["priced", "unpriced", "missing"]
+        .into_iter()
+        .map(|id| TaskFacts {
+            attempts: vec![implementer_attempt(start, now, "crew", "model", Some(id))],
+            final_attempt: Some(0),
+            ..minimal_task(id, start)
+        })
+        .collect();
+    let mut facts = scan_tasks(now, tasks);
+    facts.run_costs.insert("priced".into(), Some(2.0));
+    facts.run_costs.insert("unpriced".into(), None);
+    let payload = role_scorecard(&facts, AgentRole::Implementers);
+    let stats = model_row(&payload, "model")["stats"].as_array().unwrap();
+    let value = |key: &str| &stats.iter().find(|stat| stat["key"] == key).unwrap()["value"];
+    assert_eq!(value("cost_measured_attempts"), 1);
+    assert_eq!(value("cost_unpriced_attempts"), 1);
+    assert_eq!(value("cost_missing_run_attempts"), 1);
+    assert!(value("cost_per_weighted_landed").is_null());
 }

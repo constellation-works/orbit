@@ -22,6 +22,9 @@ mod creation_grant;
 mod credentials;
 #[path = "allocation_admission/dependencies.rs"]
 mod dependencies;
+#[cfg(target_os = "linux")]
+#[path = "descriptor_bound.rs"]
+mod descriptor_bound;
 #[path = "file_store/executor.rs"]
 mod executor;
 #[path = "support/git.rs"]
@@ -49,7 +52,6 @@ mod ordering;
 mod path_leases;
 #[path = "publication/pending.rs"]
 mod pending;
-
 #[path = "plugin_page_digest.rs"]
 mod plugin_page_digest;
 #[path = "file_store/policy.rs"]
@@ -101,6 +103,8 @@ use orbit_store::contract::AdmissionReviewContract;
 use orbit_store::contract::AdmissionRunContext;
 use orbit_store::contract::AdmissionShipContract;
 use orbit_store::contract::AuditRetentionTable;
+use orbit_store::contract::BacklogForecastCandidates;
+use orbit_store::contract::BacklogForecastKeep;
 use orbit_store::contract::CauseBasis;
 use orbit_store::contract::ClaimEvidence;
 use orbit_store::contract::ClaimInvocation;

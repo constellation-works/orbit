@@ -13,7 +13,9 @@ Options:
           [aliases: --yes]
 
       --record-only
-          Remove only this host's record of the plugin, leaving every installed file in place. Clears a record whose install path this host refuses, without deleting the path it names
+          Remove only this host's record of the plugin, leaving installed files in place
+          
+          Clears a record whose install path this host refuses, without deleting the path it names.
 
       --purge-state
           Also delete this plugin's Orbit-owned state directory

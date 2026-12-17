@@ -5,8 +5,8 @@
 //!
 //! Only text the provider wrote about itself — stderr, or its own failure
 //! frames on a failed exit — types the failure. The typed run skips step and
-//! final recovery, so the same model is invoked once and the worktree keeps
-//! the candidate for the failure handoff; every other failure still reaches
+//! final recovery, so the same model is invoked once and the failure goes
+//! straight to its handoff; every other failure still reaches
 //! recovery and its post-recovery attempt.
 //!
 //! [ORB-14260] A claimed worker whose owner calls could not reach its run's
@@ -85,7 +85,7 @@ impl FakeProvider {
             &path,
             format!(
                 "#!/bin/sh\ncat > /dev/null\n\
-                 if [ \"$1\" = '--print' ] && [ \"$2\" = '/usage' ]; then\n{usage_command}\nexit 1\nfi\n\
+                 if [ \"$1\" = 'usage' ] && [ \"$2\" = '--json' ]; then\n{usage_command}\nexit 1\nfi\n\
                  echo invoked >> '{}'\n{before}\n\
                  cat <<'STDOUT'\n{stdout}\nSTDOUT\ncat >&2 <<'STDERR'\n{stderr}\nSTDERR\n\
                  exit {exit_code}\n",
@@ -119,6 +119,7 @@ pub(super) struct CapacityHost {
     /// Provider attempts started. Each resolves its executor before its child
     /// exists, so the count does not depend on the child reaching its first line.
     provider_dispatches: Mutex<usize>,
+    completion_quota_holds: Mutex<Vec<orbit_common::GithubCoreQuotaHold>>,
 }
 
 impl CapacityHost {
@@ -131,6 +132,7 @@ impl CapacityHost {
             limits: Mutex::new(Vec::new()),
             agent_env: Vec::new(),
             provider_dispatches: Mutex::new(0),
+            completion_quota_holds: Mutex::new(Vec::new()),
         }
     }
 
@@ -225,6 +227,53 @@ impl_test_host! {
                     message: "tests failed".to_string(),
                 });
             }
+            if action == "test_stub_post_recovery_completion_core_quota" {
+                let count = self
+                    .actions
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(name, _)| name == action)
+                    .count();
+                if count >= 2 {
+                    return Err(DispatchError::CompletionCoreQuota {
+                        hold: orbit_common::GithubCoreQuotaHold {
+                            account: "test-account".to_string(),
+                            reset_epoch_seconds: 1_800_000_000,
+                            fallback: Some(
+                                orbit_types::workflow::DeliveryRefusal::MergeQuotaUnsent,
+                            ),
+                        },
+                        message: concat!(
+                            "the local GitHub core quota is exhausted;",
+                            " no merge request was sent"
+                        )
+                        .to_string(),
+                    });
+                }
+                return Err(DispatchError::DeterministicActionFailed {
+                    action: action.to_string(),
+                    message: "tests failed before recovery".to_string(),
+                });
+            }
+            if action == "test_stub_post_recovery_non_quota" {
+                let count = self
+                    .actions
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(name, _)| name == action)
+                    .count();
+                let message = if count >= 2 {
+                    "post-recovery implementation error"
+                } else {
+                    "tests failed before recovery"
+                };
+                return Err(DispatchError::DeterministicActionFailed {
+                    action: action.to_string(),
+                    message: message.to_string(),
+                });
+            }
             Ok(match action {
                 "setup" => json!({ "workspace_path": self.worktree, "base_ref": "main" }),
                 _ => json!({ "action": action }),
@@ -303,14 +352,23 @@ impl_test_host! {
             *self.final_recovery_admissions.lock().unwrap() += 1;
             Ok(FinalRecoveryAdmission::Admitted)
         }
+
+        fn record_completion_core_quota_hold(
+            &self,
+            _run_id: &str,
+            _step_id: &str,
+            hold: &orbit_common::GithubCoreQuotaHold,
+        ) -> Result<bool, OrbitError> {
+            self.completion_quota_holds
+                .lock()
+                .unwrap()
+                .push(hold.clone());
+            Ok(true)
+        }
     }
 }
 
 impl_test_host! { impl ReviewGate for CapacityHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for CapacityHost {}
-}
 
 pub(super) struct JobRun {
     pub(super) outcome: Result<JobOutcome, DispatchError>,
@@ -389,7 +447,10 @@ pub(super) fn implementation_job(spec: AgentLoopSpec) -> JobV2 {
             "state": "enabled",
             "kind": "workflow",
             "steps": [
-                { "id": "setup", "spec": { "type": "deterministic", "action": "setup", "config": {} } },
+                {
+                    "id": "setup",
+                    "spec": { "type": "deterministic", "action": "setup", "config": {} }
+                },
                 { "id": "implement_one", "spec": ActivityV2Spec::AgentLoop(spec) },
             ],
         },
@@ -405,20 +466,50 @@ pub(super) fn implementation_job(spec: AgentLoopSpec) -> JobV2 {
 }
 
 pub(super) fn run_job(job: &JobV2, host: &CapacityHost, run_id: &str) -> JobRun {
+    run_job_with_input(
+        job,
+        host,
+        run_id,
+        json!({ "prompt": "implement", "task_ids": ["T-1"] }),
+    )
+}
+
+fn run_job_with_input(job: &JobV2, host: &CapacityHost, run_id: &str, input: Value) -> JobRun {
     let audit = tempfile::tempdir().unwrap();
     let writer = writer(audit.path(), run_id);
-    let outcome = execute_job_with_resume(
-        job,
-        json!({ "prompt": "implement", "task_ids": ["T-1"] }),
-        run_id,
-        writer.clone(),
-        host,
-        None,
-    );
+    let outcome = execute_job_with_resume(job, input, run_id, writer.clone(), host, None);
     JobRun {
         outcome,
         events: writer.events_snapshot().unwrap(),
     }
+}
+
+fn post_recovery_completion_job(action: &str) -> JobV2 {
+    let asset = json!({
+        "schemaVersion": 2,
+        "kind": "Job",
+        "metadata": { "name": "post_recovery_completion_fixture" },
+        "spec": {
+            "state": "enabled",
+            "kind": "workflow",
+            "steps": [
+                {
+                    "id": "setup",
+                    "spec": { "type": "deterministic", "action": "setup", "config": {} }
+                },
+                {
+                    "id": "complete_pr",
+                    "spec": { "type": "deterministic", "action": action, "config": {} }
+                },
+            ],
+        },
+    });
+    let mut job = load_job_asset(&asset.to_string()).unwrap().spec;
+    job.steps[1].recovery_activity = Some("step_fix".to_string());
+    job.steps[1].resolved_recovery_activity = Some(deterministic_activity("step_fix"));
+    job.failure_activity = Some("handoff".to_string());
+    job.resolved_failure_activity = Some(deterministic_activity("handoff"));
+    job
 }
 
 pub(super) fn count(events: &[V2AuditEvent], matches: impl Fn(&V2AuditEventKind) -> bool) -> usize {
@@ -553,17 +644,10 @@ fn capacity_is_typed_only_from_text_the_failed_provider_wrote() {
 
 /// The incident run: recovery cannot change capacity and the rerun used the
 /// same model. Now the provider is invoked once, neither recovery runs, and
-/// the worktree still holds the partial candidate for the failure handoff.
-fn a_capacity_failure_skips_recovery_and_keeps_the_candidate() {
+/// the failure handoff gets the typed code.
+fn a_capacity_failure_skips_recovery_and_hands_off() {
     let worktree = tempfile::tempdir().unwrap();
-    let candidate = worktree.path().join("candidate.rs");
-    let fake = FakeProvider::new(
-        "codex",
-        &codex_capacity_frames(),
-        "",
-        1,
-        &format!("echo partial > '{}'", candidate.display()),
-    );
+    let fake = FakeProvider::new("codex", &codex_capacity_frames(), "", 1, "");
     let host = CapacityHost::new(&fake.path, worktree.path());
     let run = run_job(
         &implementation_job(agent_spec(Provider::Codex)),
@@ -603,7 +687,7 @@ fn a_capacity_failure_skips_recovery_and_keeps_the_candidate() {
         "the skip is audited"
     );
     let handoff = host.calls("handoff");
-    assert_eq!(handoff.len(), 1, "the failure handoff keeps the candidate");
+    assert_eq!(handoff.len(), 1, "one failure handoff runs");
     assert_eq!(handoff[0]["failed_step_id"], "implement_one");
     assert_eq!(handoff[0]["error_code"], "provider_capacity", "{handoff:?}");
     assert!(
@@ -611,11 +695,6 @@ fn a_capacity_failure_skips_recovery_and_keeps_the_candidate() {
             .as_str()
             .is_some_and(|message| is_provider_capacity_exhausted(None, Some(message))),
         "{handoff:?}"
-    );
-    assert_eq!(
-        fs::read_to_string(&candidate).unwrap().trim(),
-        "partial",
-        "the worktree still holds the partial candidate"
     );
 }
 
@@ -735,17 +814,10 @@ fn refusal_is_typed_only_from_text_the_failed_provider_wrote() {
 
 /// The incident runs: final recovery escalated a content-filter refusal it
 /// could not change. Now neither recovery runs, the provider is invoked once,
-/// and the failure handoff gets the typed code with the candidate intact.
-fn a_content_filter_refusal_skips_recovery_and_keeps_the_candidate() {
+/// and the failure handoff gets the typed code.
+fn a_content_filter_refusal_skips_recovery_and_hands_off() {
     let worktree = tempfile::tempdir().unwrap();
-    let candidate = worktree.path().join("candidate.rs");
-    let fake = FakeProvider::new(
-        "codex",
-        &codex_content_filter_frames(),
-        "",
-        1,
-        &format!("echo partial > '{}'", candidate.display()),
-    );
+    let fake = FakeProvider::new("codex", &codex_content_filter_frames(), "", 1, "");
     let host = CapacityHost::new(&fake.path, worktree.path());
     let run = run_job(
         &implementation_job(agent_spec(Provider::Codex)),
@@ -767,18 +839,14 @@ fn a_content_filter_refusal_skips_recovery_and_keeps_the_candidate() {
     );
     assert!(host.calls("decide").is_empty(), "no final recovery runs");
     let handoff = host.calls("handoff");
-    assert_eq!(handoff.len(), 1, "the failure handoff keeps the candidate");
+    assert_eq!(handoff.len(), 1, "one failure handoff runs");
     assert_eq!(handoff[0]["error_code"], "provider_refusal", "{handoff:?}");
-    assert_eq!(
-        fs::read_to_string(&candidate).unwrap().trim(),
-        "partial",
-        "the worktree still holds the partial candidate"
-    );
 }
 
 /// A declared `owner_route_unavailable` envelope is typed for the pull drain
 /// and skips both recoveries; the same envelope with any other code reaches
-/// step recovery (the last case of the test below).
+/// step recovery (the last case of
+/// `other_provider_failures_still_reach_recovery_and_the_post_recovery_attempt`).
 fn a_declared_owner_route_failure_skips_recovery() {
     let worktree = tempfile::tempdir().unwrap();
     let fake = FakeProvider::new(
@@ -876,6 +944,101 @@ fn post_recovery_completion_observation_failures_hold() {
     );
     assert_eq!(host.calls("step_fix").len(), 1, "step recovery ran once");
     assert!(host.calls("handoff").is_empty(), "no failure handoff runs");
+}
+
+/// A typed local quota refusal on the post-recovery `pr_complete` attempt is
+/// persisted as `MergeQuotaUnsent` and holds the run without consulting a live
+/// GitHub quota source.
+fn post_recovery_completion_core_quota_holds() {
+    let worktree = tempfile::tempdir().unwrap();
+    let fake = FakeProvider::new("claude", "", "", 0, "");
+    let host = CapacityHost::new(&fake.path, worktree.path());
+    let stub_action = "test_stub_post_recovery_completion_core_quota";
+    let job = post_recovery_completion_job(stub_action);
+    let run = run_job_with_input(
+        &job,
+        &host,
+        "post-recovery-completion-core-quota",
+        json!({ "completion": "done", "task_ids": ["T-1"] }),
+    );
+
+    let Err(DispatchError::DeliveryRefused {
+        action,
+        refusal,
+        message,
+    }) = &run.outcome
+    else {
+        panic!("quota refusal must hold the run: {:?}", run.outcome);
+    };
+    assert_eq!(action, "pr_complete");
+    assert_eq!(
+        *refusal,
+        orbit_types::workflow::DeliveryRefusal::MergeQuotaUnsent
+    );
+    assert!(
+        message.contains("local GitHub core quota is exhausted"),
+        "{message}"
+    );
+    assert!(
+        message.contains("original error before recovery:")
+            && message.contains("tests failed before recovery"),
+        "{message}"
+    );
+    assert_eq!(host.calls(stub_action).len(), 2);
+    assert_eq!(host.calls("step_fix").len(), 1);
+    assert!(
+        host.calls("handoff").is_empty(),
+        "a held run skips failure handoff"
+    );
+    let holds = host.completion_quota_holds.lock().unwrap();
+    assert_eq!(holds.len(), 1, "the typed quota hold is recorded");
+    assert_eq!(
+        holds[0].fallback,
+        Some(orbit_types::workflow::DeliveryRefusal::MergeQuotaUnsent)
+    );
+}
+
+/// A genuine post-recovery error remains a failed job step.
+fn post_recovery_non_quota_errors_still_fail() {
+    let worktree = tempfile::tempdir().unwrap();
+    let fake = FakeProvider::new("claude", "", "", 0, "");
+    let host = CapacityHost::new(&fake.path, worktree.path());
+    let stub_action = "test_stub_post_recovery_non_quota";
+    let job = post_recovery_completion_job(stub_action);
+    let run = run_job_with_input(
+        &job,
+        &host,
+        "post-recovery-non-quota-error",
+        json!({ "completion": "done", "task_ids": ["T-1"] }),
+    );
+
+    let Err(DispatchError::JobExecution(message)) = &run.outcome else {
+        panic!(
+            "a genuine retry error must remain failed: {:?}",
+            run.outcome
+        );
+    };
+    assert!(message.contains("post-recovery attempt error"), "{message}");
+    assert!(
+        message.contains("post-recovery implementation error"),
+        "{message}"
+    );
+    assert!(
+        message.contains("original error before recovery:")
+            && message.contains("tests failed before recovery"),
+        "{message}"
+    );
+    assert_eq!(host.calls(stub_action).len(), 2);
+    assert_eq!(host.calls("step_fix").len(), 1);
+    assert_eq!(
+        host.calls("handoff").len(),
+        1,
+        "the failure handoff still runs"
+    );
+    assert!(
+        host.completion_quota_holds.lock().unwrap().is_empty(),
+        "non-quota errors do not record quota holds"
+    );
 }
 
 /// [ORB-23470] An ordinary failure reaches recovery; the post-recovery
@@ -1562,8 +1725,8 @@ fn provider_failure_contracts_1() {
                 capacity_is_typed_only_from_text_the_failed_provider_wrote,
             ),
             (
-                "a_capacity_failure_skips_recovery_and_keeps_the_candidate",
-                a_capacity_failure_skips_recovery_and_keeps_the_candidate,
+                "a_capacity_failure_skips_recovery_and_hands_off",
+                a_capacity_failure_skips_recovery_and_hands_off,
             ),
             (
                 "refusal_is_typed_only_from_text_the_failed_provider_wrote",
@@ -1579,8 +1742,8 @@ fn provider_failure_contracts_2() {
     crate::git_fixture::isolated(module_path!(), "provider_failure_contracts_2", || {
         crate::git_fixture::run_scenarios(&[
             (
-                "a_content_filter_refusal_skips_recovery_and_keeps_the_candidate",
-                a_content_filter_refusal_skips_recovery_and_keeps_the_candidate,
+                "a_content_filter_refusal_skips_recovery_and_hands_off",
+                a_content_filter_refusal_skips_recovery_and_hands_off,
             ),
             (
                 "a_declared_owner_route_failure_skips_recovery",
@@ -1593,6 +1756,14 @@ fn provider_failure_contracts_2() {
             (
                 "post_recovery_completion_observation_failures_hold",
                 post_recovery_completion_observation_failures_hold,
+            ),
+            (
+                "post_recovery_completion_core_quota_holds",
+                post_recovery_completion_core_quota_holds,
+            ),
+            (
+                "post_recovery_non_quota_errors_still_fail",
+                post_recovery_non_quota_errors_still_fail,
             ),
             (
                 "a_declared_validation_route_failure_skips_recovery",

@@ -2,7 +2,8 @@
 
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
-use std::collections::BTreeMap;
+use orbit_types::identity::Crew;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::document::{empty_document, merge_tables, parse_config_document, read_config_document};
@@ -18,8 +19,11 @@ use crate::persistence::PersistenceConfig;
 use crate::plugin_enablement::{
     plugin_enablement_from_document, reject_global_plugin_enablement, strip_plugin_enablement,
 };
-use crate::registry::{CONFIG_KEY_REGISTRY, GLOBAL_ONLY_KEY_PREFIX, resolve_bounded_range};
-use crate::resolved::{ResolvedConfig, warn_compatibility_keys};
+use crate::registry::{
+    CONFIG_KEY_REGISTRY, GLOBAL_ONLY_ACTS_KEY_PREFIX, GLOBAL_ONLY_KEY_PREFIX, resolve_bounded_range,
+};
+use crate::resolved::{LayeredInputs, ResolvedConfig, warn_compatibility_keys};
+use crate::run_binding::{RUN_BINDINGS_KEY, RunBindings, reject_workspace_run_bindings};
 
 pub(super) struct ConfigDocument {
     pub(super) path: PathBuf,
@@ -30,6 +34,7 @@ pub(crate) struct LoadedResolvedConfig {
     pub(crate) resolved: ResolvedConfig,
     global: Option<ConfigDocument>,
     workspace: Option<ConfigDocument>,
+    acts_crews: Option<BTreeMap<String, Crew>>,
 }
 
 impl ResolvedConfig {
@@ -61,6 +66,7 @@ pub fn load_effective_config(
         &loaded.resolved,
         loaded.global.as_ref(),
         loaded.workspace.as_ref(),
+        loaded.acts_crews.as_ref(),
     );
     Ok(EffectiveConfig {
         snapshot: loaded.resolved.snapshot,
@@ -126,8 +132,10 @@ pub(crate) fn resolve_workspace_file_document(
 ) -> Result<ResolvedConfig, OrbitError> {
     let mut workspace = parse_config_document(workspace_path, raw)?;
     reject_workspace_machine_table(&workspace.value, workspace_path)?;
+    reject_workspace_acts_table(&workspace.value, workspace_path)?;
     reject_workspace_crew_env(&workspace.value, workspace_path)?;
     let mut global = parse_config_document(global_path, global_raw)?;
+    reject_workspace_run_bindings(Some(&global.value), &workspace.value, workspace_path)?;
     translate_layers(Some(&mut global), Some(&mut workspace))?;
     for document in [&global, &workspace] {
         reject_unpoolable_crew_names_in_document(&document.value, &document.path)?;
@@ -217,7 +225,18 @@ fn load_layered_resolved_with_staged(
     }
     if let Some(workspace_document) = &workspace {
         reject_workspace_machine_table(&workspace_document.value, &workspace_document.path)?;
+        reject_workspace_acts_table(&workspace_document.value, &workspace_document.path)?;
         reject_workspace_crew_env(&workspace_document.value, &workspace_document.path)?;
+        reject_workspace_run_bindings(
+            global.as_ref().map(|document| &document.value),
+            &workspace_document.value,
+            &workspace_document.path,
+        )?;
+    }
+    // `[run_bindings]` is admitted strictly by its own reader; a malformed
+    // entry fails the load like any other setting.
+    if let Some(global_document) = &global {
+        RunBindings::from_global_document(&global_document.value, &global_document.path)?;
     }
 
     // Missing files still admit an empty document: environment defaults and
@@ -269,18 +288,57 @@ fn load_layered_resolved_with_staged(
             .unwrap_or_else(|| config_path.to_path_buf())
     };
     let consensus = resolve_consensus_layers(global.as_ref(), workspace.as_ref())?;
+    // The host reads `[acts]` from the global file alone, so the council must
+    // resolve against the global crews here too: a crew only the workspace
+    // defines would admit now and fail every host-side read. Scope the global
+    // resolution to the crews the council names so unrelated global crews keep
+    // their per-field layering across both files.
+    let council_refs = config_document::config_value_at_path(&merged, "acts.council")
+        .and_then(toml::Value::as_array)
+        .filter(|council| !council.is_empty());
+    let (acts_crews, acts_human_crews) = if let Some(council) = council_refs {
+        let global_path = global
+            .as_ref()
+            .map_or(config_path, |document| document.path.as_path());
+        let council_names = council
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .map(orbit_types::identity::crew_reference_base)
+            .filter(|name| !name.is_empty())
+            .collect::<BTreeSet<_>>();
+        let council_crews = ResolvedConfig::global_crews(
+            global.as_ref().map(|document| &document.value),
+            global_path,
+            &council_names,
+        )?;
+        (Some(council_crews.crews), Some(council_crews.human_crews))
+    } else {
+        (None, None)
+    };
     let mut resolved = ResolvedConfig::from_layered_value(
         env,
         merged,
         config_path,
         &crew_field_path,
         persistence,
-        global_memory_high_percent,
-        consensus,
+        LayeredInputs {
+            global_memory_high_percent,
+            consensus,
+            acts_crews: acts_crews.as_ref(),
+            acts_human_crews: acts_human_crews.as_ref(),
+        },
     )?;
     for document in [global.as_ref(), workspace.as_ref()].into_iter().flatten() {
         warn_compatibility_keys(&document.value, &document.path);
     }
+    resolved.snapshot.github_source = [
+        ("workspace", workspace.as_ref()),
+        ("global", global.as_ref()),
+    ]
+    .into_iter()
+    .find_map(|(name, doc)| {
+        config_document::config_value_at_path(&doc?.value, "github.auth").map(|_| name)
+    });
     resolved.operation = resolve_operation_layers(global.as_ref(), workspace.as_ref())?;
     // The winning layer's pool is the merged one, which the snapshot has
     // admitted against the crew registry; keep its canonical entries.
@@ -296,6 +354,7 @@ fn load_layered_resolved_with_staged(
         resolved,
         global,
         workspace,
+        acts_crews,
     })
 }
 
@@ -363,11 +422,13 @@ fn resolve_operation_layers(
 }
 
 /// Remove from a global document being copied into a new workspace file every
-/// key the workspace layer refuses: `[machine]` and each `[crews.<name>] env`.
-/// It pairs with the `reject_workspace_*` checks below and reads the same key
-/// definitions, so a seeded file always passes them.
+/// key the workspace layer refuses: `[machine]`, `[acts]`, `[run_bindings]`
+/// and each `[crews.<name>] env`. It pairs with the `reject_workspace_*` checks below
+/// and reads the same key definitions, so a seeded file always passes them.
 pub(crate) fn strip_workspace_refused_keys(document: &mut toml_edit::DocumentMut) {
     document.remove(GLOBAL_ONLY_KEY_PREFIX.trim_end_matches('.'));
+    document.remove(GLOBAL_ONLY_ACTS_KEY_PREFIX.trim_end_matches('.'));
+    document.remove(RUN_BINDINGS_KEY);
     if let Some(crews) = document
         .get_mut("crews")
         .and_then(toml_edit::Item::as_table_like_mut)
@@ -426,6 +487,25 @@ pub(crate) fn reject_workspace_machine_table(
         "[{table}] is not a workspace setting: remove it from '{}'. This machine's identity \
          and worker limits live only in the global config.toml, where `orbit init` writes the \
          identity; `orbit config set --global machine.<key> <value>` edits them",
+        redact_home_dir(&path.display().to_string())
+    )))
+}
+
+/// Refuse an `[acts]` table in a workspace `config.toml`.
+///
+/// Operator act settings govern what acts this host may hold and run, so a
+/// checked-out workspace may not supply or override them.
+pub(crate) fn reject_workspace_acts_table(
+    document: &toml::Value,
+    path: &Path,
+) -> Result<(), OrbitError> {
+    let table = GLOBAL_ONLY_ACTS_KEY_PREFIX.trim_end_matches('.');
+    if config_document::config_value_at_path(document, table).is_none() {
+        return Ok(());
+    }
+    Err(OrbitError::InvalidInput(format!(
+        "[{table}] is not a workspace setting: remove it from '{}'. Operator act settings live \
+         only in the global config.toml; `orbit config set --global acts.<key> <value>` edits them",
         redact_home_dir(&path.display().to_string())
     )))
 }

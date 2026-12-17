@@ -30,9 +30,11 @@ stays within its assigned task.
 - Creation, promotion and completion are distinct. `--complete` authorizes
   delivery only for work admitted in that invocation's window, not promotion,
   future windows or releases. `run auto --approve-proposed` separately opts a
-  drain into approving qualifying proposed tasks; `run auto --auto-fix`
-  separately opts it into repairing its own PRs' failed required checks and
-  conflicts, and never merges.
+  drain into approving qualifying proposed tasks.
+- `run auto --auto-fix` separately opts a drain into repairing failed required
+  checks and conflicts on its PRs and eligible earlier Orbit deliveries; it never merges. An enabled standing
+  drain keeper can submit drains with separate default-off settings; enabling it
+  does not itself authorize an operator action.
 - Existing continuous-delivery authorization may cover these; apply the user's
   actual instructions.
 - Verify persisted preparation, actual diffs, required checks and merge state.
@@ -44,7 +46,8 @@ stays within its assigned task.
   context, dependencies; `required_tools` is set only at filing, so re-file to
   change it), then re-pilot only if the hold stays, or record on the task why
   it stays. Your `context_files` edit on a proposed or backlog task re-pilots it
-  automatically.
+  automatically only when the task-pilot routine picks it up; when automatic
+  reassessment does not run, run `task repilot`.
 - An empty result is clear only when `degraded` is empty and the read reached
   the owner; a federated read that misses the owner can return nothing. A caller
   with neither the agent nor the operator capability is refused with

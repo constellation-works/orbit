@@ -36,6 +36,7 @@ const RETIRED_ORBIT_BLOCK_LINES: &[&str] = &[
 /// Legacy ignore lines written by earlier `orbit workspace init` versions that
 /// are *not* the canonical `.orbit/` form. A bare `.orbit/` is the desired
 /// managed line and must not be treated as something to replace.
+// compat-until: 2026-10-20 (409de536229a, ORB-12718)
 const LEGACY_ORBIT_LINES: &[&str] = &[".orbit", "/.orbit", "/.orbit/"];
 
 /// Rewrite the managed Orbit ignore block for an eligible checkout.

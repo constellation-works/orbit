@@ -21,9 +21,11 @@ use super::host::{find_on_path, run_interactive, run_probe, run_streaming};
 use super::install::LibraryOutcome;
 
 const PROBE_DEADLINE: Duration = Duration::from_secs(60);
+
 /// Packages a server without fonts needs so Chromium does not crash in
 /// Skia/FontConfig.
 const FONT_PACKAGES: [&str; 3] = ["fontconfig-config", "libfontconfig1", "fonts-dejavu-core"];
+
 const NO_ROOT_TOOLS: [&str; 4] = ["apt-get", "apt-cache", "dpkg-deb", "dpkg-query"];
 
 /// What a missing font is named as in [`LibraryOutcome::unresolved`].

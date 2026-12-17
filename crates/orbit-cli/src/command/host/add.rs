@@ -19,10 +19,17 @@ pub struct HostAddArgs {
     pub name: Option<String>,
 }
 
-pub(super) fn execute(args: HostAddArgs, global_root: &Path) -> CommandOut {
-    run(Command::Add {
-        global_root: global_root.to_path_buf(),
-        ssh: args.ssh_target,
-        name: args.name,
-    })
+pub(super) fn execute(
+    env: &orbit_common::Env,
+    args: HostAddArgs,
+    global_root: &Path,
+) -> CommandOut {
+    run(
+        env,
+        Command::Add {
+            global_root: global_root.to_path_buf(),
+            ssh: args.ssh_target,
+            name: args.name,
+        },
+    )
 }

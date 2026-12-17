@@ -6,7 +6,7 @@
 
 use orbit_common::OrbitError;
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::plugin::paths::plugin_install_path;
 use orbit_tools::plugin::PluginCallbackSession;
 use orbit_types::plugin::{InstalledPlugin, PluginProvenance};
@@ -15,8 +15,8 @@ use std::path::Path;
 
 const ORBIT_PLUGIN_ENV: &str = "ORBIT_PLUGIN";
 
-fn record_callback_plugin(runtime: &OrbitRuntime, orbit_tools: &[&str]) {
-    let root = plugin_install_path(&runtime.global_root(), "callback", "1.0.0");
+fn record_callback_plugin(runtime: &Run, orbit_tools: &[&str]) {
+    let root = plugin_install_path(&runtime.base().global_root(), "callback", "1.0.0");
     record_callback_plugin_tree(&root, orbit_tools);
     crate::admission_audit::store_support::plugins(runtime)
         .write(|tx| {
@@ -82,7 +82,7 @@ fn set_plugin_callback_env(plugin: &str, allowed_tools: Option<&str>) {
 /// A live session whose ceiling is everything the recorded install requests:
 /// the spawning caller was unrestricted, which is the shape every test that
 /// predates the ceiling assumes.
-fn bind_live_callback_session(runtime: &OrbitRuntime) -> PluginCallbackSession {
+fn bind_live_callback_session(runtime: &Run) -> PluginCallbackSession {
     let requested = recorded_orbit_tools_request(runtime);
     bind_live_callback_session_with_ceiling(runtime, &requested)
 }
@@ -90,7 +90,7 @@ fn bind_live_callback_session(runtime: &OrbitRuntime) -> PluginCallbackSession {
 /// The same session minted for a caller whose own allowlist was narrower than
 /// the plugin's manifest request [ORB-12801].
 fn bind_live_callback_session_with_ceiling(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     effective_tools: &[String],
 ) -> PluginCallbackSession {
     let installed = crate::admission_audit::store_support::plugins(runtime)
@@ -99,7 +99,7 @@ fn bind_live_callback_session_with_ceiling(
         .expect("read plugin")
         .expect("callback plugin is recorded");
     let mut session = PluginCallbackSession::mint(
-        &runtime.global_root(),
+        &runtime.base().global_root(),
         &PluginProvenance {
             name: installed.name,
             version: installed.version,
@@ -138,7 +138,7 @@ fn present_callback_descriptor(session: &PluginCallbackSession) -> std::fs::File
 }
 
 /// What the recorded manifest asks for under `permissions.orbit_tools`.
-fn recorded_orbit_tools_request(runtime: &OrbitRuntime) -> Vec<String> {
+fn recorded_orbit_tools_request(runtime: &Run) -> Vec<String> {
     let installed = crate::admission_audit::store_support::plugins(runtime)
         .read()
         .and_then(|snapshot| snapshot.plugin().get("callback"))
@@ -153,7 +153,7 @@ fn recorded_orbit_tools_request(runtime: &OrbitRuntime) -> Vec<String> {
 }
 
 fn dispatch_entry(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     tool: &str,
     entry_point: ToolEntryPoint,
 ) -> Result<serde_json::Value, OrbitError> {
@@ -165,12 +165,18 @@ fn dispatch_entry(
         "orbit.task.list" => json!({ "limit": 10 }),
         other => panic!("dispatch fixture does not cover {other}"),
     };
-    orbit_core::test_support::with_runtime_env(runtime.clone(), orbit_common::Env::capture())
-        .execute_tool_command_dispatch(tool, input, None, None, entry_point)
-        .map(|outcome| outcome.value)
+    orbit_core::adapter::command::execute_tool_command_dispatch(
+        &orbit_core::test_support::with_runtime_env(runtime.clone(), orbit_common::Env::capture()),
+        tool,
+        input,
+        None,
+        None,
+        entry_point,
+    )
+    .map(|outcome| outcome.value)
 }
 
-fn dispatch_cli(runtime: &OrbitRuntime, tool: &str) -> Result<serde_json::Value, OrbitError> {
+fn dispatch_cli(runtime: &Run, tool: &str) -> Result<serde_json::Value, OrbitError> {
     dispatch_entry(runtime, tool, ToolEntryPoint::Cli)
 }
 
@@ -240,7 +246,7 @@ fn plugin_callback_refuses_retired_credentials() {
     // caller. An unbound session has no ancestry match, just as a descendant
     // that has left its original process tree has none.
     let marker_session = PluginCallbackSession::mint(
-        &runtime.global_root(),
+        &runtime.base().global_root(),
         &PluginProvenance {
             name: "callback".to_string(),
             version: "1.0.0".to_string(),
@@ -326,6 +332,89 @@ fn plugin_callback_cannot_exceed_the_spawning_callers_ceiling() {
     }
 }
 
+fn dispatch_decision_action(
+    runtime: &Run,
+    action: &str,
+    entry_point: ToolEntryPoint,
+) -> Result<serde_json::Value, OrbitError> {
+    let input = json!({ "action": action });
+    orbit_core::adapter::command::execute_tool_command_dispatch(
+        &orbit_core::test_support::with_runtime_env(runtime.clone(), orbit_common::Env::capture()),
+        "orbit.decision",
+        input,
+        None,
+        None,
+        entry_point,
+    )
+    .map(|outcome| outcome.value)
+}
+
+fn assert_policy_denied(result: Result<serde_json::Value, OrbitError>, why: &str) {
+    match result {
+        Err(OrbitError::PolicyDenied(message)) => {
+            assert!(
+                message.contains("orbit_tools allowlist"),
+                "{why}: {message}"
+            );
+        }
+        other => panic!("{why}: expected a plugin allowlist refusal, got {other:?}"),
+    }
+}
+
+/// The manifest grants the whole `orbit.decision` family, the spawning caller
+/// only `orbit.decision:list`: the minted ceiling keeps that action, which runs, while
+/// every other action of the family stays refused. A later edit of the
+/// recorded manifest narrows the live session and never widens it.
+fn plugin_callback_ceiling_keeps_permitted_actions_of_a_family() {
+    let _g = env_guard();
+    let runtime = fresh_runtime();
+    record_callback_plugin(&runtime, &["orbit.decision"]);
+    let caller = vec!["orbit.decision:list".to_string()];
+    let ceiling = orbit_types::workflow::narrow_tool_entries(
+        &recorded_orbit_tools_request(&runtime),
+        |tool| orbit_types::workflow::tool_allowed(tool, &caller),
+    );
+    assert_eq!(
+        ceiling,
+        ["orbit.decision:list"],
+        "the ceiling keeps the permitted action"
+    );
+    let session = bind_live_callback_session_with_ceiling(&runtime, &ceiling);
+    let _credential = present_callback_descriptor(&session);
+    shed_child_restrictions();
+
+    for entry_point in [ToolEntryPoint::Cli, ToolEntryPoint::Mcp] {
+        dispatch_decision_action(&runtime, "list", entry_point)
+            .expect("the permitted read-only action runs under a family grant");
+        assert_policy_denied(
+            dispatch_decision_action(&runtime, "raise", entry_point),
+            "an action outside the caller's ceiling",
+        );
+    }
+
+    // Narrow: the recorded manifest now grants only another action.
+    let root = plugin_install_path(&runtime.base().global_root(), "callback", "1.0.0");
+    record_callback_plugin_tree(&root, &["orbit.decision:raise"]);
+    for entry_point in [ToolEntryPoint::Cli, ToolEntryPoint::Mcp] {
+        assert_policy_denied(
+            dispatch_decision_action(&runtime, "list", entry_point),
+            "a recorded edit narrows the live session",
+        );
+        assert_policy_denied(
+            dispatch_decision_action(&runtime, "raise", entry_point),
+            "a recorded grant never widens the session ceiling",
+        );
+    }
+
+    // Restoring the family grant restores only what the ceiling held.
+    record_callback_plugin_tree(&root, &["orbit.decision"]);
+    dispatch_decision_action(&runtime, "list", ToolEntryPoint::Cli).expect("the ceiling's action");
+    assert_policy_denied(
+        dispatch_decision_action(&runtime, "raise", ToolEntryPoint::Cli),
+        "the family grant does not widen the ceiling",
+    );
+}
+
 fn env_guard() -> orbit_common::test_env::ScopedEnv {
     orbit_common::test_env::unset([
         "ORBIT_AGENT_NAME",
@@ -342,9 +431,9 @@ fn env_guard() -> orbit_common::test_env::ScopedEnv {
     ])
 }
 
-fn fresh_runtime() -> OrbitRuntime {
+fn fresh_runtime() -> Run {
     let _ = orbit_core::adapter::command::take_tool_audit_recorded();
-    OrbitRuntime::in_memory().expect("build in-memory runtime")
+    orbit_core::composition::in_memory().expect("build in-memory runtime")
 }
 
 // Related boundary scenarios share the isolated table fixture.
@@ -352,5 +441,6 @@ crate::scenario_table!(
     plugin_callback_allowlist_ignores_forged_or_unset_env_scenarios,
     plugin_callback_allowlist_ignores_forged_or_unset_env,
     plugin_callback_refuses_retired_credentials,
-    plugin_callback_cannot_exceed_the_spawning_callers_ceiling
+    plugin_callback_cannot_exceed_the_spawning_callers_ceiling,
+    plugin_callback_ceiling_keeps_permitted_actions_of_a_family
 );

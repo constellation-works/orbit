@@ -11,11 +11,11 @@ use std::rc::Rc;
 use super::cluster::{COMPILER_CAUSE_LINE, FailureCluster, OPEN_COMPILER_SET_LINE, SIGNATURE_LINE};
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use super::log_signature::{compiler_cause, compiler_diagnostic_set, error_signature};
-use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::CI_FAILURE_TAG;
+use crate::runtime::Stored;
+use crate::unit::crew_pool::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::digest;
-use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
+use crate::unit::sweep_filing::duplicate_task::DuplicateTaskLookup;
 
 pub(super) struct TaskCiIdentity {
     pub(super) identity: CiFailureIdentity,
@@ -48,12 +48,12 @@ impl TaskCiIdentity {
 }
 
 pub(super) struct CiTaskIdentities<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Stored,
     tasks: RefCell<BTreeMap<String, Option<Rc<TaskCiIdentity>>>>,
 }
 
 impl<'a> CiTaskIdentities<'a> {
-    pub(super) fn new(runtime: &'a OrbitRuntime) -> Self {
+    pub(super) fn new(runtime: &'a Stored) -> Self {
         Self {
             runtime,
             tasks: RefCell::new(BTreeMap::new()),
@@ -66,7 +66,20 @@ impl<'a> CiTaskIdentities<'a> {
         }
         let history = task::get_task_history(self.runtime, &task.id)?;
         let identity = match CiFailureIdentity::from_history(&history) {
-            Ok(Some(identity)) => {
+            Ok(Some(mut identity)) => {
+                // Older sweep versions did not recognize compiler errors
+                // prefixed by a build wrapper. Read the proven retained log
+                // only when it reproduces the creation excerpt's signature.
+                if identity.open_compiler_set.is_none()
+                    && let Some(excerpt) = &identity.excerpt_signature
+                    && excerpt.complete
+                    && let Some(log) = retained_log_excerpt(task)
+                    && let Some(signature) = excerpt.signature.as_deref()
+                    && error_signature(log, "").text == signature
+                {
+                    identity.open_compiler_set =
+                        compiler_diagnostic_set(log).map(|diagnostics| digest(&[&diagnostics]));
+                }
                 let archive_signature = match &identity.excerpt_signature {
                     Some(excerpt) => identity.signature.clone().or_else(|| {
                         if excerpt.complete {
@@ -105,21 +118,31 @@ pub(super) struct CauseCheckedLookup<'a, L: ?Sized> {
     pub(super) identities: &'a CiTaskIdentities<'a>,
 }
 
+impl<L: DuplicateTaskLookup + ?Sized> CauseCheckedLookup<'_, L> {
+    fn is_broad_key_candidate(&self, task: &Task) -> bool {
+        self.cluster.compiler_cause.is_none()
+            && matches!(task.status, TaskStatus::Archived | TaskStatus::Rejected)
+            && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
+    }
+
+    fn retains_cause(&self, task: &Task) -> Result<bool, OrbitError> {
+        if !self.is_broad_key_candidate(task) {
+            return Ok(true);
+        }
+        Ok(!self.cluster.signature_is_step_fallback
+            && self.identities.for_task(task)?.is_some_and(|record| {
+                record.archive_signature.as_ref() == Some(&self.cluster.signature)
+            }))
+    }
+}
+
 impl<L: DuplicateTaskLookup + ?Sized> DuplicateTaskLookup for CauseCheckedLookup<'_, L> {
     fn list_tasks_by_tags(&self, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
         let mut tasks = Vec::new();
         for task in self.inner.list_tasks_by_tags(tags)? {
-            if self.cluster.compiler_cause.is_none()
-                && matches!(task.status, TaskStatus::Archived | TaskStatus::Rejected)
-                && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
-                && (self.cluster.signature_is_step_fallback
-                    || !self.identities.for_task(&task)?.is_some_and(|record| {
-                        record.archive_signature.as_ref() == Some(&self.cluster.signature)
-                    }))
-            {
-                continue;
+            if self.retains_cause(&task)? {
+                tasks.push(task);
             }
-            tasks.push(task);
         }
         Ok(tasks)
     }
@@ -127,12 +150,35 @@ impl<L: DuplicateTaskLookup + ?Sized> DuplicateTaskLookup for CauseCheckedLookup
     fn list_tasks(&self) -> Result<Rc<[Task]>, OrbitError> {
         self.inner.list_tasks()
     }
+
     fn list_task_metadata(&self) -> Result<Rc<[Task]>, OrbitError> {
         self.inner.list_task_metadata()
     }
+
+    fn list_task_metadata_by_tags(&self, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
+        let mut tasks = Vec::new();
+        for task in self.inner.list_task_metadata_by_tags(tags)? {
+            if self.is_broad_key_candidate(&task) {
+                let hydrated = self.inner.get_listed_task(&task.id)?;
+                if !self.retains_cause(&hydrated)? {
+                    continue;
+                }
+                tasks.push(hydrated);
+                continue;
+            }
+            tasks.push(task);
+        }
+        Ok(tasks)
+    }
+
     fn get_task(&self, id: &str) -> Result<Task, OrbitError> {
         self.inner.get_task(id)
     }
+
+    fn get_listed_task(&self, id: &str) -> Result<Task, OrbitError> {
+        self.inner.get_listed_task(id)
+    }
+
     fn get_task_comments(&self, id: &str) -> Result<Rc<[TaskComment]>, OrbitError> {
         self.inner.get_task_comments(id)
     }
@@ -140,6 +186,7 @@ impl<L: DuplicateTaskLookup + ?Sized> DuplicateTaskLookup for CauseCheckedLookup
     fn get_task_history(&self, id: &str) -> Result<Rc<[TaskHistoryEntry]>, OrbitError> {
         self.inner.get_task_history(id)
     }
+
     fn searchable_text(&self, task: &Task) -> Result<Rc<str>, OrbitError> {
         self.inner.searchable_text(task)
     }
@@ -148,6 +195,7 @@ impl<L: DuplicateTaskLookup + ?Sized> DuplicateTaskLookup for CauseCheckedLookup
 /// The only compatibility reader for pre-decision CI tasks. Keep the old
 /// distinction between a rendered complete cause and its retained log subset,
 /// and the old whole-description provenance membership semantics.
+// compat-until: 2026-12-28 (44c39744c7e8, ORB-30148)
 fn ci_identity_from_description_legacy(task: &Task) -> TaskCiIdentity {
     let description = &task.description;
     let identity_line = |prefix| {
@@ -193,6 +241,7 @@ fn ci_identity_from_description_legacy(task: &Task) -> TaskCiIdentity {
                 .to_string(),
             compiler_cause_digest,
             open_compiler_set,
+            checks: Vec::new(),
             signature,
             excerpt_signature: None,
             tested_commit: identity_line("- Commit the runner actually checked out: `")
@@ -214,6 +263,11 @@ fn retained_archive_signature(task: &Task, signature: Option<String>) -> Option<
     if signature.is_some() {
         return signature;
     }
+    let signature = error_signature(retained_log_excerpt(task)?, "");
+    (!signature.step_fallback).then_some(signature.text)
+}
+
+fn retained_log_excerpt(task: &Task) -> Option<&str> {
     let section = task
         .description
         .split_once("\n## Failed-step log excerpt\n")?
@@ -226,11 +280,9 @@ fn retained_archive_signature(task: &Task, signature: Option<String>) -> Option<
     if section.contains("truncated") || section.contains("omitted") || section.contains("[...") {
         return None;
     }
-    let log = section
+    section
         .trim_start()
         .strip_prefix("```\n")?
-        .split_once("\n```")?
-        .0;
-    let signature = error_signature(log, "");
-    (!signature.step_fallback).then_some(signature.text)
+        .split_once("\n```")
+        .map(|(log, _)| log)
 }

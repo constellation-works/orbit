@@ -2,8 +2,8 @@
 title: Distributed Drain — Design
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-12-05
-last_validated: 2026-11-16
+updated_date: 2026-12-13
+last_validated: 2026-12-13
 status: Draft
 feature: distributed-drain
 doc_role: design
@@ -69,7 +69,7 @@ serialization boundary. Pre-checking outside the transaction is insufficient.
 task transition, its history, a reservation and dependent coordination rows as one durable
 decision ([task_commit_boundary.md](../../design-patterns/task_commit_boundary.md)). Normal runtime
 construction uses `CoordinatedWorkspaceBackends::workspace_coordinated_backends`. Write-free opens
-(`RuntimeKernel::build_from_resolved_config_write_free`), read-only opens whose partition is
+(`Stored::open` with `StateAccess::WriteFree`), read-only opens whose partition is
 absent, and the supported storage-access fallback (`is_readonly_or_access_failure`) use
 `CoordinatedWorkspaceBackends::workspace_observational_backends` instead. Both compose the same
 task and reservation backends over the shared boundary; the observational route opens it with
@@ -134,7 +134,8 @@ ordinary entry using its own `context_files`, and sequencing is expressed with d
   edits are handled at landing by rebase and conflict repair.
 - An operator's `readiness-waived` tag or a checkout with no enabled
   `preparation_eligible` routine waives the whole-tree rule and unassessed-complexity gate
-  for backlog work. The local drain admits selector-free tasks beside other work without
+  for backlog work. A definition that cannot be read or parsed is not that absence: both
+  guards stay and the drain reports the configuration problem. The local drain admits selector-free tasks beside other work without
   reserving the tree, and still locks declared selectors. It records `admitted_unprepared`
   for admissions under the pilot-off rule. An enabled pilot owned elsewhere, paused on the
   host or ineligible for the task keeps the whole-tree rule in effect
@@ -149,10 +150,10 @@ ordinary entry using its own `context_files`, and sequencing is expressed with d
   repository boundaries, but selectors for not-yet-created files and symbols are preserved;
   `allow_missing_context` governs explicit operator existence checks and records the exact
   creation intent task-pilot honours; it never affects admission. Admission, reservation,
-  status locks and task reads share `runtime/task/mod.rs::declared_context_files` [ORB-12490].
+  status locks and task reads share `orbit-runtime` `base/path/declared_context.rs::declared_context_files` [ORB-12490].
 - An entry matching `workflow.unlocked_context_paths` (default `["**/*.md"]`, matched against
   the selector's anchor path) stays in the task's context, so the agent envelope still lists
-  it, but takes no context lock. `runtime/task/locks/index.rs::lock_context_files_for_task`
+  it, but takes no context lock. `orbit-runtime` `stored/locks/index.rs::lock_context_files_for_task`
   and the indexed reservation surface leave it out, so local drain waves, readiness,
   `list_backlog_tasks`, `orbit task eligible`, surface reservations, lock contention and
   `reserve_locks` never conflict on it. Two tasks sharing only such a file beside their own
@@ -379,12 +380,12 @@ no origin or PR credentials.
   the base and the failures, and the owner accepts it only when that base is in the history of the
   base branch it captured at admission and its own run of that required command on the base fails
   every reported test
-  ([configuration reference](../../config/05-workflow-validation.md#a-red-base-is-held-not-blocked), Followers). Any other command that
+  ([configuration reference](../../config/30-validation-holds.md#red-base-checks-on-followers)). Any other command that
   fails the same way on the candidate's base is a typed `baseline_red` failure. The drain releases the claim with
   `ClaimEvidence.baseline_red`, and the owner records a `baseline_red_hold` in the task's history.
   Owner pull admission defers the task until the held command passes on a new
   base tip ([ORB-14258];
-  [configuration reference](../../config/05-workflow-validation.md#a-red-base-is-held-not-blocked)).
+  [configuration reference](../../config/30-validation-holds.md#a-red-base-is-held-not-blocked)).
 - `claim_handoff` re-observes the same identity, refuses a worktree that moved or became dirty, and
   records the typed `TaskHandoff` as the claim's durable pending settlement *before* any owner
   call. The leaf's worker delivers it as the run terminalizes; a disconnect leaves one immutable
@@ -444,7 +445,7 @@ claimed leaves pass `claimed: true` to `agent_implement`, and in that mode:
   can deduplicate with search/list, file findings with `task.add`, and return
   dedupe evidence and their execution summary in the step output.
 - The CLI runner denies `orbit.task.update` on top of the activity's own
-  list (`CLAIMED_MODE_DENIED_TOOLS` in `cli_runner/orchestrator/policy.rs`; an allowlisted activity has
+  list (`orbit-types` `CLAIMED_MODE_DENIED_TOOLS`, applied in `cli_runner/orchestrator/policy.rs`; an allowlisted activity has
   it removed instead). The prompt is not the only guard. The runner treats an invocation as
   claimed when the host carries the claim's trusted worker binding, or the step input says
   `claimed: true`. The binding covers every agent the leaf launches, so `step_failure_recovery`
@@ -621,9 +622,9 @@ no settlement can ever be accepted, so the record settles locally with the refus
 its settlement pending. One record that cannot move forward does not stop the others from being
 reconciled in the same pass, though its error still blocks fresh admission for that pass.
 
-Followers must match the owner's pull request schema, independently of `orbit --version`.
+Followers must match the owner's distributed-drain wire schema, independently of `orbit --version`.
 The read-only probe reports `protocol_fingerprint`, a SHA-256 fingerprint of the JSON schema
-derived from the running build's `AdmissionRequest` and all its nested types. The follower
+derived from the running build's `AdmissionRequest`, `TaskHandoff`, `HandoffValidationLog`, and all their nested types. The follower
 first probes with legacy-compatible fields, checks that fingerprint and `protocol_schema`,
 then declares `caller_fingerprint` on a second probe. A different or missing fingerprint,
 including a legacy owner, refuses with typed `protocol_skew` before any `orbit.task.pull`.
@@ -638,8 +639,9 @@ commit/tree IDs and evidence hashes: read-only calls fail negotiation;
 mutating calls report `OutcomeUnknown` so the follower reconciles or replays the
 same request.
 Credentials remain scrubbed even when they overlap an identity. Known
-`XDG_SESSION_*`, `DBUS_SESSION_BUS_ADDRESS`, `SESSION_MANAGER` and
-`TERM_SESSION_ID` metadata is excluded from session-name matching; credential
+`XDG_SESSION_*`, `DBUS_SESSION_BUS_ADDRESS`, `SESSION_MANAGER`,
+`TERM_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID` and
+`ORBIT_SESSION_ID` metadata is excluded from session-name matching; credential
 words still take precedence, and other session names retain conservative
 handling. Purely numeric environment values shorter than 12 digits are
 excluded from substring substitution.
@@ -747,7 +749,7 @@ recovery. TTL is not settlement.
 **Settlement ownership** ([ORB-13663]). The admission record is the outbox, and no single process
 owns delivery:
 
-- *Recording.* Run finalization (`OrbitRuntime::finalize_job_run_with_reservation_cleanup_and_diagnostic`), in whichever
+- *Recording.* Run finalization (`finalize_job_run_with_reservation_cleanup_and_diagnostic`), in whichever
   process terminalizes a claimed leaf — its worker, a cancel, orphan reconciliation — records the
   settlement a terminal leaf implies: a `Launching` or `Launched` leaf ran and failed; a `Bound`
   leaf never launched, so its claim is released (below). Success already recorded its handoff. A
@@ -784,7 +786,7 @@ owns delivery:
   launched leaf that ended without its handoff settles as `Fail`; the breaker counts only those,
   and not Orbit's refusal of an implementer's handoff. It half-opens after a cooldown to admit
   one probe claim ([ORB-15639]; see the
-  [runbook](../../runbooks/RB-07-distributed-drain.md)).
+  [runbook](../../runbooks/RB-37-follower-drain.md)).
   A confirmed pre-spawn launch error records a typed `environment` release through the shared
   settlement recorder, cancelling the queued leaf before delivery. A failed cancellation is
   retried before the release is sent. This host failure suppresses the drain's remaining window
@@ -1571,7 +1573,7 @@ the probe reports the first refusal admission would raise by running the same or
   intermediate development writer, rolling back its transaction before publication.
   Store v57 atomically relocates inline handoff records from pre-repair development
   builds without rewriting authority, receipts or bundle recovery intents;
-  see [state compatibility](../state-compatibility/2_design.md#10-handoff-settlement-attribution-and-older-lifecycle-readers).
+  see [state compatibility](../state-compatibility/2_design.md#9-handoff-settlement-attribution-and-older-lifecycle-readers).
 - Their governed-operation rows allow `agent` or `operator` — an identification floor, not an
   operator gate ([ORB-12582]). Cross-attempt receipt inspection requires `operator`, resolved by
   `runtime::authorization::resolved_caller_capabilities`, not read off the session.
@@ -1590,8 +1592,8 @@ The label grants no capability and authenticates no machine: local account acces
 are already owner access in this single-user model. The fence prevents mixed attempts among
 cooperating executors, not impersonation by a caller able to start a server with another label,
 including locally from a managed agent context.
-Followers initiate federated MCP over SSH stdio, locating the owner through their destinations
-file. SSH connection reuse is an optimization, not a delivery guarantee; every coordination
+Followers initiate federated MCP over SSH stdio, locating the owner through their host file
+(`~/.orbit/hosts.toml`). SSH connection reuse is an optimization, not a delivery guarantee; every coordination
 mutation has an idempotency or reconciliation contract before step recovery retries it.
 
 | Data or operation | Authority and execution location |
@@ -1692,7 +1694,7 @@ Kept:
 **Migration.** There is no automated migration command or code readiness check. Operators
 reconcile leftover epic executions, child executions, reservations, and uncertain landings
 manually before treating a workspace as migrated (see the runbook checklist in
-[`distributed-drain.md`](../../runbooks/RB-07-distributed-drain.md#migration-recipe-leftover-epic-child-review-and-reservations)).
+[`distributed-drain.md`](../../runbooks/RB-40-replica-cleanup.md#migration-recipe-leftover-epic-child-review-and-reservations)).
 
 **Enforcement.** `orbit_types::task::inherited_only_epic_roots` is the one definition of the
 withheld population: `backlog_snapshot` excludes such roots (`inherited_only_epic_root`, naming
@@ -1730,8 +1732,9 @@ reads pilot warning holds only.
   nor an in-progress workflow is refused immediately.
 - **A deterministic recheck.** The backstop tick settles, with no agent, a blocked task whose pull
   request merged outside Orbit (it follows the merge to `done`), whose failing required check is
-  green on the base again, or whose infrastructure block cleared, and appends a
-  `blocked_task_rechecked` history entry naming the kind and why.
+  green on the base again, or whose infrastructure block cleared. It also archives a blocked
+  delivery-automation attempt superseded by a scheduled or minted retry, or by a settled coverage
+  receipt. Each recheck appends a `blocked_task_rechecked` history entry naming the kind and why.
 - **A decision card for what remains.** Final recovery `escalate`s with the diagnosis and the one
   human action, or `decide`s: a short summary, two or three options with consequences, and a
   recommendation. An option carries an optional field rewrite and an optional action (`requeue`,
@@ -1789,7 +1792,7 @@ replica and named-task claim checks, it also records any active resource throttl
 
 [ORB-12968] A host with a shutdown or reboot scheduled kills every run started before it, so
 unattended admission holds new work while one is pending. The signal comes from a host-signal
-probe on `OrbitRuntime` (`runtime::host_signal`). On Linux it reads logind's
+probe on `Host` (`runtime::host_signal`). On Linux it reads logind's
 `/run/systemd/shutdown/scheduled` (`USEC=`, `MODE=`), which is unprivileged and is the state behind
 the `org.freedesktop.login1.Manager.ScheduledShutdown` D-Bus property. `shutdown -c` removes the
 file, and `/run` is a tmpfs, so the hold lifts on its own either way. A `dry-*` mode
@@ -1810,7 +1813,7 @@ reboot.
   `sweep.host_shutdown_hold`. Cursors do not advance, so each routine's `missed_run` policy decides
   what happens to the held slots once the hold lifts, as after any other downtime. Beyond the
   horizon the tick fires normally. The sweep reads the global setting itself; it does not go
-  through `OrbitRuntime`.
+  through `Run`.
 - **Drain waves.** While holding, `classify_workspace_auto_tasks` sets `free_slots` to 0, reports
   `host_shutdown` and `host_shutdown_holding`, and admits no leaf. Beyond the horizon it admits
   and still reports `host_shutdown` with `host_shutdown_holding` false. It does not signal or
@@ -1867,7 +1870,7 @@ this table retains its requirements without claiming the entire matrix was execu
 | In-progress `no-diff-expected` task overlaps a backlog task | Backlog task stays eligible; no `context_lock_conflict` names the tagged task; ordinary overlaps still conflict ([ORB-14247]) |
 | Critical or high-priority task waits on several locks that free one at a time | It reserves its surface: lower-ranked backlog work overlapping it waits as `surface_reserved` naming it, non-overlapping work admits, and it takes the wave once its locks free. At most two reserve per pass; nothing persists between passes ([ORB-14310]) |
 | Backlog task with no `context_files` in a multi-slot local drain or discovery ship, with an enabled pilot and no waiver | Waits for this host's task pilot (`awaiting_footprint`), else runs only with no other leaf in flight (`awaiting_exclusive_slot`) and holds the tree while it runs; single-slot runs, explicit ship and owner pull admission keep admitting it on the next pass ([ORB-15191]) |
-| Same task tagged `readiness-waived` or in a checkout with no enabled pilot | Admitted beside other editing work without file locks or a whole-tree reservation. When the pilot is off, the local drain records the waived gaps in task history ([ORB-25084], [ORB-30082]) |
+| Same task tagged `readiness-waived` or in a checkout with no enabled pilot | Admitted beside other editing work without file locks or a whole-tree reservation. When the pilot is off, the local drain records the waived gaps in task history ([ORB-25084]; the pilot-off waiver was proposed in [ORB-30077] and implemented in [ORB-30082]) |
 | Authorized handoff with no drain running | One pending landing-start request survives restart and is dispatched once; review-only work has none |
 | Explicit ship, owner drains, leftover `ship_sweep` routine | Ship and drains take common admission and none grants merge rights or bypasses slot accounting; a leftover routine loads as retired and never fires |
 | Epic retirement with active old runs, including roots in review | Operator reconciles execution and reservations before migration following the runbook checklist |
@@ -2007,7 +2010,8 @@ this table retains its requirements without claiming the entire matrix was execu
 - [ORB-24150] — carried the follower model with late effort reports.
 - [ORB-24206] — carried the follower crew with late effort reports.
 - [ORB-25084] — let an operator waive backlog readiness gaps without waiving declared locks.
-- [ORB-30077] — proposes admitting unprepared backlog work with a warning when no task pilot is enabled.
+- [ORB-30077] — proposed admitting unprepared backlog work with a warning when no task pilot is enabled.
+- [ORB-30082] — implemented the pilot-off waiver: admission without file locks, task warnings and drain history.
 - [ORB-21238] — made no-pilot an operator skip of ordinary pilot admission holds.
 - [ORB-21767] — kept current host-operational holds when no-pilot is added.
 

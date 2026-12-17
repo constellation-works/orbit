@@ -7,8 +7,9 @@ use orbit_types::task::{
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::row::TaskListFilter;
-use crate::OrbitRuntime;
 use crate::app::task::TaskCrewPoolPort;
+use crate::runtime::Run;
+use crate::runtime::Stored;
 
 pub(crate) type TaskHistoryResult = Result<Vec<TaskHistoryEntry>, OrbitError>;
 
@@ -18,14 +19,14 @@ type TaskLockFn = fn(
     &mut dyn FnMut() -> Result<(), OrbitError>,
 ) -> Result<(), OrbitError>;
 
-pub fn get_task(rt: &OrbitRuntime, id: &str) -> Result<Task, OrbitError> {
-    rt.stored().task().get(id)
+pub fn get_task(rt: &Stored, id: &str) -> Result<Task, OrbitError> {
+    rt.task().get(id)
 }
 
 /// Observational counterpart of [`get_task`]: reads the task from its
 /// settled bundle without entering the task-commit boundary.
-pub(crate) fn observe_task(rt: &OrbitRuntime, id: &str) -> Result<Task, OrbitError> {
-    if rt.stored().task().held_by_owner() {
+pub(crate) fn observe_task(rt: &Stored, id: &str) -> Result<Task, OrbitError> {
+    if rt.task().held_by_owner() {
         return get_task(rt, id);
     }
     rt.stores()
@@ -48,17 +49,17 @@ pub(crate) fn observe_task(rt: &OrbitRuntime, id: &str) -> Result<Task, OrbitErr
 /// another host, never accepts a caller-supplied owner, and never mutates
 /// the prerequisite's workspace.
 pub fn resolve_dependency_task(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
 ) -> Result<RegisteredTaskResolution, OrbitError> {
-    rt.stored().task().resolve_dependency(id)
+    rt.task().resolve_dependency(id)
 }
 
 /// Whether a prerequisite named in pilot-warning prose is `done`,
 /// resolved registry-aware like admission: this workspace's store
 /// first, then the registered owner of a foreign task. Missing and
 /// unfinished targets are not done.
-pub fn warning_prerequisite_is_done(rt: &OrbitRuntime, id: &str) -> bool {
+pub fn warning_prerequisite_is_done(rt: &Stored, id: &str) -> bool {
     matches!(get_task(rt, id), Ok(found) if found.status == TaskStatus::Done)
         || matches!(
             get_dependency_task(rt, id),
@@ -68,7 +69,7 @@ pub fn warning_prerequisite_is_done(rt: &OrbitRuntime, id: &str) -> bool {
 
 /// A dependency's body through its registered owner, or `None` when no
 /// workspace registered on this machine owns it.
-pub fn get_dependency_task(rt: &OrbitRuntime, id: &str) -> Result<Option<Task>, OrbitError> {
+pub fn get_dependency_task(rt: &Stored, id: &str) -> Result<Option<Task>, OrbitError> {
     Ok(match resolve_dependency_task(rt, id)? {
         RegisteredTaskResolution::Resolved(task) => Some(*task),
         RegisteredTaskResolution::Missing | RegisteredTaskResolution::ForeignAuthority => None,
@@ -77,17 +78,14 @@ pub fn get_dependency_task(rt: &OrbitRuntime, id: &str) -> Result<Option<Task>, 
 
 /// The workspace partition holding `id` on this machine, when a
 /// workspace registered here owns it.
-pub fn registered_task_workspace(
-    rt: &OrbitRuntime,
-    id: &str,
-) -> Result<Option<String>, OrbitError> {
-    rt.stored().task().registered_workspace(id)
+pub fn registered_task_workspace(rt: &Stored, id: &str) -> Result<Option<String>, OrbitError> {
+    rt.task().registered_workspace(id)
 }
 
 /// A dependency's history through its registered owner, or `None` when
 /// no workspace registered on this machine owns it.
 pub fn get_dependency_history(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
 ) -> Result<Option<Vec<TaskHistoryEntry>>, OrbitError> {
     dependency_history(rt, id)
@@ -98,41 +96,41 @@ pub fn get_dependency_history(
 /// `false` covers both an id the registered owners do not hold and one
 /// whose prefix belongs to another host; neither is an error, since a
 /// dependency may be recorded before its target exists here.
-pub(crate) fn dependency_task_is_readable(rt: &OrbitRuntime, id: &str) -> Result<bool, OrbitError> {
+pub(crate) fn dependency_task_is_readable(rt: &Stored, id: &str) -> Result<bool, OrbitError> {
     Ok(matches!(
         resolve_dependency_task(rt, id)?,
         RegisteredTaskResolution::Resolved(_)
     ))
 }
 
-pub fn get_task_artifacts(rt: &OrbitRuntime, id: &str) -> Result<Vec<TaskArtifact>, OrbitError> {
-    rt.stored().task().artifacts(id)
+pub fn get_task_artifacts(rt: &Stored, id: &str) -> Result<Vec<TaskArtifact>, OrbitError> {
+    rt.task().artifacts(id)
 }
 
 pub fn get_task_artifact_manifest(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
 ) -> Result<Vec<ArtifactManifestFileV2>, OrbitError> {
-    rt.stored().task().artifact_manifest(id)
+    rt.task().artifact_manifest(id)
 }
 
 pub fn get_task_artifact(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
     path: &str,
 ) -> Result<Option<TaskArtifact>, OrbitError> {
-    rt.stored().task().artifact(id, path)
+    rt.task().artifact(id, path)
 }
 
 /// Observational counterpart of [`get_task_artifact`]: reads an
 /// artifact payload from its settled bundle without entering the
 /// task-commit boundary.
 pub(crate) fn observe_task_artifact(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
     path: &str,
 ) -> Result<Option<TaskArtifact>, OrbitError> {
-    if rt.stored().task().held_by_owner() {
+    if rt.task().held_by_owner() {
         return get_task_artifact(rt, id, path);
     }
     rt.stores().task_artifacts().observe_task_artifact(id, path)
@@ -141,58 +139,52 @@ pub(crate) fn observe_task_artifact(
 /// Read one exact artifact through the same task/path authority and inline
 /// bound as the public artifact tool. Missing evidence remains distinguishable.
 pub(crate) fn get_task_artifact_inline(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
     path: &str,
 ) -> Result<Option<TaskArtifact>, OrbitError> {
-    rt.stored().task().artifact_inline(id, path)
+    rt.task().artifact_inline(id, path)
 }
 
-pub fn get_task_comments(rt: &OrbitRuntime, id: &str) -> Result<Vec<TaskComment>, OrbitError> {
-    rt.stored().task().comments(id)
+pub fn get_task_comments(rt: &Stored, id: &str) -> Result<Vec<TaskComment>, OrbitError> {
+    rt.task().comments(id)
 }
 
-pub fn get_task_history(rt: &OrbitRuntime, id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
-    rt.stored().task().history(id)
+pub fn get_task_history(rt: &Stored, id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+    rt.task().history(id)
 }
 
 /// Read the history of each listed task in request order, checking
 /// partition settledness once per batch rather than per task. A worker
 /// still reads each history through its owner.
-pub(crate) fn get_task_histories(rt: &OrbitRuntime, ids: &[String]) -> Vec<TaskHistoryResult> {
-    rt.stored().task().histories(ids)
+pub(crate) fn get_task_histories(rt: &Stored, ids: &[String]) -> Vec<TaskHistoryResult> {
+    rt.task().histories(ids)
 }
 
 /// Evidence that each listed task's history and comments are unchanged
 /// since an earlier stamp, taken without reading them and in one pass;
 /// a task is absent when nothing can vouch for its logs. A worker reads
 /// through its owner, so it has none.
-pub(crate) fn task_history_stamps(rt: &OrbitRuntime, ids: &[String]) -> BTreeMap<String, String> {
-    rt.stored()
-        .task()
-        .history_stamps(ids)
-        .unwrap_or_else(|error| {
-            tracing::debug!(%error, "task history stamps unavailable");
-            BTreeMap::new()
-        })
+pub(crate) fn task_history_stamps(rt: &Stored, ids: &[String]) -> BTreeMap<String, String> {
+    rt.task().history_stamps(ids).unwrap_or_else(|error| {
+        tracing::debug!(%error, "task history stamps unavailable");
+        BTreeMap::new()
+    })
 }
 
 /// Evidence that each listed task's whole bundle is unchanged since an
 /// earlier stamp, taken without reading it; a task is absent when
 /// nothing can vouch for it. A worker reads through its owner, so it has
 /// none.
-pub(crate) fn task_bundle_stamps(rt: &OrbitRuntime, ids: &[String]) -> BTreeMap<String, String> {
-    rt.stored()
-        .task()
-        .bundle_stamps(ids)
-        .unwrap_or_else(|error| {
-            tracing::debug!(%error, "task bundle stamps unavailable");
-            BTreeMap::new()
-        })
+pub(crate) fn task_bundle_stamps(rt: &Stored, ids: &[String]) -> BTreeMap<String, String> {
+    rt.task().bundle_stamps(ids).unwrap_or_else(|error| {
+        tracing::debug!(%error, "task bundle stamps unavailable");
+        BTreeMap::new()
+    })
 }
 
-pub fn list_tasks(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
-    rt.stored().task().list()
+pub fn list_tasks(rt: &Stored) -> Result<Vec<Task>, OrbitError> {
+    rt.task().list()
 }
 
 /// The workspace's tasks as [`list_tasks`] returns them, minus the
@@ -205,8 +197,8 @@ pub fn list_tasks(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
 /// or forwards a task body still needs [`list_tasks`] or
 /// [`get_task`]. Worker invocations collect complete bounded bodyless
 /// pages through their authenticated owner; any failed page fails the read.
-pub fn list_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
-    rt.stored().task().metadata()
+pub fn list_task_metadata(rt: &Stored) -> Result<Vec<Task>, OrbitError> {
+    rt.task().metadata()
 }
 
 /// [`list_task_metadata`] narrowed to the tasks carrying at least
@@ -215,23 +207,48 @@ pub fn list_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
 /// the same single freshness pass, so the cost follows the tagged tasks,
 /// not the workspace. An empty `tags` selects nothing.
 pub fn list_task_metadata_with_any_tag(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     tags: &BTreeSet<String>,
 ) -> Result<Vec<Task>, OrbitError> {
     if tags.is_empty() {
         return Ok(Vec::new());
     }
-    rt.stored().task().metadata_with_any_tag(tags)
+    rt.task().metadata_with_any_tag(tags)
+}
+
+/// [`list_task_metadata`] narrowed to the tasks carrying all of `tags`
+/// (matched case-insensitively, as tag filters are), in the same newest-first
+/// order. An empty `tags` returns [`list_task_metadata`].
+pub fn list_task_metadata_by_tags(rt: &Stored, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
+    let normalized = orbit_types::task::normalize_task_tags(tags.to_vec());
+    if normalized.is_empty() {
+        return list_task_metadata(rt);
+    }
+    let filter = TaskListFilter {
+        tags: normalized.clone(),
+        ..TaskListFilter::default()
+    };
+    let mut tasks = rt.task().metadata_covering(&filter)?;
+    tasks.retain(|task| task_has_all_normalized_tags(task, &normalized));
+    Ok(tasks)
+}
+
+pub(crate) fn task_has_all_normalized_tags(task: &Task, normalized: &[String]) -> bool {
+    normalized.iter().all(|required| {
+        task.tags
+            .iter()
+            .any(|tag| tag.trim().to_lowercase() == *required)
+    })
 }
 
 /// [`list_task_metadata`] for the listed `ids` only: one keyed read
 /// per id, so the cost follows the ids asked for, not the workspace. A
 /// worker invocation pages bounded ID selections through its owner.
 pub fn list_task_metadata_for_ids(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     ids: &BTreeSet<String>,
 ) -> Result<Vec<Task>, OrbitError> {
-    rt.stored().task().metadata_for_ids(ids)
+    rt.task().metadata_for_ids(ids)
 }
 
 /// [`list_task_metadata_for_ids`] from the settled snapshot, for
@@ -239,10 +256,10 @@ pub fn list_task_metadata_for_ids(
 /// task writer never stalls the read. An id whose bundle is in flight is
 /// absent. Never an admission or mutation precondition.
 pub fn observe_task_metadata_for_ids(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     ids: &BTreeSet<String>,
 ) -> Result<Vec<Task>, OrbitError> {
-    rt.stored().task().observe_metadata_for_ids(ids)
+    rt.task().observe_metadata_for_ids(ids)
 }
 
 /// Creation time and status for settled tasks whose current status
@@ -250,13 +267,11 @@ pub fn observe_task_metadata_for_ids(
 /// projected from the validated index without parsing every envelope on
 /// disk.
 pub(crate) fn task_lifecycle_stamps_matching(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     statuses: &[TaskStatus],
     updated_since: chrono::DateTime<chrono::Utc>,
 ) -> Result<Vec<orbit_store::contract::TaskLifecycleStamp>, OrbitError> {
-    rt.stored()
-        .task()
-        .lifecycle_stamps_matching(statuses, updated_since)
+    rt.task().lifecycle_stamps_matching(statuses, updated_since)
 }
 
 /// Each backlog task whose effective OS requirement this host does not
@@ -265,11 +280,11 @@ pub(crate) fn task_lifecycle_stamps_matching(
 /// The requirement includes the assigned crew's executor `host_os`, or
 /// the default when no supported pool can run it. A drain reports these,
 /// so one that starts nothing does not read as an empty backlog.
-pub fn host_os_backlog_waits(rt: &OrbitRuntime) -> Result<Vec<String>, OrbitError> {
-    let limits = rt.executor_host_os_limits()?;
+pub fn host_os_backlog_waits(rt: &Run) -> Result<Vec<String>, OrbitError> {
+    let limits = rt.host().executor_host_os_limits()?;
     let pools = crate::app::port::TaskJob(rt).crew_pools_for_input(&serde_json::Value::Null)?;
     let mut waits = Vec::new();
-    for task in list_task_metadata(rt)? {
+    for task in list_task_metadata(rt.stored())? {
         if task.status != orbit_types::task::TaskStatus::Backlog {
             continue;
         }
@@ -284,14 +299,14 @@ pub fn host_os_backlog_waits(rt: &OrbitRuntime) -> Result<Vec<String>, OrbitErro
 /// [`host_os_backlog_waits`] as one drain-start warning, or `None`
 /// when this host can start every backlog task (or the backlog cannot be
 /// read, which the drain itself reports).
-pub fn host_os_backlog_warning(rt: &OrbitRuntime) -> Option<String> {
+pub fn host_os_backlog_warning(rt: &Run) -> Option<String> {
     let waits = host_os_backlog_waits(rt).ok()?;
     (!waits.is_empty()).then(|| {
         format!(
             "{} backlog task(s) need a host of another OS and will not start on this {} \
              host: {}",
             waits.len(),
-            rt.host_os()
+            crate::runtime::host_os(rt.base())
                 .map_or(std::env::consts::OS, orbit_types::task::HostOs::as_str),
             waits.join("; ")
         )
@@ -303,8 +318,8 @@ pub fn host_os_backlog_warning(rt: &OrbitRuntime) -> Option<String> {
 /// verified. Empty once the kit is verified. `orbit doctor` warns with
 /// these, so a host without a kit never leaves its UI work waiting
 /// unexplained.
-pub fn browser_kit_backlog_waits(rt: &OrbitRuntime) -> Result<Vec<String>, OrbitError> {
-    if rt.browser_kit_verified() {
+pub fn browser_kit_backlog_waits(rt: &Run) -> Result<Vec<String>, OrbitError> {
+    if rt.host().browser_kit_verified() {
         return Ok(Vec::new());
     }
     // The local index narrows to this filter; an owner answers whole
@@ -327,7 +342,7 @@ pub fn browser_kit_backlog_waits(rt: &OrbitRuntime) -> Result<Vec<String>, Orbit
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
-    let limits = rt.executor_host_os_limits()?;
+    let limits = rt.host().executor_host_os_limits()?;
     let pools = crate::app::port::TaskJob(rt).crew_pools_for_input(&serde_json::Value::Null)?;
     Ok(candidates
         .into_iter()
@@ -343,9 +358,9 @@ pub fn browser_kit_backlog_waits(rt: &OrbitRuntime) -> Result<Vec<String>, Orbit
 /// Returns the coordination registry's global status projection for
 /// dependency readiness while leaving task listing workspace-scoped.
 pub fn task_status_index(
-    rt: &OrbitRuntime,
+    rt: &Stored,
 ) -> Result<BTreeMap<String, orbit_types::task::TaskStatus>, OrbitError> {
-    rt.stored().task().status_index()
+    rt.task().status_index()
 }
 
 /// The status projection dependency satisfaction reads for `tasks`: the
@@ -353,7 +368,7 @@ pub fn task_status_index(
 /// `blocked_by` target that reached `done` before it was archived
 /// projected as `done` ([`satisfy_completed_archived_dependencies`]).
 pub fn dependency_status_index<'a>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     tasks: impl IntoIterator<Item = &'a Task>,
 ) -> Result<BTreeMap<String, orbit_types::task::TaskStatus>, OrbitError> {
     let mut status_by_id = task_status_index(rt)?;
@@ -364,10 +379,10 @@ pub fn dependency_status_index<'a>(
 /// [`dependency_status_index`] for display: the registry's global
 /// projection read outside the commit boundary.
 pub fn observe_dependency_status_index<'a>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     tasks: impl IntoIterator<Item = &'a Task>,
 ) -> Result<BTreeMap<String, orbit_types::task::TaskStatus>, OrbitError> {
-    let mut status_by_id = rt.stored().task().observe_status_index()?;
+    let mut status_by_id = rt.task().observe_status_index()?;
     satisfy_completed_archived_dependencies(rt, &mut status_by_id, tasks);
     Ok(status_by_id)
 }
@@ -396,7 +411,7 @@ pub(super) fn task_reference_targets<'a>(
 /// target's history is read through its registered owner; an unreadable
 /// one keeps its dead end rather than failing the caller.
 pub fn satisfy_completed_archived_dependencies<'a>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     status_by_id: &mut BTreeMap<String, orbit_types::task::TaskStatus>,
     tasks: impl IntoIterator<Item = &'a Task>,
 ) {
@@ -420,50 +435,50 @@ pub fn satisfy_completed_archived_dependencies<'a>(
 /// Status history of a dependency target, read through its registered
 /// owner like [`resolve_dependency_task`].
 pub fn dependency_history(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
 ) -> Result<Option<Vec<TaskHistoryEntry>>, OrbitError> {
-    rt.stored().task().dependency_history(id)
+    rt.task().dependency_history(id)
 }
 
 /// Status distribution per complexity bucket from the generated task index.
 pub fn task_completion_by_complexity(
-    rt: &OrbitRuntime,
+    rt: &Stored,
 ) -> Result<Vec<orbit_store::TaskCompletionByComplexity>, OrbitError> {
-    rt.stored().task().completion_by_complexity()
+    rt.task().completion_by_complexity()
 }
 
 /// `task_id →` complexity bucket from the generated task index.
-pub fn task_complexity_by_id(rt: &OrbitRuntime) -> Result<BTreeMap<String, String>, OrbitError> {
-    rt.stored().task().complexity_by_id()
+pub fn task_complexity_by_id(rt: &Stored) -> Result<BTreeMap<String, String>, OrbitError> {
+    rt.task().complexity_by_id()
 }
 
 /// Terminal tasks the generated index dates at or after `since` (all of
 /// them for `None`), oldest first; see
 /// [`orbit_store::TaskTerminalTransition`] for what the time means.
 pub fn task_terminal_transitions(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<Vec<orbit_store::TaskTerminalTransition>, OrbitError> {
-    rt.stored().task().terminal_transitions(since)
+    rt.task().terminal_transitions(since)
 }
 
 /// `bug` tasks the generated index dates (by `created_at`) at or after
 /// `since` (all of them for `None`), oldest first; see
 /// [`orbit_store::TaskDefectFiling`].
 pub fn task_defect_filings(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<Vec<orbit_store::TaskDefectFiling>, OrbitError> {
-    rt.stored().task().defect_filings(since)
+    rt.task().defect_filings(since)
 }
 
-pub fn list_tasks_by_tags(rt: &OrbitRuntime, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
-    rt.stored().task().list_by_tags(tags)
+pub fn list_tasks_by_tags(rt: &Stored, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
+    rt.task().list_by_tags(tags)
 }
 
 pub fn list_tasks_filtered(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     status: Option<orbit_types::task::TaskStatus>,
     priority: Option<orbit_types::task::TaskPriority>,
     parent_id: Option<&str>,
@@ -471,7 +486,7 @@ pub fn list_tasks_filtered(
     external_ref: Option<&ExternalRef>,
     has_external_ref_system: Option<&str>,
 ) -> Result<Vec<Task>, OrbitError> {
-    rt.stored().task().list_filtered(
+    rt.task().list_filtered(
         status,
         priority,
         parent_id,
@@ -489,16 +504,16 @@ pub fn list_tasks_filtered(
 /// and that pair is what identifies the run. A claimed leaf asks the owner,
 /// which scopes the read to the leaf's trusted execution machine; a local
 /// run is scoped to the machine its own record names.
-pub fn list_run_tasks(rt: &OrbitRuntime, run_id: &str) -> Result<Vec<Task>, OrbitError> {
-    let scope = rt.stored().task().run_task_scope(run_id)?;
+pub fn list_run_tasks(rt: &Stored, run_id: &str) -> Result<Vec<Task>, OrbitError> {
+    let scope = rt.task().run_task_scope(run_id)?;
     let mut tasks = list_tasks_filtered(rt, None, None, None, Some(run_id), None, None)?;
     scope.narrow(&mut tasks);
     Ok(tasks)
 }
 
 #[cfg(feature = "test-support")]
-pub fn search_tasks(rt: &OrbitRuntime, query: &str) -> Result<Vec<Task>, OrbitError> {
-    rt.stored().task().search(query)
+pub fn search_tasks(rt: &Stored, query: &str) -> Result<Vec<Task>, OrbitError> {
+    rt.task().search(query)
 }
 
 /// Stream tasks matching `query` to `visit` in listing order until it
@@ -512,16 +527,14 @@ pub fn search_tasks(rt: &OrbitRuntime, query: &str) -> Result<Vec<Task>, OrbitEr
 /// owner, which answers whole searches only, so it filters that answer
 /// instead.
 pub(crate) fn search_tasks_visit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     query: &str,
     tags: &[String],
     statuses: Option<&[TaskStatus]>,
     admit: &dyn Fn(&Task) -> bool,
     visit: &mut dyn FnMut(Task) -> bool,
 ) -> Result<(), OrbitError> {
-    rt.stored()
-        .task()
-        .search_visit(query, tags, statuses, admit, visit)
+    rt.task().search_visit(query, tags, statuses, admit, visit)
 }
 
 /// Run `op` as one read section of this workspace's task store: the task
@@ -532,10 +545,10 @@ pub(crate) fn search_tasks_visit(
 /// wait on another thread's task reads. A worker reads through its owner
 /// and a replica checkout reads no local tasks, so both run `op` directly.
 pub(crate) fn in_task_read_section<T>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     op: impl FnOnce() -> Result<T, OrbitError>,
 ) -> Result<T, OrbitError> {
-    rt.stored().task().in_read_section(op)
+    rt.task().in_read_section(op)
 }
 
 /// Run `op` while holding this task's write lock, returning its value.
@@ -546,7 +559,7 @@ pub(crate) fn in_task_read_section<T>(
 /// "did not run" branch of their own. `op` consumes its inputs, so
 /// values used only inside the lock are moved rather than cloned.
 pub(crate) fn with_task_write_locked<T>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
     op: impl FnOnce() -> Result<T, OrbitError>,
 ) -> Result<T, OrbitError> {
@@ -556,7 +569,7 @@ pub(crate) fn with_task_write_locked<T>(
 /// [`with_task_write_locked`] under the comment write lock, for
 /// an operator's comment-only update admitted under an execution claim.
 pub(crate) fn with_task_comment_write_locked<T>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
     op: impl FnOnce() -> Result<T, OrbitError>,
 ) -> Result<T, OrbitError> {
@@ -565,7 +578,7 @@ pub(crate) fn with_task_comment_write_locked<T>(
 
 /// Run `op` under the task lock `lock` selects, returning its value.
 fn with_task_locked_via<T>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
     lock: TaskLockFn,
     op: impl FnOnce() -> Result<T, OrbitError>,
@@ -582,11 +595,11 @@ fn with_task_locked_via<T>(
 }
 
 pub fn search_tasks_filtered(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     query: &str,
     tags: &[String],
 ) -> Result<Vec<Task>, OrbitError> {
-    rt.stored().task().search_filtered(query, tags)
+    rt.task().search_filtered(query, tags)
 }
 
 fn run_under_task_write_lock(

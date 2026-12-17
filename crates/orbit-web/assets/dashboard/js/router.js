@@ -16,8 +16,6 @@
 // impls that close over the injected ctx (set once via initRouter).
 // Hash routes, subtab clicks and back/forward navigation are owned here; the
 // router starts dashboard polling (polling.js) once the first route is shown.
-//
-// Also exports parseHashRoute for symmetry (used only internally today).
 
 import { el, isAggregateView, renderPanelPlaceholder, getWindow, setWindow, getWorkspace, parseDashboardWindow, persistScopeToUrl, pushScopedHash, syncWindowSelectors, notifyScopeChange } from './common.js';
 import { renderIncidentWindowHeader } from './incidents.js';
@@ -49,7 +47,7 @@ function markWorkspaceSelectorScope(fleetWide) {
 
 // Retired Drain and auto-drain links are
 // normalized in place so Back never gets trapped on a redirect.
-const TABS = ["tasks", "jobs", "leases", "fleet", "diagnostics", "analytics", "operations", "knowledge", "plugins", "config", "run-detail"];
+const TABS = ["tasks", "attention", "jobs", "leases", "fleet", "diagnostics", "analytics", "operations", "knowledge", "plugins", "config"];
 const DIAG_SUBTABS = ["incidents", "doctor"];
 // Health › Incidents views: `#diagnostics/incidents[/events|/errors]`.
 const INCIDENTS_VIEWS = ["incidents", "events", "errors"];
@@ -82,6 +80,7 @@ const RUN_DETAIL_SUBTABS = ["steps", "events"];
 // underneath keep older names (`diagnostics` is Health).
 const RAIL_LABELS = {
   tasks: "Tasks",
+  attention: "Attention",
   jobs: "Jobs",
   leases: "Leases",
   fleet: "Fleet",
@@ -192,7 +191,6 @@ const KNOWLEDGE_SUBTABS = ["frictions", "decisions"];
 // `--scope` equivalents, and `keys` is the settable-key reference.
 // Retired Hosts routes are normalized to Observe Fleet below.
 const CONFIG_SUBTABS = ["workflow", "execution", "review", "crews", "machine", "other"];
-const CONFIG_LEGACY_REDIRECTS = { effective: "workflow", "workspace-file": "other", "global-file": "machine", system: "machine", keys: "other", "all-keys": "other" };
 
 function parseHashRoute(raw) {
   const trimmed = String(raw || "").replace(/^#/, "");
@@ -309,8 +307,7 @@ function setDiagSubtabImpl(ctx, name, view = ctx.getIncidentsView()) {
   if (diagMain) diagMain.style.display = fullWidthMain ? "none" : "";
   if (fullWidthMain) {
     $("diag-body").style.display = "none";
-    // Doctor runs on open, not on the poll: show the cached report or read one.
-    if (shown === "doctor" && ctx.openDoctor) ctx.openDoctor();
+    // Doctor runs via refreshDashboard once the route and scope settle.
     return;
   }
 
@@ -337,26 +334,20 @@ function setAnalyticsSubtabImpl(ctx, name, view = ctx.getReliabilityView()) {
   document.body.classList.toggle("reliability-active", shown === "pipeline");
   markWorkspaceSelectorScope(shown === "pipeline");
   // Pipeline aggregates across workspaces server-side, so it stays live in the
-  // aggregate view; Cost is per-workspace and does not.
+  // aggregate view; Cost is per-workspace and does not. The active subtab's
+  // fetch runs once through refreshDashboard after routing and scope settle.
   if (name === "cost" && isAggregateView()) {
     renderPanelPlaceholder("scoreboard-orchestration");
   }
-  // Metrics, Pipeline, Resources and Forecast read as soon as they open, not on the next tick.
-  if (shown === "metrics" && ctx.fetchMetrics) ctx.fetchMetrics();
-  if (shown === "pipeline" && ctx.fetchReliability) ctx.fetchReliability();
-  if (shown === "resources" && ctx.fetchResources) ctx.fetchResources();
-  if (shown === "forecast" && ctx.fetchForecast) ctx.fetchForecast();
-  if (shown === "experiments" && ctx.fetchExperiments) ctx.fetchExperiments();
 }
 
-// Agents shows one role at a time behind its secondary tabs, and reads it as
-// soon as it opens rather than on the next tick.
+// Agents shows one role at a time behind its secondary tabs; refreshDashboard
+// reads it once routing and scope settle.
 function setAgentsRoleImpl(ctx, name) {
   if (!AGENT_ROLES.includes(name)) name = AGENT_ROLES[0];
   ctx.setAgentsRole(name);
   const shown = typeof ctx.getAnalyticsSubtab === "function" ? ctx.getAnalyticsSubtab() === "agents" : true;
   syncViewTabs("agents-roles", name, shown);
-  if (ctx.fetchAgents) ctx.fetchAgents();
 }
 
 function setOperationsSubtabImpl(ctx, name) {
@@ -403,7 +394,6 @@ function setKnowledgeSubtabImpl(ctx, name) {
 }
 
 function setConfigSubtabImpl(ctx, name) {
-  if (CONFIG_LEGACY_REDIRECTS[name]) name = CONFIG_LEGACY_REDIRECTS[name];
   if (!CONFIG_SUBTABS.includes(name)) name = "workflow";
   ctx.setConfigSubtab(name);
   for (const btn of document.querySelectorAll("#config-subtabs .subtab")) {
@@ -672,6 +662,7 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
   } else if (TABS.includes(head)) {
     top = head;
   } else {
+    if (head === "run-detail") legacyRoute = true;
     top = "tasks";
   }
   if (top !== "fleet") ctx.resetFleetView?.();
@@ -835,8 +826,7 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
     setOperationsSubtabImpl(ctx, sub);
     hash = `#operations/${sub}`;
   } else if (top === "config") {
-    if (CONFIG_LEGACY_REDIRECTS[segments[1]]) legacyRoute = true;
-    let sub = CONFIG_LEGACY_REDIRECTS[segments[1]] || (CONFIG_SUBTABS.includes(segments[1]) ? segments[1] : ctx.getConfigSubtab());
+    let sub = CONFIG_SUBTABS.includes(segments[1]) ? segments[1] : ctx.getConfigSubtab();
     // A deep link naming a setting (?key=…) lands on the page that shows
     // that setting now, not on the page the link was written for.
     const linkedKey = query.get("key");
@@ -914,10 +904,22 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
     // `#fleet/<tab>` names Fleet's tab; a bare `#fleet` keeps the current one.
     const sub = ctx.setFleetTab ? ctx.setFleetTab(segments[1]) : null;
     hash = sub ? `#fleet/${sub}` : "#fleet";
+  } else if (top === "attention") {
+    hash = "#attention";
   } else {
     hash = `#${top}`;
   }
   ctx.setResidentDetailId?.(top === "tasks" && residentRoute ? residentId : null);
+  // A cached filled seat rewrites this entry from the empty-seat URL to the
+  // live mandate inside setResidentDetailId. The hash computed above is still
+  // that empty-seat URL; writing it back would leave the address bar on the
+  // seat while the dialog shows the mandate, so a copied link follows the seat.
+  // A missing target is cleared inside setResidentDetailId and its address
+  // replaced by the list; the settled hash is that list, so it is not rewritten.
+  if (residentRoute && ctx.residentDetailHash) {
+    const settled = ctx.residentDetailHash();
+    if (typeof settled === "string") hash = settled;
+  }
   syncDockNavigation();
   fitTopbarFn();
   syncSkipLinkTarget();

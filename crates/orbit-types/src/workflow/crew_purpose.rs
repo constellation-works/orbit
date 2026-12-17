@@ -62,6 +62,24 @@ impl CrewPurpose {
         Self::PilotWarningTriage,
     ];
 
+    /// The purpose named `name`, including a sweep purpose's former name.
+    pub fn parse(name: &str) -> Option<Self> {
+        let name = name.trim();
+        if LEGACY_SWEEP_PURPOSE_NAMES.contains(&name) {
+            return Some(Self::SweepTasks);
+        }
+        Self::ALL
+            .into_iter()
+            .find(|purpose| purpose.as_str() == name)
+    }
+
+    /// The purpose whose `workflow.purpose_crews.<purpose>` key is `key`.
+    pub fn from_purpose_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|purpose| purpose.has_purpose_key() && purpose.config_key() == key)
+    }
+
     /// The purpose's stable name, as `workflow.purpose_crews.<name>` and the
     /// `crew-purpose:<name>` tag write it.
     pub fn as_str(self) -> &'static str {
@@ -75,17 +93,6 @@ impl CrewPurpose {
             Self::SweepTasks => "sweep_tasks",
             Self::PilotWarningTriage => "pilot_warning_triage",
         }
-    }
-
-    /// The purpose named `name`, including a sweep purpose's former name.
-    pub fn parse(name: &str) -> Option<Self> {
-        let name = name.trim();
-        if LEGACY_SWEEP_PURPOSE_NAMES.contains(&name) {
-            return Some(Self::SweepTasks);
-        }
-        Self::ALL
-            .into_iter()
-            .find(|purpose| purpose.as_str() == name)
     }
 
     /// The configuration key holding this purpose's pool.
@@ -107,13 +114,6 @@ impl CrewPurpose {
     /// draws their pools had before purposes existed.
     pub fn has_purpose_key(self) -> bool {
         !matches!(self, Self::FinalRecovery | Self::Review)
-    }
-
-    /// The purpose whose `workflow.purpose_crews.<purpose>` key is `key`.
-    pub fn from_purpose_key(key: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|purpose| purpose.has_purpose_key() && purpose.config_key() == key)
     }
 
     /// How the crew is chosen while the purpose's pool is unset: the route

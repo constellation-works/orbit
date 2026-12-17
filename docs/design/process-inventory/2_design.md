@@ -10,7 +10,7 @@ doc_role: design
 type: design
 summary: "Proposed inventory of live Orbit processes and their listeners: the process list is read from the existing generation participant registry, and three host-store tables hold endpoint rows and bind-order metadata"
 tags: [process-inventory, host-registry, process-supervision]
-paths: ["crates/orbit-common/src/fs/generation/registry.rs", "crates/orbit-common/src/process/identity.rs", "crates/orbit-store/src/driver/sqlite/host/schema/**", "crates/orbit-web/src/serve.rs", "crates/orbit-web/src/ssh_tunnel.rs", "crates/orbit-mcp/src/listener.rs", "crates/orbit-runtime/src/host/plugin/broker/mod.rs"]
+paths: ["crates/orbit-common/src/fs/generation/registry.rs", "crates/orbit-common/src/process/identity/mod.rs", "crates/orbit-store/src/driver/sqlite/host/schema/**", "crates/orbit-web/src/serve.rs", "crates/orbit-web/src/ssh_tunnel.rs", "crates/orbit-mcp/src/listener.rs", "crates/orbit-runtime/src/host/plugin/broker/mod.rs"]
 related_features: [process-inventory, state-compatibility, host-registry, process-supervision, remote-access, policy-sandbox]
 related_artifacts: [ORB-32340, ORB-10594, ORB-10496, ORB-32467, ORB-32512, ORB-32469, ORB-32471, ORB-32518, ORB-32555, ORB-32558, ORB-32589, ORB-32591, ORB-32600, ORB-32708]
 ---
@@ -59,7 +59,7 @@ for its lifetime
 
 **Process identity.** `job_runs` carries `pid` and `pid_start_time`. The token in
 `pid_start_time` is written by
-[`process/identity.rs`](../../../crates/orbit-common/src/process/identity.rs).
+[`process/identity/mod.rs`](../../../crates/orbit-common/src/process/identity/mod.rs).
 Linux writes `linux-start-v3:pidns=<inode>:<boot_id>:<start_ticks>` using the
 writer's PID namespace, the kernel boot ID, and the process's raw start ticks.
 Those values survive a wall-clock step. Linux still probes recorded
@@ -530,7 +530,7 @@ holder in this order; the first rule that applies decides:
 
 Do not reuse `probe_process_liveness` for a holder. It reads a tokenless PID as local
 and reports an absent one as `Exited`, because only a `Foreign` token short-circuits
-([`process/identity.rs`](../../../crates/orbit-common/src/process/identity.rs)).
+([`process/identity/mod.rs`](../../../crates/orbit-common/src/process/identity/mod.rs)).
 
 Reaping uses the single predicate in §4. These cases show how the observations feed it:
 
@@ -725,7 +725,7 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
   establish a shared namespace was not traced. Native
   Windows is not compiled in CI. Windows is supported through WSL2
   ([toolchain](../../development/toolchain.md#windows)). Its only Windows check is the lexical
-  [`check-windows-portability.py`](../../../scripts/check-windows-portability.py) guard,
+  [`check-windows-portability.py`](../../../scripts/portability/check-windows-portability.py) guard,
   which rejects Unix-only std APIs. A native `cargo check --target x86_64-pc-windows-msvc`
   is a manual step in [RB-05](../../runbooks/RB-05-compiler-cache.md#windows), outside CI.
 - **Runs captured before the mark stay unjoined.** A `job_runs` token written before

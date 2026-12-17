@@ -11,7 +11,7 @@ use orbit_core::app::run::JobRunCancelOutcome;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Recovery;
 use orbit_engine::ReviewGate;
 use orbit_engine::RunLifecycle;
@@ -60,7 +60,7 @@ fn run_isolated_test(test_name: &str) -> bool {
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
     local: ExecutionLocation,
 }
@@ -92,10 +92,10 @@ impl Fixture {
             ),
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         let local = ExecutionLocation {
             machine_id: LOCAL_MACHINE.into(),
@@ -183,8 +183,9 @@ impl Fixture {
     }
 
     fn stamp_input(&self, run: &str, input: &Value) {
-        let workspace = self.runtime.workspace_id().unwrap();
+        let workspace = self.runtime.base().workspace_id().unwrap();
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
@@ -395,7 +396,7 @@ fn checkpoint_resume_preserves_the_later_interrupted_review_repair() {
         assert_eq!(git(&repo, &["branch", "--show-current"]).trim(), "main");
         assert_eq!(git(&repo, &["write-tree"]), index);
         assert_eq!(git(&repo, &["status", "--porcelain"]), status);
-        let comments = task::get_task_comments(&fx.runtime, &task).unwrap();
+        let comments = task::get_task_comments(fx.runtime.stored(), &task).unwrap();
         for repair_ref in [first_ref, second_ref] {
             assert_eq!(
                 comments
@@ -422,7 +423,7 @@ fn checkpoint_resume_preserves_the_later_interrupted_review_repair() {
             *second
         );
         assert_eq!(
-            task::get_task_comments(&fx.runtime, &task).unwrap(),
+            task::get_task_comments(fx.runtime.stored(), &task).unwrap(),
             comments
         );
         assert_eq!(
@@ -465,13 +466,13 @@ fn resume_refuses_a_task_bound_to_another_machines_run_before_any_step() {
     };
     let foreign_run = fx.failed_run(&fx.located(foreign.clone()), &task, "foreign-batch", None);
     fx.bind(&task, &foreign_run);
-    let bound = task::get_task(&fx.runtime, &task).unwrap();
+    let bound = task::get_task(fx.runtime.stored(), &task).unwrap();
     assert_eq!(bound.job_run_id.as_deref(), Some(foreign_run.as_str()));
     assert_eq!(bound.job_run_machine.as_ref(), Some(&foreign));
     let runs_before = fx.jobs.list_job_runs(JOB).unwrap();
     let state_before = fx.jobs.read_run_state(&source).unwrap().unwrap();
-    let history_before = task::get_task_history(&fx.runtime, &task).unwrap();
-    let artifacts_before = task::get_task_artifacts(&fx.runtime, &task).unwrap();
+    let history_before = task::get_task_history(fx.runtime.stored(), &task).unwrap();
+    let artifacts_before = task::get_task_artifacts(fx.runtime.stored(), &task).unwrap();
 
     let error =
         orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
@@ -511,16 +512,16 @@ fn resume_refuses_a_task_bound_to_another_machines_run_before_any_step() {
         state_before,
         "source checkpoints stay unread for a new run"
     );
-    let task_after = task::get_task(&fx.runtime, &task).unwrap();
+    let task_after = task::get_task(fx.runtime.stored(), &task).unwrap();
     assert_eq!(task_after.job_run_id, bound.job_run_id);
     assert_eq!(task_after.job_run_machine, bound.job_run_machine);
     assert_eq!(task_after.status, bound.status);
     assert_eq!(
-        task::get_task_history(&fx.runtime, &task).unwrap(),
+        task::get_task_history(fx.runtime.stored(), &task).unwrap(),
         history_before
     );
     assert_eq!(
-        task::get_task_artifacts(&fx.runtime, &task).unwrap(),
+        task::get_task_artifacts(fx.runtime.stored(), &task).unwrap(),
         artifacts_before,
         "validation evidence is not attached"
     );
@@ -603,7 +604,7 @@ fn resume_of_a_lineage_binding_keeps_the_checkpoint_batch_id() {
             .unwrap()["job_run_id"],
         json!(source)
     );
-    let rebound = task::get_task(&fx.runtime, &source_task).unwrap();
+    let rebound = task::get_task(fx.runtime.stored(), &source_task).unwrap();
     assert_eq!(rebound.job_run_id.as_deref(), Some(source.as_str()));
     assert_eq!(rebound.job_run_machine.as_ref(), Some(&fx.local));
 
@@ -645,7 +646,7 @@ fn resume_of_a_lineage_binding_keeps_the_checkpoint_batch_id() {
     assert_eq!(seeded.initial_input["job_run_id"], json!(ancestor));
     assert_ne!(seeded.run_id, ancestor);
     assert_eq!(
-        task::get_task(&fx.runtime, &batch_task)
+        task::get_task(fx.runtime.stored(), &batch_task)
             .unwrap()
             .job_run_id
             .as_deref(),
@@ -747,13 +748,13 @@ fn resume_handoff_admission_cases() {
                 },
             )
             .unwrap();
-        let before = task::get_task(&fx.runtime, &task).unwrap();
-        let history = task::get_task_history(&fx.runtime, &task).unwrap();
+        let before = task::get_task(fx.runtime.stored(), &task).unwrap();
+        let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
         let resumed =
             orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
                 .unwrap();
-        let after = task::get_task(&fx.runtime, &task).unwrap();
-        let after_history = task::get_task_history(&fx.runtime, &task).unwrap();
+        let after = task::get_task(fx.runtime.stored(), &task).unwrap();
+        let after_history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
         assert_eq!(
             &after_history[..history.len()],
             history.as_slice(),
@@ -850,7 +851,9 @@ fn a_run_that_does_not_own_the_task_cannot_attach_validation_evidence() {
         .attach_task_validation_log(&task, &owner, path, br#"{"ok":true}"#.to_vec())
         .expect("the owning run still attaches validation evidence");
     assert_eq!(
-        task::get_task_artifacts(&fx.runtime, &task).unwrap().len(),
+        task::get_task_artifacts(fx.runtime.stored(), &task)
+            .unwrap()
+            .len(),
         1
     );
 
@@ -865,7 +868,7 @@ fn a_run_that_does_not_own_the_task_cannot_attach_validation_evidence() {
         message,
         format!("run '{other}' does not own task '{task}'; it cannot attach validation evidence")
     );
-    let artifacts = task::get_task_artifacts(&fx.runtime, &task).unwrap();
+    let artifacts = task::get_task_artifacts(fx.runtime.stored(), &task).unwrap();
     assert_eq!(artifacts.len(), 1);
     assert_eq!(artifacts[0].path, path);
     assert_eq!(artifacts[0].content, br#"{"ok":true}"#);

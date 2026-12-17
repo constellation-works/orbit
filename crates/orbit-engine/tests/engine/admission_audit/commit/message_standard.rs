@@ -57,7 +57,7 @@ fn commit_as(repo: &Path, name: &str, email: &str, message: &str, file: &str) {
 /// commits, rewriting the identities those commits were written under.
 #[test]
 fn squash_of_motivating_pr_composes_one_standard_message() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::squash_of_motivating_pr_composes_one_standard_message"
     )) {
@@ -155,7 +155,7 @@ fn squash_of_motivating_pr_composes_one_standard_message() {
 /// `review:` with mid-body trailers and long titles ended in `…`.
 #[test]
 fn every_producer_emits_a_valid_message_typed_by_its_task() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::every_producer_emits_a_valid_message_typed_by_its_task"
     )) {
@@ -268,7 +268,7 @@ fn every_producer_emits_a_valid_message_typed_by_its_task() {
 /// title and body outside the trailer block are still neutralised.
 #[test]
 fn squash_with_trailers_only_body_keeps_trailer_values_byte_identical() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::squash_with_trailers_only_body_keeps_trailer_values_byte_identical"
     )) {

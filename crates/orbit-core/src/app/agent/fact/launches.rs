@@ -13,16 +13,6 @@ pub(in crate::app::agent) struct AgentLaunchFacts {
     by_run: HashMap<String, Vec<usize>>,
 }
 
-impl From<Vec<AgentExecutionRecord>> for AgentLaunchFacts {
-    fn from(records: Vec<AgentExecutionRecord>) -> Self {
-        let mut by_run: HashMap<String, Vec<usize>> = HashMap::new();
-        for (index, record) in records.iter().enumerate() {
-            by_run.entry(record.run_id.clone()).or_default().push(index);
-        }
-        Self { records, by_run }
-    }
-}
-
 impl AgentLaunchFacts {
     /// This run's launch records, in launch order. The records and index
     /// are built together and cannot be mutated apart.
@@ -35,5 +25,15 @@ impl AgentLaunchFacts {
             .into_iter()
             .flatten()
             .map(|&index| &self.records[index])
+    }
+}
+
+impl From<Vec<AgentExecutionRecord>> for AgentLaunchFacts {
+    fn from(records: Vec<AgentExecutionRecord>) -> Self {
+        let mut by_run: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, record) in records.iter().enumerate() {
+            by_run.entry(record.run_id.clone()).or_default().push(index);
+        }
+        Self { records, by_run }
     }
 }

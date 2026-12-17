@@ -117,6 +117,7 @@ use super::{
 use crate::driver::file::yaml::{serialize_yaml_with, write_yaml_durable_with};
 
 pub(crate) const PENDING_WRITE_FILE_NAME: &str = ".pending-write.yaml";
+
 const PENDING_WRITE_SCHEMA_VERSION: u32 = 1;
 
 const DOCUMENT_FILES: [&str; 4] = [

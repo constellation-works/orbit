@@ -2,6 +2,7 @@
 
 mod admission;
 mod ci;
+mod council;
 mod delivery;
 mod execution;
 mod maintenance;
@@ -10,6 +11,7 @@ mod review;
 
 use admission::admission_actions;
 use ci::ci_actions;
+use council::council_actions;
 use delivery::delivery_actions;
 use execution::execution_actions;
 use maintenance::maintenance_actions;
@@ -23,7 +25,7 @@ macro_rules! deterministic_action_catalog {
         deterministic_action_catalog! {
             @collect $declare;
             [
-                admission_actions ci_actions delivery_actions execution_actions
+                admission_actions ci_actions council_actions delivery_actions execution_actions
                 maintenance_actions resident_actions review_actions
             ];
             [] []

@@ -42,9 +42,6 @@
 //! verified-no-diff holds (`no_diff`).
 
 mod admission;
-
-mod corpus_mapping;
-
 mod apply;
 mod assessment;
 mod attachment_budget;
@@ -54,15 +51,14 @@ mod blockers;
 mod cfg_gate;
 mod comment_hygiene;
 mod consequential;
+mod corpus_mapping;
 mod drain_promotion;
+mod feasibility;
 mod gate_source;
 mod guide_gate;
 mod input;
-mod reuse;
-
 mod named_step;
 mod no_diff;
-
 mod note;
 mod persist;
 mod post_deploy;
@@ -70,11 +66,11 @@ mod prepare;
 mod promotion;
 mod recheck;
 mod request;
+mod reuse;
 mod skip;
 mod source;
-
 mod ui_qa;
-mod validation_tools;
+mod validation_tool;
 
 use chrono::{DateTime, Utc};
 use orbit_types::task::{CommentReceipt, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus};
@@ -127,6 +123,7 @@ pub(crate) use drain_promotion::{
     classify_explicit_assessment_reuse, held_classification, live_execution_claim_tasks,
     promote_reusable_assessment,
 };
+pub(crate) use feasibility::feasibility_rules_digest;
 pub(crate) use input::{
     bounded_usize, requested_workspace_root, required_string, required_string_array, string_array,
 };
@@ -172,6 +169,7 @@ pub(crate) const UNRESOLVED_PILOT_EVENT: &str = "task_pilot_unresolved";
 
 /// Actor that seals a task-pilot replay receipt on its audit comment.
 const PILOT_ACTOR: &str = "task-pilot";
+
 /// The tag a `user_facing_ui` finding adds: tasks whose change a user sees.
 const UI_TAG: &str = orbit_types::task::UI_TAG;
 
@@ -207,6 +205,7 @@ pub(super) const AGENT_CORPUS_MAPPINGS: &str = "agent_corpus_mappings";
 /// Prepared-snapshot fields carrying the task's durable context creation
 /// grant: the exact selectors it authorizes and the identity of the record.
 pub(super) const CONTEXT_CREATION_SELECTORS: &str = "context_creation_selectors";
+
 pub(super) const CONTEXT_CREATION_IDENTITY: &str = "context_creation_identity";
 
 /// Prepared-snapshot and partition field carrying the existing selectors
@@ -217,6 +216,7 @@ pub(super) const REQUIRED_EXISTING_SELECTORS: &str = "required_existing_selector
 /// omitted and apply kept, and dropped missing selectors no grant covers,
 /// each naming the operator reauthorization path.
 pub(super) const CONTEXT_CREATION_RETAINED: &str = "context_creation_retained";
+
 pub(super) const CONTEXT_REAUTHORIZATION_REQUIRED: &str = "context_reauthorization_required";
 
 /// Assessment field apply attaches: a review-filed task's evidence selectors

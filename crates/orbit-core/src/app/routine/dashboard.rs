@@ -67,7 +67,7 @@ pub(super) fn write(
     machine_name: &str,
     write: DashboardWrite,
 ) -> Result<DashboardWritten, OrbitError> {
-    let shared_root = core.runtime().shared_root();
+    let shared_root = core.base().shared_root();
     Ok(match write {
         DashboardWrite::Toggle {
             routine,
@@ -77,7 +77,7 @@ pub(super) fn write(
         } => {
             let report = statuses()?;
             DashboardWritten::Toggled(toggle_enabled(
-                core.runtime().clone(),
+                core.run()?.clone(),
                 &report,
                 &routine.name,
                 Some((&routine.source, &shared_root)),
@@ -117,8 +117,11 @@ pub(super) fn write(
             // The request names the source workspace but not its `.orbit`
             // directory.
             control_listed_routine_breaker(
-                opener,
-                &global_root,
+                super::RoutineStore {
+                    env: core.base().env(),
+                    opener,
+                    global_root: &global_root,
+                },
                 &report,
                 &name,
                 Some((&source, None)),

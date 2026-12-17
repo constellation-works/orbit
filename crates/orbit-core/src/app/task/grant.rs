@@ -6,15 +6,13 @@ use orbit_types::task::{GRANTED_TOOLS_FIELD, normalize_required_tools};
 use orbit_types::tool::{McpCapability, tool_policy_operations};
 
 use super::TaskDispatchPort;
-use crate::OrbitRuntime;
+use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// Validate an operator's grant before persisting it. Unlike durable
 /// requirements, grants refuse disabled tools rather than warning: every
 /// named tool must actually be available to the implementing agent.
-pub(crate) fn validate_granted_tools(
-    rt: &OrbitRuntime,
-    names: &[String],
-) -> Result<(), OrbitError> {
+pub(crate) fn validate_granted_tools(rt: &Run, names: &[String]) -> Result<(), OrbitError> {
     for name in normalize_required_tools(names.to_vec()) {
         if authorization::classify_agent_tool_grant(&name).grantability
             == ToolGrantability::AlwaysOperatorOnly
@@ -47,7 +45,7 @@ pub(crate) fn validate_granted_tools(
 /// the managed runs Orbit itself mints for it, so no operator or task
 /// may name it as a requirement or a grant.
 pub(crate) fn refuse_run_bound_tool_names(
-    rt: &OrbitRuntime,
+    rt: &Host,
     field: &str,
     names: &[String],
 ) -> Result<(), OrbitError> {

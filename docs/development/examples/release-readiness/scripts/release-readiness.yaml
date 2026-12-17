@@ -6,17 +6,17 @@ metadata:
   name: release-readiness
 spec:
   description: Judge release-readiness evidence for the release-readiness/v1 contract.
-  entry: scripts/release-readiness-adapter.py
+  entry: scripts/release/release-readiness-adapter.py
   interpreter: [python3]
   files:
     inputs:
-      - from: scripts/qa-full-sweep-inventory.json
+      - from: scripts/qa/qa-full-sweep-inventory.json
         as: qa-full-sweep-inventory.json
-      - from: scripts/test-qa-full-sweep.py
+      - from: scripts/qa/test-qa-full-sweep.py
         as: test-qa-full-sweep.py
-      - from: scripts/check_npm_package.py
+      - from: scripts/release/check_npm_package.py
         as: check_npm_package.py
-      - from: scripts/check-ci-macos.sh
+      - from: scripts/ci/check-ci-macos.sh
         as: check-ci-macos.sh
       - from: .github/workflows/ci-macos.yml
         as: ci-macos.yml

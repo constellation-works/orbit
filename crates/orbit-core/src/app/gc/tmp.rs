@@ -326,7 +326,8 @@ use orbit_types::workflow::{JobRun, JobRunState};
 use serde::Serialize;
 use std::path::PathBuf;
 
-use crate::{OrbitError, OrbitRuntime};
+use crate::OrbitError;
+use crate::runtime::Stored;
 
 #[derive(Debug, Serialize)]
 pub struct TmpGcReport {
@@ -352,11 +353,11 @@ pub struct TmpGcResult {
 /// Preview or empty this workspace checkout's `.orbit/tmp`, retaining the
 /// directory. Pending, running, and retrying runs refuse deletion even with
 /// stale owners.
-pub fn gc_tmp(rt: &OrbitRuntime, delete: bool) -> Result<TmpGcResult, OrbitError> {
+pub fn gc_tmp(rt: &Stored, delete: bool) -> Result<TmpGcResult, OrbitError> {
     if delete {
         refuse_active_tmp_gc(rt)?;
     }
-    let checkout = rt.paths().repo_root.canonicalize()?;
+    let checkout = rt.base().paths().repo_root.canonicalize()?;
     let mut result = TmpGcResult {
         path: orbit_scratch_dir(&checkout),
         dry_run: !delete,
@@ -375,7 +376,7 @@ pub fn gc_tmp(rt: &OrbitRuntime, delete: bool) -> Result<TmpGcResult, OrbitError
     Ok(result)
 }
 
-fn refuse_active_tmp_gc(rt: &OrbitRuntime) -> Result<(), OrbitError> {
+fn refuse_active_tmp_gc(rt: &Stored) -> Result<(), OrbitError> {
     let mut run_ids: Vec<_> = active_scratch_runs(rt.stores().jobs())?
         .into_iter()
         .map(|run| run.run_id)

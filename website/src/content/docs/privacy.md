@@ -1,10 +1,22 @@
 ---
 title: Privacy
 description: "What Orbit, its MCP server, its agent plugins, and orbit-cli.com do with your data."
+reader: "anyone deciding whether to use Orbit or this website"
+question: "what do Orbit, its MCP server, its plugins and this website do with my data?"
 tableOfContents:
   minHeadingLevel: 2
   maxHeadingLevel: 2
 ---
+
+<a id="summary"></a>
+
+Orbit runs on your machine. We run no service that receives your data. The CLI,
+MCP server, and plugins send no telemetry, analytics, usage statistics, or crash
+reports to us or to anyone else.
+
+Your data leaves your machine only through tools you configure and commands you
+run, such as your AI coding agent, your Git host, and npm. Each handles that data
+under its own terms.
 
 **Effective date: 15 November 2026**
 
@@ -17,23 +29,21 @@ This policy covers the Orbit project maintained by
 - the Orbit plugins for Claude Code, Codex, and Cursor; and
 - this website, `orbit-cli.com`.
 
-## Summary
-
-Orbit runs on your machine. We run no service that receives your data. The CLI,
-MCP server, and plugins send no telemetry, analytics, usage statistics, or crash
-reports to us or to anyone else.
-
-Your data leaves your machine only through tools you configure and commands you
-run, such as your AI coding agent, your Git host, and npm. Each handles that data
-under its own terms.
-
 ## Data Orbit stores on your machine
 
 Orbit keeps its state in local files and local SQLite databases:
 
-- **Global root** (`~/.orbit`, or `ORBIT_REGISTRY_ROOT` if set): configuration,
-  the workspace registry, task records, the audit log, run history, logs, and
-  saved MCP destinations.
+- **Global root** (`~/.orbit` by default; override it with `--root` or
+  `ORBIT_ROOT`; Orbit-managed child runs may use `ORBIT_REGISTRY_ROOT`):
+  configuration, the workspace registry, task records, the audit log, run
+  history, and registered hosts in `hosts.toml`. The JSONL tracing feed is
+  the exception: an ordinary invocation always writes it to
+  `~/.orbit/state/logs/orbit.jsonl`, even when `--root` or `ORBIT_ROOT`
+  selects other data, and `orbit log tail` reads that same path by default.
+  Only an Orbit-managed child run diverts the feed under its managed
+  registry root (`ORBIT_REGISTRY_ROOT`), or under an explicit `--root` or
+  `ORBIT_ROOT` when that names a different root; the host registry itself
+  stays where the host configured it.
 - **Repository root** (`.orbit/` in each workspace): workspace configuration,
   resources, runtime state, the local search index, and agent worktrees.
 
@@ -66,13 +76,13 @@ does not contact any AI provider's API.
 Delivery workflows run `git push` and `git fetch` against your repository's
 remotes. They use the GitHub CLI (`gh`) to open, update, and merge pull requests
 and to read code-scanning and Dependabot alerts. These requests go to the Git
-host you configured, under that host's terms. Scheduled routines that contact
-GitHub or perform delivery are shipped disabled until you enable them. When
-selected by the seeding policy, the local `worktree-gc` and `task-pilot`
-routines seed enabled.
-The local `host-health` auto-task seeds disabled, like the other shipped
-auto-tasks. Unattended scheduled runs require the host's Orbit scheduler clock
-to be enabled.
+host you configured, under that host's terms.
+
+Scheduled routines that contact GitHub or perform delivery are shipped
+disabled until you enable them. When selected by the seeding policy, the local
+`worktree-gc` and `task-pilot` routines seed enabled. The local `host-health`
+auto-task seeds disabled, like the other shipped auto-tasks. Unattended
+scheduled runs require the host's Orbit scheduler clock to be enabled.
 
 ### Task publication (optional)
 
@@ -112,16 +122,19 @@ under their own terms.
   `orbit host list --no-probe` reads the stored registry locally.
 - `orbit workspace readiness`, run on a replica, opens an SSH session only to the
   replica's selected owner, for its `owner-host` row. `orbit doctor`'s `hosts` row
-  probes every registered host; the readiness report probes only the owner.
-  Separately, it runs a read-only admission preflight with the replica's owner: it
-  first asks whether the owner admits this replica. It sends a second probe to
-  exchange protocol fingerprints only if the first call succeeds and its reply has
-  a compatible protocol schema and fingerprint. A compatible first reply may report
-  an admission refusal; that refusal does not decide the verdict or stop the second
-  probe. An error from either call or an incompatible reply stops the preflight and
-  is reported. The verdict uses the owner identity and admission result in the
-  second successful, compatible reply. The owner's probes use separate SSH sessions.
-  Its other rows read local state only.
+  probes every registered host; the readiness report probes only the owner. Its
+  other rows read local state only.
+  - Separately, it runs a read-only admission preflight with the replica's
+    owner: it first asks whether the owner admits this replica. The owner's
+    probes use separate SSH sessions.
+  - It sends a second probe to exchange protocol fingerprints only if the
+    first call succeeds and its reply has a compatible protocol schema and
+    fingerprint.
+  - A compatible first reply may report an admission refusal; that refusal
+    does not decide the verdict or stop the second probe. An error from either
+    call or an incompatible reply stops the preflight and is reported.
+  - The verdict uses the owner identity and admission result in the second
+    successful, compatible reply.
 
 ## Local servers
 
@@ -163,7 +176,7 @@ the agent then does with that content is governed by its provider; see
 
 - It has no analytics, tracking pixels, advertising, or third-party scripts, and
   loads no fonts or other assets from other domains.
-- The site's code sets no cookies. Dark mode is the default and writes nothing
+- The site's code sets no cookies. Light mode is the default and writes nothing
   to browser storage. If you use the theme toggle, your light or dark choice is
   stored in local storage as `orbit-theme-choice` and never leaves your
   browser. An earlier version stored a `starlight-theme` value automatically;

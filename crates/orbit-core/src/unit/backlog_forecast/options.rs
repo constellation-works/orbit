@@ -2,15 +2,21 @@ use orbit_common::OrbitError;
 
 /// Default history lookback, in days.
 pub(super) const DEFAULT_LOOKBACK_DAYS: i64 = 30;
+
 const MIN_LOOKBACK_DAYS: i64 = 7;
+
 const MAX_LOOKBACK_DAYS: i64 = 180;
+
 /// The default lookback reaches back past its days to at least this many
 /// completed deliveries.
 pub(super) const MIN_HISTORY_TASKS: usize = 50;
+
 /// The most completed deliveries `history_tasks` may select.
 const MAX_HISTORY_TASKS: usize = 5_000;
+
 /// The most leaf runs a request may simulate.
 const MAX_CONCURRENCY: u32 = 64;
+
 pub(super) struct Options {
     pub(super) lookback_days: i64,
     /// History is the newest this many completions, whatever their age,

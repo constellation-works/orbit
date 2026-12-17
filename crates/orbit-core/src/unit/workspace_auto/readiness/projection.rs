@@ -5,11 +5,11 @@ use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::drains::LiveLeafRun;
 use super::hosts::{self, FollowerEvidence, FollowerEvidenceStatus};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ProviderLimitWaits;
+use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::HOST_SHUTDOWN_SCHEDULED;
@@ -20,6 +20,7 @@ use crate::unit::admission::{
 };
 use crate::unit::crew_pool::{self, CapturedCrewPools};
 use crate::unit::distributed::RESOURCE_THROTTLED;
+use crate::unit::workspace_auto::drains::LiveLeafRun;
 
 /// Readiness reasons a provider-limit wait replaces: the owner's own view
 /// says the task could start, or waits only on a crew, a slot or a follower,
@@ -61,7 +62,7 @@ pub(super) struct ReadinessProjection<'a> {
 }
 
 pub(super) fn project_readiness_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     inputs: ReadinessProjection<'_>,
 ) -> Vec<Value> {
     let ReadinessProjection {
@@ -90,6 +91,8 @@ pub(super) fn project_readiness_tasks(
         .iter()
         .map(|excluded| (excluded.id.as_str(), excluded))
         .collect::<BTreeMap<_, _>>();
+    let (latest_holds, hold_errors) =
+        crate::app::run::latest_delivery_holds(runtime.stored(), selected_ids);
     selected_ids
         .iter()
         .filter_map(|id| snapshot.task_lookup.get(id))
@@ -103,6 +106,12 @@ pub(super) fn project_readiness_tasks(
             let Some(object) = entry.as_object_mut() else {
                 unreachable!("readiness task entry is an object");
             };
+            if let Some(hold) = latest_holds.get(&task.id) {
+                object.insert("latest_delivery_hold".to_string(), hold.clone());
+            }
+            if let Some(error) = hold_errors.get(&task.id) {
+                object.insert("latest_delivery_hold_error".to_string(), error.clone());
+            }
             if task.status != TaskStatus::Backlog {
                 return Value::Object(object.clone());
             }
@@ -152,14 +161,17 @@ pub(super) fn project_readiness_tasks(
                 {
                     object.insert("host_scope".to_string(), json!("local"));
                     object.insert("host_os_wait".to_string(), json!(format!(
-                        "On this {} host: {wait}", runtime.host_os().map_or("unknown", |os| os.as_str())
+                        "On this {} host: {wait}",
+                        crate::runtime::host_os(runtime.base()).map_or("unknown", |os| os.as_str())
                     )));
                     object.insert("executor_evidence".to_string(), json!(follower_evidence.task_follower_evidence(task)));
-                    if let Some(fleet) = task::task_host_fleet_note(runtime, task) {
+                    if let Some(fleet) = task::task_host_fleet_note(runtime.host(), task) {
                         object.insert("host_fleet".to_string(), json!(fleet));
                     }
                 }
-                if let Some(wait) = runtime.task_host_labels_wait(task) {
+                if let Some(wait) =
+                    crate::unit::host_label::task_host_labels_wait(runtime.base(), task)
+                {
                     object.insert("host_labels_wait".to_string(), json!(wait));
                 }
                 return Value::Object(object.clone());
@@ -218,7 +230,9 @@ pub(super) fn project_readiness_tasks(
                     | BacklogTaskExclusionReason::ProviderLimit
                     // Tagged `no-drain`: no automatic drain admits it; the
                     // detail names explicit ship / tag removal.
-                    | BacklogTaskExclusionReason::NoDrainTag => {
+                    | BacklogTaskExclusionReason::NoDrainTag
+                    // Final recovery records the condition that clears the hold.
+                    | BacklogTaskExclusionReason::FinalRecoveryWait => {
                         object.insert("reason".to_string(), json!(excluded.reason));
                         object.insert("detail".to_string(), json!(excluded.detail));
                     }
@@ -249,10 +263,12 @@ pub(super) fn project_readiness_tasks(
                         // detail names which.
                         object.insert("reason".to_string(), json!(excluded.reason));
                         object.insert("detail".to_string(), json!(excluded.detail));
-                        object.insert("host_os".to_string(), json!(runtime.host_os()));
+                        let host_os = crate::runtime::host_os(runtime.base());
+                        object.insert("host_os".to_string(), json!(host_os));
                         object.insert("host_scope".to_string(), json!("local"));
                         object.insert("host_os_wait".to_string(), json!(format!(
-                            "On this {} host: {}", runtime.host_os().map_or("unknown", |os| os.as_str()),
+                            "On this {} host: {}",
+                            host_os.map_or("unknown", |os| os.as_str()),
                             excluded.detail.as_deref().unwrap_or("OS requirement is not satisfied")
                         )));
                         let evidence = follower_evidence.task_follower_evidence(task);
@@ -263,7 +279,11 @@ pub(super) fn project_readiness_tasks(
                             // the snapshot and no follower is declared ready.
                             object.insert("reason".to_string(), json!("follower_admission_pending"));
                             if !snapshot.published_resumes.contains_key(&task.id) {
-                                let conflicts = hosts::follower_footprint_conflicts(runtime, task, holders);
+                                let conflicts = hosts::follower_footprint_conflicts(
+                                    runtime.base(),
+                                    task,
+                                    holders,
+                                );
                                 if !conflicts.is_empty() {
                                     let blocking_ids = conflicts.iter().map(|conflict| conflict.blocking_task_id.as_str()).collect::<BTreeSet<_>>();
                                     let claims = claim_holders.json_for(blocking_ids.iter().copied());
@@ -288,7 +308,7 @@ pub(super) fn project_readiness_tasks(
                         let fleet = snapshot
                             .task_lookup
                             .get(&excluded.id)
-                            .and_then(|task| task::task_host_fleet_note(runtime, task));
+                            .and_then(|task| task::task_host_fleet_note(runtime.host(), task));
                         if let Some(fleet) = fleet {
                             object.insert("host_fleet".to_string(), json!(fleet));
                         }
@@ -305,7 +325,9 @@ pub(super) fn project_readiness_tasks(
                         if let Some(wait) = snapshot
                             .task_lookup
                             .get(&excluded.id)
-                            .and_then(|task| runtime.task_placement_wait(task))
+                            .and_then(|task| {
+                                crate::unit::host_label::task_placement_wait(runtime.stored(), task)
+                            })
                         {
                             object.insert("placement_wait".to_string(), json!(wait));
                         }
@@ -473,7 +495,7 @@ pub(super) fn annotate_readiness_task_forecasts(
 }
 
 pub(super) fn project_readiness_forecasts(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     snapshot: &BacklogSnapshot,
     status_state: &Option<PipelineState>,
     status_run_id: Option<&str>,

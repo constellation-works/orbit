@@ -1,7 +1,7 @@
 use clap::FromArgMatches;
 
-use super::super::discover::cli_command;
 use crate::command::{Cli, Commands};
+use crate::entry::discover::cli_command;
 
 #[test]
 fn decision_submit_cli_preserves_signed_raw_message() {

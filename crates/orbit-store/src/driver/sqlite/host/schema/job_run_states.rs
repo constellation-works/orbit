@@ -108,3 +108,8 @@ pub(super) fn apply_job_run_states(conn: &Connection) -> Result<(), OrbitError> 
     );
     Ok(())
 }
+
+/// Fence older readers before terminal pipelines can use the compressed representation.
+pub(super) fn apply_compressed_terminal_pipeline(_conn: &Connection) -> Result<(), OrbitError> {
+    Ok(())
+}
