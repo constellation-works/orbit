@@ -605,7 +605,7 @@ jobs:
           # Notes are the tagged CHANGELOG's own version section. Generated
           # notes list every PR since the last tag and can exceed GitHub's
           # 125000-character body limit, which fails the release.
-          notes="$RUNNER_TEMP/release-notes.md"
+          notes="$(mktemp)"
           awk -v version="${GITHUB_REF_NAME#v}" '
             /^## / { if (found) exit; if ($2 == version) { found = 1; next } }
             found

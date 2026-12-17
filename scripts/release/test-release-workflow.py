@@ -784,12 +784,26 @@ esac
                                    GITHUB_REPOSITORY="owner/repo", EXISTING=existing,
                                    LOOKUP_STATUS=str(status), PATH=f"{gh.parent}:{self.env['PATH']}")
 
+        changelog = self.root / "CHANGELOG.md"
         for existing, status in (("v1.2.3", 0), ("", 1)):
             self.assertNotEqual(run(existing, status).returncode, 0)
             self.assertFalse(writes.exists())
+        # The notes are the tagged CHANGELOG section; a missing or empty one refuses.
+        for text in (None, "# Changelog\n\n## 1.2.2 - 2026-01-01\n\n- Older.\n",
+                     "# Changelog\n\n## 1.2.3 - 2026-01-02\n\n## 1.2.2 - 2026-01-01\n\n- Older.\n"):
+            if text is None:
+                changelog.unlink(missing_ok=True)
+            else:
+                changelog.write_text(text)
+            self.assertNotEqual(run("v1.2.2", 0).returncode, 0)
+            self.assertFalse(writes.exists())
+        changelog.write_text("# Changelog\n\n## Unreleased\n\n## 1.2.3 - 2026-01-02\n\n"
+                             "- New thing.\n\n## 1.2.2 - 2026-01-01\n\n- Older.\n")
         result = run("v1.2.2", 0)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(writes.read_text().startswith("release create v1.2.3 "))
+        self.assertNotIn("--generate-notes", writes.read_text())
+        self.assertIn("--notes-file", writes.read_text())
         self.assertIn("install.sh orbit-checksums.txt orbit-checksums.txt.sig", writes.read_text())
 
     def test_metadata_accepts_release_and_prerelease_tags(self):
