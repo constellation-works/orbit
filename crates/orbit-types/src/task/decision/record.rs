@@ -109,6 +109,8 @@ pub enum TaskDecision {
         /// The run that wrote the transition.
         run_id: String,
     },
+    /// The scheduled instant an operator explicitly chose to start early.
+    ScheduleOverride(crate::task::RecordedScheduleOverride),
     /// A workflow admitted the task, recorded on the `started` event that
     /// workflow admission writes with the status transition.
     WorkflowAdmission {

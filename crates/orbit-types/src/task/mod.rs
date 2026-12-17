@@ -170,8 +170,9 @@ pub use resolves::{
     resolves_relation_targets,
 };
 pub use schedule::{
-    NOT_BEFORE_FIELD, SCHEDULE_OVERRIDDEN_EVENT, SCHEDULED_HOLD_PREFIX, format_not_before,
-    parse_not_before, schedule_overridden, schedule_override_note, scheduled_wait, task_started_at,
+    NOT_BEFORE_FIELD, RecordedScheduleOverride, SCHEDULE_OVERRIDDEN_EVENT, SCHEDULED_HOLD_PREFIX,
+    format_not_before, parse_not_before, schedule_overridden, schedule_override_note,
+    scheduled_wait, task_started_at,
 };
 pub use severity::{DefectSeverity, SeveritySource};
 pub use show_fields::{

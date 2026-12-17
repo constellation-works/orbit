@@ -76,7 +76,9 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
   starts at once. A mixed request can therefore record an override for a
   held task that the run skips because another named task is dispatchable.
   The `schedule_overridden` history event names the operator and scheduled
-  time. Every admission route reads that event, so the override holds for
+  time. New events store the exact UTC instant in the `schedule_override`
+  decision's `not_before` field. Only events without a decision use the
+  legacy note prefix. Every admission route reads that event, so the override holds for
   that `not_before` value, including if submission then fails. A future
   `not_before` is held when its instant has no matching recorded override.
   Changing `not_before` to a new instant reinstates the hold. Restoring an

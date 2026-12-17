@@ -11,8 +11,10 @@ use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
-use orbit_core::app::task::TaskAddParams;
+use orbit_core::app::task::{Command, Read, RowsRead, TaskAddParams};
+use orbit_core::composition::core_for_command;
 use orbit_core::runtime::Run;
+use orbit_core::unit::backlog_forecast::backlog_forecast;
 use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
 use orbit_tools::ToolContext;
@@ -297,11 +299,73 @@ fn a_fractional_schedule_retains_its_instant_through_show_and_override() {
             "operator:fixture: scheduled for {SHOWN}; operator `operator:fixture` started it early with an explicit ship"
         )]
     );
-    let after = backlog(&runtime);
-    assert!(
-        excluded(&after, &id).is_none_or(|entry| entry["reason"] != "scheduled"),
-        "the precise override lifts the hold: {after}"
+    let core = core_for_command(runtime.clone());
+    let show = |input| {
+        orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.show", input).unwrap()
+    };
+    let shipped = show(json!({"id": id}));
+    let event = shipped["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["event"] == "schedule_overridden")
+        .unwrap();
+    assert_eq!(
+        event["decision"],
+        json!({"kind": "schedule_override", "not_before": SHOWN})
     );
+
+    for (change, held) in [
+        (None, false),
+        (Some("2099-01-01T09:00:00.901Z"), true),
+        (Some(SHOWN), false),
+    ] {
+        if let Some(instant) = change {
+            orbit_core::adapter::tool_execution::run_tool(
+                &runtime,
+                "orbit.task.update",
+                json!({"id": id, "not_before": instant, "model": "codex", "workspace": workspace}),
+            )
+            .unwrap();
+        }
+        let after = backlog(&runtime);
+        assert_eq!(
+            excluded(&after, &id).is_some_and(|entry| entry["reason"] == "scheduled"),
+            held,
+            "{after}"
+        );
+
+        let full = show(json!({"id": id}));
+        let projected = show(json!({"id": id, "fields": ["scheduled_hold"]}));
+        assert_eq!(full["scheduled_hold"], held, "{full}");
+        assert_eq!(projected["scheduled_hold"], held, "{projected}");
+
+        let row = task::exec(&core, Command::Read(Read::Row { id: id.clone() }))
+            .unwrap()
+            .into_row()
+            .unwrap()
+            .row;
+        let rows = task::exec(
+            &core,
+            Command::Read(Read::Rows(Box::new(RowsRead {
+                rows: vec![row],
+                riskiness: None,
+            }))),
+        )
+        .unwrap()
+        .into_rows()
+        .unwrap();
+        assert_eq!(rows[0]["scheduled_hold"], held);
+
+        let forecast = backlog_forecast(&runtime, Default::default(), Some(1), None).unwrap();
+        let prediction = &forecast["forecast"]["task_predictions"][0];
+        assert_eq!(prediction["id"], id, "{forecast}");
+        assert_eq!(
+            prediction["drain_hold"]["kind"] == "scheduled",
+            held,
+            "{prediction}"
+        );
+    }
 }
 
 /// `orbit.task.add` and `orbit.task.update` set `not_before` (stored in

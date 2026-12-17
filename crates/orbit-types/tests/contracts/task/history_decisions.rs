@@ -133,8 +133,48 @@ fn flaky() -> FlakyValidation {
     record
 }
 
+fn check_schedule_override_history() {
+    use orbit_types::task::{RecordedScheduleOverride, schedule_overridden};
+
+    let legacy = json!({
+        "at": "2026-12-01T00:00:00Z", "by": "operator", "event": "schedule_overridden",
+        "note": "scheduled for 2099-01-01T09:00:00.900Z; operator `operator` started it \
+                 early with an explicit ship"
+    });
+    let mut row: TaskHistoryEntry = serde_json::from_value(legacy.clone()).unwrap();
+    let original = "2099-01-01T09:00:00.900Z".parse().unwrap();
+    let later = original + chrono::Duration::nanoseconds(1);
+    let matches = |entry: &TaskHistoryEntry, instant| {
+        schedule_overridden(std::slice::from_ref(entry), instant)
+    };
+    assert!(matches(&row, original));
+    assert!(!matches(&row, later));
+    assert_eq!(serde_json::to_value(&row).unwrap(), legacy);
+
+    row.decision = Some(TaskDecision::ScheduleOverride(RecordedScheduleOverride {
+        not_before: later,
+    }));
+    let mut stored = serde_json::to_value(&row).unwrap();
+    let restored = serde_json::from_value(stored.clone()).unwrap();
+    assert!(matches(&restored, later));
+    assert!(!matches(&restored, original));
+    assert_eq!(
+        stored.as_object_mut().unwrap().remove("decision"),
+        Some(json!({
+            "kind": "schedule_override", "not_before": "2099-01-01T09:00:00.900000001Z"
+        }))
+    );
+    assert_eq!(stored, legacy);
+    row.decision = Some(TaskDecision::DrainApprovalHeld {
+        classification: "other".into(),
+    });
+    assert!(!matches(&row, original));
+}
+
 #[test]
 fn each_history_record_is_read_from_its_decision_or_a_legacy_note() {
+    check_schedule_override_history();
+
     let record = held();
     let note = record.text();
     let decision = TaskDecision::CandidateHeld(record.clone());

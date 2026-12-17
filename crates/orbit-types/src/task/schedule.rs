@@ -12,8 +12,9 @@
 //! event in history.
 
 use chrono::{DateTime, SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
 
-use crate::task::{Task, TaskError, TaskHistoryEntry};
+use crate::task::{Task, TaskDecision, TaskError, TaskHistoryEntry};
 
 /// The task field that holds the scheduled time.
 pub const NOT_BEFORE_FIELD: &str = "not_before";
@@ -24,6 +25,13 @@ pub const SCHEDULE_OVERRIDDEN_EVENT: &str = "schedule_overridden";
 /// How every scheduled-hold detail begins, so a surface that receives only
 /// the sentence (a pull follower reading the owner's hold) can classify it.
 pub const SCHEDULED_HOLD_PREFIX: &str = "scheduled: not before ";
+
+/// An explicit ship lifts the hold only for this scheduled instant.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RecordedScheduleOverride {
+    /// The task's schedule when the operator started it early.
+    pub not_before: DateTime<Utc>,
+}
 
 impl Task {
     /// The task's `not_before` while it is still in the future at `now`.
@@ -64,8 +72,7 @@ pub fn scheduled_wait(not_before: DateTime<Utc>) -> String {
     )
 }
 
-/// The note of a [`SCHEDULE_OVERRIDDEN_EVENT`]. It leads with the scheduled
-/// time, which is what [`schedule_overridden`] matches.
+/// The display note of a [`SCHEDULE_OVERRIDDEN_EVENT`].
 #[must_use]
 pub fn schedule_override_note(not_before: DateTime<Utc>, by: &str) -> String {
     format!(
@@ -81,13 +88,19 @@ fn override_note_lead(not_before: DateTime<Utc>) -> String {
 /// Whether `history` records an operator override for `not_before`.
 #[must_use]
 pub fn schedule_overridden(history: &[TaskHistoryEntry], not_before: DateTime<Utc>) -> bool {
-    let lead = override_note_lead(not_before);
+    let legacy_lead = std::cell::LazyCell::new(|| override_note_lead(not_before));
     history.iter().any(|entry| {
-        entry.event == SCHEDULE_OVERRIDDEN_EVENT
-            && entry
+        if entry.event != SCHEDULE_OVERRIDDEN_EVENT {
+            return false;
+        }
+        match &entry.decision {
+            Some(TaskDecision::ScheduleOverride(record)) => record.not_before == not_before,
+            Some(_) => false,
+            None => entry
                 .note
                 .as_deref()
-                .is_some_and(|note| note.starts_with(&lead))
+                .is_some_and(|note| note.starts_with(legacy_lead.as_str())),
+        }
     })
 }
 
