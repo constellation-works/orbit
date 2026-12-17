@@ -494,6 +494,20 @@ fn rejects_namespace_collisions_with_builtin_tools_and_cli_commands() {
     let error = validate_loaded_plugin(&plugin, &policy).unwrap_err();
     assert_eq!(error.field, "metadata.name");
     assert!(error.message.contains("`orbit task` command"), "{error}");
+
+    let temp = scratch_example();
+    rewrite_manifest(temp.path(), "  name: graph ", "  name: completions ");
+    let plugin = load_plugin_dir(temp.path()).expect("loads");
+    let error = validate_loaded_plugin(&plugin, &policy).unwrap_err();
+    assert_eq!(error.field, "metadata.name");
+    assert!(
+        error.message.contains("`orbit completions` command"),
+        "{error}"
+    );
+
+    let temp = scratch_example();
+    let plugin = load_plugin_dir(temp.path()).expect("loads");
+    validate_loaded_plugin(&plugin, &policy).expect("distinct namespace is accepted");
 }
 
 #[test]
