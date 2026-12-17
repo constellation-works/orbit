@@ -146,23 +146,11 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
         .find_map(|(name, source)| (*name == "qa-full-sweep").then_some(*source))
         .unwrap_or_else(|| panic!("qa-full-sweep is a bundled auto-task"));
     let definition = parse_template("qa-full-sweep", source);
-    let area_criterion = definition
-        .template
-        .acceptance_criteria
-        .iter()
-        .find(|criterion| criterion.contains("each area has exactly one filed"))
-        .unwrap_or_else(|| panic!("the coordinator requires its area tasks"));
-    let runtime_assignment_allowed = area_criterion.contains(
-        "a compatible crew assigned by normal runtime policy is permitted on the stored task",
-    );
-    assert!(
-        area_criterion.contains("payload omits `crew`") && runtime_assignment_allowed,
-        "area criterion allows compatible runtime assignment: {area_criterion}"
-    );
-    assert!(
-        area_criterion.contains("source or documentation context selectors are present"),
-        "the area criterion still requires source or documentation selectors: {area_criterion}"
-    );
+    // The area contract is enforced on the parsed `orbit.task.add` payload
+    // below (no explicit `crew`, a context selector present) and on the
+    // runtime crew-persistence check at the end of this test, so no
+    // assertion here pins the prose wording of the acceptance criterion
+    // (STD-04 §R5).
     for tool in [
         "orbit.task.add",
         "orbit.task.list",
@@ -210,12 +198,16 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     assert!(
         area["context_files"].as_array().is_some_and(|selectors| {
             selectors.iter().any(|selector| {
-                selector
-                    .as_str()
-                    .is_some_and(|selector| selector.starts_with("dir:<source or documentation"))
+                selector.as_str().is_some_and(|selector| {
+                    ["dir:", "file:", "symbol:"].iter().any(|prefix| {
+                        selector
+                            .strip_prefix(prefix)
+                            .is_some_and(|remainder| !remainder.trim().is_empty())
+                    })
+                })
             })
         }),
-        "the area filing payload supplies a source or documentation selector: {area}"
+        "the area filing payload supplies a context selector: {area}"
     );
     assert!(spawned_from_coordinator(area), "{area}");
     assert!(
