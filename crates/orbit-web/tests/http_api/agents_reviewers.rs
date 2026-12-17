@@ -421,7 +421,7 @@ fn stat<'a>(row: &'a Value, key: &str) -> &'a Value {
 /// them; a review job earns its CONFIRMED findings and is charged its
 /// REJECTED ones; rejecting more without being right never raises a score; a
 /// `review_missed` regression filed weeks after the accepting review still
-/// lowers that row; and reviews younger than the 14-day lookback are
+/// lowers that row; and gate reviews at or after the 14-day cutoff are
 /// provisional per row and in total.
 #[test]
 fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() {
@@ -826,14 +826,15 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             assert_eq!(stat(vega, "accepts_often"), &json!(false), "{vega}");
             assert_eq!(stat(vega, "median_review_minutes"), &json!(10));
 
-            // Provisional: reviews younger than 14 days, per row and in total.
+            // Provisional: gate reviews at or after the 14-day cutoff, per
+            // row and in total. Review-job units never count as provisional.
             assert_eq!(
                 lyra["provisional"], 4,
                 "the reviews 20 and 40 days ago are past the lookback: {lyra}"
             );
             assert_eq!(vega["provisional"], 4);
-            assert_eq!(orion["provisional"], 1);
-            assert_eq!(scorecard["provisional"], 9, "{scorecard}");
+            assert_eq!(orion["provisional"], 0);
+            assert_eq!(scorecard["provisional"], 8, "{scorecard}");
             let recent = reviewers(&facts, "24h");
             assert_eq!(
                 (
@@ -842,7 +843,7 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
                 ),
                 (&json!(4), &json!(4))
             );
-            assert_eq!(recent["provisional"], 9);
+            assert_eq!(recent["provisional"], 8);
             let quiet = reviewers(&facts, "1h");
             assert_eq!(
                 (
