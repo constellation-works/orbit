@@ -52,8 +52,10 @@ change. `quote` is required for a widening from any caller but the operator; the
 (crew, model, session id) is taken from the caller, not from input.
 Output: `{outcome, authority, request?, deduplicated}`, with `outcome` `granted` (an operator
 widening, applied), `requested` (a `resident_authority` decision request was raised or an open one
-for the same addition reused; nothing changed,
-[mandate-and-authority](./mandate-and-authority.md#widening)), `narrowed` or `unchanged`. One call
+for the same addition, authority revision, and full stored-scope disclosure reused; nothing changed,
+[mandate-and-authority](./mandate-and-authority.md#widening)), `narrowed` or `unchanged`. A persisted
+request whose question does not disclose the full stored scope cannot be granted: answering `grant`
+is refused and the request stays open, so reject it and request approval again. One call
 may not both widen and narrow: it is refused, so a caller narrows first and then asks to widen.
 CLI: `orbit resident grant <task> --add … --add-workspace … --remove … --drop-workspace … --deadline …
 --quote …`.

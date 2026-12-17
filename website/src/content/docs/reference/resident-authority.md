@@ -71,7 +71,9 @@ orbit resident grant <task id> --add merge --quote "Merge reviewed release pull 
 
 This changes nothing yet. Orbit raises one `resident_authority` decision
 request with the rights and workspaces asked for, the quote and the relaying
-session, and the outcome is `requested`. An identical open request is reused.
+session, and the outcome is `requested`. An open request for the same addition,
+current authority revision, and full stored-scope disclosure is reused, not
+duplicated.
 
 Without `--quote` the call is refused. Do not set `ORBIT_OPERATOR` here: it
 applies the widening at once as the operator.
@@ -87,7 +89,10 @@ orbit decision answer <request id> grant
 
 `grant` adds exactly what was requested; `reject` changes nothing. Any authority
 change, even a narrowing, supersedes an open request, which then cannot be
-answered: raise a new one. See [Decision channels](/how-to/decision-channels/).
+answered: raise a new one. A request left over from an older version may name
+only part of the stored scope: answering `grant` is refused and the request
+stays open, so answer `reject` and run the same grant again for a fresh request
+that discloses the full scope. See [Decision channels](/how-to/decision-channels/).
 
 The dashboard's Residents view widens only when the server runs with
 `--operator`, and only with a quote: it raises the same request and answers it

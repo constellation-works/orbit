@@ -134,9 +134,11 @@ rights (`dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`,
 - **Widening** (`add`, `workspaces`) is the human's. From an operator it applies
   at once. From any other caller it changes nothing and raises one
   `resident_authority` decision request that quotes `quote` verbatim and names
-  your session; the authority changes only if a human answers `grant`. An open
-  request for the same addition is returned, not duplicated; any authority
-  change supersedes it.
+  your session; the authority changes only if a human answers `grant`.
+  - An open request for the same addition, authority revision, and full
+    stored-scope disclosure is returned, not duplicated; any authority change
+    supersedes it. A persisted request whose question does not disclose the
+    full stored scope cannot be granted: reject it and request approval again.
 - **Narrowing** (`remove`, `drop_workspaces`, a shorter deadline) applies at once
   for any caller that can write the assignment and is recorded with that caller.
 - A call may not widen and narrow at once. Output is

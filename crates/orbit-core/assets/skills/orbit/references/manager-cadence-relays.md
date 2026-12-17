@@ -134,8 +134,11 @@ Use `orbit.resident.grant` with `task_id`, and one side only per call:
   `resident_authority` decision request that quotes `quote` verbatim and
   names your session.
   - The authority changes only when the human answers
-    `grant` through the decision channel. An open request for the same addition
-    is returned, not duplicated. Report the outcome (`granted`, `requested` or
+    `grant` through the decision channel. An open request for the same
+    addition, authority revision, and full stored-scope disclosure is
+    returned, not duplicated. A persisted request whose question does not
+    disclose the full stored scope cannot be granted: reject it and ask for
+    fresh approval. Report the outcome (`granted`, `requested` or
     `narrowed`) to the human; never report a request as a grant.
 - Narrow: `remove`, `drop_workspaces`, or a shorter `deadline`. Any caller that
   can write the assignment may narrow, and the change is recorded with that
