@@ -174,9 +174,8 @@ fn classify_merged_refusal(
     SweepMergeError::other(error)
 }
 
-/// Record a merged-PR settlement refusal in task history once per distinct
-/// `(pull_request, head_sha, code, reason)` within `observed`'s current status
-/// episode. Returns `true` when a new entry was appended.
+/// Record a merged-PR settlement refusal when it differs from the latest
+/// refusal in `observed`'s current status episode. Returns `true` when appended.
 pub(super) fn record_sweep_refusal(
     rt: &Stored,
     observed: &Task,
@@ -199,7 +198,8 @@ pub(super) fn record_sweep_refusal(
             .filter_map(|entry| {
                 serde_json::from_str::<MergeSettlementRefusal>(entry.note.as_deref()?).ok()
             })
-            .any(|recorded| {
+            .next()
+            .is_some_and(|recorded| {
                 recorded.pull_request == refusal.pull_request
                     && recorded.head_sha.eq_ignore_ascii_case(&refusal.head_sha)
                     && recorded.code == refusal.code
