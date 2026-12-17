@@ -535,14 +535,17 @@ fn a_candidate_the_section_refuses_leaves_no_reservation() {
     assert_eq!(fixture.reserved(&fixture.runtime), vec![admitted_task]);
 }
 
-/// Memory fits by a high quantile of the deliveries' summed memory, not the
-/// sum of their p90s. Of ten three-minute `low` deliveries, two used 9 GiB
-/// and the rest 1: a p90 of 9 GiB over a mean of 2.6. A candidate beside two
-/// running deliveries priced the same makes 27 GiB of p90s, over the 24 GiB
-/// threshold even before the host's own use, yet the quantile of their sum,
-/// about 16.9 GiB, fits over 2 GiB in use and is admitted. Over 10 GiB in
-/// use it does not, and the candidate is refused for memory.
-fn memory_fits_by_the_quantile_of_the_sum_not_the_sum_of_p90s() {
+/// Memory fits by the shared clamped normal-model estimate of the deliveries'
+/// summed memory, not the sum of their p90s. Of ten three-minute `low`
+/// deliveries, two used 9 GiB and the rest 1: a profile p90 of 9 GiB over a
+/// mean of 2.6. A candidate beside two running deliveries priced the same
+/// makes 27 GiB of summed p90s, over the 24 GiB threshold even before the
+/// host's own use, yet the clamped estimate of their sum, about 16.9 GiB —
+/// the normal-model estimate within the maximum and sum of the
+/// survival-weighted profile p90s, plus flat memory afterward — fits over
+/// 2 GiB in use and is admitted. Over 10 GiB in use it does not, and the
+/// candidate is refused for memory.
+fn memory_fits_by_the_clamped_estimate_not_the_sum_of_p90s() {
     let fixture = Fixture::new("enforce", None);
     for index in 0..10 {
         let memory = if index < 2 { 9 * GIB } else { GIB };
@@ -1552,7 +1555,7 @@ crate::scenario_table!(
     enforce_skips_a_colliding_candidate_and_admits_a_lighter_one_behind_it,
     candidates_admitted_in_one_pass_count_each_other,
     a_candidate_the_section_refuses_leaves_no_reservation,
-    memory_fits_by_the_quantile_of_the_sum_not_the_sum_of_p90s,
+    memory_fits_by_the_clamped_estimate_not_the_sum_of_p90s,
     shadow_admits_as_off_and_records_what_enforce_would_do,
     per_run_mode_overrides_the_host_and_survives_reopen,
     a_live_local_drain_refreshes_only_its_inherited_mode,
