@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    AtomicU64, BufRead, Child, ChildStderr, Duration, ExitStatus, OWNER_PROBE_TERM_GRACE, Ordering,
+    OwnedChild, Read, Receiver, STDERR_SETTLE_GRACE, STDERR_TAIL_BYTES, STDERR_TAIL_CHARS,
+    STDERR_TAIL_LINES, SshConnection, SyncSender, Write, io, sync_channel,
+};
 
 /// What a session's cleanup path may signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

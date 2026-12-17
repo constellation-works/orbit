@@ -26,7 +26,10 @@ use super::task_route::{
     decision_raise_requested_host, decision_raise_task_targets, id_only_task_target,
     is_decision_raise_call,
 };
-use surface::*;
+use surface::{
+    delivery_unreachable, destination_arguments, ensure_on_public_surface,
+    federated_workspace_list_definition, listed_workspaces, rewrite_decision_raise_host,
+};
 
 pub(super) use surface::{confirm_pinned_identity, tool_on_surface, workspace_selector};
 

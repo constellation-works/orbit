@@ -1,5 +1,11 @@
 use super::rpc::LostAnswer;
-use super::*;
+use super::{
+    Arc, AtomicU64, BoundedLine, BufReader, Child, Destination, Duration, Instant, LineTooLong,
+    MAX_PROBE_LINE_BYTES, MAX_TOOL_RESULT_LINE_BYTES, OrbitError, Ordering, PROBE_LINE_QUEUE,
+    PROTOCOL_VERSION, REUSE_HEALTH_TIMEOUT, Receiver, RequestWriter, SessionChild, SshConnection,
+    StderrTail, TryRecvError, Value, json, known_version, read_bounded_line, sync_channel,
+    unreachable,
+};
 
 /// Upstream client and write provenance carried in `_meta.orbit` on `initialize`.
 #[derive(Clone, Copy, Default)]
