@@ -41,7 +41,7 @@ jobs:
             cli_asset: orbit-aarch64-apple-darwin.tar.gz
           - slug: darwin-x86_64
             target: x86_64-apple-darwin
-            runs_on: macos-15-intel
+            runs_on: macos-15
             cli: true
             cli_asset: orbit-x86_64-apple-darwin.tar.gz
           # Linux CLI builds on ubuntu-22.04 (glibc 2.35) to keep the CLI's
@@ -84,7 +84,15 @@ jobs:
           set -euo pipefail
           if [ "${{ matrix.cli }}" = "true" ]; then
             cargo build -p orbit-cli --release --locked --target "${{ matrix.target }}"
-            "./target/${{ matrix.target }}/release/orbit" --version
+            if [ "${{ matrix.target }}" = "x86_64-apple-darwin" ]; then
+              archs="$(lipo -archs "./target/${{ matrix.target }}/release/orbit")"
+              if [ "$archs" != "x86_64" ]; then
+                echo "expected an x86_64 release binary, found: $archs" >&2
+                exit 1
+              fi
+            else
+              "./target/${{ matrix.target }}/release/orbit" --version
+            fi
           fi
 
       - name: Package release assets
