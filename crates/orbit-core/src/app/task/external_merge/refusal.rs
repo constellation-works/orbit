@@ -1,4 +1,161 @@
+use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
+use orbit_types::identity::is_automation_actor;
+use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
+use serde::{Deserialize, Serialize};
+
+/// History event recorded when the external-merge sweep sees a merged
+/// delivery pull request it cannot settle. Its note is a
+/// [`MergeSettlementRefusal`].
+pub const MERGE_SETTLEMENT_REFUSED_EVENT: &str = "merge_settlement_refused";
+
+/// Stable classification of why a merged delivery pull request could not
+/// settle its task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeSettlementRefusalCode {
+    /// An unmet-criteria hold (or unreadable unmet-criteria report) kept the
+    /// task from settling.
+    UnmetCriteriaHeld,
+    /// The merged pull request head could not be verified against the
+    /// published head, the reviewed head, or a clean base refresh.
+    UnverifiedMergedHead,
+    /// Another settlement refusal kept the merged pull request from settling.
+    SettlementRefused,
+}
+
+impl MergeSettlementRefusalCode {
+    /// Stable wire name for history notes, logs and attention items.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UnmetCriteriaHeld => "unmet_criteria_held",
+            Self::UnverifiedMergedHead => "unverified_merged_head",
+            Self::SettlementRefused => "settlement_refused",
+        }
+    }
+}
+
+/// Why the external-merge sweep refused to settle a task whose delivery pull
+/// request merged. Stored as the JSON note of [`MERGE_SETTLEMENT_REFUSED_EVENT`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeSettlementRefusal {
+    /// Stable refusal kind.
+    pub code: MergeSettlementRefusalCode,
+    /// The merged delivery pull request number.
+    pub pull_request: u64,
+    /// The merged pull request head commit SHA.
+    pub head_sha: String,
+    /// The merge commit SHA on the target branch, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_commit: Option<String>,
+    /// One-line refusal reason.
+    pub reason: String,
+}
+
+/// Result error for a sweep settlement attempt: either a durable refusal on a
+/// merged delivery pull request (which the sweep records once per distinct
+/// reason and head) or a transient/other error (logged only).
+pub(super) enum SweepMergeError {
+    Refused {
+        refusal: Box<MergeSettlementRefusal>,
+        error: Box<OrbitError>,
+    },
+    Other(Box<OrbitError>),
+}
+
+impl SweepMergeError {
+    pub(super) fn refused(id: &str, refusal: MergeSettlementRefusal) -> Self {
+        let error = refused(id, &refusal.reason);
+        Self::refused_with_error(refusal, error)
+    }
+
+    pub(super) fn refused_with_error(refusal: MergeSettlementRefusal, error: OrbitError) -> Self {
+        Self::Refused {
+            refusal: Box::new(refusal),
+            error: Box::new(error),
+        }
+    }
+
+    pub(super) fn other(error: OrbitError) -> Self {
+        Self::Other(Box::new(error))
+    }
+
+    pub(super) fn into_error(self) -> OrbitError {
+        match self {
+            Self::Refused { error, .. } | Self::Other(error) => *error,
+        }
+    }
+}
+
+impl From<OrbitError> for SweepMergeError {
+    fn from(error: OrbitError) -> Self {
+        Self::other(error)
+    }
+}
+
+/// The newest sweep settlement refusal recorded during `task`'s current
+/// `review` episode, along with when it was recorded.
+///
+/// Returns `None` when `task` is not in `review` or has no automation-written
+/// [`MERGE_SETTLEMENT_REFUSED_EVENT`] entry at or after its latest transition
+/// into `review`.
+pub(crate) fn current_merge_settlement_refusal(
+    task: &Task,
+    history: &[TaskHistoryEntry],
+) -> Option<(DateTime<Utc>, MergeSettlementRefusal)> {
+    if task.status != TaskStatus::Review {
+        return None;
+    }
+    let slice = history_since_status(history, TaskStatus::Review);
+    slice.iter().rev().find_map(|entry| {
+        if entry.event != MERGE_SETTLEMENT_REFUSED_EVENT || !is_automation_actor(&entry.by) {
+            return None;
+        }
+        let refusal =
+            serde_json::from_str::<MergeSettlementRefusal>(entry.note.as_deref()?).ok()?;
+        Some((entry.at, refusal))
+    })
+}
+
+/// Whether an automation-written [`MERGE_SETTLEMENT_REFUSED_EVENT`] entry in
+/// `task`'s current status episode already records `(pull_request, code, reason)`.
+pub(super) fn hold_refusal_already_recorded(
+    history: &[TaskHistoryEntry],
+    status: TaskStatus,
+    pull_request: u64,
+    code: MergeSettlementRefusalCode,
+    reason: &str,
+) -> bool {
+    history_since_status(history, status)
+        .iter()
+        .rev()
+        .filter(|entry| {
+            entry.event == MERGE_SETTLEMENT_REFUSED_EVENT && is_automation_actor(&entry.by)
+        })
+        .filter_map(|entry| {
+            serde_json::from_str::<MergeSettlementRefusal>(entry.note.as_deref()?).ok()
+        })
+        .any(|recorded| {
+            recorded.pull_request == pull_request
+                && recorded.code == code
+                && recorded.reason == reason
+        })
+}
+
+/// Slice of `history` from the latest entry that moved the task into `status`
+/// onward, or all of `history` when no such entry exists.
+pub(super) fn history_since_status(
+    history: &[TaskHistoryEntry],
+    status: TaskStatus,
+) -> &[TaskHistoryEntry] {
+    match history
+        .iter()
+        .rposition(|entry| entry.to_status == Some(status))
+    {
+        Some(index) => &history[index..],
+        None => history,
+    }
+}
 
 pub(super) fn refused(id: &str, reason: &str) -> OrbitError {
     OrbitError::InvalidInput(format!(

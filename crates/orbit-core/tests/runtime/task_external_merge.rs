@@ -7,6 +7,7 @@ mod auto_landing;
 mod landing_stop;
 mod owed_evidence;
 mod pr_supersession;
+mod settlement_refusal;
 
 use chrono::Utc;
 use orbit_common::OrbitError;

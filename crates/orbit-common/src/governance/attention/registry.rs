@@ -32,6 +32,7 @@ const KINDS: &[EnumValue] = &[
     EnumValue::plain("decision_open"),
     EnumValue::plain("review_waiting"),
     EnumValue::plain("review_delivery_stalled"),
+    EnumValue::plain("merge_settlement_refused"),
     EnumValue::plain("run_failed"),
     EnumValue::plain("run_stuck"),
     EnumValue::plain("claim_stale"),

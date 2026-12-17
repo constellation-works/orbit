@@ -35,6 +35,8 @@ pub enum AttentionKind {
     ReviewWaiting,
     /// A review task whose delivery PR has stalled.
     ReviewDeliveryStalled,
+    /// A review task whose delivery PR merged, but settlement was refused.
+    MergeSettlementRefused,
     /// The `run_failed` source condition.
     RunFailed,
     /// The `run_stuck` source condition.
@@ -95,6 +97,7 @@ impl AttentionKind {
         "decision_open",
         "review_waiting",
         "review_delivery_stalled",
+        "merge_settlement_refused",
         "run_failed",
         "run_stuck",
         "claim_stale",
@@ -125,6 +128,7 @@ impl AttentionKind {
         "decision_open",
         "review_waiting",
         "review_delivery_stalled",
+        "merge_settlement_refused",
         "run_failed",
         "run_stuck",
         "claim_stale",
@@ -153,6 +157,7 @@ impl AttentionKind {
         "decision_open",
         "review_waiting",
         "review_delivery_stalled",
+        "merge_settlement_refused",
         "held_ready",
         "provider_limit_wait",
         "final_recovery_wait",
@@ -170,6 +175,7 @@ impl AttentionKind {
             Self::DecisionOpen => "decision_open",
             Self::ReviewWaiting => "review_waiting",
             Self::ReviewDeliveryStalled => "review_delivery_stalled",
+            Self::MergeSettlementRefused => "merge_settlement_refused",
             Self::RunFailed => "run_failed",
             Self::RunStuck => "run_stuck",
             Self::ClaimStale => "claim_stale",

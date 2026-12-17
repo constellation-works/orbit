@@ -10,6 +10,7 @@ use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use super::held_ready::{DependencyReadiness, held_ready_item};
+use super::merge_settlement::merge_settlement_refused_item;
 use super::parked_lock::read_parked_locks;
 use super::provider_limit_wait::read_provider_limit_waits;
 use super::stalled_review::read_stalled_reviews;
@@ -408,7 +409,7 @@ fn derive_task_attention_items(
             TaskStatus::Backlog if held => vec![K::PilotHold, K::HeldReady, K::FinalRecoveryWait],
             TaskStatus::Backlog => vec![K::PilotHold, K::FinalRecoveryWait],
             TaskStatus::Blocked => vec![K::Blocked],
-            TaskStatus::Review => vec![K::ReviewWaiting],
+            TaskStatus::Review => vec![K::ReviewWaiting, K::MergeSettlementRefused],
             _ => vec![],
         };
         if !wants_any_decision && !candidate_kind.iter().any(|kind| filter.selected(*kind)) {
@@ -419,13 +420,25 @@ fn derive_task_attention_items(
             .filter(|kind| {
                 filter.selected(*kind)
                     || (wants_decisions
-                        && !matches!(kind, K::PilotWarning | K::HeldReady | K::FinalRecoveryWait))
+                        && !matches!(
+                            kind,
+                            K::PilotWarning
+                                | K::HeldReady
+                                | K::FinalRecoveryWait
+                                | K::MergeSettlementRefused
+                        ))
             })
             .collect::<Vec<_>>();
         let needs_decisions = wants_any_decision
-            || selected
-                .iter()
-                .any(|kind| !matches!(kind, K::PilotWarning | K::HeldReady | K::FinalRecoveryWait));
+            || selected.iter().any(|kind| {
+                !matches!(
+                    kind,
+                    K::PilotWarning
+                        | K::HeldReady
+                        | K::FinalRecoveryWait
+                        | K::MergeSettlementRefused
+                )
+            });
         let HydratedTaskSubject {
             task,
             comments,
@@ -503,6 +516,7 @@ fn derive_task_attention_items(
                     )
                 }
                 (K::FinalRecoveryWait, _) => final_recovery_wait_item(&subject, &history),
+                (K::MergeSettlementRefused, _) => merge_settlement_refused_item(&subject, &history),
                 _ => subject::derive_subject_kind(
                     &subject, kind, &comments, &history, request, tasks,
                 ),
@@ -707,6 +721,7 @@ fn hydrate_task_subject(
     let history = if needs_decisions
         || selected.contains(&AttentionKind::HeldReady)
         || selected.contains(&AttentionKind::FinalRecoveryWait)
+        || selected.contains(&AttentionKind::MergeSettlementRefused)
     {
         row_history
     } else {

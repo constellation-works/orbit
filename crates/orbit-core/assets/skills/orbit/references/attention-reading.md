@@ -2,13 +2,16 @@
 
 ## What attention lists
 
-`orbit attention` / `orbit.attention` is a read-only derived view. It lists
-`pilot_warning`, `pilot_hold`, `blocked`, `decision_open`, `review_waiting`,
-`review_delivery_stalled`, `run_failed`,
-`run_stuck`, `claim_stale`, `delivery_stale_base`, `ci_red`, `friction_untriaged`,
-`final_recovery_wait`,
-`host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
-`drain_breaker_open`, `held_ready`, `provider_limit_wait`, `parked_lock`, `act_open` and `act_failed`.
+`orbit attention` / `orbit.attention` is a read-only derived view. Task-level
+kinds are `pilot_warning`, `pilot_hold`, `blocked`, `decision_open`,
+`review_waiting`, `review_delivery_stalled`, `merge_settlement_refused`,
+`held_ready`, `provider_limit_wait`, `final_recovery_wait`, `parked_lock`,
+`act_open` and `act_failed`.
+
+Runtime, record and host kinds are `run_failed`, `run_stuck`, `claim_stale`,
+`delivery_stale_base`, `ci_red`, `friction_untriaged`, `host_unhealthy`,
+`notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused` and
+`drain_breaker_open`.
 
 A `pilot_warning` has `detail.held: true` and stays low severity when the task has `no-auto-approve`, `no-drain`, or a recorded hold. A task assigned to a configured human crew emits no `pilot_warning` item at all; `orbit task list --pilot-warnings` still lists it. Filter the held items out when looking for actionable warnings; other pilot warnings have `detail.held: false` and retain their normal severity and age escalation.
 

@@ -128,6 +128,9 @@ pub(crate) use refresh::{
     audited_delivery_refreshes, refresh_held_delivery_pull_request,
     refresh_run_delivery_pull_request,
 };
+pub(crate) use refusal::current_merge_settlement_refusal;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use refusal::{MergeSettlementRefusal, MergeSettlementRefusalCode};
 pub use rescued::settle_recovered_claim_merge;
 pub(crate) use waiting::{offer_completion_wait, pending_operator_merge};
 
@@ -135,3 +138,7 @@ pub(crate) use waiting::{offer_completion_wait, pending_operator_merge};
 pub use auto_land::{LANDING_FOLLOW_UP_EVENT, LandingFollowUp};
 #[cfg(feature = "test-support")]
 pub use landing_stop::{LANDING_STOP_ASKED_EVENT, LANDING_STOP_DECISION_TAG, LandingStopAsked};
+#[cfg(feature = "test-support")]
+pub use refusal::{
+    MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal, MergeSettlementRefusalCode,
+};

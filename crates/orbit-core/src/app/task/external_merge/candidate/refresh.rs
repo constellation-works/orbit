@@ -15,13 +15,14 @@ use orbit_types::workflow::{
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::landing::settlement_hold;
+use super::landing::settlement_hold_detail;
 use crate::app::task;
 use crate::app::task::external_merge::entry::backlog_delivery;
 use crate::app::task::external_merge::model::{
     BacklogDelivery, HeadObservedEvidence, SETTLEABLE_STATUSES,
 };
 use crate::app::task::external_merge::persistence::OwnerPublicationRevision;
+use crate::app::task::external_merge::refusal::hold_refusal_already_recorded;
 use crate::app::task::unsettled_claim_reason;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -151,6 +152,10 @@ pub(in crate::app::task::external_merge) enum SettlementStage {
     /// records anything, so a hold that leaves a merge-proven criterion
     /// unrecorded still admits the candidate.
     PostMerge,
+    /// The scheduled external-merge sweep: retains held tasks that have
+    /// recorded delivery PRs so the sweep can match any merged PR and record
+    /// the refusal once per distinct reason and merged head.
+    PostMergeSweep,
 }
 
 /// The branch the task's own delivery targets: the base its linked run
@@ -329,7 +334,12 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
         .chain(pre_merge.iter().cloned())
         .collect(),
     };
-    if interrupted_completion && stage == SettlementStage::PostMerge {
+    if interrupted_completion
+        && matches!(
+            stage,
+            SettlementStage::PostMerge | SettlementStage::PostMergeSweep
+        )
+    {
         anticipated.extend(
             crate::app::task::external_merge::land::anticipated_landing_evidence(
                 &task::get_task_history(rt.stored(), &task.id)
@@ -337,14 +347,15 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
             ),
         );
     }
-    let mut hold = settlement_hold(rt, &task.id, task.status, revoked.as_ref(), &anticipated);
+    let mut hold =
+        settlement_hold_detail(rt, &task.id, task.status, revoked.as_ref(), &anticipated);
     if hold.is_some() && revoked.is_none() {
         // A merge Orbit made after observing its required checks recorded
         // that evidence; the write admits it only for that same merge.
         let recorded = recorded_pre_merge(rt.stored(), &task.id);
         if !recorded.is_empty() {
             anticipated.extend(recorded.iter().map(|bound| bound.evidence().clone()));
-            hold = settlement_hold(rt, &task.id, task.status, None, &anticipated);
+            hold = settlement_hold_detail(rt, &task.id, task.status, None, &anticipated);
         }
     }
     if let Some(owed) = hold {
@@ -352,11 +363,40 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
         // verified merge proves, so it stays a candidate when one is unrecorded.
         // The write verifies the merge before it records anything. A landing
         // has not merged yet, so it keeps every hold.
-        if stage == SettlementStage::PreMerge
+        let nothing_to_prove = stage == SettlementStage::PreMerge
             || revoked.is_some()
-            || proven_while_held(rt.stored(), &task.id, &anticipated).is_none()
-        {
-            return Err(owed);
+            || proven_while_held(rt.stored(), &task.id, &anticipated).is_none();
+        if nothing_to_prove {
+            if stage != SettlementStage::PostMergeSweep {
+                return Err(owed.message);
+            }
+            // Keep a held task in the sweep only until this hold has been
+            // recorded against its current delivery PR, so later sweeps do not
+            // re-poll the forge for an already-recorded hold.
+            let candidate = build_candidate(
+                rt.stored().stores().tasks(),
+                task,
+                claims,
+                backlog_delivery,
+                revoked,
+                interrupted_completion,
+            )?;
+            if candidate.pr_numbers().first().copied().is_some_and(|pr| {
+                task::get_task_history(rt.stored(), &candidate.task.id)
+                    .map(|history| {
+                        hold_refusal_already_recorded(
+                            &history,
+                            candidate.task.status,
+                            pr,
+                            owed.code,
+                            &owed.message,
+                        )
+                    })
+                    .unwrap_or(false)
+            }) {
+                return Err(owed.message);
+            }
+            return Ok(candidate);
         }
     }
     build_candidate(

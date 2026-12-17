@@ -50,12 +50,12 @@ gives the orchestrator one place to look.
   concerns, a `since` time, a one-line `reason` quoted from its source, a `next` action and a
   `fingerprint`. Schema: [attention-item](./specs/attention-item.md).
 - **Kind**: the closed enum of reasons (`pilot_warning`, `pilot_hold`, `blocked`,
-  `decision_open`, `review_waiting`, `review_delivery_stalled`,
+  `decision_open`, `review_waiting`, `review_delivery_stalled`, `merge_settlement_refused`,
   `run_failed`, `run_stuck`, `claim_stale`,
   `delivery_stale_base`, `ci_red`,
   `friction_untriaged`, `host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
   `drain_breaker_open`, `held_ready`,
-  `provider_limit_wait`, `final_recovery_wait`, `parked_lock`, `act_open`). Each kind has exactly one source of truth that
+  `provider_limit_wait`, `final_recovery_wait`, `parked_lock`, `act_open`, `act_failed`). Each kind has exactly one source of truth that
   already exists.
 - **Derived view**: the list is rebuilt from the sources on each call. An item exists
   exactly while its source condition holds; resolving the source removes the item.

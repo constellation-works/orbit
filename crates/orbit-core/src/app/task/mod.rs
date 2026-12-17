@@ -250,14 +250,16 @@ pub(crate) use executor_host_os_limit::{
 pub(crate) use experiment_port::TaskExperimentPort;
 pub(crate) use external_merge::{
     LandingStops, PullRequestMergeAttribution, STALLED_REVIEW_AFTER, audited_delivery_refreshes,
-    audited_forge_merge, audited_private_vcs_merge, delivery_target_branch,
-    open_recorded_pull_requests, preflight_handoff_landing, refresh_held_delivery_pull_request,
-    refresh_run_delivery_pull_request, settle_externally_merged_task_as,
+    audited_forge_merge, audited_private_vcs_merge, current_merge_settlement_refusal,
+    delivery_target_branch, open_recorded_pull_requests, preflight_handoff_landing,
+    refresh_held_delivery_pull_request, refresh_run_delivery_pull_request,
+    settle_externally_merged_task_as,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use external_merge::{
-    land_completion_authorized_tasks, land_task_pull_request, refresh_task_pull_request,
-    settle_externally_merged_task, settle_externally_merged_tasks, settle_recovered_claim_merge,
+    MergeSettlementRefusal, MergeSettlementRefusalCode, land_completion_authorized_tasks,
+    land_task_pull_request, refresh_task_pull_request, settle_externally_merged_task,
+    settle_externally_merged_tasks, settle_recovered_claim_merge,
 };
 pub(crate) use external_merge::{offer_completion_wait, pending_operator_merge};
 pub(crate) use final_recovery::wait::{RecoveryWait, recovery_wait, recovery_wait_in};
@@ -620,7 +622,8 @@ pub use escalation_triage_step::{
 #[doc(hidden)]
 pub use external_merge::{
     LANDING_FOLLOW_UP_EVENT, LANDING_STOP_ASKED_EVENT, LANDING_STOP_DECISION_TAG, LandingFollowUp,
-    LandingStopAsked, land_completion_authorized_tasks, land_task_pull_request,
+    LandingStopAsked, MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal,
+    MergeSettlementRefusalCode, land_completion_authorized_tasks, land_task_pull_request,
     refresh_task_pull_request, settle_externally_merged_task, settle_externally_merged_tasks,
     settle_recovered_claim_merge,
 };

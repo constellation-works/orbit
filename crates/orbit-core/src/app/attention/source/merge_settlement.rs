@@ -1,0 +1,164 @@
+use orbit_common::OrbitError;
+use orbit_types::task::TaskHistoryEntry;
+use orbit_types::tool::{AttentionItem, AttentionKind, AttentionNext};
+use serde_json::json;
+
+use super::{Subject, item};
+use crate::app::task::{self, MergeSettlementRefusal, MergeSettlementRefusalCode};
+
+const KIND: AttentionKind = AttentionKind::MergeSettlementRefused;
+
+pub(super) fn merge_settlement_refused_item(
+    subject: &Subject<'_>,
+    history: &[TaskHistoryEntry],
+) -> Result<Option<AttentionItem>, OrbitError> {
+    let Some((since, refusal)) = task::current_merge_settlement_refusal(subject.task, history)
+    else {
+        return Ok(None);
+    };
+    let next = next_action(subject, history, &refusal);
+    let reason = format_reason(&refusal);
+    let mut detail = json!({
+        "code": refusal.code,
+        "pr_number": refusal.pull_request.to_string(),
+        "head_sha": refusal.head_sha,
+    });
+    if let Some(merge_commit) = &refusal.merge_commit {
+        detail["merge_commit"] = json!(merge_commit);
+    }
+    let state = json!({
+        "code": refusal.code,
+        "pr_number": refusal.pull_request.to_string(),
+        "head_sha": refusal.head_sha,
+        "reason": refusal.reason,
+    });
+    let mut attention = subject.item(KIND, since, &reason, detail, next);
+    attention.refs["pr_number"] = json!(refusal.pull_request.to_string());
+    Ok(Some(item::finalize_attention_item(
+        attention, state, None, subject, false,
+    )))
+}
+
+fn format_reason(refusal: &MergeSettlementRefusal) -> String {
+    let pr = format!("#{}", refusal.pull_request);
+    if refusal.reason.contains(&pr) {
+        refusal.reason.clone()
+    } else {
+        format!(
+            "PR #{} merged ({}): {}",
+            refusal.pull_request,
+            short_sha(&refusal.head_sha),
+            refusal.reason,
+        )
+    }
+}
+
+fn settle_merged_next(subject: &Subject<'_>, summary: &str) -> AttentionNext {
+    AttentionNext {
+        summary: summary.into(),
+        tool: None,
+        input: None,
+        command: format!(
+            "orbit --workspace '{}' task settle-merged {}",
+            subject.workspace.id, subject.task.id
+        ),
+        needs: Vec::new(),
+        also: Vec::new(),
+    }
+}
+
+fn approve_without_also(subject: &Subject<'_>, summary: &str) -> AttentionNext {
+    AttentionNext {
+        summary: summary.into(),
+        tool: Some("orbit.task.update".into()),
+        input: Some(json!({
+            "id": subject.task.id,
+            "workspace": subject.workspace.id,
+            "status": "done",
+        })),
+        command: format!(
+            "orbit --workspace '{}' task update {} --approve",
+            subject.workspace.id, subject.task.id
+        ),
+        needs: Vec::new(),
+        also: Vec::new(),
+    }
+}
+
+fn next_action(
+    subject: &Subject<'_>,
+    history: &[TaskHistoryEntry],
+    refusal: &MergeSettlementRefusal,
+) -> AttentionNext {
+    match refusal.code {
+        MergeSettlementRefusalCode::UnmetCriteriaHeld => {
+            if refusal.reason.contains("recover-claim") {
+                let mut next = subject.show_next();
+                next.summary =
+                    "Inspect the held claim and recover it with `orbit task recover-claim`".into();
+                next.also.push(settle_merged_next(
+                    subject,
+                    "Settle the merged task once the hold clears",
+                ));
+                return next;
+            }
+            let assessed =
+                crate::app::resident::ShortfallHolds(subject.runtime).assess(subject.task, history);
+            let mut next = match assessed {
+                Some(Ok(status)) if status.is_eligible() => approve_without_also(
+                    subject,
+                    "Accept the partial shortfall or approve the task",
+                ),
+                Some(Err(_)) => {
+                    let mut show = subject.show_next();
+                    show.summary = concat!(
+                        "Inspect the unreadable unmet-criteria report ",
+                        "before approving or returning to work",
+                    )
+                    .into();
+                    show
+                }
+                _ => approve_without_also(
+                    subject,
+                    "Inspect the unmet criteria hold and approve the task or return it to work",
+                ),
+            };
+            next.also.push(settle_merged_next(
+                subject,
+                "Settle the merged task once the unmet-criteria hold clears",
+            ));
+            if next.tool.as_deref() != Some("orbit.task.show") {
+                next.also.push(subject.show_next());
+            }
+            next
+        }
+        MergeSettlementRefusalCode::UnverifiedMergedHead => AttentionNext {
+            summary: format!(
+                "Review merged PR #{} at head {} before approving or settling",
+                refusal.pull_request,
+                short_sha(&refusal.head_sha),
+            ),
+            tool: None,
+            input: None,
+            command: format!("gh pr view {}", refusal.pull_request),
+            needs: Vec::new(),
+            also: vec![
+                approve_without_also(subject, "Approve the task after verifying the merged head"),
+                settle_merged_next(subject, "Retry settlement after verifying the merged head"),
+                subject.show_next(),
+            ],
+        },
+        MergeSettlementRefusalCode::SettlementRefused => {
+            let mut next = settle_merged_next(
+                subject,
+                "Resolve the settlement refusal and settle the merged task",
+            );
+            next.also.push(subject.show_next());
+            next
+        }
+    }
+}
+
+fn short_sha(sha: &str) -> String {
+    sha.chars().take(12).collect()
+}
