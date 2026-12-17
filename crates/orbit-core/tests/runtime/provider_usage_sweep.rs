@@ -332,30 +332,39 @@ enabled = false
         let agy_calls = home.join("agy.calls");
         let curl_calls = home.join("curl.calls");
         let mode_file = home.join("mode.txt");
+        let agy_response = home.join("agy-usage.json");
+        let curl_response = home.join("grok-billing.txt");
+        fs::write(&agy_response, ANTIGRAVITY_USAGE_FIXTURE).unwrap();
+        fs::write(&curl_response, format!("{GROK_BILLING_FIXTURE}\n200")).unwrap();
         write_grok_auth(&home);
 
+        // `fail` prints a readable body but exits non-zero, and `timeout`
+        // prints one only after the reader's timeout (5 s for agy, 4 s for
+        // curl), so only the success and timeout guards keep them out.
         write_script(
             &fake_bin.join("agy"),
             &format!(
                 "#!/bin/sh\n[ \"$*\" = 'usage --json' ] || exit 9\nprintf 'call\\n' >> '{}'\nmode=\"$(cat '{}')\"\ncase \"$mode\" in\n\
-                 fail) exit 1 ;;\n\
+                 fail) cat '{response}'; exit 1 ;;\n\
                  unreadable) printf 'not json' ;;\n\
-                 timeout) exec sleep 10 ;;\n\
+                 timeout) sleep 6; cat '{response}' ;;\n\
                  esac\n",
                 agy_calls.display(),
-                mode_file.display()
+                mode_file.display(),
+                response = agy_response.display()
             ),
         );
         write_script(
             &fake_bin.join("curl"),
             &format!(
                 "#!/bin/sh\nprintf 'call\\n' >> '{}'\nmode=\"$(cat '{}')\"\ncase \"$mode\" in\n\
-                 fail) exit 22 ;;\n\
+                 fail) cat '{response}'; exit 22 ;;\n\
                  unreadable) printf 'not json\\n200' ;;\n\
-                 timeout) exec sleep 10 ;;\n\
+                 timeout) sleep 5; cat '{response}' ;;\n\
                  esac\n",
                 curl_calls.display(),
-                mode_file.display()
+                mode_file.display(),
+                response = curl_response.display()
             ),
         );
 

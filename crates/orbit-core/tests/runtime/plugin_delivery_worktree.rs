@@ -680,9 +680,10 @@ spec:
     )
     .unwrap();
 
-    // Multi-task capable custom delivery job (uses `git_commit scope: per_task`
-    // so job admission does not reject 2 tasks up front, proving `plugin.tool_call`
-    // itself still fails closed on multi-task bindings before invoking the plugin).
+    // Multi-task capable custom delivery job: only `worktree` and `sync` steps,
+    // with no `git_commit` step whose `all` scope would make job admission
+    // reject 2 tasks up front. That proves `plugin.tool_call` itself still
+    // fails closed on multi-task bindings before invoking the plugin.
     std::fs::write(
         jobs.join("syncproof_batch_delivery.yaml"),
         r#"schemaVersion: 2

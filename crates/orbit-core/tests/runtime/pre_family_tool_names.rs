@@ -1388,9 +1388,14 @@ fn interrupted_managed_auto_task_migration_converges_without_converting_forks() 
         AutoTaskBody::Forked
     );
 
-    // 2c. Mint path.
+    // 2c. Mint path. A fresh open would already heal the torn pair (2a), so
+    // mint runs on the runtime opened before it was planted.
     plant_torn_pair(true);
-    let runtime = fixture.open();
+    assert_eq!(
+        manifest_digest_for("code-review"),
+        sha256(legacy.as_bytes()),
+        "only mint may heal the torn pair"
+    );
     orbit_core::app::auto_task::auto_task_mint(&runtime, "code-review").unwrap();
     assert_eq!(
         manifest_digest_for("code-review"),
