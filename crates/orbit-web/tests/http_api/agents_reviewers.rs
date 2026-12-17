@@ -1335,6 +1335,10 @@ fn reviewer_scorecard_separates_gate_settlements_from_sweep_jobs() {
 
             let all = scoped("all");
             assert_eq!(all["reviews"], "all", "{all}");
+            assert_eq!(all["provisional"], 2, "{all}");
+            assert_eq!(row(&all, "sol")["provisional"], 0, "{all}");
+            assert_eq!(row(&all, "vega")["provisional"], 2, "{all}");
+            assert_eq!(row(&all, "sol")["counts"]["findings_held"], 3, "{all}");
             assert_eq!(crews(&all), vec!["sol", "vega"], "{all}");
             assert_eq!(
                 (&row(&all, "sol")["rank"], &row(&all, "vega")["rank"]),
@@ -1344,6 +1348,7 @@ fn reviewer_scorecard_separates_gate_settlements_from_sweep_jobs() {
 
             let gate = scoped("gate");
             assert_eq!(gate["reviews"], "gate", "{gate}");
+            assert_eq!(gate["provisional"], 2, "{gate}");
             assert_eq!(
                 crews(&gate),
                 vec!["vega"],
@@ -1366,12 +1371,15 @@ fn reviewer_scorecard_separates_gate_settlements_from_sweep_jobs() {
 
             let sweep = scoped("sweep");
             assert_eq!(sweep["reviews"], "sweep", "{sweep}");
+            assert_eq!(sweep["provisional"], 0, "{sweep}");
             assert_eq!(
                 crews(&sweep),
                 vec!["sol"],
                 "the gate-only row is excluded: {sweep}"
             );
             let sol = row(&sweep, "sol");
+            assert_eq!(sol["provisional"], 0, "{sol}");
+            assert_eq!(sol["counts"]["findings_held"], 3, "{sol}");
             assert_eq!(
                 (
                     &sol["units"],

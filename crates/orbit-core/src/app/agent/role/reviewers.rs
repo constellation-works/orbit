@@ -5,7 +5,7 @@
 //! Its problems are the ones the one-owner rule gives reviewers. The accept
 //! rate, the reject rate and the number of findings are shown, never scored.
 //!
-//! A review younger than the miss lookback is provisional: a `review_missed`
+//! A gate review within the miss lookback is provisional: a `review_missed`
 //! regression filed later still lowers the row that accepted the work.
 //!
 //! A filed finding is judged by finding verification's verdict, else by its
@@ -45,7 +45,7 @@ pub(super) const ROLE: RoleSpec = RoleSpec {
 };
 
 /// How long after a review a `review_missed` regression is still expected;
-/// a review younger than this is provisional.
+/// a gate review at or after the cutoff is provisional.
 const MISS_LOOKBACK_DAYS: i64 = 14;
 
 /// Accept-rate points above peers on the same tiers that tag a row
@@ -167,18 +167,12 @@ struct Row<'a> {
 }
 
 impl<'a> Row<'a> {
-    fn unit(
-        &mut self,
-        id: String,
-        at: DateTime<Utc>,
-        model: Option<&str>,
-        lookback: DateTime<Utc>,
-    ) {
+    fn unit(&mut self, id: String, model: Option<&str>, provisional: bool) {
         if !self.unit_ids.insert(id) {
             return;
         }
         self.units += 1;
-        if at >= lookback {
+        if provisional {
             self.provisional += 1;
         }
         if model.is_none() {
@@ -335,9 +329,8 @@ fn rows(
             let unit_id = review_unit_id(&task.id, &review.attempt_id);
             row.unit(
                 unit_id.clone(),
-                review.at,
                 runner.model.as_deref(),
-                lookback,
+                review.at >= lookback,
             );
             row.judged = true;
             row.verdicts
@@ -429,12 +422,7 @@ fn rows(
         }
         *row.effort_sources.entry(source.as_str()).or_default() += 1;
         let unit_id = review_job_unit_id(filer, index);
-        row.unit(
-            unit_id.clone(),
-            attempt.start,
-            runner.model.as_deref(),
-            lookback,
-        );
+        row.unit(unit_id.clone(), runner.model.as_deref(), false);
         row.review_jobs += 1;
         let (mut held, mut rejected) = (0, 0);
         for task in findings {
