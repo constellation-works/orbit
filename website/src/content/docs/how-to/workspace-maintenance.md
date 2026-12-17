@@ -367,10 +367,13 @@ captured publication binding if publication was configured before. Source
 rebinding never changes a publication binding automatically.
 
 ```bash
+# Replace this placeholder with the source URL saved in step 1.
+saved_old_url='<saved-old-url>'
+
 # Only if publication was recreated on the new source.
 orbit workspace publication remove --confirm
-orbit workspace source-remote rebind --remote <saved-old-url>
-git remote set-url origin <saved-old-url>
+orbit workspace source-remote rebind --remote "$saved_old_url"
+git remote set-url origin "$saved_old_url"
 orbit workspace source-remote show
 ```
 
