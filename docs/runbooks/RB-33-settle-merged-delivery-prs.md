@@ -170,13 +170,19 @@ When Orbit does not merge, the task says why: a `landing_follow_up` history entr
 
 | `code` | Meaning | Next step (`owner: operator`) |
 |---|---|---|
-| `completion_not_authorized` | The checks passed but the delivery never carried `--complete`. | Merge the pull request, then settle it. See [checks passed but not authorized](#completion-not-authorized). |
+| `completion_not_authorized` | The checks passed but the delivery never carried `--complete`. | Verify the target base before merging by hand, then settle it. See [checks passed but not authorized](#completion-not-authorized). |
 | `pull_request_conflicting` | The pull request conflicts with its base | Fix PR, or rebase it |
 | `required_checks_failed` | A required check failed on the head | Fix PR, or repair it |
 | `publication_identity_changed` | The pull request no longer matches the revision the stopped run published; the entry names what differs. Orbit's own pushes are not a change (see below). | Check the new head, then discard the candidate with `orbit task update <task-id> --status backlog --discard-candidate`: this closes the moved pull request, and the next run implements fresh and publishes a new one |
 | `review_not_settled` | The required pre-landing review does not cover the head | Requeue the task for review |
 | `ambiguous_delivery_pull_requests` | Several open pull requests deliver the task, so Orbit merges none of them; the entry lists them and is written again only when that set changes | Close all but the pull request to land |
-| `merge_refused` | The forge refused the merge; the entry quotes why | Read the reason and merge by hand |
+| `merge_refused` | The forge refused the merge; the entry quotes why | Read the reason, verify the target base, and merge by hand only when the required-check evidence is current |
+
+### Verify the target base before merging by hand
+
+Do this before a manual merge for either `merge_refused` or `completion_not_authorized`. Check that the required-check evidence covers the intended pull-request head against the current tip of its target branch. Compare the tested head and target revision shown by the check details with the pull request's current head and target tip, then recheck the target tip immediately before merging.
+
+If the target advanced after those checks ran, or the evidence is missing or does not establish which target revision was checked, pause. Use an authorized path to refresh the pull request (for example, rebase or update it when permitted), then wait for fresh required checks covering the intended head against the current target tip. Repeat the check if the target advances again. A green status on the pull-request head or a clean mergeability result alone does not prove that the checks covered the current target base.
 
 For `publication_identity_changed`, Orbit's own later pushes count as the publication, not a change. They are an auto-fix push the run's lineage recorded, and a held completion retry's final-recovery republication of the same pull request.
 
@@ -184,11 +190,13 @@ For `publication_identity_changed`, Orbit's own later pushes count as the public
 
 ### Checks passed but the delivery never carried `--complete`
 
-This is the `completion_not_authorized` code. A `--complete` run that failed or held is not this case; its own hold or failure is the disposition. Merge the pull request, then settle it:
+This is the `completion_not_authorized` code. A `--complete` run that failed or held is not this case; its own hold or failure is the disposition. First [verify the target base](#verify-the-target-base-before-merging-by-hand), then merge only when the required checks cover the intended head against the current target tip. Settle the completed merge afterwards:
 
 ```bash
 orbit task settle-merged <task-id>
 ```
+
+`settle-merged` reconciles work after the pull request has merged; it does not provide the pre-merge check that the required checks covered the current target tip.
 
 - For an unclaimed `review` task with no `unmet_criteria_held` on its current report, whose newest delivery run never carried `--complete`, your merge releases the unmet-criteria hold. Independent holds such as outstanding post-deploy criteria or unreadable task history still apply.
 - Where an unmet-criteria hold still applies, ordinary settlement discharges only `merged`-owed partials and `required_checks`- or `bubblewrap_tests`-owed partials with recorded proof bound to this merge. It leaves the task in its current status on any remaining criterion or unreadable report.
