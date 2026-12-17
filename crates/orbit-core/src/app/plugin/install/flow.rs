@@ -25,7 +25,7 @@ use crate::runtime::plugin::grants::{
     PageActionConsent, record_authorization, record_authorized_grants, verify_install_path,
 };
 use crate::runtime::plugin::host::projected_status;
-use crate::runtime::plugin::paths::plugin_install_path;
+use crate::runtime::plugin::paths::{plugin_install_path, plugin_install_root};
 
 /// Where a digest came from when the operator passed one directly, named in
 /// the refusal an unpinned or mismatching archive produces.
@@ -152,16 +152,28 @@ fn install_plugin_inner(
                 .to_string(),
         ));
     }
-    let resolved = resolve_plugin_source(
+    // Fetch, validate and build from the host install tree. The system
+    // temporary directory is writable by sandboxed processes on macOS.
+    let global_root = runtime.base().global_root();
+    let scratch_root = plugin_install_root(&global_root);
+    orbit_common::fs::io::create_private_dir_all(&scratch_root)
+        .map_err(|error| OrbitError::Io(format!("create {}: {error}", scratch_root.display())))?;
+    let mut resolved = resolve_plugin_source(
         runtime.base().env(),
         &PluginSourceRequest {
             source,
+            scratch_root: &scratch_root,
             expected_digest: options.digest.as_deref(),
             digest_origin,
         },
     )?;
+    // Only a local directory identifies an operator-supplied plugin tree.
+    // Host scratch can be below the runtime root for a global invocation.
+    if resolved.scratch.is_none() {
+        refuse_in_repository_source(runtime.base(), &resolved.root)?;
+        super::staging::snapshot_local_source(&mut resolved, &scratch_root)?;
+    }
     let source_root = resolved.root.clone();
-    refuse_in_repository_source(runtime.base(), &source_root)?;
 
     let plugin = load_plugin_dir(&source_root)?;
     let first_party = plugin.manifest.claims_first_party_namespace() && first_party_source(source);
@@ -200,7 +212,6 @@ fn install_plugin_inner(
             }
         }
     }
-    let global_root = runtime.base().global_root();
     if plugin.manifest.spec.build.is_some()
         && !options.force
         && plugin_install_path(&global_root, &name, &version).exists()

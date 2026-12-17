@@ -34,6 +34,7 @@ set -eu
 checkout=''
 for arg in "$@"; do checkout=$arg; done
 mkdir -p "$checkout/.git" "$checkout/.orbit-plugin/bin"
+printf '%s' "$checkout" > "$checkout/.orbit-plugin/source-location"
 printf '[remote "origin"]\n\turl = https://example.test/demo.git\n' > "$checkout/.git/config"
 printf '# product code\n' > "$checkout/Cargo.lock"
 cat > "$checkout/.orbit-plugin/plugin.yaml" <<'EOF'
@@ -152,14 +153,39 @@ fn add_from_a_git_source_excludes_the_clone_metadata() {
     }
     let fixture = PluginFixture::new();
 
+    // Opening Orbit on its global data directory makes that directory
+    // the runtime's repository root when no checkout is bound.
+    let global = orbit_core::composition::from_roots(&fixture.global_root, &fixture.global_root)
+        .expect("open global data directory");
     let summary = install_plugin(
-        fixture.runtime.host(),
+        global.host(),
         "git+https://example.test/demo.git",
         &PluginAddOptions::default(),
     )
     .expect("install from an HTTPS Git source");
 
     let installed = Path::new(&summary.install_path);
+    let checkout = std::fs::read_to_string(installed.join("source-location")).unwrap();
+    assert!(
+        Path::new(&checkout).starts_with(fixture.global_root.join("plugins")),
+        "resolve fetched content under the host plugin root: {checkout}"
+    );
+    assert!(!Path::new(&checkout).exists(), "scratch must be released");
+    let installed_bytes = || {
+        ["plugin.yaml", "bin/backend.sh", "source-location"]
+            .map(|name| std::fs::read(installed.join(name)).unwrap())
+    };
+    let before = installed_bytes();
+    let replacement = fixture.write_plugin(PluginSpecFixture::new("other", "other"));
+    let error = upgrade_plugin(
+        fixture.runtime.host(),
+        "demo",
+        Some(replacement.to_str().unwrap()),
+        &PluginUpgradeOptions::default(),
+    )
+    .expect_err("a different namespace cannot replace demo");
+    assert!(error.to_string().contains("requested name"), "{error}");
+    assert_eq!(installed_bytes(), before);
     assert!(
         installed.join("plugin.yaml").is_file(),
         "installed tree must contain the plugin files"

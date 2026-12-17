@@ -110,6 +110,8 @@ pub struct ResolvedCommit {
 pub struct PluginSourceRequest<'a> {
     /// The source as the operator or the pin file wrote it.
     pub source: &'a str,
+    /// Host-controlled parent for fetches, checkouts and extracted archives.
+    pub scratch_root: &'a Path,
     /// `sha256:<hex>` an `https://` archive must hash to. `None` refuses such
     /// a source outright rather than trusting whatever arrives.
     pub expected_digest: Option<&'a str>,
@@ -153,7 +155,7 @@ fn resolve_plugin_source_unverified(
         )));
     }
     if let Some(spec) = source.strip_prefix("git+") {
-        return clone_git_source(env, spec);
+        return clone_git_source(env, spec, request.scratch_root);
     }
     if let Some(url) = remote_archive_source(source) {
         return fetch_remote_archive(env, url, request);
@@ -174,7 +176,7 @@ fn resolve_plugin_source_unverified(
         });
     }
     if path.is_file() {
-        return unpack_local_archive(path);
+        return unpack_local_archive(path, request.scratch_root);
     }
     Err(OrbitError::InvalidInput(format!(
         "plugin source '{source}' is not a directory, an archive, or a `git+<url>#<ref>` \
@@ -182,7 +184,11 @@ fn resolve_plugin_source_unverified(
     )))
 }
 
-fn clone_git_source(env: &orbit_common::Env, spec: &str) -> Result<ResolvedSource, OrbitError> {
+fn clone_git_source(
+    env: &orbit_common::Env,
+    spec: &str,
+    scratch_root: &Path,
+) -> Result<ResolvedSource, OrbitError> {
     let (url, reference) = match spec.split_once('#') {
         Some((url, reference)) => (url, Some(reference)),
         None => (spec, None),
@@ -203,7 +209,7 @@ fn clone_git_source(env: &orbit_common::Env, spec: &str) -> Result<ResolvedSourc
             "plugin source 'git+{spec}' has a Git ref beginning with `-`, which is not allowed"
         )));
     }
-    let scratch = new_scratch()?;
+    let scratch = new_scratch(scratch_root)?;
     let checkout = scratch.path().join("checkout");
     let checkout_arg = checkout.to_string_lossy().into_owned();
 
@@ -424,7 +430,7 @@ fn fetch_remote_archive(
         )));
     };
 
-    let scratch = new_scratch()?;
+    let scratch = new_scratch(request.scratch_root)?;
     let download = scratch.path().join("download");
     run_curl(env, url, &download)?;
     refuse_oversize_archive(&download, url)?;
@@ -605,14 +611,14 @@ fn archive_kind(name: &str) -> Option<ArchiveKind> {
     }
 }
 
-fn new_scratch() -> Result<tempfile::TempDir, OrbitError> {
+fn new_scratch(scratch_root: &Path) -> Result<tempfile::TempDir, OrbitError> {
     tempfile::Builder::new()
-        .prefix("orbit-plugin-src-")
-        .tempdir()
+        .prefix(".orbit-plugin-src-")
+        .tempdir_in(scratch_root)
         .map_err(|error| OrbitError::Io(format!("create plugin scratch dir: {error}")))
 }
 
-fn unpack_local_archive(path: &Path) -> Result<ResolvedSource, OrbitError> {
+fn unpack_local_archive(path: &Path, scratch_root: &Path) -> Result<ResolvedSource, OrbitError> {
     let name = path.to_string_lossy().into_owned();
     let Some(kind) = archive_kind(&name) else {
         return Err(OrbitError::InvalidInput(format!(
@@ -620,7 +626,7 @@ fn unpack_local_archive(path: &Path) -> Result<ResolvedSource, OrbitError> {
              or `.zip` file, a directory, or `git+<url>#<ref>`"
         )));
     };
-    let scratch = new_scratch()?;
+    let scratch = new_scratch(scratch_root)?;
     let root = unpack_into(path, kind, &name, scratch.path())?;
     Ok(ResolvedSource {
         root,

@@ -300,6 +300,23 @@ pub(super) fn prune_namespace(global_root: &Path, name: &str, keep: &Path) {
     }
 }
 
+/// Validate and publish from the same private copy. Fetched sources already
+/// own their scratch tree and must retain their verified checkout metadata.
+pub(super) fn snapshot_local_source(
+    source: &mut orbit_tools::plugin::ResolvedSource,
+    scratch_root: &Path,
+) -> Result<(), OrbitError> {
+    let snapshot = tempfile::Builder::new()
+        .prefix(".source-")
+        .tempdir_in(scratch_root)
+        .map_err(|error| OrbitError::Io(format!("create plugin snapshot: {error}")))?;
+    let root = snapshot.path().join(".orbit-plugin");
+    copy_tree(&source.root, &root)?;
+    source.root = root;
+    source.scratch = Some(snapshot);
+    Ok(())
+}
+
 pub(super) fn copy_tree(source: &Path, target: &Path) -> Result<(), OrbitError> {
     refuse_plugin_tree_symlinks(source)?;
     copy_tree_inner(source, source, target)
@@ -327,26 +344,27 @@ fn copy_tree_inner(tree_root: &Path, source: &Path, target: &Path) -> Result<(),
         let destination = target.join(entry.file_name());
         if file_type.is_dir() {
             copy_tree_inner(tree_root, &path, &destination)?;
-        } else {
-            std::fs::copy(&path, &destination)
+        } else if file_type.is_file() {
+            copy_regular_file(&path, &destination)
                 .map_err(|error| OrbitError::Io(format!("copy {}: {error}", path.display())))?;
-            copy_permissions(&path, &destination)?;
+        } else {
+            return Err(OrbitError::InvalidInput(
+                "plugin source must contain only regular files and directories".into(),
+            ));
         }
     }
     Ok(())
 }
 
-fn copy_permissions(source: &Path, target: &Path) -> Result<(), OrbitError> {
+fn copy_regular_file(path: &Path, destination: &Path) -> std::io::Result<()> {
+    let mut source = orbit_common::fs::io::open_read_only_no_follow(path)?;
+    let metadata = source.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::other("expected regular plugin file"));
+    }
+    let mut output = std::fs::File::create_new(destination)?;
+    std::io::copy(&mut source, &mut output)?;
     #[cfg(unix)]
-    {
-        let metadata = std::fs::metadata(source)
-            .map_err(|error| OrbitError::Io(format!("stat {}: {error}", source.display())))?;
-        std::fs::set_permissions(target, metadata.permissions())
-            .map_err(|error| OrbitError::Io(format!("chmod {}: {error}", target.display())))?;
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (source, target);
-    }
+    output.set_permissions(metadata.permissions())?;
     Ok(())
 }

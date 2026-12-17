@@ -631,6 +631,7 @@ fn install_zip(members: &[ZipMember<'_>]) -> (tempfile::TempDir, Result<(), Stri
         &orbit_common::Env::capture(),
         &PluginSourceRequest {
             source: &source,
+            scratch_root: staging.path(),
             expected_digest: None,
             digest_origin: "the test source",
         },

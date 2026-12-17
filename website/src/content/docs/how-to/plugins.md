@@ -13,6 +13,8 @@ and enable it. A plugin adds tools to Orbit on this machine. It can also ship
 settings section. A plugin page can include actions that ask for confirmation
 before changing data.
 
+Orbit validates and installs from a private snapshot under the host plugin directory. Downloads, extracted archives and Git checkouts use the same protected location. Keep the source stable until the snapshot completes. Only install from a source you trust.
+
 To add Orbit itself to Claude Code or Codex, see
 [Install as an agent plugin](/getting-started/install/#install-as-an-agent-plugin).
 
