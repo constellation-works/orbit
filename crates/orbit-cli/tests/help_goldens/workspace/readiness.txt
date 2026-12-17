@@ -16,5 +16,5 @@ Global options (see 'orbit --help' for descriptions):
 Run in a replica checkout to check owner access, providers, clock, pull gates and drain readiness. Exits 1 when a row fails. Details: installed orbit skill reference `cli-command-help-details.md`.
 
 Examples:
- orbit workspace readiness
+  orbit workspace readiness
   orbit workspace readiness --json

@@ -9,7 +9,7 @@ use crate::command::{CommandOut, Payload};
 /// The long help: what each row reads.
 const READINESS_HELP: &str = "Run in a replica checkout to check owner access, providers, \
                   clock, pull gates and drain readiness. Exits 1 when a row fails. Details: \
-                  installed orbit skill reference `cli-command-help-details.md`.\n\nExamples:\n \
+                  installed orbit skill reference `cli-command-help-details.md`.\n\nExamples:\n  \
                    orbit workspace readiness\n  orbit workspace readiness --json";
 
 #[derive(Args)]
