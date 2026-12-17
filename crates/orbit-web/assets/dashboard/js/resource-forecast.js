@@ -374,8 +374,9 @@ function share(value) {
 
 // Under-rate warning thresholds. CPU is forecast at the mean, so about half the
 // minutes land under it and only a rate over 60% is the model's own error.
-// Memory is forecast at an upper bound (the 95th percentile of the summed
-// deliveries), so its target is 5% and a rate over twice that is marked.
+// Memory uses a clamped estimate: the normal p95 estimate is intermediate,
+// bounded by survival-weighted profile p90s. The covered-cohort under-rate
+// target is 5%, and a rate over twice that is marked.
 const CPU_UNDER_WARN = 0.6;
 const MEM_UNDER_TARGET = 0.05;
 const MEM_UNDER_WARN = 0.1;
@@ -397,7 +398,7 @@ function errorCells(cpu, memory, flagged) {
     underCell(cpu.under_rate, flagged, CPU_UNDER_WARN, null),
     el("td", { class: "num", text: signed(memory.mean_error == null ? null : memory.mean_error / GIB, 1, " GiB") }),
     el("td", { class: "num", text: signed(memory.mean_absolute_error == null ? null : memory.mean_absolute_error / GIB, 1, " GiB").replace(/^\+/, "") }),
-    underCell(memory.under_rate, flagged, MEM_UNDER_WARN, `Memory is forecast at its 95th percentile: target under-rate ${share(MEM_UNDER_TARGET)}, marked above ${share(MEM_UNDER_WARN)}`),
+    underCell(memory.under_rate, flagged, MEM_UNDER_WARN, `Memory is a clamped estimate from an intermediate normal p95 estimate, bounded by survival-weighted profile p90s; the covered-cohort under-rate target is ${share(MEM_UNDER_TARGET)}, marked above ${share(MEM_UNDER_WARN)}`),
   ];
 }
 
@@ -471,7 +472,7 @@ function accuracyPanel(accuracy) {
       missLine("Whole-host memory miss", worstMiss(offsets, "memory"), memFormat),
     ].filter(Boolean)),
     covered ? null : el("p", { class: "fc-line rf-foot", text: "This host's report has no covered-cohort figures, so those cells show —." }),
-    el("p", { class: "fc-line rf-foot", text: "Under is the share of paired minutes whose measured load was above the forecast. Covered-cohort CPU under-rates above 60% are marked; CPU is forecast at its mean. Memory is forecast at its 95th percentile, so its under-rate targets 5% and is marked above 10%. CPU in cores. Whole-host columns match orbit run profiles --accuracy; covered-cohort columns match its --wide ATTR_ columns." }),
+    el("p", { class: "fc-line rf-foot", text: "Under is the share of paired minutes whose measured load was above the forecast. Covered-cohort CPU under-rates above 60% are marked; CPU is forecast at its mean. Memory is a clamped estimate from an intermediate normal p95 estimate, bounded by the maximum and sum of survival-weighted profile p90s. The covered-cohort under-rate target is 5%; rates above 10% are marked. CPU in cores. Whole-host columns match orbit run profiles --accuracy; covered-cohort columns match its --wide ATTR_ columns." }),
   ].filter(Boolean);
 }
 

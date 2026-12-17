@@ -30,11 +30,13 @@ Three tabs, each with its own address:
   error), then the whole host, which also counts deliveries admitted after the
   forecast.
 
-  - Each shows paired minutes, mean and absolute CPU and memory error, and the
-    share forecast under the measured load; only covered-cohort shares above
-    their threshold are marked: CPU (a mean forecast) above 60%, memory (a
-    95th-percentile bound targeting 5%) above 10%. The whole host table adds unmeasured minutes. Each
-    population lists its worst CPU and memory misses with their runs.
+  - Each shows paired minutes, mean and absolute CPU/memory error, and the share
+    measured above the forecast. Only covered-cohort rates above their thresholds
+    are marked: CPU (a mean forecast) above 60%; memory (a clamped estimate from
+    an intermediate normal p95 estimate bounded by survival-weighted profile
+    p90s, with a 5% covered-cohort under-rate target) above 10%. The whole-host
+    table adds unmeasured minutes. Both tables list their worst CPU and memory
+    misses.
 - **Decisions** (`#analytics/forecast/resources/decisions`): per drain run,
   newest first — mode, passes and admissions, tasks enforce held, and tasks
   shadow would have held or added, plus sent and held pull request counts
