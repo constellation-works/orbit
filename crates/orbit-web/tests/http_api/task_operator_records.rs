@@ -1,9 +1,9 @@
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_engine::HostEnvironment;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{TaskDecision, TaskStatus};
 use orbit_types::telemetry::AuditEventStatus;
-use orbit_types::workflow::OwedCriterion;
+use orbit_types::workflow::{OwedCriterion, PostDeployOutcome, PostDeployResult};
 use serde_json::json;
 
 use super::support::{Fixture, Server, error_code, isolated, json_ok, sent};
@@ -529,11 +529,24 @@ fn operator_record_routes_gate_refusals_and_success() {
             );
             assert_eq!(resp.status().as_u16(), 200, "{}", resp.text().unwrap());
             let history = task::get_task_history(fixture.runtime.stored(), &owed).unwrap();
-            assert!(
-                history
-                    .iter()
-                    .any(|e| e.event == "post_deploy_recorded" && e.by == "dashboard"),
-                "history should show post_deploy_recorded by dashboard: {history:?}"
+            let expected_result = PostDeployResult {
+                criterion: 2,
+                outcome: PostDeployOutcome::Met,
+                evidence: "Measured p95 121 ms over 20 samples.".into(),
+            };
+            let recorded = history
+                .iter()
+                .find(|e| e.event == "post_deploy_recorded" && e.by == "dashboard")
+                .expect("history should show post_deploy_recorded by dashboard");
+            assert_eq!(
+                recorded.decision,
+                Some(TaskDecision::PostDeployResult(expected_result.clone())),
+                "dashboard post_deploy_recorded should carry typed decision: {recorded:?}"
+            );
+            assert_eq!(
+                recorded.note,
+                Some(serde_json::to_string(&expected_result).unwrap()),
+                "dashboard post_deploy_recorded should keep identical note: {recorded:?}"
             );
             // Operator path keeps task.mutation audit rows (success and failure)
             // and writes no additional dashboard.operations rows.

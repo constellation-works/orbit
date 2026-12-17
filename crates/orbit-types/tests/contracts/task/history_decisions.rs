@@ -10,8 +10,9 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{
     AgentBlocker, BaselineRedFailures, CANDIDATE_HELD_EVENT, FLAKY_VALIDATION_EVENT,
-    FlakyValidation, HeldCandidate, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation,
-    TASK_BLOCKED_BY_AGENT_EVENT, TASK_BLOCKED_BY_AGENT_MARKER,
+    FlakyValidation, HeldCandidate, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation, OwedCriterion,
+    POST_DEPLOY_OWED_EVENT, POST_DEPLOY_RECORDED_EVENT, PostDeployOutcome, PostDeployOwed,
+    PostDeployResult, TASK_BLOCKED_BY_AGENT_EVENT, TASK_BLOCKED_BY_AGENT_MARKER,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -183,6 +184,45 @@ fn each_history_record_is_read_from_its_decision_or_a_legacy_note() {
         note,
         decision,
         read: FlakyValidation::from_entry,
+    }
+    .check();
+
+    let record = PostDeployOwed {
+        run_id: "jrun-post-deploy".into(),
+        criteria: vec![OwedCriterion {
+            criterion: 2,
+            host: "deploy-host".into(),
+            command: "measure-p95".into(),
+            target: "p95 <= 150 ms".into(),
+            candidate_evidence: "local unit check passed".into(),
+        }],
+    };
+    let note = serde_json::to_string(&record).unwrap();
+    let decision = TaskDecision::PostDeployOwed(record.clone());
+    Shapes {
+        event: POST_DEPLOY_OWED_EVENT,
+        kind: "post_deploy_owed",
+        record,
+        note,
+        decision,
+        read: PostDeployOwed::from_entry,
+    }
+    .check();
+
+    let record = PostDeployResult {
+        criterion: 2,
+        outcome: PostDeployOutcome::Met,
+        evidence: "p95 was 121 ms on deploy-host".into(),
+    };
+    let note = serde_json::to_string(&record).unwrap();
+    let decision = TaskDecision::PostDeployResult(record.clone());
+    Shapes {
+        event: POST_DEPLOY_RECORDED_EVENT,
+        kind: "post_deploy_result",
+        record,
+        note,
+        decision,
+        read: PostDeployResult::from_entry,
     }
     .check();
 }

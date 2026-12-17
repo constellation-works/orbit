@@ -10,7 +10,7 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_types::task::{Task, TaskHistoryEntry};
+use orbit_types::task::{Task, TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
     OwedCriterion, POST_DEPLOY_HEADER, POST_DEPLOY_OWED_EVENT, POST_DEPLOY_RECORDED_EVENT,
     PostDeployOutcome, PostDeployOwed, PostDeployRecord as OwedRecord, PostDeployResult,
@@ -158,18 +158,20 @@ pub(crate) fn admit_owed_criteria(
     if owed.is_empty() || rt.task().held_by_owner() {
         return Ok(());
     }
-    let note = serde_json::to_string(&PostDeployOwed {
+    let record = PostDeployOwed {
         run_id: run_id.to_string(),
         criteria: owed.to_vec(),
-    })
-    .map_err(|error| OrbitError::Execution(format!("encode owed criteria: {error}")))?;
+    };
+    let note = serde_json::to_string(&record)
+        .map_err(|error| OrbitError::Execution(format!("encode owed criteria: {error}")))?;
     rt.stores().task_records().update(
         task_id,
         TaskRecordUpdateParams {
             actor: SYSTEM_ACTOR_LABEL.to_string(),
             append_history: vec![
                 TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, POST_DEPLOY_OWED_EVENT)
-                    .with_note(Some(note.clone())),
+                    .with_note(Some(note))
+                    .with_decision(Some(TaskDecision::PostDeployOwed(record))),
             ],
             ..Default::default()
         },
@@ -236,14 +238,17 @@ pub(crate) fn post_deploy_resolution(
     if !owes {
         return Err(criterion_not_owed(&task.id, record.criterion));
     }
-    let note = serde_json::to_string(&PostDeployResult {
+    let result = PostDeployResult {
         criterion: record.criterion,
         outcome: record.outcome,
         evidence: record.evidence,
-    })
-    .map_err(|error| OrbitError::Execution(format!("encode post-deploy result: {error}")))?;
+    };
+    let note = serde_json::to_string(&result)
+        .map_err(|error| OrbitError::Execution(format!("encode post-deploy result: {error}")))?;
     Ok(Some(
-        TaskHistoryEntry::new(Utc::now(), actor, POST_DEPLOY_RECORDED_EVENT).with_note(Some(note)),
+        TaskHistoryEntry::new(Utc::now(), actor, POST_DEPLOY_RECORDED_EVENT)
+            .with_note(Some(note))
+            .with_decision(Some(TaskDecision::PostDeployResult(result))),
     ))
 }
 

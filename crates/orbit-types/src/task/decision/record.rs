@@ -15,6 +15,7 @@ use crate::task::{
 use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
+    PostDeployOwed, PostDeployResult,
 };
 
 /// History event the final-recovery applier records its decision on.
@@ -220,6 +221,21 @@ pub enum TaskDecision {
     /// [`ContextCreationState::resolve`](crate::task::ContextCreationState::resolve),
     /// which decodes legacy notes only when no decision is recorded.
     ContextCreationAuthorized(ContextCreationGrant),
+    /// Acceptance criteria a delivery owes after deploy, recorded on the
+    /// [`POST_DEPLOY_OWED_EVENT`](crate::workflow::POST_DEPLOY_OWED_EVENT)
+    /// history event. Read it through
+    /// [`PostDeployRecord::read`](crate::workflow::PostDeployRecord::read) or
+    /// [`PostDeployOwed::from_entry`](crate::workflow::PostDeployOwed::from_entry),
+    /// which decodes legacy notes only when no decision is recorded.
+    PostDeployOwed(PostDeployOwed),
+    /// An operator's recorded measurement for an owed post-deploy criterion,
+    /// recorded on the
+    /// [`POST_DEPLOY_RECORDED_EVENT`](crate::workflow::POST_DEPLOY_RECORDED_EVENT)
+    /// history event. Read it through
+    /// [`PostDeployRecord::read`](crate::workflow::PostDeployRecord::read) or
+    /// [`PostDeployResult::from_entry`](crate::workflow::PostDeployResult::from_entry),
+    /// which decodes legacy notes only when no decision is recorded.
+    PostDeployResult(PostDeployResult),
 }
 
 /// Creation receipt of a task an auto-task job step minted.

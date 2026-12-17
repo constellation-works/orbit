@@ -12,17 +12,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::identity::is_automation_actor;
-use crate::task::TaskHistoryEntry;
+use crate::task::{TaskDecision, TaskHistoryEntry};
 
 /// The implementer output field that carries the owed criteria.
 pub const OWED_CRITERIA_FIELD: &str = "owed_criteria";
 
 /// Task history event naming the criteria a delivery owes after deploy. Its
-/// note is a [`PostDeployOwed`].
+/// decision is [`TaskDecision::PostDeployOwed`] (legacy entries without a
+/// decision carry [`PostDeployOwed`] in their note).
 pub const POST_DEPLOY_OWED_EVENT: &str = "post_deploy_owed";
 
 /// Task history event recording an operator's measurement of one owed
-/// criterion. Its note is a [`PostDeployResult`].
+/// criterion. Its decision is [`TaskDecision::PostDeployResult`] (legacy
+/// entries without a decision carry [`PostDeployResult`] in their note).
 pub const POST_DEPLOY_RECORDED_EVENT: &str = "post_deploy_recorded";
 
 /// First-line prefix of an operator comment that records a result:
@@ -99,13 +101,43 @@ impl OwedCriterion {
     }
 }
 
-/// The note of a [`POST_DEPLOY_OWED_EVENT`]: the run that delivered and the
-/// criteria it owes. The newest one is the task's current record.
+/// The payload of a [`POST_DEPLOY_OWED_EVENT`]: the run that delivered and the
+/// criteria it owes, stored on [`TaskDecision::PostDeployOwed`] (and mirrored
+/// in the note for people and older readers). The newest one is the task's
+/// current record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PostDeployOwed {
     pub run_id: String,
     pub criteria: Vec<OwedCriterion>,
+}
+
+impl PostDeployOwed {
+    /// Decode one [`POST_DEPLOY_OWED_EVENT`] history entry from its typed
+    /// [`TaskDecision::PostDeployOwed`] payload, consulting the legacy JSON
+    /// note only when `entry.decision` is `None`.
+    ///
+    /// Returns `None` for any other event, for a mismatched `TaskDecision`
+    /// variant, for an unreadable legacy note, or when the owed criteria fail
+    /// [`OwedCriterion::check_all`].
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.event != POST_DEPLOY_OWED_EVENT {
+            return None;
+        }
+        Self::decode_owed_entry(entry).ok()
+    }
+
+    fn decode_owed_entry(entry: &TaskHistoryEntry) -> Result<Self, String> {
+        let owed = match &entry.decision {
+            Some(TaskDecision::PostDeployOwed(owed)) => owed.clone(),
+            Some(_) => {
+                return Err("decision payload is not post_deploy_owed".to_string());
+            }
+            None => decode_legacy_owed_note(entry.note.as_deref())?,
+        };
+        OwedCriterion::check_all(&owed.criteria)?;
+        Ok(owed)
+    }
 }
 
 /// An operator's measurement of an owed criterion.
@@ -125,7 +157,9 @@ impl PostDeployOutcome {
     }
 }
 
-/// The note of a [`POST_DEPLOY_RECORDED_EVENT`].
+/// The payload of a [`POST_DEPLOY_RECORDED_EVENT`], stored on
+/// [`TaskDecision::PostDeployResult`] (and mirrored in the note for people and
+/// older readers).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PostDeployResult {
@@ -134,7 +168,27 @@ pub struct PostDeployResult {
     pub evidence: String,
 }
 
+impl PostDeployResult {
+    /// Decode one [`POST_DEPLOY_RECORDED_EVENT`] history entry from its typed
+    /// [`TaskDecision::PostDeployResult`] payload, consulting the legacy JSON
+    /// note only when `entry.decision` is `None`.
+    ///
+    /// Returns `None` for any other event, for a mismatched `TaskDecision`
+    /// variant, or for an unreadable legacy note.
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.event != POST_DEPLOY_RECORDED_EVENT {
+            return None;
+        }
+        match &entry.decision {
+            Some(TaskDecision::PostDeployResult(result)) => Some(result.clone()),
+            Some(_) => None,
+            None => decode_legacy_result_note(entry.note.as_deref()),
+        }
+    }
+}
+
 /// An operator's recorded result for one owed criterion.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedPostDeploy {
     /// The operator's measurement.
     pub result: PostDeployResult,
@@ -146,6 +200,7 @@ pub struct RecordedPostDeploy {
 
 /// The task's current owed record: the newest [`POST_DEPLOY_OWED_EVENT`],
 /// with the latest operator result after it for each criterion.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostDeployRecord {
     /// The latest accepted owed declaration.
     pub owed: PostDeployOwed,
@@ -161,6 +216,11 @@ impl PostDeployRecord {
     /// The newest declaration must name an automation writer (a system label
     /// or machine id). Operator-authored entries cannot replace obligations;
     /// operator measurements are read separately after the declaration.
+    ///
+    /// Matching typed [`TaskDecision::PostDeployOwed`] and
+    /// [`TaskDecision::PostDeployResult`] payloads always take precedence over
+    /// notes; a mismatched decision variant never falls back to a note, and
+    /// legacy note decoding runs only when `decision` is `None`.
     pub fn read(history: &[TaskHistoryEntry]) -> Result<Option<Self>, super::WorkflowError> {
         let Some((start, entry)) = history
             .iter()
@@ -182,24 +242,14 @@ impl PostDeployRecord {
                 entry.by
             )));
         }
-        let note = entry
-            .note
-            .as_deref()
-            .ok_or_else(|| unreadable("missing note".to_string()))?;
-        let owed: PostDeployOwed =
-            serde_json::from_str(note).map_err(|error| unreadable(error.to_string()))?;
-        OwedCriterion::check_all(&owed.criteria).map_err(unreadable)?;
+        let owed = PostDeployOwed::decode_owed_entry(entry).map_err(unreadable)?;
         let mut recorded: Vec<Option<RecordedPostDeploy>> =
             owed.criteria.iter().map(|_| None).collect();
         for entry in &history[start + 1..] {
             if entry.event != POST_DEPLOY_RECORDED_EVENT || is_automation_actor(&entry.by) {
                 continue;
             }
-            let Some(result) = entry
-                .note
-                .as_deref()
-                .and_then(|note| serde_json::from_str::<PostDeployResult>(note).ok())
-            else {
+            let Some(result) = PostDeployResult::from_entry(entry) else {
                 continue;
             };
             if let Some(slot) = owed
@@ -255,4 +305,15 @@ pub fn post_deploy_header(line: &str) -> Option<Result<(PostDeployOutcome, usize
              `{POST_DEPLOY_HEADER} failed <N>`, where N is the owed criterion"
         )),
     })
+}
+
+/// Compatibility decoder for decisionless legacy [`POST_DEPLOY_OWED_EVENT`] notes.
+fn decode_legacy_owed_note(note: Option<&str>) -> Result<PostDeployOwed, String> {
+    let note = note.ok_or_else(|| "missing note".to_string())?;
+    serde_json::from_str(note).map_err(|error| error.to_string())
+}
+
+/// Compatibility decoder for decisionless legacy [`POST_DEPLOY_RECORDED_EVENT`] notes.
+fn decode_legacy_result_note(note: Option<&str>) -> Option<PostDeployResult> {
+    note.and_then(|note| serde_json::from_str(note).ok())
 }
