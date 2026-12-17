@@ -3321,6 +3321,31 @@
         "## Record the run",
         "## Rules and command surfaces"
       ],
+      "digest": "51bcb05b2a1a8269a03dadd3e06e11435f9c3475ec6c061de111cbb5c13431a1",
+      "revision": "5bdd3fc1c08d14b09204e2c99ba14344cda99ed0",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 7 * * 1"
+        },
+        "tags": [
+          "escape-to-guard",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Classify unclassified and absent escapes",
+        "## Cluster by nature, escape, layer and mechanism",
+        "## File remedies for clusters at the bar",
+        "## Follow up earlier remedies",
+        "## Record the run",
+        "## Rules and command surfaces"
+      ],
       "digest": "54f7945086c89f47362c358f183ae43b61b7b22989d2a787df8c3a98beac5eab",
       "revision": "02995460f42f882c586b2305088ec205afe60f1a",
       "settings": {
