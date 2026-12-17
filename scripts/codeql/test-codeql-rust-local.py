@@ -648,6 +648,26 @@ class LocalCodeqlTests(unittest.TestCase):
                 self.assertIn(log, result.stderr)
                 self.assertIn(self.calls()[0]["args"][2], result.stderr)
 
+    def test_only_named_darwin_module_is_excluded_and_unknown_skip_refuses(self):
+        known = "crates/orbit-common/src/process/identity/darwin.rs"
+        unknown = "crates/orbit-common/src/process/identity/other_macos.rs"
+        for relative in (known, unknown):
+            path = self.repo / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("pub fn platform_specific() {}\n")
+        result = self.run_script(
+            "fixture.qls",
+            STUB_EXTRACTION_LOG=f"WARN {unknown}: semantic analyzer unavailable "
+                                "(not included as a module): macro expansion will be skipped",
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assert_no_result(result, ["rustup", "codeql"])
+        create = next(call for call in self.calls() if call["args"][:2] == ["database", "create"])
+        self.assertNotIn(known, create["sources"])
+        self.assertIn(unknown, create["sources"])
+        self.assertIn("incomplete Rust extraction", result.stderr)
+        self.assertIn(unknown, result.stderr)
+
     def test_non_linux_host_refuses_before_preparation_with_platform_status(self):
         # Its extractor always skips the Linux-only modules, so the run is
         # owed by Linux evidence rather than attempted and found incomplete.

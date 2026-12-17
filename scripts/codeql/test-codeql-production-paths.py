@@ -157,6 +157,21 @@ class ProductionPathsTests(unittest.TestCase):
         self.assert_excluded("hidden.rs", "**/hidden.rs")
         self.assert_excluded("crates/demo/src/private/helper.rs", "crates/*/src/private/**")
 
+    def test_named_macos_exclusion_requires_exact_pattern_and_gate(self):
+        path = "crates/orbit-common/src/process/identity/darwin.rs"
+        owner = "crates/orbit-common/src/process/identity/mod.rs"
+        self.write(path, "pub fn platform_specific() {}\n")
+        self.config(path)
+        self.write(owner, '#[cfg(target_os = "macos")]\nmod darwin;\n')
+        self.assert_passes()
+        for declaration in ('mod darwin;', '#[cfg(target_os = "linux")]\nmod darwin;',
+                            '#[cfg(target_os = "macos")]\nmod darwin;\nmod darwin;'):
+            self.write(owner, declaration)
+            self.assert_excluded(path, path)
+        self.write(owner, '#[cfg(target_os = "macos")]\nmod darwin;\n')
+        self.config(path, "**/darwin.rs")
+        self.assert_excluded(path, "**/darwin.rs")
+
     def test_ignored_build_output_is_not_source_but_tracked_output_fails(self):
         self.config("target/**")
         self.write(".gitignore", "/target/\n")

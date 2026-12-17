@@ -217,9 +217,17 @@ CodeQL extracts every `.rs` file under the checkout that the configuration does 
 - tests;
 - test-only helpers named `test_support.rs`, including those under `src/`;
 - examples and benches;
+- the macOS-only `crates/orbit-common/src/process/identity/darwin.rs`, by exact path;
 - Orbit state (`.orbit/`) and Cargo output (`target/`).
 
 Neither `.orbit/` nor `target/` exists in a hosted checkout, so hosted selection is unchanged. Locally they hold worktrees, earlier runs' toolchains and generated code.
+
+The separate Darwin module is inactive on Linux, so its semantic analysis is
+unavailable there. The shared exclusion also applies to hosted CodeQL: this
+file is outside its analysis coverage. Other non-Linux-only production files
+are not automatically excluded; if extraction skips one, the warning scan
+still refuses the run. Review any new exclusion by exact path and document its
+coverage impact, or keep the platform-specific code in an active module.
 
 ### Know how the digest counts sources
 
