@@ -211,9 +211,49 @@ impl ExecutionScope {
     }
 }
 
+/// Which reviewer work the reviewers scorecard counts. Gate settlements and
+/// sweep review jobs are different populations: a gate review is a unit even
+/// when it is clean and can be charged misses, false rejects and failed
+/// fixes, while a sweep job is a unit only when it filed findings and none of
+/// those charges reach it. Mixing them ranks one against the other, so each
+/// scope has its own units, scores, ranks and fleet average.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReviewScope {
+    /// Gate settlements and review jobs together, the default.
+    #[default]
+    All,
+    /// PR review gate settlements only.
+    Gate,
+    /// Review jobs that filed findings only.
+    Sweep,
+}
+
+impl ReviewScope {
+    const ALL: [ReviewScope; 3] = [ReviewScope::All, ReviewScope::Gate, ReviewScope::Sweep];
+
+    /// The scope's wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReviewScope::All => "all",
+            ReviewScope::Gate => "gate",
+            ReviewScope::Sweep => "sweep",
+        }
+    }
+
+    /// Whether review gate settlements are counted.
+    pub(crate) fn gate(self) -> bool {
+        self != ReviewScope::Sweep
+    }
+
+    /// Whether review job attempts are counted.
+    pub(crate) fn sweep(self) -> bool {
+        self != ReviewScope::Gate
+    }
+}
+
 /// A validated selection: the window, its optional exclusive end, the units
-/// a row needs before it is ranked and which executions implementer metrics
-/// count.
+/// a row needs before it is ranked, which executions implementer metrics
+/// count and which reviewer work the reviewers scorecard counts.
 #[derive(Debug, Clone, Copy)]
 pub struct AgentQuery {
     requested: &'static str,
@@ -221,6 +261,7 @@ pub struct AgentQuery {
     span: WindowSpan,
     min_support: usize,
     execution: ExecutionScope,
+    reviews: ReviewScope,
     /// Exclusive end. `None` leaves the upper bound open, so an omitted
     /// `until` counts the same work as a window that ends now.
     until: Option<DateTime<Utc>>,

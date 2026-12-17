@@ -767,6 +767,14 @@
                 <button type="button" role="tab" class="scoreboard-window-seg" data-execution="interactive" aria-selected="false" tabindex="-1" aria-description="Tasks worked in an interactive session, without a job, as their own series">Interactive</button>
               </div>
             </div>
+            <div class="scoreboard-control-group" id="agents-reviews-control" hidden>
+              <span class="scoreboard-control-label">reviews</span>
+              <div class="scoreboard-window-selector" id="agents-reviews-selector" role="tablist" aria-label="Reviewer work counted">
+                <button type="button" role="tab" class="scoreboard-window-seg on" data-reviews="gate" aria-selected="true" tabindex="0" aria-description="PR review gate settlements only: gate reviewers ranked against gate reviewers">Gate</button>
+                <button type="button" role="tab" class="scoreboard-window-seg" data-reviews="sweep" aria-selected="false" tabindex="-1" aria-description="Review jobs that filed findings only, ranked against each other">Sweep</button>
+                <button type="button" role="tab" class="scoreboard-window-seg" data-reviews="all" aria-selected="false" tabindex="-1" aria-description="Gate settlements and review jobs together; the two populations are not comparable">All</button>
+              </div>
+            </div>
             <div class="scoreboard-control-group" id="agents-tier-control" hidden>
               <label class="scoreboard-control-label" for="agents-tier">rank within</label>
               <select id="agents-tier">

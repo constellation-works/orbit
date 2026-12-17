@@ -34,7 +34,7 @@ use crate::app::agent::fact::TaskFacts;
 use crate::app::agent::score::{
     Denominator, Occurrence, RowInput, Stat, Tally, Term, number, sample_units,
 };
-use crate::app::agent::{AgentFacts, ExecutionScope, WindowBounds};
+use crate::app::agent::{AgentFacts, ExecutionScope, ReviewScope, WindowBounds};
 use crate::app::codebase::{Anchor, Contest, HeldWait, PilotEvidence, PilotRun};
 use crate::unit::statistics;
 
@@ -503,6 +503,7 @@ fn rows(
     window: WindowBounds,
     min_support: usize,
     _execution: ExecutionScope,
+    _reviews: ReviewScope,
 ) -> Vec<RowInput<'_>> {
     let tasks: BTreeMap<&str, &TaskFacts> = facts
         .tasks

@@ -30,7 +30,9 @@ use crate::app::agent::fact::{
     Finding, FindingState, RejectOutcome, Review, TaskFacts, filing_attempt,
 };
 use crate::app::agent::score::{Occurrence, RowInput, Stat, Tally, Term, number, sample_units};
-use crate::app::agent::{AgentFacts, AgentRole, ExecutionScope, Problem, WindowBounds};
+use crate::app::agent::{
+    AgentFacts, AgentRole, ExecutionScope, Problem, ReviewScope, WindowBounds,
+};
 use crate::app::task::FindingVerdict;
 use crate::unit::statistics;
 
@@ -264,12 +266,15 @@ struct PeerComparison {
 }
 
 /// One row per reviewer crew and model with a review settled, or a review
-/// job attempt started, in the window.
+/// job attempt started, in the window. `scope` keeps gate settlements, review
+/// jobs or both, with the charges each can carry: a rejected finding belongs
+/// to a review job, every other charge to a gate review.
 fn rows(
     facts: &AgentFacts,
     window: WindowBounds,
     _min_support: usize,
     _execution: ExecutionScope,
+    scope: ReviewScope,
 ) -> Vec<RowInput<'_>> {
     let lookback = facts.computed_at - Duration::days(MISS_LOOKBACK_DAYS);
     let by_id: HashMap<&str, &TaskFacts> = facts
@@ -291,7 +296,7 @@ fn rows(
     }
 
     let mut rows: BTreeMap<ModelEffortKey, Row<'_>> = BTreeMap::new();
-    for task in &facts.tasks {
+    for task in facts.tasks.iter().filter(|_| scope.gate()) {
         for review in task
             .reviews
             .iter()
@@ -382,7 +387,11 @@ fn rows(
     // Review jobs count through their filed findings: one unit per attempt
     // that filed any.
     let mut jobs: BTreeMap<(&str, usize), Vec<&TaskFacts>> = BTreeMap::new();
-    for task in facts.tasks.iter().filter(|task| task.filed.is_some()) {
+    for task in facts
+        .tasks
+        .iter()
+        .filter(|task| scope.sweep() && task.filed.is_some())
+    {
         if let Some((filer, index)) = filing_attempt(&by_id, task) {
             jobs.entry((filer.id.as_str(), index))
                 .or_default()
@@ -481,7 +490,13 @@ fn rows(
     }
 
     for charge in facts.charges.iter().filter(|charge| {
-        charge.owner == Owner::Role(AgentRole::Reviewers) && window.admits(charge.anchor)
+        charge.owner == Owner::Role(AgentRole::Reviewers)
+            && window.admits(charge.anchor)
+            && if charge.problem == Problem::RejectedFinding {
+                scope.sweep()
+            } else {
+                scope.gate()
+            }
     }) {
         let key = match charge.problem {
             Problem::DisposedFinding | Problem::RejectedFinding => "rejected_findings",

@@ -704,8 +704,8 @@ A landed file outside the declared context on a task no pilot assessed is not ch
 All routes are GET, scoped by `workspace`, follow the host picker through `/api/on/<host>/…`, and answer only GET.
 
 ```
-GET /api/agents/{role}/scorecard?window=&min_support=&execution=&until=
-GET /api/agents/{role}/detail?window=&min_support=&execution=&crew=&model=&effort=&until=
+GET /api/agents/{role}/scorecard?window=&min_support=&execution=&reviews=&until=
+GET /api/agents/{role}/detail?window=&min_support=&execution=&reviews=&crew=&model=&effort=&until=
 GET /api/agents/attribution?window=&until=
 GET /api/agents/implementers/by-type?window=&min_support=&execution=&until=
 GET /api/agents/implementers/size-curves?window=&complexity=&execution=&until=
@@ -713,13 +713,15 @@ GET /api/agents/implementers/size-curves?window=&complexity=&execution=&until=
 
 `execution` is `managed` (default), `all` or `interactive` (§5.2 Execution split); only implementer counts read it.
 
+`reviews` is `all` (default), `gate` or `sweep`; only the Reviewers role reads it, and the CLI and MCP tools always count `all`. The two populations are not comparable: a gate settlement is a unit even when clean and can be charged missed regressions, false rejects, failed fixes and incomplete reviews, while a sweep review job is a unit only when it filed a finding and can be charged only a rejected finding. `gate` counts review gate settlements and the charges they carry, `sweep` counts review jobs that filed findings and their rejected-finding charges, and `all` counts both. Each scope has its own units, scores, ranks, `fleet_average` and peer accept rates, so a gate reviewer is benchmarked against gate reviewers alone. The Reviewers response reports the selection as `reviews`; the dashboard defaults to `gate` and offers a Gate, Sweep and All control. An unknown value is a 400.
+
 `until` is optional. Set, it is an RFC 3339 instant or a duration ago (`30d`; units `m`/`min`/`minute`, `h`/`hour`, `d`/`day`, `w`/`week`, whitespace ignored, a trailing `s` trimmed). A calendar window is then `[until - window, until)`. A count window takes the newest N delivery attempts with `start < until`. A bare calendar date is not accepted, and a future instant is a 400. Omitted, behaviour is unchanged: nothing is excluded for falling at or after now. Reviewer provisional counts and the other lookbacks stay measured against the scan's now, not against `until`, so a window that ends 30 or more days before now reports `provisional: 0` for reviewers.
 
 `{role}` is `implementers`, `reviewers` or `pilots`; `orchestrators` is refused as an unknown role since [ORB-23582]. `model` is the literal `model unknown` for an unknown model. It may be omitted when the crew has one row, and is required when it has several. `effort` (a wire name, `provider_default` for a null effort, or `unknown`) narrows a crew-and-model selection that names several rows to one model-and-effort row.
 
 **Scorecard** answers:
 
-- `role`, `window`, `requested_window`, `since`, `until`, `min_support`, `execution`, `computed_at`, `cache_ttl_seconds`, `tasks_scanned`. `window` is the window served: `all` is requested as `all` and served as `90d`; `window_attempts` is a count window's size (null for a calendar window). `since` and `until` are the served bounds as RFC 3339 UTC with second precision, after clamping `since` so it is not after a set `until`. When `until` was omitted, `until` is the instant used as now and it is not an exclusive filter;
+- `role`, `window`, `requested_window`, `since`, `until`, `min_support`, `execution`, `reviews` (Reviewers only), `computed_at`, `cache_ttl_seconds`, `tasks_scanned`. `window` is the window served: `all` is requested as `all` and served as `90d`; `window_attempts` is a count window's size (null for a calendar window). `since` and `until` are the served bounds as RFC 3339 UTC with second precision, after clamping `since` so it is not after a set `until`. When `until` was omitted, `until` is the instant used as now and it is not an exclusive filter;
 - `status`: `ok`, or `not_computed` while a role's track has not landed. A `not_computed` role still returns its `terms`, with empty `rows`.
 - `unit` (label of the role's unit);
 - `fleet_average`, over the judged rows;
@@ -745,6 +747,7 @@ Errors are 400 for:
 - an unknown role or window;
 - a zero `min_support`;
 - an `execution` other than `managed`, `all` or `interactive`;
+- a `reviews` other than `all`, `gate` or `sweep`;
 - a malformed `until`, or one in the future;
 - a detail request without `crew`, naming a row the window does not contain, or naming several rows without the `model`/`effort` needed to pick one.
 

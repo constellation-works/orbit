@@ -6,7 +6,7 @@ use std::time::Duration;
 use super::fact::SCAN_DAYS;
 use super::{
     AgentFacts, AgentQuery, COUNT_WINDOWS, DEFAULT_MIN_SUPPORT, DEFAULT_WINDOW, ExecutionScope,
-    WINDOWS, WindowSpan,
+    ReviewScope, WINDOWS, WindowSpan,
 };
 
 impl AgentQuery {
@@ -42,6 +42,7 @@ impl AgentQuery {
             span,
             min_support,
             execution: ExecutionScope::Managed,
+            reviews: ReviewScope::All,
             until: None,
         })
     }
@@ -61,6 +62,28 @@ impl AgentQuery {
                 ))
             })?;
         Ok(self)
+    }
+
+    /// Narrow the reviewers scorecard to `gate` settlements or `sweep`
+    /// review jobs; `all` (the default when omitted) counts both.
+    pub fn with_reviews(mut self, reviews: Option<&str>) -> Result<Self, OrbitError> {
+        let Some(name) = reviews.map(str::trim).filter(|name| !name.is_empty()) else {
+            return Ok(self);
+        };
+        self.reviews = ReviewScope::ALL
+            .into_iter()
+            .find(|scope| scope.as_str() == name)
+            .ok_or_else(|| {
+                OrbitError::InvalidInput(format!(
+                    "reviews must be one of all, gate or sweep; got '{name}'"
+                ))
+            })?;
+        Ok(self)
+    }
+
+    /// Which reviewer work the reviewers scorecard counts.
+    pub fn reviews(&self) -> ReviewScope {
+        self.reviews
     }
 
     /// Which executions implementer metrics count.

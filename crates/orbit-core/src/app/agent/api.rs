@@ -121,6 +121,10 @@ pub(super) fn role_header(
     let spec = role::spec(role);
     let mut payload = query.header(facts, window, cache_ttl);
     payload["role"] = json!(role.as_str());
+    if role == AgentRole::Reviewers {
+        // Which reviewer work the rows, units and fleet average count.
+        payload["reviews"] = json!(query.reviews.as_str());
+    }
     payload["effort_breakdown"] = json!(orbit_runtime::engine::agent_effort_usage(
         facts
             .invocations
@@ -159,7 +163,13 @@ pub fn agent_scorecard(
     let (fleet_average, scored) = match spec.rows {
         Some(rows) => score::score(
             spec.terms,
-            rows(facts, window, query.min_support, query.execution),
+            rows(
+                facts,
+                window,
+                query.min_support,
+                query.execution,
+                query.reviews,
+            ),
             query.min_support,
         ),
         None => (None, Vec::new()),
@@ -355,7 +365,13 @@ fn agent_detail_for_surface(
     let (fleet_average, scored) = match spec.rows {
         Some(rows) => score::score(
             spec.terms,
-            rows(facts, window, query.min_support, query.execution),
+            rows(
+                facts,
+                window,
+                query.min_support,
+                query.execution,
+                query.reviews,
+            ),
             query.min_support,
         ),
         None => (None, Vec::new()),
