@@ -421,7 +421,7 @@ fn stat<'a>(row: &'a Value, key: &str) -> &'a Value {
 /// them; a review job earns its CONFIRMED findings and is charged its
 /// REJECTED ones; rejecting more without being right never raises a score; a
 /// `review_missed` regression filed weeks after the accepting review still
-/// lowers that row; and reviews younger than the 14-day lookback are
+/// lowers that row; and gate reviews at or after the 14-day cutoff are
 /// provisional per row and in total.
 #[test]
 fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() {
@@ -826,14 +826,15 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             assert_eq!(stat(vega, "accepts_often"), &json!(false), "{vega}");
             assert_eq!(stat(vega, "median_review_minutes"), &json!(10));
 
-            // Provisional: reviews younger than 14 days, per row and in total.
+            // Provisional: gate reviews at or after the 14-day cutoff, per
+            // row and in total. Review-job units never count as provisional.
             assert_eq!(
                 lyra["provisional"], 4,
                 "the reviews 20 and 40 days ago are past the lookback: {lyra}"
             );
             assert_eq!(vega["provisional"], 4);
-            assert_eq!(orion["provisional"], 1);
-            assert_eq!(scorecard["provisional"], 9, "{scorecard}");
+            assert_eq!(orion["provisional"], 0);
+            assert_eq!(scorecard["provisional"], 8, "{scorecard}");
             let recent = reviewers(&facts, "24h");
             assert_eq!(
                 (
@@ -842,7 +843,7 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
                 ),
                 (&json!(4), &json!(4))
             );
-            assert_eq!(recent["provisional"], 9);
+            assert_eq!(recent["provisional"], 8);
             let quiet = reviewers(&facts, "1h");
             assert_eq!(
                 (
@@ -1335,6 +1336,10 @@ fn reviewer_scorecard_separates_gate_settlements_from_sweep_jobs() {
 
             let all = scoped("all");
             assert_eq!(all["reviews"], "all", "{all}");
+            assert_eq!(all["provisional"], 2, "{all}");
+            assert_eq!(row(&all, "sol")["provisional"], 0, "{all}");
+            assert_eq!(row(&all, "vega")["provisional"], 2, "{all}");
+            assert_eq!(row(&all, "sol")["counts"]["findings_held"], 3, "{all}");
             assert_eq!(crews(&all), vec!["sol", "vega"], "{all}");
             assert_eq!(
                 (&row(&all, "sol")["rank"], &row(&all, "vega")["rank"]),
@@ -1344,6 +1349,7 @@ fn reviewer_scorecard_separates_gate_settlements_from_sweep_jobs() {
 
             let gate = scoped("gate");
             assert_eq!(gate["reviews"], "gate", "{gate}");
+            assert_eq!(gate["provisional"], 2, "{gate}");
             assert_eq!(
                 crews(&gate),
                 vec!["vega"],
@@ -1366,12 +1372,15 @@ fn reviewer_scorecard_separates_gate_settlements_from_sweep_jobs() {
 
             let sweep = scoped("sweep");
             assert_eq!(sweep["reviews"], "sweep", "{sweep}");
+            assert_eq!(sweep["provisional"], 0, "{sweep}");
             assert_eq!(
                 crews(&sweep),
                 vec!["sol"],
                 "the gate-only row is excluded: {sweep}"
             );
             let sol = row(&sweep, "sol");
+            assert_eq!(sol["provisional"], 0, "{sol}");
+            assert_eq!(sol["counts"]["findings_held"], 3, "{sol}");
             assert_eq!(
                 (
                     &sol["units"],

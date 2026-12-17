@@ -618,6 +618,22 @@ fn reviewer_miss_lookback_leaves_settled_reviews_in_a_30d_window() {
     recent_review.reviewer.model = Some("review-model".into());
     recent.reviews.push(recent_review);
 
+    let cutoff = now - chrono::Duration::days(14);
+    let boundary_tasks: Vec<_> = [
+        ("at-cutoff", cutoff),
+        ("before-cutoff", cutoff - chrono::Duration::seconds(1)),
+    ]
+    .into_iter()
+    .map(|(id, at)| {
+        let mut task = minimal_task(id, at);
+        let mut review = review_of(id, None, at, ReviewVerdict::Accept);
+        review.reviewer.crew = Some("review-crew".into());
+        review.reviewer.model = Some("review-model".into());
+        task.reviews.push(review);
+        task
+    })
+    .collect();
+
     let regression = RegressionLink {
         culprit: "recent-review".into(),
         regressing: "reviewer-lookback-regression".into(),
@@ -630,7 +646,9 @@ fn reviewer_miss_lookback_leaves_settled_reviews_in_a_30d_window() {
             sites: Vec::new(),
         },
     };
-    let mut facts = scan_tasks(now, vec![settled, recent]);
+    let mut tasks = vec![settled, recent];
+    tasks.extend(boundary_tasks);
+    let mut facts = scan_tasks(now, tasks);
     let (charges, _) = attribution::attribute(&facts.tasks, std::slice::from_ref(&regression), &[]);
     facts.charges = charges;
     facts.regressions.push(regression);
@@ -642,8 +660,22 @@ fn reviewer_miss_lookback_leaves_settled_reviews_in_a_30d_window() {
         Duration::ZERO,
     );
     let mixed = model_row(&scorecard_30d, "review-model");
-    assert_eq!(mixed["units"], json!(2), "{scorecard_30d}");
-    assert_eq!(mixed["provisional"], json!(1), "{scorecard_30d}");
+    assert_eq!(mixed["units"], json!(4), "{scorecard_30d}");
+    assert_eq!(mixed["provisional"], json!(2), "{scorecard_30d}");
+    let gate = agent_scorecard(
+        &facts,
+        AgentRole::Reviewers,
+        &AgentQuery::parse(Some("30d"), Some(1))
+            .unwrap()
+            .with_reviews(Some("gate"))
+            .unwrap(),
+        Duration::ZERO,
+    );
+    assert_eq!(
+        model_row(&gate, "review-model")["provisional"],
+        json!(2),
+        "{gate}"
+    );
     assert!(mixed["counts"]["missed_regressions"].as_f64().unwrap() > 0.0);
     assert!(mixed["per_100"]["missed_regressions"].is_number());
 
