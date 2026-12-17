@@ -57,12 +57,17 @@ warning also appears on the task board row and in the detail view.
 `merge_settlement_refused` reads the refusal that the external-merge sweep recorded in
 the task's history. `detail.code` says why the merged PR did not settle the task:
 
-- `unmet_criteria_held`: an unmet-criteria hold. Approve the task, or accept an eligible
-  partial shortfall, then settle it.
+- `unmet_criteria_held`: for an eligible review task, approval or acceptance of an eligible
+  partial shortfall completes the task. If the unmet-criteria report is unreadable, inspect
+  it before approving or returning the task to work. If a protected handed-off claim holds
+  the task, inspect the claim and recover it with `orbit task recover-claim`. Retry settlement
+  only after the hold clears and while the task remains eligible (`blocked`, `in-progress`,
+  `review` or `backlog`).
 - `unverified_merged_head`: the merged PR head could not be verified against the
   published head, the reviewed head or a clean base refresh. Review the merged PR with
-  `gh pr view`, then approve or settle it.
-- `settlement_refused`: another refusal. Resolve it, then run `orbit task settle-merged <id>`.
+  `gh pr view`, then approve the task to complete it or settle it while it remains eligible.
+- `settlement_refused`: another refusal. Resolve it, then retry with
+  `orbit task settle-merged <id>` only while the task remains eligible for settlement.
 
 Use `review_delivery_stalled` for a PR that is still open and not landing. This kind
 means the PR has already merged.
