@@ -132,6 +132,25 @@ fn next_action(
             }
             next
         }
+        MergeSettlementRefusalCode::UnverifiedMergedHead
+            if refusal.reason.contains("reconcile_review is required") =>
+        {
+            AttentionNext {
+                summary: concat!(
+                    "Inspect and reconcile the merged head on the owner ",
+                    "before completing the protected handoff",
+                )
+                .into(),
+                tool: None,
+                input: None,
+                command: format!(
+                    "orbit --workspace '{}' task reconcile-review inspect {}",
+                    subject.workspace.id, subject.task.id
+                ),
+                needs: Vec::new(),
+                also: vec![subject.show_next()],
+            }
+        }
         MergeSettlementRefusalCode::UnverifiedMergedHead => AttentionNext {
             summary: format!(
                 "Review merged PR #{} at head {} before approving or settling",
