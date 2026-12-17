@@ -385,6 +385,11 @@ pub struct ClaimWorkerUpdate {
     pub status: Option<TaskStatus>,
     pub expected_status: Option<TaskStatus>,
     pub status_note: Option<String>,
+    /// Structured candidate-resume outcome recorded by the claimed leaf's
+    /// `candidate_resume` step. Verified against the claim's bound run on the
+    /// owner and recorded on `candidate_resume` task history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_resume: Option<Box<orbit_types::task::CandidateResumeDecision>>,
 }
 
 /// Recovery disposition for a stopped landing attempt.

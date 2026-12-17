@@ -203,7 +203,7 @@ The requeue returns the task to the backlog. Its next claim is a new owner admis
 
 The same requeue applies to any claimed leaf that failed or escalated with a committed candidate, such as a final recovery that escalated a review finding.
 
-- The claim's settlement records that candidate on the owner's task as a `claim_candidate_kept` history event (`orbit task show <task>`).
+- The claim's settlement records that candidate on the owner's task as a `claim_candidate_kept` history event (`orbit task show <task>`), carrying both the human note and an additive typed `decision` (`kind: claim_candidate_kept`; pre-change entries omit `decision` and remain readable).
 - The event names the commit, its branch, its durable ref or pull request, the leaf run and its machine, and the step the leaf stopped at.
 - A leaf that failed before it committed keeps nothing and records no event.
 - Without `--discard-candidate`, the requeue reports the candidate it resumes: `Resumes ... at <head>.` in text, or `resumes` with `source: claim` in JSON.

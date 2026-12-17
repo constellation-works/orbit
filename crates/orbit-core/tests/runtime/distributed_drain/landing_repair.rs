@@ -19,6 +19,8 @@
 //! claimed output carries, and the pipeline resumes after that step, as the
 //! no-diff fixture does. Every other step is the shipped one.
 
+#[path = "landing_repair_history.rs"]
+mod history_evidence;
 #[path = "owner_repair_fallback.rs"]
 mod owner_fallback;
 #[path = "requeued_claim.rs"]
@@ -853,6 +855,14 @@ fn an_owner_landing_refusal_shows_the_human_reason_not_the_diagnostic() {
 /// with every counted stop's evidence.
 fn a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_blocked() {
     use orbit_engine::HandoffLandingStep;
+    use orbit_types::task::{
+        CANDIDATE_RESUME_EVENT, CLAIM_CANDIDATE_KEPT_EVENT, CandidateResumeDecision,
+        CandidateResumeOutcome, CandidateResumeTrigger, ClaimCandidateKept, LandingRepairEvidence,
+        LandingRepairLinkStatus, TaskHistoryEntry, correlate_landing_repairs,
+    };
+    use orbit_types::workflow::handoff::{
+        LANDING_REPAIR_EXHAUSTED_EVENT, LANDING_REPAIR_REQUEUED_EVENT,
+    };
     const SIGNATURE: &str = "error[E0425]: cannot find value `delivered` in this scope";
     let reason = |stop: usize| {
         format!(
@@ -868,12 +878,23 @@ fn a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_b
         .expect("landing context")
         .automatic_repair_spent
     };
+    let show_history = |owner: &OwnerLocal, task: &str| -> (Vec<Value>, Vec<TaskHistoryEntry>) {
+        let shown = orbit_core::adapter::tool_execution::run_tool(
+            &owner.pair.wire.owner,
+            "orbit.task.show",
+            json!({"id": task, "fields": ["history"]}),
+        )
+        .expect("orbit.task.show history projection");
+        let raw = shown["history"].as_array().expect("task history").clone();
+        let typed: Vec<TaskHistoryEntry> =
+            serde_json::from_value(Value::Array(raw.clone())).expect("typed task history");
+        (raw, typed)
+    };
     let requeues = |owner: &OwnerLocal, task: &str| {
-        owner.pair.owner_task(task)["history"]
-            .as_array()
-            .expect("task history")
+        show_history(owner, task)
+            .1
             .iter()
-            .filter(|event| event["event"] == "landing_repair_requeued")
+            .filter(|event| event.event == LANDING_REPAIR_REQUEUED_EVENT)
             .count()
     };
 
@@ -892,10 +913,12 @@ fn a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_b
     assert!(spent(&owner, &task), "the repair claim spent the repair");
 
     let mut stopped = owner.claim_of(&repair);
+    let mut producing_run = repair.clone();
     let mut leaves = 2;
+    let mut expected_attempts: Vec<(String, String, String, String, String, String)> = Vec::new();
     for stop in 2..=3 {
         let kept = owner.accepted_candidate(&stopped);
-        owner.stop_landing(
+        let requeued_handoff = owner.stop_landing(
             &task,
             HandoffLandingStep::StopForRequeue,
             &owner_landing_refusal(&reason(stop), "requeue-sentinel"),
@@ -907,6 +930,79 @@ fn a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_b
             "a spent repair's candidate failure returns the task: stop {stop}"
         );
         assert_eq!(requeues(&owner, &task), stop - 1, "stop {stop}");
+
+        // Existing task history read exposes typed requeue + kept-candidate
+        // evidence without note parsing, while keeping notes and showing the
+        // attempt is still only queued before a repair actually resumes it.
+        let (raw_before, history_before) = show_history(&owner, &task);
+        let requeued_entry = history_before
+            .iter()
+            .rev()
+            .find(|entry| entry.event == LANDING_REPAIR_REQUEUED_EVENT)
+            .expect("landing_repair_requeued entry");
+        let requeued_evidence = LandingRepairEvidence::requeued_from_entry(requeued_entry)
+            .expect("typed landing_repair_requeued decision");
+        assert_eq!(requeued_evidence.handoff_id, requeued_handoff);
+        assert_eq!(requeued_evidence.claim_id, stopped);
+        assert_eq!(requeued_evidence.machine_id, OWNER);
+        assert_eq!(requeued_evidence.failed_head_sha, kept);
+        assert_eq!(
+            requeued_evidence.producing_run_id.as_deref(),
+            Some(producing_run.as_str())
+        );
+        assert!(
+            requeued_evidence.cause.contains(SIGNATURE)
+                && requeued_evidence.cause.contains(&format!("stop {stop}"))
+                && !requeued_evidence.cause.contains("requeue-sentinel")
+                && !requeued_evidence.cause.contains("owner_landing_refusal"),
+            "bounded cause carries the failure without diagnostic sentinel: {:?}",
+            requeued_evidence.cause
+        );
+        assert_eq!(requeued_evidence.attempt, (stop - 1) as u32);
+        assert_eq!(requeued_evidence.budget, 2);
+        assert!(
+            requeued_entry
+                .note
+                .as_deref()
+                .is_some_and(|note| note.contains(SIGNATURE)),
+            "existing prose note stays intact"
+        );
+        let kept_entry = history_before
+            .iter()
+            .rev()
+            .find(|entry| entry.event == CLAIM_CANDIDATE_KEPT_EVENT)
+            .expect("claim_candidate_kept entry");
+        let kept_evidence =
+            ClaimCandidateKept::from_entry(kept_entry).expect("typed claim_candidate_kept");
+        assert_eq!(kept_evidence.claim_id, stopped);
+        assert_eq!(kept_evidence.head_sha, kept);
+        assert_eq!(
+            kept_evidence.source_run_id.as_deref(),
+            Some(producing_run.as_str())
+        );
+        assert_eq!(
+            kept_evidence.handoff_id.as_deref(),
+            Some(requeued_handoff.as_str())
+        );
+        assert!(
+            kept_evidence.landing_stop.as_deref().is_some_and(
+                |cause| cause.contains(SIGNATURE) && !cause.contains("requeue-sentinel")
+            ),
+            "{kept_evidence:?}"
+        );
+        assert!(
+            kept_entry
+                .note
+                .as_deref()
+                .is_some_and(|note| note.contains(&kept)),
+            "kept_candidate note stays intact"
+        );
+        let links_before = correlate_landing_repairs(&history_before);
+        assert_eq!(links_before.len(), stop - 1, "{raw_before:#?}");
+        let latest_before = links_before.last().expect("latest queued requeue");
+        assert_eq!(latest_before.status, LandingRepairLinkStatus::Queued);
+        assert_eq!(latest_before.repair_run_id, None);
+        assert!(!latest_before.is_complete_link());
 
         let next = owner.handed_off_leaf(|checkout, resumed| {
             assert_eq!(resumed["outcome"], "resumed_repaired", "{resumed}");
@@ -934,10 +1030,86 @@ fn a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_b
             "the kept candidate carries the stop: {carried}"
         );
         assert!(spent(&owner, &task), "a requeued run has spent the repair");
-        stopped = owner.claim_of(&next);
+
+        let next_claim = owner.claim_of(&next);
+        let (_, history_after) = show_history(&owner, &task);
+        let resume_entry = history_after
+            .iter()
+            .rev()
+            .find(|entry| entry.event == CANDIDATE_RESUME_EVENT)
+            .expect("proven claimed candidate_resume entry");
+        let resume_decision = CandidateResumeDecision::from_entry(resume_entry)
+            .expect("typed candidate_resume decision");
+        assert_eq!(
+            resume_decision.outcome,
+            CandidateResumeOutcome::ResumedRepaired
+        );
+        assert_eq!(
+            resume_decision.repair_trigger,
+            Some(CandidateResumeTrigger::Landing)
+        );
+        assert!(resume_decision.landing_repair);
+        assert_eq!(resume_decision.run_id.as_deref(), Some(next.as_str()));
+        assert_eq!(
+            resume_decision.claim_id.as_deref(),
+            Some(next_claim.as_str())
+        );
+        assert_eq!(resume_decision.machine_id.as_deref(), Some(OWNER));
+        assert_eq!(resume_decision.source_head_sha, kept);
+        assert_eq!(
+            resume_decision.source_run_id.as_deref(),
+            Some(producing_run.as_str())
+        );
+        assert_eq!(
+            resume_decision.source_claim_id.as_deref(),
+            Some(stopped.as_str())
+        );
+        assert_eq!(
+            resume_decision.source_handoff_id.as_deref(),
+            Some(requeued_handoff.as_str())
+        );
+        assert!(
+            resume_entry
+                .note
+                .as_deref()
+                .is_some_and(|note| note.contains("resumed_repaired") && note.contains(&next)),
+            "existing resume prose note stays intact"
+        );
+
+        expected_attempts.push((
+            requeued_handoff,
+            stopped.clone(),
+            kept,
+            producing_run,
+            next.clone(),
+            next_claim.clone(),
+        ));
+        let links_after = correlate_landing_repairs(&history_after);
+        assert_eq!(links_after.len(), expected_attempts.len());
+        for (idx, (handoff_id, claim_id, head_sha, prod_run, repair_run, repair_claim)) in
+            expected_attempts.iter().enumerate()
+        {
+            let link = &links_after[idx];
+            assert!(link.is_complete_link(), "attempt {} linked", idx + 1);
+            assert_eq!(link.status, LandingRepairLinkStatus::Linked);
+            assert_eq!(link.requeue.attempt, (idx + 1) as u32);
+            assert_eq!(&link.requeue.handoff_id, handoff_id);
+            assert_eq!(&link.requeue.claim_id, claim_id);
+            assert_eq!(&link.requeue.failed_head_sha, head_sha);
+            assert_eq!(
+                link.requeue.producing_run_id.as_deref(),
+                Some(prod_run.as_str())
+            );
+            assert_eq!(link.repair_run_id.as_deref(), Some(repair_run.as_str()));
+            assert_eq!(link.repair_claim_id.as_deref(), Some(repair_claim.as_str()));
+            assert_eq!(link.repair_trigger, Some(CandidateResumeTrigger::Landing));
+        }
+
+        stopped = next_claim;
+        producing_run = next;
     }
 
-    owner.stop_landing(
+    let exhausted_handoff = owner.stop_landing(
         &task,
         HandoffLandingStep::StopForRequeue,
         &owner_landing_refusal(&reason(4), "budget-sentinel"),
@@ -959,6 +1131,34 @@ fn a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_b
     assert!(
         !comments.contains("sentinel"),
         "the blocked comment carries no diagnostic: {comments}"
+    );
+    let (_, final_history) = show_history(&owner, &task);
+    let exhausted_entry = final_history
+        .iter()
+        .rev()
+        .find(|entry| entry.event == LANDING_REPAIR_EXHAUSTED_EVENT)
+        .expect("landing_repair_exhausted entry");
+    let exhausted = LandingRepairEvidence::exhausted_from_entry(exhausted_entry)
+        .expect("typed landing_repair_exhausted decision");
+    assert_eq!(exhausted.handoff_id, exhausted_handoff);
+    assert_eq!(exhausted.claim_id, stopped);
+    assert_eq!(exhausted.failed_head_sha, blocked_candidate);
+    assert_eq!(
+        exhausted.producing_run_id.as_deref(),
+        Some(producing_run.as_str())
+    );
+    assert!(
+        exhausted.cause.contains("stop 4")
+            && !exhausted.cause.contains("budget-sentinel")
+            && !exhausted.cause.contains("owner_landing_refusal"),
+        "{exhausted:?}"
+    );
+    assert_eq!(exhausted.attempt, 3);
+    assert_eq!(exhausted.budget, 2);
+    assert_eq!(
+        correlate_landing_repairs(&final_history).len(),
+        2,
+        "repeated attempts stay separated and exhaustion adds no false link"
     );
     let pass = owner.pair.pass(&owner.drain);
     assert!(pass["error"].is_null(), "{pass}");

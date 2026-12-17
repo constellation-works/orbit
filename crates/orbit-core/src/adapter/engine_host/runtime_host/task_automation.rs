@@ -218,12 +218,38 @@ pub(super) fn apply_task_automation_update(
                 .collect::<Vec<_>>()
                 .join("\n")
         });
+        let candidate_resume = match (update.status_event.as_deref(), update.status_decision) {
+            (
+                Some(orbit_types::task::CANDIDATE_RESUME_EVENT),
+                Some(orbit_types::task::TaskDecision::CandidateResume(mut resume)),
+            ) => {
+                let binding = owner.binding();
+                if resume
+                    .run_id
+                    .as_deref()
+                    .is_some_and(|run| run != binding.bound_run_id)
+                {
+                    return Err(OrbitError::PolicyDenied(
+                        "worker run binding mismatch".into(),
+                    ));
+                }
+                resume.run_id = Some(binding.bound_run_id.clone());
+                resume.claim_id = Some(binding.claim_id.clone());
+                resume.machine_id = Some(binding.execution.machine_id.clone());
+                Some(Box::new(resume))
+            }
+            _ => None,
+        };
         let worker_update = orbit_store::contract::ClaimWorkerUpdate {
             status: update.status,
             plan: update.plan,
             context_files: update.context_files,
             external_refs: update.external_refs,
-            status_note: update.status_note,
+            status_note: update
+                .status_note
+                .as_deref()
+                .map(orbit_common::security::redaction::redact_all),
+            candidate_resume,
             evidence: orbit_store::contract::ClaimEvidence {
                 summary: update.execution_summary,
                 comment,

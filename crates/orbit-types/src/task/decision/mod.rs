@@ -18,6 +18,7 @@ mod code_scanning;
 mod crew_assignment;
 mod desktop;
 mod finding_verification;
+mod landing_repair;
 mod publication;
 mod record;
 mod recovery;
@@ -49,6 +50,11 @@ pub use finding_verification::{
     FINDING_VERIFICATION_ACTOR, FINDING_VERIFICATION_SCHEMA_VERSION, FINDING_VERIFIED_EVENT,
     FindingEvidence, FindingRejection, FindingVerdict, FindingVerification, RejectionReason,
     VerdictConfidence, VerdictSource, VerifierVerdict,
+};
+pub use landing_repair::{
+    CandidateResumeDecision, CandidateResumeOutcome, CandidateResumeTrigger, ClaimCandidateKept,
+    LandingRepairEvidence, LandingRepairLink, LandingRepairLinkStatus,
+    MAX_LANDING_REPAIR_CAUSE_CHARS, bounded_landing_repair_cause, correlate_landing_repairs,
 };
 pub use publication::{
     PublicationHistoryError, PublicationProofContainer, PublicationProofValue,

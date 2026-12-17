@@ -1,6 +1,9 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::InterruptedReview;
-use orbit_types::task::{CANDIDATE_RESUME_EVENT, Task};
+use orbit_types::task::{
+    CANDIDATE_RESUME_EVENT, CandidateResumeDecision, CandidateResumeOutcome,
+    CandidateResumeTrigger, Task, TaskDecision,
+};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -8,7 +11,7 @@ use super::{
     COMPLETED_IMPLEMENTATION_STEPS, Candidate, Fresh, MAX_REPAIR_OUTPUT_BYTES, Outcome,
     REVIEW_VERDICT_STEP,
 };
-use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
+use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::vcs::git::{
     git_command_success, git_output, git_run, git_success, timeout_recovery_error,
 };
@@ -135,16 +138,19 @@ pub(super) fn resume(
     let interrupted = match &candidate.interrupted_review {
         Some(review) => Some((
             review,
-            match &review.repair_ref {
-                Some(repair_ref) => locate_review_repair(
+            match (&review.repair_ref, candidate.run_id.as_deref()) {
+                (Some(repair_ref), Some(source_run_id)) => locate_review_repair(
                     process_env,
                     workspace_path,
                     &candidate.head_sha,
-                    &candidate.run_id,
+                    source_run_id,
                     repair_ref,
                     review.repair_commit.as_deref(),
                 )?,
-                None => Err("the reviewer left no uncommitted repair to keep".to_string()),
+                (Some(_), None) => {
+                    Err("the stopped review carried no producing run id".to_string())
+                }
+                (None, _) => Err("the reviewer left no uncommitted repair to keep".to_string()),
             },
         )),
         None => None,
@@ -223,7 +229,8 @@ pub(super) fn resume(
                 "Run '{}' failed at step '{}' before `commit`, so this candidate is an \
                  unfinished implementation. Finish the task from the applied changes; a clean \
                  apply or a passing check does not make it complete.",
-                candidate.run_id, candidate.failed_step_id
+                candidate.display_run_id(),
+                candidate.failed_step_id
             ),
         })));
     }
@@ -360,10 +367,23 @@ fn candidate_available(
     git_command_success(process_env, workspace_path, &["cat-file", "-e", &object])
 }
 
-/// Write the outcome to the task's history.
-pub(super) fn record<H: RunLifecycle + ?Sized>(
+/// Write the outcome to the task's history (existing prose note plus typed
+/// [`TaskDecision::CandidateResume`] evidence).
+pub(super) fn record<H: RunLifecycle + ReviewGate + ?Sized>(
     host: &H,
     task: &Task,
+    run_id: &str,
+    candidate: &Candidate,
+    outcome: &Outcome,
+) -> Result<(), OrbitError> {
+    record_for_task(host, &task.id, run_id, candidate, outcome)
+}
+
+/// Write the outcome for `task_id` to the task's history, used on both
+/// owner-local runs and bound claimed leaves.
+pub(super) fn record_for_task<H: RunLifecycle + ReviewGate + ?Sized>(
+    host: &H,
+    task_id: &str,
     run_id: &str,
     candidate: &Candidate,
     outcome: &Outcome,
@@ -382,20 +402,80 @@ pub(super) fn record<H: RunLifecycle + ?Sized>(
     let note = format!(
         "{}: run={run_id}, {claim}source_run={}, source_branch={}, source_sha={}{detail}",
         outcome_name(outcome),
-        candidate.run_id,
+        candidate.display_run_id(),
         candidate.branch,
         candidate.head_sha,
     );
+    let decision = typed_resume_decision(host.local_machine_id(), run_id, candidate, outcome);
     host.apply_task_automation_update(
-        &task.id,
+        task_id,
         TaskAutomationUpdate {
             status_event: Some(CANDIDATE_RESUME_EVENT.to_string()),
             status_note: Some(note),
+            status_decision: Some(TaskDecision::CandidateResume(decision)),
             ..TaskAutomationUpdate::default()
         },
     )?;
-    tracing::info!(target: "orbit_engine::executor::automation::vcs::candidate_resume", task_id = %task.id, run_id, outcome = outcome_name(outcome), "candidate resume");
+    tracing::info!(
+        target: "orbit_engine::executor::automation::vcs::candidate_resume",
+        task_id = %task_id,
+        run_id,
+        outcome = outcome_name(outcome),
+        "candidate resume"
+    );
     Ok(())
+}
+
+fn typed_resume_decision(
+    machine_id: Option<String>,
+    run_id: &str,
+    candidate: &Candidate,
+    outcome: &Outcome,
+) -> CandidateResumeDecision {
+    let (typed_outcome, repair_trigger, fresh_reason_code) = match outcome {
+        Outcome::Fresh(reason) => (
+            CandidateResumeOutcome::Fresh,
+            None,
+            Some(reason.code.to_string()),
+        ),
+        Outcome::Carried => (CandidateResumeOutcome::ResumedCarried, None, None),
+        Outcome::Held => (CandidateResumeOutcome::ResumedHeld, None, None),
+        Outcome::Repair(repair) => (
+            CandidateResumeOutcome::ResumedRepaired,
+            Some(CandidateResumeTrigger::from_wire(
+                repair["trigger"].as_str().unwrap_or("unknown"),
+            )),
+            None,
+        ),
+    };
+    let non_empty = |value: &str| {
+        let trimmed = value.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    };
+    CandidateResumeDecision {
+        outcome: typed_outcome,
+        run_id: non_empty(run_id),
+        machine_id: machine_id.as_deref().and_then(non_empty),
+        claim_id: None,
+        repair_trigger,
+        fresh_reason_code,
+        source_head_sha: candidate.head_sha.clone(),
+        source_branch: non_empty(&candidate.branch),
+        source_run_id: candidate.run_id.as_deref().and_then(non_empty),
+        source_claim_id: candidate
+            .source_claim_id
+            .clone()
+            .or_else(|| candidate.claim.as_ref().map(|claim| claim.claim_id.clone())),
+        source_machine_id: candidate.source_machine_id.clone().or_else(|| {
+            candidate
+                .claim
+                .as_ref()
+                .map(|claim| claim.machine_id.clone())
+        }),
+        source_handoff_id: candidate.landing_handoff_id.clone(),
+        landing_repair: candidate.landing_stop.is_some()
+            || repair_trigger == Some(CandidateResumeTrigger::Landing),
+    }
 }
 
 pub(super) fn outcome_name(outcome: &Outcome) -> &'static str {
@@ -420,10 +500,14 @@ pub(super) fn output(outcome: &Outcome, candidate: Option<&Candidate>, base_sha:
         "reason": reason,
         "reason_code": reason_code,
         "repair": repair,
-        "source_run_id": candidate.map(|candidate| candidate.run_id.as_str()),
-        "source_machine_id": candidate
-            .and_then(|candidate| candidate.claim.as_ref())
-            .map(|claim| claim.machine_id.as_str()),
+        "source_run_id": candidate.and_then(|candidate| candidate.run_id.as_deref()),
+        "source_machine_id": candidate.and_then(|candidate| {
+            candidate
+                .claim
+                .as_ref()
+                .map(|claim| claim.machine_id.as_str())
+                .or(candidate.source_machine_id.as_deref())
+        }),
         "source_branch": candidate.map(|candidate| candidate.branch.as_str()),
         "source_sha": candidate.map(|candidate| candidate.head_sha.as_str()),
         "base_sha": base_sha,

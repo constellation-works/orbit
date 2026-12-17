@@ -11,12 +11,12 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::adopt::{Adoption, adopt_published_branch};
-use super::apply::{Applied, apply, outcome_name, output, record, resume, tail};
+use super::apply::{Applied, apply, outcome_name, output, record, record_for_task, resume, tail};
 use super::{
     Candidate, ClaimSource, ForeignRun, Fresh, MAX_REPAIR_OUTPUT_BYTES, Outcome, Preserved,
     REVIEW_VERDICT_STEP,
 };
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string, required_job_run_id,
 };
@@ -65,14 +65,9 @@ pub(in crate::executor::automation) fn candidate_resume<
             .get("claim_repair")
             .filter(|repair| repair.is_object())
         {
-            return claim_repair_resume(
-                &host.run_settings().execution.delivery,
-                repair,
-                &workspace_path,
-                &base_sha,
-            );
+            return claim_repair_resume(host, &run_id, task_id, repair, &workspace_path, &base_sha);
         }
-        return claimed_resume(host, input, task_id, &workspace_path, &base_sha);
+        return claimed_resume(host, input, &run_id, task_id, &workspace_path, &base_sha);
     }
     let task = host.get_task(task_id)?;
     if host.source_repair_admission(&run_id)?.is_some() {
@@ -127,17 +122,19 @@ pub(in crate::executor::automation) fn candidate_resume<
     // candidate to repair [ORB-18660].
     let preserved = match preserved {
         Preserved::Usable(mut candidate) if candidate.claim.is_some() => {
-            match held_decision(&host.get_task_history(&task.id)?, &candidate.run_id) {
-                Some(HeldDecision::Received) => {
-                    candidate.held = true;
-                    candidate.needs_review_repair = false;
+            if let Some(source_run_id) = candidate.run_id.clone() {
+                match held_decision(&host.get_task_history(&task.id)?, &source_run_id) {
+                    Some(HeldDecision::Received) => {
+                        candidate.held = true;
+                        candidate.needs_review_repair = false;
+                    }
+                    Some(HeldDecision::Findings) => {
+                        candidate.evidence_findings =
+                            Some(evidence_findings(host, &task, &source_run_id)?);
+                        candidate.needs_review_repair = false;
+                    }
+                    None => {}
                 }
-                Some(HeldDecision::Findings) => {
-                    candidate.evidence_findings =
-                        Some(evidence_findings(host, &task, &candidate.run_id)?);
-                    candidate.needs_review_repair = false;
-                }
-                None => {}
             }
             Preserved::Usable(candidate)
         }
@@ -172,10 +169,13 @@ pub(in crate::executor::automation) fn candidate_resume<
 }
 
 /// [ORB-14257] Resume the candidate the owner kept from the task's last
-/// claim. Nothing is written to the task: its history lives on the owner.
-fn claimed_resume<H: HostEnvironment + ?Sized>(
+/// claim. A bound claimed leaf records the proven resume outcome on the
+/// owner's task history through the host-only worker update channel; an
+/// unbound invocation (such as a standalone unit harness) writes nothing.
+fn claimed_resume<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
+    run_id: &str,
     task_id: &str,
     workspace_path: &Path,
     base_sha: &str,
@@ -204,6 +204,12 @@ fn claimed_resume<H: HostEnvironment + ?Sized>(
         base_sha,
         true,
     )?;
+    if host
+        .worker_claim()
+        .is_some_and(|claim| claim.task_id == task_id)
+    {
+        record_for_task(host, task_id, run_id, &candidate, &outcome)?;
+    }
     let mut resumed = output(&outcome, Some(&candidate), base_sha);
     let Some(pull_request) = &candidate.pull_request else {
         log_claimed_resume(task_id, &outcome, &candidate);
@@ -266,7 +272,7 @@ fn log_claimed_resume(task_id: &str, outcome: &Outcome, candidate: &Candidate) {
     tracing::info!(target: "orbit_engine::executor::automation::vcs::candidate_resume",
         task_id,
         outcome = outcome_name(outcome),
-        source_run_id = %candidate.run_id,
+        source_run_id = candidate.run_id.as_deref().unwrap_or("unknown"),
         "claimed candidate resume"
     );
 }
@@ -281,9 +287,16 @@ fn claim_candidate(preserved: &Value, claim: Option<ClaimSource>) -> Option<Cand
     let failed_step_id =
         input_string_field(preserved, "failed_step_id").unwrap_or_else(|| "handoff".to_string());
     let needs_review_repair = failed_step_id == REVIEW_VERDICT_STEP;
+    let source_claim_id = claim
+        .as_ref()
+        .map(|source| source.claim_id.clone())
+        .or_else(|| input_string_field(preserved, "source_claim_id"));
+    let source_machine_id = claim
+        .as_ref()
+        .map(|source| source.machine_id.clone())
+        .or_else(|| input_string_field(preserved, "source_machine_id"));
     Some(Candidate {
-        run_id: input_string_field(preserved, "source_run_id")
-            .unwrap_or_else(|| "an earlier claim".to_string()),
+        run_id: input_string_field(preserved, "source_run_id"),
         branch,
         head_sha,
         durable_ref: input_string_field(preserved, "durable_ref")
@@ -292,6 +305,9 @@ fn claim_candidate(preserved: &Value, claim: Option<ClaimSource>) -> Option<Cand
         needs_review_repair,
         held: false,
         claim,
+        source_claim_id,
+        source_machine_id,
+        landing_handoff_id: input_string_field(preserved, "landing_handoff_id"),
         published: preserved.get("published").and_then(Value::as_bool) == Some(true),
         pull_request: input_string_field(preserved, "pull_request"),
         pull_request_head: input_string_field(preserved, "pull_request_head"),
@@ -346,7 +362,7 @@ fn preserved_candidate<H: RunLifecycle + ReviewGate + ?Sized>(
         )));
     };
     let candidate = Candidate {
-        run_id: prior_run_id.clone(),
+        run_id: Some(prior_run_id.clone()),
         branch,
         head_sha: head_sha.clone(),
         // [ORB-14905] A hold carried its candidate to `origin` too, which
@@ -358,6 +374,9 @@ fn preserved_candidate<H: RunLifecycle + ReviewGate + ?Sized>(
             == Some(FailureHandoffDecision::BlockedReviewGate),
         held: false,
         claim: None,
+        source_claim_id: None,
+        source_machine_id: None,
+        landing_handoff_id: None,
         published: false,
         pull_request: None,
         pull_request_head: None,
@@ -417,7 +436,7 @@ fn held_candidate<H: RunLifecycle + ?Sized>(
         })
         .unwrap_or_default();
     let candidate = Candidate {
-        run_id: prior_run_id.to_string(),
+        run_id: Some(prior_run_id.to_string()),
         branch,
         head_sha: hold.candidate.commit,
         durable_ref: None,
@@ -425,6 +444,9 @@ fn held_candidate<H: RunLifecycle + ?Sized>(
         needs_review_repair: false,
         held: evidence_findings.is_none(),
         claim: None,
+        source_claim_id: None,
+        source_machine_id: None,
+        landing_handoff_id: None,
         published: false,
         pull_request: None,
         pull_request_head: None,
@@ -598,9 +620,13 @@ fn refuse_stale<H: RunLifecycle + ?Sized>(
     candidate: Candidate,
     recorded_spec: Option<Option<&str>>,
 ) -> Result<Preserved, OrbitError> {
-    let (run_id, head_sha) = (&candidate.run_id, &candidate.head_sha);
+    let head_sha = &candidate.head_sha;
+    let display_run_id = candidate.display_run_id();
     // The operator escape hatch: a discard recorded since that run began.
-    let source_started = host.get_job_run(run_id)?.map(|run| run.created_at);
+    let source_started = match candidate.run_id.as_deref() {
+        Some(run_id) => host.get_job_run(run_id)?.map(|run| run.created_at),
+        None => None,
+    };
     let discarded = host.get_task_history(&task.id)?.iter().any(|entry| {
         entry.event == CANDIDATE_DISCARDED_EVENT
             && source_started.is_none_or(|started| entry.at >= started)
@@ -608,14 +634,14 @@ fn refuse_stale<H: RunLifecycle + ?Sized>(
     if discarded {
         let reason = Fresh::new(
             "candidate_discarded",
-            format!("an operator discarded candidate {head_sha} from run '{run_id}'"),
+            format!("an operator discarded candidate {head_sha} from run '{display_run_id}'"),
         );
         return Ok(Preserved::Refused(candidate, reason));
     }
     if recorded_spec == Some(None) {
         let reason = Fresh::new(
             "spec_unrecorded",
-            format!("candidate {head_sha} from run '{run_id}' predates spec provenance"),
+            format!("candidate {head_sha} from run '{display_run_id}' predates spec provenance"),
         );
         return Ok(Preserved::Refused(candidate, reason));
     }
@@ -626,7 +652,7 @@ fn refuse_stale<H: RunLifecycle + ?Sized>(
         let reason = Fresh::new(
             "spec_changed",
             format!(
-                "the task's description or acceptance criteria changed since run '{run_id}' \
+                "the task's description or acceptance criteria changed since run '{display_run_id}' \
                  produced candidate {head_sha}"
             ),
         );
@@ -638,12 +664,15 @@ fn refuse_stale<H: RunLifecycle + ?Sized>(
 /// [ORB-14261] Resume the candidate a repair claim carries: the one whose
 /// owner landing stopped on its base. Unlike a kept candidate it must not be
 /// dropped, so a candidate that cannot be restored fails the leaf.
-fn claim_repair_resume(
-    process_env: &dyn VcsEnvironment,
+fn claim_repair_resume<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+    host: &H,
+    run_id: &str,
+    task_id: &str,
     repair: &Value,
     workspace_path: &Path,
     base_sha: &str,
 ) -> Result<Value, OrbitError> {
+    let process_env = &host.run_settings().execution.delivery;
     let (Some(branch), Some(head_sha)) = (
         input_string_field(repair, "branch"),
         input_string_field(repair, "head_sha"),
@@ -656,7 +685,7 @@ fn claim_repair_resume(
     let stopped = input_string_field(repair, "stop_evidence")
         .unwrap_or_else(|| "the owner's landing stopped on its base".to_string());
     let candidate = Candidate {
-        run_id: input_string_field(repair, "repairs_claim_id").unwrap_or_default(),
+        run_id: None,
         branch,
         head_sha,
         durable_ref: None,
@@ -664,11 +693,14 @@ fn claim_repair_resume(
         needs_review_repair: false,
         held: false,
         claim: None,
+        source_claim_id: input_string_field(repair, "repairs_claim_id"),
+        source_machine_id: None,
+        landing_handoff_id: input_string_field(repair, "handoff_id"),
         published: false,
         pull_request: None,
         pull_request_head: None,
         interrupted_review: None,
-        landing_stop: None,
+        landing_stop: Some(stopped.clone()),
         evidence_findings: None,
     };
     let outcome = match apply(
@@ -708,6 +740,12 @@ fn claim_repair_resume(
             )),
         })),
     };
+    if host
+        .worker_claim()
+        .is_some_and(|claim| claim.task_id == task_id)
+    {
+        record_for_task(host, task_id, run_id, &candidate, &outcome)?;
+    }
     tracing::info!(target: "orbit_engine::executor::automation::vcs::candidate_resume",
         head_sha = %candidate.head_sha,
         branch = %candidate.branch,
