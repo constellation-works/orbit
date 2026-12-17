@@ -39,7 +39,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | --- | --- | --- |
 | [Cloud Dispatch](./cloud-dispatch/1_overview.md) | Review the Copilot existing-PR recovery companion; the Claude phase 0 spike remains pending | claude |
 | [Context Index](./context-index/1_overview.md) | Decide from the [ORB-24866] to [ORB-24901] measurements whether to file §13 tasks 1–5 in ws_orbit-graph | claude |
-| [Eval Harness](./eval-harness/1_overview.md) | Daniel accepted every recommendation in 2_design.md §14; file build-order tasks 1 to 5 once he names the Q7 spend cap and confirms the Q2 box | claude |
+| [Eval Harness](./eval-harness/1_overview.md) | Run the replay spike ORB-38124 (build-order task 1) on dk-server-2; file tasks 2 to 5 from its verdict. Q2 is dk-server-2 and the Q7 pilot cap is $50 (2_design.md §14) | claude |
 | [Host Job Identity](./host-job-identity/1_overview.md) | The design owner reviews the draft and records approval on ORB-33904 before implementation. | daniel |
 | [Operator Command Form](./operator-command-form/1_overview.md) | Operator reviews and approves the design (ORB-33886) before any implementation is filed. | gemini |
 | [Orbit Hooks](./orbit-hook/1_overview.md) | Approve ORB-31611 (hook registry) once the blocking task-store migration is promoted. | codex |

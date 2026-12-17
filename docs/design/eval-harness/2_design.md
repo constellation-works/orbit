@@ -2,7 +2,7 @@
 title: "Eval Harness — Design"
 owner: claude
 created_date: 2026-11-14
-updated_date: 2026-12-11
+updated_date: 2026-12-17
 last_validated: 2026-12-11
 status: Draft
 feature: eval-harness
@@ -494,7 +494,7 @@ Not filed. Each line is one implementation task: outcome, then what it depends o
 
 ## 14. Open questions for Daniel
 
-**Decided (Daniel, 2026-11-14): the recommendation on every question, Q1 to Q8.** Two answers still need a value from him before the task that uses them: Q2 holds only if `dk-server-1` has idle capacity between pull windows, and Q7 needs the spend cap for the pilot. The questions and options stay below as the record of what was chosen.
+**Decided (Daniel, 2026-11-14): the recommendation on every question, Q1 to Q8, except Q2. Values settled 2026-12-17 [ORB-38124]:** Q2 is **(a) `dk-server-2`**, because `dk-server-1` is unreachable; and Q7's pilot cap is **$50 USD**. With replay on the box that also runs delivery drains, Q5's measurement of whether replay delays delivery is no longer optional. The questions and options stay below as the record of what was chosen.
 
 **Q1. Where does replay run?**
 - (a) A separate evaluation workspace over a second clone (§2).
@@ -546,6 +546,7 @@ Not filed. Each line is one implementation task: outcome, then what it depends o
 - [ORB-24887] — corrected the OS rule for candidate construction, so a candidate carries exactly `os:linux` and never a copied `os:` tag from another host (§1.3, §3.1, §3.3, §4, §6.1, §8.1, §8.2, §9).
 - [ORB-20006] — implemented the since-removed delivery-quality grader and, with it, the dispatch-time task scope blob in the run audit, the snapshot source in §3.3.
 - [ORB-29600] — documented both the local fast-forward `before_commit` and receipt-derived first-parent landing bases in §3.2.
+- [ORB-38124] — build-order task 1, the replay spike; filed with Q2 (`dk-server-2`) and Q7 ($50 pilot cap) settled (§14).
 - [ORB-29607] — corrected the live experiment bootstrap comparison in §6.3 and §10 to distinguish independent within-stratum arm resampling from replay's task-paired bootstrap.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
