@@ -486,23 +486,54 @@ fn short_fleet_dir_in(parents: &[PathBuf], fallback: &Path) -> TempDir {
 }
 
 /// Keep executable stubs off a potentially noexec socket mount.
+///
+/// The probe launch retries Linux `ETXTBSY`
+/// (`std::io::ErrorKind::ExecutableFileBusy`): a sibling test thread that
+/// `fork()`s while `probe` is still open for writing makes `execve`
+/// transiently fail, which must not misclassify an otherwise executable
+/// `TMPDIR`.
 fn executable_stub_dir() -> TempDir {
     use std::os::unix::fs::PermissionsExt;
+    let mut failures = Vec::new();
     for parent in [std::env::temp_dir(), PathBuf::from("/var/tmp")] {
-        let Ok(dir) = Builder::new().prefix("orbit-stub-").tempdir_in(parent) else {
-            continue;
+        let dir = match Builder::new().prefix("orbit-stub-").tempdir_in(&parent) {
+            Ok(dir) => dir,
+            Err(error) => {
+                failures.push(format!("{}: create stub dir: {error}", parent.display()));
+                continue;
+            }
         };
         let probe = dir.path().join("probe");
-        if fs::write(&probe, "#!/bin/sh\nexit 0\n").is_ok()
-            && fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)).is_ok()
-            && std::process::Command::new(&probe)
-                .status()
-                .is_ok_and(|s| s.success())
-        {
-            return dir;
+        if let Err(error) = fs::write(&probe, "#!/bin/sh\nexit 0\n") {
+            failures.push(format!("{}: write probe: {error}", probe.display()));
+            continue;
+        }
+        if let Err(error) = fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)) {
+            failures.push(format!("{}: chmod probe: {error}", probe.display()));
+            continue;
+        }
+        // The stub was just written; absorb the bounded parallel-fork
+        // `ETXTBSY` transient described in `orbit_common::test_process`.
+        #[cfg(target_os = "linux")]
+        let status = orbit_common::test_process::retry_executable_busy(|| {
+            std::process::Command::new(&probe).status()
+        });
+        #[cfg(not(target_os = "linux"))]
+        let status = std::process::Command::new(&probe).status();
+        match status {
+            Ok(status) if status.success() => return dir,
+            Ok(status) => {
+                failures.push(format!("{}: probe exited with {status}", probe.display()));
+            }
+            Err(error) => {
+                failures.push(format!("{}: probe exec: {error}", probe.display()));
+            }
         }
     }
-    panic!("missing capability: executable directory for fixture stubs");
+    panic!(
+        "missing capability: executable directory for fixture stubs ({})",
+        failures.join("; ")
+    );
 }
 
 pub(crate) fn host_row<'a>(list: &'a Value, name: &str) -> &'a Value {
