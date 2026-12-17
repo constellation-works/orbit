@@ -291,3 +291,113 @@ fn worktree_setup_holds_backlog_but_fails_in_progress_on_undelivered_dependency(
         },
     );
 }
+
+/// Counts the launches made under it, so a test can see which environment a
+/// Git command ran under.
+struct CountingEnv {
+    inner: orbit_common::Env,
+    launches: std::sync::atomic::AtomicUsize,
+}
+
+impl CountingEnv {
+    fn new() -> Self {
+        Self {
+            inner: orbit_common::Env::capture(),
+            launches: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn launches(&self) -> usize {
+        self.launches.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl orbit_engine::VcsEnvironment for CountingEnv {
+    fn command_inputs(&self) -> &orbit_common::Env {
+        self.launches
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        &self.inner
+    }
+
+    fn git_common_dir(&self, workspace: &Path) -> Result<PathBuf, OrbitError> {
+        orbit_engine::VcsEnvironment::git_common_dir(&self.inner, workspace)
+    }
+
+    fn native_git_within(
+        &self,
+        workspace: &Path,
+        args: &[&str],
+        deadline: Duration,
+    ) -> Result<orbit_common::fs::git::GitCommandOutput, OrbitError> {
+        orbit_engine::VcsEnvironment::native_git_within(&self.inner, workspace, args, deadline)
+    }
+
+    fn delivery_settings(&self) -> orbit_engine::DeliverySettings {
+        orbit_engine::VcsEnvironment::delivery_settings(&self.inner)
+    }
+}
+
+/// Backlog selection reads the base and the dependency's commits under the
+/// caller's environment, not the host's own delivery settings.
+#[test]
+fn admission_dependency_check_runs_every_git_command_under_the_callers_environment() {
+    isolated_in(
+        module_path!(),
+        "admission_dependency_check_runs_every_git_command_under_the_callers_environment",
+        || {
+            let (fixture, host) = Fixture::hosted();
+            let repo = &fixture.repo;
+            host.add_task("ORB-222", TaskStatus::Done);
+            host.add_task("ORB-333", TaskStatus::Backlog);
+            host.edit_task("ORB-333", |task| {
+                task.relations.push(TaskRelation {
+                    relation_type: TaskRelationType::BlockedBy,
+                    target: "ORB-222".to_string(),
+                    regression: None,
+                });
+            });
+            git(repo, &["checkout", "-b", "dependency"]);
+            fs::write(repo.join("dependency-payload"), "payload").unwrap();
+            git(repo, &["add", "dependency-payload"]);
+            git(repo, &["commit", "-m", "feat: dependency [ORB-222]"]);
+            git(repo, &["checkout", BASE]);
+
+            // One launch's worth of calls: a base that does not resolve stops
+            // after the single `rev-parse`.
+            let baseline = CountingEnv::new();
+            let unresolved = orbit_engine::undelivered_dependency_for_admission(
+                &host,
+                &baseline,
+                repo,
+                "ORB-333",
+                "no-such-branch",
+                orbit_engine::BaseSyncMode::Local,
+            )
+            .unwrap();
+            assert!(unresolved.is_none());
+            let rev_parse_only = baseline.launches();
+            assert!(rev_parse_only > 0);
+
+            let counting = CountingEnv::new();
+            let refused = orbit_engine::undelivered_dependency_for_admission(
+                &host,
+                &counting,
+                repo,
+                "ORB-333",
+                BASE,
+                orbit_engine::BaseSyncMode::Local,
+            )
+            .unwrap()
+            .expect("the dependency is on another ref only");
+            assert_eq!(refused.dependency_id, "ORB-222");
+            // `rev-parse`, then the base-reachability `git log` and the
+            // all-refs `git log`: all three under the caller's environment.
+            assert!(
+                counting.launches() >= 3 * rev_parse_only,
+                "the commit searches ignored the caller's environment: {} launches, {} per command",
+                counting.launches(),
+                rev_parse_only
+            );
+        },
+    );
+}

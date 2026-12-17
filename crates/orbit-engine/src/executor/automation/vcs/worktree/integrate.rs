@@ -26,6 +26,9 @@ pub(in crate::executor::automation::vcs) fn merge_remote_head_into_base(
     let holder = checkout_holding_branch(process_env, repo_root, base)?;
     let checkout = holder.clone().unwrap_or_else(|| repo_root.to_path_buf());
     if holder.is_none() {
+        // Refuse a dirty checkout before switching it onto `base`: checkout
+        // would carry the edits along and strand it on the wrong branch.
+        ensure_base_checkout_ready(process_env, &checkout, None)?;
         git_success(process_env, &checkout, &["checkout", base])?;
     }
     ensure_base_checkout_ready(process_env, &checkout, Some(remote_sha))?;

@@ -8,10 +8,12 @@ mod host_targets;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod host_targets {
-    use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
     use orbit_types::workflow::JobRun;
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
+
+    use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
+    use crate::context::VcsEnvironment;
 
     pub(super) fn run_has_host_target(
         _process_env: &dyn VcsEnvironment,

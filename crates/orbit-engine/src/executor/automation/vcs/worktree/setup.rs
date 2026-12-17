@@ -151,6 +151,7 @@ pub(in crate::executor::automation) fn setup_worktree<
     if dependency_delivery_mode == DependencyDeliveryMode::Enforce {
         match ensure_dependencies_delivered_into_base(
             host,
+            &host.run_settings().execution.delivery,
             repo_root,
             task_ids,
             &start_point,

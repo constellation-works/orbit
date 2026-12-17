@@ -503,6 +503,50 @@ fn completion_stays_in_review_when_already_contained_publication_is_refused() {
 }
 
 #[test]
+fn remote_integration_refuses_a_dirty_checkout_on_another_branch_without_switching_it() {
+    git_fixture::isolated(
+        module_path!(),
+        "remote_integration_refuses_a_dirty_checkout_on_another_branch_without_switching_it",
+        || {
+            let fx = Fixture::new("task.txt", "task\n");
+            let moved = fx.push_from_another_host("other.txt", "other\n");
+            let local_main = fx.local("main");
+            // No worktree holds `main`; the repo root sits on another branch
+            // with a tracked edit that does not conflict with `main`.
+            git(&fx.repo, &["checkout", "-b", "side"]);
+            std::fs::write(fx.repo.join("README.md"), "dirty\n").unwrap();
+            let failed = orbit_engine::execute_deterministic_action(
+                &fx.host,
+                "git_push",
+                &Value::Null,
+                &json!({
+                    "workspace_path": fx.host.worktree,
+                    "branch": "main",
+                    "integrate_remote": true,
+                }),
+                false,
+                &std::collections::HashMap::new(),
+                None,
+            );
+            let message = format!("{failed:?}");
+            assert!(failed.is_err(), "{message}");
+            assert!(message.contains("must be clean"), "{message}");
+            assert_eq!(
+                git(&fx.repo, &["rev-parse", "--abbrev-ref", "HEAD"]),
+                "side",
+                "the dirty checkout is never switched onto the base: {message}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(fx.repo.join("README.md")).unwrap(),
+                "dirty\n"
+            );
+            assert_eq!(fx.remote("main"), moved, "nothing was published");
+            assert_eq!(fx.local("main"), local_main, "the local base is unchanged");
+        },
+    );
+}
+
+#[test]
 fn completion_hold_skips_push_and_leaves_already_contained_candidate_in_review() {
     git_fixture::isolated(
         module_path!(),

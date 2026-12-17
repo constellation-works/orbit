@@ -181,6 +181,7 @@ pub(in crate::executor::automation) fn ensure_dependencies_delivered_into_base<
     H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     task_ids: &[String],
     base_ref: &str,
@@ -221,12 +222,9 @@ pub(in crate::executor::automation) fn ensure_dependencies_delivered_into_base<
             if !completed {
                 continue;
             }
-            if let Some(commits) = undelivered_commits(
-                &host.run_settings().execution.delivery,
-                repo_root,
-                &dependency_id,
-                base_sha,
-            )? {
+            if let Some(commits) =
+                undelivered_commits(process_env, repo_root, &dependency_id, base_sha)?
+            {
                 undelivered.push(UndeliveredDependency {
                     task_id: task_id.clone(),
                     dependency_id,
@@ -277,6 +275,7 @@ pub fn undelivered_dependency_for_admission<H: RunLifecycle + RuntimeHostRunSett
     };
     match ensure_dependencies_delivered_into_base(
         host,
+        process_env,
         repo_root,
         &[task_id.to_string()],
         &base_ref,
