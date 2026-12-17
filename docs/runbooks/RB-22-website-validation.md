@@ -294,6 +294,50 @@ Keep this shell session open. You use `run_foreground_preview_check` for the tas
 - If Astro binds a port other than `PREVIEW_PORT`, which happens when that port is already in use, the wrapper throws before any check runs. `finally` stops the server it started.
 - A command check therefore receives `$PREVIEW_URL` only for the server this run owns.
 
+### Capture a docs route outside `views.toml` in both themes
+
+`website/visual/views.toml` covers only `/`, `/changelog`, `/tasks`, and `/security`. When the task changed any other docs route, capture that route manually through the foreground preview above. Keep using the `npm_config_cache` under `SANDBOX_ROOT` from setup and the prepared browser kit (`$ORBIT_BROWSER_KIT_ENV`, or `~/.local/chromium-deps/env.sh` by hand) with `PLAYWRIGHT_MODULE`. Install nothing globally.
+
+Why color-scheme emulation alone stays light: the inline script in [`ThemeProvider.astro`](../../website/src/component/ThemeProvider.astro) runs before first paint, reads only the `orbit-theme-choice` key from `localStorage`, and applies `dark` only when that stored value is exactly `dark`, otherwise `light`. It never consults `prefers-color-scheme`, so emulating a dark color scheme without the stored choice still renders the light default. The existing checker proves the pairing: [`check-inline-code.mjs`](../../website/scripts/check-inline-code.mjs) calls `page.addInitScript` to write `orbit-theme-choice` before load and then asserts `html[data-theme]` equals the requested theme.
+
+Run the capture in `command` mode so the same foreground Node process owns both the preview server and Chromium, and its `finally` block stops Astro even when Chromium cannot launch. Do not start a background preview for this. For each theme, set the stored choice for the preview origin before navigation, verify the effective document theme, and only then screenshot at both responsive widths:
+
+```bash
+ROUTE=/reference/cli/  # the docs route this task changed
+EVIDENCE_DIR="$SANDBOX_ROOT/docs-theme-captures"
+mkdir -p "$EVIDENCE_DIR"
+run_foreground_preview_check command node --input-type=module - \
+  "$PLAYWRIGHT_MODULE" "$PREVIEW_URL" "$ROUTE" "$EVIDENCE_DIR" <<'NODE'
+import assert from 'node:assert/strict';
+
+const [playwrightEntry, baseUrl, route, evidenceDir] = process.argv.slice(2);
+const { chromium } = await import(`file://${playwrightEntry}`);
+const browser = await chromium.launch({ headless: true });
+try {
+  for (const theme of ['dark', 'light']) {
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      const page = await browser.newPage({ viewport, colorScheme: theme });
+      // The stored choice is what the provider reads; the colorScheme
+      // option alone does not switch the document theme.
+      await page.addInitScript((value) => localStorage.setItem('orbit-theme-choice', value), theme);
+      const response = await page.goto(new URL(route, baseUrl).href, { waitUntil: 'networkidle' });
+      assert.equal(response?.status(), 200, `Route ${route} must load`);
+      const applied = await page.evaluate(() => document.documentElement.dataset.theme);
+      assert.equal(applied, theme, `Stored choice ${theme} must apply as document theme before capture`);
+      await page.screenshot({ path: `${evidenceDir}/${theme}-${viewport.width}x${viewport.height}.png` });
+      await page.close();
+    }
+  }
+} finally {
+  await browser.close();
+}
+NODE
+```
+
+The second pass writes `light` over the same origin, which resets the dark choice; the `data-theme` assertion before each screenshot proves which theme the pixels show. Save the PNGs under `SANDBOX_ROOT` and attach the retained captures with the route, both viewports, and the observed `data-theme` readings. Do not copy logs or images into the worktree.
+
+If `chromium.launch()` fails on the host, treat it as environment evidence: retain the exact launch error plus the `ldd ... | grep 'not found'` output and the host package candidates, and report them at handoff. Do not work around a launch failure with `--no-sandbox`, `--disable-sandbox`, or `--disable-setuid-sandbox`, and do not install system packages with root/`sudo` or tools with `npm install -g`.
+
 ### Preview in the background (operators only)
 
 Operators doing interactive inspection may use the background CLI flow instead. Keep it separate from a managed-agent validation run:
