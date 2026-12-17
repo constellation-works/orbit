@@ -85,8 +85,7 @@ allowed_internal_deps() {
     orbit-runtime)
       # The runtime kernel sits below Core's use cases. It reaches them only
       # through the port Core supplies, so it never depends on orbit-core.
-      # Its dev-only self dependency enables the `test-support` feature.
-      echo "orbit-common orbit-config orbit-engine orbit-exec orbit-policy orbit-runtime orbit-search orbit-store orbit-tools orbit-types"
+      echo "orbit-common orbit-config orbit-engine orbit-exec orbit-policy orbit-search orbit-store orbit-tools orbit-types"
       ;;
     orbit-core)
       # Core's script steps, CodeQL fulfilment, plugin conformance, browser kit
@@ -150,10 +149,6 @@ allowed_dev_only_deps() {
       # Engine's own tests enable its `test-support` feature to build host
       # doubles from individual capability fixtures; no other crate is reached.
       echo "orbit-engine"
-      ;;
-    orbit-runtime)
-      # The kernel's unit tests enable its `test-support` feature.
-      echo "orbit-runtime"
       ;;
     orbit-core)
       # Core's own integration tests enable its `test-support` feature to

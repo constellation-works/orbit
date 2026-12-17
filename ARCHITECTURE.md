@@ -61,7 +61,7 @@ its serde shapes are persisted contracts.
 | [`orbit-clock`](docs/architecture/orbit-clock.md) | internal | Host sweep clock (`clock.toml`, launchd/systemd templates, install, pause/resume, cadence, convergence, and health). | common |
 | [`orbit-automation`](docs/architecture/orbit-automation.md) | internal | Deterministic scheduling domain for routines, auto-tasks, CEL condition triggers, delivery/review rules, and state checkpoints. | common, store, types |
 | [`orbit-engine`](docs/architecture/orbit-engine.md) | internal | Activity/job execution engine, template/condition evaluation, sandboxed provider dispatch, and deterministic VCS/PR automation actions. | agent, common, exec, store, tools, types (dev: engine) |
-| [`orbit-runtime`](docs/architecture/orbit-runtime.md) | internal | Runtime layers (`Base`, `Stored`, `Host`, `Run`), stores, event bus, audit, reservations, plugin host, host probes, and tool execution below application use cases. | common, config, engine, exec, policy, search, store, tools, types (dev: runtime) |
+| [`orbit-runtime`](docs/architecture/orbit-runtime.md) | internal | Runtime layers (`Base`, `Stored`, `Host`, `Run`), stores, event bus, audit, reservations, plugin host, host probes, and tool execution below application use cases. | common, config, engine, exec, policy, search, store, tools, types |
 | [`orbit-mcp`](docs/architecture/orbit-mcp.md) | internal | Model Context Protocol transport over rmcp (stdio, TCP listener, SSH proxy, federated mux, toolsets, and presentation). | common, registry, tools, types (dev: mcp) |
 | [`orbit-core`](docs/architecture/orbit-core.md) | internal | Apps, shared units, protocol adapters, workspace bootstrap, and composition over `orbit-runtime`. | automation, clock, common, config, engine, exec, registry, runtime, search, store, tools, types (dev: core, policy) |
 | [`orbit-cmd`](docs/architecture/orbit-cmd.md) | internal | Shared command composition layer joining Core runtimes to machine-local Registry state for CLI and dashboard surfaces. | common, config, core, mcp, registry, runtime, store, tools, types |
@@ -109,7 +109,7 @@ Edge rules the guard enforces beyond the table:
 Inside `orbit-store`, `crates/orbit-store/src/driver/file` and `crates/orbit-store/src/driver/sqlite` are private, implement one technology
 each and never import each other; SQLite writer connections stay private to their driver. Record shapes live in `contract`, concrete per-record repositories live in `repository`, `boundary` holds only the task commit protocol across canonical files, the registry index and host reservations, `claim` owns `TaskCoordination` execution-claim rules, and `task` exposes `TaskV2Store` and its handles.
 The `migrate` layer runs import, export, repair and layout upgrades, and each store type provides its constructors. The same
-guard enforces the acyclic order `contract < fs < driver < store, file_store < repository < boundary < claim < task < migrate`; see [orbit-store](docs/architecture/orbit-store.md).
+guard enforces the acyclic order `contract < driver < store, file_store < repository < boundary < claim < task < migrate`; see [orbit-store](docs/architecture/orbit-store.md).
 
 ## Stability tiers
 
