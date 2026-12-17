@@ -2,7 +2,7 @@
 title: Doc Layout — Decisions
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-12-14
+updated_date: 2026-12-17
 status: Draft
 feature: doc-layout
 doc_role: decisions
@@ -104,7 +104,7 @@ Version 8 permits up to two opening sentences before the first command. Of the 4
 
 ## Docs carry no updated_date (STD-09@8 §R29)
 
-**Recorded:** 2026-12-09 · [ORB-34409] · debt: [ORB-34414]
+**Recorded:** 2026-12-09 · [ORB-34409] · **Resolved:** 2026-12-16 · [ORB-34414]
 **Paths:** `docs/`
 
 ### Context
@@ -113,7 +113,7 @@ STD-09 §R29 asks every document with frontmatter to carry `created_date` and an
 
 ### Decision
 
-A document need not carry `updated_date`. If it did, every concurrent change to that document would conflict on the same line. Git history records each edit, and `last_validated` (§R30) records when the content was last checked. `created_date` is required, and legacy `created`, `updated` and `last_updated` keys are not allowed. Existing legacy modification dates were removed in [ORB-34414]; Git history preserves the edit history. A document that already carries `updated_date` may keep it.
+A document need not carry `updated_date`. If it did, every concurrent change to that document would conflict on the same line. Git history records each edit, and `last_validated` (§R30) records when the content was last checked. `created_date` is required, and legacy `created`, `updated` and `last_updated` keys are not allowed. The `created_date` backfill is complete: existing documents were backfilled from first-addition history and legacy modification dates were removed in [ORB-34414], with the remaining root project docs completed in [ORB-38161]; Git history preserves the edit history. The waiver that still applies is only the `updated_date` waiver recorded in `canon.toml`. A document that already carries `updated_date` may keep it. This waiver covers only STD-09 §R29; numbered design docs remain bound by the independent STD-06 §R4 rule, which still requires `updated_date` to change with every content edit.
 
 ### Consequences
 
@@ -124,5 +124,6 @@ A document need not carry `updated_date`. If it did, every concurrent change to 
 - [ORB-34409]: adopt STD-09 and record these deviations.
 - [ORB-34412]: change the R18 release heading template while retaining the released-heading waiver.
 - [ORB-34411], [ORB-34413], [ORB-34414]: address the remaining deviations recorded as debt.
+- [ORB-38161]: complete the root project `created_date` backfill left by [ORB-34414].
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
