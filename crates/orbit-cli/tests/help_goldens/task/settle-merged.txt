@@ -28,7 +28,7 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
-A blocked, in-progress or review task settles when its Orbit delivery pull request is merged into its target branch and no run or claim of its own is live. The task records a landing note naming the pull request and merge commit. No work starts, so another task's claim on the same files does not refuse it. Each `orbit run auto` pass does the ordinary settlement from the recently merged pull requests.
+A task settles when its delivery pull request is merged and no run or claim of its own is live. No work starts. Details: installed orbit skill reference `cli-command-help-details.md`.
 
 A merged delivery can still be refused. An unmet, partial or unreadable newest handoff report can hold an otherwise eligible merged delivery; the command then refuses and names the reason. A later handoff that reports every criterion met releases it.
 

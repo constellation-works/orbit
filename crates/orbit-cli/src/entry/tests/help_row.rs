@@ -22,6 +22,118 @@ const LONG_HELP_ALLOWLIST: &[(&str, &str)] = &[
     ("orbit doctor", "fix-orphan-task-stores"),
 ];
 
+// Each exception is keyed by the command and the exact existing paragraph, so
+// a new or expanded paragraph cannot inherit another paragraph's exception.
+const COMMAND_HELP_ALLOWLIST: &[(&str, &str)] = &[
+    (
+        "orbit config browser-kit install",
+        "An existing kit is adopted: steps it already satisfies are skipped, and an env.sh you wrote yourself is kept. On Linux, --with-deps installs Chromium's libraries system-wide with sudo. Without it, supported distributions unpack the missing libraries into the kit without root; other distributions report the unresolved libraries and the fix.",
+    ),
+    (
+        "orbit migrate",
+        "By default, this command lists pending upgrades without applying them. `--dry-run` explicitly requests the same inspection, while `--confirm` applies the pending upgrades. Orbit also applies required workspace upgrades automatically when it opens a workspace. `--adopt-authority` records which generation authority protects a workspace that has recorded none, without applying anything.",
+    ),
+    (
+        "orbit update",
+        "After the executable is replaced, the new binary applies pending .orbit layout and store migrations, reconciles managed workspace assets, then repoints the host scheduler clock unit at the installed binary, in that order. Re-running `orbit update` is idempotent and is the supported way to finish a run that did not.",
+    ),
+    (
+        "orbit script",
+        "A script is a manifest at `.orbit/resources/scripts/<name>.yaml` whose `entry` names a program file in the workspace. A job step names it as `target: script:<name>`. Grants are host-local consent bound to the manifest and entry digests: editing either file makes the grant stale until an operator grants again.",
+    ),
+    (
+        "orbit gc deployments",
+        "Without --confirm this only reports. Three classes are counted separately, and each keeps its newest entries. The installed executable and every <executable>.previous rollback copy are never removed, nor is a deployment whose manifest names those bytes; those do not count toward --keep. Links are removed, never followed.",
+    ),
+    (
+        "orbit gc audit",
+        "Without --confirm this only reports. The command audit (`audit_events`) is host-wide. Run audit rows are this workspace's, plus rows whose workspace id is no longer registered; another registered workspace keeps its own window. Blobs are this workspace's. A blob is kept while any remaining run audit row, run step or pipeline state names it.",
+    ),
+    (
+        "orbit attention wait",
+        "Exit codes: 0 changed items (printed with the next cursor), 3 timeout with no change, 4 degraded set changed, 5 the final read failed: either every read failed, or only the last one failed after earlier reads succeeded. Exit 5 prints no envelope; the `wait` record carries the error. A timeout still lists degraded sources: it is not all-clear while any are listed.",
+    ),
+    (
+        "orbit doctor",
+        "With no subcommand, checks the workspace: config, database, disk, indexes, locks, and runs. Default database checks read the header and schema; --deep also scans every database page with SQLite quick_check. The subcommands run focused diagnostics for provider CLIs, filesystem access, and admission receipt storage.",
+    ),
+    (
+        "orbit agents scorecard",
+        "The table shows each row's units, score and term counts; --json carries every rate per 100 units and the term definitions. Follow a row to its tasks with `orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`, using the row's model and effort and this scorecard's window.",
+    ),
+    (
+        "orbit agents ci-failures",
+        "Classes: code (the failure cites a file the head changed, or the same head failed the same check again on a rerun), flaky (the same head later passed the same check), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) and unknown. --json carries each record's evidence and its audited class changes.",
+    ),
+    (
+        "orbit codebase analytics",
+        "\"Touched\" means a task's declared footprint, not the landed diff. Regressions count against the paths their links record as sites, not the whole footprint. Follow a ranked path to its tasks with `orbit codebase show <path>`. Files absent from the checkout are marked; use --rollup dir for directory history.",
+    ),
+    (
+        "orbit clock tick",
+        "Evaluates due routines and auto-tasks on this host. Due routines dispatch normal runs; due auto-tasks mint tasks in-process. The OS clock invokes this pass. By default only noteworthy rows print; `--verbose` prints every row. `--dry-run` dispatches nothing, but it still persists checkout validation and opens the scheduler store. Pass the global `--workspace` to evaluate one workspace.",
+    ),
+    (
+        "orbit routine",
+        "Definitions are YAML files under `.orbit/routines/` in each checkout. `.orbit/` is per-user state that git ignores, so an edit applies to that checkout only. `enable` and `disable` edit the definition's versioned `enabled` field, are operator-only and are audited. Pauses and circuit breakers are host-local and never synced. The host scheduler is `orbit clock`.",
+    ),
+    (
+        "orbit run settlements",
+        "Lists, newest first, the failure and release settlements that claimed leaves on follower hosts sent this owner. `orbit run history` here never lists them. EVIDENCE is the most specific class the settlement carried. Without `--no-reconcile` the command recovers an interrupted commit before it reports.",
+    ),
+    (
+        "orbit run settlements-hydrate",
+        "Operator-only; run it on the owner. Reads each selected settled claim's leaf run record from its follower and keeps it as the claim's immutable `hydrated` evidence. `orbit run settlements --no-reconcile` then reports it as run_evidence. The result is immutable evidence; no claim, task or run changes.",
+    ),
+    (
+        "orbit run cancel",
+        "A cancelled task leaf's task ends in one of three states: - backlog (default): returned with the cancellation reason, its candidate kept for a later resume - review: an owner-local task whose delivery already landed, as a local fast-forward or a merged pull request on its delivery branch - blocked (`--block`): kept for manual recovery, even when its delivery landed",
+    ),
+    (
+        "orbit run cancel",
+        "A pull drain's released claims always return to the owner's backlog, even under `--block`, which only affects the stopped leaves' local tasks. A pull drain waits for launched leaves unless `--force`. What `--force` also stops: installed orbit-orchestrate skill `references/workflows-cancel-and-diagnose.md`.",
+    ),
+    (
+        "orbit task eligible",
+        "A task is eligible when its context-file lock surface overlaps no in-progress or review task's surface — the same lock test automatic dispatch applies. Nothing else is checked: not dependencies, complexity, groups or crew, and candidates are not checked against each other. Read-only: nothing is reserved, reconciled or changed.",
+    ),
+    (
+        "orbit task show",
+        "Show a task by ID. The `Runs on` readout summarizes the task's effective OS requirement by intersecting its OS tags with the stored crew executor's `host_os`. It identifies the source of the requirement or any unresolved or conflicting constraint. This readout is derived and never stored. Without a crew, automatic routing remains undecided.",
+    ),
+    (
+        "orbit task recheck-blocked",
+        "Only blocks caused by a missing provider launcher or by transient infrastructure (a busy lock, a locked task store) are re-checked; a task blocked by its own failure stays blocked. Without --confirm this only reports. A human's comment or write after the block, or a publication that did not authenticate, leaves the task for `orbit task requeue`.",
+    ),
+];
+
+fn collect_command_help(command: &Command, path: &str, offenders: &mut Vec<String>) {
+    let texts = [
+        command.get_long_about().or_else(|| command.get_about()),
+        command
+            .get_after_long_help()
+            .or_else(|| command.get_after_help()),
+    ];
+    for text in texts.into_iter().flatten() {
+        let text = text.to_string();
+        for paragraph in text.split("\n\n") {
+            if paragraph.trim_start().starts_with("Examples:") {
+                break;
+            }
+            let normalized = paragraph.split_whitespace().collect::<Vec<_>>().join(" ");
+            let len = normalized.chars().count();
+            if len > 300
+                && (len > 400 || !COMMAND_HELP_ALLOWLIST.contains(&(path, normalized.as_str())))
+            {
+                offenders.push(format!("{len:>4} {path}: {normalized}"));
+            }
+        }
+    }
+    for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
+        collect_command_help(sub, &format!("{path} {}", sub.get_name()), offenders);
+    }
+}
+
 #[test]
 fn every_short_help_row_fits_one_short_line() {
     let mut tree = cli_command(&[], &orbit_common::Env::default());
@@ -76,6 +188,7 @@ fn every_long_help_argument_paragraph_is_bounded() {
     tree.build();
     let mut offenders = Vec::new();
     collect_long_help(&tree, "orbit", &mut offenders);
+    collect_command_help(&tree, "orbit", &mut offenders);
     assert!(
         offenders.is_empty(),
         "long help paragraphs over {MAX_LONG_HELP_PARAGRAPH_CHARS} chars:\n{}",

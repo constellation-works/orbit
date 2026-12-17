@@ -19,12 +19,10 @@ Examples:\n  \
 orbit run concurrency jrun-20260905-0546 --set 7\n  \
 orbit run concurrency jrun-20260905-0546 --set 3 --reason 'provider rate limited'\n  \
 orbit run concurrency jrun-20260905-0546 --set 7 --if-revision 2 --json",
-    after_long_help = "Adjusts the worker ceiling of a live `orbit run auto` window, or of a \
-replica's `orbit run auto --pull` drain, in place. The run ID, its deadline, its completion \
-authorization and every child already dispatched are preserved. Raising the ceiling takes \
-effect on the next admission pass. Lowering it stops new admissions until enough children \
-finish, and it never cancels a task already in flight. `--if-revision` refuses the change \
-when the ceiling has moved: pass the revision `orbit run show` reported.\n\n\
+    after_long_help = "Retunes a live local or pull drain without cancelling running work. \
+                  Raising the ceiling takes effect on the next admission pass. Use \
+                  --if-revision to reject stale changes. Details: installed orbit skill \
+                  reference `cli-command-help-details.md`.\n\n\
 Owner and local drains count every in-flight child against the ceiling. A pull drain applies \
 a capped before-landing review credit and can keep more leaves than the ceiling while they \
 are in review.\n\n\

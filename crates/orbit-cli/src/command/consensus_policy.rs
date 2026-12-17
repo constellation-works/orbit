@@ -13,13 +13,9 @@ use crate::output::common::table::{Column, Table};
 #[derive(Args)]
 #[command(
     about = "Inspect resident consensus and name a leader",
-    long_about = "Inspect resident consensus and name a leader.\n\nOrbit checks the mandate's \
-                  rights before classifying a write. A write in leader_approval, quorum_approval \
-                  or operator_only returns consensus_held and opens a decision request. Leader \
-                  readers record a verdict. Quorum seats cast sealed ballots. The operator settles requests \
-                  while shadow is on. no_approval calls and orbit.resident.checkpoint proceed without a consensus \
-                  hold. In config.toml, [consensus.tools] overrides the shipped lists and \
-                  [consensus.decisions] assigns decision tags.",
+    long_about = "Inspect resident consensus and name a leader.\n\nWrites requiring approval \
+                  open a decision request. The operator settles requests while shadow is on. \
+                  Details: installed orbit skill reference `cli-command-help-details.md`.",
     subcommand_required = true
 )]
 pub struct ConsensusCommand {
