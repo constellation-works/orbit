@@ -1,7 +1,7 @@
-use clap::{Args, Command, CommandFactory, ValueEnum};
+use clap::{Args, Command, ValueEnum};
 use serde_json::Value;
 
-use crate::command::{Cli, CommandOut, Payload};
+use crate::command::{CommandOut, Payload};
 
 /// Generate a static shell completion script for Orbit's command tree.
 #[derive(Args)]
@@ -19,7 +19,7 @@ impl CompletionCommand {
         Ok(Payload::stream(
             Value::Null,
             Box::new(move |_sink, output| {
-                let mut command = Cli::command();
+                let mut command = crate::entry::builtin_cli_command();
                 let script = generate_script(shell, &mut command);
                 // A closed stdout pipe is an early exit, not a command
                 // failure (spec §5): exit 0 silently. Any other write

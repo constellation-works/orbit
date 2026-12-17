@@ -8,5 +8,8 @@ mod host_ssh;
 mod output_args;
 pub(crate) mod resolved;
 pub(super) mod run;
+
+pub(crate) use discover::builtin_cli_command;
+
 #[cfg(test)]
 mod tests;
