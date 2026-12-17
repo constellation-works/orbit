@@ -9,6 +9,7 @@ paths: ["crates/orbit-runtime/src/stored/audit/run/trail.rs", "crates/orbit-runt
 related_features: [auditability, activity-job]
 related_artifacts: [ORB-10014, ORB-10227, ORB-10228, ORB-16383]
 last_validated: 2026-11-08
+created_date: 2026-07-16
 ---
 
 # Inspect the Audit Trail

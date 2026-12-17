@@ -4,6 +4,7 @@ summary: "Declared footprints normally keep parallel work on non-overlapping fil
 last_validated: 2026-11-29
 tags: [principle, scheduling, admission, locks, footprints]
 related_features: [distributed-drain, path-leases, conflict-budget, task-pilot, review-gate]
+created_date: 2026-11-27
 ---
 
 # Declared Footprints

@@ -4,6 +4,7 @@ status: Accepted
 summary: "Spec: Press binding — a write to an operator dashboard needs a token that an enrolled browser holds; an accident guard against a sandboxed run pressing as the operator"
 last_validated: 2026-12-10
 tags: [operator-act, remote-access, security]
+created_date: 2026-12-09
 ---
 
 # Spec: Press Binding

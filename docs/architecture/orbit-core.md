@@ -3,6 +3,7 @@ type: context
 summary: "Architecture map for orbit-core: what it owns, main modules, dependencies and entry points."
 last_validated: 2026-12-13
 tags: [architecture, orbit-core]
+created_date: 2026-11-08
 ---
 
 # orbit-core

@@ -2,6 +2,7 @@
 type: context
 summary: Guide to Orbit configuration, with one row per reference page.
 last_validated: 2026-12-10
+created_date: 2026-05-17
 ---
 
 # Orbit configuration

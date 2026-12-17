@@ -2,7 +2,7 @@
 type: design
 summary: "Spec: Table Rendering"
 last_validated: 2026-11-27
-last_updated: 2026-11-27
+created_date: 2026-08-01
 ---
 
 # Spec: Table Rendering

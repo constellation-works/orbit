@@ -2,6 +2,7 @@
 type: pattern
 summary: "RAII Guard Pattern"
 last_validated: 2026-12-13
+created_date: 2026-05-11
 ---
 # RAII Guard Pattern
 

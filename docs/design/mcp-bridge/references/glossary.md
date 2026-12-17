@@ -1,8 +1,8 @@
 ---
 type: glossary
 summary: "Glossary — Orbit MCP"
-last_updated: 2026-10-20
 last_validated: 2026-12-06
+created_date: 2026-07-16
 ---
 
 # Glossary — Orbit MCP

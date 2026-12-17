@@ -15,6 +15,7 @@ paths:
 related_features: [policy-sandbox, executors]
 related_artifacts: []
 last_validated: 2026-12-06
+created_date: 2026-09-03
 ---
 
 # Set Up and Diagnose the Linux Sandbox

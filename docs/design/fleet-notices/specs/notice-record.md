@@ -9,7 +9,7 @@ feature: fleet-notices
 tags: [fleet-notices, spec]
 related_features: [fleet-notices, human-decision-channel]
 related_artifacts: [ORB-21207]
-last_updated: 2026-12-13
+created_date: 2026-11-01
 ---
 
 # Spec: Notice record and lifecycle

@@ -9,7 +9,7 @@ feature: human-decision-channel
 tags: [human-decision-channel, resident-consensus, standing-residents, spec]
 related_features: [resident-consensus, standing-residents, resident-orchestrator, operator-attention, federated-mcp]
 related_artifacts: [ORB-33806, ORB-34717, ORB-34718]
-last_updated: 2026-12-10
+created_date: 2026-12-07
 ---
 
 # Spec: Decision routing

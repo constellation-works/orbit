@@ -4,6 +4,7 @@ summary: "Principle page conventions: what counts as a principle, the admission 
 last_validated: 2026-11-27
 tags: [principles, conventions, docs]
 related_features: [doc-layout]
+created_date: 2026-11-27
 ---
 
 # Principle Page Conventions

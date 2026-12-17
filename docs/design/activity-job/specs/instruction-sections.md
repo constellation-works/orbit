@@ -9,7 +9,7 @@ feature: activity-job
 tags: [activity-job, spec]
 related_features: [activity-job, task-pilot]
 related_artifacts: [ORB-33786]
-last_updated: 2026-12-07
+created_date: 2026-12-07
 ---
 
 # Spec: Instruction sections

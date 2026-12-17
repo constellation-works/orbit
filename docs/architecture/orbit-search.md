@@ -3,6 +3,7 @@ type: context
 summary: "Architecture map for orbit-search: what it owns, main modules, dependencies and entry points."
 last_validated: 2026-12-05
 tags: [architecture, orbit-search]
+created_date: 2026-11-08
 ---
 
 # orbit-search

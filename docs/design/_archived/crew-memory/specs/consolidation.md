@@ -9,7 +9,7 @@ feature: crew-memory
 tags: [crew-memory, spec, experiments, review-gate]
 related_features: [crew-memory, experiments, agent-scorecards, review-gate]
 related_artifacts: [ORB-25838, ORB-23105, ORB-23117]
-last_updated: 2026-11-19
+created_date: 2026-11-19
 ---
 
 # Spec: Outcome-checked memory consolidation

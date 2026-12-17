@@ -3,7 +3,6 @@ summary: "Glossary — Host Registry"
 type: design
 title: "Glossary — Host Registry"
 owner: codex
-last_updated: 2026-11-11
 last_validated: 2026-10-24
 status: Accepted
 feature: host-registry
@@ -12,6 +11,7 @@ tags: [host-registry, glossary]
 paths: ["crates/orbit-types/src/identity/machine.rs", "crates/orbit-types/src/workspace/registry.rs", "crates/orbit-registry/src/machine_identity.rs", "crates/orbit-registry/src/hosts.rs", "crates/orbit-cmd/src/hosts/**", "crates/orbit-registry/src/workspace_registry/**", "crates/orbit-cmd/src/registry/runtime/**", "crates/orbit-config/src/**"]
 related_features: [host-registry, federated-mcp]
 related_artifacts: [ORB-14448, ORB-14449]
+created_date: 2026-07-16
 ---
 
 # Glossary — Host Registry

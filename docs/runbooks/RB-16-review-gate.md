@@ -9,6 +9,7 @@ paths: ["crates/orbit-core/src/app/review/**", "crates/orbit-core/src/app/run/re
 related_features: [review-gate]
 related_artifacts: ["ORB-13989", "ORB-13992", "ORB-14194", "ORB-14849", "ORB-22808"]
 last_validated: 2026-11-27
+created_date: 2026-10-04
 ---
 
 # Operate the Review Gate

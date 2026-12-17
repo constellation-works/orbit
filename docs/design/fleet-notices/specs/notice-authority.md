@@ -9,7 +9,7 @@ feature: fleet-notices
 tags: [fleet-notices, spec, security]
 related_features: [fleet-notices, policy-sandbox, federated-mcp]
 related_artifacts: [ORB-21207]
-last_updated: 2026-11-15
+created_date: 2026-11-01
 ---
 
 # Spec: Notice authority and limits

@@ -9,6 +9,7 @@ paths: ["crates/orbit-cli/src/command/task/publication.rs", "crates/orbit-cli/sr
 related_features: [task-publication, task-artifacts, host-registry]
 related_artifacts: [ORB-11077, ORB-11142, ORB-11145, ORB-11426]
 last_validated: 2026-10-25
+created_date: 2026-08-31
 ---
 
 # Publish Orbit Tasks to a Dedicated Repository

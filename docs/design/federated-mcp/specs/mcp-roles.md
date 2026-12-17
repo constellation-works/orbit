@@ -1,7 +1,6 @@
 ---
 type: design
 summary: "Spec: MCP roles — every tool in one toolset, roles as named toolset sets, --role and machine.mcp.role, refusal, remote and federated forwarding, size budgets"
-last_updated: 2026-11-22
 last_validated: 2026-12-12
 title: Spec — MCP roles and toolsets
 owner: claude
@@ -10,6 +9,7 @@ feature: federated-mcp
 tags: [federated-mcp, mcp, spec, resident-orchestrator]
 related_features: [federated-mcp, mcp-bridge, resident-orchestrator, fleet-notices]
 related_artifacts: [ORB-21263, ORB-21245, ORB-21211, ORB-20234]
+created_date: 2026-11-01
 ---
 
 # Spec: MCP roles and toolsets

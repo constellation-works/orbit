@@ -2,6 +2,7 @@
 type: context
 summary: "This directory holds coverage records from QA passes."
 last_validated: 2026-12-12
+created_date: 2026-10-07
 ---
 
 # QA evidence

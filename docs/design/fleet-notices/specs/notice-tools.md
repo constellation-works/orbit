@@ -9,7 +9,7 @@ feature: fleet-notices
 tags: [fleet-notices, spec, mcp]
 related_features: [fleet-notices, operations-as-data, federated-mcp]
 related_artifacts: [ORB-21207]
-last_updated: 2026-11-15
+created_date: 2026-11-01
 ---
 
 # Spec: Notice tools and the notice toolset

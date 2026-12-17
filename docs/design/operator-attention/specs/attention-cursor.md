@@ -9,7 +9,7 @@ feature: operator-attention
 tags: [operator-attention, spec]
 related_features: [operator-attention]
 related_artifacts: [ORB-21164, ORB-21165, ORB-25277]
-last_updated: 2026-12-12
+created_date: 2026-11-01
 ---
 
 # Spec: Attention fingerprint and cursor

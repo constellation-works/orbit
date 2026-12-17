@@ -180,13 +180,6 @@ kind = "waiver"
 scope = "Use Git history instead of requiring updated_date on every edit"
 
 [[adopt.deviation]]
-rule = "STD-09@8 §R29"
-decision = "docs/design/doc-layout/4_decisions.md"
-kind = "debt"
-scope = "Backfill created_date and replace legacy date keys in existing documentation"
-until = "ORB-34414"
-
-[[adopt.deviation]]
 rule = "STD-12@12 §R27"
 decision = "docs/design/architecture-restructure/4_decisions.md"
 kind = "waiver"

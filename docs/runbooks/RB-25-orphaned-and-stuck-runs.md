@@ -9,6 +9,7 @@ paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**
 related_features: [activity-job, auditability]
 related_artifacts: [ORB-10070, ORB-10496]
 last_validated: 2026-12-09
+created_date: 2026-12-10
 ---
 
 # Diagnose and cancel stuck or orphaned runs

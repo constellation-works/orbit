@@ -7,6 +7,7 @@ question: "how do I run local Rust CodeQL, and how do I tell whether the result 
 tags: [rust, codeql, security, validation]
 paths: ["scripts/codeql-rust-local.sh", ".github/codeql/**"]
 last_validated: 2026-11-14
+created_date: 2026-10-05
 ---
 
 # Run local Rust CodeQL for code-scanning repairs and security changes

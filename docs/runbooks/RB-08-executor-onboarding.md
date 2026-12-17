@@ -9,6 +9,7 @@ tags: [contributors, executors, providers, testing]
 paths: ["crates/orbit-agent/**", "crates/orbit-core/assets/executors/**", "crates/orbit-core/src/unit/executor.rs", "crates/orbit-core/src/adapter/engine_host/actions/cli_executor.rs", "crates/orbit-engine/src/activity_job/**"]
 related_features: [activity-job, policy-sandbox]
 related_artifacts: [ORB-11294, ORB-11295, ORB-11296, ORB-11299, ORB-16577]
+created_date: 2026-09-05
 ---
 
 # Onboard an Executor

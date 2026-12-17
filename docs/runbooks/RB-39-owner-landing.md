@@ -9,6 +9,7 @@ paths: ["crates/orbit-core/src/unit/distributed/**"]
 related_features: [distributed-drain]
 related_artifacts: [ORB-13663]
 last_validated: 2026-11-29
+created_date: 2026-12-10
 ---
 
 # Let the Owner Land Follower Deliveries

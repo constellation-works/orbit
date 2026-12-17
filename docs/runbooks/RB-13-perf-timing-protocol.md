@@ -9,6 +9,7 @@ paths: ["scripts/perf/**"]
 related_features: []
 related_artifacts: [ORB-26322, ORB-26395, ORB-25652, ORB-25672, ORB-25638, ORB-26617]
 last_validated: 2026-11-22
+created_date: 2026-11-21
 ---
 
 # Measure a Perf Task With the Paired Timing Protocol

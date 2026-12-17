@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, spec, security]
 related_features: [resident-orchestrator, human-decision-channel, granted-tools]
 related_artifacts: [ORB-21229, ORB-21242, ORB-26832, ORB-26833, ORB-26834, ORB-30761, ORB-34717, ORB-34718]
-last_updated: 2026-12-10
+created_date: 2026-11-01
 ---
 
 # Spec: Mandate and authority

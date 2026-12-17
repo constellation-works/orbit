@@ -1,7 +1,6 @@
 ---
 type: design
 summary: "Spec: Federated workspace MCP mux, selector, capabilities, list schema, and fail-closed routing"
-last_updated: 2026-11-08
 last_validated: 2026-11-08
 title: Spec — Federated workspace MCP
 owner: grok
@@ -10,6 +9,7 @@ feature: federated-mcp
 tags: [federated-mcp, mcp, spec]
 related_features: [federated-mcp, host-registry, mcp-bridge]
 related_artifacts: [ORB-21171, ORB-14449, ORB-14448, ORB-11044, ORB-11023, ORB-11017, ORB-11015, ORB-11014, ORB-11013, ORB-11010, ORB-11009, ORB-11008]
+created_date: 2026-08-23
 ---
 
 # Spec: Federated workspace MCP

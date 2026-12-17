@@ -2,6 +2,7 @@
 type: pattern
 summary: "Crate-Boundary Error Translation"
 last_validated: 2026-11-28
+created_date: 2026-05-11
 ---
 # Crate-Boundary Error Translation
 

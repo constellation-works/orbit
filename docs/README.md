@@ -2,6 +2,7 @@
 type: context
 summary: Start page for Orbit docs, with reader doors, a subject map and a separate Why map for maintainers and agents.
 last_validated: 2026-12-10
+created_date: 2026-12-09
 ---
 
 # Orbit docs

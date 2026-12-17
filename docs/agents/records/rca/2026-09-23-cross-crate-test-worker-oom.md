@@ -6,6 +6,7 @@ last_validated: 2026-09-26
 tags: [incident, rca, pipeline, testing, operations]
 paths: ["crates/orbit-core/src/application/job/pipeline/worker/**", "crates/orbit-web/src/api/**", "crates/orbit-core/src/application/routines/clock.rs"]
 related_artifacts: [ORB-12887, ORB-12902, ORB-12903, F2026-09-210, ORB-11418, ORB-11415, F2026-09-042]
+created_date: 2026-09-22
 ---
 
 # Cross-crate recursive test-worker OOM

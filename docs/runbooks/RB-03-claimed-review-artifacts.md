@@ -17,6 +17,7 @@ paths:
 related_features: [review-gate, distributed-drain, plugins, policy-sandbox]
 related_artifacts: [ORB-14260, ORB-14194, ORB-14221, ORB-14171, ORB-14321, ORB-14792, ORB-18667]
 last_validated: 2026-10-26
+created_date: 2026-10-05
 ---
 
 # Verify and Recover Claimed-Review Artifacts

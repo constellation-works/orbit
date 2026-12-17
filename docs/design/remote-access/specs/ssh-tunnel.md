@@ -3,6 +3,7 @@ type: design
 summary: "Spec: Orbit Web SSH Local Forward"
 last_validated: 2026-11-15
 tags: [remote-access]
+created_date: 2026-07-02
 ---
 
 # Spec: Orbit Web SSH Local Forward

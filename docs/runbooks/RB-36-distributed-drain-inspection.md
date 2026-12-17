@@ -9,6 +9,7 @@ paths: ["crates/orbit-core/src/unit/distributed/**"]
 related_features: [distributed-drain, host-registry]
 related_artifacts: []
 last_validated: 2026-11-29
+created_date: 2026-12-10
 ---
 
 # Inspect Hosts Before Changing a Distributed Drain

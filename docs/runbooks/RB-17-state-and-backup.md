@@ -9,6 +9,7 @@ paths: ["crates/orbit-cli/src/command/workspace/source_remote.rs", "crates/orbit
 related_features: [orbit-core, remote-access, task-publication]
 related_artifacts: [ORB-10014, ORB-10294, ORB-10473, ORB-11077, ORB-11376, ORB-11426]
 last_validated: 2026-10-19
+created_date: 2026-07-16
 ---
 
 # Back Up and Restore Orbit State

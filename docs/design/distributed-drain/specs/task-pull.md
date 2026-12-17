@@ -2,7 +2,6 @@
 type: design
 summary: Spec for idempotent owner-side task admission, request receipts, execution claims, and lifecycle invariants.
 last_validated: 2026-11-16
-last_updated: 2026-11-29
 title: Spec — orbit.task.pull
 owner: claude
 status: Draft
@@ -10,6 +9,7 @@ feature: distributed-drain
 tags: [distributed-drain, pull, queue, spec]
 related_features: [distributed-drain, federated-mcp, host-registry]
 related_artifacts: [ORB-12488, ORB-12616, ORB-12500, ORB-13625, ORB-13941, ORB-13992, ORB-13908, ORB-14149, ORB-14192, ORB-14938, ORB-17304]
+created_date: 2026-09-18
 ---
 
 # Spec: `orbit.task.pull`

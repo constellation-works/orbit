@@ -4,6 +4,7 @@ type: runbook
 reader: "an operator evaluating host forecasts"
 question: "how accurate were the forecasts, and what do missing measurements mean?"
 summary: Select a forecast cohort, compare raw and attributed errors, and distinguish idle, partial and missing measurements without changing host policy.
+created_date: 2026-10-14
 ---
 
 # Evaluate a forecast cohort

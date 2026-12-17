@@ -4,6 +4,7 @@ summary: "Which page documents a setting in Orbit's config.toml, where the confi
 reader: "someone setting up or changing Orbit's configuration"
 question: "which page documents the setting I want, and how do I read or change it?"
 last_validated: 2026-11-22
+created_date: 2026-11-27
 ---
 
 # Orbit configuration

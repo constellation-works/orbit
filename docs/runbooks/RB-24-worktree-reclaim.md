@@ -7,6 +7,7 @@ question: "how do I safely reclaim output from kept worktrees, and what does wor
 tags: [disk, worktree, gc]
 paths: ["crates/orbit-engine/src/executor/automation/vcs/worktree/", "crates/orbit-core/src/app/gc/"]
 last_validated: 2026-10-19
+created_date: 2026-10-09
 ---
 
 # Reclaim kept worktree output

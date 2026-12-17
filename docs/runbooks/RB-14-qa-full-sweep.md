@@ -9,6 +9,7 @@ paths: [".orbit/auto_tasks/qa-full-sweep.yaml", "scripts/qa/qa-full-sweep*", "sc
 related_features: [auto-tasks, activity-job, dashboard, task-publication]
 related_artifacts: [ORB-12010, ORB-15327, ORB-25434, ORB-25557, F2026-11-348]
 last_validated: 2026-12-04
+created_date: 2026-09-10
 ---
 
 # Run the Full Pre-Release QA Sweep

@@ -3,6 +3,7 @@ type: design
 summary: "Spec: Canon Refined Theme"
 tags: ["user-interface"]
 last_validated: 2026-11-28
+created_date: 2026-04-26
 ---
 
 # Spec: Canon Refined Theme

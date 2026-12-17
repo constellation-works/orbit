@@ -1,7 +1,6 @@
 ---
 title: "Proposal: precedent-answered human decisions"
 owner: claude
-last_updated: 2026-11-05
 last_validated: 2026-11-02
 status: Deprecated
 feature: decision-assistance
@@ -9,6 +8,7 @@ doc_role: spec
 type: design
 summary: "Proposed consumer: predict a pending human decision from recorded human precedent, measure it in shadow per category, and self-answer only enabled low-risk categories with veto."
 tags: [decision-assistance, human-decision-channel]
+created_date: 2026-11-01
 ---
 
 # Proposal: precedent-answered human decisions

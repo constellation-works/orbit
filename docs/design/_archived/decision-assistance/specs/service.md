@@ -1,7 +1,6 @@
 ---
 title: "Service contract: bounded decision assistance"
 owner: codex
-last_updated: 2026-11-01
 last_validated: 2026-11-01
 status: Deprecated
 feature: decision-assistance
@@ -9,6 +8,7 @@ doc_role: spec
 type: design
 summary: "Optional typed application port, additive durable claims, conservative charge reservations and direct Decisions translation; consumers remain off."
 tags: [decision-assistance]
+created_date: 2026-10-29
 ---
 
 # Service contract: bounded decision assistance

@@ -2,6 +2,7 @@
 type: pattern
 summary: "Task/Reservation Commit Boundary"
 last_validated: 2026-12-05
+created_date: 2026-09-19
 ---
 # Task/Reservation Commit Boundary
 

@@ -9,6 +9,7 @@ paths: ["crates/orbit-runtime/src/host/resource/**", "crates/orbit-runtime/src/h
 related_features: [distributed-drain, auto-concurrency]
 related_artifacts: []
 last_validated: 2026-12-11
+created_date: 2026-12-10
 ---
 
 # Admissions Held for a Host Shutdown or Resource Pressure

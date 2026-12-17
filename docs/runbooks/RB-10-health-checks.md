@@ -9,6 +9,7 @@ paths: ["crates/orbit-core/src/app/doctor/mod.rs", "crates/orbit-core/src/app/ru
 related_features: [orbit-core, activity-job, routines]
 related_artifacts: [ORB-10005, ORB-10070, ORB-10473, ORB-10501, ORB-10558, ORB-10986, ORB-11791, ORB-12109, ORB-12223, ORB-12244, ORB-12968]
 last_validated: 2026-12-04
+created_date: 2026-07-16
 ---
 
 # Check Orbit Health

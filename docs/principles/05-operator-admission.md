@@ -4,6 +4,7 @@ summary: "Operator admission: agents propose work and the operator controls its 
 last_validated: 2026-11-27
 tags: [principle, admission, authority]
 related_features: [auto-tasks, granted-tools, review-gate]
+created_date: 2026-11-27
 ---
 
 # Operator Admission

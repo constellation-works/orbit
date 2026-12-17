@@ -7,6 +7,7 @@ question: "why did the host refuse this source-repair recovery, and what does it
 tags: [operations, jobs, runs, recovery]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-engine/src/executor/automation/vcs/candidate_resume/**", "crates/orbit-engine/src/executor/automation/vcs/pr/source_identity.rs", "crates/orbit-engine/src/executor/automation/vcs/pr_answers/identity.rs"]
 related_features: [activity-job]
+created_date: 2026-12-10
 ---
 
 # Why the host refuses a source-repair recovery

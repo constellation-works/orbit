@@ -9,6 +9,7 @@ paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**
 related_features: [activity-job]
 related_artifacts: [ORB-18166]
 last_validated: 2026-12-11
+created_date: 2026-12-10
 ---
 
 # Recover a stranded or cancelled source repair

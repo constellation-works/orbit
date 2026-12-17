@@ -2,6 +2,7 @@
 type: pattern
 summary: "Boundary-First Testing: integration, golden and e2e by default; unit tests by exception"
 last_validated: 2026-11-15
+created_date: 2026-10-03
 ---
 # Boundary-First Testing
 

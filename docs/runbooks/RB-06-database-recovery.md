@@ -9,6 +9,7 @@ paths: ["crates/orbit-store/**", "crates/orbit-core/src/app/doctor/mod.rs"]
 related_features: [orbit-core]
 related_artifacts: [ORB-10014, ORB-10473]
 last_validated: 2026-10-19
+created_date: 2026-07-16
 ---
 
 # Recover a Corrupted Database
