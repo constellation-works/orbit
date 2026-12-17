@@ -11,8 +11,8 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    SCHEDULE_OVERRIDDEN_EVENT, Task, TaskHistoryEntry, TaskStatus, format_not_before,
-    schedule_overridden, schedule_override_note, scheduled_wait,
+    RecordedScheduleOverride, SCHEDULE_OVERRIDDEN_EVENT, Task, TaskDecision, TaskHistoryEntry,
+    TaskStatus, format_not_before, schedule_overridden, schedule_override_note, scheduled_wait,
 };
 
 use super::{TaskRecordUpdateParams, TaskRecords};
@@ -62,7 +62,10 @@ pub(crate) fn record_schedule_override(
             actor: actor.to_string(),
             append_history: vec![
                 TaskHistoryEntry::new(Utc::now(), actor.to_string(), SCHEDULE_OVERRIDDEN_EVENT)
-                    .with_note(Some(schedule_override_note(not_before, actor))),
+                    .with_note(Some(schedule_override_note(not_before, actor)))
+                    .with_decision(Some(TaskDecision::ScheduleOverride(
+                        RecordedScheduleOverride { not_before },
+                    ))),
             ],
             ..Default::default()
         },
