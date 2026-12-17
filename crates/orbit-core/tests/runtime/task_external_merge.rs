@@ -2093,6 +2093,68 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
                 ExecutionClaimPhase::HandedOff,
                 "foreign handed off",
             );
+            // Replay the real refusal on a review task to exercise the public
+            // attention projection while the original claim remains protected.
+            let attention_task = fx.add_task("Refusal projection", TaskStatus::Review, &[]);
+            let refusal = task::MergeSettlementRefusal {
+                code: task::MergeSettlementRefusalCode::UnverifiedMergedHead,
+                pull_request: 4938,
+                head_sha: head.clone(),
+                merge_commit: Some(merge.clone()),
+                reason: error,
+            };
+            orbit_core::test_support::EngineHost::new(&fx.runtime)
+                .apply_task_automation_update(
+                    &attention_task,
+                    TaskAutomationUpdate {
+                        append_history: vec![
+                            orbit_types::task::TaskHistoryEntry::new(
+                                Utc::now(),
+                                "system",
+                                task::MERGE_SETTLEMENT_REFUSED_EVENT,
+                            )
+                            .with_note(Some(serde_json::to_string(&refusal).unwrap())),
+                        ],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let session = orbit_types::tool::ToolSessionContext {
+                effective_capabilities: [orbit_types::tool::McpCapability::Operator].into(),
+                ..Default::default()
+            };
+            let response =
+                orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+                    &fx.runtime,
+                    "orbit.attention",
+                    json!({"kind": "merge_settlement_refused", "task": attention_task}),
+                    None,
+                    None,
+                    orbit_core::adapter::command::ToolEntryPoint::Mcp,
+                    session,
+                )
+                .unwrap()
+                .value;
+            assert_eq!(response["degraded"], json!([]));
+            let item = &response["items"][0];
+            assert_eq!(
+                item["detail"]["code"], "unverified_merged_head",
+                "{response}"
+            );
+            assert!(
+                item["next"]["command"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("task reconcile-review inspect {}", attention_task)),
+                "{item}"
+            );
+            assert!(
+                item["next"]["also"].as_array().unwrap().iter().all(|alt| {
+                    let command = alt["command"].as_str().unwrap_or_default();
+                    !command.contains("--approve") && !command.contains("settle-merged")
+                }),
+                "{item}"
+            );
         } else {
             assert_eq!(result.len(), 1, "stopped settles one");
             fx.assert_done(&handoff.task, "stopped done");

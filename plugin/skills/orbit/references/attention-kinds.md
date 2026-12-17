@@ -68,9 +68,13 @@ distinct reason and merged head as a `merge_settlement_refused` history entry).
 Severity starts at medium and follows the regular age thresholds. For
 `unmet_criteria_held`, `next` suggests approving or accepting an eligible
 partial shortfall (`orbit task update <id> --approve`, with `orbit task
-settle-merged <id>` in `also`); for `unverified_merged_head`, `next` suggests
-reviewing the merged PR head (`gh pr view <pr_number>`, with approval and
-settlement in `also`); for other refusals, `next` suggests `orbit task
+settle-merged <id>` in `also`).
+
+For `unverified_merged_head`, `next` suggests
+reconciliation on the owner (`orbit task reconcile-review inspect <id>`) for a
+protected stopped follower handoff, or reviewing the merged PR head (`gh pr view
+<pr_number>`, with approval and settlement in `also`) for an unclaimed task.
+For other refusals, `next` suggests `orbit task
 settle-merged <id>`. It clears when the task leaves `review`.
 
 ## Red CI

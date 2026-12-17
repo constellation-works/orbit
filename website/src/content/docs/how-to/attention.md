@@ -64,8 +64,11 @@ the task's history. `detail.code` says why the merged PR did not settle the task
   only after the hold clears and while the task remains eligible (`blocked`, `in-progress`,
   `review` or `backlog`).
 - `unverified_merged_head`: the merged PR head could not be verified against the
-  published head, the reviewed head or a clean base refresh. Review the merged PR with
-  `gh pr view`, then approve the task to complete it or settle it while it remains eligible.
+  published head, the reviewed head or a clean base refresh. For a protected stopped
+  follower handoff, run `orbit task reconcile-review inspect <id>` on the owner, then
+  submit the reconciliation with `orbit task reconcile-review submit <id> --request <key>`
+  and check it with `orbit task reconcile-review status <id>`. For an unclaimed task,
+  review the merged PR with `gh pr view`, then approve it or settle it while eligible.
 - `settlement_refused`: another refusal. Resolve it, then retry with
   `orbit task settle-merged <id>` only while the task remains eligible for settlement.
 
