@@ -201,10 +201,11 @@ fn task_record_json_with_pilot(
             })
             | Err(OrbitError::Io(_))
             | Err(OrbitError::InvalidInput(_)) => false,
-            // A dangling or tampered artifact blob fails the full bundle
-            // read that resolves pilot evidence, even though the task's
-            // structural metadata (envelope, sidecars, manifest) is
-            // readable through the lightweight reads that built this row.
+            // A dangling or tampered requested artifact blob fails the
+            // selective single-artifact read that resolves pilot evidence,
+            // even though the task's structural metadata (envelope, sidecars,
+            // manifest) is readable through the lightweight reads that built
+            // this row.
             // Degrade only that payload failure; any other bundle damage
             // keeps propagating below.
             Err(error) if pilot_artifact_payload_corruption(&error) => false,

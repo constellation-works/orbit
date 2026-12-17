@@ -488,7 +488,9 @@ impl TaskBundleStoreV2 {
     /// event log, or event/envelope status mismatch fails the list so store
     /// damage is never silently hidden. Artifact payload existence, size, and
     /// sha256 are deferred; [`Self::read_bundle`] and explicit reindex, import,
-    /// publication restore, and artifact retrieval still verify those bytes.
+    /// publication restore, and bulk artifact retrieval still verify those
+    /// bytes. Local single-artifact reads ([`Self::read_manifest_blob`])
+    /// verify only the requested blob.
     /// An incomplete multi-file write is recognized by `.pending-write.yaml`
     /// and recovered rather than reported as damage. What is *not* fail-fast
     /// is a bundle caught mid-publication or mid-removal by a concurrent
