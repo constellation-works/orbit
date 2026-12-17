@@ -15,7 +15,7 @@ use crate::task::{
 use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
-    PostDeployOwed, PostDeployResult,
+    PostDeployOwed, PostDeployResult, TransientInfraBlock, TransientInfraRequeue,
 };
 
 /// History event the final-recovery applier records its decision on.
@@ -53,6 +53,10 @@ pub enum TaskDecision {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fault_judged_by: Option<String>,
     },
+    /// Infrastructure failure that blocked a run during final recovery.
+    TransientInfraBlock(TransientInfraBlock),
+    /// Automatic retry charged to a publication or an unpublished task.
+    TransientInfraRequeue(TransientInfraRequeue),
     /// An operator's decision on the task-pilot assessment a receipt sealed.
     PilotAdmission {
         /// Operation id of the pilot receipt the decision answers.

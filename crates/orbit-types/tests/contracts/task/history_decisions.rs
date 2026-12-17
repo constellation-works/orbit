@@ -319,10 +319,73 @@ fn check_finding_verification_history() {
     );
 }
 
+fn check_transient_infra_history() {
+    use orbit_types::workflow::{
+        TRANSIENT_INFRA_BLOCKED_EVENT, TRANSIENT_INFRA_REQUEUED_EVENT, TransientInfraBlock,
+        TransientInfraRequeue, TransientInfrastructure,
+    };
+
+    let block = TransientInfraBlock {
+        schema_version: 1,
+        run_id: "run".into(),
+        failed_step_id: "git_push".into(),
+        class: TransientInfrastructure::StoreLocked,
+    };
+    let retry = TransientInfraRequeue {
+        schema_version: 1,
+        run_id: block.run_id.clone(),
+        class: block.class,
+        pull_request: None,
+    };
+    for (event, note, decision, kind) in [
+        (
+            TRANSIENT_INFRA_BLOCKED_EVENT,
+            r#"{"schema_version":1,"run_id":"run","failed_step_id":"git_push","class":"store_locked"}"#,
+            TaskDecision::TransientInfraBlock(block.clone()),
+            "transient_infra_block",
+        ),
+        (
+            TRANSIENT_INFRA_REQUEUED_EVENT,
+            r#"{"schema_version":1,"run_id":"run","class":"store_locked"}"#,
+            TaskDecision::TransientInfraRequeue(retry.clone()),
+            "transient_infra_requeue",
+        ),
+    ] {
+        let raw = json!({"at":"2026-12-01T00:00:00Z","by":"system","event":event,"note":note});
+        let mut row: TaskHistoryEntry = serde_json::from_value(raw.clone()).unwrap();
+        let read = |row: &TaskHistoryEntry| {
+            TransientInfraBlock::from_entry(row)
+                .map(TaskDecision::TransientInfraBlock)
+                .or_else(|| {
+                    TransientInfraRequeue::from_entry(row).map(TaskDecision::TransientInfraRequeue)
+                })
+        };
+        assert_eq!(read(&row).as_ref(), Some(&decision));
+        row.decision = Some(decision.clone());
+        let mut stored = serde_json::to_value(&row).unwrap();
+        assert_eq!(
+            serde_json::from_value::<TaskHistoryEntry>(stored.clone()).unwrap(),
+            row
+        );
+        assert_eq!(
+            stored.as_object_mut().unwrap().remove("decision").unwrap()["kind"],
+            kind
+        );
+        assert_eq!(stored, raw);
+        row.note = Some(note.replace(r#""run""#, r#""other""#));
+        assert_eq!(read(&row), Some(decision));
+        row.decision = Some(TaskDecision::RunTransition {
+            run_id: "other".into(),
+        });
+        assert_eq!(read(&row), None);
+    }
+}
+
 #[test]
 fn each_history_record_is_read_from_its_decision_or_a_legacy_note() {
     check_schedule_override_history();
     check_finding_verification_history();
+    check_transient_infra_history();
 
     let record = held();
     let note = record.text();

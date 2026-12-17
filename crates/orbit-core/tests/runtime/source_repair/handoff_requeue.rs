@@ -14,10 +14,11 @@ use orbit_core::app::task;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
 use orbit_engine::ReviewGate;
 use orbit_engine::RunLifecycle;
-use orbit_types::task::TaskHistoryEntry;
+use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
-    TRANSIENT_INFRA_REQUEUE_DEFERRED_EVENT, TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT,
-    TRANSIENT_INFRA_REQUEUED_EVENT, TransientInfraRequeue, TransientInfrastructure,
+    TRANSIENT_INFRA_BLOCKED_EVENT, TRANSIENT_INFRA_REQUEUE_DEFERRED_EVENT,
+    TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT, TRANSIENT_INFRA_REQUEUED_EVENT, TransientInfraRequeue,
+    TransientInfrastructure,
 };
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use std::path::Path;
@@ -488,6 +489,26 @@ fn a_transient_infra_block_is_requeued_onto_its_candidate_after_the_probe() {
     assert!(!blocked[0].exhausted);
     let requeued = task::requeue_cleared_transient_infra_blocks(&f.runtime).unwrap();
     assert_eq!(requeued.len(), 1);
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    for event in [
+        TRANSIENT_INFRA_BLOCKED_EVENT,
+        TRANSIENT_INFRA_REQUEUED_EVENT,
+    ] {
+        let entry = history.iter().find(|entry| entry.event == event).unwrap();
+        assert_eq!(entry.by, "system");
+        let note = match (&entry.decision, event) {
+            (Some(TaskDecision::TransientInfraBlock(block)), TRANSIENT_INFRA_BLOCKED_EVENT) => {
+                assert_eq!(block.run_id, blocked[0].run_id);
+                serde_json::to_string(block).unwrap()
+            }
+            (Some(TaskDecision::TransientInfraRequeue(retry)), TRANSIENT_INFRA_REQUEUED_EVENT) => {
+                assert_eq!(retry.pull_request, blocked[0].pull_request);
+                serde_json::to_string(retry).unwrap()
+            }
+            _ => panic!("missing decision for {event}"),
+        };
+        assert_eq!(entry.note.as_ref(), Some(&note));
+    }
     assert_eq!(status(&f), TaskStatus::Backlog);
     assert!(
         task::transient_infra_blocked_tasks(&f.runtime)
@@ -529,11 +550,23 @@ fn transient_requeues_are_bounded_per_publication() {
         surface: None,
         caller: None,
     };
+    let retry = TransientInfraRequeue::from_entry(&spent).unwrap();
+    let typed = spent
+        .clone()
+        .with_decision(Some(TaskDecision::TransientInfraRequeue(retry.clone())));
+    let unpublished = spent
+        .clone()
+        .with_decision(Some(TaskDecision::TransientInfraRequeue(
+            TransientInfraRequeue {
+                pull_request: None,
+                ..retry
+            },
+        )));
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
-                append_history: vec![spent.clone(), spent],
+                append_history: vec![spent, typed, unpublished],
                 ..Default::default()
             },
         )
