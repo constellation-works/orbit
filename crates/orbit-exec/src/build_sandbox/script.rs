@@ -401,13 +401,17 @@ fn overlaps_enclosing_mask(spec: &ScriptSandboxSpec<'_>, root: &Path) -> bool {
 /// linked worktree the `gitdir:` its `.git` file names and that gitdir's
 /// common directory. Anything that does not resolve is left out; a script
 /// that needs Git then fails on its own terms.
-pub(super) fn cwd_git_dirs(cwd: &Path) -> Vec<PathBuf> {
-    let Some((root, dot_git, metadata)) = cwd.ancestors().find_map(|root| {
-        let dot_git = root.join(".git");
-        std::fs::metadata(&dot_git)
-            .ok()
-            .map(|metadata| (root, dot_git, metadata))
-    }) else {
+fn cwd_git_dirs(cwd: &Path, boundary: &Path) -> Vec<PathBuf> {
+    let Some((root, dot_git, metadata)) = cwd
+        .ancestors()
+        .take_while(|root| root.starts_with(boundary))
+        .find_map(|root| {
+            let dot_git = root.join(".git");
+            std::fs::metadata(&dot_git)
+                .ok()
+                .map(|metadata| (root, dot_git, metadata))
+        })
+    else {
         return Vec::new();
     };
     if metadata.is_dir() {
@@ -444,9 +448,22 @@ pub(super) fn cwd_git_dirs(cwd: &Path) -> Vec<PathBuf> {
 /// Git metadata associated with the cwd and each admitted writable root.
 /// Parent mounts precede children, including when roots share metadata.
 pub(super) fn script_git_dirs(cwd: &Path, writable: &[PathBuf]) -> Vec<PathBuf> {
-    let mut dirs: Vec<_> = std::iter::once(cwd)
+    let roots: Vec<_> = std::iter::once(cwd)
         .chain(writable.iter().map(PathBuf::as_path))
-        .flat_map(cwd_git_dirs)
+        .collect();
+    let mut dirs: Vec<_> = roots
+        .iter()
+        .flat_map(|root| {
+            // Only discover metadata within a tree that the script was
+            // actually granted, never in an unrelated enclosing repository.
+            let boundary = roots
+                .iter()
+                .copied()
+                .filter(|candidate| root.starts_with(candidate))
+                .min_by_key(|candidate| candidate.components().count())
+                .unwrap_or(root);
+            cwd_git_dirs(root, boundary)
+        })
         .collect();
     dirs.sort();
     dirs.dedup();
