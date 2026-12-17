@@ -25,6 +25,7 @@
         "command/clock/tests/tick.rs::settled_tasks_list_with_pr_number_in_both_views",
         "command/log/tests/tail.rs::append_during_initial_history_read_is_emitted_once_at_handoff",
         "command/log/tests/tail.rs::rotation_during_initial_read_keeps_the_old_reader_and_restarts_the_new_file",
+        "command/mod.rs::reserved_names_cover_cli_commands_and_aliases",
         "command/resident/tests/list.rs::filled_seat_without_a_mandate_row_renders_once_with_its_task",
         "entry/tests/discover.rs::decision_submit_cli_preserves_signed_raw_message",
         "entry/tests/help_row.rs::command_prose_has_no_hand_placed_line_breaks",
