@@ -376,7 +376,11 @@ re-init does not overwrite a workspace-authored definition of the same name.
   `Cargo.toml`/`Cargo.lock`, `package.json` with a lockfile,
   `pyproject.toml`/`uv.lock`, `go.mod`), using each ecosystem's own
   outdated, unused, and duplicate tooling and recording unavailable tooling
-  as a gap. Dependencies covered by a security advisory or an open advisory
+  as a gap. It reports declared and locked versions wherever observable,
+  newest versions and behind classifications when tooling reports them,
+  measurable import or call-site counts, and specific reasons for each
+  unavailable value or unused/duplicate result; it does not invent missing
+  evidence. Dependencies covered by a security advisory or an open advisory
   task are excluded (that work belongs to the security sweeps). Each run
   attaches `dependency-freshness.json` diffed against the previous run, and
   files at most 3 `proposed` upgrade or removal tasks ranked by how far
