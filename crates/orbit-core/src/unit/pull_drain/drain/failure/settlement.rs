@@ -44,6 +44,40 @@ const FAILURE_MARKERS: [&str; 10] = [
     UPGRADE_PENDING_MARKER,
 ];
 
+/// The settlement a terminal leaf implies, by how far its admission got: a
+/// leaf that never launched was cancelled while queued, so nothing ran and
+/// its claim is released back to the owner's backlog. A launched leaf ended
+/// without the typed handoff success records, and its settlement carries why
+/// as a typed [`ClaimFailure`] [ORB-14257]: a class that
+/// [blocks](ClaimFailureClass::blocks) — the candidate's, or the task's own —
+/// fails the claim, as does an operator's cancel that asked to block the task
+/// [ORB-14274]; any other (an operator's cancel, a provider this host
+/// could not use [ORB-13941] or whose content policy refused the task
+/// [ORB-15573], a missing validation tool, an unreachable owner, a red base,
+/// an inconclusive or interrupted run) releases it, and the drain excludes
+/// the leaf's crew for its window when the failure
+/// [says so](crate::unit::distributed::claim_failure_excludes_crew). External-prerequisite releases
+/// retain that evidence, but the owner holds their tasks for an operator.
+///
+/// Every follower process that settles a terminal leaf computes it here, so
+/// the leaf's own worker, a cancel and a drain pass agree on the value.
+/// `diagnostic` is the `(code, message)` the terminalizing caller knows before
+/// its diagnostic step is durable; `state` is the leaf's pipeline state.
+///
+/// [ORB-15956] A red base holds the task only while it is still red:
+/// `base_no_longer_red` says why a leaf's recorded red base is not, and the
+/// release then keeps the candidate without the hold, so the task's next
+/// claim resumes it on the current base instead of waiting.
+///
+/// [ORB-13907] The leaf's recorded final recovery decision rides on a failure
+/// settlement for the owner to apply — a follower never writes its owner's
+/// task — unless it was `resume`, whose rerun then failed on its own.
+///
+/// A `held` leaf whose review settled into an evidence hold did not fail; it
+/// is released with the typed hold ([`evidence_hold_release`]). One held
+/// because the forge kept refusing its push past the push's retry window is
+/// a `transient` release that carries the forge hold
+/// ([`forge_hold_release`]), which excludes neither the crew nor the host.
 pub(crate) fn leaf_failure_settlement(
     record: &LocalPullAdmission,
     run: &orbit_types::workflow::JobRun,
@@ -443,7 +477,7 @@ fn leaf_failure(
         provider_limit,
         provider_refusal,
         owner_busy,
-        delivery_hold: is_stale_branch_hold(run, diagnostic),
+        delivery_hold: is_candidate_delivery_hold(run, diagnostic),
         os_requirement,
         upgrade_pending,
     }
@@ -651,11 +685,16 @@ fn forge_hold_release(
 
 /// Whether `run` (or its terminalizing `diagnostic`) recorded a retained
 /// stale-branch setup refusal.
-pub(super) fn is_stale_branch_hold(
+pub(super) fn is_candidate_delivery_hold(
     run: &orbit_types::workflow::JobRun,
     diagnostic: Option<(&str, &str)>,
 ) -> bool {
-    let code = DeliveryRefusal::StaleBranch.error_code();
-    crate::app::run::run_error_step(run).and_then(|step| step.error_code.as_deref()) == Some(code)
-        || diagnostic.is_some_and(|(diag_code, _)| diag_code == code)
+    let is_hold = |code: &str| {
+        DeliveryRefusal::from_error_code(code)
+            .is_some_and(DeliveryRefusal::is_claimed_candidate_hold)
+    };
+    crate::app::run::run_error_step(run)
+        .and_then(|step| step.error_code.as_deref())
+        .is_some_and(is_hold)
+        || diagnostic.is_some_and(|(code, _)| is_hold(code))
 }

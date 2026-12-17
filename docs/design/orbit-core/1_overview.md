@@ -135,7 +135,7 @@ source scan, enforces the runtime direction.
 | Host sweep clock (settings, unit install, pause, cadence, convergence, health), outside Core | `crates/orbit-clock/src/`; operations re-exported by `app::routine`; settings named from `orbit_clock` directly | [ORB-22688] |
 | Task-to-automation port | `crates/orbit-core/src/app/task/automation_port.rs`, implemented in `crates/orbit-core/src/app/automation/task/port.rs` | [ORB-17924], [ORB-17943] |
 | Task-owned ports to job, review, distributed, sweep_filing and workspace_auto | `crates/orbit-core/src/app/task/*_port.rs` (job: `job_{crew,dispatch,publication,run_read}_port.rs`), implemented in each module's `task_port.rs` (job: `app/run/task_{crew,dispatch,publication,run_read}_port.rs`) | [ORB-17936] |
-| Task-owned notice closure on done | `crates/orbit-core/src/app/task/notice_port.rs` (`TaskNoticePort`), implemented in `app/notice/close.rs` and bound in `app/port.rs` | [ORB-23017] |
+| Task-owned notice closure on done | `crates/orbit-core/src/app/task/notice_port.rs` (`TaskNoticePort`), implemented in `crates/orbit-core/src/app/notice/close/operation.rs` and bound in `crates/orbit-core/src/app/port.rs` | [ORB-23017] |
 | Task-owned commit-pinned readers and executor `host_os` limits | `crates/orbit-core/src/app/task/{base_revision,executor_host_os_limit}.rs`; the declared hosts and per-crew limits are read in `crates/orbit-runtime/src/run/engine/crew/host_os.rs`; the host-OS wait is `crates/orbit-core/src/unit/crew_pool/host_os_wait.rs`, reached for task execution through task-owned `TaskCrewPoolPort::host_os_wait_for_task` | [ORB-22289], [ORB-28395] |
 | Backlog forecast, above `workspace_auto` | `crates/orbit-core/src/unit/backlog_forecast/`; `BacklogForecastHistory` from `app::drain` (the surface owner, re-exported from `unit::backlog_forecast`) and the budget override in `test_support`, both directly from `backlog_forecast` | [ORB-22287], [ORB-24548] |
 | Job review-admission hook | `crates/orbit-core/src/app/run/review_hook.rs` | [ORB-17924] |
@@ -349,9 +349,9 @@ moved the backlog forecast out of `task` to its own place in the chain:
 - **Notice closure.** `notice` sits outside the chain, above `task`: it reads
   tasks for poster authority and linked-task status. A transition into done
   closes linked notices through `task::TaskNoticePort`
-  (`close_linked_notices_for_done_transition`), which `notice` implements on
-  `OrbitRuntime` in `notice/close.rs` by delegating to
-  `materialize_notice_closures_for_done_task`. The hook keeps that helper's
+  (`close_linked_notices_for_done_transition`), which `notice` implements as
+  the `TaskPort` adapter in `crates/orbit-core/src/app/notice/close/operation.rs`,
+  delegating to `materialize_notice_closures_for_done_task`. The hook keeps that helper's
   unit return and warn-on-failure log. The closure tick, dedupe keys,
   revision checks, owner fencing and closure timing stay in `notice`, and
   `close_notice`, `run_notice_closure_tick` and the other public notice
@@ -579,7 +579,8 @@ resident-defined inherent method from a `task` flow file is refused; the dispatc
 `notice` (fleet notices) sits outside the chain but above `task` [ORB-23017].
 It reads tasks for poster authority and linked-task status, so a transition
 into done closes linked notices only through `task::TaskNoticePort`, which
-`app/notice` implements in `app/notice/close.rs` and `app/port.rs` binds. The hook delegates
+`app/notice` implements in `crates/orbit-core/src/app/notice/close/operation.rs`
+and `crates/orbit-core/src/app/port.rs` binds. The hook delegates
 to `materialize_notice_closures_for_done_task`, keeping the unit return and
 the best-effort warn-on-failure log. The closure tick, dedupe keys, revision
 checks, owner fencing and closure timing stay in notice. The guard refuses

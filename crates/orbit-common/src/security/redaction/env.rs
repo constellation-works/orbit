@@ -1,14 +1,21 @@
 use serde_json::Value;
 use std::borrow::Cow;
-use std::sync::OnceLock;
+use std::ops::Deref;
+use std::sync::{Arc, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 use super::error::redact_json_with;
 use crate::env_vars;
 
 const REDACTED_ENV_VALUE: &str = "[REDACTED_ENV]";
 
-static ISSUED: std::sync::RwLock<Vec<(std::time::Instant, String)>> =
-    std::sync::RwLock::new(Vec::new());
+/// How long a registered credential stays covered.
+const ISSUED_SECRET_TTL: Duration = Duration::from_secs(7200);
+
+/// Most registered value forms kept at once; the oldest give way first.
+const ISSUED_SECRET_CAPACITY: usize = 256;
+
+static ISSUED: RwLock<IssuedSecrets> = RwLock::new(IssuedSecrets::new());
 
 static PROCESS_REDACTION: OnceLock<ProcessRedaction> = OnceLock::new();
 
@@ -17,18 +24,107 @@ struct ProcessRedaction {
     home: Option<String>,
 }
 
+/// Sensitive values in match order (longest first), cheap to hold.
+enum SensitiveValues {
+    Borrowed(&'static [String]),
+    Shared(Arc<[String]>),
+    Owned(Vec<String>),
+}
+
+impl Deref for SensitiveValues {
+    type Target = [String];
+
+    fn deref(&self) -> &[String] {
+        match self {
+            Self::Borrowed(values) => values,
+            Self::Shared(values) => values,
+            Self::Owned(values) => values,
+        }
+    }
+}
+
+struct MergedValues {
+    /// Address and length of the process values this was merged with.
+    base: (usize, usize),
+    values: Arc<[String]>,
+}
+
+/// Registered short-lived credentials, oldest first.
+struct IssuedSecrets {
+    entries: Vec<(Instant, String)>,
+    /// Process values plus `entries`, longest first, reused until either changes.
+    merged: Option<MergedValues>,
+}
+
+impl IssuedSecrets {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            merged: None,
+        }
+    }
+
+    fn has_expired(&self, now: Instant) -> bool {
+        self.entries.iter().any(|(at, _)| is_expired(*at, now))
+    }
+
+    fn prune(&mut self, now: Instant) {
+        let before = self.entries.len();
+        self.entries.retain(|(at, _)| !is_expired(*at, now));
+        if self.entries.len() != before {
+            self.merged = None;
+        }
+    }
+
+    fn insert(&mut self, value: String, now: Instant) {
+        self.entries.retain(|(_, known)| *known != value);
+        self.entries.push((now, value));
+        let excess = self.entries.len().saturating_sub(ISSUED_SECRET_CAPACITY);
+        self.entries.drain(..excess);
+        self.merged = None;
+    }
+}
+
+fn is_expired(at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(at) >= ISSUED_SECRET_TTL
+}
+
 /// Cover short-lived credentials issued after the process snapshot was captured.
+///
+/// The value and its JSON-string and `Debug` bodies are covered for two hours,
+/// like an env-derived secret. At most 256 forms are kept; the oldest go first.
 pub fn register_process_secret(value: &str) {
     if value.is_empty() {
         return;
     }
+    let now = Instant::now();
     let mut issued = ISSUED
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    issued.retain(|(at, _)| at.elapsed().as_secs() < 7200);
-    if !issued.iter().any(|(_, s)| s == value) {
-        issued.push((std::time::Instant::now(), value.to_owned()));
+    issued.prune(now);
+    for form in sensitive_value_forms(value.to_owned()) {
+        issued.insert(form, now);
     }
+}
+
+/// Make every registered secret `by` older, so expiry is testable without waiting.
+pub(crate) fn age_issued_secrets(by: Duration) {
+    let mut issued = ISSUED
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (at, _) in &mut issued.entries {
+        *at = at.checked_sub(by).unwrap_or(*at);
+    }
+    issued.merged = None;
+}
+
+/// How many registered secret forms are currently held, expired or not.
+pub(crate) fn issued_secret_count() -> usize {
+    ISSUED
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entries
+        .len()
 }
 
 /// Prepare the process redactor from the application's captured environment.
@@ -233,24 +329,66 @@ fn quoted_body(encoded: &str) -> Option<&str> {
     encoded.strip_prefix('"')?.strip_suffix('"')
 }
 
-fn sensitive_env_values() -> Cow<'static, [String]> {
-    let mut values = if let Some(env) = fixture_env() {
-        Cow::Owned(collect_sensitive_env_values(&env))
-    } else {
-        Cow::Borrowed(
-            process_redaction().map_or(&[][..], |redaction| redaction.sensitive_values.as_slice()),
-        )
-    };
-    let issued = ISSUED
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !issued.is_empty() {
-        values
-            .to_mut()
-            .extend(issued.iter().map(|(_, s)| s.clone()));
-        values.to_mut().sort_by_key(|v| std::cmp::Reverse(v.len()));
+/// Process values plus live registered secrets.
+///
+/// Runs for every string field of every tracing event. With nothing
+/// registered, or once every registration has expired, the process values are
+/// borrowed untouched; otherwise the merged list is built once per change.
+fn sensitive_env_values() -> SensitiveValues {
+    if let Some(env) = fixture_env() {
+        // ScopedEnv fixtures change variables between calls, so nothing is cached.
+        let base = collect_sensitive_env_values(&env);
+        return match merge_issued(&base, false) {
+            Some(values) => SensitiveValues::Shared(values),
+            None => SensitiveValues::Owned(base),
+        };
     }
-    values
+    let base =
+        process_redaction().map_or(&[][..], |redaction| redaction.sensitive_values.as_slice());
+    match merge_issued(base, true) {
+        Some(values) => SensitiveValues::Shared(values),
+        None => SensitiveValues::Borrowed(base),
+    }
+}
+
+/// `base` plus the live registered secrets, longest first; `None` when none are
+/// live. Expired registrations are dropped here, not only on the next write.
+fn merge_issued(base: &[String], cache: bool) -> Option<Arc<[String]>> {
+    let key = (base.as_ptr() as usize, base.len());
+    let now = Instant::now();
+    {
+        let issued = ISSUED
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if issued.entries.is_empty() {
+            return None;
+        }
+        if cache
+            && !issued.has_expired(now)
+            && let Some(merged) = &issued.merged
+            && merged.base == key
+        {
+            return Some(Arc::clone(&merged.values));
+        }
+    }
+    let mut issued = ISSUED
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    issued.prune(now);
+    if issued.entries.is_empty() {
+        return None;
+    }
+    let mut values = base.to_vec();
+    values.extend(issued.entries.iter().map(|(_, value)| value.clone()));
+    values.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    let values: Arc<[String]> = values.into();
+    if cache {
+        issued.merged = Some(MergedValues {
+            base: key,
+            values: Arc::clone(&values),
+        });
+    }
+    Some(values)
 }
 
 pub(super) fn redaction_home() -> Option<Cow<'static, str>> {

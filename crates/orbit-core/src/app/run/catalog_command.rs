@@ -1,7 +1,10 @@
 //! Rows of the dashboard's run lists.
 
-use orbit_common::governance::authorization::{DASHBOARD_AUTO_DRAIN_COMPLETE, DASHBOARD_JOB_RUN};
-use orbit_types::workflow::{RunCompletion, run_completion};
+use orbit_common::governance::authorization::{
+    DASHBOARD_AUTO_DRAIN_AUTO_FIX, DASHBOARD_AUTO_DRAIN_COMPLETE, DASHBOARD_JOB_RUN,
+    GovernedOperation,
+};
+use orbit_types::workflow::{JobRunTrigger, RunCompletion, run_completion};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -199,6 +202,108 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, String>> {
             },
         )
     }
+}
+
+impl<'a> Command<'a, Value> {
+    /// Project repair readiness under the caller's own dashboard authority.
+    pub fn task_pr_auto_fix_readiness(task_id: &'a str) -> Self {
+        Self::new(
+            Operation::dashboard_read("run", "task-pr-auto-fix-readiness"),
+            move |core| {
+                if let Err(denial) = holds(core, &DASHBOARD_AUTO_DRAIN_AUTO_FIX) {
+                    return Ok(serde_json::json!({
+                        "authorized": false, "available": false, "reason": "not_authorized",
+                        "detail": denial.to_string(), "pr_number": null, "blocker": null,
+                        "hold_code": null, "head_sha": null,
+                    }));
+                }
+                let completion_done = holds(core, &DASHBOARD_AUTO_DRAIN_COMPLETE).is_ok();
+                let mut readiness =
+                    super::task_pr_auto_fix_readiness(core.run()?, task_id, completion_done)?;
+                readiness["authorized"] = serde_json::json!(true);
+                Ok(readiness)
+            },
+        )
+    }
+}
+
+impl<'a> Command<'a, Result<Value, super::TaskAutoFixError>> {
+    /// Start a task's PR repair with the caller's completion authority.
+    pub fn start_task_pr_auto_fix(
+        task_id: Result<&'a str, String>,
+        actor: Option<&'a str>,
+    ) -> Self {
+        Self::new(
+            Operation::command("run", "task-pr-auto-fix").requires(&DASHBOARD_AUTO_DRAIN_AUTO_FIX),
+            move |core| {
+                let task_id = task_id.map_err(OrbitError::InvalidInput)?;
+                let completion_done = holds(core, &DASHBOARD_AUTO_DRAIN_COMPLETE).is_ok();
+                Ok(super::start_task_pr_auto_fix(
+                    core.run()?,
+                    task_id,
+                    completion_done,
+                    actor,
+                ))
+            },
+        )
+    }
+}
+
+impl<'a> Command<'a, Result<super::TaskPilotSubmission, super::TaskPilotSubmitError>> {
+    /// Submit a dashboard task pilot after admission.
+    pub fn submit_task_pilot(
+        task_id: Result<&'a str, String>,
+        actor: Option<&'a str>,
+        trigger: JobRunTrigger,
+    ) -> Self {
+        Self::new(
+            Operation::command("run", "task-pilot").requires(&DASHBOARD_JOB_RUN),
+            move |core| {
+                let task_id = task_id.map_err(OrbitError::InvalidInput)?;
+                Ok(super::submit_explicit_task_pilot(
+                    core.run()?,
+                    task_id,
+                    actor,
+                    trigger,
+                ))
+            },
+        )
+    }
+}
+
+impl<'a> Command<'a, Result<PipelineInvokeResult, super::EscalationTriageSubmitError>> {
+    /// Submit dashboard escalation triage after admission.
+    pub fn submit_escalation_triage(
+        task_id: Result<&'a str, String>,
+        actor: Option<&'a str>,
+        trigger: JobRunTrigger,
+    ) -> Self {
+        Self::new(
+            Operation::command("run", "escalation-triage").requires(&DASHBOARD_JOB_RUN),
+            move |core| {
+                let task_id = task_id.map_err(OrbitError::InvalidInput)?;
+                Ok(super::submit_explicit_escalation_triage(
+                    core.run()?,
+                    task_id,
+                    actor,
+                    trigger,
+                ))
+            },
+        )
+    }
+}
+
+/// Whether the caller holds `governed`, decided as a row-free nested command
+/// so the refusal keeps the caller's own typed form and nothing is recorded.
+fn holds(core: &crate::Core, governed: &'static GovernedOperation) -> Result<(), OrbitError> {
+    super::exec(
+        core,
+        Command::new(
+            Operation::dashboard_read("run", "task-pr-auto-fix-authority").requires(governed),
+            |_| Ok(()),
+        ),
+    )
+    .map(|_| ())
 }
 
 /// Project a run-list page: each run with its pipeline state, its tasks and

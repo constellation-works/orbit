@@ -48,6 +48,9 @@ struct ServerFeatures {
     operator: bool,
     resources: bool,
     replay_worker: bool,
+    /// Enrol the fixture's browser once an operator server is ready. Enrolling
+    /// needs a readable press key, so a server booted without one turns it off.
+    enrol_browser: bool,
 }
 
 pub(super) struct Server {
@@ -446,6 +449,7 @@ impl Fixture {
                 operator,
                 resources: false,
                 replay_worker: false,
+                enrol_browser: true,
             },
             &self.path("process.log"),
             None,
@@ -701,10 +705,30 @@ pub(super) fn spawn_server(
             operator,
             resources,
             replay_worker,
+            enrol_browser: true,
         },
         log_path,
         task_query_log,
         env,
+    )
+}
+
+/// An operator server that boots with no readable press key: it starts with
+/// none and does not enrol the fixture's browser, since enrolling needs the key.
+pub(super) fn server_booted_without_press_key(fixture: &Fixture) -> Server {
+    let root = fixture.temp.path();
+    spawn_server_from(
+        root,
+        root,
+        ServerFeatures {
+            operator: true,
+            resources: false,
+            replay_worker: false,
+            enrol_browser: false,
+        },
+        &fixture.path("process.log"),
+        None,
+        &[],
     )
 }
 
@@ -721,6 +745,7 @@ fn spawn_server_from(
         operator,
         resources,
         replay_worker,
+        enrol_browser,
     } = features;
     orbit_common::test_env::assert_child_test_exists("server_child");
     let log = tempfile::NamedTempFile::new_in(root).unwrap();
@@ -793,7 +818,7 @@ fn spawn_server_from(
                 .send()
                 .is_ok_and(|response| response.status().is_success())
         {
-            if operator {
+            if operator && enrol_browser {
                 let home = env
                     .iter()
                     .rev()

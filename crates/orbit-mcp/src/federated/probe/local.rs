@@ -127,28 +127,25 @@ impl RoutedSession for InProcessRoutedSession {
     }
 
     fn supports_tool_argument(&mut self, name: &str, argument: &str) -> Result<bool, OrbitError> {
-        if let Some(definitions) = self.inner.dynamic_mcp_tool_definitions()? {
-            return Ok(definitions.iter().any(|definition| {
-                definition.schema.name == name
-                    && definition
-                        .schema
-                        .parameters
-                        .iter()
-                        .any(|parameter| parameter.name == argument)
-            }));
-        }
-        Ok(self
-            .inner
-            .list_mcp_tool_definitions()?
-            .iter()
-            .any(|definition| {
-                definition.schema.name == name
-                    && definition
-                        .schema
-                        .parameters
-                        .iter()
-                        .any(|parameter| parameter.name == argument)
-            }))
+        let definitions = match self.inner.dynamic_mcp_tool_definitions()? {
+            Some(definitions) => definitions,
+            None => Arc::new(self.inner.list_mcp_tool_definitions()?),
+        };
+        let name = mcp_advertised_tool_name(name);
+        Ok(definitions.iter().any(|definition| {
+            mcp_advertised_tool_name(&definition.schema.name) == name
+                && (definition
+                    .schema
+                    .parameters
+                    .iter()
+                    .any(|parameter| parameter.name == argument)
+                    || definition
+                        .input_schema
+                        .as_ref()
+                        .and_then(|schema| schema.get("properties"))
+                        .and_then(|properties| properties.get(argument))
+                        .is_some())
+        }))
     }
 
     fn call_tool(

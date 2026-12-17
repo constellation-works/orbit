@@ -5,13 +5,12 @@ use axum::response::{IntoResponse, Json, Response};
 use orbit_core::Core;
 use orbit_core::app::DashboardOrigin;
 use orbit_core::app::task::{
-    self, Command, DashboardAction, DashboardOperation, DashboardWrite, Outcome,
+    self, Command, DashboardAction, DashboardOperation, DashboardWrite, Outcome, TaskCreateInput,
+    TaskUpdateInput,
 };
-use orbit_core::app::task::{TaskCreateInput, TaskUpdateAuthority, TaskUpdateParams};
 use orbit_types::identity::{
     agent_family_from_cli, all_agent_families, infer_agent_family_from_model,
 };
-use orbit_types::task::{TaskComplexity, TaskHoldInput, TaskHoldText};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -190,9 +189,9 @@ pub(in crate::api) async fn create_task_action(
     let model = body.model.as_deref().and_then(non_empty_string);
     let allow_missing_context = body.allow_missing_context;
     let ignored_legacy_comment = body.comment.is_some();
-    let hold = match parse_web_hold(body.hold) {
+    let hold = match task::parse_task_hold(body.hold.as_ref()) {
         Ok(hold) => hold,
-        Err(error) => return bad_request(error),
+        Err(error) => return map_runtime_error(error),
     };
     let status = body.status;
     let input = TaskCreateInput {
@@ -237,7 +236,7 @@ pub(in crate::api) async fn create_task_action(
 /// `PATCH /tasks/:id` — apply a partial update to a task.
 ///
 /// Every submitted key is applied or refused (ORB-10648): declared fields go
-/// into [`TaskUpdateParams`], `model` becomes the write's provenance, and any
+/// into [`TaskUpdateInput`], `model` becomes the write's provenance, and any
 /// other key is a 400 from [`reject_unsupported_task_body_fields`]. A caller
 /// therefore never receives a `200` for a field this endpoint discarded.
 ///
@@ -263,84 +262,34 @@ pub(in crate::api) async fn update_task_action(
     ) {
         return response;
     }
-    let complexity = match body
-        .complexity
-        .map(TaskComplexity::require_assessed)
-        .transpose()
-    {
-        Ok(complexity) => complexity,
-        Err(error) => return bad_request(error.to_string()),
-    };
-    if body.force && body.status.is_none() {
-        return bad_request(
-            "`force` overrides the lifecycle table for a status change, so it requires \
-             `status`; send the target status or drop `force`"
-                .to_string(),
-        );
-    }
     let status_note = body.note.as_deref().and_then(non_empty_string);
-
     let model = body.model.as_deref().and_then(non_empty_string);
     let allow_missing_context = body.allow_missing_context;
-    let authority = if body.force {
-        TaskUpdateAuthority::Forced
-    } else {
-        TaskUpdateAuthority::Lifecycle
-    };
-    let not_before = match body
-        .not_before
-        .map(|raw| {
-            if raw.trim().is_empty() {
-                Ok(None)
-            } else {
-                orbit_types::task::parse_not_before(&raw).map(Some)
-            }
-        })
-        .transpose()
-    {
-        Ok(value) => value,
-        Err(error) => return map_runtime_error(error.into()),
-    };
-    let hold = match parse_web_hold(body.hold) {
-        Ok(hold) => hold,
-        Err(error) => return bad_request(error),
-    };
-    let params = TaskUpdateParams {
+    let status = body.status;
+    let force = body.force;
+    let input = TaskUpdateInput {
         title: body.title,
         description: body.description,
         acceptance_criteria: body.acceptance_criteria,
         dependencies: body.dependencies,
         relations: body.relations,
         tags: body.tags,
-        hold,
-        // No dashboard grant path; see the create handler.
-        granted_tools: None,
-        requires_labels: None,
+        hold: body.hold,
+        not_before: body.not_before,
         plan: body.plan,
         execution_summary: body.execution_summary,
         comment: body.comment,
-        review_settlement: None,
-        status: body.status,
+        status,
+        force,
         priority: body.priority,
-        complexity,
+        complexity: body.complexity,
         task_type: body.task_type,
-        source_task_id: None,
-        planned_by: None,
-        implemented_by: None,
         pr_status: body.pr_status,
-        job_run_id: None,
         crew: body.crew,
         orchestrator: body.orchestrator,
         origin: body.origin,
         context_files: body.context_files,
-        context_creation: Default::default(),
-        upsert_artifacts: Vec::new(),
-        trusted_artifact_origin: None,
-        discard_candidate: false,
-        finding_acceptance: None,
-        shortfall_acceptance: None,
         allow_drop_system_tags: body.allow_drop_system_tags,
-        not_before,
     };
     let id = id.to_string();
     let mut meta = WebTaskMutationMeta::new(
@@ -348,8 +297,8 @@ pub(in crate::api) async fn update_task_action(
         "update",
         Some(id.clone()),
         json!({
-            "status": params.status,
-            "force": body.force,
+            "status": status,
+            "force": force,
         }),
     );
     meta.model = model;
@@ -359,9 +308,8 @@ pub(in crate::api) async fn update_task_action(
         meta,
         DashboardAction::Update {
             id,
-            params: Box::new(params),
+            input: Box::new(input),
             allow_missing_context,
-            authority,
             status_note,
         },
     )
@@ -431,28 +379,4 @@ pub(in crate::api) fn human_comment_author(requested: Option<&str>) -> String {
     } else {
         label
     }
-}
-
-fn parse_web_hold(value: Option<Value>) -> Result<Option<TaskHoldInput>, String> {
-    let Some(value) = value else { return Ok(None) };
-    if value.as_object().is_some_and(serde_json::Map::is_empty) {
-        return Ok(Some(TaskHoldInput::Release));
-    }
-    let invalid = || "hold requires reason and until, or an empty object to release".to_string();
-    let (reason, until) = match value {
-        Value::Object(mut fields) if fields.len() == 2 => {
-            (fields.remove("reason"), fields.remove("until"))
-        }
-        Value::Array(fields) if fields.len() == 2 => {
-            let mut fields = fields.into_iter();
-            (fields.next(), fields.next())
-        }
-        _ => return Err(invalid()),
-    };
-    let (Some(Value::String(reason)), Some(Value::String(until))) = (reason, until) else {
-        return Err(invalid());
-    };
-    let text = TaskHoldText { reason, until };
-    text.validate().map_err(|error| error.to_string())?;
-    Ok(Some(TaskHoldInput::Set(text)))
 }

@@ -1,5 +1,20 @@
+use orbit_common::{NotFoundKind, OrbitError};
+use orbit_types::task::{
+    TaskEnvelopeV2, TaskRelationType, TaskStatus, archived_task_completed_before_archive,
+    satisfy_completed_archived_dependencies,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::candidate::select_candidates;
-use super::*;
+#[cfg(test)]
+use super::listing_status_checkpoint;
+use crate::contract::{
+    TaskCandidates, TaskListFilter, TaskListHydration, TaskPage, TaskResidualFilter, TaskRow,
+};
+use crate::repository::task_bundle::{
+    TaskBundleV2, task_and_events_from_bundle, task_comment_from_row, task_history_from_events,
+};
+use crate::task::TaskV2Store;
 
 impl TaskV2Store {
     pub(crate) fn query_task_rows_bare(
@@ -285,7 +300,7 @@ impl TaskV2Store {
     pub(crate) fn row_from_bundle(&self, mut bundle: TaskBundleV2) -> Result<TaskRow, OrbitError> {
         let comments = std::mem::take(&mut bundle.comments)
             .into_iter()
-            .map(super::task_comment_from_row)
+            .map(task_comment_from_row)
             .collect();
         let mut artifacts = bundle
             .artifact_manifest
@@ -293,11 +308,11 @@ impl TaskV2Store {
             .map(|manifest| manifest.files)
             .unwrap_or_default();
         artifacts.sort_by(|a, b| a.path.cmp(&b.path));
-        let (task, events) = super::task_and_events_from_bundle(bundle);
+        let (task, events) = task_and_events_from_bundle(bundle);
         Ok(TaskRow {
             task,
             comments,
-            history: super::task_history_from_events(events),
+            history: task_history_from_events(events),
             artifacts,
         })
     }
@@ -366,7 +381,7 @@ impl TaskV2Store {
                 return false;
             }
         };
-        let history = super::task_history_from_events(events);
+        let history = task_history_from_events(events);
         archived_task_completed_before_archive(&history)
     }
 

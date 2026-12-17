@@ -12,8 +12,12 @@
 //! | `auto_fix` | task history `pr_auto_fix_admitted` ledger entries on each pull request's primary task | one per admitted repair dispatch, at its admission; split by blocker | task, pull request, head and blocker |
 //! | `merge_conflict` | v2 audit `step_recovery_attempted` envelope events whose `recovery_activity` is `pr_conflict_recovery` | one per conflict recovery dispatch, at the event time; split by whether it succeeded | envelope `event_id` |
 //! | `failed_ci` | task history `pr_auto_fix_admitted` and `pr_auto_fix_out_of_run` entries whose blocker is `failed_checks`, and tasks tagged `ci-failure-sweep` | one per pull-request head with a failed required check, at its first observation, and one per sweep filing, at the task's `created_at` | pull request and head; sweep filings by task |
-//! | `cost` | invocations' `provider_cost_usd` | USD summed per invocation, at its time; invocations without a valid provider cost are reported, not counted | invocation |
+//! | `cost` | `provider_cost_usd`, else `derived_cost_usd` | USD per invocation | invocation |
 //! | `tokens` | invocations' normalized token total, as `GET /api/cost` normalizes it | tokens summed per invocation, at its time; invocations of an uncovered model are reported, not counted | invocation |
+//!
+//! A `cost` invocation counts its provider-reported cost when there is one, and
+//! otherwise its table-derived `derived_cost_usd`; one with neither is reported,
+//! not counted.
 //!
 //! A `cost` or `tokens` cell that leaves any invocation out reports
 //! `rate: null` and `rate_withheld: true` beside `covered_invocations` and
@@ -439,7 +443,7 @@ fn delivery_friction_trend(
                     continue;
                 }
                 let value = match family {
-                    Family::Cost => spend.provider_cost_usd,
+                    Family::Cost => spend.provider_cost_usd.or(spend.derived_cost_usd),
                     _ => spend.normalized_tokens.map(|tokens| tokens as f64),
                 };
                 match value {
@@ -456,11 +460,14 @@ fn delivery_friction_trend(
         }
     }
 
-    // `all` windows open at the oldest sample any source read.
+    // `all` windows open at the oldest sample any source read, excluded
+    // invocations included: an exclusion that no counted row anchors still
+    // belongs in the buckets, the coverage counts and the withheld rate.
     let earliest = done
         .iter()
         .map(|row| row.terminal_at)
         .chain(occurrences.iter().map(|occurrence| occurrence.at))
+        .chain(excluded.iter().map(|(_, at, _)| *at))
         .min();
     let window = TrendWindow::new(range, earliest);
     let bucket_count = window.bucket_count();

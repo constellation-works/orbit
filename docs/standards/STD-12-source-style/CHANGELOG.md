@@ -2,6 +2,7 @@
 
 Version history of [STD-12](STD-12.md). Adopting repos pin the `version:` in its frontmatter as `STD-12@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **Editorial (2026-12-16, version unchanged):** The Rust subgroup's `rules.md` records `created_date: 2026-12-07`, the date it was first added, so adopters' STD-09 §R29 frontmatter check passes on the vendored copy. No rule changed (ORB-34414).
 - **Editorial (2026-12-03, version unchanged):** R5's why pins its `formation` file citation to commit `b184ee3`, since the file was later renamed. No rule changed (ORB-29404).
 - **v1 (2026-11-25):** initial publication, R1–R19: the core (R1–R10) and the Rust profile (R11–R19). From scribe standard-18 (singular names) and standard-20 (Rust source readability), both the owner's, 2026-11-25.
 - **v2 (2026-11-26):** R6 names the declarations of a source file's child modules, placed after its header documentation and before its imports. From scribe standard-25 (the owner asked for a standard on declaration order; the principle was approved in chat, decision-55) (ORB-28385).

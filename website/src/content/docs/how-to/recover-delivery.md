@@ -38,7 +38,8 @@ Once the cause is fixed, retry one of two ways:
   (`orbit job resume <run-id>`) to continue from its first unsuccessful step.
 - Move the task back to `backlog` in **Tasks**
   (`orbit task update "$TASK_ID" --status backlog`) so a later window runs it
-  again and resumes any saved candidate.
+  again and resumes a saved candidate when the hold is still eligible (see
+  [Whether a held candidate resumes](#whether-a-held-candidate-resumes)).
 
 A task that you cancelled with `--block` also needs the move back to
 `backlog`.
@@ -57,6 +58,78 @@ A task blocked by its own failure stays blocked. Each published candidate is
 requeued this way at most twice; after that, use `orbit task requeue`. A host
 or environment failure that keeps recurring needs the host fixed, not another
 attempt.
+
+## Where a held candidate is
+
+A held run keeps its candidate as a commit on the run's branch, then pushes it to
+`refs/orbit/candidates/<task>/<run>` on `origin`. A successful push is what lets
+a run on another host continue the candidate, since that run fetches the ref
+from `origin`. When origin refuses the push, the candidate stays on the machine
+that held it:
+
+- A run on that machine resumes the candidate when the hold is still eligible
+  (see [Whether a held candidate resumes](#whether-a-held-candidate-resumes)).
+- A run on any other host implements the task afresh. The task history records
+  the choice as `fresh:` with `reason=not_durable`.
+
+This holds for provider, red-base and owner sign-off holds alike. Read the
+task's `candidate_held` history entry to tell which kind you have:
+
+- **Pushed.** `durable_ref` names the ref on `origin`, and the note ends with
+  `durable at <ref>`.
+- **Host-local.** `durable_ref` is absent, `carry_failure` holds the push
+  diagnostic, and the note ends with `host-local: <diagnostic>`. `machine_id`
+  names the holding machine when the host has a machine identity. When it is
+  absent, the candidate is on the host that ran the run.
+
+The history row that `orbit task show "$TASK_ID"` prints for the hold is a
+shortened preview. Its summary keeps the first 75 characters and appends an
+ellipsis when the summary is longer, so the summary in the row can be 76
+characters. The timestamp, writer, provenance and event come before that
+summary and are not counted in the limit. The marker, the run and the branch
+fill the preview before the location, so the row often ends before `durable at`
+or `host-local:`. For the full push result, read the entry's `decision` in the
+JSON output. It carries `durable_ref`, `carry_failure` and `machine_id` when
+they are recorded:
+
+```bash
+orbit task show "$TASK_ID" --json
+```
+
+The baseline-red hold comment does not say where the candidate is, so check the
+entry for that hold. To confirm that origin holds a pushed candidate, run:
+
+```bash
+git ls-remote --exit-code origin "refs/orbit/candidates/$TASK_ID/$RUN_ID"
+```
+
+Exit status 0 means origin has the ref, so a host whose object store lacks the
+candidate commit can fetch it from there. Exit status 2 means origin does not
+have the ref. That is all the check verifies: it does not show whether the
+commit is still on any machine, or whether the hold can still be resumed. A
+host without the commit cannot fetch it from `origin` without that ref, so a
+run there implements the task afresh. A host-local hold has no ref on `origin`,
+so this check reads 2 for it too. Any other exit status means origin gave no
+answer, so the check says nothing about the ref.
+
+### Whether a held candidate resumes
+
+A run on the machine that holds the commit resumes the candidate only when both
+of these are true:
+
+- **The commit is available.** That machine's object store has it, or Orbit can
+  fetch it from `origin` by the candidate's durable ref or its branch. Exit
+  status 2 does not by itself mean the commit is gone.
+- **The hold is still eligible.** Orbit refuses the candidate, and the run
+  implements the task afresh, when an operator discarded it since the hold, when
+  the task's description or acceptance criteria changed since the run recorded
+  them, or when the hold does not record the spec it was made against. Orbit
+  makes this check before it looks for the commit, so a refused candidate is not
+  reused even when its commit is present. A later run on any host also
+  supersedes the hold.
+
+A run on another host resumes the candidate only when the push to `origin`
+reached it, as described above.
 
 ## If a provider refused the task
 
@@ -89,6 +162,10 @@ refusal is about the task's content — editing the content and letting admissio
 retry. Sending the same content to the same provider before the hold lapses is
 refused again.
 
+The held run's candidate follows the push rule in
+[Where a held candidate is](#where-a-held-candidate-is): a crew on another host
+continues it only when the push reached `origin`.
+
 ## If a provider failed the run
 
 A run that fails because its provider was at capacity, the login failed, or the
@@ -104,7 +181,7 @@ step error:
 | --- | --- | --- | --- |
 | `[provider_capacity]` | The selected model was at capacity. | The run's crew and its `<crew>@<effort>` references. When the failing step used another provider or account, that account's crews instead. | 15 minutes |
 | `[provider_unavailable]` | The provider is unusable on this host, such as after a failed login. | The same crews as capacity, on this host only. | 30 minutes |
-| `[provider_limit]` | The account hit a usage limit. | The failing account's crews on that provider, narrowed to the crews running the named model when the limit names one. | Until the reported reset |
+| `[provider_limit]` | The account hit a usage limit. | For a named model, Orbit keeps out crews on the failing account and provider whose configured model contains that name as a case-insensitive substring. If none match (or no model is named), it keeps out every crew on that account and provider. | Until the reported reset |
 | `[provider_refusal]` | The provider's content policy refused the task. | Every crew of the provider, as above. | 24 hours |
 
 A crew that sets `env` is an account of its own; every other crew of a provider
@@ -113,8 +190,19 @@ failing one.
 
 How long the hold lasts:
 
-- **Capacity, unavailable, refusal.** The first backoff doubles for each other
-  hold the task got in the last 24 hours, up to 24 hours.
+- **Capacity.** The first backoff is 15 minutes. It doubles for each earlier
+  provider-failure hold on the task in the last 24 hours, with the exponent
+  capped at six: six earlier holds give `15 minutes × 2^6 = 960 minutes`
+  (16 hours), and seven give the same 16 hours. Capacity's effective maximum
+  is therefore 16 hours.
+- **Unavailable.** The first backoff is 30 minutes. The same doubling reaches
+  the 24-hour cap.
+- **Refusal.** The backoff is 24 hours.
+- **An overlapping hold.** A new hold carries forward the exclusions of a
+  still-standing earlier hold and keeps the later `not_before`. A capacity
+  failure can therefore leave the task held longer than its 16-hour backoff
+  when an earlier hold, such as a usage-limit hold with a later reset, is
+  still in effect.
 - **Usage limit with a reset time.** Until that reset, never less than 5 minutes
   or more than 7 days after the failure. A newer usage reading below 100% for
   the same account on this host can release the crews sooner.
@@ -125,9 +213,12 @@ Read the hold on the task (`orbit task show "$TASK_ID"`): the `provider_failure_
 note names the class, provider, excluded crews, `not_before`, and the run. The
 held run reads `held`, not failed. Orbit commits the candidate on the run's
 branch, opens no `[BLOCKED]` pull request, and pushes the candidate to
-`refs/orbit/candidates/<task>/<run>` on `origin` so a claim on another host can
-continue it. The next run resumes it. Do not unblock the task or resume the
-held run.
+`refs/orbit/candidates/<task>/<run>` on `origin`. A successful push lets a claim
+on another host continue the candidate; a refused push keeps it on this host.
+[Where a held candidate is](#where-a-held-candidate-is) explains how to tell
+which. The next run resumes it: on any host after a successful push, and only on
+this host otherwise, and only while the hold is still eligible. Do not unblock
+the task or resume the held run.
 
 Until `not_before`, admission draws the task's crew from the crews the hold
 does not exclude. When none is left, `orbit run readiness --json` reports
@@ -200,8 +291,10 @@ refusal, and suggested next step.
 - **A red base (`baseline_red`).** A command that still fails is rerun on the
   base. When it fails there the same way, the run ends `held` with
   `[baseline_red]` and the task returns to `backlog` under `baseline_red_hold`,
-  not `blocked`; the candidate is kept and carried to
-  `refs/orbit/candidates/<task>/<run>`. When every failure is a test that also
+  not `blocked`; the candidate is kept and pushed to
+  `refs/orbit/candidates/<task>/<run>`. A refused push leaves it on the machine
+  that ran the run; [Where a held candidate is](#where-a-held-candidate-is)
+  explains how to tell. When every failure is a test that also
   fails on the base, the candidate proceeds as known red instead. Do not resume
   the run. `orbit run readiness --json` reports `reason: "baseline_red_hold"`
   with the failing tests, and the owner files a `baseline-red-repair` task
@@ -221,10 +314,14 @@ refusal, and suggested next step.
 - **Owner sign-off (`owner_signoff_required`).** The implementer needs approval
   it cannot record, such as a stable-tier breaking change with none on the task.
   The run ends `held` and the task is blocked under `workflow run held:`. The
-  candidate is committed and pushed to its candidate ref, and no pull request is
-  opened. `orbit job resume` refuses the run. Record the approval on the task,
-  move it back to `backlog`, and start a new delivery run; it resumes the held
-  candidate.
+  candidate is committed and pushed to its candidate ref when origin accepts the
+  push, and no pull request is opened. `orbit job resume` refuses the run. Record
+  the approval on the task, move it back to `backlog`, and start a new delivery
+  run. That run resumes the held candidate on any host after a successful push,
+  if the hold is still eligible. After a refused push, only a run on the holding
+  machine resumes it, and only if the hold is still eligible; a run elsewhere
+  implements the task afresh. See
+  [Where a held candidate is](#where-a-held-candidate-is).
 
 ### Delivery refusals
 
@@ -261,12 +358,55 @@ Resolve the named refusal before you start a new delivery attempt. Generic
 `base_chase_exhausted`, and a local `review_budget_exhausted` after a
 review reset; the other holds do not enable it. An `--auto-fix` drain pass or
 the dashboard's **Fix PR** hands several of these back to completion on its own
-once a fresh read clears them. For a stopped owner landing, the owner sweep
-retries automatically up to three times, and **Retry landing** or
-`orbit task retry-handoff` retries sooner.
+once a fresh read clears them. A stopped owner landing follows its own rules;
+see [Stopped owner landings](#stopped-owner-landings).
 
 For the full detail and the codes not listed here, see
 [validation holds and failure handling](https://github.com/constellation-works/orbit/blob/main/docs/config/30-validation-holds.md).
+
+### Stopped owner landings
+
+The owner sweep retries a stopped owner landing without an operator only when
+the stop records a typed `waiting_gate` and that gate has cleared. Any other
+stop waits for an operator, even when the forge is green now. A stop recorded
+before the gate field existed has none, so it waits too.
+
+The sweep retries a stop only when all of these hold:
+
+- **The stop names a waiting gate.** Its evidence carries `waiting_gate` with
+  one of four values: `base_checks_pending`, `required_checks_pending`,
+  `job_logs_unavailable` or `forge_observation_unavailable`.
+- **The stop is not repairable or a requeue.** The owner's automatic repair
+  handles a repairable stop instead.
+- **The handoff is still authorized.** A revoked or merged handoff is never
+  retried, and no landing job for it may still be running.
+- **Retries remain.** The first landing attempt is attempt 1, and the sweep
+  opens attempts 2 to 4: at most three retries. Each retry waits at least 60
+  seconds after attempt 1 stops, 120 seconds after attempt 2 stops, and 240
+  seconds after attempt 3 stops.
+- **A fresh forge read clears the gate.** The read only observes and changes
+  nothing on the forge. It checks the gate the stop recorded, so a green forge
+  alone releases no other stop. Once the gate clears, the landing job still
+  rechecks the candidate and every gate before it merges.
+
+Explicit retries count toward the same three. **Retry landing** and
+`orbit task retry-handoff` each open the next attempt, and the sweep stops once
+attempt 4 exists. An explicit retry from attempt 1 therefore leaves the sweep
+two retries. An explicit retry stays available after the sweep's retries are
+spent.
+
+For any other stop, such as a conflict, a candidate failure or a review refusal,
+the sweep does not retry. Resolve the cause the stop names, then retry with
+**Retry landing** or `orbit task retry-handoff`. The retry names the attempt,
+candidate and base commits accepted for that handoff. The request must match
+that exact stopped attempt and those immutable commit pins. Before reserving the
+retry, Orbit reads the pull request's current forge head again. That head may
+have advanced through provider-only base merges: when Orbit independently
+verifies that each merge is clean and contains no source changes, it can resume
+the same accepted handoff with the original pins. The landing attempt still
+runs every check again. If the current head includes unreviewed source changes,
+repair and validate them, then create a fresh handoff. Use the same retry route
+for a waiting stop once its retries are spent, or to run it sooner.
 
 ## If the blocked task offers Approve and land
 

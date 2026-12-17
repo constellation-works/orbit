@@ -2452,17 +2452,15 @@ print(json.dumps({'first':samples[0],'samples':samples[1:],'p50_ms':warm[9],'p95
     });
 }
 
-/// Hold shapes the task surface accepts, as an object or a two-element array.
-fn valid_holds() -> [Value; 2] {
-    [
-        json!({"reason": "waiting", "until": "tomorrow"}),
-        json!(["waiting", "tomorrow"]),
-    ]
+/// Hold shapes the task surface accepts (converged on the object form).
+fn valid_holds() -> [Value; 1] {
+    [json!({"reason": "waiting", "until": "tomorrow"})]
 }
 
 /// Hold shapes the task surface refuses, each with the case it names.
 fn invalid_holds() -> Vec<(&'static str, Value)> {
     vec![
+        ("Array hold", json!(["waiting", "tomorrow"])),
         ("Missing until", json!({"reason": "waiting"})),
         (
             "Extra hold key",
@@ -2522,10 +2520,74 @@ fn task_hold_validation_over_http() {
             assert_eq!(body["hold"]["until"], "tomorrow");
         }
         for (label, hold) in invalid_holds() {
-            assert_eq!(patch(hold).status(), StatusCode::BAD_REQUEST, "{label}");
+            let response = patch(hold);
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{label}");
+            let body = body_json(response);
+            let error = body["error"].as_str().expect("error message");
+            if matches!(label, "Blank hold" | "Newline hold") {
+                assert!(error.contains("hold.reason"), "{label}: {error}");
+            } else {
+                assert_eq!(
+                    error, "hold must be an object with string fields reason and until",
+                    "{label}: {body}"
+                );
+            }
         }
         assert!(ok_json(patch(json!({})))["hold"].is_null());
     });
+}
+
+#[test]
+fn task_update_shares_input_rules_and_keeps_http_surface_contracts() {
+    contract(
+        "task_update_shares_input_rules_and_keeps_http_surface_contracts",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.server(true);
+            let task = seed_backlog_task(&fixture.runtime, "HTTP update parity");
+            let patch = |body: Value| patch_task(&server, &task.id, body);
+
+            // Complexity: HTTP refuses aliases via serde enum and refuses
+            // `unassessed` via shared assembly.
+            for alias in ["easy", "small", "trivial", "large", "big"] {
+                let response = patch(json!({"complexity": alias}));
+                assert!(
+                    response.status().is_client_error(),
+                    "HTTP PATCH must refuse complexity alias {alias}, got {}",
+                    response.status()
+                );
+            }
+            assert_refused(patch(json!({"complexity": "unassessed"})), "unassessed");
+            let hard = ok_json(patch(json!({"complexity": "hard"})));
+            assert_eq!(hard["complexity"], "hard", "{hard}");
+
+            // `force` without `status` returns the shared task-app error message.
+            let force_only = patch(json!({"force": true}));
+            assert_eq!(force_only.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(
+                body_json(force_only)["error"],
+                "`force` overrides the lifecycle table for a status change, so it requires \
+                 `status`; send the target status or drop `force`"
+            );
+
+            // HTTP wire name stays `task_type`; `type` is refused as unsupported.
+            let typed = ok_json(patch(json!({"task_type": "bug"})));
+            assert_eq!(typed["type"], "bug", "{typed}");
+            assert_refused(patch(json!({"type": "feature"})), "`type`");
+
+            // Dashboard-disallowed fields remain refused with 400 and write nothing.
+            for (field, value) in [
+                ("granted_tools", json!(["orbit.task.show"])),
+                ("requires_labels", json!(["gpu"])),
+                ("source_task_id", json!("TST-1")),
+                ("planned_by", json!("codex")),
+                ("implemented_by", json!("codex")),
+                ("job_run_id", json!("jrun-test")),
+            ] {
+                assert_refused(patch(json!({ field: value })), &format!("`{field}`"));
+            }
+        },
+    );
 }
 
 #[test]
@@ -2536,7 +2598,7 @@ fn task_creation_shares_hold_tags_schedule_defaults_and_refusals_over_http() {
             let fixture = Fixture::new();
             let server = fixture.server(true);
 
-            // Valid hold (object or 2-element array) plus an unrelated explicit tag
+            // Valid hold (object form) plus an unrelated explicit tag
             // appends `no-drain` without discarding the explicit tag.
             for hold in valid_holds() {
                 let created = ok_json(post_task(

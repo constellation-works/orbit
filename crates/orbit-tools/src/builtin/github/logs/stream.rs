@@ -97,31 +97,47 @@ pub(super) fn guarded_log_read<T>(
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
     run: impl Fn(&ExecRequest) -> Result<(orbit_exec::ExecutionResult, T), OrbitError>,
 ) -> Result<(orbit_exec::ExecutionResult, T), JobLogFailure> {
-    let deadline = crate::github_quota::gh_request_deadline(request, std::time::Instant::now());
+    let deadline = crate::github_quota::gh_request_deadline_now(request);
+    let admitted = guard(request).map_err(JobLogFailure::Admission)?;
+    let post_guard_deadline = crate::github_quota::gh_request_deadline_now(&admitted);
+    let deadline = match (deadline, post_guard_deadline) {
+        (Some(existing), Some(clamped)) => Some(existing.min(clamped)),
+        (existing, clamped) => existing.or(clamped),
+    };
     let execute = |request: &ExecRequest| {
         let (result, data) = run(request)?;
         crate::github_quota::observe_gh_result_by_deadline(env, request, &result, deadline);
         Ok::<_, OrbitError>((result, data))
     };
-    let admitted = guard(request).map_err(JobLogFailure::Admission)?;
     let (result, data) = execute(&admitted)?;
-    let Some(mut retry) = crate::github_auth::retry_rejected(env, &admitted, &result)? else {
+    let retry =
+        match crate::github_auth::retry_rejected_by_deadline(env, &admitted, &result, deadline) {
+            Ok(retry) => retry,
+            Err(OrbitError::ProcessTimeout { detail, .. }) => {
+                return Err(JobLogFailure::Admission(OrbitError::ProcessTimeout {
+                    timeout_ms: request.timeout_ms.unwrap_or_default(),
+                    detail,
+                }));
+            }
+            Err(error) => return Err(error.into()),
+        };
+    let Some(mut retry) = retry else {
         return Ok((result, data));
     };
     if let Some(end) = deadline {
-        let left = end
-            .saturating_duration_since(std::time::Instant::now())
-            .as_millis();
+        let left = crate::github_quota::remaining_deadline_ms(end);
         if left == 0 {
-            return Err(OrbitError::ProcessTimeout {
+            return Err(JobLogFailure::Admission(OrbitError::ProcessTimeout {
                 timeout_ms: request.timeout_ms.unwrap_or_default(),
                 detail: "GitHub log read expired during authentication".into(),
-            }
-            .into());
+            }));
         }
-        retry.timeout_ms = Some(u64::try_from(left).unwrap_or(u64::MAX));
+        retry.timeout_ms = Some(left);
     }
-    execute(&guard(&retry).map_err(JobLogFailure::Admission)?).map_err(JobLogFailure::Read)
+    let admitted = guard(&retry).map_err(JobLogFailure::Admission)?;
+    let (result, data) = execute(&admitted).map_err(JobLogFailure::Read)?;
+    crate::github_auth::invalidate_rejected_by_deadline(env, &admitted, &result, deadline)?;
+    Ok((result, data))
 }
 
 /// Bound the source read and optionally retain bytes for the completed-log cache.

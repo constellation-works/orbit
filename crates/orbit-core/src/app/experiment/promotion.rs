@@ -68,7 +68,7 @@ pub(super) fn file_experiment_promotion(
         priority: TaskPriority::Medium,
         task_type: Some(TaskType::Feature),
     };
-    match task::create_proposed_task(rt, input) {
+    match task::create_proposed_task(rt, task::ProposalCaptureCaller::InternalOperator, input) {
         Err(OrbitError::InvalidInput(message)) if message == "action key input changed" => {
             Err(OrbitError::InvalidInput(format!(
                 "experiment `{}` already has a promotion task for a different conclusion. Conclude again with the same arm and the same readout verdict, or remove that proposed task before choosing another",

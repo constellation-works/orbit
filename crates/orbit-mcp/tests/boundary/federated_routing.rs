@@ -2060,3 +2060,67 @@ fn decision_raise_rewrites_caller_local_host_alias_across_all_routes() {
     assert_eq!(calls_no_prefix[0].2["host"], OWNER_MACHINE);
     assert_eq!(calls_no_prefix[0].2["task_id"], "MRS-44");
 }
+
+#[test]
+fn in_process_route_checks_both_schema_forms_and_tool_spellings() {
+    use orbit_mcp::federated::{DestinationProbe, InProcessDestinationProbe};
+    use orbit_types::tool::{McpToolDefinition, McpToolScope, ToolSchema};
+    struct SchemaHost(bool);
+    impl McpHost for SchemaHost {
+        fn list_mcp_tool_definitions(&self) -> Result<Vec<McpToolDefinition>, OrbitError> {
+            Ok(vec![
+                McpToolDefinition::new(
+                    ToolSchema {
+                        name: "example.tool".into(),
+                        description: "example".into(),
+                        parameters: vec![],
+                        builtin: false,
+                        additional_properties: None,
+                    },
+                    McpToolScope::Global,
+                )
+                .with_input_schema(Some(
+                    json!({"type":"object", "properties":{"custom":{"type":"string"}}}),
+                )),
+            ])
+        }
+        fn dynamic_mcp_tool_definitions(
+            &self,
+        ) -> Result<Option<Arc<Vec<McpToolDefinition>>>, OrbitError> {
+            if self.0 {
+                Ok(Some(Arc::new(self.list_mcp_tool_definitions()?)))
+            } else {
+                Ok(None)
+            }
+        }
+        fn call_tool(&self, _: &str, _: Value, _: ToolSessionContext) -> Result<Value, OrbitError> {
+            Ok(json!({"machine_id":"hm_local", "workspaces":[]}))
+        }
+    }
+    for dynamic in [false, true] {
+        let probe = InProcessDestinationProbe::new(
+            Arc::new(SchemaHost(dynamic)),
+            ToolSessionContext::default(),
+        );
+        let mut route = probe
+            .open_route(&Destination::local("hm_local", "local"))
+            .expect("open local route");
+        for name in ["example.tool", "example_tool"] {
+            assert!(
+                route
+                    .supports_tool_argument(name, "custom")
+                    .expect("schema lookup")
+            );
+            assert!(
+                !route
+                    .supports_tool_argument(name, "missing")
+                    .expect("schema lookup")
+            );
+        }
+        assert!(
+            !route
+                .supports_tool_argument("example.other", "custom")
+                .expect("schema lookup")
+        );
+    }
+}

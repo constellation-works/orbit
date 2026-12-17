@@ -4,7 +4,7 @@ use orbit_store::contract::{
 use orbit_types::task::HostOs;
 use orbit_types::workflow::ClaimFailureClass;
 
-use super::settlement::is_stale_branch_hold;
+use super::settlement::is_candidate_delivery_hold;
 use crate::unit::pull_drain::candidate::candidate_note;
 
 /// The release comment's reason for a typed failure.
@@ -13,9 +13,9 @@ pub(super) fn release_reason(
     diagnostic: Option<(&str, &str)>,
     failure: &ClaimFailure,
 ) -> String {
-    if is_stale_branch_hold(run, diagnostic) {
+    if is_candidate_delivery_hold(run, diagnostic) {
         return format!(
-            "leaf {} held on a stale branch or owner base for operator inspection ({}){}",
+            "leaf {} held a candidate for operator inspection ({}){}",
             run.run_id,
             failure.reason,
             candidate_note(failure)

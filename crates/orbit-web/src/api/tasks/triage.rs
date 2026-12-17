@@ -1,50 +1,42 @@
 //! `POST /tasks/:id/triage`: the details panel's "Triage" action.
 
-use axum::extract::{Path, State};
+use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use orbit_common::governance::authorization::DASHBOARD_JOB_RUN;
 use orbit_core::app::run::Command as RunCommand;
 use orbit_core::app::run::{EscalationTriageSubmitError, PipelineSubmissionProfile};
 use serde_json::json;
 
 use crate::api::helpers;
-use crate::api::routines::{authorization_denied, authorized_caller};
-use crate::api::{bad_request, map_runtime_error, validate_id};
+use crate::api::{map_runtime_error, validate_id};
+use crate::state::WsCore;
 use crate::state::run_read;
-use crate::state::{DashboardState, Ws};
 
 /// Submit `escalation_triage_pipeline` in explicit mode for this one task,
 /// through the same submission `orbit run job escalation_triage_pipeline
-/// --input 'task_ids=[...]'` makes, with the subject the task's status
-/// selects (`pilot_warning` for a proposed task, `block` for a blocked
-/// one). The run only proposes; it never approves, promotes, clears a hold
-/// or edits the task itself.
+/// --input 'task_ids=[...]'` makes, with the `pilot_warning` subject for a
+/// proposed task held by pilot warnings. The run only proposes; it never
+/// approves, promotes, clears a hold or edits the task itself.
 ///
 /// Requires the operator session, like every dashboard run submission. A
-/// task that does not currently qualify (already triaged for this
-/// assessment or episode, decided or touched by an operator since, held by
-/// a live triage run, or a block with no escalated or overdue recovery
-/// decision) or a replica checkout is a `409` whose `code` names the
-/// reason; nothing is submitted.
+/// task that does not currently qualify, or a replica checkout, is a `409`
+/// whose `code` names the reason; nothing is submitted. An unreadable
+/// pilot record is a runtime error, not a refusal. A task qualifies while
+/// it is `proposed` and its latest task-pilot assessment holds on a warning
+/// finding, unless that assessment already has its triage marker, an
+/// operator's task-pilot admission decision on it, or a live triage run
+/// holds the task. Ordinary operator comments and edits do not disqualify
+/// it. A blocked task is not triaged: final recovery decides it.
 pub(in crate::api) async fn triage_task_action(
-    State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    WsCore(runtime): WsCore,
     Path(id): Path<String>,
 ) -> Response {
-    if let Err(denial) = authorized_caller(&DASHBOARD_JOB_RUN, state.operator_session()) {
-        return authorization_denied(denial);
-    }
-    let id = match validate_id(&id) {
-        Ok(id) => id.to_string(),
-        Err(message) => return bad_request(message),
-    };
     let task_id = id.clone();
     let submitted = helpers::blocking_join("task triage submission", move || {
         run_read(
             &runtime,
             RunCommand::submit_escalation_triage(
-                &id,
+                validate_id(&id),
                 Some("dashboard"),
                 orbit_types::workflow::JobRunTrigger::dashboard(),
             ),

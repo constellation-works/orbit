@@ -6,7 +6,7 @@ use orbit_common::protocol::tool_input::{
     optional_string_list_alias, required_string,
 };
 use orbit_types::task::{
-    TaskArtifact, TaskHoldInput, TaskHoldText, TaskStatus, canonical_artifact_path,
+    ExecutionLocation, NOT_BEFORE_FIELD, TaskArtifact, TaskStatus, canonical_artifact_path,
     is_task_show_projection_field, unknown_task_show_field_message,
 };
 use serde_json::{Map, Value, json};
@@ -18,11 +18,13 @@ use super::add_update::{TaskWriteOutput, write_screen};
 use super::response::STORED_ARTIFACTS_KEY;
 use crate::app::task::ToolCaller;
 use crate::app::task::input::{
-    parse_artifacts, parse_assessed_task_complexity, parse_optional_not_before,
-    parse_optional_task_origin, parse_relations, parse_task_type,
+    parse_artifacts, parse_optional_task_origin, parse_relations, parse_task_complexity,
+    parse_task_type,
 };
 use crate::app::task::{self};
-use crate::app::task::{ContextCreationAuthorization, TaskUpdateParams};
+use crate::app::task::{
+    AssembledTaskUpdate, TaskToolUpdateCaller, TaskUpdateCaller, TaskUpdateInput, TaskUpdateParams,
+};
 use crate::app::task::{
     ScreenedTaskWrite, TaskFieldProjection, TaskUpdateAuthority, TaskWriteResponsePolicy,
     screened_task_write_response_json,
@@ -37,6 +39,16 @@ type ArtifactPutAfterWriteHook = Box<dyn FnOnce()>;
 thread_local! {
     static ARTIFACT_PUT_AFTER_WRITE_HOOK: RefCell<Option<ArtifactPutAfterWriteHook>> =
         const { RefCell::new(None) };
+}
+
+/// Caller-derived options supplied alongside a tool/CLI task update input.
+#[derive(Default)]
+pub(super) struct ToolUpdateExtras {
+    pub(super) force: bool,
+    pub(super) upsert_artifacts: Vec<TaskArtifact>,
+    pub(super) discard_candidate: bool,
+    pub(super) trusted_artifact_origin: Option<ExecutionLocation>,
+    pub(super) shortfall_acceptance: Option<String>,
 }
 
 /// `orbit.task.artifact.put`: store a prepared artifact payload through the
@@ -174,28 +186,12 @@ fn optional_plan(input: &Value) -> Result<Option<String>, OrbitError> {
     }
 }
 
-pub(super) fn parse_hold(input: &Value) -> Result<Option<TaskHoldInput>, OrbitError> {
-    let Some(hold) = input.get("hold") else {
-        return Ok(None);
-    };
-    if hold.as_object().is_some_and(Map::is_empty) {
-        return Ok(Some(TaskHoldInput::Release));
-    }
-    let text: TaskHoldText = serde_json::from_value(hold.clone()).map_err(|_| {
-        OrbitError::InvalidInput(
-            "hold must be an object with string fields reason and until".into(),
-        )
-    })?;
-    text.validate()?;
-    Ok(Some(TaskHoldInput::Set(text)))
-}
-
-pub(in crate::app::task) fn task_update_params_from_input(
+pub(super) fn assemble_task_update_from_input(
     input: &Value,
     status: Option<TaskStatus>,
-) -> Result<TaskUpdateParams, OrbitError> {
-    Ok(TaskUpdateParams {
-        trusted_artifact_origin: None,
+    extras: ToolUpdateExtras,
+) -> Result<AssembledTaskUpdate, OrbitError> {
+    let update_input = TaskUpdateInput {
         title: optional_string(input, "title")?,
         description: input
             .get("description")
@@ -209,49 +205,50 @@ pub(in crate::app::task) fn task_update_params_from_input(
         dependencies: optional_csv_or_string_list_alias(input, &["dependencies"])?,
         relations: parse_relations(input)?,
         tags: optional_csv_or_string_list_alias(input, &["tags"])?,
-        hold: parse_hold(input)?,
-        granted_tools: optional_csv_or_string_list_alias(input, &["granted_tools"])?,
-        requires_labels: optional_csv_or_string_list_alias(input, &["requires_labels"])?,
-        not_before: parse_optional_not_before(input)?,
+        hold: input.get("hold").cloned(),
+        not_before: optional_raw_string(input, NOT_BEFORE_FIELD)?,
         plan: optional_plan(input)?,
         execution_summary: optional_raw_string(input, "execution_summary")?,
         comment: optional_string(input, "comment")?,
-        review_settlement: None,
         status,
+        force: extras.force,
         priority: optional_string(input, "priority")?
             .map(|value| parse_task_priority("priority", &value))
             .transpose()?,
         complexity: optional_string(input, "complexity")?
-            .map(|value| parse_assessed_task_complexity("complexity", &value))
+            .map(|value| parse_task_complexity("complexity", &value))
             .transpose()?,
         task_type: optional_string(input, "type")?
             .map(|value| parse_task_type("type", &value))
             .transpose()?,
-        source_task_id: optional_raw_string(input, "source_task_id")?.map(empty_string_to_none),
-        planned_by: optional_raw_string(input, "planned_by")?.map(empty_string_to_none),
-        implemented_by: optional_raw_string(input, "implemented_by")?.map(empty_string_to_none),
         pr_status: optional_raw_string(input, "pr_status")?.map(empty_string_to_none),
-        job_run_id: optional_raw_string(input, "job_run_id")?.map(empty_string_to_none),
         crew: optional_raw_string(input, "crew")?.map(empty_string_to_none),
         orchestrator: optional_raw_string(input, "orchestrator")?.map(empty_string_to_none),
         origin: parse_optional_task_origin(input, "origin")?,
         context_files: optional_csv_or_string_list_alias(input, &["context_files"])?,
-        // Derived from the core's selector screening, never from tool input.
-        context_creation: ContextCreationAuthorization::default(),
-        // Inline artifacts come only from the CLI's options and the artifact
-        // put; the tool refuses an `artifacts` field.
-        upsert_artifacts: Vec::new(),
-        // Discarding a preserved candidate is an operator decision taken
-        // from the CLI (`orbit task update --discard-candidate`).
-        discard_candidate: false,
-        // Accepting findings is recorded only by the derived decision answer,
-        // never from task-update input.
-        finding_acceptance: None,
-        // Set only by a resident cycle's locked completion audit.
-        shortfall_acceptance: None,
         allow_drop_system_tags: optional_bool_alias(input, &["allow_drop_system_tags"])?
             .unwrap_or(false),
-    })
+    };
+    let caller = TaskUpdateCaller::Tool(Box::new(TaskToolUpdateCaller {
+        granted_tools: optional_csv_or_string_list_alias(input, &["granted_tools"])?,
+        requires_labels: optional_csv_or_string_list_alias(input, &["requires_labels"])?,
+        source_task_id: optional_raw_string(input, "source_task_id")?.map(empty_string_to_none),
+        planned_by: optional_raw_string(input, "planned_by")?.map(empty_string_to_none),
+        implemented_by: optional_raw_string(input, "implemented_by")?.map(empty_string_to_none),
+        job_run_id: optional_raw_string(input, "job_run_id")?.map(empty_string_to_none),
+        upsert_artifacts: extras.upsert_artifacts,
+        discard_candidate: extras.discard_candidate,
+        trusted_artifact_origin: extras.trusted_artifact_origin,
+        shortfall_acceptance: extras.shortfall_acceptance,
+    }));
+    task::assemble_task_update_params(update_input, caller)
+}
+
+pub(in crate::app::task) fn task_update_params_from_input(
+    input: &Value,
+    status: Option<TaskStatus>,
+) -> Result<TaskUpdateParams, OrbitError> {
+    Ok(assemble_task_update_from_input(input, status, ToolUpdateExtras::default())?.params)
 }
 
 /// Whether the caller explicitly declared that missing `context_files`

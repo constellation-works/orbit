@@ -10,11 +10,11 @@ use orbit_common::security::operator_env::{
 };
 use orbit_common::security::redaction::{
     argv_redactor, is_high_confidence_single_token_credential, is_sensitive_env_name, redact_all,
-    redact_all_json_with_keys, redact_secret_values_text, redact_secret_values_with_redactor,
-    redact_sensitive_env_text,
+    redact_all_json_with_keys, redact_home_dir, redact_secret_values_text,
+    redact_secret_values_with_redactor, redact_sensitive_env_text, register_process_secret,
 };
 use orbit_common::security::release::{TrustedReleaseKey, verify_checksum_signature};
-use orbit_common::test_env::scoped;
+use orbit_common::test_env::{age_process_secrets, process_secret_count, scoped};
 use orbit_types::identity::CrewEnvVar;
 use serde_json::{Value, json};
 
@@ -34,6 +34,10 @@ R7dTEa7m1rPGwS7jBMC+avb7EOPmVyZuIRqHwzDITTeCpT+R1YWu0DyFJdZyvPvB
 const TEST_MANIFEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  orbit-x86_64-unknown-linux-gnu.tar.gz\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  ./dist/orbit-aarch64-apple-darwin.tar.gz\n";
 
 const TEST_SIGNATURE_HEX: &str = "2efdd73ddeece32bf49e9fcab691553c117778d3e9351493a6096b6d9af9891baae264d7147cd4bd4d0a802f0c208c254a70fd06f151c726f662f9b00e157dcccf2b94d983e829a8ab631a7bbd91a1a89ee01185756631c2ce32f7060aa85ca78032cb7abc2772d612d2ced7ada71cb3dbf91e87cd6453b3ee23968dac921533b78899a02ae5936d53051cc2fcb7949aa72c462073b6d07c21c73ec9fa5e8e5921665f550d27425d53b2d16467f406dac1ef66a2cc5b743c59165aed168a055b94bbc1bda1127c79ea8a32fcab2aa1bb74aa07f2b8cb38520916ca058b0c49d64815a2e3b8d10bc1129e48e276b616a629b1b5bb182bcc8bf4a6699d4d0d3ee8";
+
+const PROCESS_SECRET_CHILD: &str = "security::process_secret_registry_child";
+
+const PROCESS_SECRET_CHILD_CASE: &str = "ORBIT_COMMON_PROCESS_SECRET_CHILD_CASE";
 
 fn env_names(env: &[(String, String)]) -> Vec<&str> {
     env.iter().map(|(name, _)| name.as_str()).collect()
@@ -1217,4 +1221,154 @@ fn redact_all_json_with_keys_preserves_literal_suffixes_and_bounds_collision_all
         colliding_allocated <= distinct_allocated * 2,
         "colliding member-name redaction must avoid quadratic suffix scans: {colliding_allocated} bytes vs {distinct_allocated} distinct-key bytes for {COLLISIONS} keys"
     );
+}
+
+#[test]
+fn escaped_quotes_in_authorization_and_aws_secret_json_values_redact_completely() {
+    for (input, expected) in [
+        (
+            r#"{"authorization":"Bearer ab\"leaktail","other":"visible"}"#,
+            r#"{"authorization":"[REDACTED_AUTH]","other":"visible"}"#,
+        ),
+        (
+            r#"{"authorization": "tok\\\"leaktail", "other": "visible"}"#,
+            r#"{"authorization":"[REDACTED_AUTH]", "other": "visible"}"#,
+        ),
+        (
+            r#"{"aws_secret_access_key":"ab\"leaktail","other":"visible"}"#,
+            r#"{"aws_secret_access_key":"[REDACTED_SECRET]","other":"visible"}"#,
+        ),
+    ] {
+        let redacted = redact_all(input);
+        assert_eq!(redacted, expected);
+        assert!(!redacted.contains("leaktail"));
+        assert!(serde_json::from_str::<Value>(&redacted).is_ok());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn home_dir_redaction_covers_delimited_and_trailing_separator_homes_but_not_siblings() {
+    let _env = scoped([("HOME", Some("/home/alice/")), ("USERPROFILE", None)]);
+    for (input, expected) in [
+        ("/home/alice/foo", "~/foo"),
+        ("/home/alice", "~"),
+        (
+            "cannot open '/home/alice': Permission denied",
+            "cannot open '~': Permission denied",
+        ),
+        (r#"read "/home/alice/x""#, r#"read "~/x""#),
+        ("(/home/alice)", "(~)"),
+        ("HOME=/home/alice\nnext", "HOME=~\nnext"),
+        (r"/home/alice\sub", r"~\sub"),
+        ("/home/alice2/foo", "/home/alice2/foo"),
+        ("/home/alice-old", "/home/alice-old"),
+        ("/home/alice.bak", "/home/alice.bak"),
+        ("/home/alice_x", "/home/alice_x"),
+    ] {
+        assert_eq!(redact_home_dir(input), expected, "input: {input}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn home_dir_redaction_ignores_a_root_home() {
+    let _env = scoped([("HOME", Some("/")), ("USERPROFILE", None)]);
+    assert_eq!(redact_home_dir("/etc/hosts"), "/etc/hosts");
+}
+
+fn run_process_secret_registry_case(case: &str) {
+    let output_dir = tempfile::tempdir().expect("isolated test output");
+    let mut command =
+        std::process::Command::new(std::env::current_exe().expect("locate common test executable"));
+    command
+        .args(["--exact", PROCESS_SECRET_CHILD, "--ignored", "--nocapture"])
+        .env(PROCESS_SECRET_CHILD_CASE, case);
+    let output = orbit_common::test_env::run_child_test(
+        &mut command,
+        PROCESS_SECRET_CHILD,
+        output_dir.path(),
+    );
+    orbit_common::test_env::assert_child_test_passed(
+        PROCESS_SECRET_CHILD,
+        output.status,
+        output.stdout,
+        output.stderr,
+    );
+}
+
+#[test]
+fn a_registered_secret_is_covered_in_its_escaped_forms() {
+    run_process_secret_registry_case("escaped_forms");
+}
+
+fn assert_registered_secret_escaped_forms() {
+    let secret = "reg-form\"quote\\slash\nline-9f3a";
+    register_process_secret(secret);
+    let json_form = serde_json::to_string(secret).unwrap();
+    let json_body = &json_form[1..json_form.len() - 1];
+    let debug_form = format!("{secret:?}");
+    let debug_body = &debug_form[1..debug_form.len() - 1];
+    for shown in [secret, json_body, debug_body] {
+        let redacted = redact_sensitive_env_text(&format!("a {shown} b"));
+        assert_eq!(redacted, "a [REDACTED_ENV] b", "form: {shown}");
+    }
+    age_process_secrets(std::time::Duration::from_secs(7201));
+    redact_sensitive_env_text("x");
+}
+
+#[test]
+fn registered_secrets_expire_on_read_without_a_later_registration() {
+    run_process_secret_registry_case("expires_on_read");
+}
+
+fn assert_registered_secrets_expire_on_read() {
+    register_process_secret("reg-expiring-secret-77aa");
+    assert_eq!(
+        redact_sensitive_env_text("t reg-expiring-secret-77aa"),
+        "t [REDACTED_ENV]"
+    );
+    assert!(process_secret_count() > 0);
+
+    age_process_secrets(std::time::Duration::from_secs(7201));
+    assert_eq!(
+        redact_sensitive_env_text("t reg-expiring-secret-77aa"),
+        "t reg-expiring-secret-77aa"
+    );
+    assert_eq!(process_secret_count(), 0, "a read evicts expired entries");
+}
+
+#[test]
+fn registered_secrets_are_bounded_and_the_oldest_give_way() {
+    run_process_secret_registry_case("bounded_capacity");
+}
+
+fn assert_registered_secrets_are_bounded() {
+    for index in 0..400 {
+        register_process_secret(&format!("reg-bounded-{index:04}-zz"));
+    }
+    assert!(process_secret_count() <= 256);
+    assert_eq!(
+        redact_sensitive_env_text("reg-bounded-0000-zz"),
+        "reg-bounded-0000-zz"
+    );
+    assert_eq!(
+        redact_sensitive_env_text("reg-bounded-0399-zz"),
+        "[REDACTED_ENV]"
+    );
+    age_process_secrets(std::time::Duration::from_secs(7201));
+    redact_sensitive_env_text("x");
+    assert_eq!(process_secret_count(), 0);
+}
+
+#[test]
+#[ignore = "re-executed by the process-secret registry isolation cases"]
+fn process_secret_registry_child() {
+    match std::env::var(PROCESS_SECRET_CHILD_CASE).as_deref() {
+        Ok("escaped_forms") => assert_registered_secret_escaped_forms(),
+        Ok("expires_on_read") => assert_registered_secrets_expire_on_read(),
+        Ok("bounded_capacity") => assert_registered_secrets_are_bounded(),
+        Ok(case) => panic!("unknown process-secret registry child case `{case}`"),
+        Err(error) => panic!("missing process-secret registry child case: {error}"),
+    }
 }

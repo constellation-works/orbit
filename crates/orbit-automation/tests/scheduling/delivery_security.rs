@@ -16,8 +16,13 @@ use std::sync::{Arc, Mutex};
 
 const CONSUMER: &str = "ws/security-delivery";
 
+/// Answers an observation from the state the evaluator handed over, so a test
+/// can model a provider that depends on the retained debt.
+type StateResponder = Box<dyn Fn(&AutomationState) -> SourcePage + Send>;
+
 struct SecurityHost {
     page: Mutex<SourcePage>,
+    responder: Mutex<Option<StateResponder>>,
     actions: Mutex<BTreeMap<String, String>>,
     evidence: Mutex<Option<CoverageEvidence>>,
     changed_paths: Mutex<BTreeMap<String, Vec<String>>>,
@@ -31,6 +36,7 @@ impl SecurityHost {
     fn new() -> Self {
         Self {
             page: Mutex::new(empty_page(0)),
+            responder: Mutex::new(None),
             actions: Mutex::new(BTreeMap::new()),
             evidence: Mutex::new(None),
             changed_paths: Mutex::new(BTreeMap::new()),
@@ -85,7 +91,10 @@ impl DeliveryHost for SecurityHost {
         Ok(("owner/repo".into(), revision(0)))
     }
 
-    fn observe(&self, _: &str, _: &AutomationState) -> Result<SourcePage, AutomationError> {
+    fn observe(&self, _: &str, state: &AutomationState) -> Result<SourcePage, AutomationError> {
+        if let Some(responder) = self.responder.lock().unwrap().as_ref() {
+            return Ok(responder(state));
+        }
         Ok(self.page.lock().unwrap().clone())
     }
 
@@ -388,6 +397,137 @@ fn scoped_security_keeps_observing_at_low_risk_capacity() {
         host.clear_page_at(951);
         attempt = next.state.unwrap().active.unwrap();
     }
+}
+
+/// Observe 19 pages of low-risk deliveries; the last commit of the final page
+/// is a retained commit without a delivery (`tail`), so the window is at
+/// capacity with unexamined tail debt.
+fn fill_capacity_with_tail(store: &Store, host: &SecurityHost, trigger: &DeliveryTrigger) {
+    for page in 0..19 {
+        let start = page * 50;
+        host.set_deliveries(
+            start,
+            (start + 1..=start + 50)
+                .map(|n| (pr_delivery(n), vec![format!("docs/page-{n}.md")]))
+                .collect(),
+        );
+        if page == 18 {
+            let mut tail = host.page.lock().unwrap();
+            tail.commits.push(revision(951).commit);
+            tail.through = revision(951);
+            tail.unresolved
+                .insert(revision(951).commit, "evidence_pending".into());
+        }
+        let low = eval_at(store, host, trigger, page as i64);
+        assert_eq!(
+            low.reason,
+            if page == 18 {
+                "evidence_unavailable"
+            } else {
+                "low_risk_only"
+            }
+        );
+    }
+}
+
+fn tail_page(state: &AutomationState, delivery: Option<(Delivery, Vec<String>)>) -> SourcePage {
+    let mut page = empty_page(0);
+    page.from = state.observed.clone();
+    page.through = state.observed.clone();
+    if let Some((delivery, paths)) = delivery {
+        page.delivery_paths.insert(delivery.key.clone(), paths);
+        page.deliveries.push(delivery);
+    }
+    page
+}
+
+#[test]
+fn scoped_security_lookahead_retries_unresolved_tail_at_capacity() {
+    let (store, host, trigger) = setup_security(None);
+    fill_capacity_with_tail(&store, &host, &trigger);
+    let tail = revision(951);
+
+    // The provider answers for the tail commit only when the probe still
+    // carries it as unresolved, as the real observation does.
+    *host.responder.lock().unwrap() = Some(Box::new(move |state| {
+        if state.unresolved.contains_key(&tail.commit)
+            && state.pending_commits.contains(&tail.commit)
+        {
+            let mut delivery = pr_delivery(951);
+            delivery.before = revision(950);
+            return tail_page(
+                state,
+                Some((delivery, vec!["crates/orbit-auth/src/policy.rs".into()])),
+            );
+        }
+        tail_page(state, None)
+    }));
+
+    let result = eval_at(&store, &host, &trigger, 19);
+    assert_eq!(result.reason, "security_boundary_triggered");
+    let state = result.state.unwrap();
+    assert_eq!(state.covered, revision(0));
+    assert_eq!(state.observed, revision(951));
+    assert!(state.active.is_some());
+}
+
+#[test]
+fn scoped_security_lookahead_keeps_waiting_while_the_tail_stays_unresolved() {
+    let (store, host, trigger) = setup_security(None);
+    fill_capacity_with_tail(&store, &host, &trigger);
+
+    *host.responder.lock().unwrap() = Some(Box::new(|state| tail_page(state, None)));
+
+    let result = eval_at(&store, &host, &trigger, 19);
+    assert_eq!(result.reason, "evidence_unavailable");
+    assert!(result.state.unwrap().active.is_none());
+    assert!(host.actions.lock().unwrap().is_empty());
+}
+
+#[test]
+fn scoped_security_lookahead_groups_a_delivery_straddling_the_observed_cursor() {
+    let (store, host, trigger) = setup_security(None);
+    fill_capacity_with_tail(&store, &host, &trigger);
+    let lead = revision(951);
+    let anchor = revision(952);
+
+    // A multi-commit PR whose first commit landed before the cursor and whose
+    // anchor lands after it. The provider groups it from the commits the probe
+    // retains, so a probe that dropped the lead commit sees only the anchor.
+    *host.responder.lock().unwrap() = Some(Box::new(move |state| {
+        let mut page = tail_page(state, None);
+        page.through = anchor.clone();
+        page.commits = vec![anchor.commit.clone()];
+        let spans_lead = state.pending_commits.contains(&lead.commit);
+        let (before, commits, paths) = if spans_lead {
+            (
+                revision(950),
+                vec![lead.commit.clone(), anchor.commit.clone()],
+                vec![
+                    "crates/orbit-auth/src/policy.rs".to_string(),
+                    "docs/anchor.md".to_string(),
+                ],
+            )
+        } else {
+            (
+                lead.clone(),
+                vec![anchor.commit.clone()],
+                vec!["docs/anchor.md".to_string()],
+            )
+        };
+        let mut delivery = pr_delivery(952);
+        delivery.before = before;
+        delivery.commits = commits;
+        page.delivery_paths.insert(delivery.key.clone(), paths);
+        page.deliveries.push(delivery);
+        page
+    }));
+
+    let result = eval_at(&store, &host, &trigger, 19);
+    assert_eq!(result.reason, "security_boundary_triggered");
+    let state = result.state.unwrap();
+    assert_eq!(state.covered, revision(0));
+    assert_eq!(state.observed, revision(951));
 }
 
 fn valid_security_evidence(

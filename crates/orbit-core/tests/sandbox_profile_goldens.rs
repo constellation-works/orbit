@@ -2,9 +2,9 @@
 //!
 //! Each case resolves an executor's sandbox through the runtime's public
 //! `Dispatch::resolve_executor_sandbox` against the default policy, then
-//! compiles the Bubblewrap plan through `orbit-exec` as the spawn path does:
+//! compiles a render-only Bubblewrap plan through `orbit-exec`:
 //! write anchors prepared for a managed worktree, runtime grants passed as
-//! descriptor authority, the agent mask (plugin trees and `clock.env`) mounted
+//! descriptor authority, elided host entries, the agent mask (plugin trees and `clock.env`) mounted
 //! last. The golden pins both
 //! layers: the resolved `read`/`modify` rules and the argv Bubblewrap gets.
 //!
@@ -39,7 +39,7 @@ use orbit_engine::Dispatch;
 use orbit_engine::ResolvedSandbox;
 use orbit_exec::{
     LinuxBwrapCommand, LinuxBwrapMask, LinuxBwrapMountAuthority, LinuxBwrapPlan,
-    compile_linux_bwrap_scoped_argv, prepare_linux_bwrap_write_grants,
+    compile_linux_bwrap_golden_argv, prepare_linux_bwrap_write_grants,
 };
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
 use std::io::Read;
@@ -411,7 +411,7 @@ fn bwrap_plan(sandbox: &ResolvedSandbox, cwd: &Path) -> LinuxBwrapPlan {
         targets: mask.targets.clone(),
         files: mask.files.clone(),
     });
-    compile_linux_bwrap_scoped_argv(
+    compile_linux_bwrap_golden_argv(
         &orbit_common::Env::capture(),
         &sandbox.fs_profile,
         &LinuxBwrapCommand {

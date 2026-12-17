@@ -361,6 +361,8 @@ spec:
                 behaviour the pinned code or contract contradicts. Every
                 entry holds promotion; there is no holds_promotion opt-out.
                 A criterion that matches the pinned contract gets no entry.
+                Description-level constraints without a criterion number are
+                not recorded here; they hold through `utility_warnings`.
               type: array
               items:
                 type: object
@@ -1106,6 +1108,29 @@ spec:
       field to a `contract_conflicts` entry; every entry holds promotion.
       A criterion that matches the pinned contract gets no entry. Do not
       weaken, restate or drop the criterion to clear the hold.
+      Check explicit description-level constraints the same way, even when no
+      criterion restates them: when the description names a pinned command and
+      separately requires preservation — for example it requires a file-only
+      or store-free read flow and states the change keeps behavior unchanged —
+      while the pinned implementation of that command reads persisted state
+      (cite the `path:line` at the revision showing the state read), the
+      description cannot be met as written without changing that behavior or
+      weakening the constraint. Apply the same dependency check above; when no
+      unfinished predecessor explicitly supplies the change, return a
+      `utility_warnings` object with `holds_promotion: true` whose text quotes
+      the description constraint and the preservation requirement and cites
+      the pinned `path:line` and what it reads. For example, a description
+      that requires scoped config reads to need only `Base` and states no
+      behavior change, while the pinned `effective config show` reads
+      persisted review-switch state, holds; the same description stating the
+      command may open stored state on demand for that state does not hold.
+      A description-level constraint has no criterion number: never record it
+      in `contract_conflicts` and never invent a criterion index for it;
+      `contract_conflicts` stays per-criterion. This is not an intended
+      behavior change: when the description states the new read or behavior
+      is the work, there is no conflict and no entry. Do not infer a conflict
+      from a vague or implicit constraint; hold only on an explicit
+      description requirement with evidenced pinned behavior.
     - **Rejected named step.** When a criterion or the description names
       another task as a step the outcome relies on, show that task and read
       its status and the note on the history entry that rejected or archived

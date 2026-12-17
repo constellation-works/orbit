@@ -21,10 +21,31 @@ pub fn worker_resource_limit_evidence(
 /// task limit names that cause, under its own error code, ahead of the
 /// generic failure step finalization would write (the first recorded
 /// error wins). Only this process's own `orbit-worker-*` scope counts, so
-/// an uncontained worker never blames its launcher's other work on itself.
+/// an uncontained worker never blames its launcher's other work on itself:
+/// a scope generated for another run is ignored.
 pub(super) fn record_worker_resource_limit(
     rt: &Stored,
     run: &JobRun,
+    started_at: chrono::DateTime<Utc>,
+    finished_at: chrono::DateTime<Utc>,
+    outcome: Result<&crate::app::run::V2JobRunResult, &OrbitError>,
+) {
+    record_worker_resource_limit_in(
+        rt,
+        run,
+        WorkerScopeCgroup::of_current_process(),
+        started_at,
+        finished_at,
+        outcome,
+    );
+}
+
+/// [`record_worker_resource_limit`] for the scope this worker resolved.
+/// Tests inject a fixture scope.
+pub(super) fn record_worker_resource_limit_in(
+    rt: &Stored,
+    run: &JobRun,
+    scope: Option<WorkerScopeCgroup>,
     started_at: chrono::DateTime<Utc>,
     finished_at: chrono::DateTime<Utc>,
     outcome: Result<&crate::app::run::V2JobRunResult, &OrbitError>,
@@ -37,8 +58,9 @@ pub(super) fn record_worker_resource_limit(
             .unwrap_or_else(|| "job completed with success=false".to_string()),
         Err(error) => error.to_string(),
     };
-    let Some(breach) =
-        WorkerScopeCgroup::of_current_process().and_then(|scope| scope.limit_breach())
+    let Some(breach) = scope
+        .filter(|scope| scope.belongs_to_run(&run.run_id))
+        .and_then(|scope| scope.limit_breach())
     else {
         return;
     };

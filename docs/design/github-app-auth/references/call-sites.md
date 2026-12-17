@@ -189,7 +189,7 @@ Plugin source git (not GitHub-specific): `crates/orbit-tools/src/plugin/source.r
 
 | file:line | what runs | helper | token path | feature |
 |---|---|---|---|---|
-| crates/orbit-cmd/src/update/source.rs:69-120 | `GET https://api.github.com/repos/{repo}/releases/latest` and asset downloads via github.com | `reqwest::blocking::Client` (user agent only) | **none** (unauthenticated) | `orbit update` |
+| crates/orbit-cmd/src/update/source/http.rs:44-95 | `GET https://api.github.com/repos/{repo}/releases/latest` and asset downloads via github.com | `reqwest::blocking::Client` (user agent only) | **none** (unauthenticated) | `orbit update` |
 
 (Outside crates: `desktop/src/update/release.rs:144` unauthenticated `api.github.com/repos/.../releases`; `npm/scripts/install-binary.js:139-146` uses `GITHUB_TOKEN || GH_TOKEN` as `Bearer` only on API fallback.)
 

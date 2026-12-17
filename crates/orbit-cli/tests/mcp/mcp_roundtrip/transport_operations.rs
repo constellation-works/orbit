@@ -1890,6 +1890,109 @@ fn stdio_task_add_shares_hold_tags_schedule_defaults_and_refusals() {
     );
 }
 
+fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
+    let workspace = McpWorkspace::init();
+    let mut client = workspace.serve();
+
+    let created = client.call_tool_ok(
+        "orbit_task_add",
+        json!({
+            "title": "MCP update parity",
+            "description": "Exercises shared update input assembly.",
+            "complexity": "medium",
+            "model": "codex",
+        }),
+    );
+    let id = created["id"].as_str().expect("id").to_string();
+
+    // Complexity aliases stay accepted; `unassessed` is refused by shared assembly.
+    for (alias, expected) in [("trivial", "low"), ("big", "hard")] {
+        let updated = client.update_task(&id, json!({ "complexity": alias, "model": "codex" }));
+        assert_eq!(updated["complexity"], expected, "{alias}: {updated}");
+    }
+    client.assert_tool_error(
+        "orbit_task_update",
+        json!({ "id": id, "complexity": "unassessed", "model": "codex" }),
+        "invalid_input",
+    );
+
+    // Hold: object form sets and `{}` releases; array and malformed objects
+    // are refused with the shared message.
+    let held = client.update_task(
+        &id,
+        json!({
+            "hold": { "reason": "Waiting on design", "until": "Design lands" },
+            "model": "codex",
+        }),
+    );
+    assert_eq!(held["hold"]["reason"], "Waiting on design", "{held}");
+    assert_eq!(held["hold"]["until"], "Design lands", "{held}");
+    let malformed = client.call_tool_err(
+        "orbit_task_update",
+        json!({ "id": id, "hold": { "reason": "only" }, "model": "codex" }),
+    );
+    assert_eq!(malformed["code"], "invalid_input", "{malformed}");
+    assert!(
+        malformed["message"].as_str().is_some_and(
+            |m| m.contains("hold must be an object with string fields reason and until")
+        ),
+        "{malformed}"
+    );
+    client.assert_tool_error(
+        "orbit_task_update",
+        json!({ "id": id, "hold": ["waiting", "tomorrow"], "model": "codex" }),
+        "invalid_input",
+    );
+    let released = client.update_task(&id, json!({ "hold": {}, "model": "codex" }));
+    assert!(released.get("hold").is_none(), "{released}");
+
+    // `not_before`: RFC 3339 sets UTC, empty string clears, invalid refuses.
+    let scheduled = client.update_task(
+        &id,
+        json!({ "not_before": "2099-02-01T10:00:00+01:00", "model": "codex" }),
+    );
+    assert_eq!(
+        scheduled["not_before"], "2099-02-01T09:00:00Z",
+        "{scheduled}"
+    );
+    client.assert_tool_error(
+        "orbit_task_update",
+        json!({ "id": id, "not_before": "tomorrow", "model": "codex" }),
+        "invalid_input",
+    );
+    let cleared = client.update_task(&id, json!({ "not_before": "", "model": "codex" }));
+    assert!(cleared.get("not_before").is_none(), "{cleared}");
+
+    // `type` stays the MCP wire name (`task_type` refused) and tool-only fields remain settable.
+    let source = client.call_tool_ok(
+        "orbit_task_add",
+        json!({
+            "title": "Source task for update parity",
+            "description": "Target for source_task_id.",
+            "complexity": "low",
+            "model": "codex",
+        }),
+    );
+    let source_id = source["id"].as_str().expect("source id").to_string();
+    let typed = client.update_task(
+        &id,
+        json!({
+            "type": "bug",
+            "source_task_id": source_id,
+            "requires_labels": ["linux"],
+            "model": "codex",
+        }),
+    );
+    assert_eq!(typed["type"], "bug", "{typed}");
+    assert_eq!(typed["source_task_id"], source_id, "{typed}");
+    assert_eq!(typed["requires_labels"], json!(["linux"]), "{typed}");
+    client.assert_tool_error(
+        "orbit_task_update",
+        json!({ "id": id, "task_type": "feature", "model": "codex" }),
+        "invalid_input",
+    );
+}
+
 #[test]
 fn artifact_and_auto_task_stdio_contracts() {
     for (name, check) in [
@@ -1920,6 +2023,10 @@ fn artifact_and_auto_task_stdio_contracts() {
         (
             "stdio_task_add_shares_hold_tags_schedule_defaults_and_refusals",
             stdio_task_add_shares_hold_tags_schedule_defaults_and_refusals as fn(),
+        ),
+        (
+            "stdio_task_update_shares_input_rules_and_keeps_mcp_contracts",
+            stdio_task_update_shares_input_rules_and_keeps_mcp_contracts as fn(),
         ),
     ] {
         tracing::info!(case = name, "MCP contract row");
@@ -2171,4 +2278,113 @@ fn process_cwd(pid: u32) -> Option<PathBuf> {
             line.strip_prefix('n')
                 .map(|path| PathBuf::from(path.trim()))
         })
+}
+
+/// A top-level `orbit_pipeline_invoke` with explicit input resolves the job
+/// through the catalog and refuses `kind: subroutine` with the message
+/// `orbit run job` gives; an unknown name fails with the catalog's not-found.
+#[test]
+fn explicit_input_invoke_refuses_subroutine_jobs_like_the_cli() {
+    if crate::isolated_test::run_in_child(
+        "mcp_roundtrip::transport_operations::explicit_input_invoke_refuses_subroutine_jobs_like_the_cli",
+    ) {
+        return;
+    }
+    let workspace = McpWorkspace::init();
+    let jobs = workspace.home.join(".orbit/resources/jobs");
+    std::fs::create_dir_all(&jobs).unwrap();
+    std::fs::write(
+        jobs.join("sub-fixture.yaml"),
+        "schemaVersion: 2\nkind: Job\nmetadata:\n  name: sub-fixture\nspec:\n  state: enabled\n  kind: subroutine\n  steps:\n    - id: first\n      spec:\n        type: deterministic\n        action: sleep\n        config: {}\n",
+    )
+    .unwrap();
+
+    let cli = workspace.run(&["run", "job", "sub-fixture", "--json"]);
+    assert!(!cli.status.success(), "{cli:?}");
+    let cli_text =
+        String::from_utf8_lossy(&cli.stderr).to_string() + &String::from_utf8_lossy(&cli.stdout);
+    assert!(
+        cli_text.contains("declares `kind: subroutine` and cannot be run directly"),
+        "{cli_text}"
+    );
+
+    let mut client = workspace.serve_with_args(&["--operator", "--toolset", "pipelines"]);
+    let refused = client.call_tool_err(
+        "orbit_pipeline_invoke",
+        json!({"job_name": "sub-fixture", "input": {}, "priority": "high"}),
+    );
+    assert_eq!(refused["code"], "invalid_input", "{refused}");
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("declares `kind: subroutine` and cannot be run directly"),
+        "{refused}"
+    );
+    let unknown = client.call_tool_err(
+        "orbit_pipeline_invoke",
+        json!({"job_name": "no-such-job", "input": {}}),
+    );
+    assert_eq!(unknown["code"], "not_found", "{unknown}");
+}
+
+/// With distinct workspace and global definitions of one name, an explicit
+/// top-level invoke judges the definition execution loads (global first),
+/// not the one the catalog display prefers (workspace first), in both
+/// kind orders.
+#[test]
+fn explicit_input_invoke_judges_the_definition_execution_loads() {
+    if crate::isolated_test::run_in_child(
+        "mcp_roundtrip::transport_operations::explicit_input_invoke_judges_the_definition_execution_loads",
+    ) {
+        return;
+    }
+    let job = |name: &str, kind: &str| {
+        format!(
+            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: {name}\nspec:\n  state: enabled\n  kind: {kind}\n  steps:\n    - id: first\n      spec:\n        type: deterministic\n        action: sleep\n        config: {{}}\n"
+        )
+    };
+    let workspace = McpWorkspace::init();
+    let global_jobs = workspace.home.join(".orbit/resources/jobs");
+    let workspace_jobs = workspace.work.join(".orbit/resources/jobs");
+    assert_ne!(global_jobs, workspace_jobs);
+    std::fs::create_dir_all(&global_jobs).unwrap();
+    std::fs::create_dir_all(&workspace_jobs).unwrap();
+    // Display prefers the workspace subroutine; execution loads the global
+    // workflow, so the invoke is admitted.
+    std::fs::write(global_jobs.join("probe.yaml"), job("probe", "workflow")).unwrap();
+    std::fs::write(
+        workspace_jobs.join("probe.yaml"),
+        job("probe", "subroutine"),
+    )
+    .unwrap();
+    // The swapped kinds: execution loads the global subroutine.
+    std::fs::write(global_jobs.join("swap.yaml"), job("swap", "subroutine")).unwrap();
+    std::fs::write(workspace_jobs.join("swap.yaml"), job("swap", "workflow")).unwrap();
+
+    let mut client = workspace.serve_with_args(&["--operator", "--toolset", "pipelines,runs"]);
+    let admitted = client.call_tool_ok(
+        "orbit_pipeline_invoke",
+        json!({"job_name": "probe", "input": {}, "priority": "high"}),
+    );
+    let run_id = admitted["run_id"].as_str().expect("run id").to_string();
+    wait_for_run(&mut client, &run_id);
+
+    let refused = client.call_tool_err(
+        "orbit_pipeline_invoke",
+        json!({"job_name": "swap", "input": {}, "priority": "high"}),
+    );
+    assert_eq!(refused["code"], "invalid_input", "{refused}");
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("declares `kind: subroutine` and cannot be run directly"),
+        "{refused}"
+    );
+    let unknown = client.call_tool_err(
+        "orbit_pipeline_invoke",
+        json!({"job_name": "no-such-job", "input": {}}),
+    );
+    assert_eq!(unknown["code"], "not_found", "{unknown}");
 }

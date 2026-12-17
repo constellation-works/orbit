@@ -1316,6 +1316,35 @@ fn config_reference_documents_default_rights_pin_authority_gate() {
     }
 }
 
+/// `workflow.ci_infrastructure_retry.handoff_steps` stays in the public config
+/// catalog with a qualification `detail`. The rules that detail describes
+/// (one workflow run, a single matching step, log-based fallback) are the
+/// behaviour of `handoff_step_set`, which the engine boundary test
+/// `orbit-engine/tests/engine/pr_landing/ci_rerun/handoff_step.rs` exercises
+/// for the match and mixed-set fallback shapes. This test does not match the
+/// prose of the registry detail or the website page.
+#[test]
+fn config_reference_qualifies_handoff_steps_log_free_shortcut() {
+    let fixture = Fixture::new();
+    let listed = parse_json_stdout(
+        &fixture.run(&["config", "keys", "--json"], &[]),
+        "config keys",
+    );
+    let entry = listed["keys"]
+        .as_array()
+        .expect("keys array")
+        .iter()
+        .find(|entry| {
+            entry["key"].as_str() == Some("workflow.ci_infrastructure_retry.handoff_steps")
+        })
+        .expect("handoff_steps key is registered");
+    let detail = entry["detail"].as_str().expect("handoff_steps detail");
+    assert!(
+        !detail.trim().is_empty(),
+        "handoff_steps catalog entry has an empty detail"
+    );
+}
+
 /// Inventory of record-output conversions in this change, and the remaining
 /// separately owned bypass that must not be treated as an omission here:
 /// `orbit doctor --fix-*` ([ORB-11597]). `orbit workspace init` now returns a

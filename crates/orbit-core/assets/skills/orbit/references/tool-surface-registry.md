@@ -95,6 +95,12 @@ present on this execution lane (`available`) and whether it holds usable
 credentials there (`authenticated`). Neither is an error: record a
 capability-unavailable outcome, not a clean result.
 
+`available` is false only when `gh` cannot start. A refused GitHub App
+credential or a local quota hold keeps `available: true`, `authenticated: false`.
+
+`reason` is `cli_absent`, `no_credentials`, `credential_refused`, `quota_hold`
+or `unusable`; `detail` carries the cause. A held read never runs.
+
 Top-level `quota` fields: `agent_reserve_percent`, `background_reserve_percent`,
 `delivery_reserve_percent`; `quota.resources[]` entries: `limit`, `remaining`,
 `reset_at` (`state: unknown` if unreadable), per-class `calls`/`refused` counters

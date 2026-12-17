@@ -23,11 +23,29 @@ fn desktop_status_receipt_does_not_grant_authority() {
         return;
     }
     let (_root, runtime) = test_runtime();
+    let anonymous = ToolSessionContext::default();
     let agent = session(false);
+    let operator = session(true);
+    assert!(matches!(
+        task::desktop_task_write(&runtime, create("anonymous-create"), None, None, &anonymous),
+        Err(orbit_common::OrbitError::CapabilityDenied(_))
+    ));
+    assert!(
+        task::list_tasks(runtime.stored()).unwrap().is_empty(),
+        "an unauthorized guarded create must write no task"
+    );
     let snapshot =
         task::desktop_task_write(&runtime, create("authority-create"), None, None, &agent)
             .unwrap()
             .snapshot;
+    assert!(matches!(
+        task::desktop_task_write(&runtime, create("authority-create"), None, None, &anonymous),
+        Err(orbit_common::OrbitError::CapabilityDenied(_))
+    ));
+    let operator_created =
+        task::desktop_task_write(&runtime, create("operator-create"), None, None, &operator)
+            .unwrap();
+    assert_ne!(operator_created.snapshot.task.id, snapshot.task.id);
     let edit = DesktopTaskRequest {
         request_id: "authority-status".into(),
         operation: DesktopTaskOperation::Edit {
@@ -39,7 +57,6 @@ fn desktop_status_receipt_does_not_grant_authority() {
             },
         },
     };
-    let anonymous = ToolSessionContext::default();
     let anonymous_snapshot =
         task::desktop_task_snapshot(&runtime, &snapshot.task.id, &anonymous).unwrap();
     assert!(!anonymous_snapshot.actions.edit.enabled);
@@ -63,5 +80,53 @@ fn desktop_status_receipt_does_not_grant_authority() {
             .unwrap()
             .revision,
         result.snapshot.revision
+    );
+
+    // A bound owner checkout refuses guarded create when the local machine
+    // identity disagrees with the registered owner machine identity.
+    let global = runtime.base().global_root();
+    let orbit_dir = runtime.base().paths().orbit_dir.clone();
+    let repo_root = runtime.base().paths().repo_root.clone();
+    std::fs::write(
+        global.join(orbit_registry::machine_identity::CONFIG_TOML_FILE),
+        "[machine]\nid = \"hm_local_machine01\"\nname = \"fixture\"\ntask_prefix = \"TST\"\n",
+    )
+    .unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let binding = orbit_core::app::workspace::WorkspaceRuntimeBinding {
+        logical_workspace_id: workspace_id.clone(),
+        task_partition_id: workspace_id,
+        owner_machine_id: Some("hm_other_owner0001".into()),
+        checkout_role: Some(orbit_types::workspace::WorkspaceCheckoutRole::Owner),
+        repo_root,
+        ship_mode: orbit_core::app::run::ShipMode::Local,
+        base_branch: Some("agent-main".into()),
+    };
+    let roots = orbit_core::runtime::OrbitRuntimeRoots {
+        global_root: global,
+        shared_root: orbit_dir.clone(),
+        local_root: orbit_dir,
+    };
+    let mismatched = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::Opening::bound(
+            &orbit_common::Env::capture(),
+            &roots,
+            binding,
+            None,
+        )
+        .unwrap()
+        .into_run()
+        .unwrap(),
+        Some("hm_local_machine01".into()),
+    );
+    let refused =
+        task::desktop_task_write(&mismatched, create("owner-mismatch"), None, None, &agent)
+            .unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            orbit_common::OrbitError::CapabilityRefused(message) if message.contains("owner host")
+        ),
+        "owner-host mismatch must fail closed with CapabilityRefused: {refused:?}"
     );
 }

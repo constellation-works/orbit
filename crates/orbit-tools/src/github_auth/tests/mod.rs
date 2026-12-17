@@ -131,3 +131,95 @@ fn github_refusals_classify_as_credential_or_permission() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn rejected_replacement_is_evicted_without_removing_another_credential() {
+    use orbit_common::env::GithubApp;
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("state/github-app");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let path = dir.join("installation-123.json");
+    let write_token = |token: &str| {
+        let record = serde_json::json!({
+            "schema": "github.app_token/v1", "client_id": "client", "installation_id": 123,
+            "token": token, "expires_at": "2099-01-01T00:00:00Z",
+            "minted_at": "2025-01-01T00:00:00Z", "clock_offset_seconds": 0,
+            "permissions": {}, "repository_selection": "all", "bot_login": "bot"
+        });
+        std::fs::write(&path, record.to_string()).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    let env = host_env().with_github(
+        Some(GithubApp {
+            client_id: "client".into(),
+            installation_id: 123,
+            private_key: home.path().join("key"),
+            global_dir: home.path().to_owned(),
+        }),
+        None,
+    );
+    let mut first = crate::github_cli::gh_exec_request(vec!["api".into()], None, 1000);
+    first.environment_mode =
+        EnvironmentMode::ClearAndSet(vec![("GH_TOKEN".into(), "token-a".into())]);
+    write_token("token-b"); // Another refresh installed B after A was bound.
+    let second = super::retry_diagnostic(&env, &first, "gh: Bad credentials (HTTP 401)")
+        .unwrap()
+        .unwrap();
+    let EnvironmentMode::ClearAndSet(pairs) = &second.environment_mode else {
+        panic!("replacement must have a bound environment");
+    };
+    assert!(
+        pairs
+            .iter()
+            .any(|(key, value)| key == "GH_TOKEN" && value == "token-b")
+    );
+    for diagnostic in [
+        "gh: Resource not accessible by integration (HTTP 403)",
+        "HTTP 502: Bad Gateway",
+    ] {
+        super::invalidate_diagnostic(&env, &second, diagnostic).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("token-b"));
+    }
+    write_token("token-c");
+    super::invalidate_diagnostic(&env, &second, "gh: Bad credentials (HTTP 401)").unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains("token-c"));
+    write_token("token-b");
+    super::invalidate_diagnostic(&env, &second, "gh: Bad credentials (HTTP 401)").unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+
+    // An offline gh child installs B while A is in flight and rejects both.
+    write_token("token-b");
+    let replacement = home.path().join("replacement");
+    std::fs::copy(&path, &replacement).unwrap();
+    write_token("token-a");
+    let attempts = home.path().join("attempts");
+    let gh = home.path().join("gh");
+    let script = format!(
+        "#!/bin/sh\necho \"$GH_TOKEN\" >> '{}'\ncp '{}' '{}'\necho 'gh: Bad credentials (HTTP 401)' >&2\nexit 1\n",
+        attempts.display(),
+        replacement.display(),
+        path.display()
+    );
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let env = Env::from_vars([("PATH", format!("{}:/usr/bin:/bin", home.path().display()))])
+        .with_github(env.github_app().cloned(), None);
+    let request = crate::github_cli::gh_exec_request(vec!["api".into()], None, 10_000);
+    let result = crate::github_quota::run_gh_request(
+        &env,
+        crate::github_quota::GithubCaller::Agent,
+        &request,
+    )
+    .unwrap();
+    assert!(!result.success);
+    assert!(result.stderr.contains("HTTP 401"));
+    assert_eq!(
+        std::fs::read_to_string(attempts).unwrap(),
+        "token-a\ntoken-b\n"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+}

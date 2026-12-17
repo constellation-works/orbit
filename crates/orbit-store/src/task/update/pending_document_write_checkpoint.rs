@@ -1,4 +1,4 @@
-//! A hook run inside [`TaskV2Store::update_task_document`] right after creating
+//! A hook run inside [`crate::task::TaskV2Store::update_task_document`] right after creating
 //! `.pending-write.yaml` under the bundle write lock, so a test can pause a
 //! live document write while exercising concurrent readers.
 

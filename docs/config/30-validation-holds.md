@@ -73,6 +73,7 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | `delivery_check_runs_absent` | [Details](#delivery_check_runs_absent) |
 | `delivery_source_repair_decision` | [Details](#delivery_source_repair_decision) |
 | `delivery_stale_branch` | [Details](#delivery_stale_branch) |
+| `no_diff_expected_changed` | [Details](#no_diff_expected_changed) |
 | `review_budget_exhausted` | [Details](#review_budget_exhausted) |
 
 ### `delivery_repair_dispatched`
@@ -188,6 +189,10 @@ Nothing requeues, discards, or resumes the run. Untrusted publication preservati
 ### `review_budget_exhausted`
 
 A candidate's review budget in its lineage is spent, and each candidate gets one review. For a local run, record an operator review-reset, then resume the run with `orbit job resume <run_id>`; admission still enforces the ledger on the retry. For a claimed task, requeue it on its owner for a fresh claim, because a claimed run cannot use generic resume. The hold is not handed back to completion by `--auto-fix`.
+
+### `no_diff_expected_changed`
+
+A claimed task tagged `no-diff-expected` produced changes or moved HEAD. Orbit holds the delivery without staging or committing the candidate. Inspect the retained work, then revert the changes or remove the incompatible tag and resume delivery. The claim settles as `delivery_hold` without counting a failure or suppressing the host or crew.
 
 ### `delivery_stale_branch`
 

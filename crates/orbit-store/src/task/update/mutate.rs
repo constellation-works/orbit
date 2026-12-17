@@ -1,6 +1,29 @@
-use super::field::*;
-use super::history::*;
-use super::*;
+use chrono::Utc;
+use orbit_common::OrbitError;
+use orbit_types::task::{
+    TASK_ARTIFACT_SCHEMA_VERSION, TaskCommentRowV2, TaskEventRowV2, TaskHistoryEntry, TaskRelation,
+    TaskRelationType, TaskStatus, normalize_task_tags, validate_os_tags,
+};
+
+use super::field::{DocumentOriginals, apply_envelope_fields};
+use super::history::{
+    append_comment_rows, append_history_entries, append_status_event, guard_expected_status,
+    is_operator_comment_only, record_agent_attribution, record_document_events, record_event,
+    starts_ordinary_work,
+};
+#[cfg(test)]
+use super::pending_document_write_checkpoint;
+use crate::contract::{
+    AtomicTaskMutationOutcome, AtomicTaskMutationParams, TaskDocumentUpdateParams,
+    TaskHistoryUpdateParams,
+};
+use crate::driver::file::task_bundle::PendingWriteGuard;
+use crate::repository::task_bundle::{
+    TaskBundleV2, TaskDocumentV2, creation_state, event_row, history_entry_row, next_event_id,
+    next_sequence, pending_done_resolves, render_acceptance, tags_changed_event,
+};
+use crate::task::creation_grant::{append_creation_grant, reject_forged_grant};
+use crate::task::{TaskV2Store, stamp_pending_events};
 
 impl TaskV2Store {
     pub fn apply_atomic_task_mutation(

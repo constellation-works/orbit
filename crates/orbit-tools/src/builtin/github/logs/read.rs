@@ -99,7 +99,7 @@ pub fn read_run_log_guarded(
                 Some(&error.to_string()),
                 cached_run_view,
                 guard,
-            );
+            )?;
             return ensure_selection_found(requests, read);
         }
         Err(error) => return Err(error),
@@ -125,7 +125,7 @@ pub fn read_run_log_guarded(
         }
         // An empty run-scoped read is the known blind spot: the scoped
         // selection may still be present in a verified job log.
-        let read = recover_from_job_logs(env, requests, bounds, log, None, cached_run_view, guard);
+        let read = recover_from_job_logs(env, requests, bounds, log, None, cached_run_view, guard)?;
         return ensure_selection_found(requests, read);
     }
     if !log.text.trim().is_empty() {
@@ -138,15 +138,7 @@ pub fn read_run_log_guarded(
             selection_unsupported: false,
         });
     }
-    Ok(recover_from_job_logs(
-        env,
-        requests,
-        bounds,
-        log,
-        None,
-        cached_run_view,
-        guard,
-    ))
+    recover_from_job_logs(env, requests, bounds, log, None, cached_run_view, guard)
 }
 
 fn ensure_selection_found(

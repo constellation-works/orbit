@@ -161,6 +161,7 @@ impl Task {
     /// Whether a recorded [`Self::spec_digest`] still describes this task.
     /// Digests recorded before [ORB-14450] also covered the selectors; they
     /// match while the selectors are unchanged too.
+    // compat-until: 2026-11-06 (bba811f74, ORB-14450)
     pub fn spec_digest_matches(&self, recorded: &str) -> bool {
         if recorded == self.spec_digest() {
             return true;

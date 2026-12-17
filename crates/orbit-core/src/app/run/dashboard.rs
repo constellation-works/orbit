@@ -11,16 +11,14 @@ use orbit_store::{
     TaskInvocationMetrics, ToolInvocationMetrics, V2AuditEventFilter, V2AuditEventRow,
 };
 use orbit_types::task::{DecisionRequest, Task, TaskArtifact, TaskHistoryEntry};
-use orbit_types::workflow::{JobRun, JobRunTrigger};
+use orbit_types::workflow::JobRun;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::{Command, Operation, TaskAutoFixError};
-use crate::PipelineInvokeResult;
+use super::{Command, Operation};
 use crate::app::run::ScriptGrantOverview;
-use crate::app::run::{EscalationTriageSubmitError, TaskPilotSubmission, TaskPilotSubmitError};
 use crate::app::task::TerminalTaskDates;
 use crate::app::task::{self, DecisionListProfile, DecisionListQuery};
 use crate::runtime::audit::run::RunAuditStep;
@@ -197,29 +195,6 @@ dashboard_reads! {
     /// Each workspace script's grant state.
     script_grant_overview() -> Vec<ScriptGrantOverview> = "script-grant-overview",
         |rt| super::script_grant_overview(rt);
-    /// Whether a task's pull request can be auto-fixed now.
-    task_pr_auto_fix_readiness(task_id: &'a str, completion_done: bool) -> Value
-        = "task-pr-auto-fix-readiness",
-        |rt| crate::app::run::task_pr_auto_fix_readiness(rt, task_id, completion_done);
-    /// Start the auto-fix of a task's pull request.
-    start_task_pr_auto_fix(task_id: &'a str, completion_done: bool, actor: Option<&'a str>)
-        -> Result<Value, TaskAutoFixError> = "task-pr-auto-fix",
-        |rt| Ok(crate::app::run::start_task_pr_auto_fix(rt, task_id, completion_done, actor));
-    /// Submit one task to the pilot.
-    submit_task_pilot(task_id: &'a str, actor: Option<&'a str>, trigger: JobRunTrigger)
-        -> Result<TaskPilotSubmission, TaskPilotSubmitError> = "task-pilot",
-        |rt| Ok(super::submit_explicit_task_pilot(rt, task_id, actor, trigger));
-    /// Submit one task to escalation triage.
-    submit_escalation_triage(task_id: &'a str, actor: Option<&'a str>, trigger: JobRunTrigger)
-        -> Result<PipelineInvokeResult, EscalationTriageSubmitError> = "escalation-triage",
-        |rt| Ok(super::submit_explicit_escalation_triage(rt, task_id, actor, trigger));
-    /// Whether this checkout may write coordination tasks, and the machine
-    /// identity its automation writes under.
-    task_write_identity() -> Option<String> = "task-write-identity",
-        |rt| {
-            rt.stored().ensure_coordination_task_write_permitted()?;
-            Ok(rt.stored().automation_machine_identity().map(str::to_string))
-        };
 }
 
 dashboard_reads! {

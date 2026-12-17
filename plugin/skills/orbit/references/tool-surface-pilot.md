@@ -47,16 +47,39 @@ subject is `pilot_warning`: the actions read `proposed` tasks whose latest
 task-pilot assessment holds promotion on warning findings.
 
 `candidates` lists each held assessment that is not yet triaged and has no
-operator decision, quoting its holding findings. `propose` opens a decision card
-(a summary, two or three options with their consequences, and a recommendation;
-an option approves the task, re-pilots it or rewrites a field) and records one
-comment quoting those findings plus a `pilot_warning_triaged` history marker,
+operator decision, quoting its holding findings. `propose` opens a decision
+card on a new `DecisionRequest` unless a plugin decision is already open: a
+summary, two or three options with their consequences, and a recommendation
+(an option approves the task, re-pilots it or rewrites a field).
+
+It records one concise system comment headed `pilot_warning_triage`
+(`disposition`, `outcome`, `by`, a `summary:` line, and a `decision: <id>` line,
+or a notice that no pilot decision request was opened because a plugin decision
+is already open on the task) plus a `pilot_warning_triaged` history marker,
 which excludes that assessment afterwards.
 
-`report` records the human action the
-same way. Both refuse a task that no longer qualifies. `requeue`, `resume_run`,
-`rerun_ci` and `friction_reported` are refused. A pilot-warning triage never
-approves, promotes, clears the hold or edits any other task field.
+The comment does not quote the holding findings or restate proposal options
+or recommendation: findings stay on the assessment, while proposal options
+and recommendation are carried by the `DecisionRequest` when one is opened.
+
+`report` takes a required `reason` for the human action and an optional,
+separate `summary`. When pilot triage opens a `DecisionRequest`, it stores the
+trimmed, redacted reason in that request's `human_action` field.
+
+The request and comment summary use the supplied, trimmed and redacted
+summary; when it is omitted, they use the trimmed, redacted reason as a
+fallback.
+
+If any plugin decision is already open, triage opens no new pilot
+`DecisionRequest` for either action, but still writes the comment and marker.
+
+In that branch, the reason is not saved as a pilot request's `human_action`:
+a separate summary leaves the report's action out of the pilot-triage record,
+while an omitted summary makes it visible in the comment through the fallback.
+Both actions refuse a task that no longer qualifies.
+`requeue`, `resume_run`, `rerun_ci` and `friction_reported` are refused. A
+pilot-warning triage never approves, promotes, clears the hold or edits any
+other task field.
 
 Inspection proof: a decision on a task that a live escalation triage run holds
 must carry that run's proof, in three fields:

@@ -77,9 +77,13 @@ impl PatternRedactor {
             MatchOp::KeepGroup(2),
         ];
 
+        // JSON string contents: escapes pass through, a bare quote or line break ends them.
+        let json_string_body = r#"((?:\\[^\r\n]|[^"\\\r\n])*)"#;
+
         let patterns = vec![
             PatternRule::new(
-                Regex::new(r#"(?i)("authorization"\s*:\s*")([^"]*)(")"#).expect("valid regex"),
+                Regex::new(&format!(r#"(?i)("authorization"\s*:\s*"){json_string_body}(")"#))
+                    .expect("valid regex"),
                 r#""authorization":"[REDACTED_AUTH]""#,
                 &[
                     MatchOp::NormalizeGroup(1, "\"authorization\":\""),
@@ -372,7 +376,9 @@ impl PatternRedactor {
                 OP_REDACT_SECRET,
             ),
             PatternRule::new(
-                Regex::new(r#"(?i)("aws[_-]?secret[_-]?access[_-]?key"\s*:\s*")([^"]*)(")"#)
+                Regex::new(&format!(
+                    r#"(?i)("aws[_-]?secret[_-]?access[_-]?key"\s*:\s*"){json_string_body}(")"#
+                ))
                     .expect("valid regex"),
                 "${1}[REDACTED_SECRET]\"",
                 &[

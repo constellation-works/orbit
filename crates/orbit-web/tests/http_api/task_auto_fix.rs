@@ -52,6 +52,19 @@ fn fix_pr_refuses_with_typed_codes_without_starting_a_run() {
             let readiness: Value = agent.get(&uri(&task.id)).json().unwrap();
             assert_eq!(readiness["authorized"], false, "{readiness}");
             assert_eq!(readiness["reason"], "not_authorized", "{readiness}");
+            assert_eq!(readiness["available"], false);
+            for field in ["pr_number", "blocker", "hold_code", "head_sha"] {
+                assert!(readiness[field].is_null(), "{readiness}");
+            }
+            assert_eq!(
+                readiness["detail"],
+                orbit_core::app::dashboard_access(
+                    &orbit_common::governance::authorization::DASHBOARD_AUTO_DRAIN_AUTO_FIX,
+                    false
+                )
+                .unwrap_err()
+                .to_string()
+            );
             let payload = error_code(
                 agent.send("POST", &uri(&task.id), json!({})),
                 403,
@@ -73,4 +86,35 @@ fn fix_pr_refuses_with_typed_codes_without_starting_a_run() {
             );
         },
     );
+}
+
+#[test]
+fn run_commands_enforce_dashboard_authority_without_http() {
+    use orbit_core::app::{Session, run};
+    use orbit_types::workflow::JobRunTrigger;
+
+    let runtime = orbit_core::composition::in_memory().unwrap();
+    let reader = orbit_core::composition::core_for_session(runtime.clone(), Session::new(false));
+    let operator = orbit_core::composition::core_for_session(runtime, Session::new(true));
+    let pilot = || run::Command::submit_task_pilot(Ok("missing"), None, JobRunTrigger::dashboard());
+    let triage =
+        || run::Command::submit_escalation_triage(Ok("missing"), None, JobRunTrigger::dashboard());
+    let fix = || run::Command::start_task_pr_auto_fix(Ok("missing"), None);
+    for error in [
+        run::exec(&reader, pilot()).err().unwrap(),
+        run::exec(&reader, triage()).err().unwrap(),
+        run::exec(&reader, fix()).err().unwrap(),
+    ] {
+        assert!(
+            matches!(error, orbit_common::OrbitError::AuthorizationDenied(_)),
+            "{error}"
+        );
+    }
+    let readiness = run::exec(&reader, run::Command::task_pr_auto_fix_readiness("missing"))
+        .unwrap()
+        .value;
+    assert_eq!(readiness["reason"], "not_authorized");
+    assert!(run::exec(&operator, pilot()).is_ok());
+    assert!(run::exec(&operator, triage()).is_ok());
+    assert!(run::exec(&operator, fix()).is_ok());
 }

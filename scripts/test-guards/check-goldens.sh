@@ -13,6 +13,8 @@ set -euo pipefail
 #   - crates/orbit-cli/tests/output_goldens/ (including tool_list.json)
 #   - crates/orbit-cli/tests/snapshots/mcp_tools_list.json
 #   - the per-role MCP surface budgets (orbit-mcp boundary role_surface_budget)
+#   - the CLI short-help and MCP description length bounds (help_row,
+#     property_description and mcp_roundtrip role_tools legs)
 #   - crates/orbit-exec/tests/sandbox_profile_goldens/ (compiled SBPL on every
 #     platform, Bubblewrap/Landlock on Linux)
 #   - crates/orbit-core/tests/sandbox_profile_goldens/ (resolved Linux sandbox)
@@ -111,6 +113,15 @@ run_golden_test "$cargo" test -p orbit-cli --test mcp \
 # A tool text change can overrun a ceiling, which this catches before handoff.
 run_golden_test "$cargo" test -p orbit-mcp -p orbit-cli --test boundary \
   role_surface::role_surface_budget -- --exact
+# Length bounds have no regeneration mode: --update still runs these as checks.
+# A CLI short-help or MCP text change that breaks a bound fails here, before
+# handoff, instead of in PR CI (F2026-12-361).
+run_golden_test "$cargo" test -p orbit-cli --bin orbit \
+  entry::tests::help_row::every_short_help_row_fits_one_short_line -- --exact
+run_golden_test "$cargo" test -p orbit-mcp -p orbit-cli --test boundary \
+  property_description::advertised_property_descriptions_stay_within_length_bound -- --exact
+run_golden_test "$cargo" test -p orbit-cli --test mcp \
+  mcp_roundtrip::role_tools_list_descriptions_and_byte_budgets -- --exact
 run_golden_test "$cargo" test -p orbit-exec -p orbit-cli --test sandbox_profile_goldens
 run_golden_test "$cargo" test -p orbit-core -p orbit-cli --test sandbox_profile_goldens
 

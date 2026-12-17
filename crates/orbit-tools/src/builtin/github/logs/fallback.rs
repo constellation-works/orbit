@@ -41,6 +41,20 @@ impl FallbackJob {
 struct FallbackGap {
     reason: String,
     throttle: Option<Box<ProviderReadThrottle>>,
+    timeout: Option<Box<OrbitError>>,
+}
+
+impl FallbackGap {
+    fn from_error(error: OrbitError) -> Self {
+        let reason = error.to_string();
+        let throttle = throttle_of(&error).map(Box::new);
+        let timeout = matches!(error, OrbitError::ProcessTimeout { .. }).then(|| Box::new(error));
+        Self {
+            reason,
+            throttle,
+            timeout,
+        }
+    }
 }
 
 impl From<String> for FallbackGap {
@@ -48,6 +62,7 @@ impl From<String> for FallbackGap {
         Self {
             reason,
             throttle: None,
+            timeout: None,
         }
     }
 }
@@ -123,7 +138,7 @@ pub(super) fn recover_from_job_logs(
     primary_error: Option<&str>,
     cached_run_view: Option<&Value>,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
-) -> RunLogRead {
+) -> Result<RunLogRead, OrbitError> {
     let unrecovered = |reason: String,
                        selection_unsupported: bool,
                        throttle: Option<ProviderReadThrottle>| RunLogRead {
@@ -142,11 +157,14 @@ pub(super) fn recover_from_job_logs(
     let jobs = match fallback_jobs(env, requests, cached_run_view, guard) {
         Ok(jobs) => jobs,
         Err(gap) => {
-            return unrecovered(
+            if let Some(timeout) = gap.timeout {
+                return Err(*timeout);
+            }
+            return Ok(unrecovered(
                 qualify(gap.reason),
                 false,
                 gap.throttle.map(|throttle| *throttle),
-            );
+            ));
         }
     };
     let considered = jobs.len();
@@ -163,14 +181,14 @@ pub(super) fn recover_from_job_logs(
             guard,
         ) {
             Ok(log) if !log.text.trim().is_empty() => {
-                return RunLogRead {
+                return Ok(RunLogRead {
                     log,
                     source: SOURCE_JOB_API_LOG,
                     source_jobs: vec![job.to_json()],
                     fallback_error: None,
                     fallback_throttle: None,
                     selection_unsupported: false,
-                };
+                });
             }
             Ok(log) if requests.selection.is_some() => {
                 selection_unsupported |= log.selection_unsupported;
@@ -185,10 +203,20 @@ pub(super) fn recover_from_job_logs(
             }
             Ok(_) => attempts.push(format!("{} returned no log text", job.label())),
             Err(JobLogFailure::Admission(error)) => {
+                if matches!(error, OrbitError::ProcessTimeout { .. }) {
+                    return Err(error);
+                }
                 let throttle = throttle_of(&error).or(throttle);
-                return unrecovered(qualify(error.to_string()), selection_unsupported, throttle);
+                return Ok(unrecovered(
+                    qualify(error.to_string()),
+                    selection_unsupported,
+                    throttle,
+                ));
             }
             Err(JobLogFailure::Read(error)) => {
+                if matches!(error, OrbitError::ProcessTimeout { .. }) {
+                    return Err(error);
+                }
                 throttle = throttle.or_else(|| throttle_of(&error));
                 attempts.push(format!("{}: {error}", job.label()));
             }
@@ -206,7 +234,11 @@ pub(super) fn recover_from_job_logs(
             bounds.max_fallback_jobs
         ));
     }
-    unrecovered(qualify(reason), selection_unsupported, throttle)
+    Ok(unrecovered(
+        qualify(reason),
+        selection_unsupported,
+        throttle,
+    ))
 }
 
 /// The jobs whose logs may be read for this request, from verified run
@@ -234,14 +266,8 @@ fn fallback_jobs(
                 run_process_kill_at_once(env, request, &NoSandbox).map(|result| (result, ()))
             })
             .map_err(JobLogFailure::into_error)
-            .map_err(|error| FallbackGap {
-                reason: error.to_string(),
-                throttle: throttle_of(&error).map(Box::new),
-            })?;
-            check_read_result(&result, "gh run view").map_err(|error| FallbackGap {
-                reason: error.to_string(),
-                throttle: throttle_of(&error).map(Box::new),
-            })?;
+            .map_err(FallbackGap::from_error)?;
+            check_read_result(&result, "gh run view").map_err(FallbackGap::from_error)?;
             owned = crate::builtin::github::parse_gh_json(&result.stdout, "gh run view")
                 .map(|parsed| crate::builtin::github::run::view::project_run_view(&parsed))
                 .map_err(|error| error.to_string())?;
@@ -348,10 +374,7 @@ fn earlier_attempt_job(
 ) -> Result<FallbackJob, FallbackGap> {
     let request = requests.api_request(format!("repos/{}/actions/jobs/{job}", requests.repository));
     let metadata: GitHubCompletedJobMetadata = read_api_json(env, request, guard)
-        .map_err(|error| FallbackGap {
-            reason: error.to_string(),
-            throttle: throttle_of(&error).map(Box::new),
-        })?
+        .map_err(FallbackGap::from_error)?
         .ok_or_else(|| FallbackGap::from(no_job_reason(requests)))?;
     let other_run = metadata
         .html_url

@@ -346,3 +346,75 @@ fn stored_sol_costs_preserve_history_and_reprice_from_the_august_21_cut() {
         );
     }
 }
+
+#[test]
+fn antigravity_cached_neon_costs_reach_both_read_paths() {
+    if !provider_ledger_isolated("antigravity_cached_neon_costs_reach_both_read_paths") {
+        return;
+    }
+    let root = tempfile::tempdir_in(test_env::canonical_temp_dir()).unwrap();
+    let path = root.path().join("neon.db");
+    let store = Store::open(&path).unwrap();
+    for input in [10, 110] {
+        store
+            .write(|tx| {
+                tx.invocation().insert(
+                    "ws_neon",
+                    &InvocationInsertParams {
+                        agent_execution_id: None,
+                        job_run_id: "pricing-replay".into(),
+                        account: None,
+                        activity_id: format!("neon-{input}"),
+                        agent: "antigravity".into(),
+                        provider: Some("antigravity".into()),
+                        model: Some("gemini-4-neon-high".into()),
+                        task_ids: Vec::new(),
+                        trace: InvocationTrace {
+                            usage: TokenUsage {
+                                input,
+                                cache_read: 100,
+                                output: 5,
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        },
+                    },
+                )
+            })
+            .unwrap();
+    }
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute("UPDATE invocations SET ts = '2026-12-13T00:00:00Z'", [])
+        .unwrap();
+    let read = store.read().unwrap();
+    let rows = read
+        .invocation()
+        .list(&InvocationQuery {
+            workspace_id: Some("ws_neon".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let facts = read
+        .invocation()
+        .list_accounting_facts(&InvocationAccountingQuery {
+            workspace_id: Some("ws_neon".into()),
+            since: None,
+            until: "2027-01-01T00:00:00Z".parse().unwrap(),
+        })
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(facts.len(), 2);
+    for row in rows {
+        let expected = if row.input_tokens == 10 {
+            0.000120
+        } else {
+            0.000420
+        };
+        assert!((row.derived_cost_usd.unwrap() - expected).abs() < 1e-12);
+        let fact = facts.iter().find(|fact| fact.id == row.id).unwrap();
+        assert_eq!(fact.derived_cost_usd, row.derived_cost_usd);
+        assert_eq!(fact.input_tokens, row.input_tokens);
+        assert_eq!(fact.cache_read_tokens, 100);
+        assert_eq!(fact.output_tokens, 5);
+    }
+}

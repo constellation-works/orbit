@@ -727,7 +727,6 @@ fn antigravity_basis_is_exclusive_independent_of_model_price() {
             normalize_provider_token_usage(Some("antigravity"), model, at, &usage),
             Some(usage.clone())
         );
-        assert_eq!(derive_cost_usd(model, at, &usage, None), None);
     }
     assert_eq!(
         normalize_provider_token_usage(Some("antigravity"), "gemini-3.8-flash", at, &usage),
@@ -745,4 +744,224 @@ fn antigravity_basis_is_exclusive_independent_of_model_price() {
         normalize_provider_token_usage(Some("google"), "gemini-3.8-flash", at, &gross),
         Some(usage)
     );
+}
+
+#[test]
+fn audit_price_rows_cover_boundaries_and_rates() {
+    let cases = [
+        (
+            "gemini-4-hydrogen-high",
+            "2026-11-20T01:59:23.481858017Z",
+            1.5,
+            0.075,
+            1.5,
+            1.5,
+            7.5,
+            true,
+        ),
+        (
+            "gemini-4-neon-high",
+            "2026-11-20T01:59:29.866342188Z",
+            3.0,
+            0.15,
+            3.0,
+            3.0,
+            15.0,
+            true,
+        ),
+        (
+            "gemini-4-carbon-high",
+            "2026-11-22T23:21:19.266132551Z",
+            4.0,
+            0.2,
+            4.0,
+            4.0,
+            20.0,
+            true,
+        ),
+        (
+            "gemini-4-argon-high",
+            "2026-10-25T01:27:37.267872559Z",
+            4.0,
+            0.2,
+            4.0,
+            4.0,
+            20.0,
+            true,
+        ),
+        (
+            "gemini-3.8-flash-high",
+            "2026-09-03T00:00:00Z",
+            0.75,
+            0.075,
+            0.75,
+            0.75,
+            3.75,
+            true,
+        ),
+        (
+            "gemini-3.8-flash-high",
+            "2027-01-01T00:00:00Z",
+            1.5,
+            0.15,
+            1.5,
+            1.5,
+            7.5,
+            true,
+        ),
+        (
+            "claude-opus-5-5-high",
+            "2026-09-22T00:00:00Z",
+            4.0,
+            0.2,
+            5.0,
+            8.0,
+            20.0,
+            false,
+        ),
+        (
+            "gpt-5.6-luna",
+            "2026-09-22T00:00:00Z",
+            0.2,
+            0.02,
+            0.25,
+            0.25,
+            1.2,
+            true,
+        ),
+    ];
+    for (model, start, input, read, write, write_1h, output, gross) in cases {
+        let at: DateTime<Utc> = start.parse().unwrap();
+        let usage = TokenUsage {
+            input: if gross { 100_000 } else { 10_000 },
+            cache_read: 20_000,
+            cache_create: 30_000,
+            cache_create_1h: 40_000,
+            output: 5_000,
+        };
+        let expected = (10_000.0 * input
+            + 20_000.0 * read
+            + 30_000.0 * write
+            + 40_000.0 * write_1h
+            + 5_000.0 * output)
+            / 1_000_000.0;
+        assert_cost(derive_cost_usd(model, at, &usage, None), expected, model);
+        if model.starts_with("gemini-") {
+            let exclusive = TokenUsage {
+                input: 10_000,
+                ..usage.clone()
+            };
+            assert_cost(
+                orbit_common::model::pricing::derive_provider_cost_usd(
+                    Some("antigravity"),
+                    model,
+                    at,
+                    &exclusive,
+                    None,
+                ),
+                expected,
+                model,
+            );
+            assert_cost(
+                orbit_common::model::pricing::derive_provider_cost_usd(
+                    Some("google"),
+                    model,
+                    at,
+                    &usage,
+                    None,
+                ),
+                expected,
+                model,
+            );
+        }
+
+        let before = at - chrono::Duration::nanoseconds(1);
+        if model == "gpt-5.6-luna" {
+            assert_cost(
+                derive_cost_usd(model, before, &usage, None),
+                expected,
+                model,
+            );
+        } else if model == "gemini-3.8-flash-high" && start.starts_with("2027") {
+            assert_cost(derive_cost_usd(model, before, &usage, None), 0.08025, model);
+        } else {
+            assert_eq!(
+                derive_cost_usd(model, before, &usage, None),
+                None,
+                "{model} before first row"
+            );
+        }
+    }
+    let usage = TokenUsage {
+        output: 1_000_000,
+        ..Default::default()
+    };
+    for (time, expected) in [
+        ("2026-09-21T23:59:59Z", Some(1.2)),
+        ("2026-09-22T00:00:00Z", Some(1.2)),
+        ("2026-09-22T20:39:00Z", None),
+    ] {
+        assert_eq!(
+            derive_cost_usd("gpt-5.6-luna", time.parse().unwrap(), &usage, None),
+            expected
+        );
+    }
+}
+
+// Curated versioned fleet keys; aliases and retired models are checked separately.
+#[test]
+fn every_fleet_model_string_is_priced() {
+    let usage = TokenUsage {
+        input: 1_000,
+        output: 1_000,
+        ..Default::default()
+    };
+    let at: DateTime<Utc> = "2026-12-16T00:00:00Z".parse().unwrap();
+    for model in [
+        "claude-opus-5-5",
+        "claude-opus-5",
+        "claude-opus-4-8",
+        "claude-opus-4-8[1m]",
+        "claude-opus-4-7",
+        "claude-sonnet-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "claude-haiku-4-5-20251001",
+        "claude-fable-5",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "gpt-5.6-terra",
+        "gpt-6-sol",
+        "gpt-6.1-sol",
+        "gpt-6.2-sol",
+        "gpt-6-luna",
+        "gpt-6-astra",
+        "gpt-6.2-astra",
+        "gpt-6.3-astra",
+        "gpt-6.1-terra",
+        "gemini-3.5-flash",
+        "gemini-3.8-flash",
+        "grok-build",
+        "grok-4.5",
+        "grok-4.6",
+        "grok-4.7",
+        "gemini-4-hydrogen-high",
+        "gemini-4-neon-high",
+        "gemini-4-carbon-high",
+        "gemini-4-argon-high",
+        "gemini-3.8-flash-high",
+        "claude-opus-5-5-high",
+    ] {
+        assert!(
+            derive_cost_usd(model, at, &usage, None).is_some(),
+            "fleet model {model} is unpriced"
+        );
+    }
+    let historical = "2026-09-21T23:59:59Z".parse().unwrap();
+    for model in ["gpt-5.6-sol", "gpt-5.6-luna"] {
+        assert!(
+            derive_cost_usd(model, historical, &usage, None).is_some(),
+            "historical model {model} is unpriced"
+        );
+    }
 }

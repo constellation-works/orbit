@@ -845,9 +845,10 @@ registerOperationsReset(() => {
   clearStartCard("auto-drain-quick-start");
 });
 
-// How long the all-workspaces panel waits for every host before it paints the
-// hosts that answered.
-const AGGREGATE_FLEET_SETTLE_MS = 3000;
+// How long a drain panel waits for every host before it paints the hosts that
+// answered: the all-workspaces panel, and a concrete board's remembered follower.
+// The owner's own board does not wait for the fleet.
+const FLEET_SETTLE_MS = 3000;
 
 function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) {
   const generation = drainScopeGeneration;
@@ -860,7 +861,7 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
     // default host/workspace, so resolving defaults on the first paint does
     // not look like a scope change and blank the card on the next 30 s poll.
     return requestPanel("auto-drain-body", `aggregate:${generation}`, async () => {
-      const fleet = await loadFleetSnapshot({ refreshWhenStale: true, settleMs: AGGREGATE_FLEET_SETTLE_MS });
+      const fleet = await loadFleetSnapshot({ refreshWhenStale: true, settleMs: FLEET_SETTLE_MS });
       if (!guard()) return null;
       const options = aggregateWorkspaceOptions(fleet);
       const rememberedWorkspace = rememberedAggregateWorkspace();
@@ -914,7 +915,9 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
       }).catch(error => console.error(error));
       return fetchJson(drainReadinessPath(null, null, detailTaskId));
     }
-    const snapshot = await fleet;
+    // Bounded, so a host that does not answer cannot hold the panel. A follower
+    // whose row has not landed by then resolves to the owner below.
+    const snapshot = await loadFleetSnapshot({ refreshWhenStale: false, settleMs: FLEET_SETTLE_MS });
     if (generation !== drainScopeGeneration) return null;
     const resolved = paintConcreteHostSelect(snapshot, workspace);
     if (!resolved?.follower) {
@@ -947,8 +950,9 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
   if (forecast) void refreshBacklogForecast();
   // The fleet read covers every registered host, so one that does not answer
   // would hold the dashboard status on "fetching…" for its whole timeout. The
-  // panel needs only its own readiness; the host select and Fleet views paint
-  // from the snapshot as it lands, and an unreachable host shows there.
+  // owner's panel needs only its own readiness, and a remembered follower waits
+  // at most FLEET_SETTLE_MS. The host select and Fleet views paint from the
+  // snapshot as it lands, and an unreachable host shows there.
   fleet.catch(error => console.error(error));
   return readiness.then(() => {});
 }

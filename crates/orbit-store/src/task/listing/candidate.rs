@@ -1,4 +1,14 @@
-use super::*;
+use chrono::Utc;
+use orbit_common::{NotFoundKind, OrbitError};
+use orbit_types::task::{TaskEnvelopeV2, TaskStatus};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::contract::{
+    TaskCandidates, TaskLifecycleStamp, TaskListFilter, TaskListHydration, TaskPage,
+    TaskResidualFilter, TaskRow,
+};
+use crate::repository::task_bundle::IndexUsable;
+use crate::task::{TaskV2Store, bundle_stamp};
 
 impl TaskV2Store {
     /// How many candidates a page selects: all of them when a residual
@@ -204,9 +214,7 @@ impl TaskV2Store {
             // The stamp is taken before any read below, so it labels that
             // read or something older, never something newer.
             let stamp = match self.bundle_store.settled_bundle_dir(&candidate.id) {
-                Ok(Some(bundle_dir)) => {
-                    super::bundle_stamp::task_bundle_freshness_stamp(&bundle_dir)
-                }
+                Ok(Some(bundle_dir)) => bundle_stamp::task_bundle_freshness_stamp(&bundle_dir),
                 _ => None,
             };
             if let Some(stamp) = &stamp
@@ -277,7 +285,7 @@ impl TaskV2Store {
         id: &str,
     ) -> Result<Option<TaskRow>, OrbitError> {
         let stamp = match self.bundle_store.settled_bundle_dir(id) {
-            Ok(Some(bundle_dir)) => super::bundle_stamp::task_bundle_freshness_stamp(&bundle_dir),
+            Ok(Some(bundle_dir)) => bundle_stamp::task_bundle_freshness_stamp(&bundle_dir),
             _ => None,
         };
         if let Some(stamp) = &stamp
