@@ -319,7 +319,8 @@ impl TaskCoordination {
                     params.actor.clone(),
                     orbit_types::workflow::POST_DEPLOY_OWED_EVENT,
                 )
-                .with_note(Some(encode(&owed)?)),
+                .with_note(Some(encode(&owed)?))
+                .with_decision(Some(TaskDecision::PostDeployOwed(owed))),
             );
         }
         // A claimed worker cannot write its task's history, so its

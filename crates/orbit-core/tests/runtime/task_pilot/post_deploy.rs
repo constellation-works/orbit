@@ -17,9 +17,12 @@ use orbit_types::desktop::{
     DesktopCriterionOutcome, DesktopReviewDecision, DesktopReviewVerdict, DesktopTaskOperation,
     DesktopTaskRequest,
 };
-use orbit_types::task::{Task, TaskComplexity, TaskStatus};
+use orbit_types::task::{Task, TaskComplexity, TaskDecision, TaskStatus};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
-use orbit_types::workflow::{JobRunState, OwedCriterion};
+use orbit_types::workflow::{
+    JobRunState, OwedCriterion, POST_DEPLOY_OWED_EVENT, POST_DEPLOY_RECORDED_EVENT,
+    PostDeployOutcome, PostDeployOwed, PostDeployResult,
+};
 use serde_json::{Value, json};
 
 use super::Workspace;
@@ -426,6 +429,24 @@ fn an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it(
         &[owed(2, HOST)],
     )
     .unwrap();
+    let expected_owed = PostDeployOwed {
+        run_id: RUN.into(),
+        criteria: vec![owed(2, HOST)],
+    };
+    let owed_entry = task::get_task_history(workspace.runtime.stored(), &task.id)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|entry| entry.event == POST_DEPLOY_OWED_EVENT)
+        .expect("admitted owed history entry");
+    assert_eq!(
+        owed_entry.decision,
+        Some(TaskDecision::PostDeployOwed(expected_owed.clone()))
+    );
+    assert_eq!(
+        owed_entry.note,
+        Some(serde_json::to_string(&expected_owed).unwrap())
+    );
 
     let refused = task::settle_externally_merged_task(&workspace.runtime, &task.id)
         .expect_err("an external merge cannot discharge an owed host measurement");
@@ -493,6 +514,33 @@ fn an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it(
     let shown = show(&workspace, &task);
     assert_eq!(shown["owed_criteria"][0]["state"], "met", "{shown}");
     assert_eq!(shown["owed_criteria"][0]["recorded_by"], "human:fixture");
+    let expected_result = PostDeployResult {
+        criterion: 2,
+        outcome: PostDeployOutcome::Met,
+        evidence: "Measured p95 121 ms over 20 paced samples on the host.".into(),
+    };
+    let recorded_entry = task::get_task_history(workspace.runtime.stored(), &task.id)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|entry| entry.event == POST_DEPLOY_RECORDED_EVENT)
+        .expect("recorded post-deploy result history entry");
+    assert_eq!(
+        recorded_entry.decision,
+        Some(TaskDecision::PostDeployResult(expected_result.clone()))
+    );
+    assert_eq!(
+        recorded_entry.note,
+        Some(serde_json::to_string(&expected_result).unwrap())
+    );
+    let shown_history = shown["history"].as_array().expect("raw history array");
+    assert!(shown_history.iter().any(|entry| {
+        entry["event"] == POST_DEPLOY_OWED_EVENT && entry["decision"]["kind"] == "post_deploy_owed"
+    }));
+    assert!(shown_history.iter().any(|entry| {
+        entry["event"] == POST_DEPLOY_RECORDED_EVENT
+            && entry["decision"]["kind"] == "post_deploy_result"
+    }));
     let completion = complete(&workspace, &task);
     assert_eq!(
         completion["completed_task_ids"],
@@ -600,6 +648,70 @@ fn unreadable_newest_post_deploy_history_refuses_completion_and_show() {
             .status,
         TaskStatus::Review
     );
+}
+
+fn legacy_note_only_post_deploy_history_matches_typed_completion_and_show() {
+    let workspace = Workspace::new();
+    let task = backlog_task(&workspace);
+    in_review(&workspace, &task);
+    let legacy_owed = PostDeployOwed {
+        run_id: RUN.into(),
+        criteria: vec![owed(2, HOST)],
+    };
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+        &task.id,
+        TaskAutomationUpdate {
+            append_history: vec![
+                orbit_types::task::TaskHistoryEntry::new(
+                    Utc::now(),
+                    "system",
+                    POST_DEPLOY_OWED_EVENT,
+                )
+                .with_note(Some(serde_json::to_string(&legacy_owed).unwrap())),
+            ],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let shown = show(&workspace, &task);
+    assert_eq!(shown["owed_criteria"][0]["criterion"], 2, "{shown}");
+    assert_eq!(shown["owed_criteria"][0]["state"], "owed", "{shown}");
+    assert_eq!(shown["owed_criteria"][0]["host"], HOST, "{shown}");
+    assert_eq!(
+        complete(&workspace, &task)["owed_task_ids"],
+        json!([task.id])
+    );
+
+    let legacy_met = PostDeployResult {
+        criterion: 2,
+        outcome: PostDeployOutcome::Met,
+        evidence: "Legacy operator measurement p95 118 ms.".into(),
+    };
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+        &task.id,
+        TaskAutomationUpdate {
+            append_history: vec![
+                orbit_types::task::TaskHistoryEntry::new(
+                    Utc::now(),
+                    "human:fixture",
+                    POST_DEPLOY_RECORDED_EVENT,
+                )
+                .with_note(Some(serde_json::to_string(&legacy_met).unwrap())),
+            ],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let shown = show(&workspace, &task);
+    assert_eq!(shown["owed_criteria"][0]["state"], "met", "{shown}");
+    assert_eq!(shown["owed_criteria"][0]["recorded_by"], "human:fixture");
+    assert_eq!(
+        complete(&workspace, &task)["completed_task_ids"],
+        json!([task.id])
+    );
+    assert_eq!(show(&workspace, &task)["status"], "done");
 }
 
 fn post_deploy_operator_measurements_do_not_hold_candidate_admission() {
@@ -1016,5 +1128,6 @@ crate::scenario_table!(
     an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it,
     a_reused_candidate_keeps_its_previous_runs_post_deploy_obligation,
     post_deploy_operator_measurements_do_not_hold_candidate_admission,
-    unreadable_newest_post_deploy_history_refuses_completion_and_show
+    unreadable_newest_post_deploy_history_refuses_completion_and_show,
+    legacy_note_only_post_deploy_history_matches_typed_completion_and_show
 );

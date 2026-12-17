@@ -5,7 +5,11 @@
 
 use orbit_core::app::task;
 use orbit_engine::{Dispatch, ReviewGate};
-use orbit_types::workflow::OwedCriterion;
+use orbit_types::task::TaskDecision;
+use orbit_types::workflow::{
+    OwedCriterion, POST_DEPLOY_OWED_EVENT, POST_DEPLOY_RECORDED_EVENT, PostDeployOutcome,
+    PostDeployOwed, PostDeployResult,
+};
 
 use super::*;
 
@@ -172,6 +176,35 @@ fn a_claimed_handoff_owing_a_typed_criterion_lands_in_review() {
         task["owed_criteria"][0]["run_id"],
         delivered.run_id.as_str(),
         "{task}"
+    );
+    let expected_owed = PostDeployOwed {
+        run_id: delivered.run_id.clone(),
+        criteria: vec![owed()],
+    };
+    let owed_entry = task::get_task_history(owner.stored(), &delivered.task_id)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|entry| entry.event == POST_DEPLOY_OWED_EVENT)
+        .expect("claimed handoff post_deploy_owed history entry");
+    assert_eq!(
+        owed_entry.decision,
+        Some(TaskDecision::PostDeployOwed(expected_owed.clone()))
+    );
+    assert_eq!(
+        owed_entry.note,
+        Some(serde_json::to_string(&expected_owed).unwrap())
+    );
+    assert!(
+        task["history"]
+            .as_array()
+            .expect("raw history")
+            .iter()
+            .any(|entry| {
+                entry["event"] == POST_DEPLOY_OWED_EVENT
+                    && entry["decision"]["kind"] == "post_deploy_owed"
+            }),
+        "raw history must expose typed post_deploy_owed decision: {task}"
     );
 }
 
@@ -353,6 +386,25 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
             let shown = pair.owner_task(&first.task_id);
             assert_eq!(shown["status"], "done", "{shown}");
             assert_eq!(shown["owed_criteria"][0]["state"], "met", "{shown}");
+            let expected_result = PostDeployResult {
+                criterion: 1,
+                outcome: PostDeployOutcome::Met,
+                evidence: "Measured on the deployed owner host.".into(),
+            };
+            let recorded_entry = task::get_task_history(owner.stored(), &first.task_id)
+                .unwrap()
+                .into_iter()
+                .rev()
+                .find(|entry| entry.event == POST_DEPLOY_RECORDED_EVENT)
+                .expect("post_deploy_recorded history entry");
+            assert_eq!(
+                recorded_entry.decision,
+                Some(TaskDecision::PostDeployResult(expected_result.clone()))
+            );
+            assert_eq!(
+                recorded_entry.note,
+                Some(serde_json::to_string(&expected_result).unwrap())
+            );
         }
     }
 }
