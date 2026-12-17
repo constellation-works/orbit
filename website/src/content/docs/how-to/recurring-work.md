@@ -541,9 +541,11 @@ owner host's local clock.
 - `code-review` runs every six hours at minute 40, rotating through the two
   least recently reviewed modules so it covers the whole tree over time. It
   files confirmed findings as tasks and attaches `reviewed-modules.json` and
-  `sweep-cursor.json`. `delivery-code-review` instead waits for three landed
-  deliveries, then reviews that frozen batch and attaches its coverage record.
-  Both are disabled until enabled.
+  `sweep-cursor.json`. `delivery-code-review` becomes due when three eligible
+  pending deliveries are available or when its oldest eligible pending delivery
+  has waited six hours. Other admission gates can defer a due batch; once
+  admitted, it reviews the frozen batch and attaches its coverage record. Both
+  are disabled until enabled.
 - `security-review` runs Mondays at 08:00. It pins the reviewed commit, checks
   trust boundaries (role and room authorization, secret handling in shipped
   procedures, update provenance, command rendering, and generated context
