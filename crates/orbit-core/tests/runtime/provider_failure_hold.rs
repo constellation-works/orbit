@@ -735,6 +735,9 @@ fn an_unavailable_login_keeps_this_host_off_the_crew_for_every_task() {
 #[cfg(unix)]
 #[test]
 fn a_muse_server_outage_holds_every_muse_task_on_this_host() {
+    if !isolated("provider_failure_hold::a_muse_server_outage_holds_every_muse_task_on_this_host") {
+        return;
+    }
     let fx = fixture_on(MUSE_ONLY, Some("hm_this_host"));
     let held = fx.task("sol");
     let queued = fx.task("sol");
@@ -984,6 +987,7 @@ impl_test_host! {
     }
 }
 
+#[cfg(unix)]
 impl_test_host! { impl RuntimeHostRunSettings for Pipeline<'_> {} }
 
 #[cfg(unix)]

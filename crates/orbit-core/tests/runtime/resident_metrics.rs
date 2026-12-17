@@ -280,22 +280,7 @@ fn human_write_undoes_checkpoint_action_once() {
         status_reversal["mandates"][0]["reversals"]["reversed"], 1,
         "{status_reversal}"
     );
-    let answer = json!({"kind": "resident.answer", "schema": 1, "mandate": id,
-        "request_id": null, "reverses": key,
-        "quote": "undo that promotion",
-        "source": {"human": "daniel", "via": "cli", "session": null,
-                   "said_at": Utc::now().to_rfc3339()},
-        "relayed_by": null});
-    task::update_task_as_human(
-        &runtime,
-        &id,
-        TaskUpdateParams {
-            comment: Some(answer.to_string()),
-            ..Default::default()
-        },
-        "human:daniel".into(),
-    )
-    .unwrap();
+    relay_reversal(&runtime, &id, &key);
 
     let after = metrics(&runtime, json!({"mandate": id}));
     let reversals = &after["mandates"][0]["reversals"];
@@ -308,6 +293,94 @@ fn human_write_undoes_checkpoint_action_once() {
     assert_eq!(
         after["mandates"][0]["recovery"]["repeated_actions"], 0,
         "{after}"
+    );
+}
+
+/// Post a human relay that names `reverses` on mandate `id`.
+fn relay_reversal(runtime: &Run, id: &str, reverses: &str) {
+    let answer = json!({"kind": "resident.answer", "schema": 1, "mandate": id,
+        "request_id": null, "reverses": reverses,
+        "quote": "undo that",
+        "source": {"human": "daniel", "via": "cli", "session": null,
+                   "said_at": Utc::now().to_rfc3339()},
+        "relayed_by": null});
+    task::update_task_as_human(
+        runtime,
+        id,
+        TaskUpdateParams {
+            comment: Some(answer.to_string()),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
+}
+
+/// With no human status write on the subject, only a relay's `reverses`
+/// counts a reversal: one naming the action key reverses the action, one
+/// naming the decision id reverses the decision.
+fn relay_reverses_an_action_and_a_decision_without_a_status_write() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(root.path());
+    let (id, watched) = mandate_with_watched(&runtime);
+    let live = ResidentLiveCycle {
+        cycle: "rcy-relay".into(),
+        run_id: "jrun-relay".into(),
+        expires_at: Utc::now() + Duration::hours(1),
+    };
+    resident::set_resident_live_cycle(&runtime, &id, None, Some(&live)).unwrap();
+    let key = format!("resident:{id}:rcy-relay:1");
+    resident::append_resident_checkpoint(
+        &runtime,
+        &id,
+        json!({"kind": "resident.checkpoint", "schema": 1, "mandate": id,
+            "cycle": "rcy-relay", "run_id": "jrun-relay", "crew": "sol",
+            "recovery_of": null,
+            "wake": {"reasons": ["heartbeat"], "digest": format!("sha256:{}", "0".repeat(64))},
+            "authority": {"rights": ["promote"], "observe_only": false, "narrowed_by": null},
+            "actions": [{"key": key, "kind": "promote", "subject": watched,
+                         "result": "ok", "ref": null}],
+            "decisions": [{"id": "d1", "summary": "Promote the leaf slice first",
+                           "class": "routine", "reversible": true, "p_wrong": "low",
+                           "rework_units": 1, "precedent": null}],
+            "requests": [], "notes": "",
+            "next_wake": {"reason": "heartbeat", "not_before": "2030-01-01T00:00:00Z"},
+            "continuity": "off", "outcome": "progress", "probe": false}),
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
+    resident::set_resident_live_cycle(&runtime, &id, Some("rcy-relay"), None).unwrap();
+
+    let before = metrics(&runtime, json!({"mandate": id}));
+    let reversals = &before["mandates"][0]["reversals"];
+    assert_eq!(reversals["total"], 2, "{before}");
+    assert_eq!(reversals["reversed"], 0, "{before}");
+
+    // A relay naming an unknown key reverses nothing.
+    relay_reversal(&runtime, &id, "resident:unknown:rcy-relay:9");
+    let unrelated = metrics(&runtime, json!({"mandate": id}));
+    assert_eq!(
+        unrelated["mandates"][0]["reversals"]["reversed"], 0,
+        "{unrelated}"
+    );
+
+    relay_reversal(&runtime, &id, &key);
+    let action = metrics(&runtime, json!({"mandate": id}));
+    let reversals = &action["mandates"][0]["reversals"];
+    assert_eq!(reversals["reversed"], 1, "{action}");
+    assert_eq!(reversals["reversed_subjects"], json!([key]), "{action}");
+
+    relay_reversal(&runtime, &id, "d1");
+    let decision = metrics(&runtime, json!({"mandate": id}));
+    let reversals = &decision["mandates"][0]["reversals"];
+    assert_eq!(reversals["total"], 2, "{decision}");
+    assert_eq!(reversals["reversed"], 2, "{decision}");
+    assert_eq!(reversals["rate"], 1.0, "{decision}");
+    assert_eq!(
+        reversals["reversed_subjects"],
+        json!(["d1", key]),
+        "{decision}"
     );
 }
 
@@ -2174,6 +2247,7 @@ crate::scenario_table!(
     since_plural_suffix_accepts_long_units_and_refuses_other_s_suffixes,
     notice_checkpoint_references_are_filtered_without_hiding_bad_task_ids,
     human_write_undoes_checkpoint_action_once,
+    relay_reverses_an_action_and_a_decision_without_a_status_write,
     baseline_marks_underivable_measures_not_derivable,
     closed_interactive_baseline_bounds_related_task_events_to_active_span,
     task_creation_is_not_an_intervention_but_later_status_changes_are,

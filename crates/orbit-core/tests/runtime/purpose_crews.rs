@@ -410,8 +410,8 @@ fn required_provider_binds_the_resolved_crew_to_one_provider() {
     assert!(message.contains("claude"), "{message}");
     assert!(message.contains("pinned"), "{message}");
 
-    // A crew remapped to another provider still refuses: the check runs on
-    // the resolved assignment, not on the name the caller bound.
+    // The same plain mismatch in the other direction: a codex crew bound to
+    // a claude-only activity refuses and names the crew and both providers.
     let run = fx.run("task_pilot_pipeline");
     let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .agent_crew_config_for_input(&json!({

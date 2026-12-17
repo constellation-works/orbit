@@ -133,7 +133,12 @@ impl Host<'_> {
 
     /// A notice that left open releases its member without assessing it.
     /// A run that succeeded while the notice still stands assesses the
-    /// notice id. A run that stopped unsuccessfully retries.
+    /// notice id. A run that stopped unsuccessfully while any of its notices
+    /// still stands has notified no one, so the attempt fails as a whole and
+    /// retries under the routine's budget. The member's fingerprint is its
+    /// notice id and never changes, so a settled failure would silence the
+    /// notice for as long as it stands. Members whose notice left open by
+    /// then retire when the retry is admitted.
     pub(super) fn notice_outcome(
         &self,
         attempt: &MemberAttempt,
@@ -143,8 +148,8 @@ impl Host<'_> {
     ) -> Result<MemberOutcome, AutomationError> {
         let now = self.notice_clock(Utc::now());
         let mut applied = Vec::new();
-        let mut failed = BTreeMap::new();
         let mut superseded = BTreeMap::new();
+        let mut not_completed = false;
         for member in attempt.members() {
             match self.disposition(&member.key, now)? {
                 NoticeDisposition::Standing => {
@@ -152,7 +157,7 @@ impl Host<'_> {
                         return Ok(MemberOutcome::Pending);
                     }
                     if run_state != orbit_types::workflow::JobRunState::Success {
-                        failed.insert(member.key.clone(), "notification_not_completed".into());
+                        not_completed = true;
                         continue;
                     }
                     applied.push(MemberEvidence {
@@ -179,11 +184,14 @@ impl Host<'_> {
                 }
             }
         }
+        if not_completed {
+            return Ok(MemberOutcome::Failed("notification_not_completed".into()));
+        }
         Ok(MemberOutcome::Settled(MemberBatchEvidence {
             action_id: action_id.into(),
             attempt_id: attempt.id.clone(),
             applied,
-            failed,
+            failed: BTreeMap::new(),
             superseded,
         }))
     }
