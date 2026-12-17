@@ -87,6 +87,11 @@ let implementerTier = "";
 // default), all or interactive. Other roles ignore it.
 const EXECUTIONS = ["managed", "all", "interactive"];
 let execution = "managed";
+// Which reviewer work the Reviewers scorecard counts: PR review gate
+// settlements (the default, so gate crews are ranked against gate crews),
+// sweep review jobs, or both together. Other roles ignore it.
+const REVIEWS = ["gate", "sweep", "all"];
+let reviews = "gate";
 // The ranking rejects a count window, so its window stays its own. 7d and 30d
 // are also scorecard windows; 90d and all are ranking-only.
 const RANK_WINDOWS = ["7d", "30d", "90d", "all"];
@@ -141,8 +146,12 @@ function executionParam(forRole) {
   return forRole === "implementers" ? `&execution=${encodeURIComponent(execution)}` : "";
 }
 
+function reviewsParam(forRole) {
+  return forRole === "reviewers" ? `&reviews=${encodeURIComponent(reviews)}` : "";
+}
+
 function scorecardPath(forRole, selectedWindow) {
-  return `/api/agents/${forRole}/scorecard?window=${encodeURIComponent(selectedWindow)}&min_support=${MIN_SUPPORT}${executionParam(forRole)}`;
+  return `/api/agents/${forRole}/scorecard?window=${encodeURIComponent(selectedWindow)}&min_support=${MIN_SUPPORT}${executionParam(forRole)}${reviewsParam(forRole)}`;
 }
 
 function attributionPath(selectedWindow) {
@@ -294,6 +303,13 @@ export function wireAgentControls() {
     syncExecutionSelector();
     fetchAndRenderAgents();
   });
+  wireAgentTablist("agents-reviews-selector", "[data-reviews]", (button) => {
+    const next = button.dataset.reviews;
+    if (!REVIEWS.includes(next) || next === reviews) return;
+    reviews = next;
+    syncReviewsSelector();
+    fetchAndRenderAgents();
+  });
   const tier = $("agents-tier");
   if (tier) {
     tierHint = common.pinnedInfoHint("");
@@ -356,6 +372,18 @@ function syncRankChrome() {
   const body = $(BODY_ID);
   if (body && !ranking) body.classList.remove("agents-body-rank");
   syncExecutionSelector();
+  syncReviewsSelector();
+}
+
+function syncReviewsSelector() {
+  const control = $("agents-reviews-control");
+  if (control) control.hidden = role !== "reviewers";
+  for (const button of document.querySelectorAll("#agents-reviews-selector [data-reviews]")) {
+    const on = button.dataset.reviews === reviews;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-selected", on ? "true" : "false");
+    button.tabIndex = on ? 0 : -1;
+  }
 }
 
 function syncExecutionSelector() {
@@ -429,8 +457,9 @@ export function fetchAndRenderAgents() {
   }
   refreshRoleCounts(activeRole, selectedWindow, revision);
   const activeExecution = execution;
+  const activeReviews = reviews;
   const current = () => role === activeRole && getWorkspaceRevision() === revision && agentWindow() === selectedWindow
-    && execution === activeExecution;
+    && execution === activeExecution && reviews === activeReviews;
   const panel = ROLE_PANELS[activeRole];
   return requestPanel(BODY_ID, path, () => Promise.all([fetchJson(path), fetchJson(attributionPath(selectedWindow)),
     activeRole === "implementers" ? fetchJson(`/api/agents/implementers/by-type?window=${encodeURIComponent(selectedWindow)}&min_support=${MIN_SUPPORT}${executionParam(activeRole)}`).catch(() => null) : null,
@@ -438,7 +467,8 @@ export function fetchAndRenderAgents() {
   ]), ([payload, strip, matrix]) => {
     if (!current()) return;
     if (!payload || payload.role !== activeRole || payload.requested_window !== selectedWindow
-      || (activeRole === "implementers" && (payload.execution ?? "managed") !== activeExecution)) {
+      || (activeRole === "implementers" && (payload.execution ?? "managed") !== activeExecution)
+      || (activeRole === "reviewers" && (payload.reviews ?? "all") !== activeReviews)) {
       console.error(`agent scorecard for ${payload && payload.role} ${payload && payload.requested_window} rejected under ${activeRole} ${selectedWindow}`);
       return;
     }
@@ -827,6 +857,7 @@ function render() {
       ];
       if (ranking.some((row) => row.unjudged)) notes.push("unjudged rows are listed last, without a score.");
       if (role === "implementers") notes.push(`Counting ${EXECUTION_LABELS[scorecard.execution] || "managed"} tasks.`);
+      if (role === "reviewers") notes.push(`Counting ${REVIEWS_LABELS[scorecard.reviews] || "review gate settlements and review jobs"}; the fleet average covers only these.`);
       meta.append(common.pinnedInfoHint(notes.join("\n")));
     }
     meta.append(" · ", scanNode(scorecard));
@@ -856,6 +887,7 @@ function render() {
   if (detailDialog?.open) updateDetailDialog();
 }
 
+const REVIEWS_LABELS = { gate: "review gate settlements", sweep: "review jobs that filed findings", all: "review gate settlements and review jobs" };
 const EXECUTION_LABELS = { managed: "managed", all: "managed and interactive", interactive: "interactive" };
 
 // Interactive work per model and recorded effort, whatever the execution scope, so the

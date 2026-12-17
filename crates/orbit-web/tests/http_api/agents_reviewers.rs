@@ -1267,3 +1267,140 @@ fn reviewer_scorecard_attributes_review_job_units_to_filing_executor_effort() {
         },
     );
 }
+
+/// The `reviews` selection splits the review gate's settlements from sweep
+/// review jobs: each scope counts only its own units and charges, ranks its
+/// own rows, and averages the fleet over its own rows. A sweep job's findings
+/// never inflate the gate reviewers' benchmark, and a gate reviewer's clean
+/// accepts never dilute the sweep one.
+#[test]
+fn reviewer_scorecard_separates_gate_settlements_from_sweep_jobs() {
+    isolated(
+        "agents_reviewers::reviewer_scorecard_separates_gate_settlements_from_sweep_jobs",
+        || {
+            let fixture = Fixture::new();
+            let repo = fixture.work.parent().unwrap().to_path_buf();
+            git(&repo, &["init", "-q"]);
+            let reviewed = commit(&repo, &[("src/a.rs", "reviewed")]);
+            let now = Utc::now();
+
+            // vega accepts two clean PRs at the review gate.
+            for (title, attempt) in [
+                ("first clean PR", "rv-clean-1"),
+                ("second clean PR", "rv-clean-2"),
+            ] {
+                let clean = task(&fixture, title);
+                settle(
+                    &fixture,
+                    ReviewSettlement {
+                        task_id: &clean,
+                        attempt,
+                        at: now - Duration::minutes(2),
+                        verdict: "accept",
+                        reviewer: "vega",
+                        findings: &[],
+                        reviewed: &reviewed,
+                    },
+                );
+            }
+
+            // sol's sweep job filed three findings that landed; it settled no
+            // gate review.
+            let sol = review_job(&fixture, "sol");
+            for title in ["sweep one", "sweep two", "sweep three"] {
+                let finding = unverified_finding(&fixture, &sol, title, vec![]);
+                settle_task(&fixture, &finding, TaskStatus::Done);
+            }
+
+            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let scoped = |reviews: &str| {
+                agent_scorecard(
+                    &facts,
+                    AgentRole::Reviewers,
+                    &AgentQuery::parse(Some("30d"), Some(1))
+                        .unwrap()
+                        .with_reviews(Some(reviews))
+                        .unwrap(),
+                    std::time::Duration::ZERO,
+                )
+            };
+            let crews = |payload: &Value| -> Vec<String> {
+                payload["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row["crew"].as_str().unwrap().to_string())
+                    .collect()
+            };
+
+            let all = scoped("all");
+            assert_eq!(all["reviews"], "all", "{all}");
+            assert_eq!(crews(&all), vec!["sol", "vega"], "{all}");
+            assert_eq!(
+                (&row(&all, "sol")["rank"], &row(&all, "vega")["rank"]),
+                (&json!(1), &json!(2)),
+                "unscoped, the sweep job outranks the gate reviewer: {all}"
+            );
+
+            let gate = scoped("gate");
+            assert_eq!(gate["reviews"], "gate", "{gate}");
+            assert_eq!(
+                crews(&gate),
+                vec!["vega"],
+                "the sweep-only row is excluded: {gate}"
+            );
+            let vega = row(&gate, "vega");
+            assert_eq!(
+                (
+                    &vega["units"],
+                    stat(vega, "gate_reviews"),
+                    stat(vega, "review_jobs")
+                ),
+                (&json!(2), &json!(2), &json!(0)),
+                "{vega}"
+            );
+            assert_eq!(
+                gate["fleet_average"], vega["raw"],
+                "the gate fleet average is over gate reviews alone: {gate}"
+            );
+
+            let sweep = scoped("sweep");
+            assert_eq!(sweep["reviews"], "sweep", "{sweep}");
+            assert_eq!(
+                crews(&sweep),
+                vec!["sol"],
+                "the gate-only row is excluded: {sweep}"
+            );
+            let sol = row(&sweep, "sol");
+            assert_eq!(
+                (
+                    &sol["units"],
+                    stat(sol, "gate_reviews"),
+                    stat(sol, "review_jobs")
+                ),
+                (&json!(1), &json!(0), &json!(1)),
+                "{sol}"
+            );
+            assert_eq!(sweep["fleet_average"], sol["raw"], "{sweep}");
+            assert_ne!(
+                gate["fleet_average"], sweep["fleet_average"],
+                "each scope benchmarks against its own fleet"
+            );
+
+            // The route takes the same selection and refuses an unknown one.
+            let server = fixture.counted_task_server();
+            let payload = json_ok(server.get(&format!(
+                "/api/agents/reviewers/scorecard?{WS}&window=30d&min_support=1&reviews=gate"
+            )));
+            assert_eq!(
+                (payload["reviews"].clone(), crews(&payload)),
+                (json!("gate"), vec!["vega".to_string()]),
+                "{payload}"
+            );
+            let refused = server.get(&format!(
+                "/api/agents/reviewers/scorecard?{WS}&window=30d&reviews=pr"
+            ));
+            assert_eq!(refused.status().as_u16(), 400);
+        },
+    );
+}

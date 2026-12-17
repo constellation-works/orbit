@@ -12,7 +12,7 @@ use crate::app::agent::fact::{Attempt, ExecutionMode, Problem, Review, TaskFacts
 use crate::app::agent::score::{
     Denominator, Occurrence, REVIEW_MIN_SUPPORT, RowInput, Stat, Tally, Term, number, sample_units,
 };
-use crate::app::agent::{AgentFacts, AgentRole, ExecutionScope, WindowBounds};
+use crate::app::agent::{AgentFacts, AgentRole, ExecutionScope, ReviewScope, WindowBounds};
 use crate::unit::statistics;
 
 pub(super) const TERMS: &[Term] = &[
@@ -281,6 +281,7 @@ pub(super) fn implementer_rows(
     window: WindowBounds,
     _min_support: usize,
     execution: ExecutionScope,
+    _reviews: ReviewScope,
 ) -> Vec<RowInput<'_>> {
     evaluate_implementers(facts, window, execution).rows
 }
