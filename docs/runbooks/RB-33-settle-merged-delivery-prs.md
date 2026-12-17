@@ -182,7 +182,9 @@ When Orbit does not merge, the task says why: a `landing_follow_up` history entr
 
 Do this before a manual merge for either `merge_refused` or `completion_not_authorized`. Check that the required-check evidence covers the intended pull-request head against the current tip of its target branch. Compare the tested head and target revision shown by the check details with the pull request's current head and target tip, then recheck the target tip immediately before merging.
 
-If the target advanced after those checks ran, or the evidence is missing or does not establish which target revision was checked, pause. Use an authorized path to refresh the pull request (for example, rebase or update it when permitted), then wait for fresh required checks covering the intended head against the current target tip. Repeat the check if the target advances again. A green status on the pull-request head or a clean mergeability result alone does not prove that the checks covered the current target base.
+If the target advanced after those checks ran, or the evidence is missing or does not establish which target revision was checked, pause. Use an authorized path to refresh the pull request (for example, rebase or update it when permitted), then wait for fresh required checks covering the intended head against the current target tip. Repeat the check if the target advances again.
+
+A green status on the pull-request head or a clean mergeability result alone does not prove that the checks covered the current target base.
 
 For `publication_identity_changed`, Orbit's own later pushes count as the publication, not a change. They are an auto-fix push the run's lineage recorded, and a held completion retry's final-recovery republication of the same pull request.
 
