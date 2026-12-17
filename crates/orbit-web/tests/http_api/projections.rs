@@ -2021,3 +2021,103 @@ projections_test!(
         assert_eq!(on["task_pilot"], "on", "{on}");
     }
 );
+
+projections_test!(
+    normalized_activity_and_task_metrics_match_cost,
+    fixture,
+    Fixture::new(),
+    {
+        for (run, agent, provider, model, input, read, create, one_hour, output) in [
+            (
+                "norm-claude-1",
+                "claude",
+                "anthropic",
+                "claude-sonnet-5-5",
+                10,
+                100,
+                20,
+                30,
+                5,
+            ),
+            (
+                "norm-claude-2",
+                "claude",
+                "anthropic",
+                "claude-sonnet-5-5",
+                10,
+                200,
+                20,
+                30,
+                5,
+            ),
+            (
+                "norm-codex",
+                "codex",
+                "openai",
+                "gpt-5.6-terra",
+                300,
+                200,
+                20,
+                30,
+                5,
+            ),
+            (
+                "norm-gemini",
+                "gemini",
+                "antigravity",
+                "gemini-unknown",
+                440_480,
+                20_203_502,
+                0,
+                0,
+                129_063,
+            ),
+        ] {
+            fixture
+                .runtime
+                .stored()
+                .insert_invocation_trace_record(&InvocationInsertParams {
+                    agent_execution_id: None,
+                    job_run_id: run.into(),
+                    activity_id: "normalize".into(),
+                    agent: agent.into(),
+                    provider: Some(provider.into()),
+                    account: None,
+                    model: Some(model.into()),
+                    task_ids: if agent == "gemini" {
+                        vec!["MIXED".into(), "EXCLUSIVE".into()]
+                    } else {
+                        vec!["MIXED".into()]
+                    },
+                    trace: InvocationTrace {
+                        usage: TokenUsage {
+                            input,
+                            cache_read: read,
+                            cache_create: create,
+                            cache_create_1h: one_hour,
+                            output,
+                        },
+                        ..InvocationTrace::default()
+                    },
+                })
+                .unwrap();
+        }
+        let server = fixture.server(false);
+        let get = |path: &str| get_ok(&server, path);
+        let rows = get("/api/metrics/activity?workspace=ws_http_fixture");
+        assert_fields!(rows[0], "agent": json!("gemini"), "total_tokens": json!(20_773_045));
+        assert_fields!(rows[1], "agent": json!("claude"), "total_tokens": json!(430));
+        assert_fields!(rows[1], "p50_tokens": json!(165), "p95_tokens": json!(265));
+        assert_avg(&rows[1], "avg_tokens", 215.0);
+        assert_fields!(rows[2], "agent": json!("codex"), "total_tokens": json!(305));
+        let exclusive = get("/api/metrics/task/EXCLUSIVE?workspace=ws_http_fixture");
+        assert_fields!(exclusive, "total_tokens": json!(20_773_045));
+        let mixed = get("/api/metrics/task/MIXED?workspace=ws_http_fixture");
+        assert_fields!(mixed, "total_tokens": json!(20_773_780));
+        let cost = get("/api/cost?workspace=ws_http_fixture");
+        assert_eq!(
+            cost["orchestration"]["normalized_tokens"]["normalized_token_total"],
+            mixed["total_tokens"]
+        );
+    }
+);

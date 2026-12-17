@@ -235,7 +235,7 @@ fn invoke(
             actor.as_deref(),
             &admission,
         )?,
-        None => ChildSubmission::Submitted(crate::app::run::submit_pipeline_run_with_trigger(
+        None => ChildSubmission::Submitted(crate::app::run::submit_catalog_job_run_with_priority(
             runtime,
             &job_name,
             payload,

@@ -88,7 +88,11 @@ macro_rules! with_workflow_keys {
         section: ConfigSection::Delivery, order: 171,
         tier: ConfigKeyTier::Advanced,
         allowed: format("step names; `*` matches any characters"),
-        detail: "When every failed job stopped in a matching step, the set gets the infrastructure rerun from its step names alone, even when a log is unreadable. Empty declares none.",
+        detail: "When every failed job on the PR head belongs to one workflow run and each \
+                 stopped in a single matching step, the set gets the infrastructure rerun from \
+                 its step names alone, even when a log is unreadable. Any other shape (jobs \
+                 across runs, several failed steps, or a non-matching step) falls back to \
+                 normal per-job log-based classification. Empty declares none.",
         resolve: |raw: Option<Vec<String>>| resolve_name_list(raw, "workflow.ci_infrastructure_retry.handoff_steps"),
     },
     workflow_ci_sweep_resolution_runs: u32 => u32 {

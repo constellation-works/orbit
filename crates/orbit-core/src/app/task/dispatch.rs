@@ -37,9 +37,7 @@ impl<'a> App for TaskApp<'a> {
                         .map(|(value, persisted)| Outcome::ToolAnswer(value, persisted))
                 }
                 Request::Fields(fields) => surface::operation_fields(core, verb, fields),
-                Request::Dashboard(write) => {
-                    web::write(core.run()?, *write, core.caller().is_dashboard_operator())
-                }
+                Request::Dashboard(write) => web::write(core.run()?, *write, core.caller()),
             },
             Command::Decision(verb, input) => match input.request {
                 Request::Tool(fields, call) => {
@@ -47,9 +45,7 @@ impl<'a> App for TaskApp<'a> {
                         .map(|value| Outcome::ToolAnswer(value, None))
                 }
                 Request::Fields(fields) => surface::decision_fields(core, verb, fields),
-                Request::Dashboard(write) => {
-                    web::write(core.run()?, *write, core.caller().is_dashboard_operator())
-                }
+                Request::Dashboard(write) => web::write(core.run()?, *write, core.caller()),
             },
             Command::Archive(archive) => surface::archive(core.run()?, archive),
             Command::Contention => task_lock_contention(core.stored()?, &[TaskStatus::Backlog])
@@ -83,9 +79,7 @@ impl<'a> App for TaskApp<'a> {
                     .map(Outcome::Reindexed)
             }
             Command::Publication(command) => publication::run(core.base(), command),
-            Command::Record(write) => {
-                web::write(core.run()?, *write, core.caller().is_dashboard_operator())
-            }
+            Command::Record(write) => web::write(core.run()?, *write, core.caller()),
             Command::Read(read) => web::read(core.run()?, read),
             Command::ActCheck { line, cwd } => {
                 decision::check_allowed_line(core.base(), &line, &cwd)

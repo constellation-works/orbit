@@ -381,7 +381,10 @@ impl ClaimFailureClass {
             Some(StepFailureCode::WorktreeMetadataUnavailable)
         ) {
             Some(Self::Environment)
-        } else if error_code == Some(crate::workflow::DeliveryRefusal::StaleBranch.error_code()) {
+        } else if error_code
+            .and_then(crate::workflow::DeliveryRefusal::from_error_code)
+            .is_some_and(crate::workflow::DeliveryRefusal::is_claimed_candidate_hold)
+        {
             // A retained stale-branch setup refusal protects unexplained history
             // and requires operator inspection before another attempt.
             Some(Self::Environment)
@@ -588,6 +591,7 @@ pub fn is_owner_route_unavailable(
 /// applies only when the record carries no code or the generic
 /// `pipeline_step_failed`, and it lives only here.
 #[must_use]
+// compat-until: 2027-01-09 (1d2fadbe81, ORB-35372)
 pub fn is_inspection_crew_unavailable(
     error_code: Option<&str>,
     error_message: Option<&str>,

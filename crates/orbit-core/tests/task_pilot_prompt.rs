@@ -1,6 +1,7 @@
 //! The shipped task-pilot prompt distinguishes forbidden writes to the
 //! managed checkout's Git metadata from tasks that implement or test Orbit's
-//! own `git_rebase` behavior.
+//! own `git_rebase` behavior, and holds description-level constraints that
+//! contradict pinned behavior without fabricating a criterion index.
 
 use serde_yaml::Value;
 
@@ -62,4 +63,83 @@ fn unmeetable_before_handoff_criteria_warn_with_a_rewrite() {
     assert!(rule.contains("manual QA under repository UI rules"));
     assert!(rule.contains("`utility_warnings`"));
     assert!(rule.contains("`make ci-guards`"));
+}
+
+#[test]
+fn description_level_constraints_hold_without_a_criterion_index() {
+    let activity: Value = match serde_yaml::from_str(TASK_PILOT) {
+        Ok(activity) => activity,
+        Err(error) => panic!("valid task-pilot YAML: {error}"),
+    };
+    let Some(instruction) = activity["spec"]["instruction"].as_str() else {
+        panic!("task-pilot instruction");
+    };
+    let Some(start) = instruction.find("- **Contract contradiction.**") else {
+        panic!("contract-contradiction rule");
+    };
+    let Some(offset) = instruction[start..].find("- **Rejected named step.**") else {
+        panic!("next acceptance-criteria rule");
+    };
+    let rule = &instruction[start..start + offset];
+
+    // The description-level check: an explicit description constraint against
+    // the referenced pinned command and its preservation requirement.
+    assert!(rule.contains("description-level constraints"));
+    assert!(rule.contains("names a pinned command"));
+    assert!(rule.contains("requires preservation"));
+    assert!(rule.contains("keeps behavior unchanged"));
+    assert!(rule.contains("reads persisted state"));
+    assert!(rule.contains("`path:line`"));
+    // The holding finding for a constraint with no criterion number.
+    assert!(rule.contains("`utility_warnings`"));
+    assert!(rule.contains("`holds_promotion: true`"));
+    // No fabricated criterion index; the typed per-criterion shape is kept.
+    assert!(rule.contains("has no criterion number"));
+    assert!(rule.contains("never invent a criterion index"));
+    assert!(rule.contains("`contract_conflicts` stays per-criterion"));
+    // The ORB-28455 pattern and its expressly-permitted counterpart.
+    assert!(rule.contains("`effective config show`"));
+    assert!(rule.contains("review-switch state"));
+    assert!(rule.contains("may open stored state on demand"));
+    // An intended behavior change is not a contradiction; vague constraints
+    // never hold without evidence.
+    assert!(rule.contains("not an intended"));
+    assert!(rule.contains("is the work"));
+    assert!(rule.contains("vague or implicit"));
+
+    // The admission representation: per-criterion conflicts stay typed, and a
+    // description-level hold travels as a holding utility warning.
+    let Some(conflicts) = activity["spec"]["output_schema_json"]["properties"]["tasks"]
+        ["items"]["properties"]["contract_conflicts"]
+        .as_mapping()
+    else {
+        panic!("contract_conflicts schema");
+    };
+    let description = conflicts
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("contract_conflicts description"));
+    assert!(description.contains("per-criterion"));
+    assert!(description.contains("`utility_warnings`"));
+    let Some(items) = conflicts.get("items") else {
+        panic!("contract_conflicts items");
+    };
+    let required = items["required"]
+        .as_sequence()
+        .unwrap_or_else(|| panic!("contract_conflicts required"));
+    assert!(
+        required
+            .iter()
+            .any(|entry| entry.as_str() == Some("criterion"))
+    );
+    assert!(
+        required
+            .iter()
+            .any(|entry| entry.as_str() == Some("evidence"))
+    );
+    assert_eq!(
+        items["properties"]["criterion"]["minimum"].as_u64(),
+        Some(1)
+    );
+    assert!(items["properties"].get("holds_promotion").is_none());
 }

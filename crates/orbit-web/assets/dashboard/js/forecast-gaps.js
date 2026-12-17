@@ -215,12 +215,12 @@ export function otherChecksClearText() {
 // Full totals withheld with no unavailable object: the schedulable subset names
 // the tasks that cannot be scheduled, and any figures it holds are labelled as a
 // subset estimate. A gap with no named reason reads unknown, never as standing totals.
-function withheldTotalsSentence(forecast) {
+function withheldTotalsSentence(forecast, coverage = forecastView.payload.coverage) {
   if (num(forecast.tasks) === 0) return null;
   const subset = forecast.schedulable_subset;
   const excluded = subset && typeof subset === "object" ? forecastCount(subset.of) - forecastCount(subset.tasks) : 0;
   if (excluded > 0) {
-    const why = forecastSubsetReason(forecast, forecastView.payload.coverage);
+    const why = forecastSubsetReason(forecast, coverage);
     const lead = `Full totals are withheld: ${why.exclusion}.`;
     const figures = [
       quantilePair(subset.time_to_drain_hours) ? `drain ${formatForecastRange(subset.time_to_drain_hours, formatForecastHours)}` : null,
@@ -228,13 +228,13 @@ function withheldTotalsSentence(forecast) {
       quantilePair(subset.tokens) ? `tokens ${formatForecastRange(subset.tokens, formatForecastTokens)}` : null,
     ].filter(Boolean);
     if (!figures.length) return [lead, why.figuresText].filter(Boolean).join(" ");
-    const subsetFigures = `The ${subset.tasks} schedulable task${subset.tasks === 1 ? "" : "s"} have a subset estimate, not a full total: ${figures.join(", ")} (p50 – p90).`;
+    const subsetFigures = `The ${subset.tasks} schedulable task${subset.tasks === 1 ? " has" : "s have"} a subset estimate, not a full total: ${figures.join(", ")} (p50 – p90).`;
     return [lead, subsetFigures, why.figuresText].filter(Boolean).join(" ");
   }
-  if (hasUnsupportedReturnTail(forecast, forecastView.payload.coverage)) return "A blocked task has an unsupported return tail, so full totals are withheld.";
-  if (forecastCount(forecastView.payload.coverage?.no_history) > 0) return "Some tasks have no delivery history, so full totals are unknown.";
+  if (hasUnsupportedReturnTail(forecast, coverage)) return "A blocked task has an unsupported return tail, so full totals are withheld.";
+  if (forecastCount(coverage?.no_history) > 0) return "Some tasks have no delivery history, so full totals are unknown.";
   // A subset with no figures and no exclusion names the reason the tiles give.
-  const subsetMissing = forecastSubsetReason(forecast, forecastView.payload.coverage).missing;
+  const subsetMissing = forecastSubsetReason(forecast, coverage).missing;
   if (subsetMissing) return `Full totals are unknown because ${subsetMissing}.`;
   return "The full totals are unknown: the forecast did not report why.";
 }
@@ -242,20 +242,33 @@ function withheldTotalsSentence(forecast) {
 // One sentence: where the figures stand and why, from the live reasons.
 function gapsSentence() {
   const forecast = forecastView.payload.forecast || {};
+  const approvedForecast = forecastView.payload.if_approved;
+  const approved = proposedForecastUnavailable();
+  const subset = approvedForecast?.schedulable_subset;
+  const approvedWithheld = !approved && forecastCount(forecastView.payload.backlog?.proposed) > 0
+    && forecastCount(subset?.of) > forecastCount(subset?.tasks)
+    && !quantilePair(approvedForecast?.time_to_drain_hours)
+    ? withheldTotalsSentence(approvedForecast, forecastSummary.proposedForecastCoverage(forecastView.payload)) : null;
+  const approvedClause = approved ? `With proposed work approved: ${approved.label}.`
+    : approvedWithheld ? `With proposed work approved: ${approvedWithheld}` : "";
   const info = forecast.tasks ? forecastUnavailableInfo(forecast, forecastView.payload) : null;
   if (info) {
-    return forecastBaselineFigures(forecast.pre_regression_baseline)
+    const current = forecastBaselineFigures(forecast.pre_regression_baseline)
       ? `${info.label}, so totals show the baseline only.`
       : `${info.label}, so there is no forecast.`;
+    return [current, approvedClause].filter(Boolean).join(" ");
   }
   const open = openCoverageCount();
-  const approved = proposedForecastUnavailable();
-  const approvedClause = approved ? `With proposed work approved: ${approved.label}.` : "";
   if (!quantilePair(forecast.time_to_drain_hours)) {
     const withheld = withheldTotalsSentence(forecast);
     if (withheld) return [withheld, approvedClause].filter(Boolean).join(" ");
   }
-  if (approved) return `The current backlog's totals stand. ${approvedClause}`;
+  if (approvedClause) {
+    const primaryTotals = forecastView.scenario === "arrivals"
+      ? "The primary totals include arrivals."
+      : "The current backlog's totals stand.";
+    return `${primaryTotals} ${approvedClause}`;
+  }
   if (!open) return gapsClearNote();
   return `The totals stand, with ${open} coverage check${open === 1 ? "" : "s"} reporting gaps.`;
 }

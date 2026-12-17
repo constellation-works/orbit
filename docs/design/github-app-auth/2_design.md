@@ -175,11 +175,18 @@ One file per installation, `state/github-app/installation-<id>.json` under the d
 A caller needs a token with at least **10 minutes** left.
 
 1. Read the file. If the token has 10 minutes or more, use it.
-2. Otherwise take the exclusive file lock on `installation-<id>.lock`
-   (`with_exclusive_file_lock_options`), with a 30-second deadline; a timeout names the holder's
-   PID, time and label (STD-03 §R6, §R7).
+2. Otherwise take the exclusive advisory lock for the cache record
+   `state/github-app/installation-<id>.json`. Its sibling lock file is
+   `.installation-<id>.json.lock` (`with_exclusive_file_lock_options` derives it from the cache
+   path). Acquisition waits up to 30 seconds or the caller's remaining finite `gh` budget,
+   whichever is shorter. A lock-cap diagnostic names the holder's PID, time and label only when
+   advisory holder metadata is readable; the metadata can be absent, so the holder may be unnamed
+   (STD-03 §R6, §R7).
 3. Read the file again. Another process may have refreshed while this one waited.
-4. If still short, mint, write, release.
+4. If still short, mint (`GET /app` and `POST /app/installations/{id}/access_tokens`, each capped
+   at 10 seconds or the caller's remaining finite `gh` budget, without starting the second request
+   or the `gh` child once the budget expires), write, release. The same remaining budget also
+   bounds any 401 refresh, retry and cache invalidation.
 
 Many callers arriving together cause one mint. A new token does not revoke the old one, so a
 child that was handed the old token minutes ago keeps working until that token's own expiry:
@@ -209,12 +216,13 @@ stops the call that needed the credential and names its cause.
 | Request token refused (`401` from `/app/...`) | at mint | Wrong key for this client id, or the clock is outside tolerance; the error says both |
 | Installation not found (`404`) | at mint | Wrong id, or the App was uninstalled |
 | Installation suspended, or another refusal | at mint | GitHub's message, redacted, with the installation id |
-| Network failure at refresh, cached token still unexpired | at refresh | Use the cached token and warn once per process |
-| Network failure at refresh, cached token expired | at refresh | A transient credential failure: the caller's existing transient retry applies, then the task is held as it is for any GitHub outage |
+| Network failure at refresh, cached token still unexpired | at refresh | This includes an ordinary 10-second mint-request timeout while caller budget remains. Use the cached token and warn once per process, unless this is key verification or the cached token was rejected |
+| Network failure at refresh, no usable unexpired cached token | at refresh | This includes an expired, missing or rejected cached token. It is a transient credential failure: runtime callers use their existing transient retry, then the task is held as for any GitHub outage |
 | `401` on a call with a cached token | at the call | Invalidate, mint once, retry once. A `401` means GitHub did not perform the request, so the retry is safe for a write too |
 | `403` "Resource not accessible by integration" | at the call | A permission failure, named as below |
 | Repository outside the installation (`404` on a repository Orbit can name) | at the call | Error says the installation does not cover `owner/repo` and names the two fixes: add the repository to the installation, or set `github.auth = "gh"` for the workspace |
-| Lock deadline passed | at refresh | Error names the lock holder |
+| Ordinary 30-second lock cap expires while caller budget remains or is unbounded | at refresh | Return the lock I/O timeout diagnostic. Holder details appear only when advisory metadata is readable; a missing record can leave the holder unnamed. Lock acquisition failure does not use the cached-token fallback |
+| Finite caller deadline clips the lock wait or 10-second mint-request timeout and expires | at refresh | Return the caller's typed process timeout. A caller-clipped mint timeout does not fall back to a cached token, and no later mint request or `gh` child starts after the deadline expires |
 
 A refresh that fails in the middle of a run fails the one call that needed it. The run's other
 state is untouched; the next call tries again.

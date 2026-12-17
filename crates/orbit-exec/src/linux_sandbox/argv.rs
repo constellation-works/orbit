@@ -96,6 +96,30 @@ pub(super) fn compile_plan_with_credentials(
     mounts: impl FnOnce() -> Result<Vec<MountEntry>, OrbitError>,
     scope: Option<&WorkspaceWriteScope>,
 ) -> Result<LinuxBwrapPlan, OrbitError> {
+    compile_plan_with_namespace(
+        env,
+        profile,
+        command,
+        mask,
+        (credentials, mounts),
+        scope,
+        super::root::base_namespace_args()?,
+    )
+}
+
+fn compile_plan_with_namespace(
+    env: &orbit_common::Env,
+    profile: &ResolvedFsProfile,
+    command: &LinuxBwrapCommand<'_>,
+    mask: Option<&LinuxBwrapMask>,
+    credential_inputs: (
+        &[CredentialReadDeny],
+        impl FnOnce() -> Result<Vec<MountEntry>, OrbitError>,
+    ),
+    scope: Option<&WorkspaceWriteScope>,
+    namespace: Vec<String>,
+) -> Result<LinuxBwrapPlan, OrbitError> {
+    let (credentials, mounts) = credential_inputs;
     let LinuxBwrapCommand {
         program,
         args,
@@ -113,7 +137,7 @@ pub(super) fn compile_plan_with_credentials(
             .map(|rule| rule.strip_prefix('!').unwrap_or(rule))
             .filter(|body| !is_exact_or_subtree(body)),
     )?;
-    let mut out = super::root::base_namespace_args()?;
+    let mut out = namespace;
     let mut dropped_grants = Vec::new();
     let mut mount_sources = Vec::new();
     let cwd = cwd
@@ -330,7 +354,40 @@ pub fn compile_linux_bwrap_scoped_argv(
     mask: Option<&LinuxBwrapMask>,
     scope: Option<&WorkspaceWriteScope>,
 ) -> Result<LinuxBwrapPlan, OrbitError> {
-    let mut plan = compile_plan(env, profile, command, mask, scope)?;
+    let plan = compile_plan(env, profile, command, mask, scope)?;
+    apply_authority(plan, authority, scope)
+}
+
+/// Compile a render-only plan with host entries elided for portable goldens.
+/// Never use this test-support function to launch a sandbox.
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub fn compile_linux_bwrap_golden_argv(
+    env: &orbit_common::Env,
+    profile: &ResolvedFsProfile,
+    command: &LinuxBwrapCommand<'_>,
+    authority: Vec<LinuxBwrapMountAuthority>,
+    mask: Option<&LinuxBwrapMask>,
+    scope: Option<&WorkspaceWriteScope>,
+) -> Result<LinuxBwrapPlan, OrbitError> {
+    let plan = compile_plan_with_namespace(
+        env,
+        profile,
+        command,
+        mask,
+        (&host_credential_denies(env), || {
+            read_host_mountinfo("credential locations")
+        }),
+        scope,
+        super::root::golden_namespace_args()?,
+    )?;
+    apply_authority(plan, authority, scope)
+}
+
+fn apply_authority(
+    mut plan: LinuxBwrapPlan,
+    authority: Vec<LinuxBwrapMountAuthority>,
+    scope: Option<&WorkspaceWriteScope>,
+) -> Result<LinuxBwrapPlan, OrbitError> {
     for grant in authority {
         let source = prepare_mount_source(grant.source)?;
         #[cfg(unix)]
@@ -383,5 +440,7 @@ pub fn compile_linux_bwrap_scoped_argv(
     if let Some(scope) = scope {
         super::mounts::pin_workspace_mounts(&mut plan, scope)?;
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = scope;
     Ok(plan)
 }

@@ -35,8 +35,9 @@ const TEST_MANIFEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 const TEST_SIGNATURE_HEX: &str = "2efdd73ddeece32bf49e9fcab691553c117778d3e9351493a6096b6d9af9891baae264d7147cd4bd4d0a802f0c208c254a70fd06f151c726f662f9b00e157dcccf2b94d983e829a8ab631a7bbd91a1a89ee01185756631c2ce32f7060aa85ca78032cb7abc2772d612d2ced7ada71cb3dbf91e87cd6453b3ee23968dac921533b78899a02ae5936d53051cc2fcb7949aa72c462073b6d07c21c73ec9fa5e8e5921665f550d27425d53b2d16467f406dac1ef66a2cc5b743c59165aed168a055b94bbc1bda1127c79ea8a32fcab2aa1bb74aa07f2b8cb38520916ca058b0c49d64815a2e3b8d10bc1129e48e276b616a629b1b5bb182bcc8bf4a6699d4d0d3ee8";
 
-/// The registered-secret store is process-wide; serialize the tests that age it.
-static PROCESS_SECRETS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+const PROCESS_SECRET_CHILD: &str = "security::process_secret_registry_child";
+
+const PROCESS_SECRET_CHILD_CASE: &str = "ORBIT_COMMON_PROCESS_SECRET_CHILD_CASE";
 
 fn env_names(env: &[(String, String)]) -> Vec<&str> {
     env.iter().map(|(name, _)| name.as_str()).collect()
@@ -1276,9 +1277,32 @@ fn home_dir_redaction_ignores_a_root_home() {
     assert_eq!(redact_home_dir("/etc/hosts"), "/etc/hosts");
 }
 
+fn run_process_secret_registry_case(case: &str) {
+    let output_dir = tempfile::tempdir().expect("isolated test output");
+    let mut command =
+        std::process::Command::new(std::env::current_exe().expect("locate common test executable"));
+    command
+        .args(["--exact", PROCESS_SECRET_CHILD, "--ignored", "--nocapture"])
+        .env(PROCESS_SECRET_CHILD_CASE, case);
+    let output = orbit_common::test_env::run_child_test(
+        &mut command,
+        PROCESS_SECRET_CHILD,
+        output_dir.path(),
+    );
+    orbit_common::test_env::assert_child_test_passed(
+        PROCESS_SECRET_CHILD,
+        output.status,
+        output.stdout,
+        output.stderr,
+    );
+}
+
 #[test]
 fn a_registered_secret_is_covered_in_its_escaped_forms() {
-    let _guard = PROCESS_SECRETS.lock().unwrap_or_else(|e| e.into_inner());
+    run_process_secret_registry_case("escaped_forms");
+}
+
+fn assert_registered_secret_escaped_forms() {
     let secret = "reg-form\"quote\\slash\nline-9f3a";
     register_process_secret(secret);
     let json_form = serde_json::to_string(secret).unwrap();
@@ -1295,7 +1319,10 @@ fn a_registered_secret_is_covered_in_its_escaped_forms() {
 
 #[test]
 fn registered_secrets_expire_on_read_without_a_later_registration() {
-    let _guard = PROCESS_SECRETS.lock().unwrap_or_else(|e| e.into_inner());
+    run_process_secret_registry_case("expires_on_read");
+}
+
+fn assert_registered_secrets_expire_on_read() {
     register_process_secret("reg-expiring-secret-77aa");
     assert_eq!(
         redact_sensitive_env_text("t reg-expiring-secret-77aa"),
@@ -1313,7 +1340,10 @@ fn registered_secrets_expire_on_read_without_a_later_registration() {
 
 #[test]
 fn registered_secrets_are_bounded_and_the_oldest_give_way() {
-    let _guard = PROCESS_SECRETS.lock().unwrap_or_else(|e| e.into_inner());
+    run_process_secret_registry_case("bounded_capacity");
+}
+
+fn assert_registered_secrets_are_bounded() {
     for index in 0..400 {
         register_process_secret(&format!("reg-bounded-{index:04}-zz"));
     }
@@ -1329,4 +1359,16 @@ fn registered_secrets_are_bounded_and_the_oldest_give_way() {
     age_process_secrets(std::time::Duration::from_secs(7201));
     redact_sensitive_env_text("x");
     assert_eq!(process_secret_count(), 0);
+}
+
+#[test]
+#[ignore = "re-executed by the process-secret registry isolation cases"]
+fn process_secret_registry_child() {
+    match std::env::var(PROCESS_SECRET_CHILD_CASE).as_deref() {
+        Ok("escaped_forms") => assert_registered_secret_escaped_forms(),
+        Ok("expires_on_read") => assert_registered_secrets_expire_on_read(),
+        Ok("bounded_capacity") => assert_registered_secrets_are_bounded(),
+        Ok(case) => panic!("unknown process-secret registry child case `{case}`"),
+        Err(error) => panic!("missing process-secret registry child case: {error}"),
+    }
 }

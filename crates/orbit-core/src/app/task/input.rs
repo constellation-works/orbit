@@ -1,7 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    DEFAULT_TASK_LIST_LIMIT, TaskArtifact, TaskComplexity, TaskOrigin, TaskRelation, TaskType,
-    media_type_for_artifact_path,
+    DEFAULT_TASK_LIST_LIMIT, TaskArtifact, TaskComplexity, TaskHoldInput, TaskHoldText, TaskOrigin,
+    TaskRelation, TaskType, media_type_for_artifact_path,
 };
 use serde_json::Value;
 use std::str::FromStr;
@@ -158,15 +158,44 @@ pub(crate) fn parse_task_complexity(field: &str, raw: &str) -> Result<TaskComple
         .map_err(|error| OrbitError::InvalidInput(format!("`{field}` {error}")))
 }
 
-/// Parse a complexity that a human or agent may assign on create or update.
+/// Parse an optional JSON `hold` value into a [`TaskHoldInput`].
 ///
-/// [`TaskComplexity::Unassessed`] is reserved for automated mint/import, so an
-/// agent cannot pass the create assessment and then clear it one update later.
-pub(crate) fn parse_assessed_task_complexity(
-    field: &str,
-    raw: &str,
-) -> Result<TaskComplexity, OrbitError> {
-    Ok(parse_task_complexity(field, raw)?.require_assessed()?)
+/// Absent or `null` leaves the hold untouched (`None`); `{}` releases it;
+/// an object with exact string fields `reason` and `until` sets it after
+/// [`TaskHoldText::validate`]. Any other shape — including arrays, extra or
+/// missing keys, or non-string fields — is refused with one shared error.
+pub fn parse_task_hold(value: Option<&Value>) -> Result<Option<TaskHoldInput>, OrbitError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let invalid = || {
+        OrbitError::InvalidInput(
+            "hold must be an object with string fields reason and until".into(),
+        )
+    };
+    let Value::Object(fields) = value else {
+        return Err(invalid());
+    };
+    if fields.is_empty() {
+        return Ok(Some(TaskHoldInput::Release));
+    }
+    if fields.len() != 2 {
+        return Err(invalid());
+    }
+    let (Some(Value::String(reason)), Some(Value::String(until))) =
+        (fields.get("reason"), fields.get("until"))
+    else {
+        return Err(invalid());
+    };
+    let text = TaskHoldText {
+        reason: reason.clone(),
+        until: until.clone(),
+    };
+    text.validate()?;
+    Ok(Some(TaskHoldInput::Set(text)))
 }
 
 pub(crate) fn parse_task_type(field: &str, raw: &str) -> Result<TaskType, OrbitError> {
@@ -206,21 +235,19 @@ pub(crate) fn parse_optional_task_origin(
         .transpose()
 }
 
-/// A `not_before` field: absent or `null` leaves it (`None`; the operation
-/// wire reads an explicit null as an omitted field), an empty string clears
-/// it (`Some(None)`), and an RFC 3339 instant with an offset sets it.
-/// Anything else is refused naming the input.
-pub(crate) fn parse_optional_not_before(
-    input: &Value,
+/// Normalize an update-time `not_before` string: `None` leaves it unchanged,
+/// an empty or whitespace-only string clears it (`Some(None)`), and an
+/// RFC 3339 instant with an offset sets it (`Some(Some(dt))`).
+pub(crate) fn parse_update_not_before(
+    raw: Option<String>,
 ) -> Result<Option<Option<chrono::DateTime<chrono::Utc>>>, OrbitError> {
-    let field = orbit_types::task::NOT_BEFORE_FIELD;
-    match input.get(field) {
-        // An explicit null is an omitted field on the operation wire.
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(raw)) if raw.trim().is_empty() => Ok(Some(None)),
-        Some(Value::String(raw)) => Ok(Some(Some(orbit_types::task::parse_not_before(raw)?))),
-        Some(other) => Err(OrbitError::InvalidInput(format!(
-            "`{field}` must be an RFC 3339 string, or an empty string to clear it; got `{other}`"
-        ))),
-    }
+    raw.map(|raw| {
+        if raw.trim().is_empty() {
+            Ok(None)
+        } else {
+            orbit_types::task::parse_not_before(&raw).map(Some)
+        }
+    })
+    .transpose()
+    .map_err(OrbitError::from)
 }

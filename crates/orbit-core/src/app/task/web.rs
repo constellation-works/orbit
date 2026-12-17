@@ -11,7 +11,9 @@ use super::{
     DashboardAction, DashboardWrite, Outcome, PageRead, PageSelection, Read, RowRead, RowsRead,
     ScreenedWrite, TaskPageRunReads, TaskPages, TaskRunReadPort,
 };
+use crate::app::exec::{Caller, Session};
 use crate::app::task;
+use crate::app::task::ProposalCaptureCaller;
 use crate::app::task::TaskRiskinessEstimator;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::{
@@ -35,21 +37,20 @@ struct PageRender<'a> {
 }
 
 /// Apply one dashboard write as the dashboard's own, attributed to the
-/// forwarding caller when there is one. `operator_session` is whether the
-/// `Core`'s session holds the operator capability; only an act request's
-/// approval reads it.
+/// forwarding caller when there is one. `caller` carries the `Core`'s session
+/// grants, which guarded proposal capture and act-request approval read.
 pub(super) fn write(
     runtime: &Run,
     write: DashboardWrite,
-    operator_session: bool,
+    caller: Caller,
 ) -> Result<Outcome, OrbitError> {
     let DashboardWrite {
-        caller,
+        caller: forwarded_caller,
         model,
         action,
         ..
     } = write;
-    let mut provenance = TaskWriteProvenance::new(Some(TaskWriteSurface::Web), caller);
+    let mut provenance = TaskWriteProvenance::new(Some(TaskWriteSurface::Web), forwarded_caller);
     if !matches!(&action, DashboardAction::Propose(_)) {
         provenance.actor = Some(Box::new(runtime.host().local_record_actor()));
     }
@@ -57,9 +58,8 @@ pub(super) fn write(
         .caller
         .clone()
         .unwrap_or_else(|| "dashboard".into());
-    let applied = with_task_write_provenance(provenance, || {
-        apply(runtime, action, model, operator_session, &actor)
-    })?;
+    let applied =
+        with_task_write_provenance(provenance, || apply(runtime, action, model, caller, &actor))?;
     Ok(match applied {
         Applied::Outcome(outcome) => outcome,
         Applied::Screened(written) => {
@@ -91,9 +91,10 @@ fn apply(
     runtime: &Run,
     action: DashboardAction,
     model: Option<String>,
-    operator_session: bool,
+    caller: Caller,
     actor: &str,
 ) -> Result<Applied, OrbitError> {
+    let operator_session = caller.is_dashboard_operator();
     let screened = |written: Result<ScreenedTaskWrite, OrbitError>| {
         written.map(|written| Applied::Screened(Box::new(written)))
     };
@@ -126,19 +127,24 @@ fn apply(
         ),
         DashboardAction::Update {
             id,
-            params,
+            input,
             allow_missing_context,
-            authority,
             status_note,
-        } => screened(task::update_task_screened_with_note(
-            runtime,
-            &id,
-            *params,
-            &TaskWriteScreen::unbound(allow_missing_context),
-            authority,
-            TaskUpdateIdentity { agent: None, model },
-            status_note,
-        )),
+        } => screened(
+            task::assemble_task_update_params(*input, task::TaskUpdateCaller::Web).and_then(
+                |assembled| {
+                    task::update_task_screened_with_note(
+                        runtime,
+                        &id,
+                        assembled.params,
+                        &TaskWriteScreen::unbound(allow_missing_context),
+                        assembled.authority,
+                        TaskUpdateIdentity { agent: None, model },
+                        status_note,
+                    )
+                },
+            ),
+        ),
         DashboardAction::Comment {
             id,
             message,
@@ -211,7 +217,12 @@ fn apply(
                 .map(|task| outcome(Outcome::Task(Box::new(task))))
         }
         DashboardAction::Propose(input) => {
-            task::create_proposed_task(runtime, *input).map(|id| outcome(Outcome::Created(id)))
+            let session = match caller {
+                Caller::Session(session) => session,
+                Caller::CommandLine | Caller::Tool => Session::new(false),
+            };
+            task::create_proposed_task(runtime, ProposalCaptureCaller::Dashboard(session), *input)
+                .map(|id| outcome(Outcome::Created(id)))
         }
         DashboardAction::RunNextStep {
             id,

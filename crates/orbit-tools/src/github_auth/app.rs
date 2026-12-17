@@ -1,11 +1,45 @@
 //! Installation credentials stay in the host. Nothing here mutates process-wide auth.
 
+#[cfg(any(test, feature = "test-support"))]
+mod test_api {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static API_BASE: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    /// Route GitHub App mint requests to a local loopback test server on this thread.
+    pub fn with_api_base<T>(base_url: impl Into<String>, body: impl FnOnce() -> T) -> T {
+        let base_url = base_url.into();
+        assert!(
+            base_url.starts_with("http://127.0.0.1:") || base_url.starts_with("http://[::1]:"),
+            "test API override must stay on loopback: {base_url}"
+        );
+        struct Reset(Option<String>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                let previous = self.0.take();
+                API_BASE.with(|slot| *slot.borrow_mut() = previous);
+            }
+        }
+        let previous = API_BASE.with(|slot| slot.borrow_mut().replace(base_url));
+        let _reset = Reset(previous);
+        body()
+    }
+
+    pub(super) fn override_url() -> Option<String> {
+        API_BASE.with(|slot| slot.borrow().clone())
+    }
+}
+
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
 use orbit_common::env::GithubApp;
+use orbit_common::fs::file_lock::DEFAULT_FILE_LOCK_TIMEOUT;
 use orbit_common::fs::io::{
-    atomic_write_private_text_no_follow, create_private_dir_chain, with_exclusive_file_lock,
+    FileLockOptions, atomic_write_private_text_no_follow, create_private_dir_chain,
+    with_exclusive_file_lock_options,
 };
 use orbit_common::security::operator_env::read_secret_file;
 use orbit_common::security::redaction::register_process_secret;
@@ -21,13 +55,18 @@ use sha2::Sha256;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+#[cfg(any(test, feature = "test-support"))]
+pub use test_api::with_api_base;
 
 const SCHEMA: &str = "github.app_token/v1";
 
 const REFRESH_SECONDS: i64 = 600;
 
 const API: &str = "https://api.github.com";
+
+const MINT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Non-secret installation details returned to doctor.
 pub struct VerifiedInstallation {
@@ -57,6 +96,24 @@ struct Identity {
 enum Failure {
     Network,
     Rejected(OrbitError),
+    Timeout,
+}
+
+enum LockOpError {
+    LockIo(std::io::Error),
+    Inner(OrbitError),
+}
+
+impl From<std::io::Error> for LockOpError {
+    fn from(error: std::io::Error) -> Self {
+        Self::LockIo(error)
+    }
+}
+
+impl From<OrbitError> for LockOpError {
+    fn from(error: OrbitError) -> Self {
+        Self::Inner(error)
+    }
 }
 
 /// The cache record stays private, including its serialization.
@@ -99,6 +156,33 @@ fn auth_error(class: PrivateVcsFailureClass, message: String) -> OrbitError {
     }))
 }
 
+fn deadline_expired() -> OrbitError {
+    OrbitError::ProcessTimeout {
+        timeout_ms: 0,
+        detail: "the request's timeout budget ran out during GitHub App authentication".into(),
+    }
+}
+
+fn remaining_budget(deadline: Instant) -> Option<Duration> {
+    let left = deadline.saturating_duration_since(crate::github_quota::store::monotonic_now());
+    (left >= Duration::from_millis(1)).then_some(left)
+}
+
+fn request_timeout(deadline: Option<Instant>) -> Result<(Duration, bool), Failure> {
+    let Some(deadline) = deadline else {
+        return Ok((MINT_REQUEST_TIMEOUT, false));
+    };
+    let Some(left) = remaining_budget(deadline) else {
+        return Err(Failure::Timeout);
+    };
+    let clipped = left < MINT_REQUEST_TIMEOUT;
+    Ok((left.min(MINT_REQUEST_TIMEOUT), clipped))
+}
+
+fn is_json_io_timeout(error: &serde_json::Error) -> bool {
+    error.io_error_kind() == Some(std::io::ErrorKind::TimedOut)
+}
+
 fn signed_request(env: &Env, app: &GithubApp) -> Result<String, OrbitError> {
     let path = app
         .private_key
@@ -127,18 +211,34 @@ fn response<T: serde::de::DeserializeOwned>(
     request: reqwest::blocking::RequestBuilder,
     jwt: &str,
     id: u64,
+    deadline: Option<Instant>,
 ) -> Result<(T, DateTime<Utc>), Failure> {
+    let (timeout, clipped) = request_timeout(deadline)?;
     let response = request
+        .timeout(timeout)
         .bearer_auth(jwt)
         .send()
-        .map_err(|_| Failure::Network)?;
+        .map_err(|error| {
+            if deadline.is_some_and(crate::github_quota::store::budget_spent)
+                || (clipped && error.is_timeout())
+            {
+                Failure::Timeout
+            } else {
+                Failure::Network
+            }
+        })?;
     let rejected =
         |reason: &str| Failure::Rejected(credential(format!("installation {id}: {reason}")));
     match response.status().as_u16() {
         200 | 201 => (),
         401 => return Err(rejected("check the client ID, key and host clock")),
         404 => return Err(rejected("installation not found or uninstalled")),
-        500..=599 => return Err(Failure::Network),
+        500..=599 => {
+            if deadline.is_some_and(crate::github_quota::store::budget_spent) {
+                return Err(Failure::Timeout);
+            }
+            return Err(Failure::Network);
+        }
         code => {
             return Err(rejected(&format!(
                 "GitHub returned HTTP {code}. Check installation access and suspension"
@@ -152,22 +252,49 @@ fn response<T: serde::de::DeserializeOwned>(
         .and_then(|date| DateTime::parse_from_rfc2822(date).ok())
         .map(|date| date.with_timezone(&Utc))
         .ok_or_else(|| rejected("missing or invalid server time"))?;
-    let data = serde_json::from_reader(response.take(1024 * 1024))
-        .map_err(|_| rejected("invalid GitHub response"))?;
+    let data = serde_json::from_reader(response.take(1024 * 1024)).map_err(|error| {
+        if deadline.is_some_and(crate::github_quota::store::budget_spent)
+            || (clipped && is_json_io_timeout(&error))
+        {
+            Failure::Timeout
+        } else {
+            rejected("invalid GitHub response")
+        }
+    })?;
     Ok((data, date))
 }
 
-fn mint(env: &Env, app: &GithubApp) -> Result<Installation, Failure> {
+fn mint(env: &Env, app: &GithubApp, deadline: Option<Instant>) -> Result<Installation, Failure> {
+    let _ = request_timeout(deadline)?;
     let jwt = signed_request(env, app).map_err(Failure::Rejected)?;
-    let client = Client::builder()
+    let _ = request_timeout(deadline)?;
+    #[cfg(any(test, feature = "test-support"))]
+    let (api_owned, loopback_test) = match test_api::override_url() {
+        Some(url) => (url, true),
+        None => (API.to_string(), false),
+    };
+    #[cfg(any(test, feature = "test-support"))]
+    let api = api_owned.trim_end_matches('/');
+    #[cfg(not(any(test, feature = "test-support")))]
+    let api = API;
+
+    let mut builder = Client::builder()
         .user_agent("orbit-github-app")
-        .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|_| Failure::Network)?;
+        .timeout(MINT_REQUEST_TIMEOUT);
+    #[cfg(any(test, feature = "test-support"))]
+    if loopback_test {
+        builder = builder.no_proxy();
+    } else {
+        builder = builder.https_only(true);
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        builder = builder.https_only(true);
+    }
+    let client = builder.build().map_err(|_| Failure::Network)?;
     let id = app.installation_id;
-    let (identity, _) = response::<Identity>(client.get(format!("{API}/app")), &jwt, id)?;
+    let (identity, _) = response::<Identity>(client.get(format!("{api}/app")), &jwt, id, deadline)?;
     if identity.slug.is_empty()
         || !identity
             .slug
@@ -177,9 +304,10 @@ fn mint(env: &Env, app: &GithubApp) -> Result<Installation, Failure> {
         return Err(Failure::Rejected(credential("invalid App identity")));
     }
     let (data, date) = response::<Minted>(
-        client.post(format!("{API}/app/installations/{id}/access_tokens")),
+        client.post(format!("{api}/app/installations/{id}/access_tokens")),
         &jwt,
         id,
+        deadline,
     )?;
     let now = Utc::now();
     if data.token.trim().is_empty()
@@ -222,19 +350,52 @@ fn cached(env: &Env, app: &GithubApp, path: &Path) -> Option<Installation> {
 }
 
 // Clear only the credential used by the failed request, under the refresh lock.
-pub(super) fn invalidate(env: &Env, rejected: &str) -> Result<(), OrbitError> {
+pub(super) fn invalidate(
+    env: &Env,
+    rejected: &str,
+    deadline: Option<Instant>,
+) -> Result<(), OrbitError> {
     let Some(app) = env.github_app() else {
         return Ok(());
     };
+    let mut lock_options = FileLockOptions::default();
+    if let Some(deadline) = deadline {
+        let Some(remaining) = remaining_budget(deadline) else {
+            tracing::debug!(
+                target: "orbit_tools::github_auth",
+                "skipping GitHub App cache invalidation because the request budget is exhausted"
+            );
+            return Ok(());
+        };
+        lock_options.timeout = lock_options.timeout.min(remaining);
+    }
     let dir = create_private_dir_chain(&app.global_dir, Path::new("state/github-app"))
         .map_err(credential)?;
     let path = dir.join(format!("installation-{}.json", app.installation_id));
-    with_exclusive_file_lock(&path, "GitHub App token refresh", || {
-        if cached(env, app, &path).is_some_and(|entry| entry.token == rejected) {
-            atomic_write_private_text_no_follow(&path, "{}")?;
+    match with_exclusive_file_lock_options::<_, LockOpError, _>(
+        &path,
+        "GitHub App token refresh",
+        lock_options,
+        || {
+            if cached(env, app, &path).is_some_and(|entry| entry.token == rejected) {
+                atomic_write_private_text_no_follow(&path, "{}").map_err(OrbitError::from)?;
+            }
+            Ok(())
+        },
+    ) {
+        Ok(()) => Ok(()),
+        Err(LockOpError::LockIo(error))
+            if error.kind() == std::io::ErrorKind::TimedOut && deadline.is_some() =>
+        {
+            tracing::debug!(
+                target: "orbit_tools::github_auth",
+                "skipped GitHub App cache invalidation after lock wait reached request deadline"
+            );
+            Ok(())
         }
-        Ok(())
-    })
+        Err(LockOpError::LockIo(error)) => Err(error.into()),
+        Err(LockOpError::Inner(error)) => Err(error),
+    }
 }
 
 fn acquire(
@@ -242,8 +403,12 @@ fn acquire(
     app: &GithubApp,
     rejected: Option<&str>,
     verify_key: bool,
-    issue: impl FnOnce() -> Result<Installation, Failure>,
+    deadline: Option<Instant>,
+    issue: impl FnOnce(Option<Instant>) -> Result<Installation, Failure>,
 ) -> Result<Installation, OrbitError> {
+    if deadline.is_some_and(crate::github_quota::store::budget_spent) {
+        return Err(deadline_expired());
+    }
     let dir = create_private_dir_chain(&app.global_dir, Path::new("state/github-app"))
         .map_err(credential)?;
     #[cfg(unix)]
@@ -266,43 +431,75 @@ fn acquire(
     if let Some(entry) = cached(env, app, &path).filter(fresh) {
         return Ok(entry);
     }
-    with_exclusive_file_lock(&path, "GitHub App token refresh", || {
-        let previous = cached(env, app, &path);
-        if previous
-            .as_ref()
-            .is_some_and(|entry| rejected == Some(entry.token.as_str()))
-        {
-            atomic_write_private_text_no_follow(&path, "{}")?;
-        }
-        if let Some(entry) = previous.as_ref().filter(|entry| fresh(entry)) {
-            return Ok(entry.clone());
-        }
-        let entry = match issue() {
-            Ok(entry) => entry,
-            Err(Failure::Rejected(error)) => return Err(error),
-            Err(Failure::Network) => {
-                if let Some(entry) = previous.filter(|entry| {
-                    !verify_key && entry.remaining() > 0 && rejected != Some(entry.token.as_str())
-                }) {
-                    static WARN: std::sync::Once = std::sync::Once::new();
-                    WARN.call_once(|| {
-                        tracing::warn!(
-                            "GitHub App refresh unavailable, using the unexpired cached credential"
-                        )
-                    });
-                    return Ok(entry);
-                }
-                return Err(auth_error(
-                    PrivateVcsFailureClass::Transient,
-                    "GitHub App refresh unavailable: transient network failure".into(),
-                ));
-            }
+    let mut lock_options = FileLockOptions::default();
+    if let Some(deadline) = deadline {
+        let Some(remaining) = remaining_budget(deadline) else {
+            return Err(deadline_expired());
         };
-        let data = serde_json::to_string(&entry)
-            .map_err(|_| credential("cannot encode installation record"))?;
-        atomic_write_private_text_no_follow(&path, &data)?;
-        Ok(entry)
-    })
+        lock_options.timeout = lock_options.timeout.min(remaining);
+    }
+    let locked = with_exclusive_file_lock_options::<_, LockOpError, _>(
+        &path,
+        "GitHub App token refresh",
+        lock_options,
+        || {
+            let previous = cached(env, app, &path);
+            if previous
+                .as_ref()
+                .is_some_and(|entry| rejected == Some(entry.token.as_str()))
+            {
+                atomic_write_private_text_no_follow(&path, "{}").map_err(OrbitError::from)?;
+            }
+            if let Some(entry) = previous.as_ref().filter(|entry| fresh(entry)) {
+                return Ok(entry.clone());
+            }
+            if deadline.is_some_and(crate::github_quota::store::budget_spent) {
+                return Err(LockOpError::Inner(deadline_expired()));
+            }
+            let entry = match issue(deadline) {
+                Ok(entry) => entry,
+                Err(Failure::Timeout) => return Err(LockOpError::Inner(deadline_expired())),
+                Err(Failure::Rejected(error)) => return Err(LockOpError::Inner(error)),
+                Err(Failure::Network) => {
+                    if let Some(entry) = previous.filter(|entry| {
+                        !verify_key
+                            && entry.remaining() > 0
+                            && rejected != Some(entry.token.as_str())
+                    }) {
+                        static WARN: std::sync::Once = std::sync::Once::new();
+                        WARN.call_once(|| {
+                            tracing::warn!(
+                                "GitHub App refresh unavailable, using the unexpired cached credential"
+                            )
+                        });
+                        return Ok(entry);
+                    }
+                    return Err(LockOpError::Inner(auth_error(
+                        PrivateVcsFailureClass::Transient,
+                        "GitHub App refresh unavailable: transient network failure".into(),
+                    )));
+                }
+            };
+            let data = serde_json::to_string(&entry)
+                .map_err(|_| credential("cannot encode installation record"))?;
+            atomic_write_private_text_no_follow(&path, &data).map_err(OrbitError::from)?;
+            Ok(entry)
+        },
+    );
+    match locked {
+        Ok(entry) => Ok(entry),
+        Err(LockOpError::LockIo(error))
+            if error.kind() == std::io::ErrorKind::TimedOut
+                && deadline.is_some_and(|end| {
+                    crate::github_quota::store::budget_spent(end)
+                        || lock_options.timeout < DEFAULT_FILE_LOCK_TIMEOUT
+                }) =>
+        {
+            Err(deadline_expired())
+        }
+        Err(LockOpError::LockIo(error)) => Err(error.into()),
+        Err(LockOpError::Inner(error)) => Err(error),
+    }
 }
 
 /// Operator-requested verification must exercise the configured key even on a warm cache.
@@ -310,7 +507,9 @@ pub fn verify(env: &Env) -> Result<VerifiedInstallation, OrbitError> {
     let app = env
         .github_app()
         .ok_or_else(|| credential("no App configured"))?;
-    let record = acquire(env, app, None, true, || mint(env, app))?;
+    let record = acquire(env, app, None, true, None, |deadline| {
+        mint(env, app, deadline)
+    })?;
     Ok(VerifiedInstallation {
         clock_offset_seconds: record.clock_offset_seconds,
         permissions: record.permissions,
@@ -320,11 +519,17 @@ pub fn verify(env: &Env) -> Result<VerifiedInstallation, OrbitError> {
 }
 
 /// Resolve an installation only for a workspace configured for App authentication.
-pub(super) fn installation(env: &Env, rejected: Option<&str>) -> Result<Installation, OrbitError> {
+pub(super) fn installation(
+    env: &Env,
+    rejected: Option<&str>,
+    deadline: Option<Instant>,
+) -> Result<Installation, OrbitError> {
     let app = env
         .github_app()
         .ok_or_else(|| credential("no App configured"))?;
-    acquire(env, app, rejected, false, || mint(env, app))
+    acquire(env, app, rejected, false, deadline, |deadline| {
+        mint(env, app, deadline)
+    })
 }
 
 /// Seed a warm installation-token cache for `app`, so a test exercises the

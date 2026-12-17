@@ -62,7 +62,11 @@ change, or implementation-only edit that leaves the advertised name,
 description and input schema unchanged does not trigger it. Keep the measured
 surface within the recorded ceilings. `make goldens` runs this check as
 `role_surface_budget` through its golden script, so an overrun fails before
-handoff. If a change requires more surface, raise only the affected ceiling in
+handoff. The golden script also runs the short-help and MCP description length
+bounds (`help_row::every_short_help_row_fits_one_short_line`,
+`property_description::advertised_property_descriptions_stay_within_length_bound`
+and `mcp_roundtrip::role_tools_list_descriptions_and_byte_budgets`), which have
+no regeneration mode and run as checks even under `UPDATE=1`. If a change requires more surface, raise only the affected ceiling in
 this file as a reviewed decision and explain in the PR why the role needs the
 extra surface, as the file comment requires.
 

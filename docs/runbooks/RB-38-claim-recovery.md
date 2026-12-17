@@ -74,7 +74,7 @@ These outcomes are held, not failed:
 | `policy_decision_hold` | A failed `candidate` with a recorded `task_blocked_by_agent` root and valid `unresolved_policy_decision` evidence. |
 | `review_decision_hold` | A failed `candidate` settlement awaiting a recorded landing decision. |
 | `upgrade_paused` | A `transient` settlement whose leaf recorded `upgrade_quiesce`. |
-| `delivery_hold` | An `environment` settlement whose leaf recorded `delivery_stale_branch`. |
+| `delivery_hold` | An `environment` settlement whose leaf recorded `delivery_stale_branch` or `no_diff_expected_changed`. |
 | `provider_limit_hold` | A `provider` release with `provider_unavailable` evidence and a recorded `provider_limit` root code. |
 | `baseline_red` | A `release` with `failure_class: baseline_red` and `evidence: baseline_red`. The base is red, and the owner holds the task until it passes. |
 

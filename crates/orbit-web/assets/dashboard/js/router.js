@@ -191,7 +191,6 @@ const KNOWLEDGE_SUBTABS = ["frictions", "decisions"];
 // `--scope` equivalents, and `keys` is the settable-key reference.
 // Retired Hosts routes are normalized to Observe Fleet below.
 const CONFIG_SUBTABS = ["workflow", "execution", "review", "crews", "machine", "other"];
-const CONFIG_LEGACY_REDIRECTS = { effective: "workflow", "workspace-file": "other", "global-file": "machine", system: "machine", keys: "other", "all-keys": "other" };
 
 function parseHashRoute(raw) {
   const trimmed = String(raw || "").replace(/^#/, "");
@@ -395,7 +394,6 @@ function setKnowledgeSubtabImpl(ctx, name) {
 }
 
 function setConfigSubtabImpl(ctx, name) {
-  if (CONFIG_LEGACY_REDIRECTS[name]) name = CONFIG_LEGACY_REDIRECTS[name];
   if (!CONFIG_SUBTABS.includes(name)) name = "workflow";
   ctx.setConfigSubtab(name);
   for (const btn of document.querySelectorAll("#config-subtabs .subtab")) {
@@ -828,8 +826,7 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
     setOperationsSubtabImpl(ctx, sub);
     hash = `#operations/${sub}`;
   } else if (top === "config") {
-    if (CONFIG_LEGACY_REDIRECTS[segments[1]]) legacyRoute = true;
-    let sub = CONFIG_LEGACY_REDIRECTS[segments[1]] || (CONFIG_SUBTABS.includes(segments[1]) ? segments[1] : ctx.getConfigSubtab());
+    let sub = CONFIG_SUBTABS.includes(segments[1]) ? segments[1] : ctx.getConfigSubtab();
     // A deep link naming a setting (?key=…) lands on the page that shows
     // that setting now, not on the page the link was written for.
     const linkedKey = query.get("key");

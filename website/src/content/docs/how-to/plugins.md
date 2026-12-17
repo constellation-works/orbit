@@ -19,9 +19,10 @@ To add Orbit itself to Claude Code or Codex, see
 ## Install and enable
 
 Run these examples from your workspace checkout. They use a local source outside
-the checkout, `../my-plugin`: Orbit refuses to install a plugin source inside a
-repository. Its manifest names the namespace `notes` and requests the `fs` and
-`network` permissions.
+the checkout, `../my-plugin`, which can be its own Git repository. Orbit refuses
+a plugin source inside the current workspace checkout, even a nested Git
+repository, so keep the plugin outside it. Its manifest names the namespace
+`notes` and requests the `fs` and `network` permissions.
 
 ```bash
 orbit plugin validate ../my-plugin               # check the manifest, install nothing

@@ -256,8 +256,7 @@ impl ActivityMetricBucket {
         self.total_cache_create_tokens += sample.cache_create_tokens;
         self.total_output_tokens += sample.output_tokens;
         self.total_tool_calls += sample.tool_call_count;
-        self.totals
-            .push(sample.input_tokens.saturating_add(sample.output_tokens));
+        self.totals.push(sample.total_tokens);
     }
 }
 
@@ -465,9 +464,7 @@ impl Stored {
                     total_cache_read_tokens: bucket.total_cache_read_tokens,
                     total_cache_create_tokens: bucket.total_cache_create_tokens,
                     total_output_tokens: bucket.total_output_tokens,
-                    total_tokens: bucket
-                        .total_input_tokens
-                        .saturating_add(bucket.total_output_tokens),
+                    total_tokens: totals.iter().copied().fold(0_u64, u64::saturating_add),
                     avg_tokens: average_u64(&totals),
                     p50_tokens: percentile_u64(&totals, 50),
                     p95_tokens: percentile_u64(&totals, 95),

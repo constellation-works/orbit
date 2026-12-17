@@ -248,6 +248,7 @@ pub struct AgentExecutionBackfill {
 /// One model-attributed invocation row returned for activity-metrics bucketing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvocationSample {
+    pub total_tokens: u64,
     pub activity_id: String,
     pub agent: String,
     pub model: Option<String>,

@@ -218,7 +218,7 @@ else:
         workflow.write_text(workflow.read_text().replace(
             "cargo test -p orbit-types fixture_test", command))
 
-    def run_guard(self, name, *arguments, env_overrides=None, bash32_timeouts=False):
+    def run_guard(self, name, *arguments, env_overrides=None, bash32_timeouts=False, grace=None):
         for call in self.guard_calls.iterdir():
             call.unlink()
         for call in self.guard_counts.iterdir():
@@ -235,6 +235,19 @@ read() {
     builtin read -r "${@:4}"
     return
   fi
+  # The first grace read follows the first wait timeout, so the log holds just
+  # that line. `grace` fixes how it ends, with no dependence on the 1 s clock:
+  # "completes" lets the read outlast a peer released by the wait timeout, which
+  # signals inside it; "expires" ends it at once as a timeout, as when a peer
+  # resumes only after grace, and the test then releases that peer.
+  if [[ -n "${GUARD_TEST_GRACE:-}" && "${2:-}" == -t && "${3:-}" == 1 && -f "$GUARD_TEST_TIMEOUTS" &&
+        "$(<"$GUARD_TEST_TIMEOUTS")" == "timeout 2" ]]; then
+    if [[ "$GUARD_TEST_GRACE" == expires ]]; then
+      printf 'timeout 1\n' >> "$GUARD_TEST_TIMEOUTS"
+      return 1
+    fi
+    set -- "$1" "$2" 30 "${@:4}"
+  fi
   builtin read "$@" || result=$?
   if [[ "${2:-}" == -t ]] && ((result > 128 || result == 1)); then
     printf 'timeout %s\\n' "${3:-}" >> "$GUARD_TEST_TIMEOUTS"
@@ -248,6 +261,8 @@ read() {
         overrides = dict(env_overrides or {})
         if bash32_timeouts:
             overrides["GUARD_TEST_TIMEOUTS"] = str(self.root / "timeouts")
+            if grace:
+                overrides["GUARD_TEST_GRACE"] = grace
         return subprocess.run([interpreter, str(self.scripts / script_path(name)), *arguments],
                               env=dict(self.env, **overrides),
                               text=True, capture_output=True)
@@ -1042,7 +1057,10 @@ log("gave up {name}")
 sys.exit(3)
 ''')
 
-    def test_pool_with_only_normal_guards_passes_and_waits_out_a_long_guard(self):
+    def run_grace_pool(self, grace):
+        """Run a healthy two-guard pool whose first grace read ends as `grace` says.
+
+        Returns the timed-read log after the pool passes."""
         self.prepare_ci()
         events = self.root / "events"
         timeouts = self.root / "timeouts"
@@ -1053,21 +1071,39 @@ sys.exit(3)
         # The slow guard stays alive until the parent has timed out on both
         # reads, so the parent keeps waiting and never reports it lost.
         self.write_rendezvous_member(slow, events, timeouts, (wait_phase, grace_phase))
-        # The fast guard is released by the first wait's timeout, so its signal
-        # lands in the first grace read. The pool then waits again, and that wait
-        # and the grace read both time out before the slow guard is released.
-        self.write_rendezvous_member(fast, events, timeouts, (wait_phase,))
+        # The fast guard is released by the first wait's timeout when its signal
+        # must land in the first grace read, and by the first grace timeout when
+        # it must land after it. The shim ends that read either way, so neither
+        # outcome rests on how soon the member's process runs.
+        self.write_rendezvous_member(fast, events, timeouts,
+                                     (wait_phase,) if grace == "completes" else (wait_phase, grace_phase))
         result = self.run_guard("ci-guardrails.sh", "--fast",
                                 env_overrides={"CI_TEST_BASE": "missing-delivery-base",
                                                "ORBIT_GUARD_POOL_WAIT_SECONDS": "2"},
-                                bash32_timeouts=True)
+                                bash32_timeouts=True, grace=grace)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("exited without signaling completion", result.stderr)
+        self.assertNotIn("lost a completion signal", result.stderr)
         self.assertNotIn("FAILED", result.stderr)
-        self.assertNotIn("gave up", events.read_text())
-        self.assertIn(f"end {slow}", events.read_text().splitlines())
-        self.assertEqual(timeouts.read_text().splitlines()[:3],
-                         [wait_phase, wait_phase, grace_phase])
+        logged = events.read_text().splitlines()
+        self.assertNotIn(f"gave up {slow}", logged)
+        self.assertNotIn(f"gave up {fast}", logged)
+        self.assertIn(f"end {slow}", logged)
+        self.assertIn(f"end {fast}", logged)
+        return timeouts.read_text().splitlines()
+
+    def test_pool_with_only_normal_guards_passes_and_waits_out_a_long_guard(self):
+        # The fast peer signals inside the first grace read, so the pool takes
+        # its completion, waits again, and times out on both reads before the
+        # slow guard is released.
+        seen = self.run_grace_pool("completes")
+        self.assertEqual(seen[:3], ["timeout 2", "timeout 2", "timeout 1"])
+
+    def test_pool_passes_when_a_peer_completes_after_the_first_grace_expires(self):
+        # The first grace read times out before the fast peer is released. Its
+        # signal then arrives in a later wait, or a dead-guard check finds it.
+        seen = self.run_grace_pool("expires")
+        self.assertEqual(seen[:2], ["timeout 2", "timeout 1"])
 
     def test_completion_after_timeout_before_dead_pid_check(self):
         self.prepare_ci()
@@ -2506,6 +2542,38 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
                 [
                     "test",
                     "-p",
+                    "orbit-cli",
+                    "--bin",
+                    "orbit",
+                    "entry::tests::help_row::every_short_help_row_fits_one_short_line",
+                    "--",
+                    "--exact",
+                ],
+                [
+                    "test",
+                    "-p",
+                    "orbit-mcp",
+                    "-p",
+                    "orbit-cli",
+                    "--test",
+                    "boundary",
+                    "property_description::advertised_property_descriptions_stay_within_length_bound",
+                    "--",
+                    "--exact",
+                ],
+                [
+                    "test",
+                    "-p",
+                    "orbit-cli",
+                    "--test",
+                    "mcp",
+                    "mcp_roundtrip::role_tools_list_descriptions_and_byte_budgets",
+                    "--",
+                    "--exact",
+                ],
+                [
+                    "test",
+                    "-p",
                     "orbit-exec",
                     "-p",
                     "orbit-cli",
@@ -2551,7 +2619,7 @@ print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
         result = self.run_guard("check-goldens.sh", "--update")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
-        self.assertEqual(len(calls), 11)
+        self.assertEqual(len(calls), 14)
         for call in calls:
             self.assertEqual(call["help"], "1")
             self.assertEqual(call["output"], "1")
@@ -2569,7 +2637,7 @@ print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
         # A successful cargo with no harness summary is missing evidence,
         # not a pass. check-goldens.sh runs under `set -euo pipefail`, so
         # the first summary-less leg's refusal exits the script: only that
-        # first refusal is exercised here, not all ten legs.
+        # first refusal is exercised here, not all fourteen legs.
         self.write_executable(
             self.bin / "cargo",
             '#!/usr/bin/env python3\nimport json, os, sys\n'
@@ -2600,6 +2668,9 @@ LIVE = [
     "help_goldens::case_help",
     "output_goldens::case_output",
     "mcp_roundtrip::mcp_serve_tools_list_matches_production_snapshot",
+    "entry::tests::help_row::every_short_help_row_fits_one_short_line",
+    "property_description::advertised_property_descriptions_stay_within_length_bound",
+    "mcp_roundtrip::role_tools_list_descriptions_and_byte_budgets",
     "sandbox_profile_goldens_case",
     "driver::sqlite::host::schema::tests::ledger::registry::store_schema_prefix_goldens",
     "driver::sqlite::host::schema::tests::ledger::registry::task_registry_schema_prefix_goldens",
@@ -2640,6 +2711,72 @@ print(f"test result: ok. {len(matched)} passed; 0 failed; 0 ignored; "
              "--test", "tools", "--", "mcp_definitions::"],
             calls,
             "the dead filter must run in its own invocation to be judged alone",
+        )
+
+    def test_goldens_dead_length_bound_filter_fails(self):
+        """A dead length-bound filter must fail the golden script (F2026-12-361).
+
+        Mirrors the dead-filter test above with the new short-help bound
+        filter removed from the live set: the script must refuse the
+        zero-match leg instead of passing vacuously."""
+        self.write_executable(
+            self.bin / "cargo",
+            '''#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["GUARD_TEST_LOG"], "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+LIVE = [
+    "ci_failure_fixture_goldens",
+    "public_tool_surface::github_log_goldens::case_one",
+    "mcp_definitions::case_live",
+    "help_goldens::case_help",
+    "output_goldens::case_output",
+    "mcp_roundtrip::mcp_serve_tools_list_matches_production_snapshot",
+    "role_surface::role_surface_budget",
+    "property_description::advertised_property_descriptions_stay_within_length_bound",
+    "mcp_roundtrip::role_tools_list_descriptions_and_byte_budgets",
+    "sandbox_profile_goldens_case",
+    "driver::sqlite::host::schema::tests::ledger::registry::store_schema_prefix_goldens",
+    "driver::sqlite::host::schema::tests::ledger::registry::task_registry_schema_prefix_goldens",
+]
+args = sys.argv[2:]
+split = args.index("--") if "--" in args else len(args)
+cargo_args, libtest_args = args[:split], args[split + 1:]
+exact = "--exact" in libtest_args
+filters = []
+index = 0
+while index < len(cargo_args):
+    token = cargo_args[index]
+    if token in ("-p", "--test", "--bin"):
+        index += 2
+        continue
+    if not token.startswith("-"):
+        filters.append(token)
+    index += 1
+filters += [token for token in libtest_args if not token.startswith("-")]
+if not filters:
+    matched = list(LIVE)
+elif exact:
+    matched = [test for test in LIVE if test in filters]
+else:
+    matched = [test for test in LIVE if any(f in test for f in filters)]
+for test in matched:
+    print(f"test {test} ... ok")
+print(f"test result: ok. {len(matched)} passed; 0 failed; 0 ignored; "
+      "0 measured; 0 filtered out; finished in 0.00s")
+''',
+        )
+        result = self.run_guard("check-goldens.sh")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("matched zero tests", result.stderr)
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertIn(
+            ["test", "-p", "orbit-cli",
+             "--bin", "orbit",
+             "entry::tests::help_row::every_short_help_row_fits_one_short_line",
+             "--", "--exact"],
+            calls,
+            "the dead length-bound filter must run in its own invocation to be judged alone",
         )
 
     def test_goldens_missing_sandbox_target_fails(self):
@@ -6604,6 +6741,7 @@ SERIAL_CASES = {
     "test_exclusive_self_tests_run_one_at_a_time_beside_a_lowered_pool",
     "test_pool_width_is_the_build_budget_cargo_jobs",
     "test_pool_with_only_normal_guards_passes_and_waits_out_a_long_guard",
+    "test_pool_passes_when_a_peer_completes_after_the_first_grace_expires",
     "test_slow_oldest_guard_does_not_hold_a_finished_slot",
 }
 

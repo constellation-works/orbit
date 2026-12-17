@@ -191,8 +191,8 @@ pub(crate) use pipeline::{
     in_flight_ship_run_for_tasks, pipeline_run_blocker, reserved_reconciliation_key_error,
     reserved_trusted_host_key_error, script_containment_is_strict, script_scope_launcher,
     spawn_claimed_leaf_worker, submit_automation_pipeline_run, submit_catalog_job_run,
-    submit_child_pipeline_run, submit_job_run_with_binding, submit_keyed_pipeline_run,
-    submit_no_input_catalog_job_run, submit_persisted_pipeline_run,
+    submit_catalog_job_run_with_priority, submit_child_pipeline_run, submit_job_run_with_binding,
+    submit_keyed_pipeline_run, submit_no_input_catalog_job_run, submit_persisted_pipeline_run,
     submit_pipeline_run_with_trigger, unset_crew_env, wait_pipeline_runs_readout,
     wake_parked_job_runs, write_run_definition_snapshot,
 };

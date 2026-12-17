@@ -37,7 +37,6 @@ const SUBTAB_SOURCES = {
   machine: { path: "/api/config/file?scope=global", scope: "global" },
   other: { path: "/api/config/effective", scope: "workspace" },
 };
-const LEGACY_SUBTABS = { effective: "workflow", "workspace-file": "other", "global-file": "machine", system: "machine", keys: "other", "all-keys": "other" };
 
 /// The System tab is the resource throttle only: its keys, in display order.
 const THROTTLE_PREFIX = "workflow.resource_throttle.";
@@ -83,7 +82,6 @@ export function initConfig() {
 }
 
 export function setConfigSubtab(name) {
-  if (LEGACY_SUBTABS[name]) name = LEGACY_SUBTABS[name];
   if (!SUBTAB_SOURCES[name]) name = "workflow";
   if (name !== activeSubtab) {
     editing = null;

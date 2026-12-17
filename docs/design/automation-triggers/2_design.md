@@ -612,17 +612,30 @@ once:
 - **Decision.** The triager calls `orbit.task.block_triage` with
   `subject: "pilot_warning"`. `candidates` lists the qualifying holds and why
   each other held task is excluded. `propose` records two or three options with
-  a recommendation on the new `DecisionRequest`; `report` records the human
-  action that settles the hold on the `DecisionRequest`. Each decision writes
-  one concise system comment headed `pilot_warning_triage` (a `disposition`,
-  `outcome`, `by`, and `summary:` line plus a `decision: <id>` line, or a
-  notice that no pilot decision request was opened because a plugin decision is
-  already open on the task) and one `pilot_warning_triaged` marker, and changes
-  no other field. The comment does not quote the holding findings and does not
-  restate the options, recommendation, or human action: the holding findings
-  stay on the assessment. `requeue`, a `blocker` argument, a task with no hold
-  awaiting triage and an assessment already triaged are refused, and nothing is
-  recorded.
+  a recommendation on a new `DecisionRequest` unless a plugin decision is
+  already open. Each action writes one concise
+  system comment headed `pilot_warning_triage` (a `disposition`, `outcome`,
+  `by`, and `summary:` line plus a `decision: <id>` line, or a notice that no
+  pilot decision request was opened because a plugin decision is already open
+  on the task) and one `pilot_warning_triaged` marker, and changes no other
+  field. The comment does not quote the holding findings or restate proposal
+  options or recommendation: findings stay on the assessment, and proposal
+  options and recommendation are carried by the `DecisionRequest` when one is
+  opened.
+
+  `report` takes a required `reason` for the human action and an optional,
+  separate `summary`. When pilot triage opens a `DecisionRequest`, it stores
+  the trimmed, redacted reason in that request's `human_action` field. The
+  request and comment summary use the supplied, trimmed and redacted summary;
+  when it is omitted, they use the trimmed, redacted reason as a fallback. If
+  any plugin decision is already open, triage opens no new pilot
+  `DecisionRequest` for either action, but still writes the comment and marker.
+  In that branch, the reason is not saved as a pilot request's `human_action`:
+  a separate summary leaves the report's action out of the pilot-triage record,
+  while an omitted summary makes it visible in the comment through the fallback.
+  Both actions refuse a task that no longer qualifies. `requeue`, a `blocker`
+  argument, a task with no hold awaiting triage and an assessment already
+  triaged are refused, and nothing is recorded.
 - **Trust boundary.** The lane only proposes. It cannot approve, promote, clear
   a hold or edit task material, and an automation-authored admission comment
   does not count as an operator decision. Drain approval and no-diff

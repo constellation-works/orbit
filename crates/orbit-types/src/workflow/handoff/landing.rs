@@ -474,6 +474,7 @@ where
 
 /// Parse one legacy [`EXTERNAL_MERGE_SETTLED_EVENT`] display note written
 /// before [`TaskDecision::ExternalMergeSettled`] existed.
+// compat-until: 2027-01-03 (658fd47c8)
 fn parse_legacy_external_merge_note(note: &str) -> Option<ExternalMergeSettlementEvidence> {
     let landed = note.strip_prefix("settled from pull request #")?;
     let (pr_part, merged) = landed.split_once(", merged into ")?;

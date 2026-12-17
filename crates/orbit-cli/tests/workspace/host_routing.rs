@@ -739,6 +739,62 @@ fn federated_mcp_routes_an_id_only_call_by_prefix() {
     let landed = routed.bravo_has_comment(remote, "routed over federated MCP");
     assert!(landed, "the federated write landed in B's store");
 
+    // Routed updates share the task app's update input rules on the destination:
+    // complexity aliases, object-only hold + shared error message, not_before
+    // set/clear/refusal, and `type` wire name.
+    let updated = client.call_ok(
+        "orbit_task_update",
+        json!({
+            "id": remote,
+            "complexity": "big",
+            "type": "bug",
+            "hold": { "reason": "Waiting on remote", "until": "Remote clears" },
+            "not_before": "2099-02-01T10:00:00+01:00",
+        }),
+    );
+    assert_eq!(updated["complexity"], "hard", "{updated}");
+    assert_eq!(updated["type"], "bug", "{updated}");
+    assert_eq!(updated["hold"]["reason"], "Waiting on remote", "{updated}");
+    assert_eq!(updated["not_before"], "2099-02-01T09:00:00Z", "{updated}");
+
+    let bad_hold = client.call_err(
+        "orbit_task_update",
+        json!({ "id": remote, "hold": { "reason": "only" } }),
+    );
+    assert_eq!(bad_hold["code"], "invalid_input", "{bad_hold}");
+    has(
+        bad_hold["message"].as_str().unwrap_or_default(),
+        "hold must be an object with string fields reason and until",
+        "routed malformed hold uses the shared task-app message",
+    );
+    for invalid in [
+        json!({ "id": remote, "hold": ["waiting", "tomorrow"] }),
+        json!({ "id": remote, "complexity": "unassessed" }),
+        json!({ "id": remote, "not_before": "tomorrow" }),
+    ] {
+        let refused = client.call_err("orbit_task_update", invalid.clone());
+        assert_eq!(refused["code"], "invalid_input", "{invalid}: {refused}");
+    }
+    let bad_type_key = client.call_err(
+        "orbit_task_update",
+        json!({ "id": remote, "task_type": "feature" }),
+    );
+    assert_eq!(
+        bad_type_key["code"], "tool_not_on_this_host",
+        "{bad_type_key}"
+    );
+    has(
+        bad_type_key["message"].as_str().unwrap_or_default(),
+        "'task_type'",
+        "federated mux refuses HTTP wire key `task_type` against the destination schema",
+    );
+    let cleared = client.call_ok(
+        "orbit_task_update",
+        json!({ "id": remote, "hold": {}, "not_before": "" }),
+    );
+    assert!(cleared.get("hold").is_none(), "{cleared}");
+    assert!(cleared.get("not_before").is_none(), "{cleared}");
+
     routed.take_remote_argv();
     let local = client.call_ok("orbit_task_show", json!({ "id": routed.local_task }));
     assert_eq!(local["id"], routed.local_task);

@@ -86,6 +86,8 @@ pub enum DeliveryRefusal {
     /// tip does not match the freshly resolved base. Setup leaves the branch
     /// and checkout untouched for operator inspection.
     StaleBranch,
+    /// A claimed no-diff task produced a candidate requiring operator correction.
+    NoDiffExpectedChanged,
     /// A `verify-mock-ui` delivery's capture was not established. Visual
     /// review was removed [ORB-22807]: nothing raises this any more, and it
     /// stays so runs recorded before then still read their refusal.
@@ -126,8 +128,15 @@ impl DeliveryRefusal {
             "review_budget_exhausted" => Some(Self::ReviewBudgetExhausted),
             "delivery_source_repair_decision" => Some(Self::SourceRepairDecision),
             "delivery_stale_branch" => Some(Self::StaleBranch),
+            "no_diff_expected_changed" => Some(Self::NoDiffExpectedChanged),
             _ => None,
         }
+    }
+
+    /// Whether a claimed leaf holds its task for operator correction without suppressing its host.
+    #[must_use]
+    pub const fn is_claimed_candidate_hold(self) -> bool {
+        matches!(self, Self::StaleBranch | Self::NoDiffExpectedChanged)
     }
 
     /// The stable diagnostic code of this refusal.
@@ -160,6 +169,7 @@ impl DeliveryRefusal {
             Self::ReviewBudgetExhausted => "review_budget_exhausted",
             Self::SourceRepairDecision => "delivery_source_repair_decision",
             Self::StaleBranch => "delivery_stale_branch",
+            Self::NoDiffExpectedChanged => "no_diff_expected_changed",
         }
     }
 
@@ -253,6 +263,12 @@ impl DeliveryRefusal {
             }
             Self::StaleBranch => {
                 "For a retained branch or worktree, inspect it, then move the branch aside or delete it only after confirming no retained work is needed. For an owner base that a checkout holds, preserve that checkout's tracked changes and unpushed commits, reconcile it with origin, and do not delete it. For a diverged owner base that no checkout holds, keep its commits and reconcile the branch itself: check it out in a temporary worktree (`git worktree add <dir> <branch>`), merge origin/<base> into it, then remove that worktree; do not delete the branch. Then start a new delivery attempt. Retrying without that recovery will refuse again.".into()
+            }
+            Self::NoDiffExpectedChanged => {
+                concat!(
+                    "Inspect the retained candidate. Revert its changes or remove the ",
+                    "no-diff-expected tag and resume delivery."
+                ).into()
             }
             Self::VisualNotEstablished | Self::VisualReviewUnresolved => {
                 "Inspect the held run. This refusal is no longer raised.".into()

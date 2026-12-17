@@ -33,7 +33,7 @@ mod consumer;
 mod fixture;
 mod guard;
 mod request;
-mod store;
+pub(crate) mod store;
 
 use admission::remaining_millis;
 
@@ -42,8 +42,10 @@ pub use account::{
     request_account_key, shared_exhausted_reset,
 };
 pub use admission::{
-    admit_gh_request, admit_gh_request_within_budget, gh_request_deadline,
-    observe_gh_failure_by_deadline, observe_gh_result_by_deadline, run_bound_retry, run_gh_request,
+    admit_gh_request, admit_gh_request_by_deadline, admit_gh_request_for_deadline,
+    admit_gh_request_within_budget, gh_request_deadline, gh_request_deadline_now,
+    observe_gh_failure_by_deadline, observe_gh_result_by_deadline, remaining_deadline_ms,
+    run_bound_retry, run_bound_retry_by_deadline, run_gh_request, tighten_deadline,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use fixture::FixtureGh;

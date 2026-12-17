@@ -262,6 +262,7 @@ pub fn validate_antigravity_model(model: Option<&str>) -> Result<(), ProviderMod
     Ok(())
 }
 
+// compat-until: 2026-10-05 (5f73d1095, ORB-11299)
 fn is_legacy_gemini_cli_model_id(model: &str) -> bool {
     let Some(rest) = model.strip_prefix("gemini-") else {
         return false;
