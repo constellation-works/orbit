@@ -95,7 +95,7 @@ fn with_run_crew_allowlist(selected: &Value, run_input: &Value) -> Value {
 /// replaces one already on the selected input. An explicitly empty `crew`
 /// travels with a requirement so the host refuses it rather than falling back
 /// to the inherited crew.
-fn with_activity_provider_requirement(mut input: Value, activity_input: &Value) -> Value {
+fn with_activity_provider_requirement(input: Value, activity_input: &Value) -> Value {
     let Some(required) = activity_input
         .get(REQUIRED_PROVIDER_KEY)
         .filter(|value| match value {
@@ -109,13 +109,15 @@ fn with_activity_provider_requirement(mut input: Value, activity_input: &Value) 
     let empty_crew = activity_input
         .get("crew")
         .filter(|value| value.as_str().is_some_and(|text| text.trim().is_empty()));
-    if let Some(object) = input.as_object_mut() {
-        object.insert(REQUIRED_PROVIDER_KEY.to_string(), required.clone());
-        if let Some(crew) = empty_crew {
-            object.insert("crew".to_string(), crew.clone());
-        }
+    // The inherited run input can be any JSON value, but the host reads crew
+    // selection fields from an object. Preserve an object unchanged and
+    // normalize other values so the activity's requirement reaches the host.
+    let mut object = input.as_object().cloned().unwrap_or_default();
+    object.insert(REQUIRED_PROVIDER_KEY.to_string(), required.clone());
+    if let Some(crew) = empty_crew {
+        object.insert("crew".to_string(), crew.clone());
     }
-    input
+    Value::Object(object)
 }
 
 fn explicit_crew(input: &Value) -> Option<&str> {

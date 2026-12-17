@@ -15,7 +15,7 @@ use orbit_types::task::TaskComplexity;
 use orbit_types::task::TaskPriority;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::TaskType;
-use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
+use orbit_types::workflow::activity_job::{AgentLoopSpec, JobV2, Provider, V2AuditEventKind};
 use orbit_types::workflow::{
     ActivityCrewDraw, AutoTaskSchedule, AutoTaskTemplate, DedupePolicy, PipelineState,
 };
@@ -514,6 +514,85 @@ fn engine_resolver_keeps_an_activity_provider_requirement_on_the_run_crew() {
     );
 }
 
+fn engine_resolver_keeps_provider_requirements_on_non_object_run_input() {
+    let fx = fixture(PURPOSES);
+
+    let error = engine_resolved_provider(&fx, json!({"required_provider": "claude"}), Value::Null)
+        .expect_err("the inherited codex default must not launch for a claude-only activity");
+    let message = error.to_string();
+    assert!(message.contains("claude"), "{message}");
+    assert!(message.contains("codex"), "{message}");
+
+    let error = engine_resolved_provider(
+        &fx,
+        json!({"crew": "", "required_provider": "codex"}),
+        Value::Null,
+    )
+    .expect_err("an empty crew must not fall back to the inherited default");
+    let message = error.to_string();
+    assert!(message.contains("empty"), "{message}");
+    assert!(message.contains("codex"), "{message}");
+}
+
+fn job_execution_rejects_a_provider_mismatch_with_null_run_input() {
+    let _cli_override =
+        orbit_common::test_env::scoped([("ORBIT_V2_CLI_CODEX", Some("missing-codex-fixture"))]);
+    let fx = fixture(PURPOSES);
+    let run = fx.run("task_pilot_pipeline");
+    let job: JobV2 = serde_json::from_value(json!({
+        "state": "enabled",
+        "kind": "workflow",
+        "steps": [{
+            "id": "provider_scoped_activity",
+            "spec": {
+                "type": "agent_loop",
+                "description": "Provider-scoped activity fixture.",
+                "instruction": "Do the work.",
+                "provider": "codex",
+                "max_iterations": 1,
+                "wall_clock_timeout_seconds": 30,
+            },
+            "default_input": {"required_provider": "claude"},
+        }],
+    }))
+    .unwrap();
+    let audit = orbit_engine::V2AuditWriter::with_disk_sinks(
+        &fx._root.path().join("audit"),
+        fx.runtime.stored().stores().host_store().clone(),
+        fx.runtime.base().workspace_id().unwrap(),
+        &run,
+        "fixture",
+        None,
+    )
+    .unwrap();
+
+    let result = orbit_engine::execute_job_with_resume(
+        &job,
+        Value::Null,
+        &run,
+        audit.clone(),
+        &orbit_core::test_support::EngineHost::new(&fx.runtime),
+        None,
+    );
+    let message = match result {
+        Err(error) => error.to_string(),
+        Ok(outcome) => {
+            assert!(!outcome.success, "a provider mismatch must fail the job");
+            outcome.message.unwrap_or_default()
+        }
+    };
+    assert!(message.contains("claude"), "{message}");
+    assert!(message.contains("codex"), "{message}");
+    assert!(
+        audit
+            .events_snapshot()
+            .unwrap()
+            .iter()
+            .all(|event| !matches!(event.kind, V2AuditEventKind::ActivityStarted { .. })),
+        "provider mismatch must refuse before an activity starts"
+    );
+}
+
 fn allowed_crews_restricts_a_purpose_draw() {
     let fx = fixture(PURPOSES);
     // The allowlist leaves only the lighter member of the recovery pool.
@@ -567,5 +646,7 @@ crate::scenario_table!(
     the_config_view_names_each_configured_purpose_pool_and_its_source,
     allowed_crews_restricts_a_purpose_draw,
     required_provider_binds_the_resolved_crew_to_one_provider,
-    engine_resolver_keeps_an_activity_provider_requirement_on_the_run_crew
+    engine_resolver_keeps_an_activity_provider_requirement_on_the_run_crew,
+    engine_resolver_keeps_provider_requirements_on_non_object_run_input,
+    job_execution_rejects_a_provider_mismatch_with_null_run_input
 );
