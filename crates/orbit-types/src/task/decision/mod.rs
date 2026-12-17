@@ -17,6 +17,7 @@ mod ci_evidence;
 mod code_scanning;
 mod crew_assignment;
 mod desktop;
+mod finding_verification;
 mod publication;
 mod record;
 mod recovery;
@@ -44,6 +45,11 @@ pub use crew_assignment::{
     CrewAssignmentState, RecordedCrewAssignment,
 };
 pub use desktop::{DesktopMutationReceipt, DesktopMutationReceiptError};
+pub use finding_verification::{
+    FINDING_VERIFICATION_ACTOR, FINDING_VERIFICATION_SCHEMA_VERSION, FINDING_VERIFIED_EVENT,
+    FindingEvidence, FindingRejection, FindingVerdict, FindingVerification, RejectionReason,
+    VerdictConfidence, VerdictSource, VerifierVerdict,
+};
 pub use publication::{
     PublicationHistoryError, PublicationProofContainer, PublicationProofValue,
     PublicationPushCheckpoint, PublicationPushDecision, PublicationPushPerformed,

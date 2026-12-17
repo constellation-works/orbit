@@ -171,9 +171,158 @@ fn check_schedule_override_history() {
     assert!(!matches(&row, original));
 }
 
+fn check_finding_verification_history() {
+    use orbit_types::task::{
+        FINDING_VERIFICATION_ACTOR, FINDING_VERIFICATION_SCHEMA_VERSION, FINDING_VERIFIED_EVENT,
+        FindingEvidence, FindingRejection, FindingVerdict, FindingVerification, RejectionReason,
+        TaskComplexity, VerdictConfidence, VerdictSource, VerifierVerdict,
+    };
+
+    let verified_at = chrono::DateTime::parse_from_rfc3339("2026-12-17T00:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let record = FindingVerification {
+        schema_version: FINDING_VERIFICATION_SCHEMA_VERSION,
+        source: VerdictSource::TaskPilot,
+        verdict: FindingVerdict::Rejected,
+        confidence: VerdictConfidence::High,
+        verified_sha: "a".repeat(40),
+        finding_fingerprint: Some("f".repeat(64)),
+        base_branch: "agent-main".into(),
+        severity: None,
+        evidence: vec![FindingEvidence {
+            location: "src/lib.rs:42".into(),
+            note: "Guard already prevents the claimed path.".into(),
+        }],
+        reasoning: "The claimed defect is absent at the verified commit.".into(),
+        reproduction: None,
+        rejection: Some(FindingRejection {
+            reason: RejectionReason::PremiseWrong,
+            fixed_at: None,
+            duplicate_of: None,
+            detail: "The claimed defect is absent at the verified commit.".into(),
+        }),
+        crews: vec![VerifierVerdict {
+            crew: "neon".into(),
+            tier: TaskComplexity::Hard,
+            verdict: FindingVerdict::Rejected,
+            confidence: VerdictConfidence::High,
+        }],
+        escalated: false,
+        run_id: Some("jrun-verify".into()),
+        verified_at,
+    };
+    let note = serde_json::to_string(&record).unwrap();
+    let legacy_json = json!({
+        "at": "2026-12-17T00:00:00Z",
+        "by": FINDING_VERIFICATION_ACTOR,
+        "event": FINDING_VERIFIED_EVENT,
+        "note": note,
+    });
+    let legacy: TaskHistoryEntry = serde_json::from_value(legacy_json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&legacy).unwrap(), legacy_json);
+    assert_eq!(
+        FindingVerification::from_entry(&legacy),
+        Some(record.clone())
+    );
+    assert_eq!(
+        FindingVerification::latest(std::slice::from_ref(&legacy)),
+        Some(record.clone())
+    );
+
+    let mut typed = legacy.clone();
+    typed.decision = Some(TaskDecision::FindingVerification(record.clone()));
+    let mut stored = serde_json::to_value(&typed).unwrap();
+    let restored: TaskHistoryEntry = serde_json::from_value(stored.clone()).unwrap();
+    assert_eq!(restored, typed);
+    assert_eq!(
+        FindingVerification::from_entry(&restored),
+        Some(record.clone())
+    );
+    assert_eq!(
+        FindingVerification::latest(std::slice::from_ref(&restored)),
+        Some(record.clone())
+    );
+    let decision_json = stored
+        .as_object_mut()
+        .unwrap()
+        .remove("decision")
+        .expect("typed entry stores decision");
+    assert_eq!(decision_json["kind"], "finding_verification");
+    assert_eq!(decision_json["verdict"], "REJECTED");
+    assert_eq!(decision_json["source"], "task_pilot");
+    assert_eq!(
+        stored, legacy_json,
+        "only the new decision field changes on disk and on the wire"
+    );
+
+    // A conflicting note cannot override a typed decision.
+    let mut conflicting = record.clone();
+    conflicting.verdict = FindingVerdict::Confirmed;
+    conflicting.rejection = None;
+    let mut typed_with_conflict = typed.clone();
+    typed_with_conflict.note = Some(serde_json::to_string(&conflicting).unwrap());
+    assert_eq!(
+        FindingVerification::from_entry(&typed_with_conflict),
+        Some(record.clone())
+    );
+    assert_eq!(
+        FindingVerification::latest(std::slice::from_ref(&typed_with_conflict)),
+        Some(record.clone())
+    );
+
+    // A foreign writer is ignored and does not shadow an earlier trusted verdict.
+    let mut foreign = typed.clone();
+    foreign.by = "human:daniel".into();
+    assert_eq!(FindingVerification::from_entry(&foreign), None);
+    assert_eq!(
+        FindingVerification::latest(&[typed.clone(), foreign]),
+        Some(record.clone())
+    );
+
+    // A different event is ignored even with the trusted actor and typed decision.
+    let mut wrong_event = typed.clone();
+    wrong_event.event = "status_changed".into();
+    assert_eq!(FindingVerification::from_entry(&wrong_event), None);
+
+    // A mismatched decision beside a valid legacy note never recovers from the
+    // note and never revives an older trusted verdict.
+    let mut mismatched = legacy.clone();
+    mismatched.decision = Some(TaskDecision::DrainApprovalHeld {
+        classification: "other".into(),
+    });
+    assert_eq!(FindingVerification::from_entry(&mismatched), None);
+    assert_eq!(
+        FindingVerification::latest(&[typed.clone(), mismatched]),
+        None
+    );
+
+    // An unsupported schema version (typed or legacy) never revives an older verdict.
+    let mut unsupported_record = record;
+    unsupported_record.schema_version = 99;
+    let mut unsupported_typed = legacy.clone();
+    unsupported_typed.decision = Some(TaskDecision::FindingVerification(
+        unsupported_record.clone(),
+    ));
+    assert_eq!(FindingVerification::from_entry(&unsupported_typed), None);
+    assert_eq!(
+        FindingVerification::latest(&[typed.clone(), unsupported_typed]),
+        None
+    );
+
+    let mut unsupported_legacy = legacy;
+    unsupported_legacy.note = Some(serde_json::to_string(&unsupported_record).unwrap());
+    assert_eq!(FindingVerification::from_entry(&unsupported_legacy), None);
+    assert_eq!(
+        FindingVerification::latest(&[typed, unsupported_legacy]),
+        None
+    );
+}
+
 #[test]
 fn each_history_record_is_read_from_its_decision_or_a_legacy_note() {
     check_schedule_override_history();
+    check_finding_verification_history();
 
     let record = held();
     let note = record.text();

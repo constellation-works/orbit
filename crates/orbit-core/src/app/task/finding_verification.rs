@@ -6,19 +6,21 @@
 //! implementer's `finding-invalid.json` report
 //! ([`reject_invalid_finding`]). That REJECTED verdict moves the
 //! task to `rejected` with its evidence. The trusted record is the
-//! `finding_verified` history entry the verification actor writes, in full.
-//! Its comment is a one-line summary that `orbit task show` prints. Records the
-//! retired `finding_verification_pipeline` wrote ([ORB-22844]) keep loading:
-//! their verdict, crews and run id are read as before.
+//! `finding_verified` history entry the verification actor writes, carrying
+//! [`TaskDecision::FindingVerification`] alongside the full JSON note for
+//! people and older readers. Its comment is a one-line summary that
+//! `orbit task show` prints. Records the retired `finding_verification_pipeline`
+//! wrote ([ORB-22844]) keep loading: their verdict, crews and run id are read
+//! as before.
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::identity::{Crew, agent_family_from_cli, infer_agent_family_from_model};
 use orbit_types::task::{
-    DefectSeverity, SeveritySource, Task, TaskComment, TaskComplexity, TaskHistoryEntry,
-    TaskRelation, TaskRelationType, TaskStatus, TaskType,
+    DefectSeverity, FINDING_VERIFIED_EVENT, SeveritySource, Task, TaskComment, TaskComplexity,
+    TaskDecision, TaskHistoryEntry, TaskRelation, TaskRelationType, TaskStatus, TaskType,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -31,20 +33,17 @@ use crate::app::task::{TaskCrewPoolPort, TaskRecords};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
-/// The actor every verdict write is attributed to.
-pub(crate) const FINDING_VERIFICATION_ACTOR: &str = "finding-verification";
-
-/// The trusted history event carrying a verdict record.
-const FINDING_VERIFIED_EVENT: &str = "finding_verified";
+pub(crate) use orbit_types::task::FINDING_VERIFICATION_ACTOR;
+pub use orbit_types::task::{
+    FINDING_VERIFICATION_SCHEMA_VERSION, FindingEvidence, FindingRejection, FindingVerdict,
+    FindingVerification, RejectionReason, VerdictConfidence, VerdictSource, VerifierVerdict,
+};
 
 /// The status event of a rejection by verification.
 const FINDING_REJECTED_EVENT: &str = "finding_rejected";
 
 /// First line of the verdict comment; the verdict follows in lowercase.
 const COMMENT_HEADER: &str = "finding-verification:";
-
-/// Version of [`FindingVerification`] persisted in history.
-pub const FINDING_VERIFICATION_SCHEMA_VERSION: u32 = 1;
 
 /// Tags the review and sweep templates stamp on the findings they file. The
 /// filing templates require each such task to be filed with its evidence
@@ -77,190 +76,6 @@ const ABBREVIATIONS: [&str; 4] = ["e.g.", "i.e.", "cf.", "vs."];
 
 /// The `Superseded` reason of a task whose status admits no verdict from its route.
 pub(crate) const STATUS_NOT_VERIFIABLE: &str = "status_not_verifiable";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum FindingVerdict {
-    Confirmed,
-    Rejected,
-}
-
-impl FindingVerdict {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Confirmed => "confirmed",
-            Self::Rejected => "rejected",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum VerdictConfidence {
-    High,
-    Medium,
-    Low,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RejectionReason {
-    /// The code does not behave the way the finding claims.
-    PremiseWrong,
-    /// The defect existed but the pinned revision no longer has it.
-    AlreadyFixed,
-    /// The defective path cannot be reached from any caller.
-    Unreachable,
-    /// Another task already tracks the same defect.
-    Duplicate,
-}
-
-/// Which route decided a verdict. Records the job wrote before the other
-/// routes existed carry no source and read as [`Self::Verification`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum VerdictSource {
-    /// `finding_verification_pipeline`.
-    #[default]
-    Verification,
-    /// The task pilot's `finding_invalid` result.
-    TaskPilot,
-    /// An implementer's `finding-invalid.json` report at its claim base.
-    Implementer,
-    /// A delivery's in-line visual verification, carried to the follow-up
-    /// filed for a confirmed visual finding after landing. Visual review
-    /// was removed [ORB-22807]: nothing writes this source any more, and it
-    /// stays so verdicts recorded before then still load.
-    VisualReview,
-}
-
-impl VerdictSource {
-    fn is_verification(&self) -> bool {
-        *self == Self::Verification
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Verification => "verification",
-            Self::TaskPilot => "task-pilot",
-            Self::Implementer => "implementer",
-            Self::VisualReview => "visual-review",
-        }
-    }
-}
-
-/// One cited location, `path:line` at the verified revision, and why it
-/// matters. A verdict recorded before visual review was removed
-/// [ORB-22807] may cite an image region instead; it still loads, but a new
-/// report must cite a source line.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FindingEvidence {
-    pub location: String,
-    pub note: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FindingRejection {
-    pub reason: RejectionReason,
-    /// The commit that fixed it, for `already_fixed`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fixed_at: Option<String>,
-    /// The task that already tracks it, for `duplicate`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub duplicate_of: Option<String>,
-    pub detail: String,
-}
-
-/// One verifier's contribution to a recorded verdict.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VerifierVerdict {
-    pub crew: String,
-    pub tier: TaskComplexity,
-    pub verdict: FindingVerdict,
-    pub confidence: VerdictConfidence,
-}
-
-/// The recorded verdict: the final verifier's report at the host-pinned
-/// revision, with every crew that verified the task.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FindingVerification {
-    pub schema_version: u32,
-    /// The route that decided it; absent for the verification job.
-    #[serde(default, skip_serializing_if = "VerdictSource::is_verification")]
-    pub source: VerdictSource,
-    pub verdict: FindingVerdict,
-    pub confidence: VerdictConfidence,
-    /// The commit the verifiers inspected and the evidence cites.
-    pub verified_sha: String,
-    /// The prepared finding material this verdict judges. Legacy records
-    /// without a fingerprint remain readable but cannot authorize admission.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_fingerprint: Option<String>,
-    pub base_branch: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub severity: Option<DefectSeverity>,
-    pub evidence: Vec<FindingEvidence>,
-    pub reasoning: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reproduction: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rejection: Option<FindingRejection>,
-    /// Every verifier in order; the last one decided.
-    pub crews: Vec<VerifierVerdict>,
-    pub escalated: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_id: Option<String>,
-    pub verified_at: DateTime<Utc>,
-}
-
-impl FindingVerification {
-    /// The task comment: the verdict header, then one summary line. The full
-    /// record stays in the `finding_verified` history note, so the comment
-    /// carries no fingerprint, schema version or evidence text.
-    fn comment(&self) -> String {
-        let confidence =
-            orbit_common::protocol::serde_string_label(&self.confidence).unwrap_or_default();
-        let reason = self
-            .rejection
-            .as_ref()
-            .and_then(|rejection| orbit_common::protocol::serde_string_label(&rejection.reason))
-            .map(|reason| format!(", {reason}"))
-            .unwrap_or_default();
-        let detail = self
-            .rejection
-            .as_ref()
-            .map(|rejection| detail_first_sentence(&rejection.detail))
-            .filter(|sentence| !sentence.is_empty())
-            .unwrap_or_else(|| evidence_summary(self.evidence.len()));
-        format!(
-            "{COMMENT_HEADER} {}\n{} at {}, {confidence} confidence{reason}: {detail}",
-            self.verdict.label(),
-            self.source.label(),
-            short_verified_sha(&self.verified_sha),
-        )
-    }
-
-    fn rejection_note(&self) -> String {
-        match &self.rejection {
-            Some(rejection) => {
-                let reason = orbit_common::protocol::serde_string_label(&rejection.reason)
-                    .unwrap_or_default();
-                format!(
-                    "finding rejected by {} at {} ({reason}): {}",
-                    self.source.label(),
-                    self.verified_sha,
-                    rejection.detail
-                )
-            }
-            None => format!(
-                "finding rejected by {} at {}",
-                self.source.label(),
-                self.verified_sha
-            ),
-        }
-    }
-}
 
 /// A review finding the task pilot or an implementer judged absent at
 /// `verified_sha`: the code does not do what the finding claims, or the
@@ -475,7 +290,7 @@ pub(crate) fn record_finding_verification(
     rt.ensure_coordination_task_write_permitted()?;
     let note = serde_json::to_string(record)
         .map_err(|error| OrbitError::Execution(format!("encode verdict: {error}")))?;
-    let comment = record.comment();
+    let comment = verdict_comment(record);
     task::with_task_write_locked(rt, task_id, || {
         let task = task::get_task(rt, task_id)?;
         if task.status != prepared_status {
@@ -530,10 +345,11 @@ pub(crate) fn record_finding_verification(
                 relations,
                 status: rejected.then_some(TaskStatus::Rejected),
                 status_event: rejected.then(|| FINDING_REJECTED_EVENT.to_string()),
-                status_note: rejected.then(|| record.rejection_note()),
+                status_note: rejected.then(|| verdict_rejection_note(record)),
                 append_history: vec![
                     TaskHistoryEntry::new(now, FINDING_VERIFICATION_ACTOR, FINDING_VERIFIED_EVENT)
-                        .with_note(Some(note.clone())),
+                        .with_note(Some(note.clone()))
+                        .with_decision(Some(TaskDecision::FindingVerification(record.clone()))),
                 ],
                 append_comments: vec![TaskComment {
                     actor: None,
@@ -578,6 +394,52 @@ pub(crate) fn finding_fingerprint(task: &Task) -> String {
         .to_string()
         .as_bytes(),
     )
+}
+
+/// The task comment: the verdict header, then one summary line. The full
+/// record stays in the `finding_verified` history entry, so the comment
+/// carries no fingerprint, schema version or evidence text.
+fn verdict_comment(record: &FindingVerification) -> String {
+    let confidence =
+        orbit_common::protocol::serde_string_label(&record.confidence).unwrap_or_default();
+    let reason = record
+        .rejection
+        .as_ref()
+        .and_then(|rejection| orbit_common::protocol::serde_string_label(&rejection.reason))
+        .map(|reason| format!(", {reason}"))
+        .unwrap_or_default();
+    let detail = record
+        .rejection
+        .as_ref()
+        .map(|rejection| detail_first_sentence(&rejection.detail))
+        .filter(|sentence| !sentence.is_empty())
+        .unwrap_or_else(|| evidence_summary(record.evidence.len()));
+    format!(
+        "{COMMENT_HEADER} {}\n{} at {}, {confidence} confidence{reason}: {detail}",
+        record.verdict.label(),
+        record.source.label(),
+        short_verified_sha(&record.verified_sha),
+    )
+}
+
+fn verdict_rejection_note(record: &FindingVerification) -> String {
+    match &record.rejection {
+        Some(rejection) => {
+            let reason =
+                orbit_common::protocol::serde_string_label(&rejection.reason).unwrap_or_default();
+            format!(
+                "finding rejected by {} at {} ({reason}): {}",
+                record.source.label(),
+                record.verified_sha,
+                rejection.detail
+            )
+        }
+        None => format!(
+            "finding rejected by {} at {}",
+            record.source.label(),
+            record.verified_sha
+        ),
+    }
 }
 
 /// A verified commit id shortened for a verdict comment; the record keeps the
@@ -633,16 +495,10 @@ fn evidence_summary(count: usize) -> String {
 }
 
 /// The latest verdict `history` records, read only from the verification
-/// actor's own entries.
+/// actor's own entries through the typed [`FindingVerification::latest`]
+/// history decoder.
 pub(crate) fn latest_verification(history: &[TaskHistoryEntry]) -> Option<FindingVerification> {
-    // Only the newest verification entry counts: an unparseable note or an
-    // unsupported schema version there must not silently revive an older,
-    // superseded verdict.
-    let entry = history.iter().rev().find(|entry| {
-        entry.event == FINDING_VERIFIED_EVENT && entry.by == FINDING_VERIFICATION_ACTOR
-    })?;
-    let record: FindingVerification = serde_json::from_str(entry.note.as_deref()?).ok()?;
-    (record.schema_version == FINDING_VERIFICATION_SCHEMA_VERSION).then_some(record)
+    FindingVerification::latest(history)
 }
 
 /// `relations` with every classified `regression_from` link rated at the
