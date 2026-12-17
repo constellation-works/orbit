@@ -1,0 +1,3 @@
+[
+  {"argv": ["completions"], "golden": "completions.txt"}
+]

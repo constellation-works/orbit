@@ -1,0 +1,20 @@
+Generate a static shell completion script for Orbit's command tree
+
+Usage: orbit completions [OPTIONS] <shell>
+
+Arguments:
+  <shell>
+          Shell whose completion script to generate
+          
+          [possible values: bash, zsh, fish]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header
