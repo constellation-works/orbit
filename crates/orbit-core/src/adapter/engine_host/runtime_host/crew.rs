@@ -21,10 +21,33 @@ const RETIRED_SYSTEM_CREW_KEY: &str = "workflow.system_crew";
 /// (recovery, the pilot) is not known to be low.
 const RETIRED_SYSTEM_CREW_COMPLEXITY: TaskComplexity = TaskComplexity::Medium;
 
+/// Activity input key carrying the provider the caller requires the resolved
+/// crew to run on [ORB-37945].
+///
+/// Scribe's provider-only mode binds only crew names, and a crew renamed or
+/// remapped to another provider still resolves by name. The name is not
+/// enough: the resolved `assignment.provider` must match before launch.
+const REQUIRED_PROVIDER_INPUT_KEY: &str = "required_provider";
+
 pub(super) fn agent_crew_config_for_input(
     runtime: &Run,
     input: &serde_json::Value,
 ) -> Result<Option<CrewConfig>, DispatchError> {
+    let required_provider = required_provider_from_input(input)?;
+    // An explicit empty `crew` alongside `required_provider` refuses instead
+    // of falling back to the run's crew: the caller scoped this activity to
+    // one provider, and a silent fallback could spend another.
+    if let Some(required) = required_provider.as_deref()
+        && input
+            .get("crew")
+            .and_then(Value::as_str)
+            .is_some_and(|value| value.trim().is_empty())
+    {
+        return Err(DispatchError::JobValidation(format!(
+            "activity requires provider `{required}` but names an empty `crew`; \
+             refusing to fall back to the run's crew"
+        )));
+    }
     let named = input
         .get("crew")
         .and_then(Value::as_str)
@@ -138,9 +161,63 @@ pub(super) fn agent_crew_config_for_input(
     };
     crate::runtime::engine::crew::enforce_crew_allowlist(allowlist.as_ref(), &crew, &origin)
         .map_err(|error| DispatchError::JobValidation(error.to_string()))?;
+    if let Some(required) = required_provider.as_deref() {
+        enforce_required_provider(required, &crew, &origin)?;
+    }
     Ok(Some(
         crate::runtime::engine::environment_host::typed_crew_config(&crew),
     ))
+}
+
+/// Read the caller's required provider off an activity input.
+///
+/// Absent, null, or blank means the caller placed no restriction, so behavior
+/// is unchanged. Any other non-string shape refuses: silently ignoring a
+/// provider scope would spend a provider the caller excluded.
+fn required_provider_from_input(input: &Value) -> Result<Option<String>, DispatchError> {
+    let Some(raw) = input.get(REQUIRED_PROVIDER_INPUT_KEY) else {
+        return Ok(None);
+    };
+    match raw {
+        Value::Null => Ok(None),
+        Value::String(value) => {
+            let trimmed = value.trim();
+            Ok((!trimmed.is_empty()).then(|| trimmed.to_string()))
+        }
+        other => Err(DispatchError::JobValidation(format!(
+            "`{REQUIRED_PROVIDER_INPUT_KEY}` must be a provider name, got {other}"
+        ))),
+    }
+}
+
+/// Refuse a resolved crew that runs on another provider than the caller
+/// requires [ORB-37945].
+///
+/// Runs next to `enforce_crew_allowlist`: an explicit activity crew, a pool
+/// draw, and the run's own crew all arrive here after alias and default
+/// resolution, so one check covers a crew renamed or remapped to another
+/// provider. There is deliberately no fallback: quietly re-routing would
+/// spend a provider the caller excluded.
+fn enforce_required_provider(
+    required: &str,
+    crew: &orbit_types::identity::Crew,
+    origin: &str,
+) -> Result<(), DispatchError> {
+    if crew
+        .assignment
+        .provider
+        .trim()
+        .eq_ignore_ascii_case(required.trim())
+    {
+        return Ok(());
+    }
+    Err(DispatchError::JobValidation(format!(
+        "activity requires provider `{}` but {origin} resolved to crew `{}` on provider `{}`; \
+         refusing to launch on another provider",
+        required.trim(),
+        crew.name,
+        crew.assignment.provider,
+    )))
 }
 
 /// The dispatch error for an activity crew `context` could not resolve.

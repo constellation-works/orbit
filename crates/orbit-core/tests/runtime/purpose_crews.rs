@@ -373,6 +373,68 @@ fn the_config_view_names_each_configured_purpose_pool_and_its_source() {
     assert_eq!(recovery["source"], "workspace");
 }
 
+fn required_provider_binds_the_resolved_crew_to_one_provider() {
+    let fx = fixture(PURPOSES);
+
+    // A matching provider launches exactly as before.
+    let run = fx.run("task_pilot_pipeline");
+    assert_eq!(
+        fx.model_for(json!({"run_id": run, "crew": "pinned", "required_provider": "claude"})),
+        "fixture-pinned"
+    );
+
+    // The run-crew fallback is checked too: the default crew runs on codex.
+    let run = fx.run("task_pilot_pipeline");
+    assert_eq!(
+        fx.model_for(json!({"run_id": run, "required_provider": "codex"})),
+        "fixture-fallback"
+    );
+    let run = fx.run("task_pilot_pipeline");
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .agent_crew_config_for_input(&json!({"run_id": run, "required_provider": "claude"}))
+        .expect_err("the run crew runs on codex, not claude");
+    let message = error.to_string();
+    assert!(message.contains("claude"), "{message}");
+    assert!(message.contains("codex"), "{message}");
+
+    // A mismatch refuses before launch and names both providers.
+    let run = fx.run("task_pilot_pipeline");
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .agent_crew_config_for_input(&json!({
+            "run_id": run, "crew": "pinned", "required_provider": "codex",
+        }))
+        .expect_err("a claude crew must not launch for a codex-only activity");
+    let message = error.to_string();
+    assert!(message.contains("codex"), "{message}");
+    assert!(message.contains("claude"), "{message}");
+    assert!(message.contains("pinned"), "{message}");
+
+    // A crew remapped to another provider still refuses: the check runs on
+    // the resolved assignment, not on the name the caller bound.
+    let run = fx.run("task_pilot_pipeline");
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .agent_crew_config_for_input(&json!({
+            "run_id": run, "crew": "purpose_codex", "required_provider": "claude",
+        }))
+        .expect_err("a codex crew must not launch for a claude-only activity");
+    let message = error.to_string();
+    assert!(message.contains("purpose_codex"), "{message}");
+    assert!(message.contains("codex"), "{message}");
+    assert!(message.contains("claude"), "{message}");
+
+    // An empty crew with a required provider refuses instead of falling back
+    // to the run's crew, even when the run's crew would match.
+    let run = fx.run("task_pilot_pipeline");
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .agent_crew_config_for_input(&json!({
+            "run_id": run, "crew": "", "required_provider": "codex",
+        }))
+        .expect_err("an empty crew must not fall back to the run's crew");
+    let message = error.to_string();
+    assert!(message.contains("empty"), "{message}");
+    assert!(message.contains("codex"), "{message}");
+}
+
 fn allowed_crews_restricts_a_purpose_draw() {
     let fx = fixture(PURPOSES);
     // The allowlist leaves only the lighter member of the recovery pool.
@@ -424,5 +486,6 @@ crate::scenario_table!(
     a_purpose_pool_beats_the_complexity_pool,
     an_unset_purpose_resolves_as_it_did_before_purposes,
     the_config_view_names_each_configured_purpose_pool_and_its_source,
-    allowed_crews_restricts_a_purpose_draw
+    allowed_crews_restricts_a_purpose_draw,
+    required_provider_binds_the_resolved_crew_to_one_provider
 );
