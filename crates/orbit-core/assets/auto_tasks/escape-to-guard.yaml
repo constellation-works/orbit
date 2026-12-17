@@ -383,6 +383,7 @@ template:
     `orbit tool run orbit.task.artifact --input '{"action":"put","id":"<this task ID>","source_path":".orbit/tmp/escape-to-guard.json","path":"escape-to-guard.json","model":"<agent-family>"}'`.
     Write and attach it on every run that stops after classification starts
     (including a capped partial pass) as well as every completed or zero-link
+    no-op run.
     The execution summary reports the window bounds, whether the run is
     partial or complete, the read-back verification of the previous run's
     classifications, how many links were classified this run and how many
