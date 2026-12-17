@@ -21,11 +21,26 @@ impl CompletionCommand {
             Box::new(move |_sink, output| {
                 let mut command = Cli::command();
                 let script = generate_script(shell, &mut command);
-                output.write_all(&script).map_err(|error| {
-                    orbit_common::OrbitError::Execution(format!(
+                // A closed stdout pipe is an early exit, not a command
+                // failure (spec §5): exit 0 silently. Any other write
+                // failure still reports a diagnostic.
+                if let Err(error) = output.write_all(&script) {
+                    if crate::output::common::pipe::is_broken_pipe(&error) {
+                        return Ok(());
+                    }
+                    return Err(orbit_common::OrbitError::Execution(format!(
                         "could not write shell completion script: {error}"
-                    ))
-                })
+                    )));
+                }
+                if let Err(error) = output.flush() {
+                    if crate::output::common::pipe::is_broken_pipe(&error) {
+                        return Ok(());
+                    }
+                    return Err(orbit_common::OrbitError::Execution(format!(
+                        "could not write shell completion script: {error}"
+                    )));
+                }
+                Ok(())
             }),
         )
         .into())
