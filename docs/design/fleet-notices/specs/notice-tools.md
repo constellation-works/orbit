@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: orbit.notice.post, close, list and show; the CLI; and the opt-in notice MCP toolset with machine.mcp.toolsets"
-last_validated: 2026-11-30
+last_validated: 2026-12-17
 title: Spec — Notice tools and the notice toolset
 owner: claude
 status: Draft
