@@ -93,10 +93,10 @@ template:
 | `branch` | Yes | Branch to watch. No leading `-` and no spaces. |
 | `threshold` | Yes | Fire once this many uncovered deliveries are pending. 1 through `max_items`. |
 | `max_wait_minutes` | Yes | Also fire when the oldest pending delivery has waited this long. Greater than 0. |
-| `coverage` | Yes | `landed_code_review_v1` or `scoped_security_review_v1`. The security coverage fires at once on a delivery that touches a trust boundary or an unmapped path, without waiting for `threshold` or `max_wait_minutes`. A delivery that only touches low-risk paths mints no security task. |
+| `coverage` | Yes | `landed_code_review_v1` or `scoped_security_review_v1`. Under `scoped_security_review_v1`, the security coverage fires at once on a delivery that touches a trust boundary or an unmapped path, without waiting for `threshold` or `max_wait_minutes`. A delivery that only touches low-risk paths mints no security task. Under `landed_code_review_v1`, `threshold` and `max_wait_minutes` decide when review is due; a `security_policy` adds the risk check in [Ordinary coverage with a security policy](#ordinary-coverage-with-a-security-policy). |
 | `max_items` | No | Deliveries in one batch, oldest first. Default 50, at most 50. |
 | `retries` | No | Extra attempts after one that closed without accepted evidence. Default 0, at most 5. Each retry waits 5 minutes, and the budget ends 24 hours after the batch is frozen. |
-| `security_policy` | No | With `scoped_security_review_v1`, workspace extensions to the built-in path rules: `boundaries` (extra relative globs per trust boundary; `unmapped` is not configurable) and `low_risk_paths` (extra relative globs, used only when no trust boundary matched). Built-in boundaries always win. Changing it leaves the existing consumer held with its debt retained. Settings adoption refuses with `security_policy_changed`. Restore the recorded definition to resume observation with its debt intact; see [recovery guidance](/how-to/recurring-work/#repair-a-delivery-triggered-definition) before moving to a new policy. |
+| `security_policy` | No | Workspace extensions to the built-in path rules: `boundaries` (extra relative globs per trust boundary; `unmapped` is not configurable) and `low_risk_paths` (extra relative globs, used only when no trust boundary matched). Built-in boundaries always win. Accepted with either coverage; see [Ordinary coverage with a security policy](#ordinary-coverage-with-a-security-policy). Changing it leaves the existing consumer held with its debt retained. Settings adoption refuses with `security_policy_changed`. Restore the recorded definition to resume observation with its debt intact; see [recovery guidance](/how-to/recurring-work/#repair-a-delivery-triggered-definition) before moving to a new policy. |
 | `owner_machine` | No | A machine id from `orbit host list`. Default: the workspace's registered owner. |
 
 `orbit auto-task add --deliveries-landed '<JSON>'` takes the same fields and writes the file disabled. Before you enable it, `orbit auto-task show <name> --preview` reports the owner, the proposed baseline and any existing debt without creating a task.
@@ -109,6 +109,21 @@ template:
 `coverage: integrated_qa_v1` is retired. Existing files still load, but `orbit auto-task add` and `update` refuse it. The shipped `delivery-code-review` definition is seeded disabled.
 
 `orbit auto-task recover` and `orbit auto-task reset` repair a stalled delivery consumer. See [Repair a delivery-triggered definition](/how-to/recurring-work/#repair-a-delivery-triggered-definition).
+
+### Ordinary coverage with a security policy
+
+A `security_policy` on `landed_code_review_v1` also classifies each landing by risk. Threshold and max wait still decide when a review is due, and the schedule adds these rules:
+
+- **Due checks.** A pending landing that touches a trust boundary makes review due at once, with reason `security_boundary_triggered`. A pending landing on an unmapped path does the same, with reason `unmapped_security_change`. A landing that only touches low-risk paths does not; it counts toward `threshold` and `max_wait_minutes` as usual.
+- **Exclusions.** A landing with a passed before-PR review certificate keeps its exclusion. It does not count toward `threshold`, is not classified, and cannot make review due at once.
+- **Evidence.** Every batch frozen while the policy is set carries a security scope, including a batch whose landings are all low risk. Its `automation-coverage.json` must carry a `security` object alongside the ordinary review evidence, with:
+  - `base` and `head` equal to the batch's revision range;
+  - `affected_boundaries` equal to the boundaries the batch touches;
+  - exactly one `boundary_evidence` entry per affected boundary, with a status other than `gap`, a non-empty `property` and `supporting_evidence`, and `examined_paths` that cover every changed path classified to that boundary;
+  - `commit_coverage` that matches the batch's commits and their classifications;
+  - no `unresolved_gaps`, and a `decision` of `clean` or `findings_recorded`.
+
+  Settlement refuses evidence that lacks the `security` object with `missing_security_report`.
 
 ## Condition triggers
 
