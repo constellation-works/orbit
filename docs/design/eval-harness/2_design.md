@@ -504,7 +504,8 @@ Filed: ORB-38124 is build-order task 1, the hand-run replay spike listed below. 
 **Q2. Which box owns the evaluation workspace?**
 - (a) `dk-server-2`, beside the workspaces it already owns.
 - (b) `dk-server-1`, which today owns nothing and follows.
-- **Recommendation: (b), if its capacity is otherwise idle between pull windows**, because replay then competes with delivery only when that box is also pulling. This changes the rule that `dk-server-1` owns nothing, so it is Daniel's call. Plugin delivery jobs on a pull follower are untested, so sharing replay across both boxes is not assumed.
+- **Original recommendation (2026-11-14): (b), if its capacity is otherwise idle between pull windows**, because replay then competes with delivery only when that box is also pulling. Plugin delivery jobs on a pull follower are untested, so sharing replay across both boxes is not assumed.
+- **Decision (2026-12-17): (a), `dk-server-2`.** `dk-server-1` is unreachable; the scratch workspace is on `dk-server-2` ([ORB-38124]).
 
 **Q3. Is the `alternative_to` core addition acceptable for bake-off?**
 - (a) Yes: add the relation, lock sharing and the scorecard exclusion (§1.4).
