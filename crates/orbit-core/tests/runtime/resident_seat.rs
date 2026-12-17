@@ -16,11 +16,11 @@ use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
 use orbit_core::app::resident::{
     self, ResidentShiftKeeperDecision as Decision, create_resident_mandate_for_test,
     resident_seat_status_in_tz_for_test, run_resident_shift_keeper_tick_in_tz_for_test,
-    with_next_keeper_opening_audit_interrupt, with_next_keeper_rights_grant_failure,
-    with_next_seat_mandate_control_failure, with_resident_activation_signal_for_test,
-    with_seat_admission_arrival_hook_for_test, with_seat_admission_arrival_signal_for_test,
-    with_seat_admission_for_test, with_seat_admission_probe_for_test,
-    with_seat_control_gap_hook_for_test,
+    unfilled_seat_stall_for_test, with_next_keeper_opening_audit_interrupt,
+    with_next_keeper_rights_grant_failure, with_next_seat_mandate_control_failure,
+    with_resident_activation_signal_for_test, with_seat_admission_arrival_hook_for_test,
+    with_seat_admission_arrival_signal_for_test, with_seat_admission_for_test,
+    with_seat_admission_probe_for_test, with_seat_control_gap_hook_for_test,
 };
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::Run;
@@ -1608,6 +1608,80 @@ fn read_only_seat_recovery_and_control() {
     }
 }
 
+fn stall_reads_recover_pending_seat_control() {
+    for attention in [false, true] {
+        let (_temp, runtime) = keeper_shift_fixture();
+        interrupted_shift(&runtime);
+        assert!(unfilled_seat_stall_for_test(&runtime).unwrap());
+        for (action, expected) in [("pause", false), ("resume", true)] {
+            arm_seat_publication_failure(&runtime);
+            assert!(
+                seat_control(&runtime, action)
+                    .unwrap_err()
+                    .contains("injected staged publication failure")
+            );
+            assert!(seat_control_decision_exists(&runtime));
+            if attention {
+                assert_eq!(!unfilled_stalls(&runtime).is_empty(), expected);
+            } else {
+                assert_eq!(unfilled_seat_stall_for_test(&runtime).unwrap(), expected);
+            }
+            assert!(!seat_control_decision_exists(&runtime));
+            assert_eq!(persisted_seat_paused(&runtime), !expected);
+        }
+    }
+
+    // Attention must recover before scanning active mandates, too.
+    let (_temp, runtime) = keeper_shift_fixture();
+    interrupted_shift(&runtime);
+    strand_seat_control(&runtime, "pause");
+    let response = call(
+        &runtime,
+        "orbit.attention",
+        json!({"kind": ["resident_stalled"]}),
+    )
+    .unwrap();
+    assert!(
+        response["items"].as_array().unwrap().is_empty(),
+        "{response}"
+    );
+    assert!(!seat_control_decision_exists(&runtime));
+}
+
+fn observational_owner_refuses_pending_seat_control() {
+    let (temp, runtime) = keeper_shift_fixture();
+    interrupted_shift(&runtime);
+    let roots = orbit_core::runtime::OrbitRuntimeRoots {
+        global_root: temp.path().join("home/.orbit"),
+        shared_root: temp.path().join("alpha/.orbit"),
+        local_root: temp.path().join("alpha/.orbit"),
+    };
+    let observed = orbit_core::composition::Opening::initialize_observational(
+        &orbit_common::Env::capture(),
+        roots,
+        None,
+    )
+    .unwrap()
+    .into_run()
+    .unwrap();
+    assert!(observed.stored().is_write_free());
+    let lock = runtime
+        .base()
+        .shared_root()
+        .join("state/.resident-seats.json.lock");
+    std::fs::remove_file(&lock).unwrap();
+    assert!(unfilled_seat_stall_for_test(&observed).unwrap());
+    assert!(!lock.exists());
+    strand_seat_control(&runtime, "pause");
+    std::fs::remove_file(&lock).unwrap();
+    let error = unfilled_seat_stall_for_test(&observed)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("resident-seat-control.json"), "{error}");
+    assert!(seat_control_decision_exists(&runtime));
+    assert!(!lock.exists());
+}
+
 /// Failing `resident-seats.json` after the mandate stage must not leave a
 /// readable split. Pause completes on retry. Resume stays paused for a due
 /// cycle until a read finishes the same decision once.
@@ -2209,6 +2283,8 @@ crate::scenario_table!(
     narrowed_hand_opened_mandate_is_not_a_keeper_opening,
     seat_pause_and_resume_keep_the_live_mandate_consistent,
     read_only_seat_recovery_and_control,
+    stall_reads_recover_pending_seat_control,
+    observational_owner_refuses_pending_seat_control,
     failed_seat_publication_keeps_seat_and_mandate_together,
     failed_seat_publication_respects_newer_direct_controls,
     superseded_seat_decisions_do_not_block_recovery,

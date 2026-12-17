@@ -367,6 +367,7 @@ impl ResidentSeats<'_> {
     /// `resident_stalled` attention reading for this workspace's seat when the
     /// keeper could not fill it, including an opening awaiting its grant or audit.
     pub(crate) fn unfilled_seat_stall(&self) -> Result<Option<SeatUnfilledStall>, OrbitError> {
+        self.finish_pending_seat_control()?;
         if self.0.base().role().is_replica() {
             return Ok(None);
         }
