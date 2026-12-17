@@ -2,6 +2,7 @@
 
 use orbit_common::governance::authorization::{
     DASHBOARD_AUTO_DRAIN_AUTO_FIX, DASHBOARD_AUTO_DRAIN_COMPLETE, DASHBOARD_JOB_RUN,
+    GovernedOperation,
 };
 use orbit_types::workflow::{JobRunTrigger, RunCompletion, run_completion};
 use serde_json::Value;
@@ -209,18 +210,14 @@ impl<'a> Command<'a, Value> {
         Self::new(
             Operation::dashboard_read("run", "task-pr-auto-fix-readiness"),
             move |core| {
-                if let Err(denial) =
-                    crate::app::exec::authorize_requirement(core, &DASHBOARD_AUTO_DRAIN_AUTO_FIX)
-                {
+                if let Err(denial) = holds(core, &DASHBOARD_AUTO_DRAIN_AUTO_FIX) {
                     return Ok(serde_json::json!({
                         "authorized": false, "available": false, "reason": "not_authorized",
                         "detail": denial.to_string(), "pr_number": null, "blocker": null,
                         "hold_code": null, "head_sha": null,
                     }));
                 }
-                let completion_done =
-                    crate::app::exec::authorize_requirement(core, &DASHBOARD_AUTO_DRAIN_COMPLETE)
-                        .is_ok();
+                let completion_done = holds(core, &DASHBOARD_AUTO_DRAIN_COMPLETE).is_ok();
                 let mut readiness =
                     super::task_pr_auto_fix_readiness(core.run()?, task_id, completion_done)?;
                 readiness["authorized"] = serde_json::json!(true);
@@ -240,9 +237,7 @@ impl<'a> Command<'a, Result<Value, super::TaskAutoFixError>> {
             Operation::command("run", "task-pr-auto-fix").requires(&DASHBOARD_AUTO_DRAIN_AUTO_FIX),
             move |core| {
                 let task_id = task_id.map_err(OrbitError::InvalidInput)?;
-                let completion_done =
-                    crate::app::exec::authorize_requirement(core, &DASHBOARD_AUTO_DRAIN_COMPLETE)
-                        .is_ok();
+                let completion_done = holds(core, &DASHBOARD_AUTO_DRAIN_COMPLETE).is_ok();
                 Ok(super::start_task_pr_auto_fix(
                     core.run()?,
                     task_id,
@@ -296,6 +291,19 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, super::EscalationTriageSubmitE
             },
         )
     }
+}
+
+/// Whether the caller holds `governed`, decided as a row-free nested command
+/// so the refusal keeps the caller's own typed form and nothing is recorded.
+fn holds(core: &crate::Core, governed: &'static GovernedOperation) -> Result<(), OrbitError> {
+    super::exec(
+        core,
+        Command::new(
+            Operation::dashboard_read("run", "task-pr-auto-fix-authority").requires(governed),
+            |_| Ok(()),
+        ),
+    )
+    .map(|_| ())
 }
 
 /// Project a run-list page: each run with its pipeline state, its tasks and
