@@ -43,9 +43,11 @@
 #   partition, so tasks are partitioned by crew, at most five per partition.
 #
 # There is no apply step. Each triager records its decision through
-# `orbit.task.block_triage`, which writes one comment, one decision request
-# and one `pilot_warning_triaged` history marker; historical routine member
-# settlement read that marker, never the agent's final message.
+# `orbit.task.block_triage`, which writes one comment and one
+# `pilot_warning_triaged` history marker, and opens a new pilot decision
+# request only when no plugin decision is already open on the task;
+# historical routine member settlement read that marker, never the agent's
+# final message.
 
 schemaVersion: 2
 kind: Job
