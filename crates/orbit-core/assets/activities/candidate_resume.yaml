@@ -48,12 +48,15 @@ spec:
     its own dirty checkout, while idempotent owner receipts record the
     resume once and stale or mismatched claim authority remains refused. A
     claimed call carrying no candidate, or an unbound invocation (such as a
-    standalone harness), writes nothing. The
-    owner has already retired a discarded one (`candidate_discarded`/
-    `discarded`), one whose spec changed (`spec_changed`) and a host-local
+    standalone harness), writes nothing. The owner has already refused an
+    admission-discarded offer (`discarded`), one whose spec changed
+    (`spec_changed`) and a host-local
     one offered to another machine (`not_durable`), recording that typed
     `fresh` refusal at claim-admission time with no run id, since no leaf
-    run started, so none of those checks runs here. A claimed leaf given neither
+    run started, so none of those checks runs here. The admission refusal
+    uses `discarded` as its `fresh_reason_code`; an owner-local resume
+    records its own discard refusal separately as `candidate_discarded`
+    under its run id. A claimed leaf given neither
     `candidate` nor `claim_repair` returns `fresh` with `no_candidate`
     and writes no event. A candidate missing from this object store
     is fetched from `origin`: from its `durable_ref` when its leaf carried
