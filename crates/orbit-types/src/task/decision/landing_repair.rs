@@ -37,8 +37,11 @@ pub struct LandingRepairEvidence {
     pub claim_id: String,
     /// The machine that executed the stopped claim.
     pub machine_id: String,
-    /// The failed candidate head commit SHA.
+    /// The head commit SHA evaluated by the failed check, when observed.
     pub failed_head_sha: String,
+    /// The original candidate retained for replay, when distinct from the checked head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preserved_head_sha: Option<String>,
     /// The candidate's source branch.
     pub branch: String,
     /// The leaf run that produced the failed candidate, when known.
@@ -412,7 +415,12 @@ fn resume_matches_requeue(
     resume: &CandidateResumeDecision,
     requeue: &LandingRepairEvidence,
 ) -> bool {
-    if resume.source_head_sha != requeue.failed_head_sha {
+    if resume.source_head_sha
+        != requeue
+            .preserved_head_sha
+            .as_deref()
+            .unwrap_or(&requeue.failed_head_sha)
+    {
         return false;
     }
     if let Some(handoff_id) = resume.source_handoff_id.as_deref()

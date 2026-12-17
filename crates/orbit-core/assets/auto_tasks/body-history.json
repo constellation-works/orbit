@@ -3321,6 +3321,56 @@
         "## Record the run",
         "## Rules and command surfaces"
       ],
+      "digest": "51bcb05b2a1a8269a03dadd3e06e11435f9c3475ec6c061de111cbb5c13431a1",
+      "revision": "5bdd3fc1c08d14b09204e2c99ba14344cda99ed0",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 7 * * 1"
+        },
+        "tags": [
+          "escape-to-guard",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Classify unclassified and absent escapes",
+        "## Cluster by nature, escape, layer and mechanism",
+        "## File remedies for clusters at the bar",
+        "## Follow up earlier remedies",
+        "## Record the run",
+        "## Rules and command surfaces"
+      ],
+      "digest": "54f7945086c89f47362c358f183ae43b61b7b22989d2a787df8c3a98beac5eab",
+      "revision": "02995460f42f882c586b2305088ec205afe60f1a",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 7 * * 1"
+        },
+        "tags": [
+          "escape-to-guard",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Classify unclassified and absent escapes",
+        "## Cluster by nature, escape, layer and mechanism",
+        "## File remedies for clusters at the bar",
+        "## Follow up earlier remedies",
+        "## Record the run",
+        "## Rules and command surfaces"
+      ],
       "digest": "5f450445373d4890071e8c8b89c52ad3990c62837c30f2c7121597cc6be87f60",
       "revision": "ccaefd0362f7349dbacbb3901b3c990a8ba614d4",
       "settings": {
@@ -3448,6 +3498,31 @@
       ],
       "digest": "d9cb7a3bf15fe19161a97bddd43e5150ed3db8edcfb23c89752b789bb9d1c10e",
       "revision": "dd80c010afa6ca947ff080c0f3da28522dedd1b9",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 7 * * 1"
+        },
+        "tags": [
+          "escape-to-guard",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Classify unclassified and absent escapes",
+        "## Cluster by nature, escape, layer and mechanism",
+        "## File remedies for clusters at the bar",
+        "## Follow up earlier remedies",
+        "## Record the run",
+        "## Rules and command surfaces"
+      ],
+      "digest": "dccba22ae7213773420dd6ab6ee4510bdd4288db5cef106c91555e390adebcbb",
+      "revision": "a9e84a6b70c7e9ff19430449cd983e3c82501e38",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",
@@ -5671,6 +5746,32 @@
       ],
       "digest": "89621fd29d4cc010a5935276b79baae17000a11d958f9a0ff9d5621667934274",
       "revision": "ece2cce0fa66cdec8e5bf16d30cfd813df4bc1a6",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 3 15 * *"
+        },
+        "tags": [
+          "qa-full-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## File one surface-QA task per area",
+        "## File the roll-up",
+        "## Finish",
+        "## Inventory the user-facing surface",
+        "## Partition into bounded areas",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
+      "digest": "95d3e5f043d152276e4dfc512b2f7cf993628f63fb139002b722e1356c991375",
+      "revision": "b51e7e9a157a5ed691271ddf3f73b14cbdffde62",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",

@@ -1109,10 +1109,15 @@ fn a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_b
         producing_run = next;
     }
 
+    let checked_sha = "abcdef0123456789abcdef0123456789abcdef01";
+    let mut refusal: Value =
+        serde_json::from_str(&owner_landing_refusal(&reason(4), "budget-sentinel")).unwrap();
+    refusal["observation"]["pr"] =
+        json!({"state": "collected", "head": {"state": "collected", "value": checked_sha}});
     let exhausted_handoff = owner.stop_landing(
         &task,
         HandoffLandingStep::StopForRequeue,
-        &owner_landing_refusal(&reason(4), "budget-sentinel"),
+        &refusal.to_string(),
     );
     assert_eq!(owner.claim_phase(&stopped), "failed");
     assert_eq!(owner.pair.owner_status(&task), "blocked");
@@ -1142,7 +1147,11 @@ fn a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_b
         .expect("typed landing_repair_exhausted decision");
     assert_eq!(exhausted.handoff_id, exhausted_handoff);
     assert_eq!(exhausted.claim_id, stopped);
-    assert_eq!(exhausted.failed_head_sha, blocked_candidate);
+    assert_eq!(exhausted.failed_head_sha, checked_sha);
+    assert_eq!(
+        exhausted.preserved_head_sha.as_deref(),
+        Some(blocked_candidate.as_str())
+    );
     assert_eq!(
         exhausted.producing_run_id.as_deref(),
         Some(producing_run.as_str())

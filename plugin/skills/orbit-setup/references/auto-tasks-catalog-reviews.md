@@ -108,6 +108,10 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   `qa-full-sweep` and `no-diff-expected`, at `hard` complexity or below, no
   pinned crew.
 
+  The area-task filing payload omits `crew`, so runtime policy may store a
+  compatible, automatically selected crew. Area tasks remain portable because
+  the coordinator does not pin a crew or add an `os:` tag.
+
   Each area tester builds that commit and exercises the area through its real
   boundaries in disposable roots, recording every scenario as `PASS`, `FAIL`,
   `BLOCKED` or `NOT_RUN` in a resumable `qa-progress.json`; a check needing a
@@ -125,7 +129,8 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   any task in its claimed workspace; `review-*` artifact reads stay limited to
   the claimed task. The roll-up still requires owner-local evidence by policy,
   so preparation records `required_machine` and only the owning machine runs
-  it. Area tasks stay portable: no crew, no `os:` tag.
+  it. The roll-up filing payload also omits `crew` and has no `os:` tag; its
+  owner-local routing comes from that evidence contract.
 
   If open area tasks or roll-ups belong to another coordinator, even at the
   same SHA, the coordinator records their IDs and finishes without filing or

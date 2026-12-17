@@ -702,9 +702,8 @@ impl TaskCoordination {
             ));
         }
         let (old, mut attempt) = self.live_attempt(auth, handoff_id)?;
-        let displayed = orbit_common::security::redaction::redact_all(
-            LandingStopEvidence::parse(reason).operator_reason(),
-        );
+        let evidence = LandingStopEvidence::parse(reason);
+        let displayed = orbit_common::security::redaction::redact_all(evidence.operator_reason());
         attempt.state = LandingAttemptState::Stopped;
         attempt.evidence = Some(reason.to_string());
         attempt.updated_at = Utc::now();
@@ -714,7 +713,8 @@ impl TaskCoordination {
         params.status_note = Some(displayed.clone());
         params.status_event = Some("landing_stopped".into());
         if disposition == LandingStopDisposition::Requeue {
-            return self.requeue_landing_repair(auth, state, &displayed, params, effects);
+            return self
+                .requeue_landing_repair(auth, state, &displayed, &evidence, params, effects);
         }
         if disposition == LandingStopDisposition::Hold {
             return Ok(LandingStop::Stopped);
@@ -765,6 +765,7 @@ impl TaskCoordination {
         auth: &ClaimInvocation,
         state: &ClaimInspection,
         displayed: &str,
+        evidence: &LandingStopEvidence,
         params: &mut TaskCoordinationCommitParams,
         effects: &mut ClaimCommitEffects,
     ) -> Result<LandingStop, OrbitError> {
@@ -807,11 +808,22 @@ impl TaskCoordination {
         });
         let events = self.boundary.read_bundle_lightweight(&auth.task_id)?.events;
         let spent = landing_repairs_spent(events.iter().map(|event| event.event_type.as_str()));
+        let checked_head = match evidence {
+            LandingStopEvidence::OwnerRefusal(refusal) => refusal
+                .observation
+                .pointer("/pr/head/value")
+                .and_then(serde_json::Value::as_str)
+                .filter(|head| is_full_commit_id(head)),
+            _ => None,
+        }
+        .unwrap_or(&candidate.candidate.commit);
         let repair_evidence = orbit_types::task::LandingRepairEvidence {
             handoff_id: accepted.handoff_id.clone(),
             claim_id: state.claim.claim_id.clone(),
             machine_id: state.claim.executed_on.machine_id.clone(),
-            failed_head_sha: candidate.candidate.commit.clone(),
+            failed_head_sha: checked_head.to_string(),
+            preserved_head_sha: (checked_head != candidate.candidate.commit)
+                .then(|| candidate.candidate.commit.clone()),
             branch: candidate.source_branch.clone(),
             producing_run_id,
             pull_request,

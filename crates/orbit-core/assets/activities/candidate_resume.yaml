@@ -37,26 +37,38 @@ spec:
     and `repair` carries the trigger and output the implementer repairs from.
     Every owner-local outcome with a candidate is written to the task
     history as a `candidate_resume` event naming the source run and SHA.
-    A bound claimed leaf evaluating the offered candidate records the same
-    way: its outcome is verified against the owner's bound claim and run,
-    and the runtime stamps the bound run, claim and machine ids before it
-    is written. A claimed call carrying no candidate, or an unbound
-    invocation (such as a standalone harness), writes nothing. The owner
-    has already retired a discarded one, one whose spec changed and one
-    this host cannot fetch, recording that typed `fresh` refusal at
-    claim-admission time with no run id, since no leaf run started, so
-    none of those checks runs here. A candidate the owner's landing
-    stopped resumes as `resumed_repaired` with trigger `landing` when it
-    applied cleanly (`conflict` with `conflicting_paths` when it did not),
-    and its history decision marks `landing_repair`. A candidate missing
-    from this object store is fetched from `origin`: from its
-    `durable_ref` when its leaf carried it to one, else from its branch.
-    A clean merge
+    A bound claimed leaf evaluates the candidate its admission kept: only
+    an offer without a fresh reason reaches it, and the leaf records the
+    proven outcome the same way, verified against the owner's bound claim
+    and run, with the runtime stamping the bound run, claim and machine
+    ids before it is written. A claimed call carrying no candidate, or an
+    unbound invocation (such as a standalone harness), writes nothing. The
+    owner has already retired a discarded one (`candidate_discarded`/
+    `discarded`), one whose spec changed (`spec_changed`) and a host-local
+    one offered to another machine (`not_durable`), recording that typed
+    `fresh` refusal at claim-admission time with no run id, since no leaf
+    run started, so none of those checks runs here. A claimed leaf given neither
+    `candidate` nor `claim_repair` returns `fresh` with `no_candidate`
+    and writes no event. A candidate missing from this object store
+    is fetched from `origin`: from its `durable_ref` when its leaf carried
+    it to one, else from its branch. When neither yields the commit, the
+    bound leaf records `fresh` with `candidate_missing` under its own run
+    id. A regular kept candidate the owner's landing stopped still applies
+    here: a conflict resumes as `resumed_repaired` with trigger `conflict`
+    (with `conflicting_paths`), a clean apply as `resumed_repaired` with
+    trigger `landing`, and an already-present one as `fresh` with
+    `already_on_base`, each decision marking `landing_repair`. The
+    distinct `claim_repair` input, the candidate an owner's landing stopped
+    on a base conflict or stale base, instead fails the leaf when it cannot
+    be restored; otherwise it is always `resumed_repaired`: trigger
+    `landing` when it applied cleanly or its changes are already present,
+    and `conflict` with `conflicting_paths` when it did not. A clean merge
+    of an ordinary completed claimed candidate, one with no landing stop,
     is `resumed_repaired` with trigger `continuation` (`review` when the
     before-PR review refused it): the claimed implementer runs and the
-    leaf's own validation judges the result. That includes a candidate whose
-    stop came at completion (`complete_pr` or later): its implementer runs
-    too. When the leaf adopts its branch (`reused_branch`) while the pull
+    leaf's own validation judges the result. That includes a completed
+    candidate whose stop came at completion (`complete_pr` or later)
+    without a landing stop: its implementer runs too. When the leaf adopts its branch (`reused_branch`) while the pull
     request is open at exactly its head, `pr_open` reuses that pull request.
     Only an owner-local run resumes a completed candidate as `resumed_carried`.
     When the candidate's leaf was cancelled or interrupted inside a review
