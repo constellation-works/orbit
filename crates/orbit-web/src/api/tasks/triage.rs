@@ -20,8 +20,11 @@ use crate::state::run_read;
 ///
 /// Requires the operator session, like every dashboard run submission. A
 /// task that does not currently qualify, or a replica checkout, is a `409`
-/// whose `code` names the reason; nothing is submitted. An unreadable
-/// pilot record is a runtime error, not a refusal. A task qualifies while
+/// whose `code` names the reason; nothing is submitted. A referenced pilot
+/// audit that cannot be loaded is a runtime error, not a refusal; a
+/// recognized malformed inline receipt on an otherwise readable `proposed`
+/// task is instead a `409` `task_triage_not_held` refusal, because its
+/// parse error leaves no warning audit to hold. A task qualifies while
 /// it is `proposed` and its latest task-pilot assessment holds on a warning
 /// finding, unless that assessment already has its triage marker, an
 /// operator's task-pilot admission decision on it, or a live triage run
