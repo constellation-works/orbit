@@ -1698,6 +1698,103 @@ fn seed_clock_stop(runtime: &Run, mandate_id: &str, at: DateTime<Utc>) {
     );
 }
 
+fn standalone_request_holder_is_resolved_without_counting_other_requests() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(root.path());
+    let (mandate, _) = mandate_with_watched(&runtime);
+    let holder = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "unrelated request holder".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let now = Utc::now();
+    seed_cycle_grant(&runtime, &mandate, now - Duration::days(3), "rcy-request");
+    let old = seed_agent_decision_request(
+        &runtime,
+        &holder,
+        now - Duration::days(2),
+        now + Duration::days(1),
+        "Outside window",
+    );
+    let unrelated = seed_agent_decision_request(
+        &runtime,
+        &holder,
+        now - Duration::hours(2),
+        now + Duration::days(1),
+        "Unrelated",
+    );
+    let selected =
+        seed_agent_decision_request(&runtime, &holder, now, now + Duration::days(1), "Selected");
+    let record = |task: &str, decision: &str| {
+        json!({
+            "kind": "resident.request", "schema": 1, "mandate": mandate,
+            "cycle": "rcy-request", "id": "q1", "decision_request": decision,
+            "task": task, "class": "architecture", "question": "Which schema?",
+            "recommended": "a", "blocking": false, "blocks": []
+        })
+    };
+    for (index, (task, decision)) in [
+        (&holder[..], &old.id[..]),
+        (&holder, &selected.id),
+        ("ORB-99999", "missing"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        seed_comment(
+            &runtime,
+            &mandate,
+            now + Duration::seconds(index as i64),
+            "system",
+            &record(task, decision).to_string(),
+        );
+    }
+    let assert_report = |report: &Value| {
+        for section in [&report["mandates"][0], &report["totals"]] {
+            let escalations = &section["escalations"];
+            assert_eq!(escalations["count"], 1, "{report}");
+            assert_eq!(escalations["open"], 1, "{report}");
+            assert_eq!(escalations["requests"], json!([selected.id]), "{report}");
+            assert!(
+                !escalations["requests"].to_string().contains(&unrelated.id),
+                "{report}"
+            );
+        }
+        assert!(
+            report["mandates"][0]["references"]["unreachable"]
+                .to_string()
+                .contains("ORB-99999"),
+            "{report}"
+        );
+    };
+    let since = (now - Duration::days(1)).to_rfc3339();
+    assert_report(&metrics(&runtime, json!({"since": since})));
+    let checkpoint = json!({
+        "kind": "resident.checkpoint", "schema": 1, "mandate": mandate,
+        "cycle": "rcy-request", "run_id": "jrun-request", "crew": "sol", "recovery_of": null,
+        "wake": {"reasons": ["heartbeat"], "digest": format!("sha256:{}", "0".repeat(64))},
+        "authority": {"rights": ["promote"], "observe_only": false, "narrowed_by": null},
+        "actions": [], "decisions": [], "requests": [{
+            "id": "q1", "decision_request": selected.id, "task": holder, "blocking": false
+        }],
+        "notes": "", "next_wake": {"reason": "heartbeat", "not_before": "2030-01-01T00:00:00Z"},
+        "continuity": "off", "outcome": "progress", "error": null, "probe": false
+    });
+    seed_comment(
+        &runtime,
+        &mandate,
+        now + Duration::seconds(4),
+        "system",
+        &checkpoint.to_string(),
+    );
+    assert_report(&metrics(&runtime, json!({"since": since})));
+}
+
 fn escalation_buckets_sum_to_count_and_per_human_day_uses_window_days() {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = runtime_at(root.path());
@@ -2329,6 +2426,7 @@ crate::scenario_table!(
     ended_mandate_bounds_active_days_by_its_end,
     interventions_and_escalations_outside_active_span_are_excluded,
     escalation_buckets_sum_to_count_and_per_human_day_uses_window_days,
+    standalone_request_holder_is_resolved_without_counting_other_requests,
     human_stop_and_takeover_count_once_while_wake_and_system_stop_do_not,
     custom_human_actor_control_counts_but_agent_and_system_controls_do_not,
     automated_and_decision_answer_writes_are_not_manual_interventions,

@@ -442,19 +442,18 @@ fn measure_escalations(
     let (comments, timed_checkpoints) = records;
     let (span_start, span_end) = span;
     // --- Escalation load ------------------------------------------
-    let mut resident_request_ids: BTreeSet<String> = BTreeSet::new();
+    let mut resident_requests = BTreeSet::new();
     for (_, checkpoint) in timed_checkpoints {
         for request in &checkpoint.requests {
-            resident_request_ids.insert(request.decision_request.clone());
+            resident_requests.insert((request.task.clone(), request.decision_request.clone()));
         }
     }
     for comment in comments {
         if let Ok(ResidentComment::Request(request)) = ResidentComment::parse(&comment.message) {
-            resident_request_ids.insert(request.decision_request.clone());
+            resident_requests.insert((request.task, request.decision_request));
         }
     }
-    // Escalation tasks: tasks related to the assignment, plus every task
-    // a checkpoint or request record names.
+    // Agent requests on watched and related tasks count implicitly.
     let mut escalation_task_ids: BTreeSet<String> = watched.clone();
     for other in task::list_task_metadata(rt.stored())? {
         if other
@@ -465,19 +464,21 @@ fn measure_escalations(
             escalation_task_ids.insert(other.id.to_string());
         }
     }
-    for (_, checkpoint) in timed_checkpoints {
-        for request in &checkpoint.requests {
-            escalation_task_ids.insert(request.task.clone());
-        }
-    }
-    for id in &escalation_task_ids {
+    // Explicitly named holders are read for the named request only; their
+    // other agent requests do not become associated with this mandate.
+    let holder_ids: BTreeSet<_> = escalation_task_ids
+        .iter()
+        .cloned()
+        .chain(resident_requests.iter().map(|(task, _)| task.clone()))
+        .collect();
+    for id in &holder_ids {
         if id != task_id && !references.contains_key(id) {
             references.insert(id.clone(), metrics_reference(rt.stored(), id)?);
         }
     }
     let mut escalations: Vec<orbit_types::task::DecisionRequest> = Vec::new();
     let mut seen_requests: BTreeSet<String> = BTreeSet::new();
-    for id in &escalation_task_ids {
+    for id in &holder_ids {
         let requests = match references.get(id) {
             None | Some(MetricsReference::Local) => task::get_task_decision_requests(rt, id)?,
             // A foreign task's requests come from its owner-read record
@@ -488,7 +489,7 @@ fn measure_escalations(
             Some(MetricsReference::Unreachable { .. }) => continue,
         };
         for request in requests {
-            let resident_raised = resident_request_ids.contains(&request.id)
+            let resident_raised = resident_requests.contains(&(id.clone(), request.id.clone()))
                 || request.gate == orbit_types::task::DecisionGate::AgentRequest
                     && escalation_task_ids.contains(&request.task_id)
                     && request.task_id != task_id;
