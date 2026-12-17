@@ -4,13 +4,14 @@ use orbit_types::workflow::ObservedEvidence;
 use std::cell::OnceCell;
 
 use super::candidate::{
-    SettlementStage, delivery_merge, delivery_target_branch, settlement_candidate,
-    settlement_candidate_with_claims,
+    SettlementStage, delivery_merge, delivery_merge_checked, delivery_target_branch,
+    settlement_candidate, settlement_candidate_with_claims,
 };
 use super::model::{
     BacklogDelivery, ExternalMergeSettlement, LandedPullRequest, SETTLEABLE_STATUSES,
 };
-use super::persistence::{write_settlement, write_settlement_as};
+use super::persistence::{record_sweep_refusal, write_settlement_as, write_settlement_checked};
+use super::refusal::SweepMergeError;
 use super::{candidate, refusal};
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
@@ -47,7 +48,7 @@ pub fn settle_externally_merged_tasks(
                 task,
                 &carried,
                 &[],
-                SettlementStage::PostMerge,
+                SettlementStage::PostMergeSweep,
                 &mut claims_cache,
             ) {
                 candidates.push(candidate);
@@ -64,14 +65,37 @@ pub fn settle_externally_merged_tasks(
     let authors = OnceCell::new();
     let mut settled = Vec::new();
     for candidate in candidates {
-        match delivery_merge(rt, &candidate, &merged, &authors).and_then(|landing| {
-            landing
-                .map(|landing| write_settlement(rt, &candidate, &landing))
-                .transpose()
-        }) {
+        let outcome =
+            delivery_merge_checked(rt, &candidate, &merged, &authors).and_then(|landing| {
+                landing
+                    .map(|landing| write_settlement_checked(rt, &candidate, &landing))
+                    .transpose()
+            });
+        match outcome {
             Ok(Some(settlement)) => settled.push(settlement),
             Ok(None) => {}
-            Err(error) => tracing::warn!(
+            Err(SweepMergeError::Refused { refusal, error }) => {
+                if let Err(record_error) =
+                    record_sweep_refusal(rt.stored(), &candidate.task, &refusal)
+                {
+                    tracing::warn!(
+                        target: "orbit.core.external_merge",
+                        task_id = %candidate.task.id,
+                        error = %record_error,
+                        "could not record external-merge settlement refusal"
+                    );
+                }
+                tracing::warn!(
+                    target: "orbit.core.external_merge",
+                    task_id = %candidate.task.id,
+                    pr = refusal.pull_request,
+                    head_sha = %refusal.head_sha,
+                    code = refusal.code.as_str(),
+                    error = %error,
+                    "could not settle a task from its merged delivery pull request"
+                );
+            }
+            Err(SweepMergeError::Other(error)) => tracing::warn!(
                 target: "orbit.core.external_merge",
                 task_id = %candidate.task.id,
                 error = %error,

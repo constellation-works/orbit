@@ -2,8 +2,9 @@ mod landing;
 mod refresh;
 
 pub(super) use landing::{
-    delivers_candidate, delivery_merge, names_delivery, recorded_pull_requests,
-    revoked_handoff_unmerged, settlement_authors, settlement_hold, stopped_publication_mismatch,
+    delivers_candidate, delivery_merge, delivery_merge_checked, names_delivery,
+    recorded_pull_requests, revoked_handoff_unmerged, settlement_authors, settlement_hold,
+    settlement_hold_detail, stopped_publication_mismatch,
 };
 pub(crate) use refresh::delivery_target_branch;
 pub(super) use refresh::{

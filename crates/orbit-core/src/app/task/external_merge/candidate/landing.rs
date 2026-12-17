@@ -16,11 +16,20 @@ use super::refresh::{
 use crate::app::task;
 use crate::app::task::external_merge::model::BacklogDelivery;
 use crate::app::task::external_merge::persistence::owner_publication_revision;
+use crate::app::task::external_merge::refusal::{
+    MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError,
+};
 use crate::app::task::{TaskPublicationPort, TaskReviewPort, TaskRunReadPort};
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest};
+
+/// Typed hold reason returned by [`settlement_hold_detail`].
+pub(in crate::app::task::external_merge) struct SettlementHold {
+    pub(in crate::app::task::external_merge) code: MergeSettlementRefusalCode,
+    pub(in crate::app::task::external_merge) message: String,
+}
 
 /// The delivery identities, or none when they cannot be read: only
 /// recorded claim and accepted handoff pull requests then prove
@@ -97,6 +106,18 @@ pub(in crate::app::task::external_merge) fn delivery_merge(
     merged: &[MergedPullRequest],
     authors: &OnceCell<Vec<String>>,
 ) -> Result<Option<DeliveryLanding>, OrbitError> {
+    delivery_merge_checked(rt, candidate, merged, authors).map_err(SweepMergeError::into_error)
+}
+
+/// Like [`delivery_merge`], retaining structured refusal details for merged
+/// delivery pull requests that could not be verified so the owner sweep can
+/// record them on the task.
+pub(in crate::app::task::external_merge) fn delivery_merge_checked(
+    rt: &Run,
+    candidate: &Candidate,
+    merged: &[MergedPullRequest],
+    authors: &OnceCell<Vec<String>>,
+) -> Result<Option<DeliveryLanding>, SweepMergeError> {
     let task = &candidate.task;
     let recorded = candidate.pr_numbers();
     let mut matching = merged
@@ -133,10 +154,10 @@ pub(in crate::app::task::external_merge) fn delivery_merge(
         && let Some(proof) = crate::app::port::TaskJob(rt).stopped_publication_identity(task)?
     {
         let number = proof.number.parse::<u64>().map_err(|_| {
-            crate::app::task::external_merge::refusal::refused(
+            SweepMergeError::other(crate::app::task::external_merge::refusal::refused(
                 &task.id,
                 "publication PR number is invalid",
-            )
+            ))
         })?;
         let Some(merged) = matching.find(|merged| {
             merged.pull.number == number
@@ -187,19 +208,40 @@ pub(in crate::app::task::external_merge) fn delivery_merge(
                 owner_revision: None,
                 refreshed_from: Some(verified_from.to_string()),
             })),
-            Err(error) => Err(crate::app::task::external_merge::refusal::refused(
-                &task.id,
-                &format!(
+            Err(error) => {
+                let reason = format!(
                     "pull request #{number} merged, but its refreshed head could not be verified: {error}"
-                ),
-            )),
+                );
+                Err(SweepMergeError::refused(
+                    &task.id,
+                    MergeSettlementRefusal {
+                        code: MergeSettlementRefusalCode::UnverifiedMergedHead,
+                        pull_request: number,
+                        head_sha: merged.head_sha.clone(),
+                        merge_commit: Some(merged.merge_commit.clone()),
+                        reason,
+                    },
+                ))
+            }
         };
     }
     if candidate.interrupted_completion {
-        return Err(crate::app::task::external_merge::refusal::refused(
-            &task.id,
-            "the interrupted run's publication could not be authenticated",
-        ));
+        let reason = "the interrupted run's publication could not be authenticated".to_string();
+        return Err(match matching.next() {
+            Some(merged) => SweepMergeError::refused(
+                &task.id,
+                MergeSettlementRefusal {
+                    code: MergeSettlementRefusalCode::UnverifiedMergedHead,
+                    pull_request: merged.pull.number,
+                    head_sha: merged.head_sha.clone(),
+                    merge_commit: Some(merged.merge_commit.clone()),
+                    reason,
+                },
+            ),
+            None => SweepMergeError::other(crate::app::task::external_merge::refusal::refused(
+                &task.id, &reason,
+            )),
+        });
     }
     Ok(matching
         .filter(|merged| {
@@ -307,12 +349,32 @@ pub(in crate::app::task::external_merge) fn settlement_hold(
     revoked: Option<&RevokedHandoff>,
     observed: &[ObservedEvidence],
 ) -> Option<String> {
+    settlement_hold_detail(rt, task_id, status, revoked, observed).map(|hold| hold.message)
+}
+
+/// Like [`settlement_hold`], also returning the typed refusal code so the
+/// sweep can classify unmet-criteria holds separately from other holds.
+pub(in crate::app::task::external_merge) fn settlement_hold_detail(
+    rt: &Run,
+    task_id: &str,
+    status: TaskStatus,
+    revoked: Option<&RevokedHandoff>,
+    observed: &[ObservedEvidence],
+) -> Option<SettlementHold> {
     let task = match task::get_task(rt.stored(), task_id) {
         Ok(task) => task,
-        Err(error) => return Some(error.to_string()),
+        Err(error) => {
+            return Some(SettlementHold {
+                code: MergeSettlementRefusalCode::SettlementRefused,
+                message: error.to_string(),
+            });
+        }
     };
     if let Err(error) = crate::app::task::ensure_post_deploy_criteria_met(rt.stored(), &task) {
-        return Some(error.to_string());
+        return Some(SettlementHold {
+            code: MergeSettlementRefusalCode::SettlementRefused,
+            message: error.to_string(),
+        });
     }
     let blocked_recovery =
         (revoked.is_none() && status == TaskStatus::Blocked).then(|| BlockedRecoveryContext {
@@ -325,12 +387,16 @@ pub(in crate::app::task::external_merge) fn settlement_hold(
     let history = match task::get_task_history(rt.stored(), task_id) {
         Ok(history) => history,
         Err(error) => {
-            return Some(match revoked {
+            let message = match revoked {
                 Some(revoked) => format!(
                     "held for review: unreadable task history: {error}; {}",
                     recover_handed_off_claim_hint(&revoked.claim_id, "blocked", "to diagnose")
                 ),
                 None => format!("held for review: unreadable task history: {error}"),
+            };
+            return Some(SettlementHold {
+                code: MergeSettlementRefusalCode::SettlementRefused,
+                message,
             });
         }
     };
@@ -358,7 +424,10 @@ pub(in crate::app::task::external_merge) fn settlement_hold(
             crate::app::port::TaskJob(rt).delivery_run_authorized_completion(task_id),
             Ok(false)
         );
-    (!operator_merged).then_some(hold)
+    (!operator_merged).then_some(SettlementHold {
+        code: MergeSettlementRefusalCode::UnmetCriteriaHeld,
+        message: hold,
+    })
 }
 
 fn recover_handed_off_claim_hint(claim_id: &str, primary_status: &str, detail: &str) -> String {

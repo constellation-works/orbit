@@ -1032,6 +1032,146 @@ fn a_stopped_publication_merged_with_a_commit_beyond_its_base_does_not_settle() 
     );
 }
 
+fn an_unverified_merged_head_records_refusal_once_and_raises_clearable_attention() {
+    use orbit_core::app::attention;
+    use orbit_core::app::task::{
+        MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal, MergeSettlementRefusalCode,
+    };
+    use orbit_core::composition::core_for_command;
+
+    let query_attention = |runtime: &orbit_core::runtime::Run, task_id: &str| -> Value {
+        let map: serde_json::Map<String, Value> = serde_json::from_value(json!({
+            "kind": "merge_settlement_refused",
+            "task": task_id,
+        }))
+        .unwrap();
+        let attention::Outcome::Envelope(response) = attention::exec(
+            &core_for_command(runtime.clone()),
+            attention::Command::Query(attention::Input::new(map)),
+        )
+        .unwrap() else {
+            panic!("expected attention envelope");
+        };
+        assert_eq!(response["degraded"], json!([]), "{response}");
+        response
+    };
+    let refusal_entries =
+        |runtime: &orbit_core::runtime::Run, task_id: &str| -> Vec<MergeSettlementRefusal> {
+            task::get_task_history(runtime.stored(), task_id)
+                .unwrap()
+                .into_iter()
+                .filter(|entry| entry.event == MERGE_SETTLEMENT_REFUSED_EVENT)
+                .map(|entry| {
+                    serde_json::from_str::<MergeSettlementRefusal>(
+                        entry.note.as_deref().expect("refusal note"),
+                    )
+                    .expect("valid MergeSettlementRefusal JSON")
+                })
+                .collect()
+        };
+
+    // A stopped publication in `review` merged after a hand-pushed repair commit:
+    // the sweep refuses, records the refusal once per (reason, head), and raises
+    // one attention item whose next step reviews the merged head.
+    let (mut f, checkout, _) = escalated_completion_fixture();
+    f.source.state = JobRunState::Success;
+    super::published_owner::save_run(&f, &f.source);
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Review),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    refresh_from_advanced_base(&f, &checkout);
+    std::fs::write(checkout.join("captain-fix.txt"), "hand repair\n").unwrap();
+    git(&checkout, &["add", "captain-fix.txt"]);
+    git(&checkout, &["commit", "-qm", "Captain repair commit"]);
+    let foreign = git(&checkout, &["rev-parse", "HEAD"]);
+    squash_merged_at(&mut f, &checkout, &foreign);
+
+    assert!(
+        task::settle_externally_merged_tasks(&f.runtime)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::Review
+    );
+    let entries = refusal_entries(&f.runtime, &f.task);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    let recorded = &entries[0];
+    assert_eq!(
+        recorded.code,
+        MergeSettlementRefusalCode::UnverifiedMergedHead
+    );
+    assert_eq!(recorded.pull_request, 17);
+    assert_eq!(recorded.head_sha, foreign);
+    assert!(
+        recorded
+            .reason
+            .contains("pull request #17 merged, but its refreshed head could not be verified"),
+        "{recorded:?}"
+    );
+
+    let envelope = query_attention(&f.runtime, &f.task);
+    let items = envelope["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{envelope}");
+    let item = &items[0];
+    assert_eq!(item["kind"], "merge_settlement_refused");
+    assert_eq!(item["refs"]["task_id"], f.task);
+    assert_eq!(item["refs"]["pr_number"], "17");
+    assert_eq!(item["detail"]["code"], "unverified_merged_head");
+    assert_eq!(item["detail"]["head_sha"], foreign);
+    assert!(
+        item["reason"]
+            .as_str()
+            .unwrap()
+            .contains("refreshed head could not be verified"),
+        "{item}"
+    );
+    assert_eq!(item["next"]["command"], "gh pr view 17");
+    assert!(
+        item["next"]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Review merged PR #17"),
+        "{item}"
+    );
+    assert!(
+        item["next"]["also"].as_array().unwrap().iter().any(|alt| {
+            alt["command"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(&format!("task update {} --approve", f.task))
+        }),
+        "{item}"
+    );
+
+    // Repeating the sweep with the same reason and merged head adds no entry.
+    assert!(
+        task::settle_externally_merged_tasks(&f.runtime)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(refusal_entries(&f.runtime, &f.task).len(), 1);
+
+    // Leaving review clears the attention item.
+    task::approve_task(&f.runtime, &f.task, None, None).unwrap();
+    assert_eq!(
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::Done
+    );
+    let after_approve = query_attention(&f.runtime, &f.task);
+    assert!(
+        after_approve["items"].as_array().unwrap().is_empty(),
+        "{after_approve}"
+    );
+}
+
 fn hand_resolved_local_merge_has_an_explicit_operator_close() {
     use orbit_core::app::task::TaskUpdateParams;
     use orbit_types::tool::{McpCapability, ToolSessionContext};
@@ -1553,6 +1693,7 @@ crate::scenario_table!(
     a_stopped_publication_merged_after_a_base_refresh_settles_at_the_merged_head,
     a_merged_base_refresh_with_an_unavailable_origin_reports_verification_failure,
     a_stopped_publication_merged_with_a_commit_beyond_its_base_does_not_settle,
+    an_unverified_merged_head_records_refusal_once_and_raises_clearable_attention,
     hand_resolved_local_merge_has_an_explicit_operator_close,
     a_merged_delivery_whose_landing_push_was_when_skipped_settles,
     refreshed_handoff_head_lands_once_and_a_changed_head_is_refused,

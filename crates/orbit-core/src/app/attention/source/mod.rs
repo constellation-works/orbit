@@ -2,6 +2,7 @@
 
 mod held_ready;
 mod item;
+mod merge_settlement;
 mod parked_lock;
 mod provider_limit_wait;
 mod read;

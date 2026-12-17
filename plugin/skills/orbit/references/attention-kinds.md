@@ -58,6 +58,21 @@ stopped landing when the base is green or repair the PR otherwise. The same
 state supplies the task board pill and detail banner. It clears when repair
 starts, the PR closes or merges, or the task leaves review.
 
+`merge_settlement_refused` lists a `review` task whose delivery PR has already
+merged, but the external-merge sweep refused to settle it (recorded once per
+distinct reason and merged head as a `merge_settlement_refused` history entry).
+`refs` carries `task_id` and `pr_number`; `detail` carries `code`
+(`unmet_criteria_held`, `unverified_merged_head` or `settlement_refused`),
+`pr_number`, `head_sha` and optional `merge_commit`.
+
+Severity starts at medium and follows the regular age thresholds. For
+`unmet_criteria_held`, `next` suggests approving or accepting an eligible
+partial shortfall (`orbit task update <id> --approve`, with `orbit task
+settle-merged <id>` in `also`); for `unverified_merged_head`, `next` suggests
+reviewing the merged PR head (`gh pr view <pr_number>`, with approval and
+settlement in `also`); for other refusals, `next` suggests `orbit task
+settle-merged <id>`. It clears when the task leaves `review`.
+
 ## Red CI
 
 `ci_red` reads the provider behind `github.run.list` for the workspace base branch, cached per workspace for 60 seconds and bounded by a 10-second source timeout. The current base-branch head is the fetched remote-tracking branch (`origin/<base>`), not the local branch, which can lag behind it; advancing that head invalidates the cache. When no fetched head is available the source degrades as `source_unavailable` instead of treating any reported head as current.

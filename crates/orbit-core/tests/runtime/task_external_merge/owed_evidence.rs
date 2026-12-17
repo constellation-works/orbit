@@ -467,10 +467,22 @@ fn already_recorded_pre_merge_and_merged_criteria_are_not_duplicated_or_reheld()
             fx.settle_all().is_empty(),
             "{case}: held by manual criterion"
         );
+        // The first sweep reads the forge once to record the merged-PR refusal
+        // without duplicating already-recorded met entries; a repeat sweep
+        // makes no further forge read.
         assert_eq!(
             fx.forge.merged_list_reads(),
-            0,
-            "{case}: no forge sweep read"
+            1,
+            "{case}: one forge sweep read to record refusal"
+        );
+        assert!(
+            fx.settle_all().is_empty(),
+            "{case}: repeat sweep still held"
+        );
+        assert_eq!(
+            fx.forge.merged_list_reads(),
+            1,
+            "{case}: repeat sweep skips forge read once refusal is recorded"
         );
         assert_eq!(
             met_entries(&fx, &task).len(),
