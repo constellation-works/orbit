@@ -1,6 +1,6 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
-use orbit_store::contract::InvocationQuery;
+use orbit_store::contract::{InvocationQuery, InvocationRecord};
 use orbit_types::task::TaskRelationType;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,13 +22,18 @@ use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
+type ImplementationCosts = BTreeMap<(String, Option<String>), Option<f64>>;
+
+type PilotRunCosts = BTreeMap<String, Option<f64>>;
+
 /// Scan the workspace once. A task whose history or comments cannot be read
 /// keeps its envelope facts rather than failing the whole view.
 /// The horizon reads that do not depend on the task list, read together
 /// so a scan can run them beside the task list itself.
 struct HorizonTelemetry {
     runs: std::collections::BTreeMap<String, Vec<super::model::RunRecord>>,
-    run_costs: std::collections::BTreeMap<String, Option<f64>>,
+    run_costs: ImplementationCosts,
+    pilot_run_costs: PilotRunCosts,
     leaves: Vec<crate::unit::distributed::LeafSettlement>,
     late_claims: Vec<crate::unit::distributed::LateClaimAttribution>,
 }
@@ -42,7 +47,7 @@ fn horizon_telemetry(
     computed_at: DateTime<Utc>,
 ) -> HorizonTelemetry {
     let runs = implementation_runs(runtime, horizon);
-    let run_costs = run_costs(runtime, horizon, computed_at);
+    let (run_costs, pilot_run_costs) = run_costs(runtime, horizon, computed_at);
     let (leaves, late_claims) =
         crate::unit::distributed::scorecard_claims(runtime).unwrap_or_else(|error| {
             tracing::warn!(%error, "agent scorecards: claim settlements unreadable");
@@ -51,6 +56,7 @@ fn horizon_telemetry(
     HorizonTelemetry {
         runs,
         run_costs,
+        pilot_run_costs,
         leaves,
         late_claims,
     }
@@ -79,6 +85,7 @@ pub(in crate::app::agent) fn scan(runtime: &Run) -> Result<AgentFacts, OrbitErro
     let HorizonTelemetry {
         mut runs,
         run_costs,
+        pilot_run_costs,
         leaves,
         late_claims,
     } = telemetry;
@@ -236,6 +243,7 @@ pub(in crate::app::agent) fn scan(runtime: &Run) -> Result<AgentFacts, OrbitErro
         tasks: facts,
         charges,
         run_costs,
+        pilot_run_costs,
         credits,
         regressions,
         landed_lines,
@@ -271,7 +279,7 @@ pub(super) fn run_costs(
     runtime: &Stored,
     horizon: DateTime<Utc>,
     until: DateTime<Utc>,
-) -> BTreeMap<String, Option<f64>> {
+) -> (ImplementationCosts, PilotRunCosts) {
     const LIMIT: usize = 100_000;
     let records = match runtime.workspace_invocation_records(InvocationQuery {
         since: Some(horizon),
@@ -284,21 +292,37 @@ pub(super) fn run_costs(
         Ok(records) if records.len() < LIMIT => records,
         Ok(_) => {
             tracing::warn!("agent scorecards: cost scan truncated; costs unavailable");
-            return BTreeMap::new();
+            return (BTreeMap::new(), BTreeMap::new());
         }
         Err(error) => {
             tracing::warn!(%error, "agent scorecards: costs unreadable");
-            return BTreeMap::new();
+            return (BTreeMap::new(), BTreeMap::new());
         }
     };
+    aggregate_costs(records)
+}
+
+fn aggregate_costs(records: Vec<InvocationRecord>) -> (ImplementationCosts, PilotRunCosts) {
     let mut costs = BTreeMap::new();
+    let mut pilot_costs = BTreeMap::new();
     for record in records {
         let cost = record
             .provider_cost_usd
             .or(record.derived_cost_usd)
             .filter(|cost| cost.is_finite() && *cost >= 0.0);
-        let total = costs.entry(record.job_run_id).or_insert(Some(0.0));
+        let total = pilot_costs
+            .entry(record.job_run_id.clone())
+            .or_insert(Some(0.0));
         *total = total.zip(cost).map(|(sum, cost)| sum + cost);
+        if matches!(
+            record.activity_id.as_str(),
+            "implement_one" | "agent_implement"
+        ) {
+            let total = costs
+                .entry((record.job_run_id, record.model))
+                .or_insert(Some(0.0));
+            *total = total.zip(cost).map(|(sum, cost)| sum + cost);
+        }
     }
-    costs
+    (costs, pilot_costs)
 }

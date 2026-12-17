@@ -490,26 +490,27 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
             use orbit_types::telemetry::InvocationTrace;
             let fixture = Fixture::new();
             let now = Utc::now();
-            let priced_cost = |fixture: &Fixture, run: &str, cost: f64, task: &str| {
-                fixture
-                    .runtime
-                    .stored()
-                    .insert_invocation_trace_record(&InvocationInsertParams {
-                        agent_execution_id: None,
-                        job_run_id: run.into(),
-                        account: None,
-                        activity_id: "implement_one".into(),
-                        agent: "codex".into(),
-                        provider: None,
-                        model: None,
-                        task_ids: vec![task.into()],
-                        trace: InvocationTrace {
-                            provider_cost_usd: Some(cost),
-                            ..Default::default()
-                        },
-                    })
-                    .unwrap();
-            };
+            let implementation_cost =
+                |fixture: &Fixture, run: &str, cost: Option<f64>, task: &str| {
+                    fixture
+                        .runtime
+                        .stored()
+                        .insert_invocation_trace_record(&InvocationInsertParams {
+                            agent_execution_id: None,
+                            job_run_id: run.into(),
+                            account: None,
+                            activity_id: "implement_one".into(),
+                            agent: "codex".into(),
+                            provider: None,
+                            model: (run == "jrun-zero").then(|| "zero-model".into()),
+                            task_ids: vec![task.into()],
+                            trace: InvocationTrace {
+                                provider_cost_usd: cost,
+                                ..Default::default()
+                            },
+                        })
+                        .unwrap();
+                };
             let landed_task = |fixture: &Fixture, title: &str| {
                 add(
                     fixture,
@@ -523,8 +524,9 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
                     },
                 )
             };
-            // One priced and one unpriced local run for `coverage`, both
-            // with no recorded model so they share one row.
+            // One priced local run for `coverage` and one with no local
+            // implementation telemetry yet, both with no recorded model so
+            // they share one row.
             let mut unpriced_task = None;
             for (run, priced) in [
                 ("jrun-coverage-priced", true),
@@ -558,7 +560,7 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
                     Some(TaskStatus::Done),
                 );
                 if priced {
-                    priced_cost(&fixture, run, 6.0, &id);
+                    implementation_cost(&fixture, run, Some(6.0), &id);
                 } else {
                     unpriced_task = Some(id);
                 }
@@ -617,8 +619,82 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
                 None,
                 Some(TaskStatus::Done),
             );
-            priced_cost(&fixture, "jrun-zero", 0.0, &zero);
+            implementation_cost(&fixture, "jrun-zero", Some(0.0), &zero);
 
+            // Recovery and review rows share the delivery run but do not
+            // describe the implementer's implementation cost.
+            for (run, model, activity, cost) in [
+                (
+                    "jrun-attribution-priced",
+                    "priced-model",
+                    "implement_one",
+                    Some(4.0),
+                ),
+                (
+                    "jrun-attribution-priced",
+                    "review-model",
+                    "landing_review",
+                    None,
+                ),
+                (
+                    "jrun-attribution-missing",
+                    "recovery-model",
+                    "final_recovery",
+                    Some(9.0),
+                ),
+            ] {
+                if activity == "implement_one" || run == "jrun-attribution-missing" {
+                    let task = landed_task(&fixture, run);
+                    let implementer = if run == "jrun-attribution-missing" {
+                        "missing-model"
+                    } else {
+                        model
+                    };
+                    implementation_run(
+                        &fixture,
+                        run,
+                        &task,
+                        implementer,
+                        Some(implementer),
+                        start,
+                        now - Duration::hours(2),
+                    );
+                    append(
+                        &fixture,
+                        &task,
+                        start,
+                        "started",
+                        None,
+                        Some(TaskStatus::InProgress),
+                    );
+                    append(
+                        &fixture,
+                        &task,
+                        now - Duration::hours(2),
+                        "status_changed",
+                        None,
+                        Some(TaskStatus::Done),
+                    );
+                }
+                fixture
+                    .runtime
+                    .stored()
+                    .insert_invocation_trace_record(&InvocationInsertParams {
+                        agent_execution_id: None,
+                        job_run_id: run.into(),
+                        account: None,
+                        activity_id: activity.into(),
+                        agent: "codex".into(),
+                        provider: None,
+                        model: Some(model.into()),
+                        task_ids: vec![],
+                        trace: InvocationTrace {
+                            provider_cost_usd: cost,
+                            ..Default::default()
+                        },
+                    })
+                    .unwrap();
+            }
             let query = AgentQuery::parse(Some("30d"), Some(1)).unwrap();
             let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
             let card = agent_scorecard(
@@ -636,6 +712,30 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
                     .unwrap()["value"]
                     .clone()
             };
+            let by_model = |model: &str| {
+                card["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["model"] == model)
+                    .unwrap()
+            };
+            assert_eq!(
+                stat(by_model("priced-model"), "cost_measured_attempts"),
+                json!(1)
+            );
+            assert_eq!(
+                stat(by_model("priced-model"), "cost_per_weighted_landed"),
+                json!(4.0)
+            );
+            assert_eq!(
+                stat(by_model("missing-model"), "cost_missing_run_attempts"),
+                json!(1)
+            );
+            assert_eq!(
+                stat(by_model("missing-model"), "cost_per_weighted_landed"),
+                Value::Null
+            );
             let coverage = card["rows"]
                 .as_array()
                 .unwrap()
@@ -646,11 +746,12 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
             assert_eq!(
                 stat(&coverage, "cost_per_weighted_landed"),
                 Value::Null,
-                "one missing run suppresses the complete-cohort average, never a priced-only average"
+                "missing telemetry suppresses the complete-cohort average, never a priced-only average"
             );
             assert_eq!(
                 stat(&coverage, "cost_coverage"),
-                json!("1 measured · 1 unpriced · 1 missing run of 3 counted attempts")
+                json!("1 measured · 0 unpriced · 2 missing telemetry of 3 counted attempts"),
+                "a run with no local implementation invocation is missing, not unpriced"
             );
             assert_eq!(
                 stat(&coverage, "cost_coverage_attempts"),
@@ -658,8 +759,8 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
                 "the named denominator is the counted attempts behind the cost calculation"
             );
             assert_eq!(stat(&coverage, "cost_measured_attempts"), json!(1));
-            assert_eq!(stat(&coverage, "cost_unpriced_attempts"), json!(1));
-            assert_eq!(stat(&coverage, "cost_missing_run_attempts"), json!(1));
+            assert_eq!(stat(&coverage, "cost_unpriced_attempts"), json!(0));
+            assert_eq!(stat(&coverage, "cost_missing_run_attempts"), json!(2));
             let zero_row = card["rows"]
                 .as_array()
                 .unwrap()
@@ -675,6 +776,15 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
             let (score, rank) = (coverage["score"].clone(), coverage["rank"].clone());
 
             let server = fixture.server(false);
+            let rank_payload = json_ok(server.get(&format!("/api/agents/rank?{WS}&live=true")));
+            let missing_rank = rank_payload["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["model"] == "missing-model")
+                .unwrap();
+            assert_eq!(missing_rank["cost"]["per_task"], Value::Null);
+            assert_eq!(missing_rank["cost"]["coverage"], json!(0.0));
             let http_card = json_ok(server.get(&format!(
                 "/api/agents/implementers/scorecard?{WS}&window=30d&min_support=1"
             )));
@@ -700,12 +810,13 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
             let http_detail = json_ok(server.get(&format!("/api/agents/implementers/detail?{WS}&crew=coverage&model=model%20unknown&min_support=1")));
             assert_eq!(http_detail["row"], coverage);
 
-            // Pricing the unpriced run updates coverage only: the missing
-            // run still suppresses the average and the score is unchanged.
-            priced_cost(
+            // Recording the run's unpriced implementation invocation moves
+            // it from missing to unpriced: coverage only, the average stays
+            // suppressed and the score is unchanged.
+            implementation_cost(
                 &fixture,
                 "jrun-coverage-unpriced",
-                12.0,
+                None,
                 unpriced_task.as_deref().unwrap(),
             );
             let next = agent_scorecard(
@@ -721,8 +832,9 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
                 .find(|row| row["crew"] == "coverage")
                 .unwrap();
             assert_eq!(stat(next_coverage, "cost_per_weighted_landed"), Value::Null);
-            assert_eq!(stat(next_coverage, "cost_measured_attempts"), json!(2));
-            assert_eq!(stat(next_coverage, "cost_unpriced_attempts"), json!(0));
+            assert_eq!(stat(next_coverage, "cost_measured_attempts"), json!(1));
+            assert_eq!(stat(next_coverage, "cost_unpriced_attempts"), json!(1));
+            assert_eq!(stat(next_coverage, "cost_missing_run_attempts"), json!(1));
             assert_eq!(
                 (
                     next_coverage["score"].clone(),

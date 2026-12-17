@@ -526,15 +526,15 @@ the term's count, expected count and contribution carry them. Each row's
   format or backfill is introduced.
 
 Other unscored context: cost per landed task, cost coverage, median completed
-run duration, and tasks by tier. Cost sums the workspace's recorded invocations
-for the row's delivery runs (including delivery review and repair activities),
+run duration, and tasks by tier. Cost sums recorded implementation invocations (`implement_one` and `agent_implement`)
+for the row's delivery runs and model, excluding review and recovery activities,
 counting each distinct run once, using provider-reported cost when present and
 derived pricing otherwise, from the same telemetry as `/cost`. It divides by
 this row's landed task count. Missing run telemetry, an unpriced invocation, a
 truncated cost scan, or no landed credit returns null, never zero — a valid
 zero spend returns zero. The complete-cohort average is strict: it is never
 averaged over priced attempts alone. These are recorded costs as of the scan,
-not a final bill. Pulled work without local cost records remains unpriced.
+not a final bill. Pulled work without local implementation telemetry remains missing.
 
 Cost coverage makes that null readable. Every row also carries, beside the
 cost stat, `cost_coverage` (a summary string) and the counted-attempt counts
@@ -544,12 +544,11 @@ every counted attempt behind the cost calculation — an attempt started in
 the window, not admitted as `no-diff-expected`, whose model and recorded effort match
 the row — counted per attempt, not per distinct run: a run shared by two
 attempts covers both, and the counts sum to the denominator. An attempt is
-measured when its run has a priced cost (zero included), unpriced when it
-has a run with no priced cost, and missing-run when it has no run at all.
+measured when its run has a priced cost (zero included), unpriced when its implementation telemetry is present but lacks a price, and missing-run when it has no run or no matching local implementation telemetry.
 Coverage is display-only: it enters no tally, denominator or score, so
 scores and ranks are unchanged by it or by pricing. The detail column shows
 the coverage stats under **Shown, not scored** and, while the cost is null,
-explains why — how many counted attempts have no run or no priced cost,
+explains why — how many counted attempts have no run or local implementation telemetry, or have no priced cost,
 measured of the denominator — instead of leaving an unexplained dash.
 Complete coverage still shows the existing cost per landed task.
 

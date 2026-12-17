@@ -166,6 +166,7 @@ fn scan_facts(
         tasks,
         charges,
         run_costs: BTreeMap::new(),
+        pilot_run_costs: BTreeMap::new(),
         credits,
         regressions: Vec::new(),
         landed_lines: BTreeMap::new(),
@@ -1290,4 +1291,32 @@ fn provider_default_report_survives_stored_facts_reuse() {
         json!({"follower_report": 1}),
         "a named effort stays distinct: {warm_payload}"
     );
+}
+
+#[test]
+fn implementer_cost_coverage_distinguishes_missing_and_unpriced_telemetry() {
+    let now = Utc::now();
+    let start = now - chrono::Duration::hours(1);
+    let tasks = ["priced", "unpriced", "missing"]
+        .into_iter()
+        .map(|id| TaskFacts {
+            attempts: vec![implementer_attempt(start, now, "crew", "model", Some(id))],
+            final_attempt: Some(0),
+            ..minimal_task(id, start)
+        })
+        .collect();
+    let mut facts = scan_tasks(now, tasks);
+    facts
+        .run_costs
+        .insert(("priced".into(), Some("model".into())), Some(2.0));
+    facts
+        .run_costs
+        .insert(("unpriced".into(), Some("model".into())), None);
+    let payload = role_scorecard(&facts, AgentRole::Implementers);
+    let stats = model_row(&payload, "model")["stats"].as_array().unwrap();
+    let value = |key: &str| &stats.iter().find(|stat| stat["key"] == key).unwrap()["value"];
+    assert_eq!(value("cost_measured_attempts"), 1);
+    assert_eq!(value("cost_unpriced_attempts"), 1);
+    assert_eq!(value("cost_missing_run_attempts"), 1);
+    assert!(value("cost_per_weighted_landed").is_null());
 }
