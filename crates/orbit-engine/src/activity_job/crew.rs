@@ -24,6 +24,10 @@ const ALLOWED_CREWS_KEY: &str = "allowed_crews";
 /// pool, or the final-recovery binding `workflow.final_recovery_crews`).
 const CREW_CONFIG_KEY: &str = "crew_config_key";
 
+/// Activity input naming the provider the resolved crew must run on
+/// [ORB-37945]; the host enforces it.
+const REQUIRED_PROVIDER_KEY: &str = "required_provider";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedAgentSettings {
     pub crew_name: Option<String>,
@@ -57,6 +61,7 @@ pub fn resolve_crew_settings(
         run_input
     };
     let input = with_run_crew_allowlist(selected, run_input);
+    let input = with_activity_provider_requirement(input, activity_input);
     let config = host.agent_crew_config_for_input(&input)?;
     Ok(config
         .as_ref()
@@ -76,6 +81,39 @@ fn with_run_crew_allowlist(selected: &Value, run_input: &Value) -> Value {
     let mut input = selected.clone();
     if let Some(object) = input.as_object_mut() {
         object.insert(ALLOWED_CREWS_KEY.to_string(), allowed.clone());
+    }
+    input
+}
+
+/// Carry the activity's provider requirement onto the input that selects the
+/// crew [ORB-37945].
+///
+/// An activity that only restricts the provider inherits the run's crew, so the
+/// run input is the one the host resolves. Without this the requirement is lost
+/// before the host reads it and the work can launch on a provider the caller
+/// excluded. A blank or null requirement places no restriction and never
+/// replaces one already on the selected input. An explicitly empty `crew`
+/// travels with a requirement so the host refuses it rather than falling back
+/// to the inherited crew.
+fn with_activity_provider_requirement(mut input: Value, activity_input: &Value) -> Value {
+    let Some(required) = activity_input
+        .get(REQUIRED_PROVIDER_KEY)
+        .filter(|value| match value {
+            Value::Null => false,
+            Value::String(text) => !text.trim().is_empty(),
+            _ => true,
+        })
+    else {
+        return input;
+    };
+    let empty_crew = activity_input
+        .get("crew")
+        .filter(|value| value.as_str().is_some_and(|text| text.trim().is_empty()));
+    if let Some(object) = input.as_object_mut() {
+        object.insert(REQUIRED_PROVIDER_KEY.to_string(), required.clone());
+        if let Some(crew) = empty_crew {
+            object.insert("crew".to_string(), crew.clone());
+        }
     }
     input
 }
