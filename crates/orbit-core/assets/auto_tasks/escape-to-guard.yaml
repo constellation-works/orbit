@@ -292,8 +292,10 @@ template:
     ## Follow up earlier remedies
 
     Enumerate all `escape-to-guard` tasks without a status filter via
-    `orbit.task.list` (complete; use `--full` for CLI because this read does
-    not project fields and needs `tags` and `description`), inspecting their
+    `orbit.task.list` with `fields` including `id`, `tags`, and `description`
+    (complete; this read needs `tags` and `description`, so project them with
+    `fields` and use `--full` only as the CLI equivalent; direct MCP callers
+    request the same `fields` without a CLI flag), inspecting their
     tags and `remedy_metadata`. Include every rung marker above, excluding scan
     chores and capability-gap tasks. Do not require `done`: a delivered
     task may still be in review. Resolve verified landing date and commit
