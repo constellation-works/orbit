@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, glossary]
 related_features: [resident-orchestrator]
 related_artifacts: [ORB-21229]
-last_updated: 2026-12-10
+created_date: 2026-11-01
 ---
 
 # Resident Orchestrator — Glossary

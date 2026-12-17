@@ -9,7 +9,7 @@ feature: operator-attention
 tags: [operator-attention, spec]
 related_features: [operator-attention, host-registry, federated-mcp]
 related_artifacts: [ORB-21164]
-last_updated: 2026-11-04
+created_date: 2026-11-01
 ---
 
 # Spec: Attention filters

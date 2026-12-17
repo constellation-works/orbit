@@ -5,6 +5,7 @@ summary: "Historical human answers to Orbit task and run decision requests, kept
 applies_to: [agent_implement, final_recovery, task_pilot]
 status: active
 links: []
+created_date: 2026-10-31
 ---
 
 # Orbit decision request precedent

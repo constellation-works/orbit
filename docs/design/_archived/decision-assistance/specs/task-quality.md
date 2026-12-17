@@ -1,7 +1,6 @@
 ---
 title: "Task quality: private shadow consumer"
 owner: codex
-last_updated: 2026-11-01
 last_validated: 2026-11-01
 status: Deprecated
 feature: decision-assistance
@@ -9,6 +8,7 @@ doc_role: spec
 type: design
 summary: "Owner task-entry markers, crash reconciliation, bounded semantic assessments and private versioned feedback; no advisory activation."
 tags: [decision-assistance]
+created_date: 2026-10-29
 ---
 
 # Task quality: private shadow consumer

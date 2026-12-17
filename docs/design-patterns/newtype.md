@@ -2,6 +2,7 @@
 type: pattern
 summary: "Newtype Wrapper"
 last_validated: 2026-12-08
+created_date: 2026-05-11
 ---
 # Newtype Wrapper
 

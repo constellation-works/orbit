@@ -3,7 +3,7 @@ type: design
 summary: "Spec: Task Bundle V2"
 tags: ["task-artifacts"]
 last_validated: 2026-11-29
-last_updated: 2026-11-29
+created_date: 2026-05-10
 ---
 
 # Spec: Task Bundle V2

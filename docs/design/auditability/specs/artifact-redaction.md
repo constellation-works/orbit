@@ -3,7 +3,7 @@ type: design
 summary: "Spec: Artifact Write Redaction"
 tags: ["auditability"]
 last_validated: 2026-10-24
-last_updated: 2026-11-03
+created_date: 2026-05-17
 ---
 
 # Spec: Artifact Write Redaction

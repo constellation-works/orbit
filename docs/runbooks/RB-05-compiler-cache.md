@@ -9,6 +9,7 @@ paths: ["scripts/build/rustc-compiler-cache.sh", "scripts/build/compiler-cache.s
 related_features: [policy-sandbox, executors]
 related_artifacts: [ORB-11259, ORB-11755, ORB-11981]
 last_validated: 2026-11-12
+created_date: 2026-09-04
 ---
 
 # Share Rust dependency compilation across worker worktrees

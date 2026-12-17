@@ -1,8 +1,8 @@
 ---
 type: design
 summary: "Reference: Detail Commands Behind Truncatable List Columns"
-last_updated: 2026-11-27
 last_validated: 2026-11-27
+created_date: 2026-08-02
 ---
 
 # Reference: Detail Commands Behind Truncatable List Columns

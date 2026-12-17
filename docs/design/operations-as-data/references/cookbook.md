@@ -1,7 +1,6 @@
 ---
 title: Operations as Data — Migration Cookbook
 owner: claude
-last_updated: 2026-12-03
 last_validated: 2026-12-03
 status: Accepted
 feature: operations-as-data
@@ -12,6 +11,7 @@ tags: [operations-as-data, architecture, adr-0209, cookbook]
 paths: ["crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-cli/src/command/operation/args.rs", "crates/orbit-common/src/governance/task/**", "crates/orbit-cli/src/command/task/operation.rs", "crates/orbit-common/src/governance/search.rs"]
 related_features: [operations-as-data]
 related_artifacts: [ORB-10358, ORB-15932, ORB-15933, ORB-15935, ORB-15936, ORB-15937, ORB-15938, ORB-15939, ORB-15940, ORB-15941, ORB-15942]
+created_date: 2026-07-26
 ---
 
 # Operations as Data — Migration Cookbook

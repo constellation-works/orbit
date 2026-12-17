@@ -9,6 +9,7 @@ paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**
 related_features: [activity-job]
 related_artifacts: []
 last_validated: 2026-12-09
+created_date: 2026-12-10
 ---
 
 # Recover tasks held for owner sign-off, blockers, or landing review

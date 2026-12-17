@@ -1,6 +1,7 @@
 ---
 type: context
 summary: Entry point for Orbit guides, reference, design patterns, QA records, runbooks, feature designs, and incident root cause analyses.
+created_date: 2026-07-16
 last_validated: 2026-09-22
 tags: [docs, index, design, operations, runbooks, incidents]
 related_features: [activity-job, auditability, routines]

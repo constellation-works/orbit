@@ -3,6 +3,7 @@ type: design
 summary: "Glossary: Remote Access"
 last_validated: 2026-11-05
 tags: [remote-access]
+created_date: 2026-07-02
 ---
 
 # Glossary: Remote Access

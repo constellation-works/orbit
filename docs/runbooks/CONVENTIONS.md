@@ -8,6 +8,7 @@ paths: ["docs/runbooks/**"]
 related_features: []
 related_artifacts: []
 last_validated: 2026-11-19
+created_date: 2026-07-16
 ---
 
 # Runbook Conventions

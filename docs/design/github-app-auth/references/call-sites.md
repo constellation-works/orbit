@@ -2,6 +2,7 @@
 type: design
 summary: "Reference: every place Orbit runs gh, calls the GitHub API, reads a GitHub token variable or runs a network git command, with the route each takes today and under the design"
 last_validated: 2026-12-07
+created_date: 2026-12-07
 ---
 
 # Reference: GitHub call sites

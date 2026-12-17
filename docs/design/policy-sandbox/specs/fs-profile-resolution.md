@@ -3,7 +3,7 @@ type: design
 summary: "Spec: Filesystem Profile Resolution"
 tags: ["policy-sandbox"]
 last_validated: 2026-11-02
-last_updated: 2026-11-02
+created_date: 2026-04-26
 ---
 
 # Spec: Filesystem Profile Resolution

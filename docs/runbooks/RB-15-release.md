@@ -8,6 +8,7 @@ tags: [operations, release, plugins, npm, signing]
 paths: [".github/workflows/release.yml", "plugin/**", "npm/**", "scripts/release/release-check.sh"]
 related_features: [orbit-docs-plugin]
 last_validated: 2026-12-13
+created_date: 2026-05-12
 ---
 
 # Release Orbit

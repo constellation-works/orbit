@@ -4,6 +4,7 @@ summary: "Pilot before promote: a task is checked against the current code befor
 last_validated: 2026-11-29
 tags: [principle, task-pilot, admission, promotion]
 related_features: [task-pilot, automation-triggers, routines, resident-orchestrator, distributed-drain]
+created_date: 2026-11-27
 ---
 
 # Pilot Before Promote

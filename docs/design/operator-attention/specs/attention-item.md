@@ -9,7 +9,7 @@ feature: operator-attention
 tags: [operator-attention, spec]
 related_features: [operator-attention, human-decision-channel, distributed-drain]
 related_artifacts: [ORB-21164, ORB-29657, ORB-34935]
-last_updated: 2026-12-10
+created_date: 2026-11-01
 ---
 
 # Spec: Attention item

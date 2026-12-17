@@ -5,6 +5,7 @@ summary: "Human answers that cleared blocked or pilot-held tasks in ws_orbit in 
 applies_to: [agent_implement, final_recovery]
 status: active
 links: [ORB-20650, ORB-20629, ORB-20637]
+created_date: 2026-10-31
 ---
 
 # Blocked task clearance by humans (backfilled)

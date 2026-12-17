@@ -9,6 +9,7 @@ paths: ["crates/orbit-core/src/app/run/standing_drain_keeper.rs", "crates/orbit-
 related_features: [standing-drain]
 related_artifacts: []
 last_validated: 2026-11-29
+created_date: 2026-12-10
 ---
 
 # Keep a Drain Going with the Standing Drain Keeper

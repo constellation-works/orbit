@@ -2,6 +2,7 @@
 type: pattern
 summary: "Per-Module Sibling tests/ Directory"
 last_validated: 2026-11-11
+created_date: 2026-05-20
 ---
 # Per-Module Sibling tests/ Directory
 

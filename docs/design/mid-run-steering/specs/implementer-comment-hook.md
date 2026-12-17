@@ -3,6 +3,7 @@ type: design
 status: Draft
 summary: "Include pending human and operator guidance in the implementing agent's next Orbit tool result."
 last_validated: 2026-12-03
+created_date: 2026-12-03
 ---
 
 # Task comments in Orbit tool results

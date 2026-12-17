@@ -9,6 +9,7 @@ paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**
 related_features: [activity-job]
 related_artifacts: [ORB-18166]
 last_validated: 2026-12-09
+created_date: 2026-12-10
 ---
 
 # Repair or rework a published pull request

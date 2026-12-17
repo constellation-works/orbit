@@ -2,6 +2,7 @@
 type: context
 summary: "Orbit Positioning"
 last_validated: 2026-10-23
+created_date: 2026-04-21
 ---
 
 # Orbit Positioning

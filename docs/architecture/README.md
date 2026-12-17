@@ -3,6 +3,7 @@ type: context
 summary: "Orbit code map: end-to-end data flow, store and federation, MCP and dashboard surfaces, and per-crate pages."
 last_validated: 2026-12-13
 tags: [architecture, code-map]
+created_date: 2026-11-08
 ---
 
 # Orbit architecture — code map

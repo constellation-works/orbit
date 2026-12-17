@@ -4,6 +4,7 @@ summary: "Cross-feature rules for Orbit's core, upgrades, and activity outcomes"
 last_validated: 2026-12-07
 tags: [principle, orbit, compatibility, activities]
 related_features: [plugins, activity-job, state-compatibility, task-pilot]
+created_date: 2026-12-07
 ---
 
 # Orbit Design Rules

@@ -9,6 +9,7 @@ paths: ["crates/orbit-core/src/unit/distributed/**", "crates/orbit-cli/src/comma
 related_features: [distributed-drain, federated-mcp]
 related_artifacts: [ORB-13663]
 last_validated: 2026-11-29
+created_date: 2026-12-10
 ---
 
 # Start and Run a Follower's Pull Drain

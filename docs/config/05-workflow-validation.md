@@ -3,6 +3,7 @@ type: context
 summary: "How to configure validation commands, build output, incremental builds, PATH, required validation, and post-sync checks."
 reader: "a workspace owner configuring validation"
 question: "how do I configure validation commands, build output, incremental builds, PATH, required validation, and post-sync checks?"
+created_date: 2026-11-27
 ---
 
 # Workflow validation

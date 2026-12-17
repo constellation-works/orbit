@@ -9,6 +9,7 @@ paths: ["crates/orbit-core/src/unit/distributed/**", "crates/orbit-web/src/api/d
 related_features: [distributed-drain]
 related_artifacts: []
 last_validated: 2026-11-29
+created_date: 2026-12-10
 ---
 
 # Inspect and Recover Distributed Drain Claims

@@ -2,6 +2,7 @@
 type: design
 summary: "Glossary: Terminal Interface"
 last_validated: 2026-11-27
+created_date: 2026-08-01
 ---
 
 # Glossary: Terminal Interface

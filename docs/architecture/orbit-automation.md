@@ -3,6 +3,7 @@ type: context
 summary: "Architecture map for orbit-automation: what it owns, main modules, dependencies and entry points."
 last_validated: 2026-12-04
 tags: [architecture, orbit-automation]
+created_date: 2026-11-08
 ---
 
 # orbit-automation

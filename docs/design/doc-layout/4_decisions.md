@@ -113,7 +113,7 @@ STD-09 §R29 asks every document with frontmatter to carry `created_date` and an
 
 ### Decision
 
-A document need not carry `updated_date`. If it did, every concurrent change to that document would conflict on the same line. Git history records each edit, and `last_validated` (§R30) records when the content was last checked. `created_date` is required, and legacy `created`, `updated` and `last_updated` keys are not allowed. When recorded, 166 documents lacked `created_date` and 59 used legacy keys; [ORB-34414] backfills and renames them. A document that already carries `updated_date` may keep it.
+A document need not carry `updated_date`. If it did, every concurrent change to that document would conflict on the same line. Git history records each edit, and `last_validated` (§R30) records when the content was last checked. `created_date` is required, and legacy `created`, `updated` and `last_updated` keys are not allowed. Existing legacy modification dates were removed in [ORB-34414]; Git history preserves the edit history. A document that already carries `updated_date` may keep it.
 
 ### Consequences
 

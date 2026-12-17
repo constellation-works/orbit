@@ -4,6 +4,7 @@ summary: Every Orbit runbook in one line, grouped by subject, for an operator or
 reader: "an operator or contributor looking for the runbook that fits their problem"
 question: "which runbook do I need?"
 tags: [docs, operations, runbooks]
+created_date: 2026-12-09
 ---
 
 # Runbooks by subject

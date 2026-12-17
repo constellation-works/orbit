@@ -6,6 +6,7 @@ last_validated: 2026-09-26
 tags: [incident, rca, pipeline, testing, operations]
 paths: ["crates/orbit-core/src/application/job/**", "crates/orbit-core/src/application/tests/**", "crates/orbit-core/src/adapter/tool_host/tests/**"]
 related_artifacts: [ORB-11365, ORB-11414, ORB-11415, ORB-11416, F2026-09-042]
+created_date: 2026-09-06
 ---
 
 # Recursive test-worker fork storm

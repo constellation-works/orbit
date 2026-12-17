@@ -6,6 +6,7 @@ owner: daniel
 updated_date: 2026-12-09
 last_validated: 2026-11-28
 status: Accepted
+created_date: 2026-04-21
 ---
 
 # Design Doc Conventions

@@ -1,10 +1,10 @@
 ---
 title: "Sample rewrite: how Orbit picks a crew for a task"
 owner: claude
-last_updated: 2026-12-10
 last_validated: 2026-12-10
 type: reference
 summary: "A rewrite of one section of the crews configuration page, kept beside the original so the two can be read against each other. Not the live reference."
+created_date: 2026-12-09
 ---
 
 # How Orbit picks a crew for a task

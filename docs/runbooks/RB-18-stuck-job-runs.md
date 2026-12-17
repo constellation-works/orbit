@@ -9,6 +9,7 @@ paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**
 related_features: [activity-job, auditability]
 related_artifacts: [ORB-10070, ORB-10496, ORB-10801, ORB-17179, ORB-18166]
 last_validated: 2026-12-09
+created_date: 2026-07-16
 ---
 
 # Recover Stuck Job Runs

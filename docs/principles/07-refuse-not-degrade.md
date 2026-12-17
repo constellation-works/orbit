@@ -4,6 +4,7 @@ summary: "Refuse, not degrade: when Orbit cannot verify a fact a step depends on
 last_validated: 2026-11-27
 tags: [principle, refusal, sandbox, providers, admission]
 related_features: [policy-sandbox, executors, activity-job, plugins, auditability]
+created_date: 2026-11-27
 ---
 
 # Refuse, Not Degrade

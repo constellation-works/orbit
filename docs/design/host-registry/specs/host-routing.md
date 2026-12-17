@@ -9,7 +9,7 @@ feature: host-registry
 tags: [host-registry, federated-mcp, task-migration, spec]
 related_features: [host-registry, federated-mcp, task-migration, distributed-drain]
 related_artifacts: [ORB-14449, ORB-14448, ORB-14447]
-last_updated: 2026-11-11
+created_date: 2026-10-06
 ---
 
 # Spec: Host routing

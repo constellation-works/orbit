@@ -3,6 +3,7 @@ type: context
 summary: "Architecture map for orbit-config: what it owns, main modules, dependencies and entry points."
 last_validated: 2026-12-06
 tags: [architecture, orbit-config]
+created_date: 2026-11-08
 ---
 
 # orbit-config

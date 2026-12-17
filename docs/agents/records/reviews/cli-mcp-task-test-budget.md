@@ -2,6 +2,7 @@
 type: review
 summary: MCP and task CLI test-budget measurements and coverage mapping
 last_validated: 2026-10-19
+created_date: 2026-10-13
 ---
 # MCP and task CLI test budget
 

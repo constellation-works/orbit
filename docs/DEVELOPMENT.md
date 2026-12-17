@@ -2,6 +2,7 @@
 type: context
 summary: "Guide to developing Orbit: branching, pre-handoff checks, hosted PR scopes, and a link to the development reference."
 last_validated: 2026-12-10
+created_date: 2026-03-15
 ---
 
 # Developing Orbit

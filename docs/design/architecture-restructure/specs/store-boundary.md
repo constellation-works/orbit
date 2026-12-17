@@ -3,7 +3,7 @@ type: design
 summary: "The task commit protocol, execution claims, task store, journal rows and bulk maintenance form separate units in orbit-store."
 tags: ["architecture-restructure", "orbit-store"]
 last_validated: 2026-12-06
-last_updated: 2026-12-06
+created_date: 2026-12-05
 ---
 
 # Spec: Splitting the store's task boundary

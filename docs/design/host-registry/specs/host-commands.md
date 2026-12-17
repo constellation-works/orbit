@@ -9,7 +9,7 @@ feature: host-registry
 tags: [host-registry, federated-mcp, distributed-drain, spec]
 related_features: [host-registry, federated-mcp, distributed-drain]
 related_artifacts: [ORB-14448, ORB-14449, ORB-14451, ORB-14447, ORB-14261, ORB-12725, ORB-30351]
-last_updated: 2026-12-11
+created_date: 2026-10-06
 ---
 
 # Spec: Host commands

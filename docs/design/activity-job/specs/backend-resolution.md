@@ -3,6 +3,7 @@ type: design
 summary: "Spec: Retired agent backend selection and its migration"
 tags: ["activity-job"]
 last_validated: 2026-11-14
+created_date: 2026-04-21
 ---
 
 # Spec: Retired Agent Backend Selection

@@ -1,10 +1,10 @@
 ---
 title: "Proposal: docs a person can navigate and read"
 owner: claude
-last_updated: 2026-12-10
 last_validated: 2026-12-10
 type: reference
 summary: "Advice, not adopted: a path from the README to one page, who each kind of doc is for, what a script can check about writing and what it cannot, and where the rules would live."
+created_date: 2026-12-09
 ---
 
 # Proposal: docs a person can navigate and read

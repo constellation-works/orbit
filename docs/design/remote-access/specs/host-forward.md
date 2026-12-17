@@ -3,6 +3,7 @@ type: design
 summary: "Spec: Orbit Web host forward — another registered host's dashboard API through this one"
 last_validated: 2026-11-30
 tags: [remote-access, host-registry]
+created_date: 2026-10-08
 ---
 
 # Spec: Orbit Web Host Forward

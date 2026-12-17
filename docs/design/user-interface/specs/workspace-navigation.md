@@ -3,6 +3,7 @@ type: design
 summary: "Spec: Workspace Navigation Across Hosts"
 tags: ["user-interface", "host-registry", "distributed-drain"]
 last_validated: 2026-11-11
+created_date: 2026-11-09
 ---
 
 # Spec: Workspace Navigation Across Hosts

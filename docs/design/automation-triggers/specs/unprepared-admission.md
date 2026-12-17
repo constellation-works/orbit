@@ -9,7 +9,7 @@ feature: automation-triggers
 tags: [automation-triggers, spec, pilot, admission, readiness]
 related_features: [automation-triggers, distributed-drain, user-interface]
 related_artifacts: [ORB-30077, ORB-30083, ORB-15191, ORB-25084, ORB-36173]
-last_updated: 2026-12-12
+created_date: 2026-11-28
 ---
 
 # Spec: Unprepared admission when the task pilot is off

@@ -3,6 +3,7 @@ type: context
 summary: "Architecture map for orbit-web: what it owns, main modules, dependencies and entry points."
 last_validated: 2026-12-10
 tags: [architecture, orbit-web]
+created_date: 2026-11-08
 ---
 
 # orbit-web

@@ -3,7 +3,7 @@ type: design
 summary: "Spec: Canonical Audit Actor Identity"
 tags: ["auditability"]
 last_validated: 2026-10-29
-last_updated: 2026-11-03
+created_date: 2026-08-16
 ---
 
 # Spec: Canonical Audit Actor Identity

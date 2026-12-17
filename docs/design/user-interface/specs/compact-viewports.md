@@ -3,6 +3,7 @@ type: design
 summary: "Spec: Compact Viewports"
 tags: ["user-interface"]
 last_validated: 2026-12-05
+created_date: 2026-11-27
 ---
 
 # Spec: Compact Viewports

@@ -1,8 +1,8 @@
 ---
 type: context
 summary: "Behavioral evidence matrix for the advertised MCP tools and their verified limits."
-last_updated: 2026-11-18
 last_validated: 2026-11-18
+created_date: 2026-10-03
 ---
 
 # MCP behavioral evidence

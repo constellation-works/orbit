@@ -2,6 +2,7 @@
 type: design
 summary: "Glossary: Path Leases"
 last_validated: 2026-11-27
+created_date: 2026-10-25
 ---
 
 # Glossary: Path Leases

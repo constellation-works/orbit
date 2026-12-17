@@ -1,12 +1,12 @@
 ---
 title: Final-recovery fault rubric proposal
 owner: codex
-last_updated: 2026-11-16
 last_validated: 2026-11-16
 status: Draft
 type: design
 summary: Proposed common fault ordering, evidence requirements and blind reassessment of the suspended recovery-fault measure.
 tags: [model-ranking, final-recovery]
+created_date: 2026-11-16
 ---
 
 # Final-recovery fault rubric proposal

@@ -1,6 +1,7 @@
 ---
 type: context
 summary: "Where each feature design in docs/design/ stands, generated from its entry doc."
+created_date: 2026-11-27
 ---
 
 # Feature board

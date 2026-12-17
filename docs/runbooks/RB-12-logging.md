@@ -9,6 +9,7 @@ paths: ["crates/orbit-common/src/observability/log_rotation.rs", "crates/orbit-c
 related_features: [auditability, routines]
 related_artifacts: [ORB-00423]
 last_validated: 2026-10-30
+created_date: 2026-07-16
 ---
 
 # Inspect and Retain Logs

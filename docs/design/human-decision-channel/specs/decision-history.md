@@ -9,7 +9,7 @@ feature: human-decision-channel
 tags: [human-decision-channel, spec, dashboard, orbit-search]
 related_features: [human-decision-channel, user-interface, orbit-search]
 related_artifacts: [ORB-30021, ORB-30028, ORB-30029, ORB-30030]
-last_updated: 2026-12-10
+created_date: 2026-11-28
 ---
 
 # Spec: Decision history

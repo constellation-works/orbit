@@ -2,7 +2,6 @@
 type: design
 summary: "Glossary: Distributed Drain"
 last_validated: 2026-11-08
-last_updated: 2026-10-28
 title: Glossary — Distributed Drain
 owner: claude
 status: Draft
@@ -10,6 +9,7 @@ feature: distributed-drain
 tags: [distributed-drain, glossary]
 related_features: [distributed-drain, federated-mcp, host-registry]
 related_artifacts: [ORB-12488]
+created_date: 2026-09-18
 ---
 
 # Glossary: Distributed Drain

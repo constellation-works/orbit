@@ -9,7 +9,7 @@ feature: task-pilot
 tags: [task-pilot, spec]
 related_features: [task-pilot, pilot-notes, eval-harness, activity-job, 0-orbit]
 related_artifacts: [ORB-33786]
-last_updated: 2026-12-07
+created_date: 2026-12-07
 ---
 
 # Spec: Pilot instruction core

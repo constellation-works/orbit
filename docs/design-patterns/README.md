@@ -4,6 +4,7 @@ summary: Reusable implementation patterns, listed by the problem they help solve
 reader: "a contributor choosing a pattern for an implementation"
 question: "which established implementation pattern fits this problem?"
 tags: [docs, design-patterns]
+created_date: 2026-12-10
 ---
 
 # Reusable design patterns

@@ -9,7 +9,7 @@ feature: human-decision-channel
 tags: [human-decision-channel, owner-landing, operator-attention, spec]
 related_features: [operator-attention, distributed-drain, resident-orchestrator]
 related_artifacts: [ORB-34192, ORB-34235, ORB-34936, ORB-25966, ORB-25510, ORB-33806]
-last_updated: 2026-12-12
+created_date: 2026-12-08
 ---
 
 # Spec: Landing stop requests

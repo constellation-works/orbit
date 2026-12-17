@@ -9,6 +9,7 @@ paths: ["crates/orbit-core/src/unit/distributed/**", "crates/orbit-cli/src/comma
 related_features: [distributed-drain, federated-mcp, host-registry, remote-access]
 related_artifacts: []
 last_validated: 2026-11-29
+created_date: 2026-12-10
 ---
 
 # Set Up an Owner and Its Followers for a Distributed Drain

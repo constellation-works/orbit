@@ -2,8 +2,8 @@
 type: design
 summary: "Delivery automation operations [ORB-11330]"
 tags: [automation-triggers]
-last_updated: 2026-11-18
 last_validated: 2026-11-18
+created_date: 2026-09-05
 ---
 
 # Delivery automation operations [ORB-11330]
