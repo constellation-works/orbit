@@ -20,7 +20,7 @@ use super::diagnostics::{OversizedContext, known_version};
 use super::discovery::{remote_tool_error, snapshot_from_discovery_content, unreachable};
 use crate::federated::config::Destination;
 use crate::remote::SshConnection;
-use child::*;
+use child::{BoundedLine, LineTooLong, RequestWriter, SessionChild, StderrTail, read_bounded_line};
 
 pub(in crate::federated) use lifecycle::DestinationSession;
 pub(super) use lifecycle::HandshakeProvenance;
