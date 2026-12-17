@@ -463,9 +463,9 @@ If publication was previously configured, restore it after the source rebind and
 
 ```sh
 orbit --workspace "$ORBIT_WORKSPACE" workspace publication bind \
-  --remote <reviewed-publication-remote> \
-  --publication-id <new-publication-id> \
-  --branch <unused-publication-branch> --json
+  --remote "<reviewed-publication-remote>" \
+  --publication-id "<new-publication-id>" \
+  --branch "<unused-publication-branch>" --json
 orbit --workspace "$ORBIT_WORKSPACE" workspace publication show --json
 ```
 

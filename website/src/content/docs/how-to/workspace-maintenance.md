@@ -331,9 +331,9 @@ publication ID and a branch absent from that publication repository:
 
 ```bash
 orbit workspace publication bind \
-  --remote <reviewed-publication-remote> \
-  --publication-id <new-publication-id> \
-  --branch <unused-publication-branch>
+  --remote "<reviewed-publication-remote>" \
+  --publication-id "<new-publication-id>" \
+  --branch "<unused-publication-branch>"
 orbit workspace publication show --json
 ```
 

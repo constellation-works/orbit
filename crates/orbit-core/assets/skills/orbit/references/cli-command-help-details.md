@@ -197,11 +197,11 @@ settings. Existing publication bindings must be removed explicitly before moving
 4. If publication was configured, after the source rebind run `workspace publication bind` with
    the reviewed publication remote, a new publication ID and an unused publication branch:
    ```sh
-   workspace publication bind \
-     --remote <reviewed-publication-remote> \
-     --publication-id <new-publication-id> \
-     --branch <unused-publication-branch>
-   workspace publication show --json
+   orbit workspace publication bind \
+     --remote "<reviewed-publication-remote>" \
+     --publication-id "<new-publication-id>" \
+     --branch "<unused-publication-branch>"
+   orbit workspace publication show --json
    ```
    `bind` creates the missing binding; `rebind` requires an existing binding and replaces its
    lineage. Orbit never rewrites old snapshots.

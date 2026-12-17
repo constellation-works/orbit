@@ -50,9 +50,9 @@ Choose by intent:
     was configured, after the source rebind recreate it with:
     ```sh
     orbit workspace publication bind \
-      --remote <reviewed-publication-remote> \
-      --publication-id <new-publication-id> \
-      --branch <unused-publication-branch>
+      --remote "<reviewed-publication-remote>" \
+      --publication-id "<new-publication-id>" \
+      --branch "<unused-publication-branch>"
     orbit workspace publication show --json
     ```
     Choose a fresh ID and a branch absent from the publication repository.
