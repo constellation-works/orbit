@@ -580,6 +580,54 @@ BCHfmiJz+zMwgBzvMH4=\n\
             "stale-token\nfresh-token\n"
         );
     }
+
+    #[test]
+    fn app_preflight_timeout_reports_unusable_through_auth_status() {
+        let fixture = TempDir::new().unwrap();
+        let gh = FixtureGh::create(fixture.path(), false).unwrap();
+        let (env, app) = write_app_env(&fixture);
+        let api = FakeAppApi::start(RouteBehavior::Ok, RouteBehavior::Ok, "fresh-token");
+        let _lock = HeldLock::hold(app_cache_path(&app));
+
+        let started = Instant::now();
+        let answer = with_api_base(api.url(), || {
+            let mut registry = orbit_tools::ToolRegistry::new();
+            registry.register_builtins();
+            let context = orbit_tools::ToolContext {
+                env,
+                ..orbit_tools::ToolContext::default()
+            };
+            registry
+                .execute("github.auth.status", &context, json!({}))
+                .unwrap()
+        });
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "contended App lock must stay inside the 15 s auth probe budget, took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(answer["available"], true, "{answer}");
+        assert_eq!(answer["authenticated"], false, "{answer}");
+        assert_eq!(answer["reason"], "unusable", "{answer}");
+        let detail = answer["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        assert!(
+            detail.contains("timed out") || detail.contains("timeout"),
+            "a spent preflight budget keeps its timeout detail: {answer}"
+        );
+        assert!(
+            api.requests().is_empty(),
+            "preflight timeout must not start HTTP mint requests: {:?}",
+            api.requests()
+        );
+        assert!(
+            gh.calls().is_empty(),
+            "preflight timeout must not spawn gh: {:?}",
+            gh.calls()
+        );
+    }
 }
 
 use orbit_common::env::GithubApp;
@@ -754,6 +802,41 @@ fn a_missing_app_key_is_not_an_absent_gh() {
     );
     // The refused key neither runs gh nor falls back to a personal login.
     assert!(gh.calls().is_empty(), "{:?}", gh.calls());
+}
+
+#[test]
+fn a_completed_gh_probe_without_credentials_reports_no_credentials() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = TempDir::new().unwrap();
+    let calls = fixture.path().join("calls");
+    let gh_path = fixture.path().join("gh");
+    std::fs::write(
+        &gh_path,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\necho 'gh: Not authenticated (HTTP 401)' >&2\nexit 1\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh_path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let answer = auth_status(host_env(&fixture));
+    assert_eq!(answer["available"], true, "{answer}");
+    assert_eq!(answer["authenticated"], false, "{answer}");
+    assert_eq!(answer["reason"], "no_credentials", "{answer}");
+    assert!(
+        answer["detail"]
+            .as_str()
+            .unwrap()
+            .contains("holds no usable credentials"),
+        "{answer}"
+    );
+    assert!(
+        !std::fs::read_to_string(&calls)
+            .unwrap_or_default()
+            .trim()
+            .is_empty(),
+        "a completed probe ran gh: {answer}"
+    );
 }
 
 #[test]
