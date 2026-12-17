@@ -311,7 +311,7 @@ fn wrong_target_refusal(
             head_sha: merged.head_sha.clone(),
             merge_commit: Some(merged.merge_commit.clone()),
             reason: format!(
-                "pull request #{} merged into {}, not its expected target branch {}",
+                "pull request #{} merged into {}, not its landing branch {}",
                 merged.pull.number, merged.base_branch, expected
             ),
         },
