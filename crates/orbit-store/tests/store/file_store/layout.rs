@@ -10,6 +10,42 @@ use std::fs;
 use super::*;
 
 #[test]
+fn resume_coupling_fences_previous_layout_before_task_access() {
+    if !support::isolated("layout::resume_coupling_fences_previous_layout_before_task_access") {
+        return;
+    }
+    let temp = tempfile::tempdir().expect("workspace layout");
+    fs::create_dir_all(temp.path().join("state")).expect("state directory");
+    fs::write(temp.path().join("state/layout.version"), "12\n").expect("old marker");
+    let report = upgrade_workspace_layout(temp.path()).expect("current open");
+    assert_eq!(report.from_version, 12);
+    assert_eq!(report.to_version, 13);
+
+    let events = temp.path().join("events.jsonl");
+    let row = concat!(
+        r#"{"decision":{"kind":"resume_coupling","owner_run_id":"batch", "#,
+        r#""resumed_run_id":"retry"}}"#,
+        "\n",
+    );
+    fs::write(&events, row).expect("resume event");
+    let raw = fs::read_to_string(temp.path().join("state/layout.compat")).expect("layout record");
+    let record = CompatibilityRecord::decode(&raw).expect("decode compatibility record");
+    let refusal = evaluate_newer_state(
+        StateComponent::WorkspaceLayout,
+        report.to_version,
+        12,
+        Some(record),
+        false,
+    )
+    .expect_err("old open must refuse before decoding the task");
+    assert!(matches!(refusal, CompatibilityRefusal::Breaking(ref entry)
+        if entry.version == 13 && entry.name == "resume-coupling-decisions"));
+    assert_eq!(fs::read_to_string(events).expect("event unchanged"), row);
+    let identity = orbit_store::migrate::compiled_compatibility().workspace_layout;
+    assert!(identity.reader_floor >= 13 && identity.writer_floor >= 13);
+}
+
+#[test]
 fn skipped_step_checkpoints_fence_layout_v8_writers() {
     if !support::isolated("layout::skipped_step_checkpoints_fence_layout_v8_writers") {
         return;

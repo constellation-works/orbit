@@ -10,7 +10,7 @@ use crate::contract::MigrationCompatibility;
 
 /// Highest workspace-layout version this binary knows how to produce.
 /// Bump together with a new `LAYOUT_MIGRATIONS` entry — never without one.
-pub const SUPPORTED_LAYOUT_VERSION: u32 = 12;
+pub const SUPPORTED_LAYOUT_VERSION: u32 = 13;
 
 /// Stable ordered registry of workspace-layout migrations. Append-only:
 /// never renumber or edit an entry that has shipped. Every breaking
@@ -131,6 +131,14 @@ pub(crate) const LAYOUT_MIGRATIONS: &[LayoutMigration] = &[
         name: "record-provenance",
         description: "fence readers that reject actor fields; preserve existing records",
         // Earlier readers reject extra fields in these strict task records.
+        compat: MigrationCompatibility::Breaking,
+        apply: apply_baseline_layout,
+    },
+    LayoutMigration {
+        version: 13,
+        name: "resume-coupling-decisions",
+        description: "fence readers that cannot decode typed resume coupling events",
+        // Older task event readers reject the new closed-enum decision kind.
         compat: MigrationCompatibility::Breaking,
         apply: apply_baseline_layout,
     },
