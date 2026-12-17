@@ -32,6 +32,7 @@ An open decision may be folded into its hold, block or review. An open act reque
 | `act_failed` | A command line pre-approved in `[[acts.allow]]` settled with no approval, and its run failed or ended with no outcome. |
 | `review_waiting` | A `review` task waiting on an operator: human approval of a settled review, an exhausted review budget, a delivery/completion hold, or an unmet-criteria hold. |
 | `review_delivery_stalled` | A review task's PR stopped landing, or its current head conflicts or fails a required check for 30 minutes without a delivery run or repair. |
+| `merge_settlement_refused` | A review task whose delivery PR has merged, but the external-merge sweep refused to settle the task. Unlike `review_delivery_stalled`, the PR is no longer open. Clears when the task leaves `review`. |
 | `run_failed` | A recent job run failed. |
 | `run_stuck` | A job run has stalled without progress. |
 | `claim_stale` | A distributed execution claim has gone stale. |
@@ -52,6 +53,19 @@ An open decision may be folded into its hold, block or review. An open act reque
 For `final_recovery_wait`, a provider hold lifts when the outage ends, whereas a live
 gating usage limit clears on reset or a below-limit reading. The `review_delivery_stalled`
 warning also appears on the task board row and in the detail view.
+
+`merge_settlement_refused` reads the refusal that the external-merge sweep recorded in
+the task's history. `detail.code` says why the merged PR did not settle the task:
+
+- `unmet_criteria_held`: an unmet-criteria hold. Approve the task, or accept an eligible
+  partial shortfall, then settle it.
+- `unverified_merged_head`: the merged PR head could not be verified against the
+  published head, the reviewed head or a clean base refresh. Review the merged PR with
+  `gh pr view`, then approve or settle it.
+- `settlement_refused`: another refusal. Resolve it, then run `orbit task settle-merged <id>`.
+
+Use `review_delivery_stalled` for a PR that is still open and not landing. This kind
+means the PR has already merged.
 
 :::caution
 An empty list does not prove that nothing waits. Check `degraded` in the JSON
