@@ -6,7 +6,8 @@ use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::JobRunTrigger;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::automation::members::{
-    MemberAttempt, MemberBatchEvidence, MemberEvidence, StateMember, StateTriggerKind, bundle_crew,
+    MemberAttempt, MemberBatchEvidence, MemberEvidence, MemberState, StateMember, StateTriggerKind,
+    bundle_crew,
 };
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,6 +76,11 @@ impl MemberHost for Host<'_> {
             let now = self.notice_now.get().unwrap_or_else(Utc::now);
             let standing = self.standing_notice_ids(now)?;
             return Ok(keys.intersection(&standing).cloned().collect());
+        }
+        // A decision key is a request id, observable only while the channel
+        // is enabled and that request still reads open.
+        if self.trigger.kind == StateTriggerKind::DecisionRequested {
+            return self.observable_decision_requests(keys);
         }
         // Hidden task reads say nothing about membership; retire nothing.
         if !self.runtime.stored().task().reads_visible() {
@@ -209,6 +215,17 @@ impl MemberHost for Host<'_> {
         .map_err(Into::into)
     }
 
+    fn prepare_members(
+        &self,
+        members: &mut MemberState,
+        page: &MemberPage,
+    ) -> Result<(), AutomationError> {
+        if self.trigger.kind == StateTriggerKind::DecisionRequested {
+            return self.prepare_decision_members(members, page);
+        }
+        Ok(())
+    }
+
     fn accepted_assessment(&self, member: &StateMember) -> Result<Option<bool>, AutomationError> {
         if self.trigger.kind != StateTriggerKind::PreparationEligible {
             return Ok(None);
@@ -312,15 +329,11 @@ impl Host<'_> {
             | StateTriggerKind::FindingUnverified
             | StateTriggerKind::PilotWarningsHeld
             | StateTriggerKind::NoticeStanding => Vec::new(),
-            // An open request can hold a task at any gate: blocked
-            // (block triage), backlog (pilot admission), proposed or
-            // review (approvals).
-            StateTriggerKind::DecisionRequested => vec![
-                TaskStatus::Blocked,
-                TaskStatus::Backlog,
-                TaskStatus::Proposed,
-                TaskStatus::Review,
-            ],
+            // Every open request on these four statuses is observed; open
+            // `plugin_request`s are additionally observed on any other
+            // non-terminal task (such as `someday` plugin holders and
+            // `in-progress` tasks) in `observe_decision_page`.
+            StateTriggerKind::DecisionRequested => super::decision::DECISION_CORE_STATUSES.to_vec(),
             // An act request sits on a human crew's task, most often the
             // holder Orbit filed for it in the backlog.
             StateTriggerKind::ActRequested => vec![
@@ -500,6 +513,7 @@ impl Host<'_> {
         let mut applied = Vec::new();
         let mut failed = BTreeMap::new();
         let mut superseded = BTreeMap::new();
+        let mut not_completed = false;
         for member in attempt.members() {
             let [task_id] = member.task_ids.as_slice() else {
                 failed.insert(member.key.clone(), "malformed_member".into());
@@ -538,7 +552,8 @@ impl Host<'_> {
                         return Ok(MemberOutcome::Pending);
                     }
                     if run_state != orbit_types::workflow::JobRunState::Success {
-                        return Ok(MemberOutcome::Failed("notification_not_completed".into()));
+                        not_completed = true;
+                        continue;
                     }
                     applied.push(MemberEvidence {
                         action_id: action_id.into(),
@@ -556,6 +571,9 @@ impl Host<'_> {
                     });
                 }
             }
+        }
+        if not_completed {
+            return Ok(MemberOutcome::Failed("notification_not_completed".into()));
         }
         Ok(MemberOutcome::Settled(MemberBatchEvidence {
             action_id: action_id.into(),

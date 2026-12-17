@@ -2,8 +2,8 @@
 title: "Human decision channel — Design"
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-12-10
-last_validated: 2026-12-10
+updated_date: 2026-12-17
+last_validated: 2026-12-17
 status: Draft
 feature: human-decision-channel
 doc_role: design
@@ -25,7 +25,7 @@ lists the ordered implementation slices, all done. §11 records the request
 fields, model-answer provenance and veto path for precedent-answered decisions,
 with their own slices (the first two implemented). §12 ([ORB-22824]) specifies
 plugin-raised requests whose effect is the plugin's own apply tool: request raising,
-operator allowlisting and two-phase apply are implemented; request notifications,
+operator allowlisting, two-phase apply and request-identity notifications are implemented;
 `decision-mail` rendering and first downstream adoption remain in §12.11. §12 code
 anchors were re-checked at `1d5d716ead` (2026-11-28); symbols are the anchor, and line
 numbers that no longer sit on the symbol were dropped. §13 ([ORB-29992]) sends
@@ -1147,9 +1147,9 @@ The channel-side ones are:
 
 Initially drafted in [ORB-22824] and re-anchored on [distributions](../distributions/1_overview.md)
 and Orbit-plane plugins, this section specifies the generic `plugin_request` gate. Its
-raise, attention, operator-allowlist and one-time apply path are implemented (§12.11
-slices 1–3). Per-request notification identity, `decision-mail` support and a first
-downstream adopter remain (§12.11 slices 4–6). A plugin can put a closed question on a
+raise, attention, operator-allowlist, one-time apply and request-identity notification
+paths are implemented (§12.11 slices 1–4). `decision-mail` support and a first downstream
+adopter remain (§12.11 slices 5–6). A plugin can put a closed question on a
 workspace task (or a core-managed per-plugin holder task); after a human answers, core
 runs the plugin's operator-allowlisted apply tool once.
 
@@ -1161,12 +1161,12 @@ A plugin can raise a closed request, core records and surfaces it, and a human a
 invokes the plugin's operator-allowlisted apply tool once. Core still does not interpret
 the domain effect.
 
-The remaining gap is delivery around that core path: the request-identity notification
-trigger is not implemented, `decision-mail` does not yet render `plugin_request` items or
-their apply outcomes, and no distribution or Orbit-plane plugin has adopted the contract
-as an end-to-end example. Until those slices land, requests are available through
-`orbit attention`, the dashboard and CLI but do not receive per-request mail. These are
-§12.11 slices 4–6.
+The remaining gap is delivery around that core path: `decision-mail` does not yet
+render `plugin_request` items or their apply outcomes, and no distribution or Orbit-plane
+plugin has adopted the contract as an end-to-end example. Until those slices land,
+requests are available through `orbit attention`, the dashboard, CLI and the
+request-keyed `DecisionRequested` routine trigger, but do not receive per-request mail
+from `decision-mail`. These are §12.11 slices 5–6.
 
 **Plane boundary.** This gate serves Orbit-plane plugins and distributions whose objects
 live in an Orbit workspace. Interactive, live-session memory tools (such as Scribe, which
@@ -1183,7 +1183,7 @@ plugin's object and knows nothing about what the answer does.
 | Step | Owner | What happens |
 |---|---|---|
 | Raise | Plugin, through a callback | `orbit.decision.plugin_raise` puts a request on a task (its own, or a core-filed holder) with plugin-declared answers, an apply tool and an opaque revision (§12.3) |
-| Route | Core, then transport | `orbit attention` (`decision_open`, or folded onto its subject task; §12.8), `orbit decision list/show`, `open_decisions` and the dashboard surface requests now. The request-identity `DecisionRequested` trigger remains slice 4 ([ORB-29946]); `decision-mail` rendering, including digest items, remains slice 5. The digest is not how a second open subject is first seen |
+| Route | Core, then transport | `orbit attention` (`decision_open`, or folded onto its subject task; §12.8), `orbit decision list/show`, `open_decisions`, the dashboard and the request-identity `DecisionRequested` trigger (§7.1, §12.11 slice 4) surface and track each request now. `decision-mail` rendering, including digest items, remains slice 5. The digest is not how a second open subject is first seen |
 | Answer | Human | The dashboard (operator-authorized; §12.4) and `orbit decision answer` work now. Channel and `decision-mail` support for this gate remain slice 5. Never precedent or automation (§12.6) |
 | Apply | Core calls the plugin | The operator-allowlisted apply tool runs once with the pinned input and the answer; the plugin re-checks its revision (§12.4) |
 | Record | Core | The human's answer and the apply outcome, both on the task history (§12.4) |
@@ -1596,10 +1596,10 @@ closed investigation task.
 
 ### 12.11 Implementation slices
 
-Slices 1–3 are implemented: plugins can raise and surface requests, operators can
-allowlist apply tools, and a human answer runs the apply tool once. Remaining work is
-request-identity notification, `decision-mail` support and first downstream adoption
-(slices 4–6).
+Slices 1–4 are implemented: plugins can raise and surface requests, operators can
+allowlist apply tools, a human answer runs the apply tool once, and the
+`DecisionRequested` trigger tracks and migrates each open request by request id.
+Remaining work is `decision-mail` support and first downstream adoption (slices 5–6).
 
 1. **Implemented — record, binding, raise and attention folding.** `orbit-types`:
    `DecisionGate::PluginRequest`, `DecisionBinding::PluginObject`, `PluginApply`, the
@@ -1636,7 +1636,7 @@ request-identity notification, `decision-mail` support and first downstream adop
    operator dashboard session is refused; plugin refusal and timeout record `failed` and
    `unknown`; a revoked or digest-suspended tool refuses `plugin_unavailable` and writes
    nothing; precedent and automation actors are refused.
-4. **Remaining — notification identity.** Owner: `orbit-core`, preparing `DecisionRequested`
+4. **Implemented — notification identity ([ORB-38274]).** Owner: `orbit-core`, preparing `DecisionRequested`
    member state before the fold. The fold in `orbit-automation` stays one entry
    per key. Emission follows §7.1: the member key and the fingerprint are the
    request id, `task_ids` is the single task, and evidence keeps `task_id`,
@@ -1687,8 +1687,8 @@ request-identity notification, `decision-mail` support and first downstream adop
   fingerprint matches an open request id moves to that request id and still
   suppresses a duplicate. Both remove the task-id entry. A record matching no
   open request suppresses nothing, and a sibling that was never that
-  fingerprint notifies once. Until a host runs that slice, two open subjects
-  on one task still collapse to one member. The slice's release note says so.
+  fingerprint notifies once. Hosts predating slice 4 collapsed two open subjects
+  on one task to one member until upgraded.
 - **Persisted enums.** `DecisionGate::PluginRequest` and
   `DecisionBinding::PluginObject` are new variants of closed, persisted serde enums, so
   they follow retain-don't-remove from their first release, like `ExecutionFailed` in
@@ -1907,6 +1907,7 @@ Built ([ORB-32136]): board reads fold each request from local records only. Task
 
 ## Task References
 
+- [ORB-38274] — implements request-level `DecisionRequested` notification identity and legacy task-keyed state migration (§7.1, §12.11 slice 4).
 - ORB-32134 — specifies local board decision summaries and fresh detail and apply eligibility.
 - ORB-32136 — builds local board decision summaries, owner-resolved detail and the apply-time recheck.
 

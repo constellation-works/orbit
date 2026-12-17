@@ -109,9 +109,9 @@ impl Host<'_> {
                 return Ok(MemberAdmission::Retire("decision_channel_disabled".into()));
             }
             for id in &member.task_ids {
-                let request = match self.cached_task(id) {
-                    Ok(_) => match self.decision_request_of(member)? {
-                        Some(request) => request,
+                let (task, request) = match self.cached_task(id) {
+                    Ok(task) => match self.decision_request_of(member)? {
+                        Some(request) => (task, request),
                         None => {
                             return Ok(MemberAdmission::Retire("request_superseded".into()));
                         }
@@ -133,6 +133,10 @@ impl Host<'_> {
                     DecisionRequestState::Expired => {
                         return Ok(MemberAdmission::Retire("request_expired".into()));
                     }
+                }
+                if !act_council && !super::decision::is_observable_decision_request(&task, &request)
+                {
+                    return Ok(MemberAdmission::Retire("request_not_observable".into()));
                 }
                 // A council starts only for a request it may still sit on:
                 // the table may have been turned off, or an earlier council

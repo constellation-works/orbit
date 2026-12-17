@@ -4,7 +4,7 @@ use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::workflow::automation;
 use orbit_types::workflow::automation::members::{
-    MEMBER_CAPACITY, MemberAttempt, MemberBatchEvidence, MemberState,
+    MEMBER_CAPACITY, MemberAssessment, MemberAttempt, MemberBatchEvidence, MemberState,
 };
 use orbit_types::workflow::automation::{AcceptedCoverage, AutomationState};
 use std::collections::BTreeSet;
@@ -145,13 +145,12 @@ pub(super) fn validate(
             return Err(invalid());
         }
         certified = applied;
-    } else if new
-        .assessed
-        .iter()
-        .any(|(key, assessment)| old.assessed.get(key) != Some(assessment))
-    {
+    } else if new.assessed.iter().any(|(key, assessment)| {
+        old.assessed.get(key) != Some(assessment) && !rekeyed_assessment(old, new, key, assessment)
+    }) {
         // Without a receipt an assessment may only be retired from working
-        // state, never added or rewritten; its receipt stays durable.
+        // state, or rekeyed unchanged from a legacy key to its own
+        // `resulting_fingerprint`; its receipt stays durable.
         return Err(invalid());
     }
 
@@ -161,6 +160,22 @@ pub(super) fn validate(
     }
 
     Ok(())
+}
+
+/// Whether `(key, assessment)` is a one-to-one migration of an identical
+/// assessment stored in `old` under a legacy key (e.g. a task id) to its own
+/// `resulting_fingerprint` (e.g. a request id), with the legacy key removed
+/// from `new`.
+fn rekeyed_assessment(
+    old: &MemberState,
+    new: &MemberState,
+    key: &str,
+    assessment: &MemberAssessment,
+) -> bool {
+    key == assessment.resulting_fingerprint
+        && old.assessed.iter().any(|(old_key, old_assessment)| {
+            old_key != key && old_assessment == assessment && !new.assessed.contains_key(old_key)
+        })
 }
 
 /// Failed records are append-only evidence [ORB-14177]. One may be written
