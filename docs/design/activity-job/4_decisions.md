@@ -1971,6 +1971,40 @@ condition, before any new block is wired into the prompt.
 
 ---
 
+## Run reads reconcile stale runs by default with a `--no-reconcile` opt-out
+
+**Recorded:** 2026-12-17 · [ORB-38027]
+
+### Context
+
+`orbit run history`, `show`, `logs` and `events` reconcile stale runs as a side effect of
+reading them: orphaned `running` runs whose owner is gone are marked `interrupted` (with a
+`finished_at` derived from their audit trail) so later reads, guards and reservations see a
+settled state. A strict read-only read would leave interrupted runs reported as `running`
+forever, and every caller would need its own sweep before trusting run state. The rejected
+alternative was a separate explicit mutating command for reconciliation: it would satisfy a
+literal read-only rule but strand the common read path on stale data, since existing callers
+and operators already rely on reads settling orphans (see the PID-namespace orphan sweep
+above). A second rejected alternative was read-time reconciliation with no opt-out, which
+would leave no pure-report path at all.
+
+### Decision
+
+Record a scoped waiver from STD-01@6 §R31 for reconcile-on-read: the run read surfaces
+(`history`, `show`, `logs`, `events`) reconcile stale runs by default, and each offers
+`--no-reconcile` for a pure report that changes no durable state. This is the deviation
+listed in `canon.toml` as `STD-01@6 §R31` with scope `run history, show, logs and events
+may reconcile stale runs on read`.
+
+### Consequences
+
+- Read surfaces report settled rather than stale run state without a separate sweep step.
+- Operators and scripts that need a byte-stable observation use `--no-reconcile`.
+- Cost: the default read path writes (finalizes stale runs), so it cannot run against a
+  read-only data directory; only the `--no-reconcile` form is a pure report.
+
+---
+
 ## Task References
 
 - [T20260418-2018] — Add `JobV2` DAG constructs (`parallel`, `fan_out`, `loop`, `retry`, `when`).
