@@ -158,7 +158,8 @@ pub(super) fn prepare_decision_request(
                 )
             }) {
                 answer.consequence = format!(
-                    "This answer's backlog return is refused while the retained worktree needs attention. {error}"
+                    "At {} (UTC), this answer's backlog return was refused while the retained worktree needed attention: {error}. The worktree state may have changed since handoff.",
+                    raised_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
                 );
             }
         }
