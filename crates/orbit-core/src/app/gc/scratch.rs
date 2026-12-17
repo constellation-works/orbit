@@ -7,12 +7,11 @@
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod filesystem {
+    use orbit_engine::{ScratchGcEntry, ScratchGcReport};
     use std::collections::BTreeSet;
     use std::ffi::{CString, OsStr};
     use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
-
-    use orbit_engine::{ScratchGcEntry, ScratchGcReport};
 
     use crate::OrbitError;
     use crate::app::gc::tmp::filesystem::{self as tmp_fs, MissingTmp};
