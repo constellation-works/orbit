@@ -48,6 +48,22 @@ pub(super) fn conflicts_from_error(error: &str) -> Vec<String> {
         .collect()
 }
 
+/// Keep the NUL-separated reader's paths inside a single Markdown list item.
+/// Mark control characters and backticks with U+FFFD [ORB-38173].
+fn render_conflict_path(path: &str) -> String {
+    let escaped: String = path
+        .chars()
+        .map(|character| {
+            if character == '`' || character.is_control() {
+                '\u{FFFD}'
+            } else {
+                character
+            }
+        })
+        .collect();
+    format!("- `{escaped}`")
+}
+
 pub(super) fn blocked_pr_body(
     task_id: &str,
     failure: PipelineFailure<'_>,
@@ -79,10 +95,17 @@ pub(super) fn blocked_pr_body(
     } else {
         conflicting_paths
             .iter()
-            .map(|path| format!("- `{path}`"))
+            .map(|path| render_conflict_path(path))
             .collect::<Vec<_>>()
             .join("\n")
     };
+    // The failure diagnostic can also contain a raw conflict path.
+    let longest_backtick_run = error_message
+        .split(|character| character != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    let fence = "`".repeat((longest_backtick_run + 1).max(3));
     format!(
         "## {heading}\n\n{summary}\n\n\
          - Task: `{task_id}`\n\
@@ -92,6 +115,6 @@ pub(super) fn blocked_pr_body(
          - Original base: `{original_base_sha}`\n\
          - Target base: `{target_base_sha}`\n\n\
          ## Conflicting paths\n\n{conflicts}\n\n\
-         ## Failure\n\n```text\n{error_message}\n```"
+         ## Failure\n\n{fence}text\n{error_message}\n{fence}"
     )
 }

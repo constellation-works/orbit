@@ -577,6 +577,8 @@
         "executor/automation/vcs/commit/tests/message.rs::regression_trailers_disabled_by_setting",
         "executor/automation/vcs/commit/tests/message.rs::regression_trailers_on_task_batch_and_finalize_paths",
         "executor/automation/vcs/commit/tests/message.rs::regression_trailers_two_relations_in_order_and_missing_evidence",
+        "executor/automation/vcs/failure/tests/conflict.rs::crafted_conflict_path_stays_inside_one_list_item",
+        "executor/automation/vcs/failure/tests/conflict.rs::ordinary_conflict_paths_render_as_before",
         "executor/automation/vcs/operations/tests/process.rs::delivery_gh_children_get_only_the_gh_environment",
         "executor/automation/vcs/operations/tests/process.rs::held_core_refuses_a_delivery_read_before_gh_runs",
         "executor/automation/vcs/operations/tests/process.rs::rate_limited_private_vcs_read_carries_the_typed_throttle",
