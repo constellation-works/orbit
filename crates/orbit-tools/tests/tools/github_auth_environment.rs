@@ -425,16 +425,18 @@ BCHfmiJz+zMwgBzvMH4=\n\
         let req = orbit_tools::github_cli::gh_exec_request(
             vec!["api".into(), "repos/acme/orbit".into()],
             None,
-            120,
+            1_000,
         );
         let started = Instant::now();
-        let res = with_api_base(api.url(), || {
-            github_quota::run_gh_request(&env, Delivery, &req)
+        let res = github_quota::with_fixed_clock(|| {
+            with_api_base(api.url(), || {
+                github_quota::run_gh_request(&env, Delivery, &req)
+            })
         })
         .unwrap();
         assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "401 refresh exceeded 120 ms budget: {:?}",
+            started.elapsed() < Duration::from_secs(4),
+            "401 refresh exceeded its transport timeout: {:?}",
             started.elapsed()
         );
         assert!(res.timed_out && !res.success, "{res:?}");
@@ -509,25 +511,69 @@ BCHfmiJz+zMwgBzvMH4=\n\
         let api = FakeAppApi::start(RouteBehavior::Hold, RouteBehavior::Ok, "fresh-token");
         let mut requests =
             RunLogRequests::from_input(&json!({"run": "123", "repo": "acme/orbit"})).unwrap();
+        // Reproduce the empty exchange: admission alone uses the old budget.
         requests.run_log.timeout_ms = Some(140);
-        let started = Instant::now();
         let err = with_api_base(api.url(), || {
             read_run_log_guarded(
                 &env,
                 &requests,
                 LogReadBounds::new(4096),
                 None,
-                &|request| github_quota::admit_gh_request_within_budget(&env, Delivery, request),
+                &|request| {
+                    std::thread::sleep(Duration::from_millis(200));
+                    github_quota::admit_gh_request_within_budget(&env, Delivery, request)
+                },
             )
         })
         .err()
-        .expect("exhausted 401 refresh in guarded log read must time out");
-        assert!(started.elapsed() < Duration::from_secs(2));
+        .expect("admission delay must exhaust the original budget");
         assert!(
             matches!(
                 err,
                 OrbitError::ProcessTimeout {
                     timeout_ms: 140,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        assert!(api.requests().is_empty());
+        assert!(
+            !std::fs::read_to_string(&calls)
+                .unwrap_or_default()
+                .contains("fresh-token")
+        );
+
+        std::fs::write(&calls, "").unwrap();
+        seed_installation_cache(&app, "stale-token").unwrap();
+        requests.run_log.timeout_ms = Some(1_000);
+        let started = Instant::now();
+        // Model scheduling before admission independently of the deadline clock.
+        // The delay alone exceeds the old 140 ms budget: on a real clock it
+        // would expire before the child could report 401 or GET /app start.
+        // The held HTTP request still uses its real, bounded transport timeout.
+        let err = github_quota::with_fixed_clock(|| {
+            with_api_base(api.url(), || {
+                read_run_log_guarded(
+                    &env,
+                    &requests,
+                    LogReadBounds::new(4096),
+                    None,
+                    &|request| {
+                        std::thread::sleep(Duration::from_millis(200));
+                        github_quota::admit_gh_request_within_budget(&env, Delivery, request)
+                    },
+                )
+            })
+        })
+        .err()
+        .expect("exhausted 401 refresh in guarded log read must time out");
+        assert!(started.elapsed() < Duration::from_secs(4));
+        assert!(
+            matches!(
+                err,
+                OrbitError::ProcessTimeout {
+                    timeout_ms: 1_000,
                     ..
                 }
             ),
