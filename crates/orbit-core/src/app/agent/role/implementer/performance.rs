@@ -685,9 +685,8 @@ fn row_input<'a>(
             cost_attempts += 1;
             match attempt.runner.run_id.as_deref() {
                 Some(id) => {
-                    let cost_key = (id.to_owned(), attempt.runner.model.clone());
-                    run_ids.insert(cost_key.clone());
-                    match facts.run_costs.get(&cost_key) {
+                    run_ids.insert(id);
+                    match facts.run_costs.get(id) {
                         Some(Some(_)) => cost_measured_attempts += 1,
                         Some(None) => cost_unpriced_attempts += 1,
                         None => cost_missing_run_attempts += 1,
@@ -706,7 +705,7 @@ fn row_input<'a>(
         run_ids.iter().try_fold(0.0, |total, id| {
             facts
                 .run_costs
-                .get(id)
+                .get(*id)
                 .copied()
                 .flatten()
                 .map(|cost| total + cost)

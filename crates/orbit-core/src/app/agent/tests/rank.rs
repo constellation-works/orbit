@@ -45,10 +45,7 @@ fn facts(work: &[Work<'_>]) -> AgentFacts {
         for index in 0..work.tasks {
             let id = format!("T{group}-{index}");
             let run_id = format!("run-{id}");
-            run_costs.insert(
-                (run_id.clone(), work.model.map(str::to_owned)),
-                Some(work.cost),
-            );
+            run_costs.insert(run_id.clone(), Some(work.cost));
             let mut attempt = Attempt {
                 start,
                 end: Some(start + chrono::Duration::hours(1)),
@@ -883,14 +880,23 @@ fn rank_bands_do_not_chain_models_that_differ_at_the_band_probability() {
 #[test]
 fn rank_omits_cost_when_implementation_telemetry_is_missing_or_unpriced() {
     let mut facts = fleet();
-    for ((_, model), cost) in &mut facts.run_costs {
-        if model.as_deref() == Some("alpha") {
-            *cost = None;
-        }
+    let runs = |model: &str| -> Vec<String> {
+        facts
+            .tasks
+            .iter()
+            .flat_map(|task| &task.attempts)
+            .filter(|attempt| attempt.runner.model.as_deref() == Some(model))
+            .filter_map(|attempt| attempt.runner.run_id.clone())
+            .collect()
+    };
+    let (alpha, twin) = (runs("alpha"), runs("twin"));
+    assert!(!alpha.is_empty() && !twin.is_empty());
+    for run in alpha {
+        facts.run_costs.insert(run, None);
     }
-    facts
-        .run_costs
-        .retain(|(_, model), _| model.as_deref() != Some("twin"));
+    for run in twin {
+        facts.run_costs.remove(&run);
+    }
     let payload = agent_rank(&facts, &settled(), &RankSeasons::default(), Duration::ZERO);
     for model in ["alpha", "twin"] {
         let cost = &row(&payload, model)["cost"];

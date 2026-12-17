@@ -366,12 +366,13 @@ pub struct AgentFacts {
     pub(in crate::app::agent) tasks_scanned: usize,
     pub(in crate::app::agent) tasks: Vec<TaskFacts>,
     pub(in crate::app::agent) charges: Vec<Charge>,
-    /// Implementation cost per delivery run and the model its
-    /// implementation invocations recorded (`None` when they recorded none):
-    /// only `implement_one` and `agent_implement` rows, so review and
-    /// recovery spend never prices an implementer. A run absent here has no
-    /// local implementation telemetry; `Some(None)` is present but unpriced.
-    pub(in crate::app::agent) run_costs: BTreeMap<(String, Option<String>), Option<f64>>,
+    /// Implementation cost per delivery run: only its `implement_one` and
+    /// `agent_implement` invocations, so review and recovery spend never
+    /// prices an implementer. Keyed by run alone: the provider-reported
+    /// model an invocation records can differ from the crew model an attempt
+    /// records. A run absent here has no local implementation telemetry;
+    /// `Some(None)` is present but unpriced.
+    pub(in crate::app::agent) run_costs: BTreeMap<String, Option<f64>>,
     /// Every invocation's cost per job run, whatever its activity: what a
     /// pilot's own runs spent.
     pub(in crate::app::agent) pilot_run_costs: BTreeMap<String, Option<f64>>,

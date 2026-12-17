@@ -22,8 +22,10 @@ use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
-type ImplementationCosts = BTreeMap<(String, Option<String>), Option<f64>>;
+/// Per-run cost of the implementation invocations alone.
+type ImplementationCosts = BTreeMap<String, Option<f64>>;
 
+/// Per-run cost of every invocation, whatever its activity.
 type PilotRunCosts = BTreeMap<String, Option<f64>>;
 
 /// Scan the workspace once. A task whose history or comments cannot be read
@@ -318,9 +320,7 @@ fn aggregate_costs(records: Vec<InvocationRecord>) -> (ImplementationCosts, Pilo
             record.activity_id.as_str(),
             "implement_one" | "agent_implement"
         ) {
-            let total = costs
-                .entry((record.job_run_id, record.model))
-                .or_insert(Some(0.0));
+            let total = costs.entry(record.job_run_id).or_insert(Some(0.0));
             *total = total.zip(cost).map(|(sum, cost)| sum + cost);
         }
     }

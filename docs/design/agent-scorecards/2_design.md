@@ -527,7 +527,9 @@ the term's count, expected count and contribution carry them. Each row's
 
 Other unscored context: cost per landed task, cost coverage, median completed
 run duration, and tasks by tier. Cost sums recorded implementation invocations (`implement_one` and `agent_implement`)
-for the row's delivery runs and model, excluding review and recovery activities,
+for the row's delivery runs, excluding review and recovery activities, whatever
+model name those invocations report (a provider may report a dated or aliased
+name for the crew's model),
 counting each distinct run once, using provider-reported cost when present and
 derived pricing otherwise, from the same telemetry as `/cost`. It divides by
 this row's landed task count. Missing run telemetry, an unpriced invocation, a

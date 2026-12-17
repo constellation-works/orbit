@@ -83,14 +83,12 @@ pub(in crate::app::agent) fn implementer_ledger(
                         .min()
                         .unwrap_or(task.created_at);
                     let cost = if task.execution == ExecutionMode::Managed {
-                        let runs: Option<BTreeSet<(String, Option<String>)>> = attempts
+                        let runs: Option<BTreeSet<&str>> = attempts
                             .iter()
-                            .map(|attempt| {
-                                Some((attempt.runner.run_id.clone()?, attempt.runner.model.clone()))
-                            })
+                            .map(|attempt| attempt.runner.run_id.as_deref())
                             .collect();
                         runs.filter(|runs| !runs.is_empty()).and_then(|runs| {
-                            runs.iter().try_fold(0.0, |total, id| {
+                            runs.into_iter().try_fold(0.0, |total, id| {
                                 facts
                                     .run_costs
                                     .get(id)

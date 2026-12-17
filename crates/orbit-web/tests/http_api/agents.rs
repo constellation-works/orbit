@@ -502,7 +502,7 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
                             activity_id: "implement_one".into(),
                             agent: "codex".into(),
                             provider: None,
-                            model: (run == "jrun-zero").then(|| "zero-model".into()),
+                            model: None,
                             task_ids: vec![task.into()],
                             trace: InvocationTrace {
                                 provider_cost_usd: cost,
@@ -622,7 +622,41 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
             implementation_cost(&fixture, "jrun-zero", Some(0.0), &zero);
 
             // Recovery and review rows share the delivery run but do not
-            // describe the implementer's implementation cost.
+            // describe the implementer's implementation cost. A provider may
+            // report a dated name for the crew's model; the run's
+            // implementation cost still belongs to the implementer.
+            for (run, crew_model) in [
+                ("jrun-attribution-priced", "priced-model"),
+                ("jrun-attribution-missing", "missing-model"),
+                ("jrun-attribution-variant", "variant-model"),
+            ] {
+                let task = landed_task(&fixture, run);
+                implementation_run(
+                    &fixture,
+                    run,
+                    &task,
+                    crew_model,
+                    Some(crew_model),
+                    start,
+                    now - Duration::hours(2),
+                );
+                append(
+                    &fixture,
+                    &task,
+                    start,
+                    "started",
+                    None,
+                    Some(TaskStatus::InProgress),
+                );
+                append(
+                    &fixture,
+                    &task,
+                    now - Duration::hours(2),
+                    "status_changed",
+                    None,
+                    Some(TaskStatus::Done),
+                );
+            }
             for (run, model, activity, cost) in [
                 (
                     "jrun-attribution-priced",
@@ -642,40 +676,19 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
                     "final_recovery",
                     Some(9.0),
                 ),
+                (
+                    "jrun-attribution-variant",
+                    "variant-model-20261201",
+                    "implement_one",
+                    Some(3.0),
+                ),
+                (
+                    "jrun-attribution-variant",
+                    "recovery-model",
+                    "step_failure_recovery",
+                    Some(7.0),
+                ),
             ] {
-                if activity == "implement_one" || run == "jrun-attribution-missing" {
-                    let task = landed_task(&fixture, run);
-                    let implementer = if run == "jrun-attribution-missing" {
-                        "missing-model"
-                    } else {
-                        model
-                    };
-                    implementation_run(
-                        &fixture,
-                        run,
-                        &task,
-                        implementer,
-                        Some(implementer),
-                        start,
-                        now - Duration::hours(2),
-                    );
-                    append(
-                        &fixture,
-                        &task,
-                        start,
-                        "started",
-                        None,
-                        Some(TaskStatus::InProgress),
-                    );
-                    append(
-                        &fixture,
-                        &task,
-                        now - Duration::hours(2),
-                        "status_changed",
-                        None,
-                        Some(TaskStatus::Done),
-                    );
-                }
                 fixture
                     .runtime
                     .stored()
@@ -731,6 +744,16 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
             assert_eq!(
                 stat(by_model("missing-model"), "cost_missing_run_attempts"),
                 json!(1)
+            );
+            assert_eq!(
+                stat(by_model("variant-model"), "cost_measured_attempts"),
+                json!(1),
+                "a provider-reported model variant still prices the run"
+            );
+            assert_eq!(
+                stat(by_model("variant-model"), "cost_per_weighted_landed"),
+                json!(3.0),
+                "only the implementation invocation, never the recovery"
             );
             assert_eq!(
                 stat(by_model("missing-model"), "cost_per_weighted_landed"),

@@ -1306,12 +1306,8 @@ fn implementer_cost_coverage_distinguishes_missing_and_unpriced_telemetry() {
         })
         .collect();
     let mut facts = scan_tasks(now, tasks);
-    facts
-        .run_costs
-        .insert(("priced".into(), Some("model".into())), Some(2.0));
-    facts
-        .run_costs
-        .insert(("unpriced".into(), Some("model".into())), None);
+    facts.run_costs.insert("priced".into(), Some(2.0));
+    facts.run_costs.insert("unpriced".into(), None);
     let payload = role_scorecard(&facts, AgentRole::Implementers);
     let stats = model_row(&payload, "model")["stats"].as_array().unwrap();
     let value = |key: &str| &stats.iter().find(|stat| stat["key"] == key).unwrap()["value"];

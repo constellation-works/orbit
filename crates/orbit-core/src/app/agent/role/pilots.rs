@@ -438,21 +438,21 @@ fn tier_index(complexity: Option<TaskComplexity>) -> Option<usize> {
 }
 
 /// A task's total implementation cost: every attempt's run, each priced by
-/// its implementation invocations for the attempt's model. `None` when an
-/// attempt names no run or its run has no priced implementation cost.
+/// its implementation invocations alone. `None` when an attempt names no run
+/// or its run has no priced implementation cost.
 fn implementation_cost(facts: &AgentFacts, task: &TaskFacts) -> Option<f64> {
     if task.attempts.is_empty() {
         return None;
     }
-    let runs: BTreeSet<(String, Option<String>)> = task
+    let runs: BTreeSet<&str> = task
         .attempts
         .iter()
-        .map(|attempt| Some((attempt.runner.run_id.clone()?, attempt.runner.model.clone())))
+        .map(|attempt| attempt.runner.run_id.as_deref())
         .collect::<Option<_>>()?;
     runs.iter().try_fold(0.0, |total, id| {
         facts
             .run_costs
-            .get(id)
+            .get(*id)
             .copied()
             .flatten()
             .map(|cost| total + cost)
