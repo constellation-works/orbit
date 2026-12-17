@@ -288,10 +288,12 @@ template:
     > and each filed task ID in the execution summary.
 
     Give each area task these acceptance criteria: the candidate was built at
-    the pinned SHA and every scenario was exercised through the product's real
-    boundaries in isolated disposable roots; every scenario has a PASS, FAIL,
-    BLOCKED or NOT_RUN outcome with its command and evidence in
-    `qa-progress.json`, and resumed runs continued from it; no
+    the pinned SHA; every runnable scenario was exercised through the
+    product's real boundaries in isolated disposable roots, and every
+    remaining scenario has an explicit, evidenced BLOCKED or NOT_RUN outcome
+    with its missing capability named in `qa-progress.json`; every scenario
+    has a PASS, FAIL, BLOCKED or NOT_RUN outcome with its command and
+    evidence in `qa-progress.json`, and resumed runs continued from it; no
     capability-gated scenario is recorded as PASS; every failure maps to a
     verified, non-duplicate `bug` tagged `qa-full-sweep` with a reproducer,
     the pinned SHA and source/test context selectors, or to an existing task
@@ -391,12 +393,12 @@ template:
     surface, required scenario count, complexity, task ID) with any
     exclusions, and the roll-up task ID.
   acceptance_criteria:
-  - One integration-branch commit was pinned by full SHA and every area task and the roll-up name it.
-  - '`qa-full-sweep-inventory.json` is attached to this task with `schema_version`, `pinned_sha`, the areas and their scenarios, and every exclusion with its reason; each area holds at most 20 required scenarios.'
-  - Each area has exactly one filed `chore` tagged `qa-full-sweep` and `no-diff-expected`, complexity `hard` at most, no crew, source or documentation context selectors, a `spawned_from` relation to this task, and the hands-on area brief.
-  - One roll-up chore tagged `qa-full-sweep`, `qa-full-sweep-rollup`, `no-diff-expected` and `auto-task:qa-full-sweep` was filed with a `spawned_from` relation to this task, the roll-up brief's owner-evidence contract in its description and acceptance criteria, and dependencies on every area task. Those dependencies are the roll-up's `dependencies` field after `orbit.task.update` on the owner; a comment or summary that only names the area IDs does not satisfy this criterion.
+  - 'For a new sweep (no open tasks from an earlier sweep, not counting a roll-up already filed for this pinned commit): one integration-branch commit was pinned by full SHA and every area task and the roll-up name it.'
+  - 'For a new sweep: `qa-full-sweep-inventory.json` is attached to this task with `schema_version`, `pinned_sha`, the areas and their scenarios, and every exclusion with its reason; each area holds at most 20 required scenarios.'
+  - 'For a new sweep: each area has exactly one filed `chore` tagged `qa-full-sweep` and `no-diff-expected`, complexity `hard` at most, no crew set and source or documentation context selectors present, a `spawned_from` relation to this task, and the hands-on area brief.'
+  - 'For a new sweep: one roll-up chore tagged `qa-full-sweep`, `qa-full-sweep-rollup`, `no-diff-expected` and `auto-task:qa-full-sweep` was filed with a `spawned_from` relation to this task, the roll-up brief''s owner-evidence contract in its description and acceptance criteria, and dependencies on every area task. Those dependencies are the roll-up''s `dependencies` field after `orbit.task.update` on the owner; a comment or summary that only names the area IDs does not satisfy this criterion.'
   - When tasks from an earlier sweep were still open, no new area tasks or roll-up were filed and their IDs are in the execution summary.
-  - The execution summary records the pinned SHA, the area table with every area task ID, the exclusions and the roll-up task ID.
+  - 'For a new sweep: the execution summary records the pinned SHA, the area table with every area task ID, the exclusions and the roll-up task ID.'
   task_type: chore
   tags:
   - qa-full-sweep

@@ -200,14 +200,21 @@ re-init does not overwrite a workspace-authored definition of the same name.
   `pinned_sha`, areas with their scenarios, exclusions with reasons) and files
   one surface-QA chore per area of at most 20 required scenarios, tagged
   `qa-full-sweep` + `no-diff-expected`, at `hard` complexity or below with no
-  pinned crew; it files nothing while an earlier sweep's tasks are open. Area
-  testers build the pinned commit and exercise the area through its real
-  boundaries in isolated, disposable roots, reusing `qa-sweep`'s sandbox
-  guidance. Each scenario is recorded as `PASS`, `FAIL`, `BLOCKED` or
+  pinned crew and the source or documentation selectors of the area; while an
+  earlier sweep's tasks are still open it files nothing and records their IDs
+  instead, and the pin, inventory, child, roll-up and wiring criteria below
+  apply to a new sweep. Area
+  testers build the pinned commit and exercise every runnable scenario of
+  the area through its real boundaries in isolated, disposable roots,
+  reusing `qa-sweep`'s sandbox guidance. Each scenario is recorded as
+  `PASS`, `FAIL`, `BLOCKED` or
   `NOT_RUN` with its command and evidence in `qa-progress.json`, which a
-  resumed or re-crewed run continues from; a check that needs a missing
+  resumed or re-crewed run continues from; a scenario that needs a missing
   capability (authentication, a provider, another OS, a browser, public
-  post-release state) is never `PASS`. Non-duplicate failures are `bug`s
+  post-release state) is recorded as an explicit, evidenced `BLOCKED` or
+  `NOT_RUN` with that capability named, never `PASS`, and such an honest
+  record completes the area while the roll-up below reports it `INCOMPLETE`.
+  Non-duplicate failures are `bug`s
   tagged `qa-full-sweep` with a reproducer, the pinned SHA and source/test
   context selectors. Areas never repair, dispatch, release, tag, publish or
   deploy.
