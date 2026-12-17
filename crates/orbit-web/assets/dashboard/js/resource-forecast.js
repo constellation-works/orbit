@@ -471,7 +471,7 @@ function accuracyPanel(accuracy) {
       missLine("Whole-host memory miss", worstMiss(offsets, "memory"), memFormat),
     ].filter(Boolean)),
     covered ? null : el("p", { class: "fc-line rf-foot", text: "This host's report has no covered-cohort figures, so those cells show —." }),
-    el("p", { class: "fc-line rf-foot", text: "Under is the share of paired minutes whose measured load was above the forecast. Covered-cohort CPU under-rates above 60% are marked (CPU is forecast at its mean). Memory is forecast at its 95th percentile, so its under-rate targets 5% and is marked above 10%. CPU in cores. Whole-host columns match orbit run profiles --accuracy; covered-cohort columns match its --wide ATTR_ columns." }),
+    el("p", { class: "fc-line rf-foot", text: "Under is the share of paired minutes whose measured load was above the forecast. Covered-cohort CPU under-rates above 60% are marked; CPU is forecast at its mean. Memory is forecast at its 95th percentile, so its under-rate targets 5% and is marked above 10%. CPU in cores. Whole-host columns match orbit run profiles --accuracy; covered-cohort columns match its --wide ATTR_ columns." }),
   ].filter(Boolean);
 }
 
