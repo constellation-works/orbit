@@ -17,7 +17,6 @@ use serde_json::Value;
 use crate::{Core, Error};
 use audit::{AuditGuard, GlobalDashboardAudit};
 
-pub(crate) use admit::require as authorize_requirement;
 pub(in crate::app) use audit::StreamAudit;
 pub use audit::{AuditWriteFailure, CommandMeta, InvocationAuditScope};
 pub(crate) use audit::{DashboardRow, SessionAudit, typed_refusal_message};

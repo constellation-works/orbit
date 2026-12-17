@@ -61,7 +61,7 @@ pub(super) fn decide(core: &Core, operation: &Operation) -> Result<(), Error> {
 }
 
 /// Decide one governed requirement declared by an operation.
-pub(crate) fn require(core: &Core, governed: &'static GovernedOperation) -> Result<(), Error> {
+fn require(core: &Core, governed: &'static GovernedOperation) -> Result<(), Error> {
     match core.caller() {
         Caller::Session(session) => session_requires(session, governed),
         caller @ (Caller::CommandLine | Caller::Tool) => {
