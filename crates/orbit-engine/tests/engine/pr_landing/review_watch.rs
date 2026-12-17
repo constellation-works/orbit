@@ -233,12 +233,13 @@ fn an_unlisted_failed_check_run_ends_the_cheap_poll_for_a_full_status_read() {
                 .collect();
             assert_eq!(
                 reads.len(),
-                3,
-                "one status read, one cheap check-runs read, then the full status read: {reads:?}"
+                4,
+                "status, identity, check-runs, then full status: {reads:?}"
             );
             assert!(reads[0].starts_with("pr view"), "{reads:?}");
-            assert!(reads[1].contains("check-runs"), "{reads:?}");
-            assert!(reads[2].starts_with("pr view"), "{reads:?}");
+            assert!(reads[1].starts_with("pr view"), "{reads:?}");
+            assert!(reads[2].contains("check-runs"), "{reads:?}");
+            assert!(reads[3].starts_with("pr view"), "{reads:?}");
             let observed = observations(&host);
             assert_eq!(observed.len(), 1, "{observed:?}");
             let note = observed[0].observation().expect("a decodable note");
@@ -248,6 +249,76 @@ fn an_unlisted_failed_check_run_ends_the_cheap_poll_for_a_full_status_read() {
                 "{note:?}"
             );
             assert_no_mutation(&fx);
+        },
+    );
+}
+
+#[test]
+fn pending_watch_refreshes_identity_before_polling_old_commit() {
+    isolated(
+        "review_watch::pending_watch_refreshes_identity_before_polling_old_commit",
+        |sandbox| {
+            for mode in ["moved", "closed"] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = fx_host(row);
+                    // The first cheap poll still finds A pending. The next identity
+                    // read sees a move or closure while A's checks remain pending.
+                    fx.script_checks(&["pending"]);
+                    open_review_delivery(&fx, &host);
+                    fx.write_forge("stale-check-runs-head", &fx.candidate);
+                    let before = fx.forge_calls().len();
+                    let clock = std::rc::Rc::new(std::cell::Cell::new(1_000_000_u64));
+                    let now = std::rc::Rc::clone(&clock);
+                    let waited = std::rc::Rc::clone(&clock);
+                    let forge = fx.forge.clone();
+                    let wait_count = std::cell::Cell::new(0);
+                    let watched = orbit_engine::test_support::with_prerequisite_clock(
+                        move || now.get(),
+                        |_, _| {},
+                        || {
+                            orbit_engine::test_support::with_vcs_retry_wait(
+                                move |duration| {
+                                    waited.set(
+                                        waited.get() + u64::try_from(duration.as_millis()).unwrap(),
+                                    );
+                                    wait_count.set(wait_count.get() + 1);
+                                    if wait_count.get() == 2 {
+                                        fs::write(forge.join("stale-check-runs-pending"), "")
+                                            .unwrap();
+                                        if mode == "moved" {
+                                            fs::write(forge.join("pr-head"), BASE).unwrap();
+                                            fs::write(forge.join("checks"), "success\n").unwrap();
+                                        } else {
+                                            fs::write(forge.join("identity-closed"), "").unwrap();
+                                        }
+                                    }
+                                },
+                                || action(&host, "pr_checks_watch", &watch_input(&fx, 60)),
+                            )
+                        },
+                    )
+                    .expect("watch completes within its budget");
+                    assert!(clock.get() < 1_060_000, "{mode}: {}", clock.get());
+                    let calls = fx.forge_calls();
+                    let cheap: Vec<_> = calls
+                        .iter()
+                        .skip(before)
+                        .filter(|call| call.contains("/check-runs"))
+                        .collect();
+                    assert_eq!(cheap.len(), 1, "{mode}: {calls:?}");
+                    assert!(cheap[0].contains(&fx.candidate), "{mode}: {cheap:?}");
+                    let observed = observations(&host);
+                    if mode == "closed" {
+                        assert_eq!(watched["ended"], "closed");
+                        assert!(observed.is_empty(), "{observed:?}");
+                    } else {
+                        let note = observed[0].observation().expect("observation");
+                        assert_eq!(note.state(), LandingChecksObservationState::Passed);
+                        assert_eq!(note.head_sha(), Some(fx.base_sha.as_str()));
+                    }
+                    assert_no_mutation(&fx);
+                });
+            }
         },
     );
 }
