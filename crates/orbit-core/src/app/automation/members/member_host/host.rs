@@ -386,7 +386,7 @@ impl Host<'_> {
     /// recorded. A member whose assessment carries its `pilot_warning_triaged`
     /// marker is applied;
     /// once the run stopped, one that no longer qualifies (an operator
-    /// decided or touched it, the task moved on, was re-piloted or blocked
+    /// decided its assessment, the task moved on, was re-piloted or blocked
     /// again, or was deleted) is released, and one still qualifying without
     /// a marker failed.
     pub(super) fn escalation_outcome(
