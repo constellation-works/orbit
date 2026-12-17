@@ -2,6 +2,7 @@
 # Extract the tagged CHANGELOG section used as GitHub Release notes.
 #
 # Usage: changelog-release-notes.sh <version> [changelog_path] [output_path]
+#        changelog-release-notes.sh <version> --commit <commit>
 #
 # Prints the `## <version>` section body (up to the next `## ` heading) to
 # stdout, or to output_path when given. publish-release and release-check
@@ -24,6 +25,18 @@ fi
 version="$1"
 changelog="${2:-CHANGELOG.md}"
 output="${3:-}"
+commit_tmp=""
+if [[ "$changelog" == "--commit" ]]; then
+  if [[ $# -ne 3 || -z "${3:-}" ]]; then
+    echo "changelog-release-notes: --commit requires a commit" >&2
+    exit 2
+  fi
+  commit_tmp="$(mktemp)"
+  trap 'rm -f "$commit_tmp"' EXIT
+  git show "$3:CHANGELOG.md" > "$commit_tmp"
+  changelog="$commit_tmp"
+  output=""
+fi
 
 if [[ ! -f "$changelog" ]]; then
   echo "changelog-release-notes: changelog not found: $changelog (no section for $version)" >&2
@@ -31,7 +44,7 @@ if [[ ! -f "$changelog" ]]; then
 fi
 
 notes_tmp="$(mktemp)"
-trap 'rm -f "$notes_tmp"' EXIT
+trap 'rm -f "$notes_tmp" ${commit_tmp:+"$commit_tmp"}' EXIT
 
 awk -v version="$version" '
   /^## / { if (found) exit; if ($2 == version) { found = 1; next } }
@@ -44,7 +57,7 @@ if ! grep -q '[^[:space:]]' "$notes_tmp"; then
 fi
 
 if [ "$(wc -m < "$notes_tmp")" -ge "$NOTES_LIMIT" ]; then
-  echo "CHANGELOG section for $version exceeds GitHub's 125000-character release body limit" >&2
+  echo "CHANGELOG section for $version reaches or exceeds GitHub's 125000-character release body limit" >&2
   exit 1
 fi
 
