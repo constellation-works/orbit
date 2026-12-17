@@ -188,13 +188,12 @@ initialized without `--name`): `orbit workspace init --role replica --name
 Repository-move workflow:
 
 1. Run `show --json` and save the old remote. Record any `workspace publication show --json`
-settings. Existing publication bindings must be removed explicitly before moving. 2. Run `rebind
---remote <URL> --dry-run --json`. 3. Apply without `--dry-run`, update the checkout's Git origin
-separately, then run `show` again to verify.
-
-Rebind also reconciles the task-registry source pairing; repeat it to repair a transfer made
-with an older Orbit version. Equivalent SSH and HTTPS URLs identify the same repository. 4. Use
-`workspace publication rebind` with a new publication ID and an empty publication branch, then
-verify with `workspace publication show --json`. Orbit never rewrites old snapshots. 5.
-
-To roll back, remove any new publication binding and rebind to the saved old source remote.
+settings. Existing publication bindings must be removed explicitly before moving.
+2. Run `rebind --remote <URL> --dry-run --json`.
+3. Apply without `--dry-run`, update the checkout's Git origin separately, then run `show` again
+   to verify. Rebind also reconciles the task-registry source pairing; repeat it to repair a
+   transfer made with an older Orbit version. Equivalent SSH and HTTPS URLs identify the same
+   repository.
+4. Use `workspace publication rebind` with a new publication ID and an empty publication branch,
+   then verify with `workspace publication show --json`. Orbit never rewrites old snapshots.
+5. To roll back, remove any new publication binding and rebind to the saved old source remote.
