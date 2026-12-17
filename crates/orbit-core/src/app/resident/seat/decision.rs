@@ -108,7 +108,7 @@ impl ResidentSeats<'_> {
     pub(crate) fn finish_pending_seat_control(
         &self,
     ) -> Result<Option<SeatControlDecision>, OrbitError> {
-        if !self.recovery_applies() {
+        if self.0.base().role().is_replica() {
             return Ok(None);
         }
         // A writer commits the decision while holding the lock and finishes it
@@ -124,6 +124,12 @@ impl ResidentSeats<'_> {
                     redact_home_dir(&self.decision_path().display().to_string())
                 )));
             }
+        }
+        if self.0.stored().is_write_free() {
+            return Err(OrbitError::Execution(format!(
+                "pending seat control decision '{}' requires recovery",
+                redact_home_dir(&self.decision_path().display().to_string())
+            )));
         }
         self.lock_seat_state(|| self.finish_pending_while_locked())
     }
@@ -236,15 +242,6 @@ impl ResidentSeats<'_> {
             .shared_root()
             .join("state")
             .join(DECISION_FILE)
-    }
-
-    /// Whether this runtime may finish a committed decision. A replica or a
-    /// write-free handle only reads the files that are already published.
-    fn recovery_applies(&self) -> bool {
-        if self.0.base().role().is_replica() || self.0.stored().is_write_free() {
-            return false;
-        }
-        !self.0.host().current_resident_seats().seats.is_empty() || self.decision_path().is_file()
     }
 
     fn configured_seat_of_task(&self, task_id: &str) -> Result<Option<String>, OrbitError> {

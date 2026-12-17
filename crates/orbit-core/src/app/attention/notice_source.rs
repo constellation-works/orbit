@@ -228,6 +228,7 @@ pub(super) fn resident_stalled_items(
     now: DateTime<Utc>,
     open_tasks: &SharedOpenTasks,
 ) -> Result<Vec<AttentionItem>, OrbitError> {
+    resident::ResidentSeats(runtime).finish_pending_seat_control()?;
     let cycle_routine_disabled = resident::resident_cycle_routine_disabled(runtime);
     let mut items = Vec::new();
     for metadata in open_tasks.get(runtime.stored())? {
