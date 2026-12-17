@@ -37,6 +37,8 @@
     subsequent run reads the previous artifact, re-verifies its recorded
     classifications by reading the links back, and resumes from
     `pending_classification`.
+  - A capped run is a successful partial pass: it continues through the
+    remaining sections and writes and attaches `escape-to-guard.json`.
   - Clusters regressions classified so far by nature × escape × layer plus a
     one-line mechanism (labelling clusters partial while links remain pending),
     and files at most 3 `proposed` remedy tasks for clusters of 3 or more
