@@ -8,8 +8,10 @@
 //!          + Σ reservations r: P_r(a_r + t) · alive_r(a_r + t) / alive_r(a_r)
 //! ```
 //!
-//! For memory the sum over profiled deliveries is not a sum of their 90th
-//! percentiles but a high quantile of their summed memory (`memory.rs`).
+//! For memory the forecast is a normal-model estimate of the profiled
+//! deliveries' summed memory, clamped between the maximum and sum of their
+//! survival-weighted profile p90s, with flat memory added afterward
+//! (`memory.rs`).
 //!
 //! - **Running deliveries** are every workspace's live delivery runs, grouped
 //!   per task. `a_i` is the whole minutes since the delivery was admitted. A
