@@ -299,3 +299,139 @@ fn exceptional_shift_handoffs_wait_in_review() {
         "manual stop omits stop_cause: {human_stop_note}"
     );
 }
+
+fn cleared_cycle_count(fx: &Fixture, task_id: &str) -> usize {
+    task::get_task_history(fx.runtime.stored(), task_id)
+        .unwrap()
+        .iter()
+        .filter(|entry| {
+            matches!(
+                orbit_types::workflow::ResidentCycleChange::from_entry(entry),
+                Some(Ok(orbit_types::workflow::ResidentCycleChange::Cleared))
+            )
+        })
+        .count()
+}
+
+#[test]
+fn dead_seated_cycle_past_deadline_settles_once_and_preserves_handoffs() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::shift_handoff::dead_seated_cycle_past_deadline_settles_once_and_preserves_handoffs",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let now = Utc::now();
+    let deadline = now + Duration::minutes(30);
+
+    // 1. Dead seated cycle WITH a clean checkpoint crossing its deadline before
+    //    expiry processing: settles once to `archived`, returns `handoff_settled`,
+    //    and removes its dead checkout.
+    let archived_shift = seat_shift(&fx, deadline, &[]);
+    let dead_clean = fx.cycle_run(&archived_shift, "dead-clean-seated");
+    let brief = fx.begin_cycle(&dead_clean, now);
+    let wt_clean = fx.worktree_path(&brief, "dead-clean-seated");
+    assert!(wt_clean.exists(), "cycle created its worktree");
+    fx.write_checkpoint(&brief, &dead_clean, json!({"notes": "Clean before crash."}));
+    fx.stop_run(&dead_clean, JobRunState::Failed);
+
+    let recovery = fx.cycle_run(&archived_shift, "dead-clean-recovery");
+    let skipped = fx.begin_cycle(&recovery, deadline + Duration::minutes(1));
+    assert_eq!(skipped["cycle_count"], 0, "{skipped}");
+    assert_eq!(skipped["skip_reason"], "handoff_settled", "{skipped}");
+    assert_eq!(skipped["handoff"], "archived", "{skipped}");
+    assert!(skipped.get("worktree_removal_error").is_none(), "{skipped}");
+    assert_eq!(fx.task_status(&archived_shift), TaskStatus::Archived);
+    assert_eq!(cleared_cycle_count(&fx, &archived_shift), 1);
+    assert!(
+        !wt_clean.exists(),
+        "recovery settlement must remove the dead cycle's checkout"
+    );
+
+    // 2. Dead seated cycle WITHOUT a checkpoint crossing its deadline before
+    //    expiry processing: synthesizes incomplete checkpoint, settles once to
+    //    `review`, returns `handoff_settled`, and attempts checkout removal
+    //    (reporting `worktree_removal_error` when the checkout is locked).
+    let incomplete_shift = seat_shift(&fx, deadline, &[]);
+    let dead_incomplete = fx.cycle_run(&incomplete_shift, "dead-incomplete-seated");
+    let brief = fx.begin_cycle(&dead_incomplete, now);
+    let wt_locked = fx.worktree_path(&brief, "dead-incomplete-seated");
+    fx.lock_worktree(&wt_locked, "keep for assertion", "dead-incomplete-seated");
+    fx.stop_run(&dead_incomplete, JobRunState::Failed);
+
+    let recovery = fx.cycle_run(&incomplete_shift, "dead-incomplete-recovery");
+    let skipped = fx.begin_cycle(&recovery, deadline + Duration::minutes(1));
+    assert_eq!(skipped["cycle_count"], 0, "{skipped}");
+    assert_eq!(skipped["skip_reason"], "handoff_settled", "{skipped}");
+    assert_eq!(skipped["handoff"], "review", "{skipped}");
+    assert!(
+        skipped["worktree_removal_error"].as_str().is_some(),
+        "locked checkout must surface worktree_removal_error: {skipped}"
+    );
+    assert_eq!(fx.task_status(&incomplete_shift), TaskStatus::Review);
+    assert_eq!(cleared_cycle_count(&fx, &incomplete_shift), 1);
+    fx.assert_worktree_listed(&wt_locked, "dead-incomplete-seated");
+
+    // 3. Stale-cycle protection stays intact while a live cycle owns the lease.
+    let active_shift = seat_shift(&fx, deadline, &[]);
+    let live_run = fx.cycle_run(&active_shift, "stale-guard-live");
+    let live_brief = fx.begin_cycle(&live_run, now);
+    let stale_err =
+        resident::set_resident_live_cycle(&fx.runtime, &active_shift, Some("rcy-mismatched"), None)
+            .expect_err("clearing a mismatched lease must be refused")
+            .to_string();
+    assert!(stale_err.contains("resident_cycle_stale"), "{stale_err}");
+    assert_eq!(cleared_cycle_count(&fx, &active_shift), 0);
+
+    // 4. Ordinary `handoff` checkpoint in `finish`: clears once and settles to `review`.
+    fx.write_checkpoint(
+        &live_brief,
+        &live_run,
+        json!({"outcome": "handoff", "notes": "Finished before deadline."}),
+    );
+    let finished = resident::finish_resident_cycle(&fx.runtime, &live_run).unwrap();
+    fx.stop_run(&live_run, JobRunState::Success);
+    assert_eq!(finished["finalized"], true, "{finished}");
+    assert_eq!(finished["handoff"], "review", "{finished}");
+    assert_eq!(fx.task_status(&active_shift), TaskStatus::Review);
+    assert_eq!(cleared_cycle_count(&fx, &active_shift), 1);
+
+    // 5. Ordinary `handoff` checkpoint from a dead predecessor in `begin` (before
+    //    deadline): clears once, removes its checkout and settles to `review`.
+    let dead_handoff_shift = seat_shift(&fx, deadline + Duration::hours(2), &[]);
+    let dead_handoff_run = fx.cycle_run(&dead_handoff_shift, "dead-ordinary-handoff");
+    let brief = fx.begin_cycle(&dead_handoff_run, now);
+    let wt_handoff = fx.worktree_path(&brief, "dead-ordinary-handoff");
+    assert!(wt_handoff.exists());
+    fx.write_checkpoint(
+        &brief,
+        &dead_handoff_run,
+        json!({"outcome": "handoff", "notes": "Handing off before crash."}),
+    );
+    fx.stop_run(&dead_handoff_run, JobRunState::Failed);
+
+    let recovery = fx.cycle_run(&dead_handoff_shift, "dead-ordinary-handoff-recovery");
+    let skipped = fx.begin_cycle(&recovery, now + Duration::minutes(15));
+    assert_eq!(skipped["cycle_count"], 0, "{skipped}");
+    assert_eq!(skipped["skip_reason"], "handoff_settled", "{skipped}");
+    assert_eq!(skipped["handoff"], "review", "{skipped}");
+    assert_eq!(fx.task_status(&dead_handoff_shift), TaskStatus::Review);
+    assert_eq!(cleared_cycle_count(&fx, &dead_handoff_shift), 1);
+    assert!(!wt_handoff.exists());
+
+    // 6. Seated cycle finishing cleanly past its deadline in `finish`: settles to `archived`.
+    let finish_past_deadline = seat_shift(&fx, now - Duration::minutes(1), &[]);
+    let past_run = fx.cycle_run(&finish_past_deadline, "finish-past-deadline");
+    let brief = fx.begin_cycle(&past_run, now - Duration::minutes(10));
+    fx.write_checkpoint(
+        &brief,
+        &past_run,
+        json!({"notes": "Clean finish past deadline."}),
+    );
+    let finished = resident::finish_resident_cycle(&fx.runtime, &past_run).unwrap();
+    fx.stop_run(&past_run, JobRunState::Success);
+    assert_eq!(finished["finalized"], true, "{finished}");
+    assert_eq!(finished["handoff"], "archived", "{finished}");
+    assert_eq!(fx.task_status(&finish_past_deadline), TaskStatus::Archived);
+    assert_eq!(cleared_cycle_count(&fx, &finish_past_deadline), 1);
+}

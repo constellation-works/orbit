@@ -61,6 +61,19 @@ const STALLED_INCOMPLETE_RUN: usize = 3;
 pub(crate) struct StartedCycle {
     pub(crate) live: ResidentLiveCycle,
     pub(crate) at: DateTime<Utc>,
+    /// When a later `Cleared` or replacement `Started` closed the cycle,
+    /// clamped to `live.expires_at`.
+    pub(crate) ended_at: Option<DateTime<Utc>>,
+}
+
+impl StartedCycle {
+    /// End of this cycle's active interval: its clear or replacement time when
+    /// earlier than `live.expires_at`, otherwise `live.expires_at`.
+    pub(crate) fn active_until(&self) -> DateTime<Utc> {
+        self.ended_at.map_or(self.live.expires_at, |ended| {
+            ended.min(self.live.expires_at)
+        })
+    }
 }
 
 /// Whether a mandate is due, and the facts the cycle steps reuse.
@@ -641,15 +654,31 @@ pub(crate) fn resident_due(
     })
 }
 
-/// Every cycle start the history records, oldest first.
+/// Every cycle start the history records, oldest first, with its end time
+/// when a later `Cleared` or replacement `Started` closed its live interval.
 pub(crate) fn started_cycles(history: &[TaskHistoryEntry]) -> Vec<StartedCycle> {
-    history
-        .iter()
-        .filter_map(|entry| match ResidentCycleChange::from_entry(entry)? {
-            Ok(ResidentCycleChange::Started(live)) => Some(StartedCycle { live, at: entry.at }),
-            Ok(ResidentCycleChange::Cleared) | Err(_) => None,
-        })
-        .collect()
+    let mut cycles: Vec<StartedCycle> = Vec::new();
+    for entry in history {
+        match ResidentCycleChange::from_entry(entry) {
+            Some(Ok(ResidentCycleChange::Started(live))) => {
+                if let Some(previous) = cycles.last_mut().filter(|cycle| cycle.ended_at.is_none()) {
+                    previous.ended_at = Some(entry.at.min(previous.live.expires_at));
+                }
+                cycles.push(StartedCycle {
+                    live,
+                    at: entry.at,
+                    ended_at: None,
+                });
+            }
+            Some(Ok(ResidentCycleChange::Cleared)) => {
+                if let Some(previous) = cycles.last_mut().filter(|cycle| cycle.ended_at.is_none()) {
+                    previous.ended_at = Some(entry.at.min(previous.live.expires_at));
+                }
+            }
+            None | Some(Err(_)) => {}
+        }
+    }
+    cycles
 }
 
 /// Use explicit launch records for new cycles; older cycles retain their
@@ -884,8 +913,9 @@ fn digest_of(value: &serde_json::Value) -> String {
 }
 
 /// Comments a cycle reacts to: everything but the resident's own
-/// checkpoints and requests, and, while a cycle was live, only what a human
-/// wrote (an agent's comments inside a cycle are the cycle's own work).
+/// checkpoints and requests, and, while a cycle was live (until it cleared,
+/// was replaced, or its lease expired), only what a human wrote (an agent's
+/// comments inside a live cycle are the cycle's own work).
 fn wake_comments(comments: &[TaskComment], cycles: &[StartedCycle]) -> Vec<serde_json::Value> {
     comments
         .iter()
@@ -898,7 +928,7 @@ fn wake_comments(comments: &[TaskComment], cycles: &[StartedCycle]) -> Vec<serde
             comment.by.starts_with("human")
                 || !cycles
                     .iter()
-                    .any(|cycle| comment.at >= cycle.at && comment.at <= cycle.live.expires_at)
+                    .any(|cycle| comment.at >= cycle.at && comment.at <= cycle.active_until())
         })
         .map(|comment| {
             json!([

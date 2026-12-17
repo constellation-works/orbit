@@ -1147,3 +1147,214 @@ fn a_degraded_read_keeps_held_conditions_in_the_baseline() {
     assert_eq!(complete["skip_reason"], "unchanged", "{complete}");
     fx.stop_run(&run, JobRunState::Success);
 }
+
+#[test]
+fn outside_agent_comment_after_early_clear_wakes_while_cycle_writes_stay_suppressed() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::outside_agent_comment_after_early_clear_wakes_while_cycle_writes_stay_suppressed",
+    ) {
+        return;
+    }
+    use chrono::TimeZone;
+    use orbit_store::contract::TaskHistoryUpdateParams;
+    use orbit_types::task::TaskComment;
+    use orbit_types::workflow::{
+        RESIDENT_CYCLE_CHANGED_EVENT, RESIDENT_CYCLE_GRANTED_EVENT, ResidentCheckpoint,
+        ResidentCheckpointAuthority, ResidentCheckpointWake, ResidentCycleChange,
+        ResidentCycleGrant, ResidentLiveCycle, ResidentNextWake,
+    };
+
+    let fx = fixture();
+    let mandate = unwatched_mandate(&fx, json!({"floor_minutes": 10, "heartbeat_minutes": 120}));
+    let t0 = Utc.with_ymd_and_hms(2030, 1, 1, 12, 0, 0).unwrap();
+
+    // Run one initial cycle to obtain the exact baseline wake items/digest
+    // for this unwatched mandate before seeding a fixed-timestamp cycle.
+    let initial = fx.cycle_run(&mandate, "initial-baseline");
+    let initial_brief = fx.begin_cycle(&initial, t0 - Duration::hours(4));
+    assert_eq!(initial_brief["cycle_count"], 1, "{initial_brief}");
+    let baseline_digest = initial_brief["wake"]["digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let baseline_items: std::collections::BTreeMap<String, String> =
+        serde_json::from_value(initial_brief["authority"]["wake_items"].clone()).unwrap();
+    fx.checkpoint(&initial_brief, &initial);
+    fx.finish_cycle(&initial);
+
+    let append_comment_at = |by: &str, message: String, at: DateTime<Utc>| {
+        fx.runtime
+            .stored()
+            .stores()
+            .task_history()
+            .update_task_history(
+                &mandate,
+                TaskHistoryUpdateParams {
+                    actor: by.into(),
+                    append_comments: vec![TaskComment {
+                        actor: None,
+                        at,
+                        by: by.into(),
+                        message,
+                        operation_id: None,
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+
+    // Seed a fixed-timestamp cycle starting at t0 with a 45-minute lease.
+    let fixed_run = fx.cycle_run(&mandate, "fixed-cycle");
+    let fixed_cycle = format!("rcy-{fixed_run}");
+    let live = ResidentLiveCycle {
+        cycle: fixed_cycle.clone(),
+        run_id: fixed_run.clone(),
+        expires_at: t0 + Duration::minutes(45),
+    };
+    fx.append_history_at(
+        &mandate,
+        RESIDENT_CYCLE_CHANGED_EVENT,
+        ResidentCycleChange::Started(live).to_note().unwrap(),
+        t0,
+    );
+    let grant = ResidentCycleGrant {
+        cycle: fixed_cycle.clone(),
+        run_id: fixed_run.clone(),
+        rights: Vec::new(),
+        workspaces: Vec::new(),
+        observe_only: false,
+        narrowed_by: None,
+        recovery_of: None,
+        digest: baseline_digest.clone(),
+        reasons: vec!["heartbeat".into()],
+        wake_items: Some(baseline_items),
+    };
+    fx.append_history_at(
+        &mandate,
+        RESIDENT_CYCLE_GRANTED_EVENT,
+        serde_json::to_string(&grant).unwrap(),
+        t0,
+    );
+
+    // Cycle's own plain agent comment during its live window (t0 + 1m) and checkpoint (t0 + 1m30s).
+    append_comment_at(
+        "codex",
+        "Cycle's own working note.".into(),
+        t0 + Duration::minutes(1),
+    );
+    let checkpoint = ResidentCheckpoint {
+        schema: 1,
+        mandate: mandate.clone(),
+        cycle: fixed_cycle.clone(),
+        run_id: fixed_run.clone(),
+        crew: "sol".into(),
+        recovery_of: None,
+        wake: ResidentCheckpointWake {
+            reasons: vec!["heartbeat".into()],
+            digest: baseline_digest,
+        },
+        authority: ResidentCheckpointAuthority {
+            rights: Vec::new(),
+            observe_only: false,
+            narrowed_by: None,
+        },
+        actions: Vec::new(),
+        decisions: Vec::new(),
+        consensus_decisions: Vec::new(),
+        requests: Vec::new(),
+        costs: Vec::new(),
+        notes: "Completed fixed cycle.".into(),
+        next_wake: ResidentNextWake {
+            reason: "heartbeat".into(),
+            not_before: t0 + Duration::minutes(120),
+        },
+        continuity: "off".into(),
+        continuity_reason: None,
+        outcome: "idle".into(),
+        probe: false,
+        error: None,
+        conversation_ref: None,
+    };
+    append_comment_at(
+        "codex",
+        serde_json::to_string(&ResidentComment::Checkpoint(Box::new(checkpoint))).unwrap(),
+        t0 + Duration::seconds(90),
+    );
+
+    // 1. Before early clear (t0 + 1m45s): cycle is still live; automation and begin both withhold.
+    let while_live = t0 + Duration::seconds(105);
+    assert!(!fx.due_mandates(while_live).contains(&mandate));
+    let live_probe = fx.cycle_run(&mandate, "probe-while-live");
+    let skipped = fx.begin_cycle(&live_probe, while_live);
+    assert_eq!(skipped["cycle_count"], 0, "{skipped}");
+    assert_eq!(skipped["skip_reason"], "cycle_live", "{skipped}");
+    fx.stop_run(&live_probe, JobRunState::Success);
+
+    // 2. Early clear at t0 + 2m (43 minutes before original lease expiry t0 + 45m).
+    fx.append_history_at(
+        &mandate,
+        RESIDENT_CYCLE_CHANGED_EVENT,
+        ResidentCycleChange::Cleared.to_note().unwrap(),
+        t0 + Duration::minutes(2),
+    );
+    fx.stop_run(&fixed_run, JobRunState::Success);
+
+    // After early clear and past the 10-minute floor (t0 + 11m < t0 + 45m),
+    // the cycle's own comment from t0 + 1m remains suppressed in both
+    // automation observation and begin.
+    let after_floor = t0 + Duration::minutes(11);
+    assert!(
+        !fx.due_mandates(after_floor).contains(&mandate),
+        "cycle's own write must stay suppressed after early clear"
+    );
+    let own_write_probe = fx.cycle_run(&mandate, "probe-own-write-suppressed");
+    let skipped = fx.begin_cycle(&own_write_probe, after_floor);
+    assert_eq!(skipped["cycle_count"], 0, "{skipped}");
+    assert_eq!(skipped["skip_reason"], "not_due", "{skipped}");
+    fx.stop_run(&own_write_probe, JobRunState::Success);
+
+    // 3. Another agent writes a plain comment at t0 + 3m (after early clear at
+    //    t0 + 2m, still well before original lease expiry t0 + 45m).
+    append_comment_at(
+        "claude",
+        "External agent flagged a new blocker.".into(),
+        t0 + Duration::minutes(3),
+    );
+
+    // Before the floor (t0 + 5m): automation and begin both withhold for `cadence_floor`.
+    let before_floor = t0 + Duration::minutes(5);
+    assert!(!fx.due_mandates(before_floor).contains(&mandate));
+    let floor_probe = fx.cycle_run(&mandate, "probe-before-floor");
+    let skipped = fx.begin_cycle(&floor_probe, before_floor);
+    assert_eq!(skipped["cycle_count"], 0, "{skipped}");
+    assert_eq!(skipped["skip_reason"], "cadence_floor", "{skipped}");
+    fx.stop_run(&floor_probe, JobRunState::Success);
+
+    // After the floor (t0 + 11m, still before original expiry t0 + 45m):
+    // automation observation sees the mandate due and begin starts the cycle
+    // with `digest_changed` carrying the external agent's comment.
+    assert!(
+        fx.due_mandates(after_floor).contains(&mandate),
+        "outside agent comment after early clear must wake automation after floor"
+    );
+    let wake_run = fx.cycle_run(&mandate, "wake-after-early-clear");
+    let brief = fx.begin_cycle(&wake_run, after_floor);
+    assert_eq!(brief["cycle_count"], 1, "{brief}");
+    assert_eq!(
+        brief["wake"]["reasons"],
+        json!(["digest_changed"]),
+        "{brief}"
+    );
+    assert!(
+        brief["comments_since_last_cycle"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|msg| msg["by"] == "claude"
+                && msg["message"] == "External agent flagged a new blocker."),
+        "brief comments should carry the outside agent's comment: {brief}"
+    );
+    fx.checkpoint(&brief, &wake_run);
+    fx.finish_cycle(&wake_run);
+}

@@ -1707,6 +1707,105 @@ fn failed_seat_publication_keeps_seat_and_mandate_together() {
     assert_eq!(granted_cycles(&runtime, &task_id), 1);
 }
 
+/// Failing seat publication after the seat pause or resume has already reached
+/// mandate history, followed by a newer direct control by task ID, must settle
+/// the seat to the latest control without duplicate history and admit or block
+/// cycles accordingly.
+fn failed_seat_publication_respects_newer_direct_controls() {
+    let publication_failure = "injected staged publication failure";
+
+    // 1. Seat pause reaches history, seat publication fails, then direct resume
+    //    by task ID lands before any read. Recovery through cycle admission
+    //    must keep the seat active, admit the cycle and append no duplicate.
+    let (_temp, runtime) = keeper_shift_fixture();
+    let now = Utc::now();
+    set_shift_start(&runtime, &now.format("%H:%M").to_string());
+    let (_, task_id, _) = opened(shift_tick_at(&runtime, now), "expected an opened shift");
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    arm_seat_publication_failure(&runtime);
+    let refused = seat_control(&runtime, "pause").unwrap_err();
+    assert!(refused.contains(publication_failure), "{refused}");
+    assert!(seat_control_decision_exists(&runtime));
+    assert!(!persisted_seat_paused(&runtime));
+    assert_eq!(
+        control_actions(&control_notes(&runtime, &task_id), "pause").len(),
+        1
+    );
+
+    control(&runtime, &task_id, "resume", "direct resume").unwrap();
+    assert_eq!(control_notes(&runtime, &task_id).len(), 2);
+
+    let run_id = cycle_run(&runtime, &task_id, "admit-after-direct-resume");
+    let started = resident::begin_resident_cycle(&runtime, &run_id, Utc::now()).unwrap();
+    assert_eq!(started["cycle_count"], 1, "{started}");
+    assert_eq!(granted_cycles(&runtime, &task_id), 1);
+    assert!(!seat_control_decision_exists(&runtime));
+    assert!(!persisted_seat_paused(&runtime));
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+    let notes = control_notes(&runtime, &task_id);
+    assert_eq!(notes.len(), 2, "no duplicate control history: {notes:?}");
+    assert_eq!(notes[0]["action"], "pause");
+    assert_eq!(notes[1]["action"], "resume");
+
+    // 2. Seat resume reaches history, seat publication fails, then direct pause
+    //    by task ID lands before any read. Recovery must keep the seat paused,
+    //    refuse cycle admission and append no duplicate.
+    let (_temp, runtime) = keeper_shift_fixture();
+    let now = Utc::now();
+    set_shift_start(&runtime, &now.format("%H:%M").to_string());
+    let (_, task_id, _) = opened(shift_tick_at(&runtime, now), "expected an opened shift");
+    seat_control(&runtime, "pause").unwrap();
+    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    arm_seat_publication_failure(&runtime);
+    let refused = seat_control(&runtime, "resume").unwrap_err();
+    assert!(refused.contains(publication_failure), "{refused}");
+    assert!(seat_control_decision_exists(&runtime));
+    assert!(persisted_seat_paused(&runtime));
+    assert_eq!(
+        control_actions(&control_notes(&runtime, &task_id), "resume").len(),
+        1
+    );
+
+    control(&runtime, &task_id, "pause", "direct pause").unwrap();
+    assert_eq!(control_notes(&runtime, &task_id).len(), 3);
+
+    let run_id = cycle_run(&runtime, &task_id, "skip-after-direct-pause");
+    let skipped = resident::begin_resident_cycle(&runtime, &run_id, Utc::now()).unwrap();
+    assert_eq!(skipped["cycle_count"], 0, "{skipped}");
+    assert_eq!(skipped["skip_reason"], "mandate_not_active", "{skipped}");
+    assert_eq!(granted_cycles(&runtime, &task_id), 0);
+    assert!(!seat_control_decision_exists(&runtime));
+    assert!(persisted_seat_paused(&runtime));
+    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+    let notes = control_notes(&runtime, &task_id);
+    assert_eq!(notes.len(), 3, "no duplicate control history: {notes:?}");
+    assert_eq!(notes[0]["action"], "pause");
+    assert_eq!(notes[1]["action"], "resume");
+    assert_eq!(notes[2]["action"], "pause");
+
+    // 3. Recovery triggered by a status read before cycle admission also
+    //    honours the newer direct resume and admits the subsequent cycle.
+    let (_temp, runtime) = keeper_shift_fixture();
+    let now = Utc::now();
+    set_shift_start(&runtime, &now.format("%H:%M").to_string());
+    let (_, task_id, _) = opened(shift_tick_at(&runtime, now), "expected an opened shift");
+
+    arm_seat_publication_failure(&runtime);
+    let refused = seat_control(&runtime, "pause").unwrap_err();
+    assert!(refused.contains(publication_failure), "{refused}");
+    control(&runtime, &task_id, "resume", "direct resume").unwrap();
+
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+    assert!(!seat_control_decision_exists(&runtime));
+    assert!(!persisted_seat_paused(&runtime));
+    let run_id = cycle_run(&runtime, &task_id, "admit-after-read-recovery");
+    let started = resident::begin_resident_cycle(&runtime, &run_id, Utc::now()).unwrap();
+    assert_eq!(started["cycle_count"], 1, "{started}");
+    assert_eq!(control_notes(&runtime, &task_id).len(), 2);
+}
+
 fn superseded_seat_decisions_do_not_block_recovery() {
     // Exercise each entry point with its own genuinely committed decision,
     // interrupted before mandate replay and overtaken by a direct stop.
@@ -2111,6 +2210,7 @@ crate::scenario_table!(
     seat_pause_and_resume_keep_the_live_mandate_consistent,
     read_only_seat_recovery_and_control,
     failed_seat_publication_keeps_seat_and_mandate_together,
+    failed_seat_publication_respects_newer_direct_controls,
     superseded_seat_decisions_do_not_block_recovery,
     same_action_retry_after_direct_controls_applies_fresh_action,
     seat_control_records_the_session_that_acted,

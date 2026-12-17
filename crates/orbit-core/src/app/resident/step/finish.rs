@@ -63,7 +63,7 @@ pub fn finish_resident_cycle(rt: &Run, run_id: &str) -> Result<Value, OrbitError
         &task_id,
         Utc::now(),
     )? {
-        Some(handoff) => handoff,
+        Some(handoff) => handoff.outcome,
         None => crate::app::resident::control::hand_off_stopped_resident(rt, &task_id)?,
     };
     // The cycle is closed. Git's refusal of a registered worktree, or an
