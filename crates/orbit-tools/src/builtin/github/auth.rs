@@ -23,6 +23,22 @@ super::gh_tool! {
                 return Ok(unusable(ctx, &error));
             }
         };
+        // A spent preflight budget never started `gh`: it is `unusable`, not a
+        // completed probe without credentials. `run_gh_request` reports the
+        // contention (for example a held App refresh lock) as a timed-out
+        // result rather than a `ProcessTimeout` error.
+        if result.timed_out {
+            let detail = if result.stderr.trim().is_empty() {
+                "process timed out before starting".to_string()
+            } else {
+                result.stderr.clone()
+            };
+            let error = OrbitError::ProcessTimeout {
+                timeout_ms: probe.timeout_ms.unwrap_or(TIMEOUT_DEFAULT_MS),
+                detail,
+            };
+            return Ok(unusable(ctx, &error));
+        }
 
         Ok(json!({
             "available": true,
