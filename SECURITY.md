@@ -2,6 +2,7 @@
 type: context
 summary: "Security policy: private reporting, supported releases, scope, sandbox limits and dashboard write binding"
 last_validated: 2026-12-10
+created_date: 2026-04-26
 ---
 
 # Security Policy

@@ -2,6 +2,7 @@
 type: context
 summary: "Contributor guide: setup, change workflow, required checks, review process and agent use"
 last_validated: 2026-12-07
+created_date: 2026-03-15
 ---
 
 # Contributing to Orbit

@@ -2,6 +2,7 @@
 type: context
 summary: "Release checklist: versioning, bumps, tagging, CI, promotion and hotfixes"
 last_validated: 2026-12-17
+created_date: 2026-05-10
 ---
 
 # Releasing Orbit
