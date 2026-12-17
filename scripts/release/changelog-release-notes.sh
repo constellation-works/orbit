@@ -4,7 +4,8 @@
 # Usage: changelog-release-notes.sh <version> [changelog_path] [output_path]
 #        changelog-release-notes.sh <version> --commit <commit>
 #
-# Prints the `## <version>` section body (up to the next `## ` heading) to
+# Prints the `## <version>` section body (up to the next `## ` heading),
+# rendering task markers as public pull request searches, to
 # stdout, or to output_path when given. publish-release and release-check
 # share this routine so a tag can never reach GitHub with notes that the
 # pre-tag check would have refused.
@@ -49,7 +50,7 @@ trap 'rm -f "$notes_tmp" ${commit_tmp:+"$commit_tmp"}' EXIT
 awk -v version="$version" '
   /^## / { if (found) exit; if ($2 == version) { found = 1; next } }
   found
-' "$changelog" > "$notes_tmp"
+' "$changelog" | sed -E 's|\[([A-Z][A-Z0-9]{1,15}-[0-9]{1,8})\]|[Pull request](https://github.com/constellation-works/orbit/pulls?q=is%3Apr%20is%3Amerged%20%22\1%22)|g' > "$notes_tmp"
 
 if ! grep -q '[^[:space:]]' "$notes_tmp"; then
   echo "CHANGELOG.md has no non-empty section for $version" >&2

@@ -384,7 +384,7 @@ Installer trust overrides are explicit trust-boundary changes. Never set both ov
 - the latest `gh release list -L 1` tag, when `gh` is available; and
 - the candidate version's `CHANGELOG.md` section, which must exist, be non-empty, and stay under GitHub's 125,000-character release-body limit.
 
-Missing `npm` or `gh` skips that remote check with a stderr note. Local Cargo, npm, plugin or registry-metadata drift always fails. It also extracts the candidate version's `CHANGELOG.md` section with [`scripts/release/changelog-release-notes.sh`](../../scripts/release/changelog-release-notes.sh), the same routine `publish-release` uses for the release notes, and fails naming the cause when the section is missing, empty, or 125,000 characters or longer (GitHub refuses release bodies of 125,000 characters or more). Cursor marketplace submission remains a manual post-publish step.
+Missing `npm` or `gh` skips that remote check with a stderr note. Local Cargo, npm, plugin or registry-metadata drift always fails. It also extracts the candidate version's `CHANGELOG.md` section with [`scripts/release/changelog-release-notes.sh`](../../scripts/release/changelog-release-notes.sh), the same routine `publish-release` uses for the release notes. Task references become public merged pull request search links, and the check fails naming the cause when the section is missing, empty, or the rendered notes are 125,000 characters or longer (GitHub refuses release bodies of 125,000 characters or more). Cursor marketplace submission remains a manual post-publish step.
 
 ### Plugin install channels
 
