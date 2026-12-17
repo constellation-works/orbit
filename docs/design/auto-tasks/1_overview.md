@@ -2,7 +2,7 @@
 title: Auto-tasks — Overview
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-12-04
+updated_date: 2026-12-17
 last_validated: 2026-11-15
 status: Implemented
 stage: shipped
@@ -336,8 +336,10 @@ re-init does not overwrite a workspace-authored definition of the same name.
   and classifies at most 20 links per run, oldest regression `created_at`
   first, recording the remainder and every attempted link left unsettled by a
   transient failure in `pending_classification` (IDs, reason and count) so the
-  next run resumes and retries them. It clusters regressions classified so far by
-  nature × escape × layer plus a one-line mechanism (labelling clusters partial
+  next run resumes and retries them. A capped run is a successful partial
+  pass: it continues through the remaining sections and attaches
+  `escape-to-guard.json`. It clusters regressions classified so far by nature
+  × escape × layer plus a one-line mechanism (labelling clusters partial
   while links remain pending), and files at most 3 `proposed` remedy tasks for
   clusters of 3 or more regressions in 30 days. Each task names the highest-reliability expressive rung and why
   higher rungs cannot cover it: mechanical guard in an existing gate,
