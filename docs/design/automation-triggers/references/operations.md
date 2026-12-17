@@ -154,17 +154,24 @@ budget. Normal job admission still checks capacity and grants.
 The existing CLI supports `orbit auto-task add` / `update` with
 `--deliveries-landed '<JSON trigger object>'`, mutually exclusive with cron and
 interval flags. MCP add/update accept the same object in `schedule`. Creation
-remains disabled. Preview a definition before enabling it:
+remains disabled. Preview a definition before enabling it to inspect the
+resolved owner:
 
 ```sh
 orbit auto-task show delivery-code-review --preview --json
 ```
 
-Preview reports the owner identity, proposed baseline and existing debt without
-creating tasks, submitting jobs or moving checkpoints. Inspect the configured
-integration branch, independent of the executor worktree HEAD. The first enabled
-observation records an explicit baseline exclusion; it does not certify that old
-history was examined. Source repository identity and branch are retained.
+For a new disabled definition with no recorded state, preview reports the
+resolved owner and `disabled` without reading the branch head, so there is no
+proposed baseline to inspect yet. Resolve ownership before enabling. Once the
+owned definition is enabled but has not had its first real evaluation, preview
+projects the configured branch head as `would_baseline` without writing state.
+After an evaluator pass records a baseline, preview reports that recorded
+baseline and any existing debt. It reads the configured integration branch,
+independent of the executor worktree HEAD, and never creates tasks, submits jobs
+or moves checkpoints. The first enabled observation records an explicit baseline
+exclusion; it does not certify that old history was examined. Source repository
+identity and branch are retained.
 
 To migrate, first inspect and disable the corresponding legacy time-triggered
 consumer, finish any existing open sweep, review the delivery template, resolved owner and branch,
