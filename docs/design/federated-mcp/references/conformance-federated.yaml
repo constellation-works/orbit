@@ -8,7 +8,7 @@ source_of_truth:
   design: docs/design/federated-mcp/2_design.md
   prescriptive_contract: docs/design/federated-mcp/specs/federated-workspace-mcp.md
   destinations: crates/orbit-registry/src/hosts.rs (loaded by crates/orbit-mcp/src/federated/config.rs)
-  mux_host: crates/orbit-mcp/src/federated/host.rs::FederatedMcpHost
+  mux_host: crates/orbit-mcp/src/federated/host/mod.rs::FederatedMcpHost
   destination_capabilities: crates/orbit-mcp/src/federated/capability.rs
   serve_entry: crates/orbit-cli/src/command/mcp/command.rs
   client_registration: crates/orbit-cli/src/command/mcp/setup
