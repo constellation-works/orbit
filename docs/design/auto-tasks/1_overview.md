@@ -212,8 +212,14 @@ re-init does not overwrite a workspace-authored definition of the same name.
   resumed or re-crewed run continues from; a scenario that needs a missing
   capability (authentication, a provider, another OS, a browser, public
   post-release state) is recorded as an explicit, evidenced `BLOCKED` or
-  `NOT_RUN` with that capability named, never `PASS`, and such an honest
-  record completes the area while the roll-up below reports it `INCOMPLETE`.
+  `NOT_RUN` with that capability named, never `PASS`. Recording an outcome for
+  every scenario completes the area. The roll-up reports `INCOMPLETE` for a
+  non-passing required scenario or incomplete area evidence; a non-passing
+  optional outcome does not affect its verdict when the area's evidence is
+  otherwise complete. For example, complete, matching area progress with all
+  required scenarios `PASS` and an optional scenario `NOT_RUN` for a missing
+  browser capability remains eligible for a `PASS` roll-up if every other
+  area meets the same rule.
   Non-duplicate failures are `bug`s
   tagged `qa-full-sweep` with a reproducer, the pinned SHA and source/test
   context selectors. Areas never repair, dispatch, release, tag, publish or
