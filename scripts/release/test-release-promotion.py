@@ -876,6 +876,30 @@ class ChecklistTagTests(PromotionFixture):
         self.assertEqual(result.returncode, 0, self.describe(result))
         self.assert_tagged(release)
 
+    def test_hotfix_preflight_uses_agent_main_when_released_main_lacks_checker(self):
+        self.git(self.operator, "checkout", "-B", "old-main", "origin/main")
+        self.git(self.operator, "rm", "scripts/release/changelog-release-notes.sh")
+        self.git(self.operator, "commit", "-m", "released main without checker")
+        with self.main_accepts_pull_requests():
+            self.git(self.operator, "push", "origin", "HEAD:main")
+
+        for body in ("  \n", "x" * 124999 + "\n", "valid committed notes\n"):
+            with self.subTest(length=len(body)):
+                self.git(self.operator, "restore", "CHANGELOG.md")
+                self.land_hotfix_pull_request(path="CHANGELOG.md", content=f"## {self.VERSION}\n{body}")
+                release = self.rev(self.origin, "main")
+                self.git(self.operator, "checkout", "-B", "candidate", "origin/main")
+                self.assertFalse((self.operator / "scripts/release/changelog-release-notes.sh").exists())
+                (self.operator / "CHANGELOG.md").write_text(f"## {self.VERSION}\nvalid worktree notes\n")
+                result = self.tag_checklist(release, hotfix=True)
+                if body.startswith("valid"):
+                    self.assertEqual(result.returncode, 0, self.describe(result))
+                    self.assert_tagged(release)
+                else:
+                    self.assertNotEqual(result.returncode, 0, self.describe(result))
+                    self.assertIn("CHANGELOG", result.stderr)
+                    self.assert_no_tag()
+
     def test_hotfix_rejects_sha_outside_main_before_tagging(self):
         self.commit_file(self.operator, "dev.txt", DEVELOPMENT, "development")
         outside = self.rev(self.operator, "HEAD")
