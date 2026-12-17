@@ -959,6 +959,56 @@ esac
             is_ubuntu_24_04_digest_pinned_image(image),
             f"smoke-install-ubuntu must pin ubuntu:24.04 by digest, got {image!r}")
 
+    def test_darwin_x86_64_build_runs_on_arm_and_checks_its_architecture(self):
+        build_job = self.jobs["build-release"]
+        intel_leg = next(leg for leg in build_job["strategy"]["matrix"]["include"]
+                         if leg["slug"] == "darwin-x86_64")
+        self.assertEqual(intel_leg["runs_on"], "macos-15")
+        self.assertEqual(intel_leg["target"], "x86_64-apple-darwin")
+        self.assertEqual(intel_leg["cli_asset"], "orbit-x86_64-apple-darwin.tar.gz")
+        verify_runners = self.jobs["verify-install"]["strategy"]["matrix"]["runner"]
+        self.assertIn("macos-15-intel", verify_runners)
+
+        step = next(step for step in build_job["steps"]
+                    if step.get("name") == "Build release binary")
+        command = (step["run"].replace("${{ matrix.cli }}", "true")
+                   .replace("${{ matrix.target }}", "x86_64-apple-darwin"))
+        tools = self.root / "tools"
+        tools.mkdir()
+        cargo = tools / "cargo"
+        cargo.write_text(textwrap.dedent("""\
+            #!/bin/sh
+            set -eu
+            target=
+            while [ "$#" -gt 0 ]; do
+              if [ "$1" = "--target" ]; then
+                target="$2"
+                shift 2
+              else
+                shift
+              fi
+            done
+            mkdir -p "target/$target/release"
+            printf '#!/bin/sh\\nexit 99\\n' > "target/$target/release/orbit"
+            chmod +x "target/$target/release/orbit"
+            """))
+        cargo.chmod(0o755)
+        lipo = tools / "lipo"
+        lipo.write_text(textwrap.dedent("""\
+            #!/bin/sh
+            printf '%s\\n' "$FAKE_LIPO_ARCHS"
+            """))
+        lipo.chmod(0o755)
+        path = f"{tools}{os.pathsep}{self.env['PATH']}"
+
+        matching = self.run_script({"name": "Build release binary", "run": command},
+                                   PATH=path, FAKE_LIPO_ARCHS="x86_64")
+        self.assertEqual(matching.returncode, 0, matching.stdout + matching.stderr)
+        wrong = self.run_script({"name": "Build release binary", "run": command},
+                                PATH=path, FAKE_LIPO_ARCHS="arm64")
+        self.assertNotEqual(wrong.returncode, 0)
+        self.assertIn("expected an x86_64 release binary", wrong.stderr)
+
     def test_digest_guard_rejects_tag_only_references(self):
         digest = "0" * 64
         for reference in ("ubuntu:24.04", "ubuntu:latest", "ubuntu", "ubuntu@sha256:abc",
