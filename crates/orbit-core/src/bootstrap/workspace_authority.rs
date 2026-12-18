@@ -17,17 +17,20 @@
 //! record or nobody live under the opener's authority are all true of an
 //! unrelated authority too [ORB-20272]. So an open records an authority in
 //! exactly one case, the first open of a workspace no layout-versioned binary
-//! has stamped (layout versioning predates generation admission, so no
-//! authority's clients can use it yet). Any other workspace that has
+//! has stamped. Even then, a client may be live under a served authority;
+//! the first open fences other served authorities before recording itself or
+//! upgrading the layout. Any other workspace that has
 //! recorded none refuses a pending layout migration until an operator adopts
 //! it with `orbit migrate --adopt-authority`
 //! ([`adopt_workspace_layout_authority`]).
 //!
 //! Every writing open also lists its authority in
 //! `state/generation-authorities.json`, the authorities known to have used
-//! the workspace. A pending migration under the recorded authority, and an
-//! adoption, hold admission exclusively on every other listed authority, so
-//! neither proceeds while one of their clients is live: an authority that
+//! the workspace. A first open, a pending migration under the recorded
+//! authority, and an adoption hold admission exclusively on every other
+//! served listed authority, and on the workspace data directory if it has
+//! served as an authority even without a ledger entry, so
+//! none proceeds while one of their clients is live: an authority that
 //! merely registered the checkout cannot claim it, and the recorded one
 //! cannot migrate it, under another authority's clients. Binaries from before
 //! the ledger leave no entry, which is why the remedies still ask operators
