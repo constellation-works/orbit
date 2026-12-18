@@ -279,6 +279,66 @@ fn persistence_refresh_failure_keeps_provider_output_and_finish_event() {
     assert_output_survives(&error, &audit, &audit_root);
 }
 
+#[test]
+fn resident_operations_are_advertised_as_one_callable_family_in_the_provider_envelope() {
+    let temp = tempdir().expect("tempdir");
+    let script = temp.path().join("grok");
+    let envelope_path = temp.path().join("captured-envelope.json");
+    write_executable(
+        &script,
+        &format!(
+            "#!/bin/sh\ncat > '{}'\nprintf '%s\\n' '{{\"schemaVersion\":1,\"status\":\"success\",\"result\":{{}},\"error\":null}}'\n",
+            envelope_path.display()
+        ),
+    );
+    let host = TestHost::with_command(script.display().to_string()).with_resident_tools(vec![
+        "orbit.auto_task.add".to_string(),
+        "orbit.auto_task.update".to_string(),
+    ]);
+    let audit = persisted_writer(
+        &temp.path().join("audit"),
+        "resident-tools-run",
+        "grok:grok-build",
+    );
+    let mut spec = test_agent_loop_spec_for("grok", Duration::from_secs(10));
+    spec.tool_disallow_list = Some(vec!["orbit.auto_task:mint".to_string()]);
+
+    run_cli_backend(
+        &host,
+        &spec,
+        "resident_cycle",
+        "resident-tools-run",
+        audit,
+        &serde_json::json!({"prompt": "hi"}),
+        None,
+    )
+    .expect("provider dispatch completes");
+
+    let captured =
+        std::fs::read_to_string(&envelope_path).expect("provider captured its input prompt");
+    let (_, envelope_json) = captured
+        .split_once("Execution envelope:\n")
+        .expect("provider prompt includes the execution envelope");
+    let envelope: serde_json::Value =
+        serde_json::from_str(envelope_json.trim()).expect("execution envelope is valid JSON");
+    let tools = envelope["tools"].as_array().expect("tools array");
+    let names: Vec<_> = tools.iter().filter_map(serde_json::Value::as_str).collect();
+    assert_eq!(
+        names
+            .iter()
+            .filter(|name| **name == "orbit.auto_task")
+            .count(),
+        1,
+        "{names:?}"
+    );
+    assert!(
+        !names
+            .iter()
+            .any(|name| *name == "orbit.auto_task.add" || *name == "orbit.auto_task.update"),
+        "{names:?}"
+    );
+}
+
 /// [ORB-27446] A store lock still held after the bounded refresh retries is
 /// transient: the step fails retryably rather than permanently, and the
 /// provider's output is still evidenced.
