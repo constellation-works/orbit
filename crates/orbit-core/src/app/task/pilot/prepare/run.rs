@@ -156,18 +156,33 @@ impl<'a> Prep<'a> {
                 .and_then(|state| state.trigger),
             None => None,
         };
-        // Only the `task_pilot` routine (state-triggered `preparation_eligible`
-        // or scheduled routine run) skips `no-diff-expected` / `no-diff-needed`
-        // automatically. Manual CLI, dashboard, MCP, decision and child runs keep
-        // assessing them when asked; `no-pilot` still skips every unforced run.
+        // Only the seeded `task_pilot` routine (state-triggered
+        // `preparation_eligible` or scheduled routine run) skips
+        // `no-diff-expected` / `no-diff-needed` automatically. Manual CLI,
+        // dashboard, MCP, decision and child runs keep assessing them when
+        // asked; `no-pilot` still skips every unforced run.
+        let is_task_pilot = |routine: &str| {
+            crate::app::port::TaskAutomation(runtime).is_task_pilot_routine(routine)
+        };
         let task_pilot_routine = match &claim {
             Some(claim) => {
                 claim.kind == StateTriggerKind::PreparationEligible
-                    && claim.consumer.ends_with("/routine/task_pilot")
+                    && claim
+                        .consumer
+                        .rsplit_once("/routine/")
+                        .is_some_and(|(_, name)| is_task_pilot(name))
             }
             None => run_trigger.as_ref().is_some_and(|trigger| {
                 trigger.kind == JobRunTriggerKind::Routine
-                    && trigger.routine.as_deref() == Some("task_pilot")
+                    && trigger
+                        .routine
+                        .as_deref()
+                        .or_else(|| {
+                            trigger.consumer.as_deref().and_then(|consumer| {
+                                consumer.rsplit_once("/routine/").map(|(_, name)| name)
+                            })
+                        })
+                        .is_some_and(is_task_pilot)
             }),
         };
         let mut active_preparations = crate::app::port::TaskAutomation(runtime)

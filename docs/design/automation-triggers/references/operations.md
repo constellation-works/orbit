@@ -880,8 +880,9 @@ policy:
 
 `eligibility` [ORB-12745] is the predicate a `preparation_eligible` consumer
 evaluates. By default, it admits proposed or backlog tasks of any type,
-requires no tags and excludes `no-pilot`. Only the routine named `task_pilot`
-also skips `no-diff-expected` and `no-diff-needed` automatically. Other routines
+requires no tags and excludes `no-pilot`. Only the seeded `task_pilot` routine
+(`.orbit/routines/task_pilot.yaml`, named `task-pilot-<workspace>`) also skips
+`no-diff-expected` and `no-diff-needed` automatically. Other routines
 can list either tag explicitly in `exclude_tags`. The operator's `no-pilot`
 opt-out still applies with a custom filter.
 `statuses` must be a non-empty subset of those two; `task_types` empty admits

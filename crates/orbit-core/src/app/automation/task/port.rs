@@ -138,4 +138,8 @@ impl TaskAutomationPort for TaskPort<'_> {
     fn is_task_own_orbit_run(&self, task: &Task, run_id: Option<&str>) -> Result<bool, OrbitError> {
         super::actions::is_task_own_orbit_run(self.0, task, run_id)
     }
+
+    fn is_task_pilot_routine(&self, routine: &str) -> bool {
+        preparation::is_task_pilot_routine(self.0.base(), routine)
+    }
 }
