@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use super::window::DecisionAnswers;
 use crate::app::resident::control::{
-    RESIDENT_CONTROL_EVENT, ResidentControlAction, ResidentControlEntry,
+    RESIDENT_CONTROL_EVENT, ResidentControlAction, decode_control,
 };
 use crate::app::task;
 
@@ -206,8 +206,7 @@ impl<'a> Candidate<'a> {
         answers: &DecisionAnswers,
     ) -> Option<Self> {
         let control = if entry.event == RESIDENT_CONTROL_EVENT {
-            let control: ResidentControlEntry =
-                serde_json::from_str(entry.note.as_deref()?).ok()?;
+            let control = decode_control(entry).ok()?;
             if !matches!(
                 control.action,
                 ResidentControlAction::Stop | ResidentControlAction::Takeover
