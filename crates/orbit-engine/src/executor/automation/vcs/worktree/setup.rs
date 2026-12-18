@@ -683,7 +683,23 @@ fn recover_worktree_add_timeout(
     args: &[&str],
 ) -> OrbitError {
     let timeout = git_timeout_error(repo_root, args, outcome.timeout_ms, &outcome.stderr);
-    let registered = is_registered_worktree(process_env, repo_root, worktree_path).unwrap_or(false);
+    // A registration lookup that fails (notably the bounded `git worktree
+    // list` capture-limit inconclusive error) verifies neither presence nor
+    // absence: fail closed with the inventory cause instead of reporting a
+    // verified `registered=false` or `before registration` outcome, and run
+    // no owned-worktree cleanup.
+    let registered = match is_registered_worktree(process_env, repo_root, worktree_path) {
+        Ok(registered) => registered,
+        Err(registration_error) => {
+            return timeout_recovery_error(
+                outcome.timeout_ms,
+                format!(
+                    "{timeout}; worktree registration is inconclusive: {registration_error}. Leaving checkout '{}' in place without owned-worktree cleanup; retry will not admit an incomplete checkout. This is timeout recovery, not conflict or failure-handoff recovery.",
+                    worktree_path.display()
+                ),
+            );
+        }
+    };
     if !registered && !worktree_path.exists() {
         return timeout_recovery_error(
             outcome.timeout_ms,
