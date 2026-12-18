@@ -2,8 +2,8 @@ use orbit_common::OrbitError;
 use orbit_common::env_vars;
 use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
 use orbit_exec::{
-    EnvironmentMode, ExecRequest, NoSandbox, OUTPUT_CAPTURE_LIMIT_NOTE, ProcessStopCause,
-    StdinMode, run_process, run_process_streaming_stdout, run_process_supervised_bytes,
+    EnvironmentMode, ExecRequest, NoSandbox, ProcessStopCause, StdinMode, run_process,
+    run_process_streaming_stdout, run_process_supervised_bytes,
 };
 use serde_json::Value;
 use std::io::Read;
@@ -194,6 +194,16 @@ pub(crate) fn git_run(
     })
 }
 
+fn is_output_capture_limit(cause: &ProcessStopCause) -> bool {
+    match cause {
+        ProcessStopCause::OutputCaptureLimit { .. } => true,
+        ProcessStopCause::Requested { .. }
+        | ProcessStopCause::InterruptedSignal { .. }
+        | ProcessStopCause::TerminationStatus { .. }
+        | ProcessStopCause::Periodic => false,
+    }
+}
+
 /// Read worktree registration with this engine's Git supervision policy,
 /// bounding stdout capture under `ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES`
 /// while preserving exact raw path bytes.
@@ -217,11 +227,7 @@ pub(crate) fn git_worktrees(
                 &output.stderr,
             ));
         }
-        if matches!(
-            output.stop_cause,
-            Some(ProcessStopCause::OutputCaptureLimit { .. })
-        ) || output.stderr.contains(OUTPUT_CAPTURE_LIMIT_NOTE)
-        {
+        if output.stop_causes.iter().any(is_output_capture_limit) {
             return Err(OrbitError::Execution(format!(
                 "git {} output exceeded the capture limit in '{}'; worktree inventory is inconclusive: {}",
                 args.join(" "),

@@ -498,6 +498,197 @@ fn gc_bounds_worktree_listing_and_keeps_exact_path_bytes() {
     assert!(!worktree.exists());
 }
 
+#[cfg(unix)]
+fn gc_classifies_worktree_capture_limit_from_supervisor_metadata() {
+    if !crate::admission_audit::run_isolated(concat!(
+        module_path!(),
+        "::gc_classifies_worktree_capture_limit_from_supervisor_metadata"
+    )) {
+        return;
+    }
+
+    use std::ffi::OsString;
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct PathAndLimitGuard {
+        old_path: OsString,
+        old_limit: Option<OsString>,
+    }
+    impl Drop for PathAndLimitGuard {
+        fn drop(&mut self) {
+            // The family executes in an isolated child.
+            unsafe {
+                std::env::set_var("PATH", &self.old_path);
+                match &self.old_limit {
+                    Some(prev) => std::env::set_var("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", prev),
+                    None => std::env::remove_var("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES"),
+                }
+            }
+        }
+    }
+
+    let temp = tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    init_repo(&repo);
+    let run = pipeline_run("jrun-capmeta", JobRunState::Success, &["ORB-CAPMETA"]);
+    let worktree = resolved_task_worktree(&repo, &run);
+    add_worktree(&repo, &worktree, "orbit/capmeta");
+
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join("git"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let bin = temp.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let shim = bin.join("git");
+    let secondary_stop = temp.path().join("secondary_stop");
+    let fifo = temp.path().join("gate.fifo");
+    let mkfifo = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(mkfifo.success());
+
+    let script = format!(
+        concat!(
+            "#!/bin/sh\n",
+            "case \"$*\" in\n",
+            "  *'worktree list --porcelain -z'*)\n",
+            "    if [ -f '{secondary_stop}' ]; then\n",
+            "      read dummy < '{fifo}'\n",
+            "      printf '%0128d' 0\n",
+            "      kill -KILL $$\n",
+            "    fi\n",
+            "    printf 'warning: {note}stdout\\n' >&2\n",
+            "    ;;\n",
+            "esac\n",
+            "exec '{real_git}' \"$@\"\n",
+        ),
+        secondary_stop = secondary_stop.display(),
+        fifo = fifo.display(),
+        note = orbit_exec::OUTPUT_CAPTURE_LIMIT_NOTE,
+        real_git = real_git.display(),
+    );
+    fs::write(&shim, script).unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let old_path = std::env::var_os("PATH").unwrap();
+    let old_limit = std::env::var_os("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES");
+    let path =
+        std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&old_path))).unwrap();
+    // The family executes in an isolated child.
+    unsafe {
+        std::env::set_var("PATH", path);
+        std::env::set_var("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", "16384");
+    }
+    let _guard = PathAndLimitGuard {
+        old_path,
+        old_limit,
+    };
+
+    let host = FakeTaskHost::new(vec![task_fixture("ORB-CAPMETA", TaskStatus::Done)]);
+
+    // 1. A complete in-limit listing whose stderr quotes the capture-limit phrase is accepted.
+    let dry = collect_worktrees(
+        &repo,
+        std::slice::from_ref(&run),
+        &host,
+        &WorktreeGcOptions::default(),
+    )
+    .expect("in-limit listing quoting capture-limit phrase must be accepted");
+    assert!(
+        dry.reports
+            .iter()
+            .any(|report| report.path == worktree && report.action == "would_remove"),
+        "{:?}",
+        dry.reports
+    );
+
+    // 2. A capture-limit stop with a different primary stop aborts GC before cleanup.
+    fs::write(&secondary_stop, "").unwrap();
+    // The family executes in an isolated child.
+    unsafe {
+        std::env::set_var("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", "64");
+    }
+    let released = Arc::new(AtomicBool::new(false));
+    let fifo_for_wait = fifo.clone();
+    let released_for_wait = Arc::clone(&released);
+    let seam = orbit_common::test_env::SupervisorSeam {
+        wait: Some(Box::new(move |child| {
+            if !released_for_wait.load(Ordering::Acquire) {
+                match fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&fifo_for_wait)
+                {
+                    Ok(mut pipe) => {
+                        released_for_wait.store(true, Ordering::Release);
+                        pipe.write_all(b"\n")?;
+                        drop(pipe);
+                        return child.wait().map(Some);
+                    }
+                    Err(err) if matches!(err.raw_os_error(), Some(libc::ENXIO | libc::ENOENT)) => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            child.try_wait()
+        })),
+        ..Default::default()
+    };
+    let error = orbit_common::test_env::with_supervisor_seam(seam, || {
+        collect_worktrees(
+            &repo,
+            std::slice::from_ref(&run),
+            &host,
+            &WorktreeGcOptions {
+                delete: true,
+                ..Default::default()
+            },
+        )
+    })
+    .expect_err("secondary capture-limit stop must abort GC before cleanup");
+    assert!(released.load(Ordering::Acquire));
+    let message = error.to_string();
+    assert!(
+        message.contains("worktree list")
+            && message.contains("capture limit")
+            && message.contains("inconclusive")
+            && message.contains(orbit_exec::TERMINATION_STATUS_NOTE),
+        "expected inconclusive capture-limit error with primary termination note, got: {message}"
+    );
+    assert!(
+        worktree.exists(),
+        "secondary capture-limit stop must not delete any worktree"
+    );
+
+    // 3. Once the wrapper returns a complete in-limit listing with the quoted
+    // diagnostic, GC removes it.
+    fs::remove_file(&secondary_stop).unwrap();
+    // The family executes in an isolated child.
+    unsafe {
+        std::env::set_var("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", "16384");
+    }
+    let deleted = collect_worktrees(
+        &repo,
+        &[run],
+        &host,
+        &WorktreeGcOptions {
+            delete: true,
+            ..Default::default()
+        },
+    )
+    .expect("in-limit listing quoting capture-limit phrase must allow GC deletion");
+    assert!(
+        deleted
+            .reports
+            .iter()
+            .any(|report| report.path == worktree && report.action == "removed"),
+        "{:?}",
+        deleted.reports
+    );
+    assert!(!worktree.exists());
+}
+
 #[test]
 fn gc_leftover_lifetime_contracts() {
     crate::admission_audit::run_family(
@@ -513,6 +704,11 @@ fn gc_leftover_lifetime_contracts() {
             (
                 "gc_bounds_worktree_listing_and_keeps_exact_path_bytes",
                 gc_bounds_worktree_listing_and_keeps_exact_path_bytes,
+            ),
+            #[cfg(unix)]
+            (
+                "gc_classifies_worktree_capture_limit_from_supervisor_metadata",
+                gc_classifies_worktree_capture_limit_from_supervisor_metadata,
             ),
             #[cfg(unix)]
             (

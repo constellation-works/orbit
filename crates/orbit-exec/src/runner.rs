@@ -91,6 +91,9 @@ pub struct SupervisedBytesOutcome {
     /// A capture stop, incoming signal, or child termination without an exit
     /// code observed by supervision, never inferred from child output.
     pub stop_cause: Option<crate::ProcessStopCause>,
+    /// Every stop observed by supervision, in supervisor order, never inferred
+    /// from child output.
+    pub stop_causes: Vec<crate::ProcessStopCause>,
 }
 
 /// Run a process after applying the supplied Orbit sandbox strategy.
@@ -360,6 +363,7 @@ fn supervised_bytes_outcome(outcome: Outcome, started: Instant) -> SupervisedByt
         exit_code: outcome.exit_code,
         duration_ms: started.elapsed().as_millis() as u64,
         stop_cause,
+        stop_causes: outcome.stop_causes,
     }
 }
 
