@@ -1,9 +1,7 @@
 //! Path normalization, tilde/token expansion, and Git-root path helpers; imports `orbit-common` only.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::git::{
-    GIT_LOCAL_TIMEOUT, decode_worktree_porcelain, run_git, run_git_bytes_within,
-};
+use orbit_common::fs::git::{list_worktrees, run_git};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
@@ -240,23 +238,9 @@ fn main_root_from_common_git_dir(common_dir: &Path) -> Option<PathBuf> {
 }
 
 fn git_worktree_list_main_root(env: &orbit_common::Env, start: &Path) -> Option<PathBuf> {
-    let output = run_git_bytes_within(
-        env,
-        start,
-        &["worktree", "list", "--porcelain", "-z"],
-        GIT_LOCAL_TIMEOUT,
-    )
-    .inspect_err(|error| {
-        if matches!(error, OrbitError::ProcessTimeout { .. }) {
-            tracing::warn!("cannot list Git worktrees: {error}");
-        }
-    })
-    .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-
-    let records = decode_worktree_porcelain(&output.stdout).ok()?;
+    let records = list_worktrees(env, start)
+        .inspect_err(|error| tracing::warn!("cannot list Git worktrees: {error}"))
+        .ok()?;
     let first = records.first()?;
     if first.path.to_str().is_some_and(|raw| raw.trim().is_empty()) {
         return None;

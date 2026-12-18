@@ -193,6 +193,38 @@ pub(crate) fn git_run(
     })
 }
 
+/// Read worktree registration with this engine's Git supervision policy.
+pub(crate) fn git_worktrees(
+    process_env: &dyn VcsEnvironment,
+    current_dir: &Path,
+) -> Result<Vec<orbit_common::fs::git::GitWorktreePorcelainRecord>, OrbitError> {
+    orbit_common::fs::git::list_worktrees_with(|args| {
+        let output = git_run_bytes(process_env, current_dir, args, None)?;
+        if output.timed_out {
+            return Err(git_timeout_error(
+                current_dir,
+                args,
+                output.timeout_ms,
+                &output.stderr,
+            ));
+        }
+        if output.success {
+            Ok(Some(output.stdout))
+        } else if args.last() == Some(&"-z")
+            && orbit_common::fs::git::unsupported_worktree_z(output.stderr.as_bytes())
+        {
+            Ok(None)
+        } else {
+            Err(git_failure_error(
+                current_dir,
+                args,
+                output.exit_code,
+                &output.stderr,
+            ))
+        }
+    })
+}
+
 /// Supervise host Git with the same secured environment and process-group
 /// cleanup as `git_run`, retaining stdout bytes and optional stdin bytes.
 pub(crate) fn git_run_bytes(

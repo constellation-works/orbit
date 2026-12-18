@@ -20,13 +20,12 @@
 //! renamed aside, because `origin` does not keep its commits.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::git::decode_worktree_porcelain;
 use std::path::Path;
 
 use super::Candidate;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
-    git_command_success, git_output, git_output_bytes, git_run,
+    git_command_success, git_output, git_run, git_worktrees,
 };
 
 /// Whether this checkout continues on the candidate's branch.
@@ -193,12 +192,7 @@ fn held_by_worktree(
     workspace_path: &Path,
     local_ref: &str,
 ) -> Result<bool, OrbitError> {
-    let listing = git_output_bytes(
-        process_env,
-        workspace_path,
-        &["worktree", "list", "--porcelain", "-z"],
-    )?;
-    Ok(decode_worktree_porcelain(&listing)?
+    Ok(git_worktrees(process_env, workspace_path)?
         .iter()
         .any(|record| record.branch.as_deref() == Some(local_ref)))
 }

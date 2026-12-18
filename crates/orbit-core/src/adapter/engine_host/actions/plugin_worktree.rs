@@ -12,7 +12,7 @@
 //! (and read-only delivery steps that omit `workspace_path`) keep their
 //! existing primary-checkout routing.
 
-use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, decode_worktree_porcelain, run_git_bytes_within};
+use orbit_common::fs::git::list_worktrees;
 use orbit_engine::DispatchError;
 use orbit_tools::ToolContext;
 use orbit_tools::plugin::PluginToolBinding;
@@ -840,32 +840,7 @@ fn verify_registered_linked_worktree(
     canonical_repo_root: &Path,
     canonical_worktree: &Path,
 ) -> Result<(), DispatchError> {
-    let output = run_git_bytes_within(
-        &orbit_common::Env::capture(),
-        repo_root,
-        &["worktree", "list", "--porcelain", "-z"],
-        GIT_LOCAL_TIMEOUT,
-    )
-    .map_err(|error| {
-        DispatchError::action_failed(
-            action,
-            format!(
-                "inspect registered Git worktrees for '{}': {error}",
-                repo_root.display()
-            ),
-        )
-    })?;
-    if !output.status.success() {
-        return Err(DispatchError::action_failed(
-            action,
-            format!(
-                "git worktree list failed for '{}': {}",
-                repo_root.display(),
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
-        ));
-    }
-    let records = decode_worktree_porcelain(&output.stdout).map_err(|error| {
+    let records = list_worktrees(&orbit_common::Env::capture(), repo_root).map_err(|error| {
         DispatchError::action_failed(
             action,
             format!(

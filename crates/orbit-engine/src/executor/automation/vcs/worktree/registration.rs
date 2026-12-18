@@ -1,10 +1,9 @@
 use orbit_common::OrbitError;
-use orbit_common::fs::git::decode_worktree_porcelain;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::git::git_output_bytes;
+use crate::executor::automation::vcs::git::git_worktrees;
 
 /// Registered worktree paths for `repo_root`, as Git recorded them and in
 /// canonical form when the directory still exists.
@@ -23,13 +22,9 @@ pub(in crate::executor::automation::vcs) fn registered_worktree_paths(
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
 ) -> Result<BTreeSet<PathBuf>, OrbitError> {
-    let listing = git_output_bytes(
-        process_env,
-        repo_root,
-        &["worktree", "list", "--porcelain", "-z"],
-    )?;
+    let records = git_worktrees(process_env, repo_root)?;
     let mut registered = BTreeSet::new();
-    for record in decode_worktree_porcelain(&listing)? {
+    for record in records {
         if let Ok(canonical) = std::fs::canonicalize(&record.path) {
             registered.insert(canonical);
         }
