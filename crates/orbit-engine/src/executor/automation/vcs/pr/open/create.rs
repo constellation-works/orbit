@@ -199,43 +199,6 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
                 (rendered.body, rendered.missing_required)
             }
         };
-    let draft = pr_config.conventions.draft
-        || (!missing_required.is_empty()
-            && pr_config.conventions.missing_section == MissingSectionPolicy::Draft);
-    // The typed gap decision; only a create publishes the gap body, so only
-    // that record carries the publication draft recovery may later act on.
-    let section_gap = (!missing_required.is_empty()).then(|| PrSectionGap {
-        missing_sections: missing_required.clone(),
-        action: pr_config.conventions.missing_section,
-        run_id: context.batch_id.clone(),
-        head_branch: head.to_string(),
-        publication: None,
-    });
-    let record_gap = |publication: Option<PrSectionGapPublication>| match &section_gap {
-        Some(gap) => template::record_section_gap(
-            host,
-            context,
-            &PrSectionGap {
-                publication,
-                ..gap.clone()
-            },
-        )
-        .map_err(|error| Box::new((FailedHandoffPhase::PrBody, error))),
-        None => Ok(()),
-    };
-    if !missing_required.is_empty()
-        && pr_config.conventions.missing_section == MissingSectionPolicy::Refuse
-    {
-        record_gap(None)?;
-        return Err(Box::new((
-            FailedHandoffPhase::PrBody,
-            OrbitError::Execution(format!(
-                "pr_required_section_missing: {}; pr.missing_required_section = \"refuse\" \
-                 holds the pull request",
-                template::section_gaps(&missing_required)
-            )),
-        )));
-    }
     let known_red = evidence::collect_validation_records(
         host,
         context,
@@ -269,6 +232,43 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     );
     let body = evidence::append_section(body, render_flaky_section(&flaky));
     let body = bound_pr_body(evidence::with_review_fixes(body, input), &context.tasks);
+    let missing_fields = pr_config.conventions.missing_required_fields(&body);
+    let has_gap = !missing_required.is_empty() || !missing_fields.is_empty();
+    let draft = pr_config.conventions.draft
+        || (has_gap && pr_config.conventions.missing_section == MissingSectionPolicy::Draft);
+    // The typed gap decision; only a create publishes the gap body, so only
+    // that record carries the publication draft recovery may later act on.
+    let section_gap = has_gap.then(|| PrSectionGap {
+        missing_sections: missing_required.clone(),
+        missing_fields: missing_fields.clone(),
+        action: pr_config.conventions.missing_section,
+        run_id: context.batch_id.clone(),
+        head_branch: head.to_string(),
+        publication: None,
+    });
+    let record_gap = |publication: Option<PrSectionGapPublication>| match &section_gap {
+        Some(gap) => template::record_section_gap(
+            host,
+            context,
+            &PrSectionGap {
+                publication,
+                ..gap.clone()
+            },
+        )
+        .map_err(|error| Box::new((FailedHandoffPhase::PrBody, error))),
+        None => Ok(()),
+    };
+    if has_gap && pr_config.conventions.missing_section == MissingSectionPolicy::Refuse {
+        record_gap(None)?;
+        return Err(Box::new((
+            FailedHandoffPhase::PrBody,
+            OrbitError::Execution(format!(
+                "pr_required_section_missing: {}; pr.missing_required_section = \"refuse\" \
+                 holds the pull request",
+                template::section_gaps(&missing_required, &missing_fields)
+            )),
+        )));
+    }
     if let Some(binding) = &publication {
         // Reusing a published PR never publishes this gap body.
         record_gap(None)?;
@@ -280,6 +280,7 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
             &pr,
             &body,
             &missing_required,
+            &missing_fields,
             &pr_config,
         )
         .map_err(|e| Box::new((FailedHandoffPhase::PrBody, e)))?;
@@ -313,6 +314,7 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
                     &pr,
                     &body,
                     &missing_required,
+                    &missing_fields,
                     &pr_config,
                 )
                 .map_err(|e| Box::new((FailedHandoffPhase::PrBody, e)))?;
@@ -392,6 +394,9 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
                 });
                 output["draft"] = json!(draft);
                 output["missing_required_sections"] = json!(missing_required);
+                if !pr_config.conventions.required_fields.is_empty() {
+                    output["missing_required_fields"] = json!(missing_fields);
+                }
                 return Ok(output);
             }
             Err(error) => return Err(Box::new((FailedHandoffPhase::PrLookup, error))),

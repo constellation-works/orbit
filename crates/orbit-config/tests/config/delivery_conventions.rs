@@ -111,3 +111,40 @@ fn non_reviewable_paths_default_empty_and_refuse_an_invalid_glob() {
         "{refused}"
     );
 }
+
+#[test]
+fn pr_required_fields_defaults_empty_normalizes_and_refuses_invalid_entries() {
+    let global = tempfile::tempdir().expect("global tempdir");
+    let workspace = tempfile::tempdir().expect("workspace tempdir");
+    let roots = ConfigRoots::new(global.path(), workspace.path());
+    let load_workspace = |body: &str| {
+        fs::write(workspace.path().join("config.toml"), body).expect("write workspace config");
+        ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+            .map_err(|error| error.to_string())
+    };
+
+    let defaults = load_workspace("").expect("defaults load");
+    assert!(
+        defaults.pr.conventions.required_fields.is_empty(),
+        "unconfigured workspaces leave pr.required_fields empty"
+    );
+
+    let configured = load_workspace(
+        "[pr]\nrequired_fields = [\" Cases\", \"Coverage\", \"cases\", \"Cost\", \"Validation\"]\n",
+    )
+    .expect("valid required_fields loads");
+    assert_eq!(
+        configured.pr.conventions.required_fields,
+        vec!["Cases", "Coverage", "Cost", "Validation"]
+    );
+
+    for invalid in [
+        "[pr]\nrequired_fields = [\" \"]\n",
+        "[pr]\nrequired_fields = [\"-Cases\"]\n",
+        "[pr]\nrequired_fields = [\"Cases:\"]\n",
+        "[pr]\nrequired_fields = [\"Cases\\nCoverage\"]\n",
+    ] {
+        let error = load_workspace(invalid).expect_err(invalid);
+        assert!(error.contains("pr.required_fields"), "{invalid} -> {error}");
+    }
+}

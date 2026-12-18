@@ -434,6 +434,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "pr.required_fields": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
     "pr.required_sections": {
       "scope": "built-in",
       "state": "default",

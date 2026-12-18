@@ -132,11 +132,12 @@ pub(super) fn filled_sections<H: RunLifecycle + ?Sized>(
     }
 }
 
-/// What is missing behind each unfilled required section: agent-filled ones
-/// lack content in [`PR_SECTIONS_ARTIFACT`], and the screenshot section lacks
-/// image artifacts under [`SCREENSHOT_ARTIFACT_PREFIX`].
-pub(super) fn section_gaps(missing: &[String]) -> String {
-    let (screenshots, agent): (Vec<String>, Vec<String>) = missing
+/// What is missing behind each unfilled required section or field: agent-filled
+/// sections lack content in [`PR_SECTIONS_ARTIFACT`], the screenshot section
+/// lacks image artifacts under [`SCREENSHOT_ARTIFACT_PREFIX`], and required
+/// fields lack non-placeholder `Key: value` lines in the rendered body.
+pub(super) fn section_gaps(missing_sections: &[String], missing_fields: &[String]) -> String {
+    let (screenshots, agent): (Vec<String>, Vec<String>) = missing_sections
         .iter()
         .cloned()
         .partition(|section| section == SCREENSHOTS_SECTION);
@@ -152,6 +153,13 @@ pub(super) fn section_gaps(missing: &[String]) -> String {
         gaps.push(format!(
             "required pull request section `{SCREENSHOTS_SECTION}` has no image task artifacts \
              under `{SCREENSHOT_ARTIFACT_PREFIX}`"
+        ));
+    }
+    if !missing_fields.is_empty() {
+        gaps.push(format!(
+            "required pull request field(s) {} are missing or placeholder-only in the \
+             rendered body",
+            quoted_sections(missing_fields)
         ));
     }
     gaps.join("; ")
@@ -177,7 +185,7 @@ pub(super) fn record_section_gap<H: RunLifecycle + ?Sized>(
         MissingSectionPolicy::Draft => "opens the pull request as a draft",
         MissingSectionPolicy::Refuse => "refuses to open the pull request",
     };
-    let gaps = section_gaps(&gap.missing_sections);
+    let gaps = section_gaps(&gap.missing_sections, &gap.missing_fields);
     let note = format!(
         "{}{}; pr_open {action} (pr.missing_required_section = \"{}\").",
         gaps[..1].to_ascii_uppercase(),
