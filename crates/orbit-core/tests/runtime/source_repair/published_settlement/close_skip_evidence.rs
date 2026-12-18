@@ -16,12 +16,7 @@ use super::completion_wait::assert_settled_once;
 use super::*;
 
 pub(super) fn scribe_1337_settles_once_across_authenticated_close_only_skips() {
-    let fx = InterruptedFixture::setup(
-        SCRIBE_1337_PR,
-        SCRIBE_1337_HEAD,
-        SCRIBE_1337_MERGE,
-        SCRIBE_1337_MERGED_AT,
-    );
+    let fx = InterruptedFixture::setup(SCRIBE_1337_PR, SCRIBE_1337_MERGE, SCRIBE_1337_MERGED_AT);
     orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &fx.f.task,
@@ -85,12 +80,7 @@ pub(super) fn scribe_1337_settles_once_across_authenticated_close_only_skips() {
 }
 
 pub(super) fn scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps() {
-    let fx = InterruptedFixture::setup(
-        SCRIBE_1343_PR,
-        SCRIBE_1343_HEAD,
-        SCRIBE_1343_MERGE,
-        SCRIBE_1343_MERGED_AT,
-    );
+    let fx = InterruptedFixture::setup(SCRIBE_1343_PR, SCRIBE_1343_MERGE, SCRIBE_1343_MERGED_AT);
     fx.seed_1343("SKIPPED", false);
 
     let direct = task::settle_externally_merged_task(&fx.runtime, &fx.f.task)
@@ -129,7 +119,7 @@ pub(super) fn scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps
         MergeSettlementRefusalCode::SettlementRefused
     );
     assert_eq!(first_refusals[0].pull_request, SCRIBE_1343_PR);
-    assert_eq!(first_refusals[0].head_sha, SCRIBE_1343_HEAD);
+    assert_eq!(first_refusals[0].head_sha, fx.head_sha);
 
     let attention = fx.query_refusal_attention();
     let items = attention["items"].as_array().unwrap();
@@ -194,12 +184,7 @@ pub(super) fn scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps
 }
 
 pub(super) fn close_skip_recovery_fails_closed_on_invalid_timelines_identities_and_reruns() {
-    let fx = InterruptedFixture::setup(
-        SCRIBE_1337_PR,
-        SCRIBE_1337_HEAD,
-        SCRIBE_1337_MERGE,
-        SCRIBE_1337_MERGED_AT,
-    );
+    let fx = InterruptedFixture::setup(SCRIBE_1337_PR, SCRIBE_1337_MERGE, SCRIBE_1337_MERGED_AT);
 
     type NegativeCase = (
         &'static str,
@@ -359,7 +344,7 @@ pub(super) fn close_skip_recovery_fails_closed_on_invalid_timelines_identities_a
                     doc["data"]["repository"]["pullRequest"]["baseRefName"] = json!("release");
                 });
             }),
-            &["did not match the final head, base branch"],
+            &["did not match the final head, pull request, head branch, base branch"],
         ),
         (
             "pre-merge failure then close skip",
@@ -622,12 +607,8 @@ pub(super) fn close_skip_recovery_fails_closed_on_invalid_timelines_identities_a
 pub(super) fn existing_review_candidate_decision_hold_and_owed_check_gates_stay_enforced() {
     // 1. Completion hold stays enforced even with valid #1337 check proof.
     {
-        let fx = InterruptedFixture::setup(
-            SCRIBE_1337_PR,
-            SCRIBE_1337_HEAD,
-            SCRIBE_1337_MERGE,
-            SCRIBE_1337_MERGED_AT,
-        );
+        let fx =
+            InterruptedFixture::setup(SCRIBE_1337_PR, SCRIBE_1337_MERGE, SCRIBE_1337_MERGED_AT);
         fx.seed_1337_valid();
         let hold = CompletionHold {
             rule: "release-freeze".into(),
@@ -657,12 +638,8 @@ pub(super) fn existing_review_candidate_decision_hold_and_owed_check_gates_stay_
 
     // 2. Open operator decision stays enforced.
     {
-        let fx = InterruptedFixture::setup(
-            SCRIBE_1337_PR,
-            SCRIBE_1337_HEAD,
-            SCRIBE_1337_MERGE,
-            SCRIBE_1337_MERGED_AT,
-        );
+        let fx =
+            InterruptedFixture::setup(SCRIBE_1337_PR, SCRIBE_1337_MERGE, SCRIBE_1337_MERGED_AT);
         fx.seed_1337_valid();
         let current = task::get_task(fx.runtime.stored(), &fx.f.task).unwrap();
         let decision = DecisionRequest::new(
@@ -747,12 +724,8 @@ pub(super) fn existing_review_candidate_decision_hold_and_owed_check_gates_stay_
 
     // 4. Candidate mismatch stays enforced (merged PR reports a different unverified head).
     {
-        let fx = InterruptedFixture::setup(
-            SCRIBE_1337_PR,
-            SCRIBE_1337_HEAD,
-            SCRIBE_1337_MERGE,
-            SCRIBE_1337_MERGED_AT,
-        );
+        let fx =
+            InterruptedFixture::setup(SCRIBE_1337_PR, SCRIBE_1337_MERGE, SCRIBE_1337_MERGED_AT);
         fx.seed_1337_valid();
         let bogus_head = "9999999999999999999999999999999999999999";
         mutate_json(&fx.forge.pr_view, |doc| {
