@@ -135,8 +135,8 @@ Run setup from here on **inside the distribution, as the Linux user that will ru
 
    ```bash
    npm install -g @orbit-tools/cli     # needs Node 18+ installed inside the distro
-   # or the signed shell installer, which installs to ~/.orbit/bin/orbit:
-   curl -sSf https://raw.githubusercontent.com/constellation-works/orbit/main/install.sh | sh
+   # or, when Homebrew is the chosen package manager:
+   brew install constellation-works/tap/orbit
    ```
 
 3. Install and sign in to at least one agent CLI **inside the distribution** using its Linux instructions. Run `gh auth login` too if you want pull requests. A provider signed in on Windows is a separate installation with different credentials; Orbit cannot use it.
