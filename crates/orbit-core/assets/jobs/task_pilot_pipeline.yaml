@@ -3,15 +3,20 @@
 # Scheduled and other zero-input runs leave discovery entirely to
 # `prepare_task_pilot`: automatic mode (task_ids empty) discovers only
 # proposed/backlog tasks in the active workspace with empty context_files or
-# unassessed complexity, excluding tasks tagged `no-pilot`. Only the
-# `task_pilot` routine additionally excludes `no-diff-expected` and its alias
-# `no-diff-needed`; a zero-input non-routine run pilots those tags. A task whose description or
-# acceptance criteria changed after its applied assessment is discovered
-# again for a fresh pilot, unless a live execution claim holds it or a
-# repilot already failed against unchanged requirements. Apply records failed
-# stale repilots for proposed and backlog tasks even without a drain; a later
-# description/criteria edit or explicit request can retry. Provider outages and
-# missing inspection crews leave the task retryable. Explicit mode audits named
+# unassessed complexity. An otherwise eligible task with assessed complexity
+# and non-empty selectors can be discovered for a fresh pilot when its applied
+# assessment has an outdated or missing feasibility-rule digest, its certified
+# requirements changed, or a recorded selector edit names its latest assessment
+# and that assessment has a holding warning or admission hold. This waives only the
+# selector exclusion: status, tags, human crew, active preparation and PR forge
+# gates still apply, and a live execution claim prevents the fresh pilot. Tasks
+# tagged `no-pilot` are excluded; only the `task_pilot` routine additionally
+# excludes `no-diff-expected` and its alias `no-diff-needed`.
+# Apply records failed stale repilots even without a drain. A later requirements
+# edit or recorded selector change can release the unresolved failure hold, but
+# the task must still qualify for a fresh pilot; metadata edits alone do not
+# release it. An explicit request can also retry. Provider outages and missing
+# inspection crews leave the task retryable. Explicit mode audits named
 # proposed/backlog tasks, including non-empty selectors. A child pilot, such
 # as one an approve-proposed drain dispatched, is not that request: when an
 # explicit or routine pilot already certified an assessment, the child does
@@ -42,9 +47,9 @@
 # passes it as held: the applied tasks' receipts stand. The guard's hold is a
 # run decision and writes no task state. Each unresolved task that apply or a
 # drain records as `pilot_unresolved` is held for the operator instead of
-# being piloted again on the next pass against unchanged requirements; a
-# partition with no assessment because its provider or inspection crew was
-# unavailable records none, so its tasks stay retryable. An apply whose
+# being piloted again on the next pass without a later requirements or recorded
+# selector edit. A partition with no assessment because its provider or
+# inspection crew was unavailable records none, so its tasks stay retryable. An apply whose
 # unresolved tasks are all apply-rejected assessments (`invalid` after the
 # targeted repair round) is likewise passed as held regardless of its applied
 # count, counted in the guard's `rejected_apply_held_count`: the refusal is
