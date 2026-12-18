@@ -1,3 +1,5 @@
+use orbit_common::process::exponential_backoff_u64;
+
 use super::*;
 
 pub(super) fn run_step(step: &JobV2Step, ctx: &ExecCtx<'_>) -> Result<StepOutcome, DispatchError> {
@@ -277,12 +279,11 @@ pub(super) fn target_activity_label(target: &TargetStep) -> String {
 
 pub(super) fn compute_backoff_ms(retry: &RetrySpec, attempt_index: u32) -> u64 {
     match retry.backoff_strategy {
-        BackoffStrategy::Exponential => {
-            let shifted = retry
-                .initial_backoff_ms
-                .saturating_mul(1u64 << attempt_index.min(20));
-            shifted.min(retry.backoff_cap_ms)
-        }
+        BackoffStrategy::Exponential => exponential_backoff_u64(
+            retry.initial_backoff_ms,
+            attempt_index.min(20),
+            retry.backoff_cap_ms,
+        ),
         BackoffStrategy::Linear => retry
             .initial_backoff_ms
             .saturating_mul(attempt_index as u64 + 1)

@@ -22,6 +22,7 @@
 //! ([`orbit_types::workflow::is_contract_refusal`]).
 
 use chrono::{DateTime, Duration, Utc};
+use orbit_common::process::exponential_backoff_chrono;
 use orbit_store::contract::PullFailureStreak;
 use orbit_types::workflow::PullBreaker;
 
@@ -78,9 +79,7 @@ pub(crate) fn settle_breaker(
     let doublings = u32::try_from(past_threshold)
         .unwrap_or(u32::MAX)
         .min(MAX_BACKOFF_DOUBLINGS);
-    let wait = cooldown
-        .checked_mul(1 << doublings)
-        .unwrap_or(Duration::MAX);
+    let wait = exponential_backoff_chrono(cooldown, doublings, Duration::MAX);
     Some(PullBreaker {
         failures,
         failure_classes: streak.classes.clone(),

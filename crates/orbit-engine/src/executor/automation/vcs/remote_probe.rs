@@ -43,6 +43,7 @@ mod fixed_wait_fixture {
 }
 
 use orbit_common::OrbitError;
+use orbit_common::process::exponential_backoff_u64;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -222,7 +223,8 @@ pub(super) fn remote_ref_output(
                 ),
             ));
         }
-        let backoff_ms = initial_backoff_ms() << (attempt - 1);
+        let backoff_ms =
+            exponential_backoff_u64(initial_backoff_ms(), attempt.saturating_sub(1), u64::MAX);
         tracing::warn!(
             stage,
             attempt,

@@ -3,6 +3,7 @@
 //! entry and a drain's claimed leaves are contracts in `app::run`.
 
 use chrono::{DateTime, Utc};
+use orbit_common::process::exponential_backoff_duration;
 use orbit_store::contract::{LocalPullAdmission, LocalPullPhase};
 use serde::Serialize;
 
@@ -135,8 +136,9 @@ impl PullLeafClaim {
 /// How long automatic passes wait after the owner refused a settlement
 /// `refusals` times in a row.
 pub(crate) fn settlement_refusal_backoff(refusals: u32) -> std::time::Duration {
-    let doublings = refusals.saturating_sub(1).min(16);
-    SETTLEMENT_REFUSAL_FIRST_BACKOFF
-        .saturating_mul(1 << doublings)
-        .min(SETTLEMENT_REFUSAL_MAX_BACKOFF)
+    exponential_backoff_duration(
+        SETTLEMENT_REFUSAL_FIRST_BACKOFF,
+        refusals.saturating_sub(1),
+        SETTLEMENT_REFUSAL_MAX_BACKOFF,
+    )
 }

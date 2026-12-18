@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use orbit_common::process::exponential_backoff_u64;
 use orbit_common::process::jitter::JitterRng;
 use orbit_common::{ForgePushHoldFailure, OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
 use orbit_types::workflow::ForgeUnavailableHold;
@@ -102,10 +103,8 @@ impl PushBackoff {
     /// The wait before attempt `attempt + 1`: exponential, capped, with
     /// equal jitter.
     fn delay_ms(self, attempt: u32, jitter: &mut JitterRng) -> u64 {
-        let ceiling = self
-            .initial_ms
-            .saturating_mul(1_u64 << (attempt - 1).min(32))
-            .min(self.cap_ms);
+        let ceiling =
+            exponential_backoff_u64(self.initial_ms, attempt.saturating_sub(1), self.cap_ms);
         let fixed = ceiling / 2;
         fixed + jitter.full_jitter(ceiling - fixed)
     }
