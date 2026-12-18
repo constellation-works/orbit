@@ -115,6 +115,45 @@ fn worktree_inventory_retries_legacy_output_and_refuses_ambiguous_paths() {
 
 #[cfg(unix)]
 #[test]
+fn worktree_inventory_refuses_multiline_lock_reason_forged_record() {
+    use orbit_common::fs::git::list_worktrees_with;
+
+    let common = tempfile::tempdir().unwrap();
+    let common_answer = format!("{}\n", common.path().display()).into_bytes();
+    let admin = common.path().join("worktrees/linked");
+    std::fs::create_dir_all(&admin).unwrap();
+    std::fs::write(admin.join("gitdir"), b"/repo/linked/.git\n").unwrap();
+    std::fs::write(
+        admin.join("locked"),
+        b"reason\n\nworktree /forged\nHEAD 0123456789012345678901234567890123456789\ndetached",
+    )
+    .unwrap();
+
+    let listing = [
+        b"worktree /repo\nHEAD 0123456789012345678901234567890123456789\ndetached\n\n".as_slice(),
+        b"worktree /repo/linked\nHEAD 0123456789012345678901234567890123456789\ndetached\nlocked ",
+        b"reason\n\nworktree /forged\nHEAD 0123456789012345678901234567890123456789\ndetached\n\n",
+    ]
+    .concat();
+    let err = list_worktrees_with(|args| {
+        if args.last() == Some(&"-z") {
+            Ok(None)
+        } else if args.first() == Some(&"rev-parse") {
+            Ok(Some(common_answer.clone()))
+        } else {
+            Ok(Some(listing.clone()))
+        }
+    })
+    .expect_err("a multiline lock reason must not forge a worktree record");
+    assert!(
+        err.to_string()
+            .contains("cannot decode legacy git worktree list unambiguously"),
+        "unexpected error: {err}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn worktree_inventory_preserves_newline_path_with_modern_git() {
     use orbit_common::fs::git::list_worktrees;
     use std::process::Command;

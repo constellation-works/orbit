@@ -40,10 +40,11 @@ where
     decode_legacy_worktree_porcelain(&bytes)
 }
 
-// Git 2.34 prints paths verbatim. A newline can even mimic a complete record,
-// so validating the line grammar alone cannot prove that no path was split.
-// Git derives the main path from the real common directory and linked paths
-// from worktrees/*/gitdir. Refuse before decoding if any contains a newline.
+// Git 2.34 prints paths and lock reasons verbatim. A newline can even mimic a
+// complete record, so validating the line grammar alone cannot prove that no
+// path or lock reason was split. Git derives the main path from the real common
+// directory and linked paths from worktrees/*/gitdir. Refuse before decoding
+// if any path or lock reason contains a newline.
 fn ensure_legacy_worktree_paths_are_single_line(common_output: &[u8]) -> Result<(), OrbitError> {
     let refuse = || {
         OrbitError::Execution(
@@ -90,6 +91,24 @@ fn ensure_legacy_worktree_paths_are_single_line(common_output: &[u8]) -> Result<
         }
         let path = content.strip_suffix(b"\n").unwrap_or(&content);
         if path.is_empty() || path.contains(&b'\n') || path.contains(&0) {
+            return Err(refuse());
+        }
+
+        let locked = entry.path().join("locked");
+        let (file, opened_path) = match crate::fs::io::open_read_only_no_follow_with_path(&locked) {
+            Ok(opened) => opened,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(refuse()),
+        };
+        if !opened_path.starts_with(&worktrees) || !file.metadata().map_err(|_| refuse())?.is_file()
+        {
+            return Err(refuse());
+        }
+        let mut content = Vec::new();
+        std::io::Read::take(file, (GIT_OUTPUT_LIMIT + 1) as u64)
+            .read_to_end(&mut content)
+            .map_err(|_| refuse())?;
+        if content.len() > GIT_OUTPUT_LIMIT || content.contains(&b'\n') || content.contains(&0) {
             return Err(refuse());
         }
     }
