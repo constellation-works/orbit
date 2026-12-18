@@ -334,7 +334,10 @@ fn claimed_leaf_claim(
 
 /// The first run of the resume chain `run_id` belongs to. A missing source
 /// run ends the chain at the last run found.
-fn lineage_root(runtime: &Host, run_id: &str) -> Result<String, OrbitError> {
+pub(in crate::app::review) fn lineage_root(
+    runtime: &Host,
+    run_id: &str,
+) -> Result<String, OrbitError> {
     let mut root = run_id.to_string();
     for _ in 0..MAX_RESUME_CHAIN {
         // A fresh admission carrying a published owner candidate spends the

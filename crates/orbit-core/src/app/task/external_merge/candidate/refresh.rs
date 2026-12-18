@@ -105,10 +105,21 @@ impl RevokedHandoff {
     }
 }
 
+/// Authority for a changed publication. Retain the certificate for a
+/// local comparison after the forge read, before writing settlement.
+pub(in crate::app::task::external_merge) struct Replacement {
+    pub(in crate::app::task::external_merge) recorded: String,
+    pub(in crate::app::task::external_merge) publisher: String,
+    pub(in crate::app::task::external_merge) base_sha: String,
+    pub(in crate::app::task::external_merge) review:
+        Option<Box<orbit_types::workflow::ReviewCertificate>>,
+}
+
 /// The merged pull request that delivered a candidate.
 pub(in crate::app::task::external_merge) struct DeliveryLanding {
     pub(in crate::app::task::external_merge) merged: MergedPullRequest,
     pub(in crate::app::task::external_merge) owner_revision: Option<OwnerPublicationRevision>,
+    pub(in crate::app::task::external_merge) replacement: Option<Replacement>,
     /// The verified starting head (the published head, or the authenticated
     /// final candidate of an accepted complete review) when the pull request
     /// merged at a clean base refresh of that head rather than at the head.
@@ -120,6 +131,7 @@ impl DeliveryLanding {
         Self {
             merged,
             owner_revision: None,
+            replacement: None,
             refreshed_from: None,
         }
     }

@@ -14,6 +14,7 @@ mod required_check;
 mod settle;
 
 pub(crate) use admit::review_gate_admit;
+pub(super) use context::lineage_root;
 pub(crate) use correction::{review_report_correction, review_report_evidence_hold};
 pub(crate) use release::{
     best_effort_release_run_review_attempts, record_reviewer_invocation, release_review_attempt,

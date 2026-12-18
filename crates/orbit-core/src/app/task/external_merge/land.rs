@@ -176,6 +176,7 @@ pub(super) struct DeliveryMergePin<'a> {
     pub(super) url: Option<&'a str>,
     pub(super) base: &'a str,
     pub(super) complete_checks: bool,
+    pub(super) publication: Option<&'a task::NativePublicationIdentity>,
 }
 
 /// The PRs Orbit recorded for `task` that are still open.
@@ -272,37 +273,33 @@ pub fn land_task_pull_request(
             "an earlier operator merge may still be in flight; check its outcome before retrying",
         ));
     }
-    let publication = if candidate.interrupted_completion {
-        let proof = crate::app::port::TaskJob(rt)
-            .stopped_publication_identity(&candidate.task)?
-            .ok_or_else(|| {
-                landing_refused(
-                    id,
-                    "the stopped run's publication could not be authenticated",
-                )
-            })?;
-        if proof.number.parse::<u64>() != Ok(number) || proof.base_branch != expected_base {
-            return Err(landing_refused(
-                id,
-                "the open pull request does not match the stopped run's publication and target",
-            ));
-        }
-        Some(proof)
-    } else {
-        None
-    };
+    let publication =
+        crate::app::port::TaskJob(rt).stopped_publication_identity(&candidate.task)?;
+    if candidate.interrupted_completion && publication.is_none() {
+        return Err(landing_refused(
+            id,
+            "the stopped run's publication could not be authenticated",
+        ));
+    }
+    let replacement = publication
+        .as_ref()
+        .is_some_and(|proof| proof.replaced_head.is_some());
     let landed = merge_delivery_pull_request(
         rt,
         id,
         number,
         DeliveryMergePin {
-            head: publication.as_ref().map(|proof| proof.head.as_str()),
-            head_branch: publication.as_ref().map(|proof| proof.branch.as_str()),
+            head: publication
+                .as_ref()
+                .filter(|_| candidate.interrupted_completion)
+                .map(|proof| proof.head.as_str()),
+            head_branch: None,
             url: publication.as_ref().and_then(|proof| proof.url.as_deref()),
             base: &expected_base,
-            complete_checks: publication.is_some(),
+            complete_checks: candidate.interrupted_completion || replacement,
+            publication: publication.as_ref(),
         },
-        false,
+        replacement,
         &super::PullRequestMergeAttribution {
             run_id: None,
             step: LAND_TOOL_MERGE_STEP,
@@ -485,6 +482,17 @@ pub(super) fn merge_delivery_pull_request(
             return Ok(DeliveryMergeOutcome::BlockersUnavailable { reason });
         }
     };
+    if let Some(publication) = pin.publication
+        && let Some(reason) = super::candidate::stopped_publication_mismatch(
+            rt,
+            publication,
+            &blockers.pull,
+            Some(pin.base),
+            &blockers.head_sha,
+        )
+    {
+        return Err(landing_refused(id, reason));
+    }
     if pin.head.is_some_and(|head| head != blockers.head_sha)
         || pin
             .head_branch

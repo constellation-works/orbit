@@ -142,6 +142,7 @@ impl TaskRunReadPort for TaskPort<'_> {
     fn current_publication_run_digest(
         &self,
         task: &Task,
+        publisher: Option<&str>,
     ) -> Result<Option<blake3::Hash>, OrbitError> {
         let Some(run_id) = task.job_run_id.as_deref() else {
             return Ok(None);
@@ -162,7 +163,9 @@ impl TaskRunReadPort for TaskPort<'_> {
                 ..Default::default()
             })?;
             if (*job == workflow::TASK_PR_PIPELINE_JOB && newest.is_empty())
-                || newest.first().is_some_and(|latest| latest.run_id != run_id)
+                || newest
+                    .first()
+                    .is_some_and(|latest| latest.run_id != publisher.unwrap_or(run_id))
             {
                 return Ok(None);
             }
@@ -176,6 +179,18 @@ impl TaskRunReadPort for TaskPort<'_> {
         })?;
         digest.update(&run);
         digest.update(state.as_bytes());
+        if let Some(retry) = publisher.filter(|id| *id != run_id) {
+            let Some(run) = jobs.get_job_run(retry)? else {
+                return Ok(None);
+            };
+            let Some(state) = crate::app::run::read_run_state_json(self.0.stored(), retry)? else {
+                return Ok(None);
+            };
+            digest.update(&serde_json::to_vec(&run).map_err(|error| {
+                OrbitError::Store(format!("could not encode publication retry: {error}"))
+            })?);
+            digest.update(state.as_bytes());
+        }
         Ok(Some(digest.finalize()))
     }
 

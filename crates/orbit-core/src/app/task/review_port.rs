@@ -82,7 +82,18 @@ pub(crate) trait TaskReviewPort {
     ) -> Result<(Value, Option<String>), OrbitError>;
 
     /// The authenticated, accepted and complete review's final candidate, if any.
-    fn accepted_review_candidate(&self, task: &Task) -> Result<Option<String>, OrbitError>;
+    fn accepted_review_candidate(
+        &self,
+        task: &Task,
+        publication: &super::NativePublicationIdentity,
+    ) -> Result<Option<orbit_types::workflow::ReviewCertificate>, OrbitError>;
+
+    /// Recheck the artifact and latest attempt locally under the settlement lock.
+    fn confirm_replacement_review(
+        &self,
+        task: &Task,
+        certificate: &orbit_types::workflow::ReviewCertificate,
+    ) -> Result<bool, OrbitError>;
 
     /// The required hosted jobs the task's passed review owed the pull
     /// request's own checks instead of running them [ORB-34907]; empty when
