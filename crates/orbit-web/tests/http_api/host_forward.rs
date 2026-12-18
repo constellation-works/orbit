@@ -1577,8 +1577,24 @@ fn a_preoccupied_reserved_port_is_never_the_tunnel() {
 
 #[test]
 fn a_spawned_remote_is_operator_matched_and_stopped_on_shutdown() {
+    spawned_remote_scenario(false);
+}
+
+/// Deterministic regression for the parallel-runner port race: an unrelated
+/// listener occupies the first ssh allocation before the fixture tries to
+/// bind it as the foreign listener.
+#[test]
+fn a_preoccupied_reserved_port_still_spawns_operator_matched_remote() {
+    spawned_remote_scenario(true);
+}
+
+fn spawned_remote_scenario(preoccupied: bool) {
     isolated(
-        "host_forward::a_spawned_remote_is_operator_matched_and_stopped_on_shutdown",
+        if preoccupied {
+            "host_forward::a_preoccupied_reserved_port_still_spawns_operator_matched_remote"
+        } else {
+            "host_forward::a_spawned_remote_is_operator_matched_and_stopped_on_shutdown"
+        },
         || {
             let b = Fixture::host("hostb", "HB");
             let b_server = b.server(true);
@@ -1614,13 +1630,37 @@ fn a_spawned_remote_is_operator_matched_and_stopped_on_shutdown() {
                 });
                 let first = stub.calls()[0].clone();
                 let reserved = forwarded_port(&first);
-                let foreign = TcpListener::bind((Ipv4Addr::LOCALHOST, reserved)).unwrap();
-                let probes = serve_dashboard(
-                    foreign,
-                    Some(json!({"hosts": [{
-                        "local": true, "machine_id": b.machine_id(),
-                    }]})),
-                );
+                let foreign_identity = Some(json!({"hosts": [{
+                    "local": true, "machine_id": b.machine_id(),
+                }]}));
+                let preoccupying_probes = if preoccupied {
+                    match TcpListener::bind((Ipv4Addr::LOCALHOST, reserved)) {
+                        Ok(unrelated) => Some(serve_dashboard(unrelated, foreign_identity.clone())),
+                        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => None,
+                        Err(error) => {
+                            panic!("preoccupying listener on reserved port {reserved}: {error}")
+                        }
+                    }
+                } else {
+                    None
+                };
+                let mut foreign_probes = Vec::new();
+                match TcpListener::bind((Ipv4Addr::LOCALHOST, reserved)) {
+                    Ok(foreign) => {
+                        foreign_probes.push(serve_dashboard(foreign, foreign_identity));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                        // An unrelated process or the deterministic
+                        // preoccupier already holds this allocation. ssh's
+                        // bind event below proves it failed and reallocated.
+                    }
+                    Err(error) => {
+                        panic!("bind foreign listener on reserved port {reserved}: {error}")
+                    }
+                }
+                if let Some(probes) = preoccupying_probes {
+                    foreign_probes.push(probes);
+                }
                 fs::write(
                     stub.bin()
                         .join(format!("release-{}", first["pid"].as_i64().unwrap())),
@@ -1732,11 +1772,13 @@ fn a_spawned_remote_is_operator_matched_and_stopped_on_shutdown() {
                     "orbit web serve --no-open --port 7878"
                 };
                 assert_eq!(spawn["command"], expected);
-                assert_eq!(
-                    probes.load(Ordering::SeqCst),
-                    0,
-                    "even a matching identity on the foreign listener is never read"
-                );
+                for probes in foreign_probes {
+                    assert_eq!(
+                        probes.load(Ordering::SeqCst),
+                        0,
+                        "even a matching identity on a foreign listener is never read"
+                    );
+                }
                 for call in &calls[..successful_attach_index] {
                     assert!(
                         !alive(call),
