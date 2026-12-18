@@ -709,9 +709,22 @@ fn a_resumed_published_candidate_republishes_through_its_open_pull_request() {
         "a_resumed_published_candidate_republishes_through_its_open_pull_request",
         |sandbox| {
             let fx = Fixture::new(sandbox);
+            let shim = sandbox.join("bin/git");
+            let original = fs::read_to_string(&shim).unwrap();
+            let rejected = sandbox.join("legacy-git-rejected");
+            let legacy = format!(
+                concat!(
+                    "#!/bin/sh\ncase \"$*\" in ",
+                    "*'worktree list --porcelain -z'*) echo rejected >> '{}'; ",
+                    "echo \"error: unknown switch \\`z'\" >&2; exit 129;; esac\n",
+                ),
+                rejected.display()
+            );
+            fs::write(&shim, original.replacen("#!/bin/sh\n", &legacy, 1)).unwrap();
             let host = Host::new(&fx.repo);
 
             let resumed = action(&host, "candidate_resume", &fx.resume_input()).unwrap();
+            assert!(rejected.exists(), "candidate lookup must try legacy Git");
             assert_eq!(resumed["outcome"], "resumed_repaired", "{resumed}");
             assert_eq!(resumed["repair"]["trigger"], "continuation", "{resumed}");
             assert_eq!(resumed["prior_pull_request"], PRIOR_PR, "{resumed}");

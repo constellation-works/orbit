@@ -13,6 +13,92 @@ use tempfile::tempdir;
 use super::support::*;
 
 #[cfg(unix)]
+fn gc_discovers_registered_checkout_with_legacy_git() {
+    if !crate::admission_audit::run_isolated(concat!(
+        module_path!(),
+        "::gc_discovers_registered_checkout_with_legacy_git"
+    )) {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    init_repo(&repo);
+    let run = pipeline_run("jrun-legacy", JobRunState::Success, &["ORB-LEGACY"]);
+    let worktree = resolved_task_worktree(&repo, &run);
+    add_worktree(&repo, &worktree, "orbit/legacy");
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join("git"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let bin = temp.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let shim = bin.join("git");
+    let rejected = temp.path().join("rejected");
+    let malformed = temp.path().join("malformed");
+    let script = format!(
+        concat!(
+            "#!/bin/sh\ncase \"$*\" in ",
+            "*'worktree list --porcelain -z'*) echo rejected >> '{}'; ",
+            "echo \"error: unknown switch \\`z'\" >&2; exit 129;; ",
+            "*'worktree list --porcelain'*) if [ -f '{}' ]; then ",
+            "printf 'worktree /broken\\npath\\n\\n'; exit 0; fi;; esac\n",
+            "exec '{}' \"$@\"\n",
+        ),
+        rejected.display(),
+        malformed.display(),
+        real_git.display()
+    );
+    fs::write(&shim, script).unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+    let old_path = std::env::var_os("PATH").unwrap();
+    let path =
+        std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&old_path))).unwrap();
+    // The family executes in an isolated child.
+    unsafe {
+        std::env::set_var("PATH", path);
+    }
+    let host = FakeTaskHost::new(vec![task_fixture("ORB-LEGACY", TaskStatus::Done)]);
+    let result = collect_worktrees(
+        &repo,
+        std::slice::from_ref(&run),
+        &host,
+        &WorktreeGcOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        result
+            .reports
+            .iter()
+            .any(|report| report.path == worktree && report.action == "would_remove"),
+        "{:?}",
+        result.reports
+    );
+    assert!(rejected.exists());
+    fs::write(&malformed, "").unwrap();
+    let error = collect_worktrees(
+        &repo,
+        &[run],
+        &host,
+        &WorktreeGcOptions {
+            delete: true,
+            ..Default::default()
+        },
+    )
+    .expect_err("ambiguous inventory must refuse GC");
+    assert!(
+        error
+            .to_string()
+            .contains("cannot decode legacy git worktree list"),
+        "{error}"
+    );
+    assert!(worktree.exists());
+    unsafe {
+        std::env::set_var("PATH", old_path);
+    }
+}
+
+#[cfg(unix)]
 fn gc_reclaims_the_leftover_of_a_removal_that_failed_partway() {
     if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
@@ -296,6 +382,11 @@ fn gc_leftover_lifetime_contracts() {
         concat!(module_path!(), "::gc_leftover_lifetime_contracts"),
         module_path!(),
         &[
+            #[cfg(unix)]
+            (
+                "gc_discovers_registered_checkout_with_legacy_git",
+                gc_discovers_registered_checkout_with_legacy_git,
+            ),
             #[cfg(unix)]
             (
                 "gc_reclaims_the_leftover_of_a_removal_that_failed_partway",

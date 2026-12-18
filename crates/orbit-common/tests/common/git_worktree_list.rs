@@ -39,3 +39,121 @@ fn worktree_porcelain_decoder_handles_newlines_and_refuses_malformed_input() {
         "unexpected error: {err}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn worktree_inventory_retries_legacy_output_and_refuses_ambiguous_paths() {
+    use orbit_common::fs::git::list_worktrees_with;
+
+    let common = tempfile::tempdir().unwrap();
+    let common_answer = format!("{}\n", common.path().display()).into_bytes();
+    let listing = [
+        b"worktree /repo\nHEAD 0123456789012345678901234567890123456789\n".as_slice(),
+        b"branch refs/heads/main\n\nworktree /repo/linked\n",
+        b"HEAD 0123456789012345678901234567890123456789\ndetached\n\n",
+    ]
+    .concat();
+    let mut calls = 0;
+    let records = list_worktrees_with(|args| {
+        calls += 1;
+        if args.last() == Some(&"-z") {
+            Ok(None)
+        } else if args.first() == Some(&"rev-parse") {
+            Ok(Some(common_answer.clone()))
+        } else {
+            Ok(Some(listing.clone()))
+        }
+    })
+    .expect("legacy worktree list");
+    assert_eq!(calls, 3);
+    assert_eq!(records[0].branch.as_deref(), Some("refs/heads/main"));
+    assert_eq!(records[1].path, PathBuf::from("/repo/linked"));
+
+    let err = list_worktrees_with(|args| {
+        if args.last() == Some(&"-z") {
+            Ok(None)
+        } else if args.first() == Some(&"rev-parse") {
+            Ok(Some(common_answer.clone()))
+        } else {
+            Ok(Some(
+                [
+                    b"worktree /repo/line\nbreak\n".as_slice(),
+                    b"HEAD 0123456789012345678901234567890123456789\ndetached\n\n",
+                ]
+                .concat(),
+            ))
+        }
+    })
+    .expect_err("ambiguous newline must be refused");
+    assert!(
+        err.to_string()
+            .contains("cannot decode legacy git worktree list"),
+        "{err}"
+    );
+
+    // The same bytes can also look like two complete records when a path
+    // embeds field names. The registration file reveals the hidden newline.
+    let admin = common.path().join("worktrees/linked");
+    std::fs::create_dir_all(&admin).unwrap();
+    std::fs::write(admin.join("gitdir"), b"/repo/line\nHEAD fake\n/.git\n").unwrap();
+    let err = list_worktrees_with(|args| {
+        if args.last() == Some(&"-z") {
+            Ok(None)
+        } else if args.first() == Some(&"rev-parse") {
+            Ok(Some(common_answer.clone()))
+        } else {
+            Ok(Some(listing.clone()))
+        }
+    })
+    .expect_err("newline disguised as complete records must be refused");
+    assert!(
+        err.to_string()
+            .contains("cannot decode legacy git worktree list"),
+        "{err}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_inventory_preserves_newline_path_with_modern_git() {
+    use orbit_common::fs::git::list_worktrees;
+    use std::process::Command;
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    git(&[
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "initial",
+    ]);
+    let linked = temp.path().join("line\nbreak");
+    git(&[
+        "worktree",
+        "add",
+        "--quiet",
+        "--detach",
+        linked.to_str().unwrap(),
+    ]);
+    let records = list_worktrees(&orbit_common::Env::capture(), &repo).unwrap();
+    assert!(records.iter().any(|record| record.path == linked));
+}
