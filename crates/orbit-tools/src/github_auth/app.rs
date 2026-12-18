@@ -164,7 +164,7 @@ fn deadline_expired() -> OrbitError {
 }
 
 fn remaining_budget(deadline: Instant) -> Option<Duration> {
-    let left = deadline.saturating_duration_since(crate::github_quota::store::monotonic_now());
+    let left = deadline.saturating_duration_since(crate::gh_budget::monotonic_now());
     (left >= Duration::from_millis(1)).then_some(left)
 }
 
@@ -219,7 +219,7 @@ fn response<T: serde::de::DeserializeOwned>(
         .bearer_auth(jwt)
         .send()
         .map_err(|error| {
-            if deadline.is_some_and(crate::github_quota::store::budget_spent)
+            if deadline.is_some_and(crate::gh_budget::budget_spent)
                 || (clipped && error.is_timeout())
             {
                 Failure::Timeout
@@ -234,7 +234,7 @@ fn response<T: serde::de::DeserializeOwned>(
         401 => return Err(rejected("check the client ID, key and host clock")),
         404 => return Err(rejected("installation not found or uninstalled")),
         500..=599 => {
-            if deadline.is_some_and(crate::github_quota::store::budget_spent) {
+            if deadline.is_some_and(crate::gh_budget::budget_spent) {
                 return Err(Failure::Timeout);
             }
             return Err(Failure::Network);
@@ -253,7 +253,7 @@ fn response<T: serde::de::DeserializeOwned>(
         .map(|date| date.with_timezone(&Utc))
         .ok_or_else(|| rejected("missing or invalid server time"))?;
     let data = serde_json::from_reader(response.take(1024 * 1024)).map_err(|error| {
-        if deadline.is_some_and(crate::github_quota::store::budget_spent)
+        if deadline.is_some_and(crate::gh_budget::budget_spent)
             || (clipped && is_json_io_timeout(&error))
         {
             Failure::Timeout
@@ -406,7 +406,7 @@ fn acquire(
     deadline: Option<Instant>,
     issue: impl FnOnce(Option<Instant>) -> Result<Installation, Failure>,
 ) -> Result<Installation, OrbitError> {
-    if deadline.is_some_and(crate::github_quota::store::budget_spent) {
+    if deadline.is_some_and(crate::gh_budget::budget_spent) {
         return Err(deadline_expired());
     }
     let dir = create_private_dir_chain(&app.global_dir, Path::new("state/github-app"))
@@ -453,7 +453,7 @@ fn acquire(
             if let Some(entry) = previous.as_ref().filter(|entry| fresh(entry)) {
                 return Ok(entry.clone());
             }
-            if deadline.is_some_and(crate::github_quota::store::budget_spent) {
+            if deadline.is_some_and(crate::gh_budget::budget_spent) {
                 return Err(LockOpError::Inner(deadline_expired()));
             }
             let entry = match issue(deadline) {
@@ -491,7 +491,7 @@ fn acquire(
         Err(LockOpError::LockIo(error))
             if error.kind() == std::io::ErrorKind::TimedOut
                 && deadline.is_some_and(|end| {
-                    crate::github_quota::store::budget_spent(end)
+                    crate::gh_budget::budget_spent(end)
                         || lock_options.timeout < DEFAULT_FILE_LOCK_TIMEOUT
                 }) =>
         {

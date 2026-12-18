@@ -9,6 +9,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::guard::active_guard;
 use super::{consumer, request, store, *};
 
+pub use crate::gh_budget::gh_request_deadline;
+
 /// A local refusal decided under the record lock and not yet counted: counting
 /// waits until the caller knows its budget survived to deliver the typed
 /// throttle, so a refusal that becomes a timeout leaves the count unchanged.
@@ -48,19 +50,6 @@ pub(super) fn now_epoch_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
-}
-
-/// The instant `request`'s finite timeout budget runs out, counted from
-/// `started`; `None` for a request without one. Every wait the guard makes for
-/// the request (record locks, the rate-limit probe, the child itself) is cut
-/// off at this one instant. A caller that runs the child itself takes the
-/// instant before admission and hands it to [`observe_gh_result_by_deadline`]
-/// or [`observe_gh_failure_by_deadline`], so the post-child accounting stays
-/// inside the same budget.
-pub fn gh_request_deadline(request: &ExecRequest, started: Instant) -> Option<Instant> {
-    request
-        .timeout_ms
-        .and_then(|budget_ms| started.checked_add(Duration::from_millis(budget_ms)))
 }
 
 /// [`gh_request_deadline`] anchored on the guard's monotonic clock right now.

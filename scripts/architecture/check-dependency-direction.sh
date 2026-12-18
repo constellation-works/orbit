@@ -2641,6 +2641,18 @@ for module in mcp plugin; do
   fi
 done
 
+# [ORB-38723] `gh_budget` is the request-budget clock leaf below `github_auth`
+# and `github_quota`. `github_auth` must not name `github_quota` (the quota
+# guard reads its credentials, not the reverse), and the leaf names neither.
+if ! module_paths_into "$tools_src" github_auth github_quota; then
+  echo "orbit-tools github_auth must not name github_quota; shared budget clock items belong in gh_budget.rs"
+  fail=1
+fi
+if ! module_paths_into "$tools_src" gh_budget.rs 'github_quota|github_auth'; then
+  echo "orbit-tools gh_budget.rs must not name github_quota or github_auth; it is the leaf below both"
+  fail=1
+fi
+
 # [ORB-31886] `mcp` imports `mcp_result` (the result mapping and manifest
 # check), and `McpExpectedTool` lives in `mcp_result` because both units need
 # it. The lower unit must not name `mcp`, or the pair forms an import cycle

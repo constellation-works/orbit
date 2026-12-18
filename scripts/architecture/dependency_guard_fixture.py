@@ -170,7 +170,7 @@ WEB_FILES = (
 
 # The orbit-tools guard enumerates consumers of builtin and checks mcp and
 # plugin for registry edges. All three roots are mandatory.
-TOOLS_DIRECTORIES = ("builtin", "mcp", "plugin")
+TOOLS_DIRECTORIES = ("builtin", "github_auth", "mcp", "plugin")
 
 # The orbit-mcp module-direction scan: the shared name_map leaf and the error
 # renderer are both mandatory roots, so each fixture tree must hold them.
@@ -216,6 +216,7 @@ def create_tools_paths(root: Path) -> None:
     for relative in TOOLS_DIRECTORIES:
         (src / relative).mkdir(parents=True, exist_ok=True)
     _touch(src / "plugin/mcp_result.rs")
+    _touch(src / "gh_budget.rs")
 
 
 def create_mcp_paths(root: Path) -> None:
