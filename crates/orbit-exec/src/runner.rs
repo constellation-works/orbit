@@ -78,6 +78,21 @@ pub struct SupervisedOutcome {
     pub stop_cause: Option<crate::ProcessStopCause>,
 }
 
+/// Outcome of supervising a process with raw stdout bytes preserved,
+/// including trusted stop metadata.
+#[derive(Debug, Clone)]
+pub struct SupervisedBytesOutcome {
+    pub success: bool,
+    pub timed_out: bool,
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+    pub exit_code: Option<i32>,
+    pub duration_ms: u64,
+    /// A capture stop, incoming signal, or child termination without an exit
+    /// code observed by supervision, never inferred from child output.
+    pub stop_cause: Option<crate::ProcessStopCause>,
+}
+
 /// Run a process after applying the supplied Orbit sandbox strategy.
 ///
 /// The strategy can add validation or containment before spawning the child.
@@ -106,6 +121,17 @@ pub fn run_process_supervised(
     sandbox: &dyn Sandbox,
 ) -> Result<SupervisedOutcome, OrbitError> {
     run_supervised(env, req, sandbox, false)
+}
+
+/// Run a process like [`run_process_supervised`], keeping raw stdout bytes
+/// up to `ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES` without lossy UTF-8 decoding.
+pub fn run_process_supervised_bytes(
+    env: &orbit_common::Env,
+    req: &ExecRequest,
+    sandbox: &dyn Sandbox,
+) -> Result<SupervisedBytesOutcome, OrbitError> {
+    let (outcome, started) = run_supervised_outcome(env, req, sandbox, false)?;
+    Ok(supervised_bytes_outcome(outcome, started))
 }
 
 /// Run a probe: like [`run_process`], but a child the supervisor stops — at
@@ -155,6 +181,16 @@ fn run_supervised(
     sandbox: &dyn Sandbox,
     kill_at_once: bool,
 ) -> Result<SupervisedOutcome, OrbitError> {
+    let (outcome, started) = run_supervised_outcome(env, req, sandbox, kill_at_once)?;
+    Ok(supervised_outcome(outcome, started))
+}
+
+fn run_supervised_outcome(
+    env: &orbit_common::Env,
+    req: &ExecRequest,
+    sandbox: &dyn Sandbox,
+    kill_at_once: bool,
+) -> Result<(Outcome, Instant), OrbitError> {
     sandbox.validate(req)?;
 
     let started = Instant::now();
@@ -172,7 +208,7 @@ fn run_supervised(
         },
     )?;
 
-    Ok(supervised_outcome(outcome, started))
+    Ok((outcome, started))
 }
 
 fn stdin_payload(req: &ExecRequest) -> Option<Vec<u8>> {
@@ -298,6 +334,7 @@ pub fn spawn_owned_supervised_cancellable(
 }
 
 fn supervised_outcome(outcome: Outcome, started: Instant) -> SupervisedOutcome {
+    let stop_cause = outcome.stop_cause();
     SupervisedOutcome {
         result: ExecutionResult {
             success: outcome.success,
@@ -309,7 +346,20 @@ fn supervised_outcome(outcome: Outcome, started: Instant) -> SupervisedOutcome {
             output: None,
         },
         timed_out: outcome.timed_out,
-        stop_cause: outcome.stop_cause(),
+        stop_cause,
+    }
+}
+
+fn supervised_bytes_outcome(outcome: Outcome, started: Instant) -> SupervisedBytesOutcome {
+    let stop_cause = outcome.stop_cause();
+    SupervisedBytesOutcome {
+        success: outcome.success,
+        timed_out: outcome.timed_out,
+        stdout: outcome.stdout,
+        stderr: String::from_utf8_lossy(&outcome.stderr).to_string(),
+        exit_code: outcome.exit_code,
+        duration_ms: started.elapsed().as_millis() as u64,
+        stop_cause,
     }
 }
 
