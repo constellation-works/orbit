@@ -222,6 +222,9 @@ impl OrbitError {
             Self::FootprintUnavailable(message) => {
                 Self::FootprintUnavailable(format!("{message}{suffix}"))
             }
+            Self::SourceInspectionFetchTimeout(message) => {
+                Self::SourceInspectionFetchTimeout(format!("{message}{suffix}"))
+            }
             Self::UpgradeAdmissionRefused(mut value) => {
                 value.message.push_str(suffix);
                 Self::UpgradeAdmissionRefused(value)

@@ -34,7 +34,8 @@ use super::provider_hold::{ProviderFailureClass, ProviderLimitFailure, failed_pr
 use super::state::{
     CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE, FOOTPRINT_UNAVAILABLE_ERROR_CODE,
     OWNER_SIGNOFF_REQUIRED_ERROR_CODE, PROVIDER_CAPACITY_ERROR_CODE, PROVIDER_LIMIT_ERROR_CODE,
-    PROVIDER_REFUSAL_ERROR_CODE, PROVIDER_UNAVAILABLE_ERROR_CODE, is_footprint_unavailable,
+    PROVIDER_REFUSAL_ERROR_CODE, PROVIDER_UNAVAILABLE_ERROR_CODE,
+    SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE, is_footprint_unavailable,
     is_owner_signoff_required, is_provider_limit,
 };
 use crate::workflow::review::REVIEW_LANDING_DECISION_PENDING;
@@ -124,6 +125,9 @@ pub enum HeldFailure {
     /// An agent's sandbox refused a verified Git object link outside the store.
     /// Only the host's typed refusal sets this hold.
     GitObjectLinkEscape,
+    /// `SourceInspection`'s bounded full-ancestry fetch timed out before the
+    /// provider started. Only the host's typed timeout sets this hold.
+    SourceInspectionFetchTimeout,
     /// A confined claimed leaf observed a primary commit move disjoint from
     /// its unchanged assigned checkout. The owner can admit another attempt.
     ClaimedPrimaryCheckoutMoved,
@@ -203,6 +207,7 @@ impl HeldFailure {
             Self::DeliveryRefused(refusal) => refusal.error_code(),
             Self::FootprintUnavailable => FOOTPRINT_UNAVAILABLE_ERROR_CODE,
             Self::GitObjectLinkEscape => GIT_OBJECT_LINK_ESCAPE_ERROR_CODE,
+            Self::SourceInspectionFetchTimeout => SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE,
             Self::ClaimedPrimaryCheckoutMoved => CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE,
         }
     }
@@ -246,6 +251,16 @@ pub fn is_git_object_link_escape_held(run: &JobRun) -> bool {
         && run.steps.iter().any(|step| {
             step.state == JobRunState::Held
                 && step.error_code.as_deref() == Some(GIT_OBJECT_LINK_ESCAPE_ERROR_CODE)
+        })
+}
+
+/// Whether this run recorded a bounded source-inspection fetch timeout hold.
+#[must_use]
+pub fn is_source_inspection_fetch_timeout_held(run: &JobRun) -> bool {
+    run.state == JobRunState::Held
+        && run.steps.iter().any(|step| {
+            step.state == JobRunState::Held
+                && step.error_code.as_deref() == Some(SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE)
         })
 }
 

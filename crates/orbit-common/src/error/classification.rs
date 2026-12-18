@@ -152,6 +152,7 @@ impl OrbitError {
             OrbitError::WorktreeMetadataUnavailable(_)
             | OrbitError::Execution(_)
             | OrbitError::FootprintUnavailable(_)
+            | OrbitError::SourceInspectionFetchTimeout(_)
             | OrbitError::UpgradeAdmissionRefused(_)
             | OrbitError::PrivateVcs(_)
             | OrbitError::ForgeUnavailable(_)
@@ -345,6 +346,9 @@ impl OrbitError {
             }
             Self::FootprintUnavailable(_) => {
                 Some(orbit_types::workflow::StepFailureCode::FootprintUnavailable)
+            }
+            Self::SourceInspectionFetchTimeout(_) => {
+                Some(orbit_types::workflow::StepFailureCode::SourceInspectionFetchTimeout)
             }
             Self::InspectionCrewUnavailable(_) => {
                 Some(orbit_types::workflow::StepFailureCode::InspectionCrewUnavailable)

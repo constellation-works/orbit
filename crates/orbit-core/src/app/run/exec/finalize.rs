@@ -567,10 +567,14 @@ fn delivery_refusal_code(error: &OrbitError) -> Option<&'static str> {
 }
 
 fn held_error(job_id: &str, error: &OrbitError) -> Option<HeldFailure> {
-    // Only the sandbox's refusal establishes this host condition. A message
-    // or failure code supplied by the provider cannot establish it.
+    // Only the sandbox's refusal or bounded fetch timeout establishes these
+    // host conditions. A message or failure code supplied by the provider
+    // cannot establish them.
     if matches!(error, OrbitError::GitObjectLinkEscape(_)) {
         return Some(HeldFailure::GitObjectLinkEscape);
+    }
+    if matches!(error, OrbitError::SourceInspectionFetchTimeout(_)) {
+        return Some(HeldFailure::SourceInspectionFetchTimeout);
     }
     let typed_code = error.step_failure_code();
     held_failure(

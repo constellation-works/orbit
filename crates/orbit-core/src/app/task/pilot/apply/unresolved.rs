@@ -4,7 +4,10 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
 use orbit_types::task::TaskStatus;
-use orbit_types::workflow::{ProviderFailureClass, is_inspection_crew_unavailable};
+use orbit_types::workflow::{
+    ProviderFailureClass, SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE,
+    is_inspection_crew_unavailable,
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -38,6 +41,8 @@ pub(super) fn record_failed_repilots(
                         step.error_code.as_deref(),
                         step.error_message.as_deref(),
                     )
+                    || step.error_code.as_deref()
+                        == Some(SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE)
             })
         });
         for (position, decision) in decisions.iter().enumerate() {

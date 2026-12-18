@@ -101,7 +101,10 @@ pub(super) fn run_fan_out(
                 let res = run_step(&worker_step, &worker_ctx);
                 let state = match &res {
                     Ok(o) if o.success => "finished",
-                    Err(DispatchError::GitObjectLinkEscape(_)) => "held",
+                    Err(
+                        DispatchError::GitObjectLinkEscape(_)
+                        | DispatchError::SourceInspectionFetchTimeout(_),
+                    ) => "held",
                     Ok(_) => "failed",
                     Err(_) => "failed",
                 };
@@ -156,7 +159,7 @@ pub(super) fn run_fan_out(
     let mut failed_count = 0u32;
     let mut first_error: Option<DispatchError> = None;
     let mut run_terminal: Option<DispatchError> = None;
-    let mut first_git_hold: Option<DispatchError> = None;
+    let mut first_hold: Option<DispatchError> = None;
     let mut failure_diagnostic = FailedOutcomeDiagnostic::default();
     let mut sorted = results
         .into_inner()
@@ -184,9 +187,12 @@ pub(super) fn run_fan_out(
                     format!("worker {idx} completed with success=false")
                 })));
             }
-            Err(hold @ DispatchError::GitObjectLinkEscape(_)) => {
+            Err(
+                hold @ (DispatchError::GitObjectLinkEscape(_)
+                | DispatchError::SourceInspectionFetchTimeout(_)),
+            ) => {
                 errors.push(Value::String(hold.to_string()));
-                first_git_hold.get_or_insert(hold);
+                first_hold.get_or_insert(hold);
                 collected.push(Value::Null);
             }
             Err(e) => {
@@ -231,10 +237,11 @@ pub(super) fn run_fan_out(
         return Err(err);
     }
     // Preserve unrelated failures and successful joins. A join short solely
-    // because workers could not prepare their sandbox holds on the host.
+    // because workers hit a host hold (sandbox escape or bounded inspection
+    // fetch timeout) holds the run instead of failing it.
     if !block_ok
         && failed_count == 0
-        && let Some(hold) = first_git_hold
+        && let Some(hold) = first_hold
     {
         return Err(hold);
     }
