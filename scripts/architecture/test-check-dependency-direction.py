@@ -2394,6 +2394,19 @@ class RelativeImportTests(unittest.TestCase):
             "../app/notice/authority.rs": "use crate::app::task::TaskRecords;\n",
         }, rejected=False)
 
+    def test_exec_imports_audit_settlement_without_the_adapter(self):
+        # The command chokepoint owns the settlement marker and the audit
+        # role-label rule; the adapter imports them from `app::exec`, so the
+        # chokepoint never names the adapter.
+        self.check_rows([
+            ("../app/exec/audit/scope.rs",
+             "use crate::adapter::command::take_tool_audit_recorded;\n"),
+        ], rejected=True)
+        self.check_rows([
+            ("../app/exec/audit/scope.rs",
+             "use crate::app::exec::take_tool_audit_recorded;\n"),
+        ], rejected=False)
+
     def test_task_cannot_reach_app_agent(self):
         # The app reads from task, so a direct path back would close a cycle.
         for rows in (

@@ -12,12 +12,12 @@ use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::security::redaction::redact_sensitive_env_text;
 use orbit_store::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
+use std::cell::Cell;
 use std::ffi::OsStr;
 use std::fmt;
 use std::time::Instant;
 
 use super::{DeferredAudit, enter_deferral, take_deferred};
-use crate::adapter::command::take_tool_audit_recorded;
 use crate::{Core, Error};
 
 /// What a command line declares about one invocation: the fields of the
@@ -267,4 +267,23 @@ impl OwnRow {
             Err(_) => Err(AuditWriteFailure::Panicked),
         }
     }
+}
+
+thread_local! {
+    static TOOL_AUDIT_RECORDED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Mark that this invocation's audit row is already persisted on this
+/// thread: an `exec`'s invocation guard or the tool entry wrote it. The
+/// scope calls [`take_tool_audit_recorded`] when it settles, to suppress a
+/// duplicate emission. The signal is per-thread and one-shot.
+pub(crate) fn mark_tool_audit_recorded() {
+    TOOL_AUDIT_RECORDED.with(|cell| cell.set(true));
+}
+
+/// Read and clear the per-thread flag set by [`mark_tool_audit_recorded`].
+/// Returns `true` if an audit row was persisted on this thread since the
+/// last call.
+pub fn take_tool_audit_recorded() -> bool {
+    TOOL_AUDIT_RECORDED.with(|cell| cell.replace(false))
 }

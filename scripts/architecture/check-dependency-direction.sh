@@ -1880,7 +1880,11 @@ done
 # hub registry executor and the shell attention wait. Those now live in `app/`
 # (`app/task/{input,json}.rs`, `app/workspace/register/hub_registry.rs`,
 # `app/attention/wait.rs`), so none of the four may import `adapter`.
-for adapter_free_app in task auto_task workspace attention; do
+# `exec`, the command chokepoint, owns the invocation settlement marker
+# (`app/exec/audit/scope.rs`) and the audit role-label rule
+# (`app/exec/audit/role.rs`); the adapter imports both downward, so `exec`
+# may not import `adapter` either.
+for adapter_free_app in task auto_task workspace attention exec; do
   if [[ ! -d "$core_src/app/$adapter_free_app" ]]; then
     echo "dependency scan path missing: $core_src/app/$adapter_free_app" >&2
     exit 1
