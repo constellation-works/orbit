@@ -12,11 +12,21 @@
 # gates still apply, and a live execution claim prevents the fresh pilot. Tasks
 # tagged `no-pilot` are excluded; only the `task_pilot` routine additionally
 # excludes `no-diff-expected` and its alias `no-diff-needed`.
-# Apply records failed stale repilots even without a drain. A later requirements
-# edit or recorded selector change can release the unresolved failure hold, but
-# the task must still qualify for a fresh pilot; metadata edits alone do not
-# release it. An explicit request can also retry. Provider outages and missing
-# inspection crews leave the task retryable. Explicit mode audits named
+# Apply records an unresolved hold (`task_pilot_unresolved`) for a proposed or
+# backlog task whose failed repilot is task-dependent and whose latest receipt
+# is stale: its feasibility rules are outdated, or its certified description or
+# criteria changed after it. A standalone run has no drain to record that hold,
+# so apply records it here. A partition left without an assessment by a
+# provider, inspection-crew or source-fetch failure records no hold and stays
+# retryable. A selector-only repilot is one that a recorded `context_files` edit
+# reselects on a holding-warning or admission-hold assessment while its rules
+# are current and its certified requirements are unchanged. When it fails
+# task-dependently, it records no hold: the edit still names the receipt, so the
+# next zero-input pass selects the task again while that warning or admission
+# hold stands. A later description or criteria edit, or a recorded
+# `context_files` edit, releases a recorded hold, but the task must still
+# qualify for a fresh pilot; metadata edits alone do not release it. An explicit
+# request can also retry. Explicit mode audits named
 # proposed/backlog tasks, including non-empty selectors. A child pilot, such
 # as one an approve-proposed drain dispatched, is not that request: when an
 # explicit or routine pilot already certified an assessment, the child does

@@ -82,7 +82,7 @@ An `--approve-proposed` drain queues a fresh pilot automatically when no live ex
 
 Scheduled discovery does so when the certified description, criteria or shipped feasibility rules changed, and no live execution claim holds the task.
 
-A failed repilot holds the task until its meaning changes again or an operator acts.
+A failed repilot holds the task until its meaning changes again or an operator acts. A standalone selector-only repilot that fails on a task-dependent outcome records no hold, so scheduled discovery selects the task again while its warning or admission hold stands.
 
 #### Edits to `context_files`
 

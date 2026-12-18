@@ -1,4 +1,5 @@
-//! Failed standalone repilots hold unchanged requirements after the run ends.
+//! Failed standalone repilots hold unchanged requirements after the run ends; a
+//! task-dependent failure of a selector-only repilot records no hold.
 
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
@@ -263,6 +264,66 @@ fn standalone_partition_failure_holds_only_task_dependent_repilots() {
     }
 }
 
+/// A selector-only repilot is reselected by a recorded `context_files` edit on
+/// a holding-warning assessment while its feasibility rules are current and its
+/// description and criteria are unchanged. When it fails on a task-dependent
+/// outcome, apply records no `task_pilot_unresolved` hold: the early return in
+/// `record_failed_repilots` takes it. The edit still names the receipt, so the
+/// next zero-input pass selects the task again. The requirements-change fixture
+/// above holds the task instead, and provider and inspection-crew outages stay
+/// retryable without a hold.
+fn selector_only_failed_repilot_records_no_hold_and_is_reselected() {
+    for status in [TaskStatus::Proposed, TaskStatus::Backlog] {
+        let workspace = Workspace::new();
+        let task = workspace.task("selector only failed repilot");
+        apply_explicit_pilot_assessment(&workspace, &task, true);
+        if status == TaskStatus::Backlog {
+            task::update_task_as_human(
+                &workspace.runtime,
+                &task.id,
+                TaskUpdateParams {
+                    status: Some(status),
+                    ..Default::default()
+                },
+                "human:fixture".into(),
+            )
+            .unwrap();
+        }
+        orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.update",
+            json!({
+                "id": task.id, "model": "codex", "allow_missing_context": true,
+                "context_files": ["file:README.md", "file:Cargo.toml"],
+            }),
+        )
+        .unwrap();
+        let run_id = workspace.live_run();
+        let prepared = workspace.prepare_in_run(&run_id, &[]);
+        assert_eq!(prepared["task_ids"], json!([task.id]));
+        let mut input = apply_input(&workspace, &prepared);
+        input["run_id"] = json!(run_id);
+        // Deterministic refusal tied to this task's assessment.
+        input["results"][0]["tasks"][0]["context_files_after"] = json!(["file:missing.rs"]);
+        let failed = workspace.action("apply_task_pilot_results", input);
+        assert_eq!(failed["status"], "failed", "{failed}");
+        assert_eq!(failed["applied_count"], 0, "{failed}");
+        finish_failed_run(&workspace, &run_id);
+        assert!(
+            task::get_task_history(workspace.runtime.stored(), &task.id)
+                .unwrap()
+                .iter()
+                .all(|entry| entry.event != "task_pilot_unresolved"),
+            "{status:?}: a selector-only failure with unchanged requirements records no hold"
+        );
+        assert_eq!(
+            discover(&workspace)["task_ids"],
+            json!([task.id]),
+            "{status:?}: the unchanged selector edit reselects the task on the next zero-input pass"
+        );
+    }
+}
+
 /// A hold written before `task_pilot_unresolved` carried a typed decision
 /// names its run only in the JSON note. A replay of that run's settlement
 /// still finds it and adds no second hold.
@@ -369,5 +430,6 @@ crate::scenario_table!(
     a_legacy_note_only_hold_still_dedupes_the_replay_of_its_run,
     legacy_note_only_updated_entries_preserve_repilot_hold_semantics,
     standalone_task_dependent_failures_hold_proposed_and_backlog_repilots,
-    standalone_partition_failure_holds_only_task_dependent_repilots
+    standalone_partition_failure_holds_only_task_dependent_repilots,
+    selector_only_failed_repilot_records_no_hold_and_is_reselected
 );

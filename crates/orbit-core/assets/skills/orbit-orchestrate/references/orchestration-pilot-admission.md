@@ -72,7 +72,8 @@ An `--approve-proposed` drain queues a fresh pilot when a stale explicit/routine
 assessment's certified description/criteria or other material drifted; scheduled
 discovery, only on certified description/criteria drift. Both require no live
 execution claim. A failed repilot holds the task until its meaning changes again or
-an operator acts.
+an operator acts. A standalone selector-only repilot that fails on a task-dependent
+outcome records no hold.
 
 Operator requests submit one pending pilot and refuse a second while a pilot is
 pending or running, while delivery holds the task, or on a replica, with one stable
