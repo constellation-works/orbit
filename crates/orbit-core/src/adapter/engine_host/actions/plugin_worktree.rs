@@ -12,7 +12,7 @@
 //! (and read-only delivery steps that omit `workspace_path`) keep their
 //! existing primary-checkout routing.
 
-use orbit_common::fs::git::run_git;
+use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, decode_worktree_porcelain, run_git_bytes_within};
 use orbit_engine::DispatchError;
 use orbit_tools::ToolContext;
 use orbit_tools::plugin::PluginToolBinding;
@@ -840,10 +840,11 @@ fn verify_registered_linked_worktree(
     canonical_repo_root: &Path,
     canonical_worktree: &Path,
 ) -> Result<(), DispatchError> {
-    let output = run_git(
+    let output = run_git_bytes_within(
         &orbit_common::Env::capture(),
         repo_root,
-        &["worktree", "list", "--porcelain"],
+        &["worktree", "list", "--porcelain", "-z"],
+        GIT_LOCAL_TIMEOUT,
     )
     .map_err(|error| {
         DispatchError::action_failed(
@@ -854,21 +855,28 @@ fn verify_registered_linked_worktree(
             ),
         )
     })?;
-    if !output.success {
+    if !output.status.success() {
         return Err(DispatchError::action_failed(
             action,
             format!(
                 "git worktree list failed for '{}': {}",
                 repo_root.display(),
-                output.stderr.trim()
+                String::from_utf8_lossy(&output.stderr).trim()
             ),
         ));
     }
-    let is_linked = output
-        .stdout
-        .lines()
-        .filter_map(|line| line.strip_prefix("worktree "))
-        .filter_map(|recorded| std::fs::canonicalize(recorded).ok())
+    let records = decode_worktree_porcelain(&output.stdout).map_err(|error| {
+        DispatchError::action_failed(
+            action,
+            format!(
+                "inspect registered Git worktrees for '{}': {error}",
+                repo_root.display()
+            ),
+        )
+    })?;
+    let is_linked = records
+        .iter()
+        .filter_map(|record| std::fs::canonicalize(&record.path).ok())
         .any(|registered| registered == canonical_worktree && registered != canonical_repo_root);
     if !is_linked {
         return Err(DispatchError::action_failed(
