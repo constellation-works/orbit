@@ -37,8 +37,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
 use crate::connect::DEFAULT_DASHBOARD_PORT;
+use crate::host_api_error::HostApiErrorCode;
 use crate::ssh_tunnel::{self, SshTunnel, TunnelOrigin, TunnelSpec, Unattended};
-use crate::state::HostApiErrorCode;
 
 /// `ssh -o ConnectTimeout`: how long the TCP connect to a host may take.
 const CONNECT_TIMEOUT_SECS: u64 = 10;

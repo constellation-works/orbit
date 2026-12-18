@@ -30,6 +30,7 @@ mod file_limit;
 mod forward_socket;
 mod health;
 mod heap;
+mod host_api_error;
 mod host_tunnels;
 #[cfg(unix)]
 mod lease;

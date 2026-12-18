@@ -69,8 +69,9 @@ use dashboard::StateInner;
 use hosts::HostFileState;
 use registry::{CheckoutFingerprint, RegistryFingerprint, checkout_fingerprints};
 
+pub(crate) use crate::host_api_error::HostApiErrorCode;
 pub(crate) use dashboard::DashboardState;
-pub(crate) use hosts::{HostApiErrorCode, PinnedHosts};
+pub(crate) use hosts::PinnedHosts;
 pub(crate) use registry::RegistrySource;
 pub(crate) use remote_access::{
     ACTIVE_WINDOW_MINUTES, AlreadyRecorded, REFUSAL_WINDOW_HOURS, RefusalReason, RemoteAccess,
