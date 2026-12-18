@@ -18,8 +18,11 @@ spec:
     keep it. A claimed task whose material changed since its claim is set
     aside as superseded while its siblings are prepared. Without
     task_ids it selects only proposed/backlog tasks whose context_files are
-    empty, excluding no-diff-needed/no-diff-expected tasks and every active,
-    review, or terminal status. In a Git workspace this step also fetches the
+    empty, excluding tasks tagged `no-pilot` on every unforced run and
+    `no-diff-expected` and its alias `no-diff-needed` only when the
+    `task_pilot` routine triggers the run (a zero-input non-routine run
+    pilots those tags), and every active, review, or terminal status.
+    In a Git workspace this step also fetches the
     landing branch and pins one verified source revision without changing
     the primary HEAD, index, or working files, including dirty and untracked
     content. Remote failures stop preparation before any agent call. This action never promotes or dispatches work. In automatic mode,
