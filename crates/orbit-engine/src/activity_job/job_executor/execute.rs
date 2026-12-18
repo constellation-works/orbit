@@ -351,6 +351,12 @@ pub fn execute_job_with_resume(
             // The host refused sandbox setup before the agent could start.
             // Retry and recovery cannot repair the host checkout.
             Err((error @ DispatchError::GitObjectLinkEscape(_), _, _)) => return Err(error),
+            // A bounded full-ancestry source-inspection fetch timed out before
+            // the provider started. Drop the slot and hold the run for later
+            // admission without spending final recovery or failure handoff.
+            Err((error @ DispatchError::SourceInspectionFetchTimeout(_), _, _)) => {
+                return Err(error);
+            }
             // A fresh claim can retry against the new primary baseline.
             // There is no checkout repair or failure handoff to run.
             Err((error @ DispatchError::ClaimedPrimaryCheckoutMoved { .. }, _, code)) => {

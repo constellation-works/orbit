@@ -344,6 +344,7 @@ pub(super) fn approval_snapshot(
             && let Some(pilot) = pilots.iter().find(|pilot| {
                 !pilot.is_live()
                     && !pilot.git_object_link_escape
+                    && !pilot.source_inspection_fetch_timeout
                     && pilot.task_ids.contains(&task.id)
                     && entry.at >= pilot.submitted_at
             })
@@ -383,6 +384,7 @@ pub(super) fn approval_snapshot(
         if let Some(run_id) = pilots.iter().find_map(|pilot| {
             (!pilot.is_live()
                 && !pilot.git_object_link_escape
+                && !pilot.source_inspection_fetch_timeout
                 && pilot.task_ids.contains(&task.id)
                 && changed_at.is_none_or(|at| pilot.submitted_at > at))
             .then_some(pilot.run_id.as_str())

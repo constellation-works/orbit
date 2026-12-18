@@ -152,8 +152,9 @@ fn slot_exhaustion_and_git_io_stay_retryable() {
     assert_retryable_error(&error, "all source inspection slots are leased");
 }
 
-/// [ORB-14806] A full-ancestry copy that stalls past its bulk deadline fails
-/// the lease and is killed, and the next lease reuses the slot. Admitted under
+/// [ORB-14806, ORB-38642] A full-ancestry copy that stalls past its bulk
+/// deadline holds the dispatch as `SourceInspectionFetchTimeout` (non-retryable)
+/// and drops the checkout, and the next lease reuses the slot. Admitted under
 /// test_strategy criterion 2: `create` takes the copy deadline as a seam, so a
 /// stall can be injected without waiting out the production bound.
 #[test]
@@ -173,8 +174,24 @@ fn stalled_full_ancestry_copy_leaves_a_reusable_slot() {
             Duration::from_millis(500),
         )
         .err()
-        .expect("a copy that outlasts its deadline fails the lease");
-        assert_retryable_error(&error, "process timed out");
+        .expect("a copy that outlasts its deadline holds the lease");
+        assert!(
+            matches!(
+                &error,
+                DispatchError::SourceInspectionFetchTimeout(message)
+                    if message.contains("process timed out")
+            ),
+            "expected SourceInspectionFetchTimeout, got {error:?}"
+        );
+        assert!(
+            error.is_non_retryable(),
+            "bounded fetch timeouts must hold without burning step retries: {error}"
+        );
+        assert!(
+            !error.allows_recovery(),
+            "bounded fetch timeouts must skip step recovery: {error}"
+        );
+        assert_eq!(error.failure_code(), "source_inspection_fetch_timeout");
 
         set_fetch_delay(stub_dir, 0);
         let inspection = SourceInspection::from_input(
