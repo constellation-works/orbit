@@ -19,9 +19,10 @@ spec:
     aside as superseded while its siblings are prepared. Without
     task_ids it selects only proposed/backlog tasks, excluding tasks tagged
     `no-pilot` on every unforced run and `no-diff-expected` and its alias
-    `no-diff-needed` only when the `task_pilot` routine triggers the run (a
-    zero-input non-routine run pilots those tags), and every active, review,
-    or terminal status. A task with empty context_files is eligible, and so
+    `no-diff-needed` only on unforced runs the seeded `task_pilot` routine
+    triggers (a zero-input non-routine run pilots those tags), with
+    `force_no_diff` overriding either tag rule at preparation, and every
+    active, review, or terminal status. A task with empty context_files is eligible, and so
     is one with non-empty context_files while its complexity is unassessed.
     A task with non-empty context_files and assessed complexity is excluded
     as `context_files_not_empty`, unless it qualifies for a fresh pilot:
@@ -62,8 +63,9 @@ spec:
     pilots; `recheck_max_age_hours` bounds a re-checked assessment's age. Selection
     excludes `no-pilot` as `no_diff_task` unless `force_no_diff` is set;
     `no-diff-expected` and its alias `no-diff-needed` are excluded as
-    `no_diff_task` only for `task_pilot` routine runs, not manual, decision,
-    edit or other non-routine triggers.
+    `no_diff_task` only on unforced runs of the seeded `task_pilot` routine,
+    not manual, decision, edit or other non-routine triggers, with
+    `force_no_diff` overriding either no-diff tag at preparation.
     For a selector-free `comment-hygiene` chore, preparation also runs the
     deterministic batch-selection route against the pinned source revision,
     carried attempt ledgers and open-task footprints, attaching
