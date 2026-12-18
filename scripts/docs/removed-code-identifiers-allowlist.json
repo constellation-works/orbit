@@ -843,10 +843,5 @@
     "identifier": "RuntimeKernel",
     "doc": "docs/design/architecture-restructure/2_design.md",
     "reason": "The migration plan compares the original kernel and wrapper to the four layers and records their removal."
-  },
-  {
-    "identifier": "orbit_core::OrbitRuntime",
-    "doc": "docs/design/architecture-restructure/2_design.md",
-    "reason": "The migration plan compares the original kernel and wrapper to the four layers and records their removal."
   }
 ]

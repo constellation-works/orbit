@@ -20,10 +20,6 @@ use super::*;
 
 pub(super) const SCRIBE_1337_PR: u64 = 1337;
 
-pub(super) const SCRIBE_1337_HEAD: &str = "c85022c76e032076f280f4aeead54be69967ea98";
-
-pub(super) const SCRIBE_1337_MERGE: &str = "1111111111111111111111111111111111111337";
-
 pub(super) const SCRIBE_1337_MERGED_AT: &str = "2026-12-18T06:37:14Z";
 
 pub(super) const SCRIBE_1337_PRE_RUN: u64 = 50241400001;
@@ -31,10 +27,6 @@ pub(super) const SCRIBE_1337_PRE_RUN: u64 = 50241400001;
 pub(super) const SCRIBE_1337_CLOSE_RUN: u64 = 50241445746;
 
 pub(super) const SCRIBE_1343_PR: u64 = 1343;
-
-pub(super) const SCRIBE_1343_HEAD: &str = "1385f1ff30d7a82f242c2a24d9c86b4903a9a7db";
-
-pub(super) const SCRIBE_1343_MERGE: &str = "2222222222222222222222222222222222221343";
 
 pub(super) const SCRIBE_1343_MERGED_AT: &str = "2026-12-18T07:12:15Z";
 
@@ -109,31 +101,21 @@ pub(super) struct InterruptedFixture {
 }
 
 impl InterruptedFixture {
-    pub(super) fn setup(
-        pr_number: u64,
-        head_sha: &str,
-        merge_commit: &str,
-        merged_at: &str,
-    ) -> Self {
-        Self::setup_inner(pr_number, Some(head_sha), merge_commit, merged_at)
+    /// A pull request whose published head was refreshed with the base before
+    /// it merged; the review certificate covers the refreshed head.
+    pub(super) fn setup(pr_number: u64, merged_at: &str) -> Self {
+        Self::setup_inner(pr_number, true, merged_at)
     }
 
-    pub(super) fn setup_unreviewed(pr_number: u64, merge_commit: &str, merged_at: &str) -> Self {
-        Self::setup_inner(pr_number, None, merge_commit, merged_at)
+    pub(super) fn setup_unreviewed(pr_number: u64, merged_at: &str) -> Self {
+        Self::setup_inner(pr_number, false, merged_at)
     }
 
-    fn setup_inner(
-        pr_number: u64,
-        reviewed_head: Option<&str>,
-        merge_commit: &str,
-        merged_at: &str,
-    ) -> Self {
+    fn setup_inner(pr_number: u64, refreshed: bool, merged_at: &str) -> Self {
         let (mut f, _) = completion::fixture_with_auto_fix(false);
+        let (head_sha, merge_commit) = land_pull_request(&f, refreshed);
         let pr_str = pr_number.to_string();
         let pr_url = format!("https://github.com/owner/repository/pull/{pr_number}");
-        let head_sha = reviewed_head
-            .map(str::to_string)
-            .unwrap_or_else(|| f.head.clone());
 
         f.source.pid = Some(999_999_999);
         f.source.pid_start_time = None;
@@ -185,8 +167,8 @@ impl InterruptedFixture {
         let forge_impl: Arc<dyn TaskPrForge> = Arc::new(GhTaskPrForge::new(&env));
         let runtime =
             orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), forge_impl.clone());
-        if let Some(sha) = reviewed_head {
-            record_review_certificate(&runtime, &f, sha, None);
+        if refreshed {
+            record_review_certificate(&runtime, &f, &head_sha, None);
         }
         let reservation = reserve_for_completion(&runtime, &f.source.run_id);
 
@@ -199,7 +181,7 @@ impl InterruptedFixture {
             pr_number,
             pr_url,
             head_sha,
-            merge_commit: merge_commit.to_string(),
+            merge_commit,
             merged_at: merged_at.to_string(),
         }
     }
@@ -621,6 +603,59 @@ impl InterruptedFixture {
     }
 }
 
+/// Lands the fixture's pull request on the remote `main` the way the forge
+/// records it. Plumbing only: the task branch is checked out in a worktree of
+/// this repository, so no checkout is made. A refreshed head is a two-parent
+/// base merge of the published head with the base it already contains, which
+/// the forge's merge commit then joins to the landing tip. Each commit's tree
+/// is the clean merge of its parents. Returns the merged head and the merge
+/// commit, both real objects, with the merge commit pushed to `main`.
+fn land_pull_request(f: &Fixture, refreshed: bool) -> (String, String) {
+    let repo = f.repo.as_path();
+    let merged_head = if refreshed {
+        let tree = git(repo, &["rev-parse", &format!("{}^{{tree}}", f.head)]);
+        git(
+            repo,
+            &[
+                "commit-tree",
+                &tree,
+                "-p",
+                &f.head,
+                "-p",
+                &f.base,
+                "-m",
+                "merge base into candidate",
+            ],
+        )
+    } else {
+        f.head.clone()
+    };
+    let tree = git(repo, &["rev-parse", &format!("{merged_head}^{{tree}}")]);
+    let merge_commit = git(
+        repo,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &f.base,
+            "-p",
+            &merged_head,
+            "-m",
+            "merge pull request",
+        ],
+    );
+    git(
+        repo,
+        &[
+            "push",
+            "-q",
+            "origin",
+            &format!("{merge_commit}:refs/heads/main"),
+        ],
+    );
+    (merged_head, merge_commit)
+}
+
 fn install_fake_gh(gh_path: &Path, forge: &HermeticForgeFiles) {
     let script = format!(
         r#"#!/bin/sh
@@ -775,7 +810,7 @@ pub(super) fn record_review_certificate(
     )])
     .unwrap();
     let base_tree = git(&f.repo, &["rev-parse", &format!("{}^{{tree}}", f.base)]);
-    let head_tree = git(&f.repo, &["rev-parse", &format!("{}^{{tree}}", f.head)]);
+    let head_tree = git(&f.repo, &["rev-parse", &format!("{head_sha}^{{tree}}")]);
     let owner_owed_evidence = owed_hosted_check
         .map(|name| {
             vec![ReviewEvidenceRequirement {
